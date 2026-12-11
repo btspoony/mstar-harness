@@ -38,7 +38,7 @@ The remaining harness directories are process artifacts, gitignored, with the st
 - `{ITERATION_DIR}` (`{HARNESS_DIR}/iterations/`) — per-iteration packages (`<iteration-id>/delivery-compass.md`, `guides/`, `specs/`); promoted at iteration-close.
 - `{SDD_DIR}` (`{HARNESS_DIR}/sdd/<plan-id>/`) — SDD runtime scratch and the review bundle (`review/qc1.md`…`qc3.md`, `qc-consolidated.md`); ephemeral process evidence.
 - `{WORKFLOW_DIR}` (`{HARNESS_DIR}/workflows/`) — retained workflow bodies, the append-only `notes.jsonl` ledger, workflow-owned `reports/`.
-- `{REVIEW_DIR}` (`{HARNESS_DIR}/reviews/`) — review run trees for codebase audits and PR/branch/diff reviews (`mstar audit report` writes; `mstar pr-review report-path` resolves).
+- `{REVIEW_DIR}` (`{HARNESS_DIR}/reviews/`) — review run trees for codebase audits and PR/branch/diff reviews (`mstar audit report` writes; `mstar review report-path` resolves).
 - `{PROJECT_DIR}` (`{HARNESS_DIR}/projects/`) — project files including `<id>/references/` research corpora bound to one project.
 - `{HARNESS_DIR}/store.db` — the disposable execution authority (see [store-authority.md](store-authority.md)). It holds no document identity, path, kind or content registry. The collaboration authority, a separate user-level database outside the harness root, owns issues, project identity and milestones (see [collaboration-authority.md](collaboration-authority.md)).
 

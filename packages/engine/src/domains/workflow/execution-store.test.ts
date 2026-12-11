@@ -2018,10 +2018,14 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
     expect(foreignCreator.message).toMatch(
       /^\[execution\.session-unavailable\] workflow wf-1 was created by session "host-coord"; the caller "creator-foreign" is not its creator/,
     );
-    expect(foreignCreator.message).toContain("mstar session recover --workflow wf-1 --unowned");
+    expect(foreignCreator.message).toContain(
+      "mstar workflow resume --workflow wf-1 --unowned --reason <text> --operation <id> --session-id <new-session-id>",
+    );
     expect(foreignCreator.message).toContain("no coordinator session row exists (the creator identity holds no binding)");
     expect(foreignCreator.message).toContain("no held session to stop or reload and the audited recovery is the only route");
-    expect(foreignCreator.message).toContain("with explicit operator authorization, from a distinct replacement session, run mstar session recover");
+    expect(foreignCreator.message).toContain(
+      "with explicit operator authorization, from a distinct replacement session, run mstar workflow resume --workflow wf-1 --unowned",
+    );
     expect(foreignCreator.message).not.toContain("binds only through the creating identity");
     expect(foreignCreator.details).toMatchObject({
       creator_session_id: "host-coord",
@@ -2038,11 +2042,11 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
     const foreign = await bindRefusal(context, sessionCaller("wf-1", "caller-b"), sessionBind("wf-1", await currentToken(), "bind-foreign"));
     expect(foreign.code).toBe("execution.session-unavailable");
     expect(foreign.message).toMatch(/^\[execution\.session-unavailable\] workflow wf-1 already holds the ACTIVE coordinator session "host-coord" at epoch \d+;/);
-    expect(foreign.message).toContain(`mstar session recover --workflow wf-1 --prior-session "host-coord"`);
+    expect(foreign.message).toContain(`mstar workflow resume --workflow wf-1 --prior-session "host-coord"`);
     // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: regression — the suggested recovery auto-provisions its stop attestation, so the message must state the stop/reload and operator-authorization prerequisite before presenting it.
     expect(foreign.message).toContain("stop or reload the recorded holder");
     expect(foreign.message).toContain("explicit operator authorization before the audited recovery");
-    expect(foreign.message).toContain("from a distinct replacement session run mstar session recover");
+    expect(foreign.message).toContain(`from a distinct replacement session run mstar workflow resume --workflow wf-1 --prior-session "host-coord"`);
     expect(foreign.message).not.toContain("Ownership");
     expect(foreign.details).toMatchObject({ holder: "host-coord", holder_epoch: epoch, current_epoch: epoch });
     expect((foreign.details.current_facts as string[]).join(" ")).toContain("Ownership is not replaceable");
@@ -2060,7 +2064,7 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
       sessionBind("wf-1", await currentToken(), "bind-creator-recorded"),
     );
     expect(recordedCreator.code).toBe("execution.session-unavailable");
-    expect(recordedCreator.message).toContain(`mstar session recover --workflow wf-1 --prior-session "host-coord"`);
+    expect(recordedCreator.message).toContain(`mstar workflow resume --workflow wf-1 --prior-session "host-coord"`);
     expect(recordedCreator.details).toMatchObject({
       creator_session_id: "host-coord",
       recorded_coordinator_rows: 1,
@@ -2083,7 +2087,7 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
     expect(suspended.message).toMatch(
       /^\[execution\.session-unavailable\] workflow wf-1 records session "suspended-self" in state suspended at epoch \d+; the current epoch is \d+/,
     );
-    expect(suspended.message).toContain(`mstar session recover --workflow wf-1 --prior-session "suspended-self"`);
+    expect(suspended.message).toContain(`mstar workflow resume --workflow wf-1 --prior-session "suspended-self"`);
     expect(suspended.message).toContain("stop or reload the recorded holder");
     expect(suspended.message).toContain("explicit operator authorization before the audited recovery");
     expect(suspended.message).not.toContain("never revived by a normal bind");
@@ -2106,7 +2110,7 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
     );
     expect(unsetCreator.code).toBe("execution.session-unavailable");
     expect(unsetCreator.message).toMatch(/^\[execution\.session-unavailable\] workflow wf-1 records 1 coordinator session row\(s\) with no creator identity/);
-    expect(unsetCreator.message).toContain(`mstar session recover --workflow wf-1 --prior-session "prior-row"`);
+    expect(unsetCreator.message).toContain(`mstar workflow resume --workflow wf-1 --prior-session "prior-row"`);
     expect(unsetCreator.message).not.toContain("first-bind adoption is unavailable");
     expect(unsetCreator.details).toMatchObject({ coordinator_rows: 1, holder: "prior-row" });
     expect((unsetCreator.details.current_facts as string[]).join(" ")).toContain("First-bind adoption is unavailable");

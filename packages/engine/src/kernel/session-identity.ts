@@ -14,7 +14,7 @@ export function assertSafeSessionId(value: unknown, what = "session id"): string
   if (!isNonEmptyString(value)) {
     throw new CoordinationError(
       "coordination.invalid-session-id",
-      "Invalid public session id: provide one safe path component using [A-Za-z0-9._-], at most 128 characters. Inspect coordinator identity with mstar status validate.",
+      "Invalid public session id: one safe path component using [A-Za-z0-9 is required._-], at most 128 characters. Inspect coordinator identity with mstar status validate.",
       { form: typeof value, field: what },
     );
   }
@@ -77,7 +77,7 @@ export function validateExecutionIdentity(
   options: ExecutionIdentityOptions = {},
 ): void {
   if (!isPlainObject(identity)) {
-    throw new CoordinationError("coordination.identity-missing", "Invalid execution identity: provide the identity tuple. Inspect coordinator identity with mstar status validate.");
+    throw new CoordinationError("coordination.identity-missing", "Invalid execution identity: the identity tuple is required. Inspect coordinator identity with mstar status validate.");
   }
   const value = identity as unknown as Record<string, unknown>;
   assertExactKeys(
@@ -109,7 +109,7 @@ export function validateExecutionIdentity(
   if (!isNonEmptyString(value.workflowId)) {
     throw new CoordinationError(
       "coordination.identity-missing",
-      "Invalid execution identity: provide a workflow id. Inspect registered workflows with mstar status validate.",
+      "Invalid execution identity: a workflow id is required. Inspect registered workflows with mstar status validate.",
       { workflow_id: value.workflowId },
     );
   }

@@ -22,8 +22,8 @@ Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit ta
 
 ## Execution authority, migration sources, and open residual (summary)
 
-- **ACTIVE root register**: `{HARNESS_DIR}/store.db` (`execution_registry` + `execution_meta.root_updated_at`), read through `mstar status validate` (no path; a path is refused). The PM-facing close caller is post-merge `mstar status workflow-close --workflow <id>` — one store transaction writes the terminal workflow state and unregisters the workflow (procedure → `mstar-roles/references/project-manager/workflow-close.md`「Terminal write」+「Unregister」; route semantics → the lifecycle contract §4g). After a completed close, discard the terminal execution rows once the close's promotion re-read passes: `mstar workflow discard --workflow <id> --reason <text>`.
-- **ACTIVE workflow / plan state**: `execution_workflows`, `execution_plans`, workflow-wide `execution_integration_leases`, coordinator `execution_sessions` and registered `execution_inputs` in the store; read through `mstar plan show` / `mstar status validate`. Rows contain ordinary source metadata/configuration/progress/completion; per-row execution leases are removed. Main/control is Git-derived.
+- **ACTIVE root register**: `{HARNESS_DIR}/store.db` (`execution_registry` + `execution_meta.root_updated_at`), read through `mstar status validate` (no path; a path is refused). The PM-facing close caller is post-merge `mstar workflow close --workflow <id>` — one store transaction writes the terminal workflow state and unregisters the workflow (procedure → `mstar-roles/references/project-manager/workflow-close.md`「Terminal write」+「Unregister」; route semantics → the lifecycle contract §4g). After a completed close, discard the terminal execution rows once the close's promotion re-read passes: `mstar workflow cleanup --workflow <id> --reason <text>`.
+- **ACTIVE workflow / plan state**: `execution_workflows`, `execution_plans`, workflow-wide `execution_integration_leases`, coordinator `execution_sessions` and registered `execution_inputs` in the store; read through `mstar plan status` / `mstar status validate`. Rows contain ordinary source metadata/configuration/progress/completion; per-row execution leases are removed. Main/control is Git-derived.
 - **Migration sources / retained history**: read-only root/snapshot/session inputs; no execution route and no live writer exists for them; they are never imported. Refusal codes and shapes → **`mstar-project-governance`** `mstar-project-governance/references/migration-source-shapes.md`.
 - **Persist surface**: the user-facing persist family and engine `ArtifactKind` accept `review` and `json` only. No internal status/snapshot file writer or runtime file-state fallback remains.
 - **Project registers**: migration history only; shapes/provenance → **`mstar-project-governance`** `mstar-project-governance/references/migration-source-shapes.md`. **Open items are issues in the collaboration lane** (`collaboration.db`, or the bound provider under `remote`) → **`mstar-project-governance`「Issue capture」**.
@@ -41,7 +41,7 @@ Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit ta
 - **`{WORKFLOW_DIR}/<id>/notes.jsonl`**: plain append-only runtime notes, not accepted-operation authority; duplicate IDs/submissions append again. Historical plan-row arrays stay read-only. Append/read semantics → **`references/status-and-residuals.md`**; `mstar status tech-debt` reads open issues in the collaboration lane.
 - **Iteration safety:** source metadata supplies checkout scope; atomic coordinator transactions/CAS protect state, while workflow-wide delivery merge exclusion protects real serial merges (`execution_integration_leases`). Fields → `references/status-and-residuals.md`; procedure → `mstar-iteration/references/phase-2-worktree-lease.md`.
 
-> **Engine check:** `mstar worktree check` is the one engine-enforced checkout command (per-plan L1, workflow `--entry`, and L2), including delivery merge-lease state. It is an engine-enforced subset, not a mutation substitute, a per-row admission ceremony, or clearance of the full pre-dispatch checklist. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** `mstar worktree verify` is the one engine-enforced checkout command (per-plan L1, workflow `--entry`, and L2), including delivery merge-lease state. It is an engine-enforced subset, not a mutation substitute, a per-row admission ceremony, or clearance of the full pre-dispatch checklist. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 Current field semantics, severity mapping, findings cleanup and issue closure → **`references/status-and-residuals.md`**; migration-source shapes → **`mstar-project-governance`** `mstar-project-governance/references/migration-source-shapes.md`.
 
@@ -60,7 +60,7 @@ Write the main plan under `{PLAN_DIR}` — resolve every path symbol before writ
 
 ## Evidence
 
-正确结果 = 可复核产物链：`{SDD_DIR}/review/` 审查 bundle 落盘 + 主 plan 的 durable gate summary + store 执行行（`mstar plan show`）+ issue 生命周期（捕获 → §4 关闭权威关闭，`mstar issue list` 可复核）。拒绝「仅对话声称」。
+正确结果 = 可复核产物链：`{SDD_DIR}/review/` 审查 bundle 落盘 + 主 plan 的 durable gate summary + store 执行行（`mstar plan status`）+ issue 生命周期（捕获 → §4 关闭权威关闭，`mstar issue list` 可复核）。拒绝「仅对话声称」。
 
 ## References
 

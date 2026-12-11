@@ -894,8 +894,8 @@ describe('mstar-engine-status catalog — status.missing is an identifiable erro
     expect(text).toContain('workflow selection: ERROR (status.missing)')
     expect(text).not.toBe('<mstar_engine_status>\n</mstar_engine_status>')
     // …AND carries a recovery the operator can actually run.
-    expect(text).toContain('mstar workflow register')
-    expect(text).toContain('mstar iteration register')
+    expect(text).toContain('mstar plan run')
+    expect(text).toContain('mstar iteration run')
 
     // The payload still carries the verdict — but the listener injects a row
     // ONLY for an ACTIVE selection, so the real pre-step composes no catalog

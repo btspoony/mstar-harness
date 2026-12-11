@@ -37,7 +37,7 @@ export function getPlanboardCommandDefinitions(): readonly CommandDefinition<Inp
             message: `No control harness resolved from ${context.cwd}, so there is no board to read.`,
             details: { cwd: context.cwd, harness: input.harness ?? null },
             recovery:
-              "Name the harness: `mstar planboard check --harness=<dir>`, or run `mstar path resolve` to print that path. Running from inside the repository that owns the control checkout resolves the same root without the flag.",
+              "Name the harness: `mstar planboard check --harness=<dir>`, or run `mstar harness paths` to print that path. Running from inside the repository that owns the control checkout resolves the same root without the flag.",
           });
         }
         const result = await checkPlanboard({ harnessDir });

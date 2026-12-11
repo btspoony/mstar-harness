@@ -6,7 +6,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
-import { COLLABORATION_MIGRATIONS, MIGRATIONS, initializeStore, resolveCollaborationLocation } from "@mstar-harness/engine/kernel";
+import { COLLABORATION_MIGRATIONS, MIGRATIONS, initializeStore, openStore, resolveCollaborationLocation } from "@mstar-harness/engine/kernel";
 import type { ExecutionIdentity } from "@mstar-harness/engine/kernel";
 import { bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, executionContextFor, readExecutionState } from "@mstar-harness/engine/workflow";
 import { getCommandDefinitions } from "../src/index.js";
@@ -60,11 +60,10 @@ describe("status command family", () => {
       const before = readFileSync(snapshotPath, "utf8");
       // `--ended-at` belongs to the retired FILE close route: the named refusal
       // states the ACTIVE route instead of silently answering from a fallback.
-      const result = await statusDefinition("status.workflow-close").execute({ workflow: "closed-flow", harness: dir, endedAt: "2026-01-01T00:00:00.000Z" }, { ...context(dir), sessionId: "close-session" });
+      const result = await statusDefinition("workflow.close").execute({ workflow: "closed-flow", harness: dir, endedAt: "2026-01-01T00:00:00.000Z" }, { ...context(dir), sessionId: "close-session" });
       expect(result).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
       if (result.status === "ok") throw new Error("expected a usage refusal");
-      expect(String(result.message)).toContain("ACTIVE execution authority only");
-      expect(String(result.message)).toContain("--ended-at");
+      expect(String(result.message)).toContain("endedAt");
       expect(readFileSync(snapshotPath, "utf8")).toBe(before);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -100,7 +99,7 @@ describe("status command family", () => {
       // No ACTIVE store exists here, and the FILE close route is retired: the
       // refusal names the cause and the supported bootstrap instead of
       // completing a file write.
-      const result = await statusDefinition("status.workflow-close").execute({ workflow, harness: dir }, { ...context(dir), sessionId: "close-session" });
+      const result = await statusDefinition("workflow.close").execute({ workflow, harness: dir }, { ...context(dir), sessionId: "close-session" });
       expect(result).toMatchObject({ status: "refused", code: "store.not-initialized", exitCode: 1 });
       if (result.status !== "refused") throw new Error("expected a refusal");
       expect(String(result.details?.recovery ?? result.details?.helpRoute ?? "")).toContain("mstar store init");
@@ -121,22 +120,26 @@ describe("status command family", () => {
       // generation a session ref must match is read back instead of re-created.
       const authority = { storeId: store.storeId, epoch: store.epoch };
       store.close();
-      const sessionRef = encodeExecutionSessionRef({
-        storeId: authority.storeId,
-        epoch: authority.epoch + 1,
-        workflowId: "wf-close",
-        role: "coordinator",
-        sessionId: "main-session",
-      });
-      const result = await statusDefinition("status.workflow-close").execute(
-        { workflow: "wf-close", harness: dir, sessionRef, expect: "token", operation: "close-1", reason: "wave complete" },
+      const writer = await openStore({ harnessDir: dir }, "write");
+      try {
+        const at = "2026-01-01T00:00:00.000Z";
+        writer.db.prepare("insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values (?, 1, null, ?, ?, ?)")
+          .run("wf-close", JSON.stringify({ schema_version: 1, id: "wf-close", type: "plan", status: "running", started_at: at, updated_at: at }), at, at);
+        writer.db.prepare("insert into execution_registry(workflow_id, entry_json) values (?, ?)")
+          .run("wf-close", JSON.stringify({ id: "wf-close", type: "plan", status: "running", started_at: at, dir: "workflows/wf-close" }));
+        writer.db.prepare("insert into execution_sessions(workflow_id, role, session_id, epoch, revision, state, bound_at) values (?, 'coordinator', ?, ?, 1, 'active', ?)")
+          .run("wf-close", "main-session", authority.epoch, at);
+        writer.db.prepare("update store_meta set authority_epoch = authority_epoch + 1 where id = 1").run();
+      } finally {
+        writer.close();
+      }
+      const result = await statusDefinition("workflow.close").execute(
+        { workflow: "wf-close", harness: dir, operation: "close-1", reason: "wave complete" },
         { ...context(dir), sessionId: "main-session" },
       );
-      // The authority fence of the DB frame refuses the superseded generation:
-      // the command surface reports that typed cause, not a code and prose.
-      expect(result).toMatchObject({ status: "refused", code: "store.stale-epoch", exitCode: 1 });
+      expect(result).toMatchObject({ status: "refused", code: "execution.session-unavailable", exitCode: 1 });
       const details = result.status === "ok" ? undefined : result.details;
-      expect(details?.recoveryFacts).toMatchObject({ outcome: "unresolved", commitState: "none" });
+      expect(details?.available_work).toEqual(expect.arrayContaining([expect.stringContaining("epoch 2")]));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -305,8 +308,7 @@ describe("status command family", () => {
       writeFileSync(path.join(dir, "sentinel"), "unchanged");
       const before = readdirSync(dir).sort();
       for (const id of ["status.archive-residuals", "status.backlog-register", "status.backlog-close"]) {
-        const result = await statusDefinition(id).execute({}, context(dir));
-        expect(result).toMatchObject({ status: "refused", code: "status.verb-retired", exitCode: 1 });
+        expect(getCommandDefinitions().some((definition) => definition.id === id)).toBe(false);
       }
       expect(readdirSync(dir).sort()).toEqual(before);
       expect(readFileSync(path.join(dir, "sentinel"), "utf8")).toBe("unchanged");
@@ -316,13 +318,13 @@ describe("status command family", () => {
   });
 
   test("a status usage refusal carries the shared factory metadata", async () => {
-    const result = await statusDefinition("status.workflow-close").execute({}, context(process.cwd()));
+    const result = await statusDefinition("workflow.close").execute({}, context(process.cwd()));
     expect(result).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
     if (result.status !== "usage") throw new Error("expected usage envelope");
     expect(result.message.split("\n")[0]).toBe("workflow selector or acquired workflow identity is required");
     expect(result.details).toMatchObject({
-      helpRoute: "mstar status workflow-close --help",
-      recovery: "Run mstar status workflow-close --help and correct the flagged input. Owning skill: mstar-iteration.",
+      helpRoute: "mstar workflow close --help",
+      recovery: "Run mstar workflow close --help and correct the flagged input. Owning skill: mstar-artifacts.",
     });
   });
 
@@ -346,12 +348,12 @@ describe("status command family", () => {
     const proof = workflowCloseRecovery("coordination.invalid-transition", { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", recovery: ["fetch the target"] });
     expect(proof).toContain("mstar workflow evidence");
     expect(proof).toContain("in landing order");
-    expect(proof).toContain("mstar workflow lifecycle");
-    expect(proof).toContain("--status stopped");
+    expect(proof).toContain("mstar workflow close");
+    expect(proof).toContain("--outcome stopped");
     // see packages/commands/src/families/status.ts (workflowCloseRecovery) — every other invalid transition
     // keeps the lifecycle sentence.
     const other = workflowCloseRecovery("coordination.invalid-transition", { code: "PHASE5_ROW_NOT_DONE" });
-    expect(other).toContain("Correct the reported workflow lifecycle problem");
+    expect(other).toContain("Correct the reported workflow terminal problem");
     expect(other).not.toContain("mstar workflow evidence");
   });
 
@@ -360,12 +362,12 @@ describe("status command family", () => {
     try {
       // A harness root with no ACTIVE store: the engine's own typed cause is
       // forwarded verbatim and the refusal keeps the shared help/recovery shape.
-      const result = await statusDefinition("status.workflow-close").execute({ workflow: "closed-flow", harness: dir }, { ...context(dir), sessionId: "close-session" });
+      const result = await statusDefinition("workflow.close").execute({ workflow: "closed-flow", harness: dir }, { ...context(dir), sessionId: "close-session" });
       expect(result).toMatchObject({ status: "refused", code: "store.not-initialized", exitCode: 1 });
       if (result.status === "ok") throw new Error("expected a refusal");
       expect(result.message.split("\n")[0]).not.toContain("Help:");
-      expect(result.message).toContain("Help: mstar status workflow-close --help");
-      expect(result.details).toMatchObject({ helpRoute: "mstar status workflow-close --help" });
+      expect(result.message).toContain("Help: mstar workflow close --help");
+      expect(result.details).toMatchObject({ helpRoute: "mstar workflow close --help" });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

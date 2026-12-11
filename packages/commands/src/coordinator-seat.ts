@@ -20,18 +20,15 @@ import type { CommandDefinition } from "./types.js";
  * (`grep -n 'role: *"coordinator"' packages/commands/src`): a command belongs
  * here when it works under that identity and
  *
- * - establishes or replaces a seat: over an EXISTING workflow (`plan.bind`,
- *   `session.recover`), or by launching a CHILD under the caller's inherited
+ * - establishes or replaces a seat: over an EXISTING workflow (`workflow.resume`),
+ *   or by launching a CHILD under the caller's inherited
  *   live coordinator binding (`session.run` — the seat is the caller's own
  *   verified binding, and the child never passes this caller's seat check, so
  *   allowing a leaf to launch it hands a leaf that binding), or
  * - writes workflow-scope delivery, lifecycle, adoption or coordinator ledger
- *   state: every action of the `workflow` family (`evidence`,
- *   `delivery-anchors`, `adopt-terminal`, `phase`, `lifecycle`,
- *   `execution-policy`, `delivery-worktree`, and the create-only
- *   `register`), `status.workflow-close`, `workflow-note.append`, the
- *   create-only `iteration.register`, the combined `iteration.run`, and the
- *   mode-selected `worktree.register`.
+ *   state: every action of the `workflow` family (`evidence`, `delivery-anchors`,
+ *   `resume`, `close`, `cleanup`, `compass-ref`), `workflow-note.append`, the
+ *   combined `iteration.run`, and the mode-selected `worktree.register`.
  *
  * Naming a whole family is deliberate: a workflow action added later is
  * refused for a leaf the moment it is published, instead of waiting for someone
@@ -40,9 +37,9 @@ import type { CommandDefinition } from "./types.js";
  * explicit action list.
  *
  * A command that merely acts THROUGH an existing binding mints no seat and
- * keeps the leaf's route: `plan.prepare` / `plan.progress` / `plan.show` /
- * `plan.status` / `plan.issue-add` / `plan.issue-close` (the plan-row work a
- * leaf does), `workflow-note.coverage` (a read) and `workflow.status`, the one
+ * keeps the leaf's route: `plan.prepare` / `plan.progress` / `plan.status` /
+ * `plan.issue-add` / `plan.issue-close` (the plan-row work a leaf does) and
+ * `workflow.status`, the one
  * declared leaf-readable action of the otherwise coordinator-only workflow
  * family.
  *
@@ -55,11 +52,10 @@ const SEAT_FAMILIES: readonly string[] = ["workflow"];
 
 /** Family → the coordinator-seat actions of an otherwise leaf-reachable family. */
 const SEAT_ACTIONS: Readonly<Record<string, readonly string[]>> = {
-  plan: ["bind", "complete", "run", "done"],
-  session: ["recover", "run"],
-  status: ["workflow-close"],
+  plan: ["run", "done"],
+  session: ["run"],
   "workflow-note": ["append"],
-  iteration: ["register", "run"],
+  iteration: ["run"],
   worktree: ["register"],
 };
 

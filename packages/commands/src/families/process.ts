@@ -12,9 +12,10 @@ import type { CommandDefinition, CommandEnvelope, CommandRequirement, Invocation
 import { refusalEnvelope } from "../envelope.js";
 import type { ProcessResult } from "../effects/process.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
+import { executeReviewVerb } from "./pr-review.impl.js";
 import type { ReviewCommand } from "./pr-review.js";
 
-type Input = { context?: string; argv?: string[]; task?: string; operation?: string; taskReview?: "selected" | "none"; workflow?: string; harness?: string; apply?: boolean; remote?: boolean; allWorkflows?: boolean; worktree?: string[]; verbose?: boolean; pr?: string; branch?: string; diff?: boolean; workingTree?: boolean; commit?: string; targetPath?: string };
+type Input = { context?: string; argv?: string[]; task?: string; operation?: string; taskReview?: "selected" | "none"; workflow?: string; harness?: string; apply?: boolean; remote?: boolean; allWorkflows?: boolean; worktree?: string[]; verbose?: boolean; path?: string; reportSaved?: boolean; pr?: string; branch?: string; diff?: boolean; workingTree?: boolean; commit?: string; targetPath?: string };
 const execArgvSchema = z.array(z.string()).min(1);
 const taskReviewHelp = "The plan's per-task review policy for the recorded boundary: `selected` (default) verifies a unit only from a `review clean, review: task-N-review.md` ledger row; `none` is the explicit declaration under which a `review mode: none` row verifies it. Never infer it from the ledger.";
 const cleanupWorktreeSchema = z.array(z.string());
@@ -36,7 +37,7 @@ const execRequirements: readonly CommandRequirement[] = (["cli", "mcp"] as const
   { name: "task", ownership: "caller" as const, route, required: true, condition: { field: "taskReview", present: true } },
   { name: "operation", ownership: "caller" as const, route, required: true, condition: { field: "taskReview", present: true } },
 ]);
-const cleanupInput = z.object({ workflow: z.string(), harness: z.string().optional(), apply: z.boolean().optional(), remote: z.boolean().optional(), worktree: cleanupWorktreeSchema.optional(), allWorkflows: z.boolean().optional(), verbose: z.boolean().optional() }) as z.ZodType<Input>;
+const cleanupInput = z.object({ workflow: z.string().optional(), path: z.string().optional(), branch: z.string().optional(), reportSaved: z.boolean().optional(), harness: z.string().optional(), apply: z.boolean().optional(), remote: z.boolean().optional(), worktree: cleanupWorktreeSchema.optional(), allWorkflows: z.boolean().optional(), verbose: z.boolean().optional() }) as z.ZodType<Input>;
 const prepareObject = z.object({ pr: z.string().optional(), branch: z.string().optional(), diff: z.boolean().optional(), workingTree: z.boolean().optional(), commit: z.string().optional(), targetPath: z.string().optional() });
 const setupInput = prepareObject as unknown as z.ZodType<Input>;
 /**
@@ -94,19 +95,19 @@ export function failure(id: string, error: unknown, context?: InvocationContext)
           : id === "sdd.exec"
         ? "Verify the admitted executable, feature-worktree context, working directory, and child environment. Run mstar sdd exec <command> <args...>."
         : code === "prreview.setup.probe-signaled"
-          ? `A signal-terminated optional probe leaves the base unknown, so no fallback base is assumed. Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch>.`
+          ? `A signal-terminated optional probe leaves the base unknown, so no fallback base is assumed. Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar review prepare --path <worktree-path> --branch <branch>.`
           : code === "prreview.setup.rollback-incomplete"
             // see packages/commands/src/families/process.ts (reviewSetupRollback)
-            ? `Read the retained-resource clauses in the message and execute the git command each one names: unlock the checkout, clean or preserve the changes it reports, make the commit it names reachable, delete the kept review branch, or prune a registration whose directory is gone. Then rerun mstar pr-review worktree-setup --path <worktree-path> --branch <branch>.`
+            ? `Read the retained-resource clauses in the message and execute the git command each one names: unlock the checkout, clean or preserve the changes it reports, make the commit it names reachable, delete the kept review branch, or prune a registration whose directory is gone. Then rerun mstar review prepare --path <worktree-path> --branch <branch>.`
           : id === "worktree.cleanup" && code === "store.corrupt"
           // A malformed stored row is evidence, never something a live edit
           // repairs: preserve the bytes and rebuild the disposable execution
           // store in a clone of the SAME repository.
           // see docs/specs/architecture/store-authority.md
-          ? "Preserve the store.db exactly where it is and inspect it with the release that wrote it; execution state is disposable. To continue work, clone the same repository into a fresh directory, create <new-clone-root>/.mstar, adopt the published collaboration authority with mstar store collaboration adopt --harness <new-clone-root>/.mstar --expect-store <store-id> (adoption precedes init, which never adopts an active authority), then run mstar harness scaffold <new-clone-root> and mstar store init --harness <new-clone-root>/.mstar. Leave the original checkout and its store.db untouched. When the store is readable, a terminal workflow's own execution rows are removed without touching anything else with mstar workflow discard --workflow <id> --reason <text>, after its promotion is proven."
+          ? "Preserve the store.db exactly where it is and inspect it with the release that wrote it; execution state is disposable. To continue work, clone the same repository into a fresh directory, create <new-clone-root>/.mstar, adopt the published collaboration authority with mstar store collaboration adopt --harness <new-clone-root>/.mstar --expect-store <store-id> (adoption precedes init, which never adopts an active authority), then run mstar harness init <new-clone-root> and mstar store init --harness <new-clone-root>/.mstar. Leave the original checkout and its store.db untouched. When the store is readable, a terminal workflow's own execution rows are removed without touching anything else with mstar workflow cleanup --workflow <id> --reason <text>, after its promotion is proven."
           : id === "worktree.cleanup"
             ? "Correct the reported ownership, merge-evidence, checkout, or worktree-state blocker before cleanup. Run mstar worktree cleanup --workflow <workflow-id>."
-            : `Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch>.`});
+            : `Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar review prepare --path <worktree-path> --branch <branch>.`});
 }
 
 /** A child launch only ever reads the origin its lead published; it never mints
@@ -262,15 +263,22 @@ function definitions(): readonly CommandDefinition[] {
         return failure("sdd.exec", error, invocation);
       }
     }, execRequirements),
-    make("worktree.cleanup", cleanupInput, [], [{ key: "workflow", flags: "--workflow <id>", required: false }, { key: "harness", flags: "--harness <path>", required: false }, { key: "apply", flags: "--apply", required: false }, { key: "remote", flags: "--remote", required: false }, { key: "worktree", flags: "--worktree <path...>", required: false, variadic: true }, { key: "allWorkflows", flags: "--all-workflows", required: false }, { key: "verbose", flags: "--verbose", required: false }], ["read", "write", "process"], "Plan and optionally execute guarded worktree/branch cleanup. Dry-run by default; apply uses ownership, merge-evidence, active-lease, checked-out, foreign, dirty, locked, and non-terminal protections.", async (input, invocation) => {
+    make("worktree.cleanup", cleanupInput, [], [{ key: "workflow", flags: "--workflow <id>", required: false }, { key: "harness", flags: "--harness <path>", required: false }, { key: "apply", flags: "--apply", required: false }, { key: "remote", flags: "--remote", required: false }, { key: "worktree", flags: "--worktree <path...>", required: false, variadic: true }, { key: "allWorkflows", flags: "--all-workflows", required: false }, { key: "verbose", flags: "--verbose", required: false }, { key: "path", flags: "--path <dir>", required: false }, { key: "branch", flags: "--branch <name>", required: false }, { key: "reportSaved", flags: "--report-saved", required: false }], ["read", "write", "process"], "Plan and optionally execute guarded worktree/branch cleanup. Dry-run by default; apply uses ownership, merge-evidence, active-lease, checked-out, foreign, dirty, locked, and non-terminal protections.", async (input, invocation) => {
       try {
+        if (input.path !== undefined) {
+          return await executeReviewVerb("worktree-cleanup", {
+            worktreePath: input.path,
+            branch: input.branch,
+            ...(input.reportSaved === undefined ? {} : { reportSaved: input.reportSaved }),
+            ...(input.harness === undefined ? {} : { harness: input.harness }),
+          }, invocation, { id: "worktree.cleanup", cli: "mstar worktree cleanup" });
+        }
         if (!input.workflow) throw new SddScriptError("usage: worktree cleanup --workflow <id>", 2);
         return await cleanupWorktrees(input, invocation);
       } catch (error) {
         return failure("worktree.cleanup", error, invocation);
       }
     }),
-    make("pr-review.worktree-setup", setupInput, [], reviewPrepareDefinition.options, reviewPrepareDefinition.effects, reviewPrepareDefinition.description, async (input, invocation) => prepareReviewMaterials(input, invocation, { id: "pr-review.worktree-setup", cli: "mstar pr-review worktree-setup" })),
   ];
 }
 
@@ -467,16 +475,16 @@ async function setupReviewWorktree(input: ReviewPrepareInput, invocation: Invoca
       exitCode: 1,
       message,
       recovery: code === "prreview.setup.not-a-repository"
-        ? `Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch> from inside a Git checkout, then retry.`
+        ? `Run mstar review prepare --path <worktree-path> --branch <branch> from inside a Git checkout, then retry.`
         : code === "prreview.setup.fetch-failed"
-          ? `Verify network access and Git credentials for origin, then retry. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch> from inside the source checkout.`
+          ? `Verify network access and Git credentials for origin, then retry. Run mstar review prepare --path <worktree-path> --branch <branch> from inside the source checkout.`
           : code === "prreview.setup.worktree-add-failed"
-            ? `Choose a free --path outside existing worktrees, or remove and prune the stale worktree entry. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch> to retry.`
+            ? `Choose a free --path outside existing worktrees, or remove and prune the stale worktree entry. Run mstar review prepare --path <worktree-path> --branch <branch> to retry.`
             : code === "prreview.setup.probe-signaled"
-              ? `A signal-terminated optional probe leaves the base unknown, so no fallback base is assumed. Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch>.`
+              ? `A signal-terminated optional probe leaves the base unknown, so no fallback base is assumed. Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar review prepare --path <worktree-path> --branch <branch>.`
               : code === "prreview.preflight.refs-unresolved" || code === "prreview.preflight.changeset-empty"
-                ? `Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch>.`
-                : `Correct the reported worktree setup input, then rerun mstar pr-review worktree-setup --path <worktree-path> --branch <branch>.`,
+                ? `Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar review prepare --path <worktree-path> --branch <branch>.`
+                : `Correct the reported worktree setup input, then rerun mstar review prepare --path <worktree-path> --branch <branch>.`,
       details: details ?? {},
       failure: { category: "input", retryable: true },
     });
@@ -764,12 +772,12 @@ function protectiveRetentionNote(workflowId: string, planId: string | undefined,
       ? `${head}: this completed lifecycle's protection cannot currently be revised or reopened and does not by itself authorize deletion.`
       : `${head}: this terminal lifecycle's protection is not currently revisable and is not deletion authority.`;
   }
-  const reopen = `reopen that lifecycle with mstar workflow reopen --workflow ${shellQuote(workflowId)} --reason <text>${harnessArgument}, then ${protectiveReleaseCommand(workflowId, planId, checkout, harnessArgument)}`;
+  const reopen = `reopen that lifecycle with mstar workflow resume --workflow ${shellQuote(workflowId)} --reason <text>${harnessArgument}, then ${protectiveReleaseCommand(workflowId, planId, checkout, harnessArgument)}`;
   const retry = `then rerun ${cleanupRetryCommand(selectedWorkflow, harnessArgument)}`;
   if (status !== "stopped" && status !== "failed") {
     return `${head}, whose lifecycle is ${status} and cannot release that row; ${reopen}, ${retry}.`;
   }
-  const close = `close it again with mstar workflow lifecycle --workflow ${shellQuote(workflowId)} --status ${status} --reason <text>${harnessArgument}`;
+  const close = `close it again with mstar workflow close --workflow ${shellQuote(workflowId)} --outcome ${status} --reason <text>${harnessArgument}`;
   return rowWorktreeClaim
     ? `${head}, whose lifecycle is ${status} and cannot release that row; ${reopen}, then ${close}, ${retry}; releasing that protection alone leaves this same Done row's worktree claim non-terminal-protected, so the row edit alone cannot clear this retention.`
     : `${head}, whose lifecycle is ${status} and cannot release that row; ${reopen}, ${retry}.`;
@@ -777,17 +785,17 @@ function protectiveRetentionNote(workflowId: string, planId: string | undefined,
 
 /**
  * see packages/engine/src/application/execution-workflow.ts (applyWorkflowOperation) — a workflow operation is admitted on
- * every non-terminal lifecycle and refused on a closed one, `workflow reopen` is the only transition back from
+ * every non-terminal lifecycle and refused on a closed one, `workflow resume` is the only transition back from
  * `stopped`/`failed`, and `completed` has none: the release a retention names follows the claiming lifecycle's own status.
  * Every dynamic value is one shell argument (shellQuote), and an explicitly selected harness is carried into the emitted
  * command so the recovery addresses the store the refusal read.
  */
 function operationReleaseSequence(workflowId: string, checkout: string, snapshots: readonly WorkflowSnapshot[], harnessArgument: string, selectedWorkflow: string): string {
   const workflow = shellQuote(workflowId);
-  const release = `release it with mstar workflow checkout --workflow ${workflow} --path ${shellQuote(checkout)} --status released --reason <text>${harnessArgument}, then rerun ${cleanupRetryCommand(selectedWorkflow, harnessArgument)}`;
+  const release = `release it with mstar worktree register --workflow ${workflow} --path ${shellQuote(checkout)} --purpose <purpose> --status released --reason <text>${harnessArgument}, then rerun ${cleanupRetryCommand(selectedWorkflow, harnessArgument)}`;
   const status = snapshots.find((snapshot) => snapshot.id === workflowId)?.status;
   if (status === "stopped" || status === "failed") {
-    return `reopen that lifecycle with mstar workflow reopen --workflow ${workflow} --reason <text>${harnessArgument}, then ${release}`;
+    return `reopen that lifecycle with mstar workflow resume --workflow ${workflow} --reason <text>${harnessArgument}, then ${release}`;
   }
   if (status === "completed") {
     return `a completed lifecycle is never reopened, so that record has no release of its own; rerun ${cleanupRetryCommand(selectedWorkflow, harnessArgument)} while that holder still exists; ${completedDiscardClause(workflowId, harnessArgument)}`;
@@ -801,7 +809,7 @@ function operationReleaseSequence(workflowId: string, checkout: string, snapshot
  * current owner already holds, never the way to reclaim one.
  */
 function completedDiscardClause(workflowId: string, harnessArgument: string): string {
-  const discard = `mstar workflow discard --workflow ${shellQuote(workflowId)} --reason <text>${harnessArgument}`;
+  const discard = `mstar workflow cleanup --workflow ${shellQuote(workflowId)} --reason <text>${harnessArgument}`;
   return `its terminal execution rows are housekeeping, not a way to reclaim this checkout: discard them only while another current owner already holds it (${discard}), and select the workflow whose current claims cover its path for any cleanup after that, never the discarded one`;
 }
 
@@ -826,10 +834,10 @@ function changedCheckoutSequence(workflowId: string, checkout: string, recorded:
   if (status === "completed") {
     return `a completed lifecycle is never reopened, so its released record at ${tuple} cannot be reactivated; ${restore}, then rerun ${retry}; ${completedDiscardClause(workflowId, harnessArgument)}`;
   }
-  const release = `release it with mstar workflow checkout --workflow ${workflow} --path ${path} --status released --reason <text>${harnessArgument}`;
-  const reactivate = `reactivate it with mstar workflow checkout --workflow ${workflow} --path ${path} --status active --reason <text>${harnessArgument}, then ${release}`;
+  const release = `release it with mstar worktree register --workflow ${workflow} --path ${shellQuote(checkout)} --purpose <purpose> --status released --reason <text>${harnessArgument}`;
+  const reactivate = `reactivate it with mstar worktree register --workflow ${workflow} --path ${shellQuote(checkout)} --purpose <purpose> --status active --reason <text>${harnessArgument}, then ${release}`;
   const reopen = status === "stopped" || status === "failed"
-    ? `reopen that lifecycle with mstar workflow reopen --workflow ${workflow} --reason <text>${harnessArgument}, then `
+    ? `reopen that lifecycle with mstar workflow resume --workflow ${workflow} --reason <text>${harnessArgument}, then `
     : "";
   return `${reopen}${reactivate}, then rerun ${retry}; if that activation is refused because an unfinished plan claims the checkout's current branch, ${restore} instead — a released claim clears once the live branch and tip match the record, without a lifecycle write`;
 }
@@ -1267,7 +1275,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     if (protections.length > 0) {
       const lead = protections[0]!;
       const resume = snapshots.find((snapshot) => snapshot.id === lead.workflowId)?.status === "paused"
-        ? `resume that lifecycle with mstar workflow lifecycle --workflow ${shellQuote(lead.workflowId)} --status running --reason <text>${harnessArgument}, then `
+        ? `resume that lifecycle with mstar workflow resume --workflow ${shellQuote(lead.workflowId)} --reason <text>${harnessArgument}, then `
         : "";
       probeNotes.push(`checkout "${record.path}" is listed in metadata.cleanup_protective_worktree_paths by ${protections.map((claim) => `plan ${claim.planId ?? "(unnamed)"} of workflow ${claim.workflowId}`).join(", ")}, so cleanup retained it; ${resume}${protectiveReleaseCommand(lead.workflowId, lead.planId, record.path, harnessArgument)}, then rerun ${cleanupRetryCommand(input.workflow, harnessArgument)}.`);
     } else if (operation.active.length > 0) probeNotes.push(`checkout "${record.path}" still holds an active operation record for workflow ${operation.active.join(", ")}, so cleanup retained it; ${operationReleaseSequence(operation.active[0]!, record.path, snapshots, harnessArgument, input.workflow)}.`);

@@ -1271,7 +1271,7 @@ function unreadLaneRefusal(operationId: string, error: unknown): ExecutionError 
       operation_id: operationId,
       phase: "unproven",
       recovery:
-        "Inspect the lane with `mstar store collaboration remote status --harness <abs>` (or `mstar path resolve` for a " +
+        "Inspect the lane with `mstar store collaboration remote status --harness <abs>` (or `mstar harness paths` for a " +
         "local lane), repair it, then retry the same `mstar store composite-abandon`.",
     },
   );

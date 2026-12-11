@@ -1,8 +1,8 @@
 /**
- * Built-CLI proof for remote workflow registration: the execution-only path
- * commits the local workflow with exit 0 and an empty provider outbox, and it
- * keeps working when the collaboration cache disappears after execution-store
- * initialization.
+ * Built-CLI proof for remote plan admission: `plan run` commits the local
+ * workflow with exit 0 and an empty provider outbox even where a remote project
+ * is bound, and it keeps working when the collaboration cache disappears after
+ * execution-store initialization.
  * see docs/specs/architecture/collaboration-authority.md
  */
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -12,6 +12,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { REMOTE_PROJECT, RemoteCollaborationFixture, type RemoteSandbox } from "./support/remote-collaboration-fixture";
 
 const WORKFLOW_ID = "wf-remote-registration";
+const COORDINATOR_ID = "coord-remote-registration";
 const PLAN_ID = "20261202-remote-registration";
 const PLAN_TITLE = "Remote registration";
 
@@ -39,30 +40,16 @@ function writePlan(sandbox: RemoteSandbox): string {
   return relative;
 }
 
-function registerArgs(file: string, sandbox: RemoteSandbox, operation: string): string[] {
+function runArgs(file: string, sandbox: RemoteSandbox, operation: string): string[] {
   return [
-    "workflow",
-    "register",
-    "--workflow",
-    WORKFLOW_ID,
-    "--plan-id",
-    PLAN_ID,
-    "--plan-title",
-    PLAN_TITLE,
+    "plan",
+    "run",
     "--plan-file",
     file,
-    "--delivery-kind",
-    "development",
-    "--project",
-    REMOTE_PROJECT.localProjectId,
-    "--branch-base",
-    "main",
-    "--branch-work",
-    `feature/${WORKFLOW_ID}`,
-    "--branch-target",
-    "main",
     "--operation",
     operation,
+    "--session-id",
+    COORDINATOR_ID,
     "--harness",
     sandbox.harness,
   ];
@@ -114,9 +101,9 @@ describe("built CLI remote workflow registration", () => {
     const sandbox = initializedSandbox(fixture);
     const file = writePlan(sandbox);
 
-    const result = sandbox.runJson(registerArgs(file, sandbox, "op-remote-workflow"));
+    const result = sandbox.runJson(runArgs(file, sandbox, "op-remote-workflow"));
     expect(result.exitCode, result.result.stderr).toBe(0);
-    expect(result.data).toEqual({ operationId: "op-remote-workflow", workflowId: WORKFLOW_ID });
+    expect(result.data).toMatchObject({ workflowId: PLAN_ID, planId: PLAN_ID });
     expect(rowCount(sandbox, "select count(*) as n from execution_workflows")).toBe(1);
     expect(rowCount(sandbox, "select count(*) as n from execution_collaboration_intents")).toBe(0);
     expect(rowCount(sandbox, "select count(*) as n from execution_plans")).toBe(1);
@@ -129,14 +116,17 @@ describe("built CLI remote workflow registration", () => {
     const file = writePlan(sandbox);
     rmSync(fixture.cachePath(sandbox));
 
-    const first = sandbox.runJson(registerArgs(file, sandbox, "op-remote-workflow-offline"));
+    const first = sandbox.runJson(runArgs(file, sandbox, "op-remote-workflow-offline"));
     expect(first.exitCode, first.result.stderr).toBe(0);
-    expect(first.data).toMatchObject({ workflowId: WORKFLOW_ID });
+    expect(first.data).toMatchObject({ workflowId: PLAN_ID });
     expect(rowCount(sandbox, "select count(*) as n from execution_workflows")).toBe(1);
 
-    const replay = sandbox.runJson(registerArgs(file, sandbox, "op-remote-workflow-offline"));
+    const replay = sandbox.runJson(runArgs(file, sandbox, "op-remote-workflow-offline"));
     expect(replay.exitCode, replay.result.stderr).toBe(0);
-    expect(replay.data).toEqual(first.data);
+    expect(replay.data).toEqual({
+      ...first.data,
+      binding: { ...(first.data.binding as Record<string, unknown>), replayed: true },
+    });
     expect(rowCount(sandbox, "select count(*) as n from execution_workflows")).toBe(1);
   });
 });

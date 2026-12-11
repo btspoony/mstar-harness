@@ -1,7 +1,7 @@
 /** Command-owned CLI subprocess coverage; fixture and assertion contracts are preserved. */
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as nodeOs from "node:os";
 import { join } from "node:path";
@@ -178,32 +178,19 @@ describe("mstar status findings-cleanup — issue-linkage gate over the issue st
   });
 });
 
-// ---------------------------------------------------------------------------
-// mstar status backlog-register / backlog-close — removed in G2b
-// ---------------------------------------------------------------------------
 
-describe("mstar status backlog-register / backlog-close — retired verbs name the replacement", () => {
-  for (const [verb, replacement] of [
-    ["backlog-register", "plan issue-add"],
-    ["backlog-close", "plan issue-close"],
+describe("mstar status — retired verbs resolve to their successor family", () => {
+  for (const [verb, family, successor] of [
+    ["backlog-register", "plan", "issue-add"],
+    ["backlog-close", "plan", "issue-close"],
+    ["archive-residuals", "plan", "issue-close"],
+    ["workflow-close", "workflow", "close"],
   ] as const) {
-    test(`${verb}: refuses with the migration path and writes no register (exit 1)`, () => {
-      withTempDir("mstar-slice4-cli-", (dir) => {
-        const result = runCli(["status", verb], { cwd: dir });
-        expect(cliEnvelope(result, "refused", "status.verb-retired").message).toContain(`mstar ${replacement}`);
-        expect(existsSync(join(dir, "projects"))).toBe(false);
-      });
+    test(`${verb} is no longer a status command; ${family} ${successor} resolves`, () => {
+      const retired = runCli(["status", verb]);
+      expect(retired.exitCode).toBe(2);
+      expect(cliEnvelope(retired, "usage", "command.invalid-input").message).toContain(`unknown command '${verb}'`);
+      expect(runCli([family, "--help"]).stdout).toContain(successor);
     });
   }
-});
-
-// ---------------------------------------------------------------------------
-// mstar status archive-residuals — removed (audit-004 cutover, re-pointed G2b)
-// ---------------------------------------------------------------------------
-
-describe("mstar status archive-residuals — removed command names the replacement", () => {
-  test("invocation errors and names the issue-store replacement (exit 1)", () => {
-    const result = runCli(["status", "archive-residuals"]);
-    expect(cliEnvelope(result, "refused", "status.verb-retired").message).toContain("mstar plan issue-close");
-  });
 });

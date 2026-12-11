@@ -13,7 +13,7 @@ import type { ExecutionIdentity } from "@mstar-harness/engine/kernel";
  * through the CLI, and plan prepare/progress/complete have no native tool yet.
  */
 export const IDENTITY_SUPPLIES =
-  "CLI: pass --session-id or set MSTAR_HOST_SESSION_ID (dsh shells also export DSH_SESSION_ID, which the CLI reads); MCP: pass sessionId on a connection launched with --trust-caller-session-id \u2014 the shipped dsh and omp launcher rows pass it, and there the value is a bearer identity that selects the caller's own coordinator binding; on a connection that did not opt in, use the dsh native tool that covers the operation (plan bind, audit report validation and execution clear) or run the CLI command";
+  "CLI: pass --session-id or set MSTAR_HOST_SESSION_ID (dsh shells also export DSH_SESSION_ID, which the CLI reads); MCP: pass sessionId on a connection launched with --trust-caller-session-id \u2014 the shipped dsh and omp launcher rows pass it, and there the value is a bearer identity that selects the caller's own coordinator binding; on a connection that did not opt in, use the dsh native tool that covers the operation (workflow resume, audit report validation and execution clear) or run the CLI command";
 
 /**
  * Where a caller reads each execution token kind a CLI `--expect` may need, in
@@ -33,10 +33,10 @@ export const TOKEN_SUPPLIES = {
 /**
  * The one wire-format sentence for `--session-ref`: the transport the engine
  * parser accepts (prefix + base64url JSON) and the exact field set it
- * validates, matching the `plan bind` receipt's session object.
+ * validates, matching the `workflow resume` receipt's session object.
  */
 export const SESSION_REF_SUPPLIES =
-  "the active session reference returned by the `plan bind` receipt: wire format exec-session-v1:<base64url JSON carrying storeId, epoch, workflowId, role, sessionId>";
+  "the active session reference returned by the `workflow resume` receipt: wire format exec-session-v1:<base64url JSON carrying storeId, epoch, workflowId, role, sessionId>";
 
 /**
  * Stamp the shell-transport leaf fact (#548) onto a coordinator REGISTRATION

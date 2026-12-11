@@ -301,7 +301,7 @@ type PublicationResolution =
 
 /** see packages/commands/src/families/pr-review.impl.ts (execute) — a post refusal names the caller's spelling and keeps the selected inputs for its retry. */
 function addressedForPost(envelope: CommandEnvelope<never>, command: ReviewCommand, inputs: { provider: string; findings: string | undefined; bodyFile: string | undefined }): CommandEnvelope<never> {
-  const legacy = "mstar pr-review post";
+  const legacy = "mstar pr review post";
   const recovery = typeof envelope.details?.recovery === "string" ? envelope.details.recovery.split(legacy).join(command.cli) : undefined;
   return {
     ...envelope,
@@ -344,7 +344,7 @@ async function resolvePublicationState(input: {
       command: command.id, status: "refused", code: `${command.id}.replay-unverified`, exitCode: 1,
       message,
       details: { pr: plan.pr, commitId: plan.commitId, receipt: receipt.path, ...detail },
-      recovery: "Inspect the pull request's reviews for this head, then rerun with that commit and the same answer: mstar pr-review post --pr <number> --body-file <review-file> --provider <id> --findings <file.json> --replay-head <sha> --replay present, or mstar pr-review post --pr <number> --body-file <review-file> --provider <id> --findings <file.json> --replay-head <sha> --replay absent. Keep the original provider and findings values, and omit --findings when the publication has none.",
+      recovery: "Inspect the pull request's reviews for this head, then rerun with that commit and the same answer: mstar pr review post --pr <number> --body-file <review-file> --provider <id> --findings <file.json> --replay-head <sha> --replay present, or mstar pr review post --pr <number> --body-file <review-file> --provider <id> --findings <file.json> --replay-head <sha> --replay absent. Keep the original provider and findings values, and omit --findings when the publication has none.",
     }), command, { provider: input.provider, findings: input.findings, bodyFile: input.bodyFile }),
   });
   // see packages/commands/src/families/pr-review.impl.ts (execute) — the operator's
@@ -378,7 +378,7 @@ async function resolvePublicationState(input: {
 
 function reidentified(envelope: CommandEnvelope, command: ReviewCommand): CommandEnvelope {
   if (envelope.status === "ok") return envelope;
-  const legacy = "pr-review.post";
+  const legacy = "pr.review.post";
   const code = envelope.code.startsWith(`${legacy}.`) ? `${command.id}${envelope.code.slice(legacy.length)}` : envelope.code;
   const recovery = `GitHub authentication and access to the requested pull request must be valid. Run ${command.cli} --pr <number> --body-file <review-file>.`;
   return { ...envelope, command: command.id, code, details: { ...envelope.details, recovery } };
@@ -552,7 +552,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext, com
       const file = abs(context.cwd, need(input.reportFile, "report file"));
       if (!existsSync(file)) throw new Error(`report file not found: ${file}`);
       const result = validatePrReviewReport(readFileSync(file, "utf8"));
-      return result.ok ? ok(id, result) : refusalEnvelope({ command: id, status: "refused", code: `${id}.invalid`, exitCode: 1, message: "PR-review report validation failed", details: { violations: result.violations } , recovery: "Correct each listed violation in the saved report. Run mstar pr-review validate-report <report-file>."});
+      return result.ok ? ok(id, result) : refusalEnvelope({ command: id, status: "refused", code: `${id}.invalid`, exitCode: 1, message: "PR-review report validation failed", details: { violations: result.violations } , recovery: "Correct each listed violation in the saved report. Run mstar review verify <report-file>."});
     }
     if (verb === "post") {
       // see skills/mstar-audit/references/pr-review.md — `gh` resolves the repository from the directory it runs in, so on a
@@ -600,7 +600,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext, com
       const { url, head, base } = resolved.value;
       const plan = planReviewPost({ url, headRefOid: head }, { body, comments });
       if (plan.pr !== Number(input.pr)) {
-        return refusalEnvelope({ command: id, status: "refused", code: `${id}.wrong-target`, exitCode: 1, message: `resolved PR ${plan.pr} does not match requested PR ${input.pr}` , recovery: "Select the pull request matching the resolved review target. Run mstar pr-review post --pr <number> --body-file <review.md>."});
+        return refusalEnvelope({ command: id, status: "refused", code: `${id}.wrong-target`, exitCode: 1, message: `resolved PR ${plan.pr} does not match requested PR ${input.pr}` , recovery: "Select the pull request matching the resolved review target. Run mstar pr review post --pr <number> --body-file <review.md>."});
       }
       // see skills/mstar-audit/references/pr-review.md (Replay) — the operator's
       // answer is evidence about ONE head commit: if the PR moved since that
@@ -610,7 +610,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext, com
           command: id, status: "refused", code: `${id}.replay-head-missing`, exitCode: 1,
           message: `--replay must name the head it reconciled, and this PR resolves head ${plan.commitId}`,
           details: { pr: plan.pr, currentHead: plan.commitId },
-          recovery: "Name the inspected head and the same answer: mstar pr-review post --pr <number> --body-file <review.md> --provider <id> --findings <file.json> --replay-head <sha> --replay <present|absent>. Omit --findings when the publication has none.",
+          recovery: "Name the inspected head and the same answer: mstar pr review post --pr <number> --body-file <review.md> --provider <id> --findings <file.json> --replay-head <sha> --replay <present|absent>. Omit --findings when the publication has none.",
         }), command, { provider: providerId, findings: input.findings, bodyFile: input.bodyFile });
       }
       if (input.replay !== undefined && input.replayHead !== plan.commitId) {
@@ -618,7 +618,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext, com
           command: id, status: "refused", code: `${id}.replay-head-mismatch`, exitCode: 1,
           message: `--replay applies to head ${input.replayHead ?? "(none given)"}, but this PR now resolves head ${plan.commitId}`,
           details: { pr: plan.pr, inspHead: input.replayHead ?? null, currentHead: plan.commitId },
-          recovery: "Inspect the reviews of the current head, then rerun with its commit, the same answer and the original provider and findings: mstar pr-review post --pr <number> --body-file <review.md> --provider <id> --findings <file.json> --replay-head <sha> --replay <present|absent>. Omit --findings when the publication has none.",
+          recovery: "Inspect the reviews of the current head, then rerun with its commit, the same answer and the original provider and findings: mstar pr review post --pr <number> --body-file <review.md> --provider <id> --findings <file.json> --replay-head <sha> --replay <present|absent>. Omit --findings when the publication has none.",
         }), command, { provider: providerId, findings: input.findings, bodyFile: input.bodyFile });
       }
       const [owner = "", repo = ""] = plan.ownerRepo.split("/", 2);
@@ -692,10 +692,10 @@ async function execute(verb: Verb, input: Input, context: InvocationContext, com
         if (postFailure.cause === "rejected") {
           return addressedForPost(refusalEnvelope({ command: id, status: "refused", code: `${id}.rejected`, exitCode: 1, message: postFailure.detail,
             details: { status: postFailure.status, pr: plan.pr, commitId: plan.commitId },
-            recovery: "The forge rejected this review request and no review was created. Correct the request or its access, then rerun. Run mstar pr-review post --pr <number> --body-file <review.md>." }), command, { provider: providerId, findings: input.findings, bodyFile: input.bodyFile });
+            recovery: "The forge rejected this review request and no review was created. Correct the request or its access, then rerun. Run mstar pr review post --pr <number> --body-file <review.md>." }), command, { provider: providerId, findings: input.findings, bodyFile: input.bodyFile });
         }
         return addressedForPost(refusalEnvelope({ command: id, status: "refused", code: `${id}.${postFailure.cause}`, exitCode: 1, message: postFailure.detail,
-          recovery: "GitHub authentication and access to the requested pull request must be valid. Run mstar pr-review post --pr <number> --body-file <review.md>." }), command, { provider: providerId, findings: input.findings, bodyFile: input.bodyFile });
+          recovery: "GitHub authentication and access to the requested pull request must be valid. Run mstar pr review post --pr <number> --body-file <review.md>." }), command, { provider: providerId, findings: input.findings, bodyFile: input.bodyFile });
       }
       receipt.write("completed", response.value.reviewUrl);
       return ok(id, { posted: true, comments: "posted", review_url: response.value.reviewUrl || "(gh response)" });
@@ -710,7 +710,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext, com
       if (unnamedWorktree !== undefined) return unnamedWorktree;
       const worktreePath = path.resolve(abs(context.cwd, need(input.worktreePath, "--path")));
       const sidecarPath = path.join(path.dirname(worktreePath), `.${path.basename(worktreePath)}.prreview.json`);
-      if (!existsSync(sidecarPath)) throw new Error(`no setup sidecar found at ${sidecarPath} - run pr-review worktree-setup first`);
+      if (!existsSync(sidecarPath)) throw new Error(`no setup sidecar found at ${sidecarPath} - run review prepare first`);
       const sidecar = JSON.parse(readFileSync(sidecarPath, "utf8")) as { reviewBranch?: string; repoRoot?: string; reportSaved?: boolean; diffFileDev?: number; diffFileIno?: string; diffFileMtimeMs?: number };
       const branch = sidecar.reviewBranch ?? "";
       if (branch === "" ? input.branch !== "" : input.branch !== branch) throw new Error(`--branch does not match the recorded review branch ${JSON.stringify(branch)} - refusing to delete a foreign branch`);

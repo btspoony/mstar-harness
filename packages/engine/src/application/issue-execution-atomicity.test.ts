@@ -460,7 +460,7 @@ describe("execution-issue-atomicity: the composers of one collaboration effect",
     );
     const message = (failure as Error).message;
     expect(JSON.stringify({ message, details: (failure as { details: unknown }).details })).not.toContain(secret);
-    expect(message).toContain("Invalid residual-add entries; correct each reported problem, then retry through mstar plan issue-add.");
+    expect(message).toContain("Invalid residual-add entries; correct each reported problem, then recovery: mstar plan issue-add.");
     expect(await issueFacts(context)).toEqual(before);
 
     const corrected = deriveResidualEntries(

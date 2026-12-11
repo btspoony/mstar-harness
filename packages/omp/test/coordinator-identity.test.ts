@@ -261,7 +261,7 @@ describe("prerequisite identity — coordinator identity adapter input", () => {
 });
 
 describe("prerequisite identity — managed coordinator bind transport classifier", () => {
-  const bindCommand = "mstar plan bind --workflow fixture-iteration";
+  const bindCommand = "mstar workflow resume --workflow fixture-iteration";
 
   test("a bare or namespaced shell coordinator bind is refused before execution with a redirect to the tool", () => {
     for (const toolName of ["bash", "functions.bash"]) {
@@ -274,7 +274,7 @@ describe("prerequisite identity — managed coordinator bind transport classifie
   test("unrelated shell calls and unsupported tool identities are left untouched", () => {
     for (const [toolName, input] of [
       ["bash", { command: "git status" }],
-      ["bash", { command: "mstar plan bind --resume-ref ref-change" }],
+      ["bash", { command: "mstar workflow resume --resume-ref ref-change" }],
       ["bash", { command: "true" }],
       ["bash", { command: 42 }],
       ["bash", "not-an-object"],
@@ -286,28 +286,28 @@ describe("prerequisite identity — managed coordinator bind transport classifie
     }
   });
 
-  test("every plan bind without --resume-ref is the managed write, short form included", () => {
+  test("every workflow resume without --resume-ref is the managed bind, short form included", () => {
     for (const command of [
-      "mstar plan bind --workflow wf-a --plan plan-a --session-id s",
-      "mstar plan bind --workflow wf-a",
-      "mstar plan bind",
+      "mstar workflow resume --workflow wf-a --plan plan-a --session-id s",
+      "mstar workflow resume --workflow wf-a",
+      "mstar workflow resume",
     ]) {
       expect({ command, block: classifyCoordinatorShellCall({ toolName: "bash", input: { command } })?.block }).toEqual({ command, block: true });
     }
-    for (const command of ["mstar plan bind --resume-ref ref-change", "mstar plan bind --resume-ref=ref-change"]) {
+    for (const command of ["mstar workflow resume --resume-ref ref-change", "mstar workflow resume --resume-ref=ref-change"]) {
       expect({ command, result: classifyCoordinatorShellCall({ toolName: "bash", input: { command } }) }).toEqual({ command, result: undefined });
     }
   });
 
   test("a help word consumed as an option value is a bind, not the informational form", () => {
     for (const command of [
-      "mstar plan bind --workflow --help",
-      "mstar plan bind --operation -h",
-      "mstar plan bind --harness /tmp/x --workflow --help",
+      "mstar workflow resume --workflow --help",
+      "mstar workflow resume --operation -h",
+      "mstar workflow resume --harness /tmp/x --workflow --help",
     ]) {
       expect({ command, block: classifyCoordinatorShellCall({ toolName: "bash", input: { command } })?.block }).toEqual({ command, block: true });
     }
-    for (const command of ["mstar plan bind --workflow wf-a --help", "mstar plan bind -h"]) {
+    for (const command of ["mstar workflow resume --workflow wf-a --help", "mstar workflow resume -h"]) {
       expect({ command, result: classifyCoordinatorShellCall({ toolName: "bash", input: { command } }) }).toEqual({ command, result: undefined });
     }
   });
@@ -321,10 +321,10 @@ describe("prerequisite identity — managed coordinator bind transport classifie
 
   test("a bind is recognized by the command it runs, through env prefixes and joined commands", () => {
     for (const command of [
-      "mstar plan bind --workflow fixture-iteration",
-      "mstar-harness plan bind --workflow fixture-iteration",
-      "MSTAR_QUIET=1 mstar plan bind --workflow wf-a",
-      "cd /tmp && mstar plan bind --workflow wf-a; echo done",
+      "mstar workflow resume --workflow fixture-iteration",
+      "mstar-harness workflow resume --workflow fixture-iteration",
+      "MSTAR_QUIET=1 mstar workflow resume --workflow wf-a",
+      "cd /tmp && mstar workflow resume --workflow wf-a; echo done",
     ]) {
       expect({ command, block: classifyCoordinatorShellCall({ toolName: "bash", input: { command } })?.block }).toEqual({
         command,
@@ -335,20 +335,20 @@ describe("prerequisite identity — managed coordinator bind transport classifie
 
   test("a managed bind on an observed `cd … &&` line is refused, and the reason names the already-bound case", () => {
     const command =
-      "cd /repo && mstar plan bind --workflow W --file F --worktree-path P --working-branch B";
+      "cd /repo && mstar workflow resume --workflow W --file F --worktree-path P --working-branch B";
     const refusal = classifyCoordinatorShellCall({ toolName: "bash", input: { command } });
     expect(refusal?.block).toBe(true);
-    expect(refusal?.reason).toContain("plan show");
+    expect(refusal?.reason).toContain("plan status");
   });
 
   test("the same words as data — a quoted argument, a comment, a doc line — are left untouched", () => {
     for (const command of [
       'echo "plan bind --workflow"',
-      `printf '%s\\n' 'mstar plan bind --workflow'`,
-      "# mstar plan bind --workflow fixture-iteration",
+      `printf '%s\\n' 'mstar workflow resume --workflow'`,
+      "# mstar workflow resume --workflow fixture-iteration",
       "git commit -m \"stop using plan bind --workflow\"",
       "grep -n 'plan bind --workflow' docs/plan.md",
-      "echo mstar plan bind --workflow",
+      "echo mstar workflow resume --workflow",
     ]) {
       expect({
         command,
@@ -406,7 +406,7 @@ describe("prerequisite identity — the active coordinator forms call the DB ver
       bound.deps,
     );
     expect({ ok: first.ok, code: first.code }).toEqual({ ok: true, code: "bound" });
-    expect(first.text).toContain("mstar plan show --workflow wf-a --plan <plan-id>");
+    expect(first.text).toContain("mstar plan status --workflow wf-a --plan <plan-id>");
     expect(first.text).toContain("no further bind is needed");
 
     const replayed = fakeAuthority({
@@ -418,7 +418,7 @@ describe("prerequisite identity — the active coordinator forms call the DB ver
       replayed.deps,
     );
     expect({ ok: again.ok, code: again.code }).toEqual({ ok: true, code: "replayed" });
-    expect(again.text).toContain("mstar plan show --workflow wf-a --plan <plan-id>");
+    expect(again.text).toContain("mstar plan status --workflow wf-a --plan <plan-id>");
     expect(again.text).toContain("no further bind is needed");
     expect(again.text).not.toContain(OPERATION_ID);
     expect(again.text).not.toContain("recorded");
@@ -679,7 +679,7 @@ describe("prerequisite identity — coordinator recovery under an ACTIVE executi
     // The engine's recovery travels with the refusal (the adapter needs no change
     // to surface it): the fact in the message, the exact CLI route in details.
     expect(result.text).toContain("a different --session-id");
-    expect(result.details.recovery).toContain("mstar session recover");
+    expect(result.details.recovery).toContain("mstar workflow resume --workflow");
     expect(result.details.recovery).toContain("--session-id");
   });
 

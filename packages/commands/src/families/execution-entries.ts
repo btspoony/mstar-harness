@@ -7,11 +7,11 @@ import { WORKFLOW_DELIVERY_KINDS, extractFrontmatterAndBody, parseDocumentFrontm
 import type { WorkflowSnapshot } from "@mstar-harness/engine/kernel";
 import { decodeExecutionSessionRef, derivePlanRegistration, readExecutionAuthority, readExecutionCleanupState, readExecutionPlanAdmission, readExecutionState, readLatestTransitionReceipt, readOperationReceipt } from "@mstar-harness/engine/workflow";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
-import { getExecutionLedgerCommandDefinitions } from "./execution-ledgers.js";
-import { getSessionCommandDefinitions } from "./session.js";
-import { authorityRecoveryHint, getStatusCommandDefinitions } from "./status.js";
-import { executePlan } from "./plan.js";
-import { executeWorkflow } from "./workflow.impl.js";
+import { executeWorkflowNoteCoverage } from "./execution-ledgers.js";
+import { executeSessionRecover } from "./session.js";
+import { authorityRecoveryHint, executeStatusWorkflowClose } from "./status.js";
+import { executePlan, completionEvidenceSchema } from "./plan.js";
+import { executeWorkflow, workflowRefusalNext } from "./workflow.impl.js";
 import type { WorkflowInput } from "./workflow.js";
 import { scopedNext, statusRead, type NavigationScope } from "./navigation.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
@@ -27,13 +27,13 @@ function statusReadRecovery(code: string, error: unknown): string {
   if (code === "coordination.workflow-not-found") return "Read the registered workflows with mstar status validate, then pass the owning --workflow and --plan.";
   if (code === "store.corrupt") return authorityRecoveryHint(code);
   if (code === "store.busy") return "Wait for the competing store writer to finish, then retry mstar plan status --plan <plan-id>.";
-  if (code === "store.not-initialized") return "Create the ACTIVE execution authority with mstar harness scaffold then mstar store init, then retry mstar plan status --plan <plan-id>.";
+  if (code === "store.not-initialized") return "Create the ACTIVE execution authority with mstar harness init then mstar store init, then retry mstar plan status --plan <plan-id>.";
   if (code === "store.not-active") return "Finish the reviewed activation with mstar store activate --manifest <migration.json> --operator <name>; resume an interrupted discard with mstar store init --discard-legacy, then retry mstar plan status --plan <plan-id>.";
   if (code === "execution.not-active") {
     const message = error instanceof Error ? error.message : "";
     return /staged|discard/i.test(message)
       ? "Finish the reviewed activation with mstar store activate --manifest <migration.json> --operator <name>, or resume the interrupted discard with mstar store init --discard-legacy, then retry mstar plan status --plan <plan-id>."
-      : "Create the ACTIVE execution authority with mstar harness scaffold then mstar store init, then retry mstar plan status --plan <plan-id>.";
+      : "Create the ACTIVE execution authority with mstar harness init then mstar store init, then retry mstar plan status --plan <plan-id>.";
   }
   if (code === "store.runtime-unsupported") return "Run mstar plan status with a runtime that provides native node:sqlite (Node.js >=24.18.0 on PATH); a retry that changes nothing reproduces this refusal.";
   if (code === "store.schema-unsupported") return "Preserve the store file and its sidecars, publish any collaboration rows through the release that wrote the store and verify the handoff, then initialize a fresh execution store and retry mstar plan status --plan <plan-id>.";
@@ -68,6 +68,55 @@ function usage(id: string, message: string, recovery?: string): CommandEnvelope<
 
 function refused(id: string, code: string, message: string, recovery: string, details: Record<string, unknown> = {}): CommandEnvelope<never> {
   return refusalEnvelope({ command: id, status: "refused", code, exitCode: 1, message, details, recovery });
+}
+
+/** see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The public resume owns its attestation repair: the same verb rerun without the rejected document. */
+function publicResumeRefusal(id: string, refusal: CommandEnvelope, input: Record<string, unknown>, workflow: string): CommandEnvelope {
+  const published = publicEnvelope(id, refusal);
+// see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The public resume owns its code family; the engine's reopen/discard codes stay internal.
+  const translated = published.status === "ok"
+    ? published
+    : published.code.startsWith("workflow.reopen-")
+      ? { ...published, code: published.code.replace("workflow.reopen-", "workflow.resume-") }
+      : published.code.startsWith("session.recover.")
+        ? { ...published, code: published.code.replace("session.recover.", "workflow.resume.") }
+        : published;
+  if (translated.status === "ok") return translated;
+  if (translated.code === "workflow.resume-retired-anchor") {
+    return { ...translated, next: [["mstar", "plan", "run", "--plan-file", "<absolute-plan.md>", ...(typeof input.harness === "string" ? ["--harness", input.harness] : [])]] };
+  }
+  if (translated.code === "ENOENT") {
+// see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The attestation document could not be read: the store read plus the corrected input is the repair.
+    return { ...translated, next: [["mstar", "status", "validate", ...(typeof input.harness === "string" ? ["--harness", input.harness] : [])]] };
+  }
+  if (!/attestation/.test(translated.code)) return translated;
+  const prior = typeof input.priorSession === "string" ? input.priorSession : "<holder-session-id>";
+  const next = [["mstar", "workflow", "resume", "--workflow", workflow, "--recover", "--prior-session", prior, "--reason", "<text>", "--operation", "<id>", ...(typeof input.harness === "string" ? ["--harness", input.harness] : [])]];
+  return { ...translated, next };
+}
+
+/** see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The public close owns its envelope: the transition supplies the facts, this entry supplies id and the safe continuation. */
+async function publicCloseRefusal(id: string, refusal: CommandEnvelope, workflow: string, input: Record<string, unknown>, context: InvocationContext): Promise<CommandEnvelope> {
+  const published = publicEnvelope(id, refusal);
+// see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The public resume owns its code family; the engine's reopen/discard codes stay internal.
+  const translated = published.status === "ok"
+    ? published
+    : published.code.startsWith("workflow.reopen-")
+      ? { ...published, code: published.code.replace("workflow.reopen-", "workflow.resume-") }
+      : published.code.startsWith("session.recover.")
+        ? { ...published, code: published.code.replace("session.recover.", "workflow.resume.") }
+        : published;
+  if (translated.status === "ok") return translated;
+  if (translated.code === "workflow.resume-retired-anchor") {
+    return { ...translated, next: [["mstar", "plan", "run", "--plan-file", "<absolute-plan.md>", ...(typeof input.harness === "string" ? ["--harness", input.harness] : [])]] };
+  }
+  const next = await workflowRefusalNext(translated.code, translated.details, workflow, input, context);
+  return next === undefined ? translated : { ...translated, next };
+}
+
+/** see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — A composed internal operation keeps its code, details and recovery; only the owning public id is published. */
+function publicEnvelope(id: string, envelope: CommandEnvelope): CommandEnvelope {
+  return envelope.command === id ? envelope : { ...envelope, command: id };
 }
 
 /** The one invocation scope: a continuation carries the root and identity this call resolved. see packages/commands/src/families/navigation.ts */
@@ -173,14 +222,14 @@ const planRunInput = z.object({
   findingsCleanup: z.enum(["zero-residual", "allow-residual"]).optional(),
   harness: z.string().optional(),
   operation: z.string().min(1).optional(),
-});
+}).strict();
 
 const planStatusInput = z.object({
   plan: z.string().min(1),
   workflow: z.string().min(1).optional(),
   harness: z.string().optional(),
   mode: z.enum(["zero-residual", "allow-residual"]).optional(),
-});
+}).strict();
 
 const planDoneInput = z.object({
   plan: z.string().min(1),
@@ -192,13 +241,13 @@ const planDoneInput = z.object({
   harness: z.string().optional(),
   operation: z.string().min(1).optional(),
   sessionRef: z.string().min(1).optional(),
-});
+}).strict();
 
 const workflowStatusInput = z.object({
   workflow: z.string().min(1),
   plan: z.string().min(1).optional(),
   harness: z.string().optional(),
-});
+}).strict();
 
 const workflowResumeInput = z.object({
   workflow: z.string().min(1).optional(),
@@ -211,7 +260,7 @@ const workflowResumeInput = z.object({
   unowned: z.boolean().optional(),
   attestation: z.string().min(1).optional(),
   harness: z.string().optional(),
-});
+}).strict();
 
 const workflowCloseInput = z.object({
   workflow: z.string().min(1).optional(),
@@ -220,31 +269,15 @@ const workflowCloseInput = z.object({
   harness: z.string().optional(),
   operation: z.string().min(1).optional(),
   sessionRef: z.string().min(1).optional(),
-});
+}).strict();
 
 const workflowCleanupInput = z.object({
   workflow: z.string().min(1).optional(),
   reason: z.string().min(1),
   harness: z.string().optional(),
   operation: z.string().min(1).optional(),
-});
+}).strict();
 
-function definitionsById(): Map<string, CommandDefinition> {
-  return new Map(
-    [
-      ...getSessionCommandDefinitions(),
-      ...getStatusCommandDefinitions(),
-      ...getExecutionLedgerCommandDefinitions(),
-    ].map((definition) => [definition.id, definition]),
-  );
-}
-
-/** One delegated operation keeps its own receipt, CAS and refusal code. see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md */
-async function delegate(id: string, input: unknown, context: InvocationContext): Promise<CommandEnvelope> {
-  const definition = definitionsById().get(id);
-  if (definition === undefined) throw new Error(`composed command ${id} is not published`);
-  return definition.execute(input, context);
-}
 
 const stableOptions = (keys: readonly string[]) => keys.map((key) => ({
   key,
@@ -291,7 +324,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           registration = derivePlanRegistration({ harnessDir: resolved.root, plan: { ...(input.plan === undefined ? {} : { id: input.plan }), file: input.planFile } });
         } catch (error) {
           const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "workflow.register.title-constraint";
-          return refused(id, code, error instanceof Error ? error.message : String(error), "Correct the selected plan document or its declared id/title, then retry mstar plan run --plan-file <absolute-path>.");
+          return refused(id, code, error instanceof Error ? error.message : String(error), "Correct the selected plan document or its declared id/title, then retry mstar plan run --plan-file <absolute-plan.md>.");
         }
         const planId = registration.plan.id;
         const declared = declaredScalars(registration.plan.file);
@@ -352,7 +385,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         if (!replayExpected) {
           const quality = planQualityBar(readFileSync(registration.plan.file, "utf8"));
           if (!quality.ok) {
-            return refused(id, "plan.run-quality", "the selected plan document fails the plan quality bar", "Correct the reported plan violations, then retry mstar plan run --plan-file <absolute-path>.", { violations: quality.violations });
+            return refused(id, "plan.run-quality", "the selected plan document fails the plan quality bar", "Correct the reported plan violations, then retry mstar plan run --plan-file <absolute-plan.md>.", { violations: quality.violations });
           }
         }
         // The registration's replay identity is the INTENT: a caller-supplied
@@ -373,8 +406,8 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           ...(input.operation === undefined ? {} : { operation: input.operation }),
           ...(input.harness === undefined ? {} : { harness: input.harness }),
         };
-        const registrationResult = await executeWorkflow("workflow.register", registerInput, context);
-        if (registrationResult.status !== "ok") return registrationResult;
+        const registrationResult = await executeWorkflow("plan.run.register", registerInput, context);
+        if (registrationResult.status !== "ok") return publicEnvelope(id, registrationResult);
         const registrationData = "data" in registrationResult && typeof registrationResult.data === "object" && registrationResult.data !== null
           ? registrationResult.data as Record<string, unknown>
           : undefined;
@@ -387,12 +420,12 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         // The registration records the creator; the coordinator binding is what
         // the same-invocation preparation acts through, and repeating it is a replay.
         // see packages/commands/src/families/plan.ts
-        const binding = await executePlan("plan.bind", {
+        const binding = await executePlan("workflow.resume.bind", {
           workflow: workflowId,
           operation: `${operation}.bind`,
           ...(input.harness === undefined ? {} : { harness: input.harness }),
         }, context);
-        if (binding.status !== "ok") return binding;
+        if (binding.status !== "ok") return publicEnvelope(id, binding);
         let preparation: unknown;
         // The preparation payload is part of the operation identity: an identical
         // retry replays it, a changed payload gets a new id instead of colliding
@@ -418,7 +451,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
             ...(input.harness === undefined ? {} : { harness: input.harness }),
             operation: preparationOperation,
           }, context);
-          if (prepared.status !== "ok") return prepared;
+          if (prepared.status !== "ok") return publicEnvelope(id, prepared);
           preparation = withoutTokens(prepared.data);
         }
         const next = scopedNext([
@@ -446,6 +479,11 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
       description: "Read one plan row's authoritative state, progress and open-findings verdict plus the lawful next steps. Read-only; an ambiguous plan id refuses instead of selecting the most recent workflow.",
       async execute(raw, context) {
         const id = "plan.status";
+        for (const [key, flag] of [["protectWorktreePath", "--protect-worktree-path"], ["unprotectWorktreePath", "--unprotect-worktree-path"]] as const) {
+          if (raw !== null && typeof raw === "object" && key in raw) {
+            return usage(id, `${flag} is a keep-claim input; only plan prepare consumes it`, "Record or release the claim with mstar plan prepare --workflow <workflow-id> --plan <plan-id> --protect-worktree-path <absolute-path>, then read the row with mstar plan status --workflow <workflow-id> --plan <plan-id>.");
+          }
+        }
         const parsed = planStatusInput.safeParse(raw);
         if (!parsed.success) return usage(id, parsed.error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; "));
         const input = parsed.data;
@@ -465,7 +503,8 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
             return refused(id, code, error instanceof Error ? error.message : String(error), statusReadRecovery(code, error));
           }
           if (admission.kind === "absent") {
-            return refused(id, "coordination.plan-not-found", `plan ${input.plan} is not an ACTIVE plan row`, "Read the registered workflows with mstar status validate, then pass the owning --workflow and --plan.", { plan_id: input.plan });
+            const notFound = refused(id, "coordination.plan-not-found", `plan ${input.plan} is not an ACTIVE plan row`, "Read the registered workflows with mstar status validate, then pass the owning --workflow and --plan.", { plan_id: input.plan });
+            return { ...notFound, next: [["mstar", "status", "validate", "--harness", resolved.root]] };
           }
           if (admission.kind === "ambiguous") {
             return refused(id, "plan.status-ambiguous", `plan ${input.plan} resolves to ${admission.workflowIds.length} workflows`, "Read one of them with mstar plan status --workflow <workflow-id> --plan <plan-id>; the read never picks the most recent workflow.", { workflows: admission.workflowIds });
@@ -478,11 +517,13 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           workflows = "workflows" in data ? (data.workflows as Workflows) : [];
         } catch (error) {
           const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "plan.status-authority-unreadable";
-          return refused(id, code, error instanceof Error ? error.message : String(error), statusReadRecovery(code, error));
+          const denied = refused(id, code, error instanceof Error ? error.message : String(error), statusReadRecovery(code, error));
+          return code === "coordination.plan-not-found" ? { ...denied, next: [["mstar", "status", "validate", "--harness", resolved.root]] } : denied;
         }
         const matches = workflows.filter((workflow) => planRowOf(workflow, input.plan) !== undefined);
         if (matches.length === 0) {
-          return refused(id, "coordination.plan-not-found", `plan ${input.plan} is not a row of any selected workflow`, "Read the registered workflows with mstar status validate, then pass the owning --workflow and --plan.", { plan_id: input.plan });
+          const unowned = refused(id, "coordination.plan-not-found", `plan ${input.plan} is not a row of any selected workflow`, "Read the registered workflows with mstar status validate, then pass the owning --workflow and --plan.", { plan_id: input.plan });
+          return { ...unowned, next: [["mstar", "status", "validate", "--harness", resolved.root]] };
         }
         // A lawful iteration row beside its plan owner is not ambiguity: the read
         // selects the single plan-type owner, exactly as the shared admission
@@ -692,7 +733,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
             }
           }
         }
-        const completed = await executePlan("plan.complete", {
+        const completed = await executePlan("plan.done.record", {
           workflow: completionWorkflow,
           plan: input.plan,
           file: input.file,
@@ -703,7 +744,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           ...(input.operation === undefined ? {} : { operation: input.operation }),
           ...(input.sessionRef === undefined ? {} : { sessionRef: input.sessionRef }),
         }, context);
-        if (completed.status !== "ok") return completed;
+        if (completed.status !== "ok") return publicEnvelope(id, completed);
         // The completion receipt names the workflow it wrote; the delivery fact is
         // the workflow's OWN terminal receipt, never a presence check.
         // see packages/engine/src/kernel/contracts.ts
@@ -803,7 +844,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           }
           return refused(id, "coordination.workflow-not-found", `workflow ${input.workflow} is not registered in this execution authority`, "Read the registered workflows with mstar status validate, then select one of them.", { workflow_id: input.workflow });
         }
-        const coverageEnvelope = await delegate("workflow-note.coverage", { workflow: input.workflow, ...(input.harness === undefined ? {} : { harness: input.harness }) }, context);
+        const coverageEnvelope = await executeWorkflowNoteCoverage({ workflow: input.workflow, ...(input.harness === undefined ? {} : { harness: input.harness }) }, context);
         const coverage = coverageEnvelope.status === "ok"
           ? coverageEnvelope.data
           : { available: false, code: coverageEnvelope.code };
@@ -870,7 +911,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           if (input.workflow === undefined || input.operation === undefined || input.reason === undefined) return usage(id, "--recover keeps the recovery contract: workflow, operation and reason are required");
           const source = Number(input.priorSession !== undefined) + Number(input.unowned === true);
           if (source !== 1) return usage(id, "--recover takes exactly one of --prior-session or --unowned");
-          const recovered = await delegate("session.recover", {
+          const recovered = await executeSessionRecover({
             workflow: input.workflow,
             reason: input.reason,
             operation: input.operation,
@@ -879,21 +920,26 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
             ...(input.attestation === undefined ? {} : { attestation: input.attestation }),
             ...(input.harness === undefined ? {} : { harness: input.harness }),
           }, context);
-          if (recovered.status !== "ok") return recovered;
+          if (recovered.status !== "ok") return publicResumeRefusal(id, recovered, input, workflow ?? "<workflow-id>");
           return ok(id, { mode: "recover", workflowId: input.workflow, receipt: withoutTokens("data" in recovered ? recovered.data : undefined) }, recovered.next);
         }
         if (input.adopt === true) {
           if (input.priorSession !== undefined || input.unowned !== undefined) return usage(id, "--adopt takes no recovery field: it addresses a terminal header");
           if (input.reason === undefined) return usage(id, "--adopt requires --reason");
           if (workflow === undefined) return usage(id, "--adopt requires --workflow or --resume-ref");
-          const adopted = await executeWorkflow("workflow.adopt-terminal", {
+          const adopted = await executeWorkflow("workflow.resume.adopt", {
             workflow,
             reason: input.reason,
             ...(input.attestation === undefined ? {} : { attestation: input.attestation }),
             ...(input.operation === undefined ? {} : { operation: input.operation }),
             ...(input.harness === undefined ? {} : { harness: input.harness }),
           }, context);
-          if (adopted.status !== "ok") return adopted;
+          if (adopted.status !== "ok") {
+            const translated = publicResumeRefusal(id, adopted, input, workflow ?? "<workflow-id>");
+            return translated.code === "coordination.workflow-not-found" || translated.code === "workflow.resume-not-found"
+              ? { ...translated, next: [["mstar", "plan", "run", "--plan-file", "<absolute-plan.md>", ...(typeof input.harness === "string" ? ["--harness", input.harness] : [])]] }
+              : translated;
+          }
           return ok(id, { mode: "adopt", workflowId: workflow, receipt: withoutTokens("data" in adopted ? adopted.data : undefined) }, adopted.next);
         }
         if (input.priorSession !== undefined || input.unowned !== undefined || input.attestation !== undefined) {
@@ -914,10 +960,17 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         const operation = input.operation ?? randomUUID();
         const lifecycle = state?.status ?? terminal?.status;
         if (lifecycle === undefined) {
-          return refused(id, "coordination.workflow-not-found", `workflow ${workflow} is not registered in this execution authority`, "Register it with mstar plan run --plan-file <absolute-path>, then retry the resume.", { workflow_id: workflow });
+          return refused(id, "coordination.workflow-not-found", `workflow ${workflow} is not registered in this execution authority`, "Register it with mstar plan run --plan-file <absolute-plan.md>, then retry the resume.", { workflow_id: workflow });
         }
         if (lifecycle === "completed") {
-          return refused(id, "workflow.resume-completed", `workflow ${workflow} is completed and is never reopened or rebound`, "Register a replacement workflow with mstar plan run --plan-file <absolute-path>, then resume the new workflow.", { workflow_id: workflow, status: lifecycle });
+          const closed = refused(id, "workflow.resume-completed", `workflow ${workflow} is completed and is never reopened or rebound`, "Register a replacement workflow with mstar plan run --plan-file <absolute-plan.md>, then resume the new workflow.", { workflow_id: workflow, status: lifecycle });
+// see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The replacement restates the closed header's own route so the new registration keeps the delivery shape.
+          const branch = state?.branch as { base?: unknown; work?: unknown; target?: unknown } | undefined;
+          const anchor = (flag: string, value: unknown): string[] => (typeof value === "string" && value !== "" ? [flag, value] : []);
+          const policy = state?.completion_policy;
+          const deliveryKind = state?.delivery_kind;
+          const replacement = [...anchor("--delivery-kind", deliveryKind), ...anchor("--branch-base", branch?.base), ...anchor("--branch-work", branch?.work), ...anchor("--branch-target", branch?.target), ...anchor("--completion-policy", policy)];
+          return { ...closed, next: [["mstar", "plan", "run", "--plan-file", "<absolute-plan.md>", ...(resolved.root === undefined ? [] : ["--harness", resolved.root]), ...replacement]] };
         }
         const steps: Record<string, unknown> = {};
         if (lifecycle === "running" && input.reason !== undefined) {
@@ -930,9 +983,16 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
             // An unpinned retry locates the newest actual resume transition
             // READ-ONLY; only an exact reason match replays, and nothing is written.
             // see packages/engine/src/domains/workflow/execution-store.ts
+            if (decoded !== undefined) {
+              const authority = await readExecutionState({ harnessDir: resolved.root });
+              if (decoded.workflowId !== workflow || decoded.storeId !== authority.storeId || decoded.epoch !== authority.epoch
+                || decoded.sessionId !== context.sessionId) {
+                return refused(id, "workflow.resume-ref-mismatch", "resumeRef does not address this workflow, store/epoch and caller session", "Run mstar workflow resume --help, then pass the canonical --resume-ref for this workflow and caller, or omit it to bind without one.", { workflow_id: workflow });
+              }
+            }
             let latest;
             try {
-              latest = await readLatestTransitionReceipt({ harnessDir: resolved.root }, workflow, [".running", ".reopen"]);
+              latest = await readLatestTransitionReceipt({ harnessDir: resolved.root }, workflow);
             } catch (error) {
               const code = errorCodeOf(error) ?? "workflow.resume-receipt-unreadable";
               return refused(id, code, error instanceof Error ? error.message : String(error), code === "store.corrupt"
@@ -946,7 +1006,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
             return ok(id, {
               workflowId: workflow,
               status: "running",
-              steps: { replayedTransition: { kind: latest.operationId.endsWith(".running") ? "lifecycle" : "reopen", replayed: true, receipt: withoutTokens(latest.result) } },
+              steps: { replayedTransition: { kind: latest.kind, replayed: true, receipt: withoutTokens(latest.result) } },
               replayed: true,
             }, scopedNext([["mstar", "plan", "status", "--workflow", workflow, "--plan", "<plan-id>"]], scopeOf(context, input.harness)));
           }
@@ -965,29 +1025,29 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           const recordedReason = recorded !== null && typeof recorded.result === "object" && recorded.result !== null
             && "reason" in recorded.result ? recorded.result.reason : undefined;
           if (recorded === null || recorded.workflowId !== workflow || recordedReason !== input.reason) {
-            return usage(id, "--reason does not match the recorded transition's intent; a changed reason needs a new operation");
+            return usage(id, "--reason does not match the recorded transition's intent; a changed reason needs a new operation", "The lifecycle is already running; read the row with mstar plan status --workflow <workflow-id> --plan <plan-id>, or express the new effect under a fresh --operation.");
           }
           steps.replayedTransition = { kind: lifecycleReceipt !== null ? "lifecycle" : "reopen", replayed: true, receipt: withoutTokens(recorded.result) };
         }
         if (lifecycle === "paused") {
           if (input.reason === undefined) return usage(id, "a paused lifecycle needs --reason to return to running");
-          const resumed = await executeWorkflow("workflow.lifecycle", { workflow, status: "running", reason: input.reason, operation: `${operation}.running`, ...(input.harness === undefined ? {} : { harness: input.harness }) }, context);
-          if (resumed.status !== "ok") return resumed;
+          const resumed = await executeWorkflow("workflow.lifecycle.transition", { workflow, status: "running", reason: input.reason, operation: `${operation}.running`, ...(input.harness === undefined ? {} : { harness: input.harness }) }, context);
+          if (resumed.status !== "ok") return publicResumeRefusal(id, resumed, input, workflow ?? "<workflow-id>");
           steps.lifecycle = withoutTokens(resumed.data);
         }
         if (lifecycle === "failed" || lifecycle === "stopped") {
           if (input.reason === undefined) return usage(id, `a ${lifecycle} lifecycle needs --reason to reopen`);
-          const reopened = await executeWorkflow("workflow.reopen", { workflow, reason: input.reason, operation: `${operation}.reopen`, ...(input.harness === undefined ? {} : { harness: input.harness }) }, context);
-          if (reopened.status !== "ok") return reopened;
+          const reopened = await executeWorkflow("workflow.resume.reopen", { workflow, reason: input.reason, operation: `${operation}.reopen`, ...(input.harness === undefined ? {} : { harness: input.harness }) }, context);
+          if (reopened.status !== "ok") return publicResumeRefusal(id, reopened, input, workflow ?? "<workflow-id>");
           steps.reopen = withoutTokens(reopened.data);
         }
         // The bind uses the caller's own reference when one was supplied, so the
         // original plan.bind --resume-ref validation stays the authority.
         // see packages/commands/src/families/plan.ts
         const bound = decoded === undefined
-          ? await executePlan("plan.bind", { workflow, operation: `${operation}.bind`, ...(input.harness === undefined ? {} : { harness: input.harness }) }, context)
-          : await executePlan("plan.bind", { resumeRef: input.resumeRef!, operation: `${operation}.bind`, ...(input.harness === undefined ? {} : { harness: input.harness }) }, context);
-        if (bound.status !== "ok") return bound;
+          ? await executePlan("workflow.resume.bind", { workflow, operation: `${operation}.bind`, ...(input.harness === undefined ? {} : { harness: input.harness }) }, context)
+          : await executePlan("workflow.resume.bind", { resumeRef: input.resumeRef!, operation: `${operation}.bind`, ...(input.harness === undefined ? {} : { harness: input.harness }) }, context);
+        if (bound.status !== "ok") return publicResumeRefusal(id, bound, input, workflow ?? "<workflow-id>");
         steps.bind = withoutTokens(bound.data);
         const replayed = decoded !== undefined
           || ("data" in bound && typeof bound.data === "object" && bound.data !== null && "replayed" in bound.data && bound.data.replayed === true);
@@ -1016,7 +1076,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         if (workflow === undefined) return usage(id, "workflow selector or acquired workflow identity is required");
         if (input.outcome !== undefined) {
           if (input.reason === undefined) return usage(id, `--outcome ${input.outcome} requires --reason`);
-          const closed = await executeWorkflow("workflow.lifecycle", {
+          const closed = await executeWorkflow("workflow.lifecycle.transition", {
             workflow,
             status: input.outcome,
             reason: input.reason,
@@ -1024,17 +1084,17 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
             ...(input.harness === undefined ? {} : { harness: input.harness }),
             ...(input.sessionRef === undefined ? {} : { sessionRef: input.sessionRef }),
           }, context);
-          if (closed.status !== "ok") return closed;
+          if (closed.status !== "ok") return publicCloseRefusal(id, closed, workflow, input, context);
           return ok(id, { workflowId: workflow, status: input.outcome, outcome: input.outcome, receipt: withoutTokens(closed.data) }, scopedNext([["mstar", "status", "validate"]], scopeOf(context, input.harness)));
         }
-        const closed = await delegate("status.workflow-close", {
+        const closed = await executeStatusWorkflowClose({
           workflow,
           ...(input.reason === undefined ? {} : { reason: input.reason }),
           ...(input.operation === undefined ? {} : { operation: input.operation }),
           ...(input.harness === undefined ? {} : { harness: input.harness }),
           ...(input.sessionRef === undefined ? {} : { sessionRef: input.sessionRef }),
         }, context);
-        if (closed.status !== "ok") return closed;
+        if (closed.status !== "ok") return publicCloseRefusal(id, closed, workflow, input, context);
         const data = closed.data !== null && typeof closed.data === "object" ? closed.data as Record<string, unknown> : {};
         return ok(id, {
           workflowId: workflow,
@@ -1064,13 +1124,23 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         const input = parsed.data;
         const workflow = input.workflow ?? context.executionIdentity?.workflowId;
         if (workflow === undefined) return usage(id, "workflow selector or acquired workflow identity is required");
-        const discarded = await executeWorkflow("workflow.discard", {
+        const discarded = await executeWorkflow("workflow.cleanup.discard", {
           workflow,
           reason: input.reason,
           ...(input.operation === undefined ? {} : { operation: input.operation }),
           ...(input.harness === undefined ? {} : { harness: input.harness }),
         }, context);
-        if (discarded.status !== "ok") return discarded;
+        if (discarded.status !== "ok") {
+          const translated = publicEnvelope(id, discarded);
+// see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The public entry owns the published code family; the internal discard keeps its own.
+          if (translated.status !== "ok" && translated.code.startsWith("workflow.discard-")) {
+            const renamed = { ...translated, code: translated.code.replace("workflow.discard-", "workflow.cleanup-") };
+            const next = await workflowRefusalNext(renamed.code, renamed.details, workflow, input, context);
+            return next === undefined ? renamed : { ...renamed, next };
+          }
+          const next = await workflowRefusalNext(translated.code, translated.details, workflow, input, context);
+          return next === undefined ? translated : { ...translated, next };
+        }
         const scope = scopeOf(context, input.harness);
         return ok(id, { workflowId: workflow, deleted: true, receipt: withoutTokens(discarded.data) }, scopedNext(statusRead(scope, ["mstar", "status", "validate"]), scope));
       },

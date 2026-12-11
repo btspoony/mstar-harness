@@ -8,7 +8,6 @@ import { owningSkillFor } from "./owning-skills.js";
 const NO_SINGLE_OWNER_FAMILIES = [
   "dashboard",
   "doctor",
-  "migrate",
   "plugin",
   "workflow-note",
 ] as const;
@@ -55,9 +54,9 @@ describe("owning-skill table", () => {
 
   test("command override beats family default", () => {
     // plan family has no default; each verb is overridden from its former owner row.
-    expect(owningSkillFor("plan.show")).toBe("mstar-artifacts");
-    expect(owningSkillFor("plan.bind")).toBe("mstar-iteration");
-    expect(owningSkillFor("plan.complete")).toBe("mstar-artifacts");
+    expect(owningSkillFor("plan.status")).toBe("mstar-artifacts");
+    expect(owningSkillFor("workflow.resume")).toBe("mstar-artifacts");
+    expect(owningSkillFor("plan.done")).toBe("mstar-artifacts");
     expect(owningSkillFor("plan.progress")).toBe("mstar-sdd");
     expect(owningSkillFor("status.tech-debt")).toBe("mstar-project-governance");
     // store family default is mstar-conventions; collaboration commands override.

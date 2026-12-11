@@ -169,7 +169,7 @@ export function probePathOwnership(
       code: "path.unverifiable",
       severity: "medium",
       message: `cannot read the Git ignore verdict for ${target.path}`,
-      fix: `Confirm the path sits inside a readable Git checkout: run \`git -C ${anchor} check-ignore -v -- ${probePath}\`. Run mstar path check.`,
+      fix: `Confirm the path sits inside a readable Git checkout: run \`git -C ${anchor} check-ignore -v -- ${probePath}\`. Run mstar harness paths --check.`,
     };
   }
   if (ignored && checkoutRoot !== processRoot) {
@@ -178,7 +178,7 @@ export function probePathOwnership(
       code: "path.process-outside-control",
       severity: "high",
       message: `${target.path} is Git-ignored in the checkout ${checkoutRoot ?? "unknown"}, but ignored harness files belong to the control checkout ${processRoot ?? "unreadable"}`,
-      fix: `Keep ignored harness files in the control checkout: run mstar path check from ${processRoot ?? "the main worktree"}, or declare harness_dir in .mstarc.`,
+      fix: `Keep ignored harness files in the control checkout: run mstar harness paths --check from ${processRoot ?? "the main worktree"}, or declare harness_dir in .mstarc.`,
     };
   }
   if (!ignored && callerCheckoutRoot !== null && checkoutRoot !== null && checkoutRoot !== callerCheckoutRoot) {
@@ -187,7 +187,7 @@ export function probePathOwnership(
       code: "path.result-outside-worktree",
       severity: "high",
       message: `${target.path} is committable in the checkout ${checkoutRoot}, but the caller works in ${callerCheckoutRoot}`,
-      fix: `Write tracked results in the checkout that carries the target branch (the work/delivery worktree), not the control checkout. Run mstar path check.`,
+      fix: `Write tracked results in the checkout that carries the target branch (the work/delivery worktree), not the control checkout. Run mstar harness paths --check.`,
     };
   }
   return { ...facts, code: null, severity: null, message: null, fix: null };
@@ -205,7 +205,7 @@ export function pathOwnershipWarning(probe: PathOwnershipProbe): PathOwnershipWa
     code: "path.result-ignored",
     severity: "medium",
     message: `${probe.path} is a tracked-result location that Git ignores: content written there can never be committed or shared`,
-    fix: `Write results under .agents/<sub> (or another committable directory) or declare the dir with specs_dir / knowledge_dir / adr_dir in .mstarc. Run mstar path check.`,
+    fix: `Write results under .agents/<sub> (or another committable directory) or declare the dir with specs_dir / knowledge_dir / adr_dir in .mstarc. Run mstar harness paths --check.`,
   };
 }
 

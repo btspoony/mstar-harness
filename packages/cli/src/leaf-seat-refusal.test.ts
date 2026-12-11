@@ -3,12 +3,11 @@
  * commander → command adapter → `executeCommand` → family stamp → engine.
  *
  * `DSH_MSTAR_LEAF_SEAT=1` (what the dsh shell exports for a leaf seat) must make
- * a coordinator REGISTRATION verb refuse with the engine's own
+ * the coordinator REGISTRATION entry (`plan run`) refuse with the engine's own
  * `coordination.leaf-seat` refusal; without the marker the same argv passes the
- * identity boundary and registers. The leaf case fails when `withLeafSeat(...)`
- * is removed from the exercised family (`workflow.register` in
- * `packages/commands/src/families/workflow.ts`), so this pins the family-side
- * stamp the identity-resolution tests cannot.
+ * identity boundary and registers. The leaf case fails when plan.run's leaf
+ * guard is removed, so this pins the stamp the identity-resolution tests cannot.
+ * see packages/commands/src/families/execution-entries.ts (plan.run)
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
@@ -35,6 +34,7 @@ afterEach(() => {
   }
 });
 
+/** The plan document's id, which is also the registered workflow id. see packages/commands/src/families/execution-entries.ts (plan.run) */
 const PLAN_ID = "plan-leaf";
 const PLAN_TITLE = "Leaf plan";
 
@@ -55,8 +55,8 @@ async function fixture(): Promise<{ base: string; root: string }> {
   const base = mkdtempSync(join(tmpdir(), "mstar-cli-leaf-seat-"));
   const root = join(base, ".mstar");
   mkdirSync(join(root, "plans"), { recursive: true });
-  // The registered document is the registration authority: its H1 title and the
-  // `plan_id` header must be the ids the argv declares.
+  // The document is the registration authority for the plan id and title.
+  // see packages/commands/src/families/execution-entries.ts (plan.run derives both from it)
   writeFileSync(join(root, "plans", `${PLAN_ID}.md`), planFrontMatter(PLAN_ID, `# ${PLAN_TITLE}
 `));
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd: base });
@@ -89,17 +89,13 @@ function invocation({ base, root }: { base: string; root: string }): InvocationC
   };
 }
 
-/** The shipped registration verb, spelled exactly as an operator's shell would. */
-function registerArgv({ root }: { root: string }): string[] {
+/** The shipped registration entry, spelled as an operator's shell would. see packages/commands/src/families/execution-entries.ts (plan.run options) */
+function planRunArgv({ root }: { root: string }): string[] {
   return [
-    "workflow", "register",
-    "--workflow", "wf-leaf",
-    "--plan-id", PLAN_ID,
-    "--plan-title", PLAN_TITLE,
+    "plan", "run",
     "--plan-file", join(root, "plans", `${PLAN_ID}.md`),
-    "--delivery-kind", "development",
-    "--branch-base", "main",
-    "--branch-work", "feature/wf-leaf",
+    "--plan", PLAN_ID,
+    "--branch-work", "feature/plan-leaf",
     "--branch-target", "main",
     "--harness", root,
   ];
@@ -131,24 +127,26 @@ async function runRegisteredCli(argv: readonly string[], context: InvocationCont
   return JSON.parse(lines.join("")) as Record<string, unknown>;
 }
 
-async function registerCoordinator(fixtureRoot: { base: string; root: string }): Promise<void> {
+async function registerPlan(fixtureRoot: { base: string; root: string }): Promise<void> {
   resetIdentityChannels();
   process.env.MSTAR_HOST_SESSION_ID = "coordinator-session";
-  const envelope = await runRegisteredCli(registerArgv(fixtureRoot), invocation(fixtureRoot));
+  const envelope = await runRegisteredCli(planRunArgv(fixtureRoot), invocation(fixtureRoot));
   expect(envelope.status).toBe("ok");
 }
 
 describe("the shell leaf marker refuses a coordinator registration through the registered CLI", () => {
-  test("workflow.register with DSH_MSTAR_LEAF_SEAT=1 ends in the engine's coordination.leaf-seat refusal", async () => {
+  test("plan run with DSH_MSTAR_LEAF_SEAT=1 ends in the engine's coordination.leaf-seat refusal before any store write", async () => {
     const fixtureRoot = await fixture();
     try {
       resetIdentityChannels();
       process.env.DSH_MSTAR_LEAF_SEAT = "1";
       process.env.MSTAR_HOST_SESSION_ID = "leaf-session";
-      const envelope = await runRegisteredCli(registerArgv(fixtureRoot), invocation(fixtureRoot));
+      const envelope = await runRegisteredCli(planRunArgv(fixtureRoot), invocation(fixtureRoot));
       expect({ status: envelope.status, code: envelope.code }).toEqual({ status: "refused", code: "coordination.leaf-seat" });
       // The engine's own refusal details, not a family-authored prose match.
       expect(envelope.details).toMatchObject({ leaf_seat: true });
+      const state = await readExecutionState({ harnessDir: fixtureRoot.root });
+      expect(state.data.workflows).toEqual([]);
     } finally {
       rmSync(fixtureRoot.base, { recursive: true, force: true });
     }
@@ -159,39 +157,16 @@ describe("the shell leaf marker refuses a coordinator registration through the r
     try {
       resetIdentityChannels();
       process.env.MSTAR_HOST_SESSION_ID = "coordinator-session";
-      const envelope = await runRegisteredCli(registerArgv(fixtureRoot), invocation(fixtureRoot));
+      const envelope = await runRegisteredCli(planRunArgv(fixtureRoot), invocation(fixtureRoot));
       expect(envelope.status).toBe("ok");
-      expect(envelope.data).toMatchObject({ workflowId: "wf-leaf" });
+      expect(envelope.data).toMatchObject({ workflowId: PLAN_ID });
     } finally {
       rmSync(fixtureRoot.base, { recursive: true, force: true });
     }
   });
 });
 
-describe("the leaf marker covers the new execution entries before any store write", () => {
-  test("plan run with DSH_MSTAR_LEAF_SEAT=1 refuses and registers no workflow", async () => {
-    const fixtureRoot = await fixture();
-    try {
-      resetIdentityChannels();
-      process.env.DSH_MSTAR_LEAF_SEAT = "1";
-      process.env.MSTAR_HOST_SESSION_ID = "leaf-session";
-      const planFile = join(fixtureRoot.root, "plans", `${PLAN_ID}.md`);
-      const envelope = await runRegisteredCli([
-        "plan", "run",
-        "--plan-file", planFile,
-        "--plan", PLAN_ID,
-        "--branch-work", "feature/leaf",
-        "--branch-target", "main",
-        "--harness", fixtureRoot.root,
-      ], invocation(fixtureRoot));
-      expect({ status: envelope.status, code: envelope.code }).toEqual({ status: "refused", code: "coordination.leaf-seat" });
-      const state = await readExecutionState({ harnessDir: fixtureRoot.root });
-      expect(state.data.workflows).toEqual([]);
-    } finally {
-      rmSync(fixtureRoot.base, { recursive: true, force: true });
-    }
-  });
-
+describe("the leaf marker covers the execution entries and leaves the workflow read open", () => {
   test("plan done refuses a leaf before its terminal replay or file read", async () => {
     const fixtureRoot = await fixture();
     try {
@@ -213,15 +188,15 @@ describe("the leaf marker covers the new execution entries before any store writ
   test("workflow status stays readable for a leaf connection", async () => {
     const fixtureRoot = await fixture();
     try {
-      await registerCoordinator(fixtureRoot);
+      await registerPlan(fixtureRoot);
       resetIdentityChannels();
       process.env.DSH_MSTAR_LEAF_SEAT = "1";
       process.env.MSTAR_HOST_SESSION_ID = "leaf-session";
       const envelope = await runRegisteredCli([
-        "workflow", "status", "--workflow", "wf-leaf", "--harness", fixtureRoot.root,
+        "workflow", "status", "--workflow", PLAN_ID, "--harness", fixtureRoot.root,
       ], invocation(fixtureRoot));
       expect(envelope.status).toBe("ok");
-      expect(envelope.data).toMatchObject({ workflow: { id: "wf-leaf", status: "running" } });
+      expect(envelope.data).toMatchObject({ workflow: { id: PLAN_ID, status: "running" } });
     } finally {
       rmSync(fixtureRoot.base, { recursive: true, force: true });
     }

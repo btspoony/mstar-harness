@@ -73,12 +73,12 @@ export function assertExecutionSelection(selection: ExecutionReadSelection | und
   const { workflowId, planId } = candidate;
   if (workflowId !== undefined && !isNonEmptyString(workflowId)) {
     throw invalidSelection(
-      "Invalid read selection: provide a non-empty workflow id. Inspect registered workflows with mstar status validate.",
+      "Invalid read selection: a non-empty workflow id is required. Inspect registered workflows with mstar status validate.",
       { workflow_id: workflowId },
     );
   }
   if (planId !== undefined && !isNonEmptyString(planId)) {
-    throw invalidSelection("Invalid read selection: provide a non-empty plan id. Inspect plan rows with mstar status validate.", { plan_id: planId });
+    throw invalidSelection("Invalid read selection: a non-empty plan id is required. Inspect plan rows with mstar status validate.", { plan_id: planId });
   }
   if (planId !== undefined && workflowId === undefined) {
     throw invalidSelection(

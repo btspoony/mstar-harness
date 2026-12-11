@@ -425,7 +425,7 @@ const NEXT_BIND =
 const NEXT_ACTIVE_RECOVER =
   'call `mstar_coordinator` with {operation:"recover", workflowId, …} under the current store authority from this session';
 const NEXT_REGISTERED_PLAN =
-"register the plan row through `mstar iteration register` under ACTIVE execution authority";
+"register the plan row through `mstar iteration run` under ACTIVE execution authority";
 const NEXT_LOCK_COMPASS = "lock the reviewed delivery compass, then re-run this checkpoint";
 const NEXT_REPAIR_COMPASS =
   "repair the registered pointer with `mstar workflow compass-ref --workflow <workflow-id> --compass <harness-relative-or-absolute-compass> --reason <why>`, then re-run this checkpoint";

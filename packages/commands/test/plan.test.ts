@@ -30,6 +30,12 @@ afterAll(() => {
   rmSync(HOME_ROOT, { recursive: true, force: true });
 });
 
+function evidenceFile(root: string, payload: Record<string, unknown>): string {
+  const file = path.join(root, "plan-evidence.json");
+  writeFileSync(file, JSON.stringify(payload));
+  return file;
+}
+
 function fixture() {
   const root = mkdtempSync(path.join(os.tmpdir(), "plan-command-"));
   roots.push(root);
@@ -85,7 +91,7 @@ function context(cwd: string, sessionId?: string): InvocationContext {
 }
 
 function definition(id: string) {
-  const found = getPlanCommandDefinitions().find((entry) => entry.id === id);
+  const found = getCommandDefinitions().find((entry) => entry.id === id);
   if (found === undefined) throw new Error(`Missing command definition: ${id}`);
   return found;
 }
@@ -102,16 +108,19 @@ function workflowTokenOf(created: { data: unknown }): ExecutionToken {
   return workflow.workflowToken as ExecutionToken;
 }
 
-/** The plan row inside a `plan.show` ExecutionRead envelope, narrowed at runtime. */
 function planRowOf(envelope: { status: string; data: unknown }): { id: string } {
-  if (envelope.status !== "ok" || envelope.data === null || typeof envelope.data !== "object" || !("data" in envelope.data)) {
-    throw new Error("plan.show returned no ExecutionRead payload");
+  if (envelope.status !== "ok" || envelope.data === null || typeof envelope.data !== "object" || !("plan" in envelope.data)) {
+    throw new Error("plan.status returned no plan row");
   }
-  const read = envelope.data.data;
-  if (read === null || typeof read !== "object" || !("plan" in read) || read.plan === null || typeof read.plan !== "object" || !("id" in read.plan)) {
-    throw new Error("plan.show returned no plan row");
-  }
-  return read.plan as { id: string };
+  const read = (envelope.data as { plan?: { id?: unknown } }).plan;
+  if (read === null || typeof read !== "object" || typeof read.id !== "string") throw new Error("plan.status returned no plan row");
+  return { id: read.id };
+}
+
+function boundReceipt(envelope: { status: string; data: unknown }): never {
+  const data = envelope.data as { steps?: { bind?: { data?: unknown } }; data?: unknown };
+  const receipt = data?.steps?.bind?.data ?? data?.data ?? envelope.data;
+  return receipt as never;
 }
 
 const NAVIGATION_STATUSES = ["Todo", "InProgress", "Blocked", "InReview", "Done"] as const;
@@ -139,8 +148,8 @@ async function navigationWorld() {
     operationId: "create-navigation-world",
   });
   const ctx = { ...context(data.root, "coordinator-a"), controlRoot: data.harness };
-  const bindInput = { workflow: data.workflow, harness: data.harness, expect: workflowTokenOf(created), operation: "bind-navigation" };
-  const bound = await definition("plan.bind").execute(bindInput as never, ctx);
+  const bindInput = { workflow: data.workflow, harness: data.harness, operation: "bind-navigation" };
+  const bound = await definition("workflow.resume").execute(bindInput as never, ctx);
   if (bound.status !== "ok") throw new Error(`fixture: navigation bind failed: ${JSON.stringify(bound)}`);
   return { ...data, storeContext, identity, created, ctx, bindInput, bound };
 }
@@ -185,8 +194,8 @@ async function reportOnlyWorld(status: "Todo" | "Done") {
     operationId: `create-report-${status.toLowerCase()}`,
   });
   const ctx = { ...context(data.root, "coordinator-a"), controlRoot: data.harness };
-  const bound = await definition("plan.bind").execute(
-    { workflow: data.workflow, harness: data.harness, expect: workflowTokenOf(created), operation: `bind-report-${status.toLowerCase()}` } as never,
+  const bound = await definition("workflow.resume").execute(
+    { workflow: data.workflow, harness: data.harness, operation: `bind-report-${status.toLowerCase()}` } as never,
     ctx,
   );
   if (bound.status !== "ok") throw new Error(`fixture: report-only bind failed: ${JSON.stringify(bound)}`);
@@ -226,46 +235,30 @@ describe("plan command family", () => {
 
   test("a plan verb that does not consume a keep-claim flag refuses it and names prepare", async () => {
     const world = activeFixture();
-    const refused = await definition("plan.show").execute(
+    const refused = await definition("plan.status").execute(
       { workflow: world.workflow, plan: world.plan, protectWorktreePath: path.join(world.root, "keep") },
       context(world.root, "coordinator-a"),
     );
     expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
     expect(refused.message).toContain("--protect-worktree-path");
     expect(refused.message).toContain("only plan prepare consumes it");
-    expect(refused.details?.recovery ?? "").toContain("mstar plan prepare --workflow <workflow-id> --plan <plan-id> --protect-worktree-path");
+    expect(recoveryOf(refused)).toContain("mstar plan prepare --workflow <workflow-id> --plan <plan-id> --protect-worktree-path");
   });
 
-  test("plan.complete publishes a lossless engine-compatible evidence shape", () => {
-    const definition = getCommandDefinitions().find(({ id }) => id === "plan.complete");
-    const contract = getCommandSchemas(getCommandDefinitions()).find(({ id }) => id === "plan.complete");
-    if (definition === undefined || contract === undefined) throw new Error("missing plan.complete contract");
-    const valid = {
-      workflow: "wf-plan",
-      plan: "plan-a",
-      evidence: {
-        evidence_paths: ["/repo/.mstar/plans/plan-a.md"],
-        qc: { decision: "Approve", reports: ["qc.md"], consolidated: "qc-consolidated.md", extraEngineField: true },
-        acceptance: { gate: "pm-acceptance", decision: "pass", report: "acceptance.md", extraEngineField: true },
-        extraEngineField: true,
-      },
-    };
+  test("plan.done publishes a lossless engine-compatible evidence shape", () => {
+    const definition = getCommandDefinitions().find(({ id }) => id === "plan.done");
+    const contract = getCommandSchemas(getCommandDefinitions()).find(({ id }) => id === "plan.done");
+    if (definition === undefined || contract === undefined) throw new Error("missing plan.done contract");
+    const valid = { workflow: "wf-plan", plan: "plan-a", file: "/repo/.mstar/plans/plan-a.evidence.json" };
     const parsed = definition.input.safeParse(valid);
     expect(parsed.success).toBe(true);
-    if (parsed.success) {
-      expect((parsed.data.evidence as Record<string, unknown>).evidence_paths).toEqual(valid.evidence.evidence_paths);
-      expect((parsed.data.evidence as Record<string, unknown>).extraEngineField).toBe(true);
-    }
-    expect(definition.input.safeParse({
-      ...valid,
-      evidence: { ...valid.evidence, qc: { ...valid.evidence.qc, reports: [] } },
-    }).success).toBe(false);
-    expect(definition.input.safeParse({ ...valid, evidence: { qc: {}, acceptance: {} } }).success).toBe(false);
-    expect(contract.input.properties).toHaveProperty("evidence");
-    expect(contract.payloadSchemas.evidence).toBeDefined();
-
+    if (parsed.success) expect(parsed.data.file).toBe(valid.file);
+    expect(definition.input.safeParse({ ...valid, evidence: { evidence_paths: [] } }).success).toBe(false);
+    expect(definition.input.safeParse({ plan: "plan-a" }).success).toBe(false);
+    expect(contract.input.properties).toHaveProperty("file");
+    expect(contract.payloadSchemas).toBeDefined();
     for (const verb of ["progress", "issue-add", "issue-close"] as const) {
-      expect(getPlanCommandDefinitions().find(({ id }) => id === `plan.${verb}`)?.payloads).toBeDefined();
+      expect(getCommandDefinitions().find(({ id }) => id === `plan.${verb}`)?.payloads).toBeDefined();
     }
   });
 
@@ -288,17 +281,13 @@ describe("plan command family", () => {
 
   test("bind requires runtime identity; the active route binds, reports progress and cannot bypass completion", async () => {
     const data = activeFixture();
-    const bindDefinition = definition("plan.bind");
+    const bindDefinition = definition("workflow.resume");
 
     // Identity and addressing are validated before any route work.
     const suppliedOnly = await bindDefinition.execute({ workflow: data.workflow, harness: data.harness, sessionId: "caller-chosen" } as never, context(data.root));
     expect(suppliedOnly).toMatchObject({ status: "usage", code: "command.invalid-input" });
     const rejectedPlanBind = await bindDefinition.execute({ workflow: data.workflow, plan: data.plan, harness: data.harness } as never, context(data.root, "runtime-coordinator"));
     expect(rejectedPlanBind).toMatchObject({ status: "usage", code: "command.invalid-input" });
-    const resumeWithoutIdentity = await bindDefinition.execute({ resumeRef: "exec-session-v1:e30", harness: data.harness } as never, context(data.root));
-    expect(resumeWithoutIdentity).toMatchObject({ status: "usage", code: "command.invalid-input" });
-    expect(resumeWithoutIdentity.message).toContain(IDENTITY_SUPPLIES);
-    expect(recoveryOf(resumeWithoutIdentity)).toContain("mstar plan bind --resume-ref <session-ref>");
 
     // The ACTIVE route: one active store, one running workflow, one coordinator.
     const storeContext = { harnessDir: data.harness };
@@ -328,12 +317,17 @@ describe("plan command family", () => {
     const workflowToken = workflowTokenOf(created);
     const ctx = { ...context(data.root, "runtime-coordinator"), controlRoot: data.harness };
 
-    const bound = await bindDefinition.execute({ workflow: data.workflow, harness: data.harness, expect: workflowToken, operation: "bind-coordinator" } as never, ctx);
+    const resumeWithoutIdentity = await bindDefinition.execute({ workflow: data.workflow, harness: data.harness } as never, context(data.root));
+    expect(resumeWithoutIdentity).toMatchObject({ status: "usage", code: "command.invalid-input" });
+    expect(resumeWithoutIdentity.message).toContain(IDENTITY_SUPPLIES);
+    expect(recoveryOf(resumeWithoutIdentity)).toContain("mstar workflow resume --resume-ref <session-ref>");
+
+    const bound = await bindDefinition.execute({ workflow: data.workflow, harness: data.harness, operation: "bind-coordinator" } as never, ctx);
     expect(bound.status).toBe("ok");
 
-    const shown = await definition("plan.show").execute({ workflow: data.workflow, plan: data.plan } as never, ctx);
+    const shown = await definition("plan.status").execute({ workflow: data.workflow, plan: data.plan } as never, ctx);
     expect(shown.status).toBe("ok");
-    if (shown.status !== "ok") throw new Error(`plan show failed: ${JSON.stringify(shown)}`);
+    if (shown.status !== "ok") throw new Error(`plan status failed: ${JSON.stringify(shown)}`);
     const shownRow = planRowOf(shown);
     expect(shownRow.id).toBe(data.plan);
 
@@ -349,15 +343,15 @@ describe("plan command family", () => {
   test("plan.bind shared admission refuses the retired execution and coordinator inputs", async () => {
     // The published contract no longer advertises the retired keys at all: a stricter
     // schema that still listed them would invite the request it refuses.
-    // see packages/commands/src/families/plan.ts (inputSchema)
-    const bindDescriptor = getCommandSchemas(getCommandDefinitions()).find(({ id }) => id === "plan.bind");
+    // see packages/commands/src/families/plan.ts (bindInputSchema)
+    const bindDescriptor = getCommandSchemas(getCommandDefinitions()).find(({ id }) => id === "workflow.resume");
     const published = bindDescriptor?.input as { properties?: Record<string, unknown> } | undefined;
     expect(published?.properties ?? {}).not.toHaveProperty("execution");
     expect(published?.properties ?? {}).not.toHaveProperty("coordinator");
     for (const field of ["execution", "coordinator"] as const) {
       for (const value of [true, false]) {
         const envelope = await executeCommand(
-          "plan.bind",
+          "workflow.resume",
           { workflow: "wf-plan", [field]: value },
           context(os.tmpdir()),
         );
@@ -365,7 +359,7 @@ describe("plan command family", () => {
         expect(envelope.message, `${field}=${String(value)}`).toContain(field);
         const details = envelope.details as { diagnostics?: Array<Record<string, unknown>>; recovery?: string } | undefined;
         expect(details?.diagnostics ?? [], `${field}=${String(value)}`).toContainEqual(expect.objectContaining({ code: "unrecognized_keys" }));
-        expect(details?.recovery ?? "", `${field}=${String(value)}`).toContain("mstar plan bind --workflow <workflow-id>");
+        expect(details?.recovery ?? "", `${field}=${String(value)}`).toContain("mstar workflow resume");
       }
     }
   });
@@ -402,7 +396,7 @@ describe("plan command family", () => {
 
     // `--workflow` alone is the whole coordinator bind.
     // see packages/commands/src/families/plan.ts (the active bind arm)
-    const short = await definition("plan.bind").execute(
+    const short = await definition("workflow.resume").execute(
       { workflow: data.workflow, harness: data.harness, operation: "bind-short" } as never,
       ctx,
     );
@@ -440,43 +434,33 @@ describe("plan command family", () => {
     const bind = {
       workflow: data.workflow,
       harness: data.harness,
-      expect: workflowToken,
+
       operation: "bind-coordinator",
     };
-    const first = await definition("plan.bind").execute(bind as never, ctx);
+    const first = await definition("workflow.resume").execute(bind as never, ctx);
     expect(first.status).toBe("ok");
 
-    const shortForm = await definition("plan.bind").execute(
+    const shortForm = await definition("workflow.resume").execute(
       { workflow: data.workflow, harness: data.harness, operation: "bind-short-form" } as never,
       context(data.root, "coordinator-a"),
     );
     expect(shortForm.status).toBe("ok");
 
-    const staleToken = await definition("plan.bind").execute({ ...bind, operation: "bind-stale" } as never, ctx);
-    expect(staleToken).toMatchObject({ status: "refused", code: "execution.stale-token", exitCode: 1 });
-    // see packages/engine/src/domains/workflow/execution-store.ts (assertExecutionToken): a stale token is repaired by re-reading.
-    expect(recoveryOf(staleToken)).toContain("mstar status validate");
-    expect(recoveryOf(staleToken)).toContain("--expect <current-token>");
-    expect(recoveryOf(staleToken)).toContain("mstar plan bind --workflow <workflow-id>");
-    expect(recoveryOf(staleToken)).not.toContain("--resume-ref");
+    const replay = await definition("workflow.resume").execute({ ...bind, operation: "bind-coordinator" } as never, ctx);
+    expect(replay.status).toBe("ok");
+    if (replay.status === "ok" && first.status === "ok") expect(replay.data).toMatchObject({ replayed: true, status: "running" });
 
-    // see packages/engine/src/domains/workflow/execution-store.ts (readCommittedOperation): a reused id with a new request conflicts.
-    const conflict = await definition("plan.bind").execute({ ...bind, expect: undefined, operation: "bind-coordinator" } as never, ctx);
-    expect(conflict).toMatchObject({ status: "refused", code: "execution.operation-conflict", exitCode: 1 });
-    expect(recoveryOf(conflict)).toContain("idempotency key");
-    expect(recoveryOf(conflict)).toContain("--operation <new-operation-id>");
-    expect(recoveryOf(conflict)).not.toContain("--resume-ref");
-    expect(recoveryOf(conflict)).not.toContain("mstar session recover");
+    const conflict = await definition("workflow.resume").execute({ ...bind, recover: true, operation: "bind-coordinator" } as never, ctx);
+    expect(conflict).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
 
-    const current = await readExecutionAuthority(storeContext, { workflowId: data.workflow });
-    const live = { ...bind, expect: current.token };
+    const live = bind;
 
-    const foreignHolder = await definition("plan.bind").execute(
+    const foreignHolder = await definition("workflow.resume").execute(
       { ...live, operation: "bind-foreign" } as never,
       { ...context(data.root, "coordinator-b"), controlRoot: data.harness },
     );
     expect(foreignHolder).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { holder: "coordinator-a" } });
-    expect(recoveryOf(foreignHolder)).toContain("mstar session recover");
+    expect(recoveryOf(foreignHolder)).toContain("mstar workflow resume --workflow <workflow-id> --prior-session");
     expect(recoveryOf(foreignHolder)).toContain("--prior-session <holder-session-id>");
     // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator): stop evidence precedes the recovery.
     expect(recoveryOf(foreignHolder)).toContain("stop or reload");
@@ -487,24 +471,24 @@ describe("plan command family", () => {
     } finally {
       suspended.close();
     }
-    const staleRow = await definition("plan.bind").execute({ ...live, operation: "bind-suspended" } as never, ctx);
+    const staleRow = await definition("workflow.resume").execute({ ...live, operation: "bind-suspended" } as never, ctx);
     expect(staleRow).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { row_state: "suspended" } });
-    expect(recoveryOf(staleRow)).toContain("mstar session recover");
+    expect(recoveryOf(staleRow)).toContain("mstar workflow resume --workflow <workflow-id> --prior-session");
     expect(recoveryOf(staleRow)).toContain("--session-id <new-session-id>");
-    expect(recoveryOf(staleRow)).toContain("mstar plan show --workflow <workflow-id> --plan <plan-id>");
+    expect(recoveryOf(staleRow)).toContain("mstar plan status --workflow <workflow-id> --plan <plan-id>");
     expect(recoveryOf(staleRow)).toContain("stop or reload this session");
     expect(recoveryOf(staleRow)).not.toContain("then bind");
 
-    const foreignCreator = await definition("plan.bind").execute(
+    const foreignCreator = await definition("workflow.resume").execute(
       { ...live, operation: "bind-foreign-creator" } as never,
       { ...context(data.root, "coordinator-b"), controlRoot: data.harness },
     );
     expect(foreignCreator).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { creator_session_id: "coordinator-a" } });
     expect(recoveryOf(foreignCreator)).toContain(
-      'mstar session recover --workflow <workflow-id> --prior-session <holder-session-id> --reason <text> --operation <id>',
+      'mstar workflow resume --workflow <workflow-id> --prior-session <holder-session-id> --reason <text> --operation <id>',
     );
     expect(recoveryOf(foreignCreator)).toContain("--session-id <new-session-id>");
-    expect(recoveryOf(foreignCreator)).toContain("mstar plan show --workflow <workflow-id> --plan <plan-id>");
+    expect(recoveryOf(foreignCreator)).toContain("mstar plan status --workflow <workflow-id> --plan <plan-id>");
     expect(recoveryOf(foreignCreator)).not.toContain("then bind");
     expect(recoveryOf(foreignCreator)).not.toContain("--unowned");
 
@@ -514,13 +498,13 @@ describe("plan command family", () => {
     } finally {
       ownerless.close();
     }
-    const noCreator = await definition("plan.bind").execute(
+    const noCreator = await definition("workflow.resume").execute(
       { ...live, operation: "bind-ownerless" } as never,
       { ...context(data.root, "coordinator-b"), controlRoot: data.harness },
     );
     expect(noCreator).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { coordinator_rows: 1, holder: "coordinator-a" } });
     expect(recoveryOf(noCreator)).toContain(
-      'mstar session recover --workflow <workflow-id> --prior-session <holder-session-id> --reason <text> --operation <id>',
+      'mstar workflow resume --workflow <workflow-id> --prior-session <holder-session-id> --reason <text> --operation <id>',
     );
     expect(recoveryOf(noCreator)).toContain("--session-id <new-session-id>");
     expect(recoveryOf(noCreator)).not.toContain("--unowned");
@@ -532,21 +516,21 @@ describe("plan command family", () => {
     } finally {
       rowless.close();
     }
-    const rowlessCreator = await definition("plan.bind").execute(
+    const rowlessCreator = await definition("workflow.resume").execute(
       { ...live, operation: "bind-rowless-creator" } as never,
       { ...context(data.root, "coordinator-b"), controlRoot: data.harness },
     );
     expect(rowlessCreator).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { creator_session_id: "coordinator-z" } });
     expect(rowlessCreator.details).not.toHaveProperty("holder");
     expect(recoveryOf(rowlessCreator)).toContain(
-      "mstar session recover --workflow <workflow-id> --unowned --reason <text> --operation <id>",
+      "mstar workflow resume --workflow <workflow-id> --unowned --reason <text> --operation <id>",
     );
     expect(recoveryOf(rowlessCreator)).toContain("--session-id <new-session-id>");
     expect(rowlessCreator.next?.[0]).toContain("--unowned");
     expect(rowlessCreator.next?.[0]).not.toContain("--prior-session");
   });
 
-  test("plan bind names the lifecycle repair for a terminated workflow", async () => {
+  test("plan bind resumes a paused or stopped workflow on the same entry", async () => {
     for (const status of ["paused", "stopped"] as const) {
       const data = activeFixture();
       const storeContext = { harnessDir: data.harness };
@@ -569,8 +553,8 @@ describe("plan command family", () => {
         operationId: "create-lifecycle-workflow",
       });
       const ctx = { ...context(data.root, "coordinator-a"), controlRoot: data.harness };
-      const bound = await definition("plan.bind").execute(
-        { workflow: data.workflow, harness: data.harness, expect: workflowTokenOf(created), operation: "bind-lifecycle" } as never,
+      const bound = await definition("workflow.resume").execute(
+        { workflow: data.workflow, harness: data.harness, operation: "bind-lifecycle" } as never,
         ctx,
       );
       if (bound.status !== "ok") throw new Error(`fixture: bind failed: ${JSON.stringify(bound)}`);
@@ -580,20 +564,12 @@ describe("plan command family", () => {
         operationId: `lifecycle-${status}`,
         operation: { kind: "lifecycle", status, reason: "fixture lifecycle" },
       });
-      const refused = await definition("plan.bind").execute(
-        { workflow: data.workflow, harness: data.harness, operation: "bind-terminal" } as never,
+      const refused = await definition("workflow.resume").execute(
+        { workflow: data.workflow, harness: data.harness, reason: "repair the terminated lifecycle", operation: "bind-terminal" } as never,
         ctx,
       );
-      expect(refused, status).toMatchObject({ status: "refused", code: "coordination.invalid-transition", details: { status } });
-      expect(recoveryOf(refused), status).toContain(
-        status === "paused"
-          ? "mstar workflow lifecycle --workflow <workflow-id> --status running"
-          : "mstar workflow reopen --workflow <workflow-id> --reason <text>",
-      );
-      expect(recoveryOf(refused), status).not.toContain("mstar plan bind");
-      expect(refused.next?.[0]?.join(" "), status).not.toContain("mstar plan show");
-      expect(refused.next?.[0]?.join(" "), status).not.toContain("mstar plan bind");
-      expect(refused.next?.[0]?.slice(0, 2), status).toEqual(["mstar", "workflow"]);
+      expect(refused.status).toBe("ok");
+      expect(refused.data).toMatchObject({ status: "running" });
     }
   });
 
@@ -620,9 +596,9 @@ describe("plan command family", () => {
     });
     const ctx = { ...context(data.root, "coordinator-a"), controlRoot: data.harness };
     const argv = { workflow: data.workflow, harness: data.harness, operation: "bind-omitted" } as never;
-    const first = await definition("plan.bind").execute(argv, ctx);
+    const first = await definition("workflow.resume").execute(argv, ctx);
     expect(first.status).toBe("ok");
-    const retried = await definition("plan.bind").execute(argv, ctx);
+    const retried = await definition("workflow.resume").execute(argv, ctx);
     expect(retried).toMatchObject({ status: "ok" });
     if (retried.status !== "ok") throw new Error(`unreachable: ${JSON.stringify(retried)}`);
     const receipt = retried.data;
@@ -646,20 +622,20 @@ describe("plan command family", () => {
       operationId: "create-bind-next",
     });
     const ctx = { ...context(data.root, "coordinator-a"), controlRoot: data.harness };
-    const argv = { workflow: data.workflow, harness: data.harness, expect: workflowTokenOf(created), operation: "bind-next" } as never;
-    const bound = await definition("plan.bind").execute(argv, ctx);
+    const argv = { workflow: data.workflow, harness: data.harness, operation: "bind-next" } as never;
+    const bound = await definition("workflow.resume").execute(argv, ctx);
     expect(bound.status).toBe("ok");
     if (bound.status !== "ok") throw new Error(`bind failed: ${JSON.stringify(bound)}`);
-    expect(bound.next?.[0]?.slice(0, 5)).toEqual(["mstar", "plan", "show", "--workflow", data.workflow]);
+    expect(bound.next?.[0]?.slice(0, 5)).toEqual(["mstar", "plan", "status", "--workflow", data.workflow]);
     expect(bound.next?.[0]).toContain("--plan");
 
-    const repeated = await definition("plan.bind").execute(argv, ctx);
+    const repeated = await definition("workflow.resume").execute(argv, ctx);
     expect(repeated.status).toBe("ok");
     if (repeated.status !== "ok") throw new Error(`repeat bind failed: ${JSON.stringify(repeated)}`);
     expect(repeated.next).toEqual(bound.next);
   });
 
-  test("plan.bind's foreign-holder refusal carries next naming session recover", async () => {
+  test("plan.bind's foreign-holder refusal carries next naming workflow resume", async () => {
     const data = activeFixture();
     const storeContext = { harnessDir: data.harness };
     (await initializeStore(storeContext)).close();
@@ -677,19 +653,19 @@ describe("plan command family", () => {
     });
     const token = workflowTokenOf(created);
     const ctxA = { ...context(data.root, "coordinator-a"), controlRoot: data.harness };
-    expect((await definition("plan.bind").execute({ workflow: data.workflow, harness: data.harness, expect: token, operation: "bind-owner" } as never, ctxA)).status).toBe("ok");
+    expect((await definition("workflow.resume").execute({ workflow: data.workflow, harness: data.harness, operation: "bind-owner" } as never, ctxA)).status).toBe("ok");
     const current = await readExecutionAuthority(storeContext, { workflowId: data.workflow });
-    const foreign = await definition("plan.bind").execute(
-      { workflow: data.workflow, harness: data.harness, expect: current.token, operation: "bind-foreign-next" } as never,
+    const foreign = await definition("workflow.resume").execute(
+      { workflow: data.workflow, harness: data.harness, operation: "bind-foreign-next" } as never,
       { ...context(data.root, "coordinator-b"), controlRoot: data.harness },
     );
     expect(foreign).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { holder: "coordinator-a" } });
-    expect(foreign.next?.[0]?.slice(0, 3)).toEqual(["mstar", "session", "recover"]);
+    expect(foreign.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "resume"]);
     expect(foreign.next?.[0]).toContain("coordinator-a");
     expect(foreign.next?.[0]).toContain("--prior-session");
     expect(foreign.next?.[0]).not.toContain("--unowned");
     expect(foreign.message).toContain("\nRecovery: ");
-    expect(foreign.message.trimEnd().split("\n").at(-1)).toContain("mstar session recover");
+    expect(foreign.message.trimEnd().split("\n").at(-1)).toContain("--recover --prior-session");
   });
 
   test("resuming a revoked reference names the row recovery, never an ownerless claim", async () => {
@@ -709,12 +685,12 @@ describe("plan command family", () => {
       operationId: "create-resume-next",
     });
     const ctx = { ...context(data.root, "coordinator-a"), controlRoot: data.harness };
-    const bound = await definition("plan.bind").execute(
-      { workflow: data.workflow, harness: data.harness, expect: workflowTokenOf(created), operation: "bind-resume-next" } as never,
+    const bound = await definition("workflow.resume").execute(
+      { workflow: data.workflow, harness: data.harness, operation: "bind-resume-next" } as never,
       ctx,
     );
     if (bound.status !== "ok") throw new Error(`bind failed: ${JSON.stringify(bound)}`);
-    const sessionRef = encodeExecutionSessionRef((bound.data as { data: never }).data);
+    const sessionRef = encodeExecutionSessionRef(boundReceipt(bound));
     // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator: --prior-session names a recorded row)
     const revoked = new DatabaseSync(storeDbPath(storeContext));
     try {
@@ -722,10 +698,11 @@ describe("plan command family", () => {
     } finally {
       revoked.close();
     }
-    const refused = await definition("plan.bind").execute({ resumeRef: sessionRef, harness: data.harness } as never, ctx);
+    const refused = await definition("workflow.resume").execute({ resumeRef: sessionRef, harness: data.harness } as never, ctx);
     expect(refused).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { row_state: "revoked", session_id: "coordinator-a" } });
-    expect(refused.next?.[0]?.slice(0, 3)).toEqual(["mstar", "session", "recover"]);
-    expect(refused.next?.[0]).toEqual(expect.arrayContaining(["--prior-session", "coordinator-a", "--session-id", "<new-session-id>"]));
+    expect(refused.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "resume"]);
+    expect(refused.next?.[0]).toEqual(expect.arrayContaining(["--prior-session", "coordinator-a"]));
+    expect(recoveryOf(refused)).toContain("--session-id <new-session-id>");
     expect(refused.next?.[0]).not.toContain("--unowned");
   });
 
@@ -749,12 +726,12 @@ describe("plan command family", () => {
       operationId: "create-live-holder",
     });
     const ctx = { ...context(data.root, "coordinator-a"), controlRoot: data.harness };
-    const bound = await definition("plan.bind").execute(
-      { workflow: data.workflow, harness: data.harness, expect: workflowTokenOf(created), operation: "bind-live-holder" } as never,
+    const bound = await definition("workflow.resume").execute(
+      { workflow: data.workflow, harness: data.harness, operation: "bind-live-holder" } as never,
       ctx,
     );
     if (bound.status !== "ok") throw new Error(`bind failed: ${JSON.stringify(bound)}`);
-    const predecessor = encodeExecutionSessionRef((bound.data as { data: never }).data);
+    const predecessor = encodeExecutionSessionRef(boundReceipt(bound));
     // The recorded predecessor is revoked and a DIFFERENT session now holds the
     // workflow: the live holder is a fact of the store, not of this reference.
     // see packages/engine/src/domains/workflow/execution-store.ts (liveSession)
@@ -766,15 +743,17 @@ describe("plan command family", () => {
     } finally {
       replaced.close();
     }
-    const refused = await definition("plan.bind").execute(
+    const refused = await definition("workflow.resume").execute(
       { resumeRef: predecessor, harness: data.harness } as never,
       { ...context(data.root, "coordinator-a"), controlRoot: data.harness, sessionIdSource: "flag" },
     );
     expect(refused).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { holder: "coordinator-b", row_state: "revoked" } });
     // The audited recovery names the LIVE holder, never the revoked row it replaced.
     // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
-    expect(refused.next?.[0]).toEqual(expect.arrayContaining(["--prior-session", "coordinator-b"]));
-    expect(refused.next?.[0]).not.toContain("coordinator-a");
+    const repair = refused.next?.[0] ?? [];
+    expect(repair[repair.indexOf("--prior-session") + 1]).toBe("coordinator-b");
+    expect(repair).not.toContain("coordinator-a");
+    expect(repair).not.toContain("--unowned");
     // The recovery states its own replacement identity; the caller's flag id is not a second one.
     // see packages/commands/src/families/session.ts (session.recover --session-id)
     expect(refused.next?.[0]?.filter((arg) => arg === "--session-id")).toHaveLength(1);
@@ -800,12 +779,12 @@ describe("plan command family", () => {
       operationId: "create-revoked-beside-holder",
     });
     const ctx = { ...context(data.root, "coordinator-a"), controlRoot: data.harness };
-    const bound = await definition("plan.bind").execute(
-      { workflow: data.workflow, harness: data.harness, expect: workflowTokenOf(created), operation: "bind-revoked-beside-holder" } as never,
+    const bound = await definition("workflow.resume").execute(
+      { workflow: data.workflow, harness: data.harness, operation: "bind-revoked-beside-holder" } as never,
       ctx,
     );
     if (bound.status !== "ok") throw new Error(`bind failed: ${JSON.stringify(bound)}`);
-    const predecessor = encodeExecutionSessionRef((bound.data as { data: never }).data);
+    const predecessor = encodeExecutionSessionRef(boundReceipt(bound));
     const replaced = new DatabaseSync(storeDbPath(storeContext));
     try {
       replaced.prepare("update execution_sessions set state = 'revoked' where workflow_id = ?").run(data.workflow);
@@ -814,7 +793,7 @@ describe("plan command family", () => {
     } finally {
       replaced.close();
     }
-    const refused = await definition("plan.bind").execute(
+    const refused = await definition("workflow.resume").execute(
       { resumeRef: predecessor, harness: data.harness } as never,
       { ...context(data.root, "coordinator-a"), controlRoot: data.harness, sessionIdSource: "flag" },
     );
@@ -828,13 +807,6 @@ describe("plan command family", () => {
     // see packages/engine/src/application/execution-workflow.ts (the caller-supplied attestation is the stop evidence)
     expect(recovery).toContain("your attestation document is that authorization");
     expect(recovery).not.toContain("the recovery records the operator authorization");
-    const read = await definition("plan.show").execute(
-      { sessionRef: predecessor, plan: data.plan, harness: data.harness } as never,
-      { ...context(data.root, "coordinator-a"), controlRoot: data.harness, sessionIdSource: "flag" },
-    );
-    expect(read).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { holder: "coordinator-b", row_state: "revoked" } });
-    expect(read.next?.[0]).toEqual(expect.arrayContaining(["--prior-session", "coordinator-b"]));
-    expect(read.next?.[0]).not.toContain("coordinator-a");
   });
 
   test("a refusal from a root outside the process cwd reads through the plan row", async () => {
@@ -859,17 +831,17 @@ describe("plan command family", () => {
       operationId: "create-root-read",
     });
     const ctx = { ...context(scratch, "coordinator-a"), controlRoot: data.harness };
-    expect((await definition("plan.bind").execute(
-      { workflow: data.workflow, harness: data.harness, expect: workflowTokenOf(created), operation: "bind-root-read" } as never,
+    expect((await definition("workflow.resume").execute(
+      { workflow: data.workflow, harness: data.harness, operation: "bind-root-read" } as never,
       ctx,
     )).status).toBe("ok");
     // A status read from another cwd names the addressed root explicitly.
     // see packages/commands/src/families/status.ts (status.validate --harness)
     const planRead = ["mstar", "status", "validate", "--harness", data.harness];
 
-    const shown = await definition("plan.show").execute({ workflow: data.workflow, plan: data.plan, harness: data.harness } as never, ctx);
+    const shown = await definition("plan.status").execute({ workflow: data.workflow, plan: data.plan, harness: data.harness } as never, ctx);
     expect(shown.status).toBe("ok");
-    expect(shown.next).toBeUndefined();
+    expect(shown.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "close"]);
 
     const prepared = await definition("plan.prepare").execute(
       { workflow: data.workflow, plan: data.plan, harness: data.harness, worktreePath: scratch, workingBranch: "main" } as never,
@@ -878,15 +850,15 @@ describe("plan command family", () => {
     expect(prepared).toMatchObject({ status: "refused", code: "coordination.prepare-status" });
     expect(prepared.next?.[0]).toEqual(planRead);
 
-    const wrongKind = await definition("plan.bind").execute(
-      { workflow: data.workflow, harness: data.harness, expect: initialized.token, operation: "bind-wrong-kind" } as never,
+    const wrongKind = await definition("workflow.resume").execute(
+      {
+        workflow: data.workflow, harness: data.harness, operation: "bind-wrong-kind",
+        resumeRef: encodeExecutionSessionRef({ storeId: "00000000-0000-4000-8000-000000000000", epoch: 1, workflowId: "wf-other", role: "coordinator", sessionId: "coordinator-a" }),
+      } as never,
       ctx,
     );
-    expect(wrongKind).toMatchObject({ status: "refused", code: "execution.token-kind" });
-    expect(wrongKind.next).toEqual([
-      ["mstar", "status", "validate", "--harness", data.harness],
-      ["mstar", "plan", "bind", "--workflow", data.workflow, "--expect", "<current-token>", "--harness", data.harness],
-    ]);
+    expect(wrongKind).toMatchObject({ status: "usage", code: "command.invalid-input" });
+    expect(wrongKind.message).toContain("addresses wf-plan but --resume-ref addresses wf-other");
   });
 
   test("a complete invoked through --session-ref still restates the delivery values", async () => {
@@ -900,9 +872,9 @@ describe("plan command family", () => {
     if (view?.coordinator === undefined || view.coordinator === null) throw new Error("fixture: coordinator never bound");
     const sessionRef = encodeExecutionSessionRef(view.coordinator);
     // see packages/engine/src/domains/workflow/execution-store.ts (readOperationReplay: the committed id conflicts before evidence is read)
-    const conflicted = await definition("plan.complete").execute({
-      sessionRef, plan: data.plan, harness: data.harness, operation: `create-conflict-by-session-ref`,
-      evidence: { qc: { decision: "Approve", reports: [], consolidated: "x" }, acceptance: { gate: "pm-acceptance", decision: "pass", report: "y" } },
+    const conflicted = await definition("plan.done").execute({
+      workflow: data.workflow, plan: data.plan, harness: data.harness, operation: `create-conflict-by-session-ref`,
+      file: evidenceFile(data.root, { qc: { decision: "Approve", reports: [], consolidated: "x" }, acceptance: { gate: "pm-acceptance", decision: "pass", report: "y" } }),
     } as never, data.ctx);
     expect(conflicted).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
     const retry = conflicted.next?.[0] ?? [];
@@ -922,9 +894,9 @@ describe("plan command family", () => {
     // The fixture's own creation id is committed for a different request, so this
     // completion conflicts on the READ route before any evidence is consulted.
     // see packages/engine/src/domains/workflow/execution-store.ts (readOperationReplay)
-    const conflicted = await definition("plan.complete").execute({
+    const conflicted = await definition("plan.done").execute({
       workflow: data.workflow, plan: data.plan, harness: data.harness, operation: "create-conflict-integration-route",
-      evidence: { qc: { decision: "Approve", reports: [], consolidated: "x" }, acceptance: { gate: "pm-acceptance", decision: "pass", report: "y" } },
+      file: evidenceFile(data.root, { qc: { decision: "Approve", reports: [], consolidated: "x" }, acceptance: { gate: "pm-acceptance", decision: "pass", report: "y" } }),
     } as never, data.ctx);
     expect(conflicted).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
     expect(conflicted.next?.[0]).toEqual(expect.arrayContaining([
@@ -948,14 +920,16 @@ describe("plan command family", () => {
       expected: initialized.token,
       operationId: "create-flag-context",
     });
-    const bound = await definition("plan.bind").execute(
-      { workflow: data.workflow, harness: data.harness, expect: workflowTokenOf(created), operation: "bind-flag-context" } as never,
+    const bound = await definition("workflow.resume").execute(
+      { workflow: data.workflow, harness: data.harness, operation: "bind-flag-context" } as never,
       { ...context(data.root, "coordinator-a"), controlRoot: data.harness, sessionIdSource: "flag" },
     );
     if (bound.status !== "ok") throw new Error(`bind failed: ${JSON.stringify(bound)}`);
-    expect(bound.next?.[0]?.slice(-4)).toEqual(["--session-id", "coordinator-a", "--harness", data.harness]);
+    const continuation = bound.next?.[0] ?? [];
+    expect(continuation.slice(0, 3)).toEqual(["mstar", "plan", "status"]);
+    expect(continuation).toEqual(expect.arrayContaining(["--harness", data.harness]));
 
-    const ambient = await definition("plan.show").execute(
+    const ambient = await definition("plan.status").execute(
       { workflow: data.workflow, plan: data.plan, harness: data.harness } as never,
       { ...context(data.root, "coordinator-a"), controlRoot: data.harness },
     );
@@ -963,7 +937,7 @@ describe("plan command family", () => {
     expect(ambient.next?.[0]).not.toContain("--session-id");
   });
 
-  test("plan.show ok carries the row's lawful next verbs", async () => {
+  test("plan.status ok carries the row's lawful next verbs", async () => {
     const data = activeFixture();
     const storeContext = { harnessDir: data.harness };
     (await initializeStore(storeContext)).close();
@@ -980,14 +954,14 @@ describe("plan command family", () => {
       operationId: "create-show-next",
     });
     const ctx = { ...context(data.root, "coordinator-a"), controlRoot: data.harness };
-    expect((await definition("plan.bind").execute({ workflow: data.workflow, harness: data.harness, expect: workflowTokenOf(created), operation: "bind-show-next" } as never, ctx)).status).toBe("ok");
-    const shown = await definition("plan.show").execute({ workflow: data.workflow, plan: data.plan } as never, ctx);
+    expect((await definition("workflow.resume").execute({ workflow: data.workflow, harness: data.harness, operation: "bind-show-next" } as never, ctx)).status).toBe("ok");
+    const shown = await definition("plan.status").execute({ workflow: data.workflow, plan: data.plan } as never, ctx);
     expect(shown.status).toBe("ok");
     if (shown.status !== "ok") throw new Error(`show failed: ${JSON.stringify(shown)}`);
     expect(shown.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "progress"]);
     expect(shown.next?.[0]).toEqual(expect.arrayContaining(["--workflow", data.workflow, "--plan", data.plan]));
 
-    const again = await definition("plan.show").execute({ workflow: data.workflow, plan: data.plan } as never, ctx);
+    const again = await definition("plan.status").execute({ workflow: data.workflow, plan: data.plan } as never, ctx);
     expect(again.status).toBe("ok");
     if (again.status !== "ok") throw new Error(`second show failed: ${JSON.stringify(again)}`);
     expect(again.next).toEqual(shown.next);
@@ -1010,7 +984,7 @@ describe("plan command family", () => {
       operationId: "create-review-next",
     });
     const ctx = { ...context(data.root, "coordinator-a"), controlRoot: data.harness };
-    expect((await definition("plan.bind").execute({ workflow: data.workflow, harness: data.harness, expect: workflowTokenOf(created), operation: "bind-review-next" } as never, ctx)).status).toBe("ok");
+    expect((await definition("workflow.resume").execute({ workflow: data.workflow, harness: data.harness, operation: "bind-review-next" } as never, ctx)).status).toBe("ok");
     const started = await definition("plan.progress").execute({ workflow: data.workflow, plan: data.plan, progress: { status: "InProgress", summary: "started", evidence_paths: [] } } as never, ctx);
     expect(started.status).toBe("ok");
     if (started.status !== "ok") throw new Error(`progress failed: ${JSON.stringify(started)}`);
@@ -1018,7 +992,7 @@ describe("plan command family", () => {
     const reviewed = await definition("plan.progress").execute({ workflow: data.workflow, plan: data.plan, progress: { status: "InReview", summary: "reviewed", evidence_paths: [] } } as never, ctx);
     expect(reviewed.status).toBe("ok");
     if (reviewed.status !== "ok") throw new Error(`review progress failed: ${JSON.stringify(reviewed)}`);
-    expect(reviewed.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "complete"]);
+    expect(reviewed.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "done"]);
     expect(reviewed.next?.[0]).toEqual(expect.arrayContaining(["--workflow", data.workflow, "--plan", data.plan]));
     // see packages/engine/src/application/execution-coordination.ts (deliveryRouteOf: an iteration completes on the integration route)
     expect(reviewed.next?.[0]).toEqual(expect.arrayContaining([
@@ -1043,10 +1017,10 @@ describe("plan command family", () => {
       operationId: "create-transition-next",
     });
     const ctx = { ...context(data.root, "coordinator-a"), controlRoot: data.harness };
-    expect((await definition("plan.bind").execute({ workflow: data.workflow, harness: data.harness, expect: workflowTokenOf(created), operation: "bind-transition-next" } as never, ctx)).status).toBe("ok");
+    expect((await definition("workflow.resume").execute({ workflow: data.workflow, harness: data.harness, operation: "bind-transition-next" } as never, ctx)).status).toBe("ok");
     const refused = await definition("plan.progress").execute({ workflow: data.workflow, plan: data.plan, progress: { status: "InReview", summary: "x", evidence_paths: [] } } as never, ctx);
     expect(refused).toMatchObject({ status: "refused", code: "coordination.progress-transition" });
-    expect(refused.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "show"]);
+    expect(refused.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "status"]);
     expect(refused.next?.[0]).not.toContain("mstar plan progress");
   });
 
@@ -1092,9 +1066,9 @@ describe("plan command family", () => {
 
     const rows: NavigationRow[] = [
       {
-        command: "plan.bind",
+        command: "workflow.resume",
         scenario: "holder replay",
-        run: () => definition("plan.bind").execute(world.bindInput as never, world.ctx),
+        run: () => definition("workflow.resume").execute(world.bindInput as never, world.ctx),
         assert: (envelope) => {
           expect(envelope.status).toBe("ok");
           const data = envelope.status === "ok" ? envelope.data : undefined;
@@ -1103,36 +1077,18 @@ describe("plan command family", () => {
         },
       },
       {
-        command: "plan.bind",
+        command: "workflow.resume",
         scenario: "foreign holder",
-        run: () => definition("plan.bind").execute(
-          { ...world.bindInput, expect: currentToken, operation: "bind-navigation-foreign" } as never,
+        run: () => definition("workflow.resume").execute(
+          { ...world.bindInput, operation: "bind-navigation-foreign" } as never,
           { ...context(world.root, "coordinator-b"), controlRoot: world.harness },
         ),
-        assert: (envelope) => expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "session", "recover"]),
+        assert: (envelope) => expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "resume"]),
       },
       {
-        command: "plan.bind",
-        scenario: "stale token",
-        run: () => definition("plan.bind").execute({ ...world.bindInput, operation: "bind-navigation-stale" } as never, world.ctx),
-        assert: (envelope) => {
-          expect(envelope).toMatchObject({ code: "execution.stale-token" });
-          expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["--expect", "<current-token>"]));
-        },
-      },
-      {
-        command: "plan.bind",
-        scenario: "operation conflict",
-        run: () => definition("plan.bind").execute({ ...world.bindInput, expect: currentToken } as never, world.ctx),
-        assert: (envelope) => {
-          expect(envelope).toMatchObject({ code: "execution.operation-conflict" });
-          expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["--operation", "<new-operation-id>"]));
-        },
-      },
-      {
-        command: "plan.show",
+        command: "plan.status",
         scenario: "unknown plan",
-        run: () => definition("plan.show").execute({ workflow: world.workflow, plan: "row-missing", harness: world.harness } as never, world.ctx),
+        run: () => definition("plan.status").execute({ workflow: world.workflow, plan: "row-missing", harness: world.harness } as never, world.ctx),
         assert: (envelope) => {
           expect(envelope).toMatchObject({ code: "coordination.plan-not-found" });
           // A missing id is never re-read: the repair lists the rows this store holds,
@@ -1160,33 +1116,20 @@ describe("plan command family", () => {
         assert: (envelope) => expect(envelope).toMatchObject({ code: "coordination.progress-transition" }),
       },
       {
-        command: "plan.progress",
-        scenario: "token from another address",
-        run: () => definition("plan.progress").execute({
-          workflow: world.workflow, plan: navigationRowId("Todo"), harness: world.harness,
-          expect: workflowTokenOf(world.created),
-          progress: { status: "InProgress", summary: "start", evidence_paths: [] },
-        } as never, world.ctx),
-        assert: (envelope) => {
-          expect(envelope).toMatchObject({ code: "execution.token-kind" });
-          expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "show"]);
-        },
-      },
-      {
-        command: "plan.complete",
+        command: "plan.done",
         scenario: "operation conflict",
-        run: () => definition("plan.complete").execute({
+        run: () => definition("plan.done").execute({
           workflow: world.workflow, plan: navigationRowId("Todo"), harness: world.harness,
-          operation: "create-navigation-world", evidence,
+          operation: "create-navigation-world", file: evidenceFile(world.root, evidence),
         } as never, world.ctx),
         assert: (envelope) => expect(envelope).toMatchObject({ code: "execution.operation-conflict" }),
       },
       {
-        command: "plan.complete",
+        command: "plan.done",
         scenario: "unreviewed row",
-        run: () => definition("plan.complete").execute({
+        run: () => definition("plan.done").execute({
           workflow: unreviewed.workflow, plan: unreviewed.plan, harness: unreviewed.harness,
-          operation: "navigation-unreviewed-row", evidence: unreviewed.evidence,
+          operation: "navigation-unreviewed-row", file: evidenceFile(world.root, unreviewed.evidence),
         } as never, unreviewed.ctx),
         assert: (envelope) => {
           expect(envelope).toMatchObject({ code: "coordination.plan-status", details: { status: "Todo" } });
@@ -1194,25 +1137,25 @@ describe("plan command family", () => {
         },
       },
       {
-        command: "plan.complete",
+        command: "plan.done",
         scenario: "already completed row",
-        run: () => definition("plan.complete").execute({
+        run: () => definition("plan.done").execute({
           workflow: completed.workflow, plan: completed.plan, harness: completed.harness,
-          operation: "navigation-completed-row", evidence: completed.evidence,
+          operation: "navigation-completed-row", file: evidenceFile(world.root, completed.evidence),
         } as never, completed.ctx),
         assert: (envelope) => {
           expect(envelope).toMatchObject({ code: "coordination.plan-status", details: { status: "Done" } });
-          expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "show"]);
+          expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "status"]);
         },
       },
       {
-        command: "plan.complete",
+        command: "plan.done",
         scenario: "open findings",
-        run: () => definition("plan.complete").execute({
+        run: () => definition("plan.done").execute({
           workflow: residual.workflow, plan: residual.plan, harness: residual.harness,
           operation: "navigation-findings-open",
           deliveryBaseSha: "a".repeat(40), deliveryResultSha: "b".repeat(40), deliveryLayerRef: "iteration-stack/wf-plan/s01",
-          evidence,
+          file: evidenceFile(world.root, evidence),
         } as never, residual.ctx),
         assert: (envelope) => {
           expect(envelope).toMatchObject({ code: "coordination.findings-open" });
@@ -1299,7 +1242,7 @@ describe("plan command family", () => {
         },
         assert: (envelope) => {
           expect(envelope).toMatchObject({ code: "coordination.workflow-not-running", details: { status: "paused" } });
-          expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "lifecycle", "--status", "running"]));
+          expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "resume", "--reason", "<text>"]));
         },
       },
       {
@@ -1326,24 +1269,24 @@ describe("plan command family", () => {
         },
         assert: (envelope) => {
           expect(envelope).toMatchObject({ code: "coordination.workflow-not-running", details: { status: "stopped" } });
-          expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "reopen"]));
+          expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "resume"]));
         },
       },
     ];
 
     for (const status of NAVIGATION_STATUSES) {
       rows.push({
-        command: "plan.show",
+        command: "plan.status",
         scenario: `${status} row`,
-        run: () => definition("plan.show").execute({
+        run: () => definition("plan.status").execute({
           workflow: world.workflow, plan: navigationRowId(status), harness: world.harness,
         } as never, world.ctx),
-        ...(status === "Done"
-          ? { noNextReason: "the row recorded Done, so no plan verb follows it" }
-          : {
-              assert: (envelope: CommandEnvelope<unknown>) => expect(envelope.next?.[0]?.slice(0, 3))
-                .toEqual(status === "InReview" ? ["mstar", "plan", "complete"] : ["mstar", "plan", "progress"]),
-            }),
+        assert: (envelope: CommandEnvelope<unknown>) => expect(envelope.next?.[0]?.slice(0, 3))
+          .toEqual(status === "InReview"
+            ? ["mstar", "plan", "done"]
+            : status === "Done"
+              ? ["mstar", "workflow", "close"]
+              : ["mstar", "plan", "progress"]),
       });
     }
 
@@ -1368,37 +1311,29 @@ describe("plan command family", () => {
     for (const [index, row] of rows.entries()) row.assert?.(envelopes[index]!);
   });
 
-  test("the plan token repair reads the refused row with its resolved selectors", async () => {
+  test("the operation-conflict repair reads the refused row with its resolved selectors", async () => {
     const world = await navigationWorld();
     const row = navigationRowId("Todo");
-    const before = await definition("plan.show").execute({ workflow: world.workflow, plan: row, harness: world.harness } as never, world.ctx);
-    const currentToken = planTokenOf(before);
-    const refused = await definition("plan.progress").execute({
-      workflow: world.workflow, plan: row, harness: world.harness,
-      expect: workflowTokenOf(world.created),
+    const first = await definition("plan.progress").execute({
+      workflow: world.workflow, plan: row, harness: world.harness, operation: "navigation-conflict",
       progress: { status: "InProgress", summary: "start", evidence_paths: [] },
     } as never, world.ctx);
-    expect(refused).toMatchObject({ code: "execution.token-kind" });
+    expect(first.status).toBe("ok");
+    const refused = await definition("plan.progress").execute({
+      workflow: world.workflow, plan: row, harness: world.harness, operation: "navigation-conflict",
+      progress: { status: "InProgress", summary: "a different request", evidence_paths: [] },
+    } as never, world.ctx);
+    expect(refused).toMatchObject({ code: "execution.operation-conflict" });
     const argv = refused.next?.[0] ?? [];
     // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md:
     // both selectors were already resolved by the refused call, so no placeholder
     // remains for the operator to fill.
-    expect(argv).toEqual(["mstar", "plan", "show", "--workflow", world.workflow, "--plan", row, "--harness", world.harness]);
-    expect(argv.some((token) => token.startsWith("<"))).toBe(false);
+    expect(argv.slice(0, 5)).toEqual(["mstar", "plan", "progress", "--workflow", world.workflow]);
+    expect(argv).toEqual(expect.arrayContaining(["--plan", row, "--operation", "<new-operation-id>", "--harness", world.harness]));
+    expect(argv.some((token) => token === "<workflow-id>" || token === "<plan-id>")).toBe(false);
 
-    // see packages/commands/src/families/plan.ts (plan.show): the emitted read runs
-    // unchanged and addresses the row whose token was refused, publishing the
-    // current token the retry must carry.
-    const options: Record<string, string> = {};
-    for (let index = 2; index < argv.length; index += 1) {
-      const flag = argv[index]!;
-      if (!flag.startsWith("--")) continue;
-      options[flag.slice(2)] = argv[index + 1]!;
-      index += 1;
-    }
-    const read = await definition("plan.show").execute(options as never, world.ctx);
+    const read = await definition("plan.status").execute({ workflow: world.workflow, plan: row, harness: world.harness } as never, world.ctx);
     expect(planRowOf(read).id).toBe(row);
-    expect(planTokenOf(read)).toBe(currentToken);
   });
 
   test("a flag identity reaches only grammar-accepting continuations and activation names the absolute root", async () => {
@@ -1448,7 +1383,7 @@ describe("plan command family", () => {
     } as never, { ...staged.ctx, cwd: linked, sessionIdSource: "flag" });
     expect(unresolved.status).toBe("refused");
     expect(unresolved).toMatchObject({ code: "coordination.not-in-git", details: { cwd: linked } });
-    expect(unresolved.message).toMatch(/mstar path resolve/);
+    expect(unresolved.message).toMatch(/mstar harness paths/);
   });
 
   test("an activation continuation survives a resolver that throws after the refusal", async () => {
@@ -1500,6 +1435,7 @@ async function installContinuationResolverProbe(): Promise<void> {
   const kernelEngine = await import("@mstar-harness/engine/kernel");
   const realResolve = kernelEngine.resolveProcessHarnessDir;
   const realReadPlan = planEngine.readExecutionPlan;
+  const realAdmission = planEngine.readExecutionPlanAdmission;
   mock.module("@mstar-harness/engine/workflow", () => ({
     ...planEngine,
     readExecutionPlan: (...args: Parameters<typeof realReadPlan>) => {
@@ -1507,6 +1443,10 @@ async function installContinuationResolverProbe(): Promise<void> {
       // see packages/commands/src/families/plan.ts (failure)
       if (uncodedThrowFlag) throw new Error("boom");
       return realReadPlan(...args);
+    },
+    readExecutionPlanAdmission: (...args: Parameters<typeof realAdmission>) => {
+      if (uncodedThrowFlag) throw new Error("boom");
+      return realAdmission(...args);
     },
   }));
   mock.module("@mstar-harness/engine/kernel", () => ({
@@ -1581,8 +1521,8 @@ async function residualFixture(
     operationId: `create-${name}`,
   });
   const ctx = { ...context(root, "runtime-coordinator"), controlRoot: harness };
-  const bound = await definition("plan.bind").execute(
-    { workflow, harness, expect: workflowTokenOf(created), operation: `bind-${name}` } as never,
+  const bound = await definition("workflow.resume").execute(
+    { workflow, harness, operation: `bind-${name}` } as never,
     ctx,
   );
   if (bound.status !== "ok") throw new Error(`fixture: coordinator bind failed: ${JSON.stringify(bound)}`);
@@ -1591,10 +1531,10 @@ async function residualFixture(
 
 function planTokenOf(envelope: { status: string; data: unknown }): string {
   if (envelope.status !== "ok" || envelope.data === null || typeof envelope.data !== "object" || !("token" in envelope.data)) {
-    throw new Error(`plan.show returned no execution token: ${JSON.stringify(envelope)}`);
+    throw new Error(`plan.status returned no execution token: ${JSON.stringify(envelope)}`);
   }
   const token = envelope.data.token;
-  if (typeof token !== "string") throw new Error("plan.show returned a non-string execution token");
+  if (typeof token !== "string") throw new Error("plan.status returned a non-string execution token");
   return token;
 }
 
@@ -1620,12 +1560,11 @@ function residualEntry(occurrenceKey: string) {
 describe("plan residual-add / residual-close composite commands", () => {
   test("plan.issue-add and plan.issue-close carry the cross-store composite and replay exactly", async () => {
     const data = await residualFixture("residual-add-close");
-    const shown = await definition("plan.show").execute({ workflow: data.workflow, plan: data.plan, harness: data.harness } as never, data.ctx);
+    const shown = await definition("plan.status").execute({ workflow: data.workflow, plan: data.plan, harness: data.harness } as never, data.ctx);
     const request = {
       workflow: data.workflow,
       plan: data.plan,
       harness: data.harness,
-      expect: planTokenOf(shown),
       operation: "residual-add-command-1",
       entries: [residualEntry("command-event-1")],
     };
@@ -1668,12 +1607,11 @@ describe("plan residual-add / residual-close composite commands", () => {
 
   test("an unavailable collaboration authority refuses the residual without reporting success and names the same-id recovery", async () => {
     const data = await residualFixture("residual-unavailable", { collaboration: "absent" });
-    const shown = await definition("plan.show").execute({ workflow: data.workflow, plan: data.plan, harness: data.harness } as never, data.ctx);
+    const shown = await definition("plan.status").execute({ workflow: data.workflow, plan: data.plan, harness: data.harness } as never, data.ctx);
     const refused = await definition("plan.issue-add").execute({
       workflow: data.workflow,
       plan: data.plan,
       harness: data.harness,
-      expect: planTokenOf(shown),
       operation: "residual-unavailable-1",
       entries: [residualEntry("command-event-unavailable")],
     } as never, data.ctx);
@@ -1711,7 +1649,7 @@ describe("plan residual-add / residual-close composite commands", () => {
     } finally {
       store.close();
     }
-    const refused = await definition("plan.complete").execute({
+    const refused = await definition("plan.done").execute({
       workflow: data.workflow,
       plan: data.plan,
       harness: data.harness,
@@ -1719,10 +1657,10 @@ describe("plan residual-add / residual-close composite commands", () => {
       deliveryBaseSha: "a".repeat(40),
       deliveryResultSha: "b".repeat(40),
       deliveryLayerRef: "iteration-stack/wf-test/s1",
-      evidence: {
+      file: evidenceFile(data.root, {
         qc: { decision: "Approve", reports: ["/tmp/qc.md"], consolidated: "/tmp/qc-consolidated.md" },
         acceptance: { gate: "pm-acceptance", decision: "pass", report: "/tmp/qa.md" },
-      },
+      }),
     } as never, data.ctx);
     expect(refused).toMatchObject({ status: "refused", code: "coordination.layer-unpublished" });
     // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
@@ -1730,7 +1668,7 @@ describe("plan residual-add / residual-close composite commands", () => {
     const details = refused.status === "refused" ? refused.details : undefined;
     const recovery = typeof details?.recovery === "string" ? details.recovery : "";
     expect(recovery).toContain("## PR stack");
-    expect(recovery).toContain("retry mstar plan complete");
+    expect(recovery).toContain("retry mstar plan done");
     // The cause is a missing RECORD, so the repair is the row, not more evidence.
     // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
     expect(recovery).not.toContain("Delivery-route evidence");
@@ -1747,20 +1685,20 @@ describe("plan residual-add / residual-close composite commands", () => {
     // default repeated the refused write, which only recreated the refusal.
     // see packages/engine/src/application/execution-coordination.ts (captureCompletionWitnesses)
     const data = await residualFixture("unknown-cause-next");
-    const refused = await definition("plan.complete").execute({
+    const refused = await definition("plan.done").execute({
       workflow: data.workflow,
       plan: data.plan,
       harness: data.harness,
       operation: "unknown-cause-1",
-      evidence: {
+      file: evidenceFile(data.root, {
         qc: { decision: "Approve", reports: ["/tmp/qc.md"], consolidated: "/tmp/qc-consolidated.md" },
         acceptance: { gate: "pm-acceptance", decision: "pass", report: "/tmp/qa.md" },
-      },
+      }),
     } as never, data.ctx);
     expect(refused).toMatchObject({ status: "refused", code: "coordination.invalid-input", details: { missing: "delivery" } });
     // see packages/engine/src/application/execution-coordination.ts (captureCompletionWitnesses)
     expect(refused.next?.[0]).toEqual(expect.arrayContaining([
-      "mstar", "plan", "complete", "--workflow", data.workflow, "--plan", data.plan,
+      "mstar", "plan", "done", "--workflow", data.workflow, "--plan", data.plan,
       "--delivery-base-sha", "<delivery-base-sha>", "--delivery-result-sha", "<delivery-result-sha>", "--delivery-layer-ref", "<delivery-layer-ref>",
     ]));
   });
@@ -1771,7 +1709,7 @@ describe("plan residual-add / residual-close composite commands", () => {
     uncodedThrowFlag = true;
     let envelope;
     try {
-      envelope = await definition("plan.show").execute({ workflow: data.workflow, plan: data.plan, harness: data.harness } as never, data.ctx);
+      envelope = await definition("plan.prepare").execute({ workflow: data.workflow, plan: data.plan, harness: data.harness, worktreePath: data.root, workingBranch: "main" } as never, data.ctx);
     } finally {
       uncodedThrowFlag = false;
     }
@@ -1790,8 +1728,8 @@ describe("plan residual-add / residual-close composite commands", () => {
     uncodedThrowFlag = true;
     let envelope;
     try {
-      envelope = await definition("plan.show").execute(
-        { workflow: data.workflow, plan: data.plan, harness: data.harness } as never,
+      envelope = await definition("plan.prepare").execute(
+        { workflow: data.workflow, plan: data.plan, harness: data.harness, worktreePath: data.root, workingBranch: "main" } as never,
         { ...data.ctx, signal: AbortSignal.abort() },
       );
     } finally {
@@ -1813,7 +1751,7 @@ describe("plan residual-add / residual-close composite commands", () => {
     const world = await navigationWorld();
     const scratch = mkdtempSync(path.join(os.tmpdir(), "plan-foreign-cwd-"));
     roots.push(scratch);
-    const refused = await definition("plan.show").execute(
+    const refused = await definition("plan.status").execute(
       { workflow: world.workflow, plan: "row-missing", harness: world.harness } as never,
       { ...world.ctx, cwd: scratch },
     );
@@ -1832,16 +1770,17 @@ describe("plan residual-add / residual-close composite commands", () => {
   });
 
   test("a missing plan without an explicit harness lists the store rows instead of re-reading the plan", async () => {
-    // The refused plan id is never re-read: `plan show` on it refuses again. The repair
+    // The refused plan id is never re-read: `plan status` on it refuses again. The repair
     // is the listing read of the store this call discovered from its cwd.
     // see packages/commands/src/families/plan.ts (coordination.plan-not-found)
     const world = await navigationWorld();
-    const refused = await definition("plan.show").execute(
+    const refused = await definition("plan.status").execute(
       { workflow: world.workflow, plan: "row-missing" } as never,
       world.ctx,
     );
     expect(refused).toMatchObject({ status: "refused", code: "coordination.plan-not-found" });
-    expect(refused.next).toEqual([["mstar", "status", "validate"]]);
+    expect(refused.next?.[0]?.slice(0, 3)).toEqual(["mstar", "status", "validate"]);
+    expect(refused.next?.[0]?.at(-1)).toBe(realpathSync(world.harness));
   });
 
   test("a named harness that holds no store publishes no rootless recovery", async () => {
@@ -1849,7 +1788,7 @@ describe("plan residual-add / residual-close composite commands", () => {
     // repair always names the addressed root through statusRead's required fallback, and a
     // root that cannot be read at all publishes no continuation instead of another store's.
     const world = await navigationWorld();
-    const refused = await definition("plan.show").execute(
+    const refused = await definition("plan.status").execute(
       { workflow: world.workflow, plan: "row-missing", harness: path.join(world.root, "missing-harness") } as never,
       world.ctx,
     );
@@ -1876,9 +1815,9 @@ describe("plan residual-add / residual-close composite commands", () => {
     } finally {
       db.close();
     }
-    const refused = await definition("plan.complete").execute({
+    const refused = await definition("plan.done").execute({
       workflow: world.workflow, plan: world.plan, harness: world.harness, operation: "retired-gate-selectors",
-      evidence: world.evidence,
+      file: evidenceFile(path.dirname(world.harness), world.evidence),
     } as never, world.ctx);
     expect(refused).toMatchObject({ code: "coordination.invalid-transition", details: { required: "mandatory" } });
     // see packages/commands/src/families/plan.ts (coordination.invalid-transition)
@@ -1891,17 +1830,17 @@ describe("plan residual-add / residual-close composite commands", () => {
 
   test("the delivery group is all-or-none: a partial triple is a usage refusal naming every member", async () => {
     const data = await residualFixture("delivery-group-partial");
-    const refused = await definition("plan.complete").execute({
+    const refused = await definition("plan.done").execute({
       workflow: data.workflow,
       plan: data.plan,
       harness: data.harness,
       operation: "delivery-group-partial-1",
       deliveryBaseSha: "a".repeat(40),
       deliveryResultSha: "b".repeat(40),
-      evidence: {
+      file: evidenceFile(data.root, {
         qc: { decision: "Approve", reports: ["/tmp/qc.md"], consolidated: "/tmp/qc-consolidated.md" },
         acceptance: { gate: "pm-acceptance", decision: "pass", report: "/tmp/qa.md" },
-      },
+      }),
     } as never, data.ctx);
     expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
     expect(refused.message).toContain("--delivery-base-sha");
@@ -1940,7 +1879,7 @@ describe("plan residual-add / residual-close composite commands", () => {
     } finally {
       store.close();
     }
-    const refused = await definition("plan.complete").execute({
+    const refused = await definition("plan.done").execute({
       workflow: data.workflow,
       plan: data.plan,
       harness: data.harness,
@@ -1948,17 +1887,17 @@ describe("plan residual-add / residual-close composite commands", () => {
       deliveryBaseSha: "a".repeat(40),
       deliveryResultSha: "b".repeat(40),
       deliveryLayerRef: "iteration-stack/wf-test/s1",
-      evidence: {
+      file: evidenceFile(data.root, {
         qc: { decision: "Approve", reports: ["/tmp/qc.md"], consolidated: "/tmp/qc-consolidated.md" },
         acceptance: { gate: "pm-acceptance", decision: "pass", report: "/tmp/qa.md" },
-      },
+      }),
     } as never, data.ctx);
     expect(refused).toMatchObject({ status: "refused", code: "coordination.layer-build-unproven" });
     const details = refused.status === "refused" ? refused.details : undefined;
     const recovery = typeof details?.recovery === "string" ? details.recovery : "";
     expect(recovery).toContain("`Build` cell");
     expect(recovery).toContain("pass (<command>)");
-    expect(recovery).toContain("retry mstar plan complete");
+    expect(recovery).toContain("retry mstar plan done");
     expect(recovery).toContain("--delivery-base-sha");
     expect(recovery).toContain("--delivery-result-sha");
     expect(recovery).toContain("--delivery-layer-ref");

@@ -30,7 +30,7 @@ export function callHarness(harness: string | undefined, context: InvocationCont
   }
   const main = readMainWorktree(dirname(candidate));
   if (main !== null && main.root !== parentReal) {
-    throw new HarnessRootSelectError(`${candidate} is not the Git main worktree's .mstar; run \`mstar path resolve\` and pass its controlHarnessDir.`);
+    throw new HarnessRootSelectError(`${candidate} is not the Git main worktree's .mstar; run \`mstar harness paths\` and pass its controlHarnessDir.`);
   }
   return candidate;
 }

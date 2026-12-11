@@ -1199,7 +1199,7 @@ export async function restoreCollaborationBackup(
     throw new StoreError(
       "collaboration.cutover-conflict",
       `A collaboration authority already exists at ${dbPath}. A restore is create-only: it never overwrites, quarantines or ` +
-        `deletes a live, staged or corrupt authority. Inspect the existing authority with "mstar path resolve", move it aside ` +
+        `deletes a live, staged or corrupt authority. Inspect the existing authority with "mstar harness paths", move it aside ` +
         `only through an explicit operator action after reconciliation, then restore into the absent target. Nothing was written.`,
     );
   }
@@ -1902,7 +1902,7 @@ export async function ensureCollaborationAuthority(context: StoreContext): Promi
       "collaboration.stale-binding",
       `This control checkout is bound to repository ${binding.repoKey} (${binding.mode}), but now resolves to ` +
         `${location.repoKey} (${location.mode}); a retargeted checkout never adopts another repository's authority. ` +
-        `Re-resolve the scope deliberately (mstar path resolve) or start a new checkout for the other repository. ` +
+        `Re-resolve the scope deliberately (mstar harness paths) or start a new checkout for the other repository. ` +
         `Nothing was created or changed.`,
     );
   }
@@ -1931,7 +1931,7 @@ export async function ensureCollaborationAuthority(context: StoreContext): Promi
       "collaboration.stale-binding",
       `An interrupted activation claim for repository ${claim.repoKey} (${claim.mode}) is recorded in this checkout, which now ` +
         `resolves to ${location.repoKey} (${location.mode}). A mismatched attempt is never discarded or replaced silently: ` +
-        `finish that activation under its own scope or remove the claim deliberately (mstar path resolve). Nothing was ` +
+        `finish that activation under its own scope or remove the claim deliberately (mstar harness paths). Nothing was ` +
         `created or changed.`,
     );
   }
@@ -1995,7 +1995,7 @@ export async function ensureCollaborationAuthority(context: StoreContext): Promi
       throw new StoreError(
         "collaboration.not-active",
         `The staged collaboration authority at ${location.dbPath} changed while it was being published; inspect it with ` +
-          `mstar path resolve before retrying. Nothing was written.`,
+          `mstar harness paths before retrying. Nothing was written.`,
       );
     }
     db.prepare(

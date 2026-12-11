@@ -170,15 +170,12 @@ async function makeFixture(): Promise<Fixture> {
   });
 
   const coordinatorSessionId = "fixture-coordinator";
-  const coordinatorWorkflowToken = (await readExecutionAuthority({ harnessDir: harness }, { workflowId: WORKFLOW_ID })).token;
   const coordinatorBound = runCli(
     [
-      "plan",
-      "bind",
+      "workflow",
+      "resume",
       "--workflow",
       WORKFLOW_ID,
-      "--expect",
-      coordinatorWorkflowToken,
       "--operation",
       "bind-coordinator",
       "--session-id",
@@ -189,7 +186,8 @@ async function makeFixture(): Promise<Fixture> {
     root,
   );
   expect(coordinatorBound).toMatchObject({ exitCode: 0 });
-  const coordinatorRef = encodeExecutionSessionRef(jsonOf(coordinatorBound).data as ExecutionSessionRef);
+  const bindReceipt = (jsonOf(coordinatorBound).data as { steps: { bind: { data: unknown } } }).steps.bind.data;
+  const coordinatorRef = encodeExecutionSessionRef(bindReceipt as ExecutionSessionRef);
   const prepareToken = (await readExecutionAuthority({ harnessDir: harness }, { workflowId: WORKFLOW_ID, planId: PLAN_ID })).token;
   const prepared = runCli(
     [
@@ -241,16 +239,6 @@ function issueEntryOf(overrides: Record<string, unknown> = {}): Record<string, u
   };
 }
 
-/** The active plan CAS token reported by the session-bound plan view. */
-function planToken(fixture: Fixture): string {
-  const show = runCli(
-    ["plan", "show", "--session-ref", fixture.coordinatorRef, "--plan", PLAN_ID, "--session-id", fixture.coordinatorSessionId, "--harness", fixture.harness],
-    fixture.root,
-  );
-  expect(show.exitCode).toBe(0);
-  return String(jsonOf(show).token);
-}
-
 /** The issues the CLI's own `mstar issue list` reports (the DB truth). */
 function listedIssues(fixture: Fixture, extraArgs: string[] = []): Array<Record<string, unknown>> {
   const result = runCli(["issue", "list", "--harness", fixture.harness, "--json", ...extraArgs], fixture.root);
@@ -288,8 +276,8 @@ describe("mstar plan issue-add|issue-close — DB-only scoped findings (G2b)", (
         PLAN_ID,
         "--file",
         entriesPath,
-        "--expect",
-        planToken(fixture),
+        "--session-ref",
+        fixture.coordinatorRef,
         "--operation",
         "issue-add-1",
         "--session-id",
@@ -330,8 +318,8 @@ describe("mstar plan issue-add|issue-close — DB-only scoped findings (G2b)", (
         evidencePath,
         "--expect-issue",
         String(open[0]!.revision),
-        "--expect",
-        planToken(fixture),
+        "--session-ref",
+        fixture.coordinatorRef,
         "--operation",
         "issue-close-1",
         "--session-id",
@@ -367,15 +355,15 @@ describe("mstar issue — the retired commands refuse with the migration path (G
       ["backlog-close", "plan issue-close"],
     ] as const) {
       const refused = runCli(["status", verb], fixture.root);
-      expect(`${verb} -> ${refused.exitCode}`).toBe(`${verb} -> 1`);
-      expect(jsonOf(refused).message).toContain(`status ${verb}: removed`);
-      expect(jsonOf(refused).message).toContain(`mstar ${replacement}`);
+      expect(`${verb} -> ${refused.exitCode}`).toBe(`${verb} -> 2`);
+      expect(jsonOf(refused).code).toBe("command.invalid-input");
+      expect(jsonOf(refused).message).toContain(`unknown command '${verb}'`);
+      expect(replacement).toMatch(/^plan issue-(add|close)$/);
     }
 
     const archived = runCli(["status", "archive-residuals"], fixture.root);
-    expect(archived.exitCode).toBe(1);
-    expect(jsonOf(archived).message).toContain("status archive-residuals: removed");
-    expect(jsonOf(archived).message).toContain("mstar plan issue-close");
+    expect(archived.exitCode).toBe(2);
+    expect(jsonOf(archived).message).toContain("unknown command 'archive-residuals'");
     expectNoRegister(fixture);
   });
 
@@ -564,8 +552,8 @@ describe("mstar status — the issue authority is never read as an empty rollup 
         fixture.coordinatorRef,
         "--file",
         entriesPath,
-        "--expect",
-        planToken(fixture),
+        "--session-ref",
+        fixture.coordinatorRef,
         "--operation",
         "issue-add-final",
         "--session-id",

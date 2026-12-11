@@ -7,6 +7,7 @@ import { initializeStore } from "@mstar-harness/engine/kernel";
 import type { ExecutionSessionRef, ExecutionToken, ExecutionIdentity } from "@mstar-harness/engine/kernel";
 import { bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, executionContextFor, readExecutionState } from "@mstar-harness/engine/workflow";
 import { executeCommand } from "../src/definitions.js";
+import { executeWorkflowNoteCoverage } from "../src/families/execution-ledgers.js";
 import type { InvocationContext } from "../src/types.js";
 
 const roots: string[] = [];
@@ -173,10 +174,10 @@ describe("workflow-note public routes", () => {
     const fx = await activeFixture();
     const ctx = context(fx.root);
 
-    const absent = await executeCommand("workflow-note.coverage", { workflow: WORKFLOW, harness: fx.harnessDir }, ctx);
+    const absent = await executeCommand("workflow.status", { workflow: WORKFLOW, harness: fx.harnessDir }, ctx);
     expect(absent.status).toBe("ok");
-    if (absent.status !== "ok") throw new Error("expected an ok coverage envelope");
-    const absentFacts = coverageFactsSchema.parse(absent.data);
+    if (absent.status !== "ok") throw new Error("expected an ok status envelope");
+    const absentFacts = coverageFactsSchema.parse((absent.data as { coverage: unknown }).coverage);
     expect(absentFacts).toMatchObject({ format: "absent", bytes: 0, fileSha256: null, records: [] });
 
     for (const id of ["note-3", "note-3"]) {
@@ -187,17 +188,17 @@ describe("workflow-note public routes", () => {
       );
     }
 
-    const present = await executeCommand("workflow-note.coverage", { workflow: WORKFLOW, harness: fx.harnessDir }, ctx);
+    const present = await executeCommand("workflow.status", { workflow: WORKFLOW, harness: fx.harnessDir }, ctx);
     expect(present.status).toBe("ok");
-    if (present.status !== "ok") throw new Error("expected an ok coverage envelope");
-    const facts = coverageFactsSchema.parse(present.data);
+    if (present.status !== "ok") throw new Error("expected an ok status envelope");
+    const facts = coverageFactsSchema.parse((present.data as { coverage: unknown }).coverage);
     expect(facts.format).toBe("versioned");
     // The repeated id is reported as the two physical records a reader sees.
     expect(facts.records.map((record) => record.id)).toEqual(["note-3", "note-3"]);
     expect(facts.counts.records).toBe(2);
     // Appending a note records the coordinator session that wrote it, and this
     // command needs no identity to run: the id must never come back out.
-    expect(JSON.stringify(present.data)).not.toContain(COORDINATOR);
+    expect(JSON.stringify((present.data as { coverage: unknown }).coverage)).not.toContain(COORDINATOR);
   });
 
   test("coverage continues past blank and partial lines to a later record", async () => {
@@ -205,7 +206,7 @@ describe("workflow-note public routes", () => {
     const file = path.join(fx.root, "partial.jsonl");
     const line = `${JSON.stringify({ version: 1, id: "note-real", workflowId: WORKFLOW, sessionId: COORDINATOR, kind: "note", ts: "2026-10-08T00:00:00.000Z", text: "real" })}\n`;
     writeFileSync(file, `\n{"version":1,"id":"peer-par\n${line}`);
-    const result = await executeCommand("workflow-note.coverage", { workflow: WORKFLOW, file, harness: fx.harnessDir }, context(fx.root));
+    const result = await executeWorkflowNoteCoverage({ workflow: WORKFLOW, file, harness: fx.harnessDir }, context(fx.root));
     expect(result.status).toBe("ok");
     if (result.status !== "ok") throw new Error("expected an ok coverage envelope");
     const facts = coverageFactsSchema.parse(result.data);
@@ -257,7 +258,7 @@ describe("workflow-note public routes", () => {
     symlinkSync(path.join(fx.root, "missing.jsonl"), dangling);
     mkdirSync(nonRegular);
     for (const file of [link, dangling, nonRegular]) {
-      const result = await executeCommand("workflow-note.coverage", { workflow: WORKFLOW, file, harness: fx.harnessDir }, context(fx.root));
+      const result = await executeWorkflowNoteCoverage({ workflow: WORKFLOW, file, harness: fx.harnessDir }, context(fx.root));
       expect(result).toMatchObject({ status: "refused", code: "execution-ledgers.target-untrusted", exitCode: 1 });
       expect(JSON.stringify(result)).not.toContain("outside-secret");
     }
@@ -267,8 +268,7 @@ describe("workflow-note public routes", () => {
     const fx = await activeFixture();
     const file = path.join(fx.root, "explicit.jsonl");
     writeFileSync(file, "");
-    const result = await executeCommand(
-      "workflow-note.coverage",
+    const result = await executeWorkflowNoteCoverage(
       { workflow: WORKFLOW, file, harness: fx.harnessDir },
       context(fx.root),
     );

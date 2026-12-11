@@ -88,26 +88,3 @@ export function requirementsFor(verb: Verb): CommandDefinition["requirements"] {
       ] : []),
   ]);
 }
-
-/**
- * The PR-review catalogue: verbs, CLI syntax, published input schemas and the
- * per-verb requirements. Execution (procedure parsing, seat tallies, the forge
- * publisher lookup) lives in `./pr-review.impl.js` behind the asynchronous
- * `execute` boundary, so publishing the catalogue does not initialize
- * `review-qc`.
- */
-export function getPrReviewCommandDefinitions(): readonly CommandDefinition[] {
-  return verbs.map((verb) => {
-    const contract = contracts[verb]; const id = idFor(verb);
-    const fields = [...contract.args.map(({ key }) => key), ...contract.options.map(({ key }) => key)];
-    return {
-      id, cli: { path: ["pr-review", verb], aliases: [], arguments: contract.args, options: contract.options },
-      input: inputSchema.pick(Object.fromEntries(fields.map((field) => [field, true])) as never), output: commandEnvelopeSchema,
-      requirements: requirementsFor(verb),
-      effects: contract.effects,
-      description: contract.description,
-      execute: (raw, context): Promise<CommandEnvelope> =>
-        import("./pr-review.impl.js").then((module) => module.executePrReview(verb, raw, context)),
-    };
-  });
-}

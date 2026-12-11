@@ -287,11 +287,11 @@ describe("sparse plan intent admission", () => {
         openBrowser: async () => { throw new Error("unused"); },
       },
     };
-    const envelope = await executeCommand("plan.show", { workflow: WORKFLOW_ID, plan: PLAN_ID, harness: join(repoRoot, ".mstar") }, context);
+    const envelope = await executeCommand("plan.status", { workflow: WORKFLOW_ID, plan: PLAN_ID, harness: join(repoRoot, ".mstar") }, context);
     expect(envelope.status).toBe("ok");
     if (envelope.status !== "ok") throw new Error(envelope.message);
-    const data = envelope.data as ExecutionRead<ExecutionPlanView>;
-    expect(data.data.plan.id).toBe(PLAN_ID);
+    const data = envelope.data as { plan: { id: string } };
+    expect(data.plan.id).toBe(PLAN_ID);
     expect(executionFootprint(storeContext)).toEqual(before);
     expect(planRowJson(storeContext, PLAN_ID)).toEqual(planBefore);
   });

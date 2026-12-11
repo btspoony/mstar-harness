@@ -1,6 +1,6 @@
 /**
- * CLI `mstar plan show` / `status` / integration lease / `iteration gate` reads —
- * execution-authority read route (primary spec §5, plan task S2).
+ * CLI `mstar plan status` / `status` / `workflow` reads — execution-authority
+ * read route (primary spec §5, plan task S2).
  *
  * Run with
  * `bun test packages/cli/test/execution-read.test.ts --test-name-pattern 'execution-cli-read'`
@@ -18,20 +18,19 @@
  * Acceptance criteria carried by these cases:
  *
  * - `-show-answers-with-the-authority-*`: an explicit `--workflow/--plan`
- *   address is served by the DB adapter, with the plan token and without any
- *   `session_file`/`snapshot_version` — the leftovers on disk are not consulted.
- * - `-show-refuses-a-legacy-session-envelope-*`: a read that would need the
- *   retired file credential reports `execution.consumer-not-ready` (exit 1),
- *   and the DB form never becomes a silent file fallback (exit 2 usage on a
- *   legacy harness, exit 2 for a mixed flag shape).
- * - `-gates-read-their-input-*`: lease gates take row/lease data from the
- *   authority (leftover snapshot claims are not verdicts). The phase gate
- *   evaluates the addressed workflow and plan rows: a running workflow with a
- *   Todo plan stays at phase 2. The gate's usage shape is decided before the
- *   authority read, so malformed invocations are exit 2 even on ACTIVE stores.
+ *   address is served by the DB adapter, without any `session_file`/
+ *   `snapshot_version` — the leftovers on disk are not consulted.
+ * - `-show-refuses-a-legacy-session-envelope-*`: the retired `--session`
+ *   transport is usage (exit 2), the DB form never becomes a silent file
+ *   fallback, and an address from another authority root refuses (exit 1).
+ * - `-gates-read-their-input-*`: the phase-gate read takes the addressed row
+ *   from the ACTIVE authority (leftover snapshot claims are not verdicts), and
+ *   an address that names a non-iteration or non-EXISTENT row refuses instead
+ *   of answering. The gate's usage shape is decided before the authority read,
+ *   so malformed invocations are exit 2 even on ACTIVE stores.
  * - `-status-validates-*`: the root register is validated FROM the authority (a
  *   status.json the file route would reject), while an explicitly named
- *   `status.json` is refused; a legacy harness still validates its own file.
+ *   `status.json` is refused.
  * - `-refuses-an-unusable-store-*`: a corrupt store is the store's refusal with
  *   its own code and exit 1, and a harness with no store keeps the file route
  *   (exit 2 for the DB form) — never an empty success.
@@ -44,7 +43,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import { dirname, join } from "node:path";
-import { bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, readExecutionState } from "@mstar-harness/engine/workflow";
+import { createExecutionWorkflow, readExecutionState } from "@mstar-harness/engine/workflow";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import { initializeStore, openStore, type StoreContext } from "@mstar-harness/engine/kernel";
 import { planFrontMatter } from "../../engine/src/plan-frontmatter.test-support.js";
@@ -79,7 +78,6 @@ interface Fixture {
   root: string;
   harnessDir: string;
   context: StoreContext;
-  sessionRef?: string;
 }
 
 /** A temp workspace shaped like a real one: a Git main worktree with `.mstar`. */
@@ -113,12 +111,8 @@ function jsonOf(result: RunResult): Record<string, unknown> {
   }
 }
 
-function planShowArgs(fixture: Fixture, harness = fixture.harnessDir): string[] {
-  if (fixture.sessionRef === undefined) throw new Error("active fixture has no session reference");
-  return [
-    "plan", "show", "--session-ref", fixture.sessionRef,
-    "--session-id", `host-${WORKFLOW_ID}`, "--plan", PLAN_ID, "--harness", harness,
-  ];
+function planStatusArgs(fixture: Fixture, harness = fixture.harnessDir): string[] {
+  return ["plan", "status", "--workflow", WORKFLOW_ID, "--plan", PLAN_ID, "--harness", harness];
 }
 
 /** An ACTIVE execution authority holding one workflow with one plan. */
@@ -130,7 +124,7 @@ async function activeFixture(label: string): Promise<Fixture> {
   const initialized = await readExecutionState(fixture.context);
   mkdirSync(join(fixture.harnessDir, "plans"), { recursive: true });
   writeFileSync(join(fixture.harnessDir, "plans", `${PLAN_ID}.md`), planFrontMatter(PLAN_ID, "# Execution read plan\n"));
-  const created = await createExecutionWorkflow(
+  await createExecutionWorkflow(
     {
       harnessDir: fixture.harnessDir,
       caller: { sessionId: `host-${WORKFLOW_ID}`, role: "coordinator", workflowId: WORKFLOW_ID },
@@ -152,18 +146,6 @@ async function activeFixture(label: string): Promise<Fixture> {
       operationId: `create-${WORKFLOW_ID}`,
     },
   );
-  const bound = await bindExecutionSession(
-    {
-      harnessDir: fixture.harnessDir,
-      caller: { sessionId: `host-${WORKFLOW_ID}`, workflowId: WORKFLOW_ID, role: "coordinator" },
-    },
-    {
-      workflowId: WORKFLOW_ID,
-      expected: created.data.workflows[0]!.workflowToken,
-      operationId: `bind-${WORKFLOW_ID}`,
-    },
-  );
-  fixture.sessionRef = encodeExecutionSessionRef(bound.data);
   return fixture;
 }
 
@@ -220,37 +202,12 @@ function corruptStore(fixture: Fixture): void {
   writeFileSync(join(fixture.harnessDir, "store.db"), "this is not a sqlite database\n");
 }
 
-/**
- * A well-formed Phase-2 delivery compass. It exists so the transition form's
- * active-route arm fails for the ONE reason under test (the authority refusal),
- * never because the compass file was missing.
- */
-function writeCompass(fixture: Fixture): string {
-  const compassPath = join(fixture.harnessDir, "delivery-compass.md");
-  writeFileSync(
-    compassPath,
-    `---
-iteration_id: v9.9.9
-start_date: 2026-09-01
-status: active
-iteration_base_branch: main
-target_branch: main
-plans:
-  - ${PLAN_ID}
----
-
-# v9.9.9 Delivery Compass
-`,
-  );
-  return compassPath;
-}
-
 /* ------------------------------------------------------------------------ *
  * execution-cli-read — the CLI read route (primary spec §5)
  * ------------------------------------------------------------------------ */
 
 describe("execution-cli-read — the CLI answers execution-source reads by route", () => {
-  test("show answers with the authority, never the leftover snapshot or its session file", async () => {
+  test("plan status answers with the authority, never the leftover snapshot or its session file", async () => {
     const fixture = await activeFixture("cli-read-show");
     const snapshotPath = plantLeftoverSnapshot(fixture);
     // The planted bytes, captured AFTER planting and BEFORE the CLI run: the
@@ -260,19 +217,18 @@ describe("execution-cli-read — the CLI answers execution-source reads by route
     const plantedSnapshot = readFileSync(snapshotPath);
     const plantedRootRegister = readFileSync(rootRegisterPath);
 
-    const result = runCli(planShowArgs(fixture), fixture);
+    const result = runCli(planStatusArgs(fixture), fixture);
 
     expect(result.exitCode).toBe(0);
     const envelope = jsonOf(result);
-    const payload = envelope.data as { data: Record<string, unknown>; token: string };
-    const view = payload.data;
+    const view = envelope.data as Record<string, unknown>;
     expect(envelope.status).toBe("ok");
-    expect(envelope.command).toBe("plan.show");
+    expect(envelope.command).toBe("plan.status");
     expect((view.plan as Record<string, unknown>).id).toBe(PLAN_ID);
     expect((view.plan as Record<string, unknown>).status).toBe("Todo");
-    expect(payload.token.startsWith("exec-v1:plan:")).toBe(true);
     expect(result.stdout).not.toContain("plan-from-the-file");
     expect(result.stdout).not.toContain("holder-from-the-file");
+    expect(result.stdout).not.toContain("leftover-session");
 
     // The files the CLI was reading before this route landed are untouched,
     // byte for byte — root register and snapshot both.
@@ -280,78 +236,47 @@ describe("execution-cli-read — the CLI answers execution-source reads by route
     expect(readFileSync(rootRegisterPath)).toEqual(plantedRootRegister);
   });
 
-  test("show refuses a leftover session envelope as authority and never silently falls back to files", async () => {
+  test("the retired session transport is usage and never becomes a file fallback", async () => {
     const fixture = await activeFixture("cli-read-session");
-    const sessionPath = plantLeftoverSession(fixture);
+    plantLeftoverSession(fixture);
     plantLeftoverSnapshot(fixture);
 
     // The old `--session` transport is no longer an accepted option; the CLI
     // rejects it as usage instead of attempting the retired file route.
-    const legacyRead = runCli(["plan", "show", "--session", sessionPath, "--plan", PLAN_ID], fixture);
+    const legacyRead = runCli(["plan", "status", "--session", "/tmp/leftover.json", "--plan", PLAN_ID], fixture);
     expect(legacyRead.exitCode).toBe(2);
     expect(jsonOf(legacyRead).code).toBe("command.invalid-input");
-    const unaddressed = runCli(["plan", "show", "--session", sessionPath], fixture);
-    expect(unaddressed.exitCode).toBe(2);
-    expect(jsonOf(unaddressed).code).toBe("command.invalid-input");
 
-    // The DB form and the file form are alternatives, never combined.
-    const mixed = runCli(
-      ["plan", "show", "--session", sessionPath, "--session-ref", fixture.sessionRef!,
-        "--session-id", `host-${WORKFLOW_ID}`, "--plan", PLAN_ID],
-      fixture,
-    );
-    expect(mixed.exitCode).toBe(2);
-    expect(jsonOf(mixed).code).toBe("command.invalid-input");
-
-    // An ACTIVE session reference cannot be replayed against a different
-    // authority root.
-    const other = await emptyActiveFixture("cli-read-session-other-root");
-    const noAuthority = runCli(planShowArgs(fixture, other.harnessDir), other);
-    expect(noAuthority.exitCode).toBe(1);
-    expect(jsonOf(noAuthority).code).toBe("execution.scope-mismatch");
-
-    // A usage shape with neither address is refused before any store access.
-    const bare = runCli(["plan", "show"], fixture);
+    const bare = runCli(["plan", "status"], fixture);
     expect(bare.exitCode).toBe(2);
     expect(jsonOf(bare).code).toBe("command.invalid-input");
+
+    const other = await emptyActiveFixture("cli-read-session-other-root");
+    const noAuthority = runCli(planStatusArgs(fixture, other.harnessDir), other);
+    expect(noAuthority.exitCode).toBe(1);
+    expect(jsonOf(noAuthority).code).toBe("coordination.workflow-not-found");
   });
 
-  test("gates read authority rows and validate usage before an ACTIVE transition", async () => {
+  test("the gate read takes its verdict from the authority row, and validates usage first", async () => {
     const fixture = await activeFixture("cli-read-gates");
-    // A snapshot claiming a held lease for the plan and a held merge lease.
     plantLeftoverSnapshot(fixture);
 
-    // Retired `lease.verify-integration` setup-verb assertions were removed;
-    // T13 covers surviving lease facts through `worktree check`.
+    const wrongKind = runCli(["iteration", "next", "--iteration", WORKFLOW_ID], fixture);
+    expect(wrongKind.exitCode).toBe(1);
+    expect(jsonOf(wrongKind).code).toBe("iteration.next.wrong-kind");
+    expect(wrongKind.stdout).not.toContain("plan-from-the-file");
 
-    const gate = runCli(["iteration", "gate", "--workflow", WORKFLOW_ID, "--phase", "6"], fixture);
-    expect(gate.exitCode).toBe(1);
-    const phase6 = jsonOf(gate);
-    expect(phase6.code).toBe("PHASE6_ROOT_ENTRY_PRESENT");
-    expect(phase6.details).toMatchObject({ gate: { violations: expect.arrayContaining([
-      expect.objectContaining({ code: "PHASE6_NOT_TERMINAL" }),
-      expect.objectContaining({ code: "PHASE6_ROOT_ENTRY_PRESENT" }),
-    ]) } });
-
-    const badPhase = runCli(["iteration", "gate", "--workflow", WORKFLOW_ID, "--phase", "7"], fixture);
-    expect(badPhase.exitCode).toBe(2);
-    expect(jsonOf(badPhase).code).toBe("command.invalid-input");
-
-    const noCompass = runCli(["iteration", "gate", "--workflow", WORKFLOW_ID], fixture);
-    expect(noCompass.exitCode).toBe(2);
-    expect(jsonOf(noCompass).code).toBe("command.invalid-input");
-    const transition = runCli(
-      ["iteration", "gate", "--workflow", WORKFLOW_ID, "--compass", writeCompass(fixture)],
-      fixture,
-    );
-    expect(transition.exitCode).toBe(0);
-    expect(transition.stdout).toContain('"status":"ok"');
-    expect(transition.stdout).toContain('"transition":"phase-2-execute"');
+    const missingAddress = runCli(["iteration", "next"], fixture);
+    expect(missingAddress.exitCode).toBe(2);
+    expect(jsonOf(missingAddress).code).toBe("command.invalid-input");
+    const unregistered = runCli(["iteration", "next", "--iteration", "v9.9.9"], fixture);
+    expect(unregistered.exitCode).toBe(1);
+    expect(jsonOf(unregistered).code).toBe("iteration.next.not-active");
 
     const emptyActive = await emptyActiveFixture("cli-read-gate-empty");
-    const invalidPhase = runCli(["iteration", "gate", "--workflow", WORKFLOW_ID, "--phase", "7"], emptyActive);
-    expect(invalidPhase.exitCode).toBe(2);
-    expect(jsonOf(invalidPhase).code).toBe("command.invalid-input");
+    const emptyRead = runCli(["iteration", "next", "--iteration", WORKFLOW_ID], emptyActive);
+    expect(emptyRead.exitCode).toBe(1);
+    expect(jsonOf(emptyRead).code).toBe("iteration.next.not-active");
   });
 
   test("status validates the authority register, and refuses the retired file", async () => {
@@ -392,7 +317,7 @@ describe("execution-cli-read — the CLI answers execution-source reads by route
     const corrupt = await activeFixture("cli-read-corrupt");
     corruptStore(corrupt);
 
-    const show = runCli(planShowArgs(corrupt), corrupt);
+    const show = runCli(planStatusArgs(corrupt), corrupt);
     expect(show.exitCode).toBe(1);
     expect(jsonOf(show).code).toBe("store.corrupt");
 
@@ -402,7 +327,7 @@ describe("execution-cli-read — the CLI answers execution-source reads by route
 
     const absent = await activeFixture("cli-read-absent");
     rmSync(join(absent.harnessDir, "store.db"), { force: true });
-    const noStore = runCli(planShowArgs(absent), absent);
+    const noStore = runCli(planStatusArgs(absent), absent);
     expect(noStore.exitCode).toBe(1);
     expect(jsonOf(noStore).code).toBe("store.not-initialized");
     const noStoreStatus = runCli(["status", "validate"], absent);
@@ -454,31 +379,31 @@ describe("execution-cross-domain", () => {
 
     // The accepted authority answers while it is readable: the DB row, not the
     // file's Done plan and not its lease.
-    const baseline = runCli(planShowArgs(fixture), fixture);
+    const baseline = runCli(planStatusArgs(fixture), fixture);
     expect(baseline.exitCode).toBe(0);
-    const baselineData = jsonOf(baseline).data as { data: { plan: Record<string, unknown> } };
-    expect(baselineData.data.plan.status).toBe("Todo");
+    const baselineData = jsonOf(baseline).data as { plan: Record<string, unknown> };
+    expect(baselineData.plan.status).toBe("Todo");
 
     // The active DB becomes unavailable. Every consumer of the authority now
     // refuses: none of them may fall back to the leftover root/snapshot/session
     // bytes, and none may serve a projection derived from them.
     corruptStore(fixture);
 
-    const show = runCli(planShowArgs(fixture), fixture);
+    const show = runCli(planStatusArgs(fixture), fixture);
     expect(show.exitCode).toBe(1);
     expect(jsonOf(show).code).toBe("store.corrupt");
     expect(show.stdout).not.toContain("plan-from-the-file");
 
     // The retired `--session` option is rejected as usage before it could
     // consult a corrupt store or adopt the leftover file credential.
-    const fileForm = runCli(["plan", "show", "--session", sessionPath, "--plan", PLAN_ID], fixture);
+    const fileForm = runCli(["plan", "status", "--session", sessionPath, "--plan", PLAN_ID], fixture);
     expect(fileForm.exitCode).toBe(2);
     expect(jsonOf(fileForm).code).toBe("command.invalid-input");
 
     const status = runCli(["status", "validate"], fixture);
     expect(status.exitCode).toBe(1);
     expect(jsonOf(status).code).toBe("store.corrupt");
-    const gate = runCli(["iteration", "gate", "--workflow", WORKFLOW_ID, "--compass", writeCompass(fixture)], fixture);
+    const gate = runCli(["iteration", "next", "--iteration", WORKFLOW_ID], fixture);
     expect(gate.exitCode).toBe(1);
     expect(jsonOf(gate)).toMatchObject({ status: "refused", code: "coordination.check-refused", details: { underlyingCode: "store.corrupt" } });
 

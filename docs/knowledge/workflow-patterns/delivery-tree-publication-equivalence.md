@@ -18,7 +18,7 @@ applies_when:
 
 ## Context
 
-`mstar worktree check --delivery-check` validates only the delivered PR head. It creates one temporary detached checkout and runs the caller's dependency install, build and scoped tests there. Intermediate commits are not publication gates: a commit that temporarily pairs a new contract with an old fixture does not block a green final tree.
+`mstar worktree verify --delivery-check` validates only the delivered PR head. It creates one temporary detached checkout and runs the caller's dependency install, build and scoped tests there. Intermediate commits are not publication gates: a commit that temporarily pairs a new contract with an old fixture does not block a green final tree.
 
 Per-commit validation remains an explicit local diagnostic for bisect or release investigation. It is never a mandatory publication step.
 

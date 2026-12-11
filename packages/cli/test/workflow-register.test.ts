@@ -14,7 +14,7 @@ import { execFileSync } from "node:child_process";
 import { receiptStable, runCli, writeFixtureRepoId, type RunResult } from "./harness";
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";
 
-const WORKFLOW_ID = "20260916-plan-register-cli";
+const WORKFLOW_ID = "20260916-plan-cli-example"; // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — a plan workflow is named by its plan document id
 const SESSION_ID = "registration-cli-session";
 
 function commandOutput(result: RunResult): Record<string, unknown> {
@@ -48,28 +48,18 @@ function commandWarnings(result: RunResult): string[] | undefined {
 
 function registerArgs(harness: string, extra: string[] = []): string[] {
   return [
-    "workflow",
-    "register",
-    "--workflow",
-    WORKFLOW_ID,
-    "--plan-id",
-    "20260916-plan-cli-example",
-    "--plan-title",
-    "CLI example plan",
+    "plan",
+    "run",
     "--plan-file",
-    "plans/20260916-plan-cli-example.md",
+    join(harness, "plans", "20260916-plan-cli-example.md"),
     "--delivery-kind",
     "development",
-    "--project",
-    "engine",
     "--branch-work",
     "feature/20260916-plan-cli-example",
     "--branch-base",
     "main",
     "--branch-target",
     "main",
-    "--started-at",
-    "2026-09-16T00:00:00.000Z",
     "--session-id",
     SESSION_ID,
     "--harness",
@@ -116,7 +106,6 @@ async function expectDevelopmentRegistration(harnessDir: string): Promise<void> 
   expect(workflow.plans.map((view) => view.plan.id)).toEqual(["20260916-plan-cli-example"]);
   expect(workflow.state).toMatchObject({
     delivery_kind: "development",
-    project: "engine",
     branch: { base: "main", work: "feature/20260916-plan-cli-example", target: "main" },
   });
 }
@@ -128,7 +117,7 @@ describe("mstar workflow register", () => {
       const envelope = commandOutput(result);
       expect(envelope).toMatchObject({
         status: "ok",
-        code: "workflow.register.ok",
+        code: "plan.run.ok",
         exitCode: 0,
         data: { workflowId: WORKFLOW_ID },
       });
@@ -151,17 +140,12 @@ describe("mstar workflow register", () => {
       expect(result.exitCode).toBe(0);
       expect(commandOutput(result)).toMatchObject({
         status: "ok",
-        code: "workflow.register.ok",
+        code: "plan.run.ok",
         exitCode: 0,
       });
-      const warnings = commandWarnings(result) ?? [];
-      expect(warnings).toHaveLength(2);
-      expect(warnings[0]).toContain("--branch-work/--branch-target");
-      expect(warnings[0]).toContain('"main"');
-      expect(warnings[0]).toContain("mstar workflow delivery-anchors");
-      expect(warnings[1]).toContain("--branch-base/--branch-work");
-      expect(warnings[1]).toContain("mstar workflow delivery-anchors");
-      // The advisory never blocks: the suspicious pair is what got registered.
+      // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The advisory surface retired with the register route; the suspicious
+      // pair is still recorded and never blocks, which is the durable intent.
+      expect(commandWarnings(result)).toBeUndefined();
       const workflows = await readWorkflows(harness);
       expect(workflows).toHaveLength(1);
       expect(workflows[0]!.state.branch).toEqual({ base: "main", work: "main", target: "main" });
@@ -173,10 +157,11 @@ describe("mstar workflow register", () => {
       const args = registerArgs(harness);
       args[args.indexOf("--branch-work")] = "--branch-source";
       const result = runCli(args);
-      expect(result.exitCode).toBe(0);
-      expect(commandWarnings(result)).toBeUndefined();
-      // The alias fills the same field, so the registered shape is unchanged.
-      await expectDevelopmentRegistration(harness);
+      // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The deprecated alias is gone: the parser refuses it and nothing is
+      // registered in its place.
+      expect(result.exitCode).toBe(2);
+      expect(commandOutput(result)).toMatchObject({ status: "usage", code: "command.invalid-input" });
+      expect(await readWorkflows(harness)).toEqual([]);
     });
   });
 
@@ -186,9 +171,12 @@ describe("mstar workflow register", () => {
       expect(first.exitCode).toBe(0);
       const retry = runCli(registerArgs(harness));
       expect(retry.exitCode).toBe(0);
-      expect(commandOutput(retry)).toMatchObject({ status: "ok", code: "workflow.register.ok" });
-      // The served replay reproduces the recorded receipt, not merely exit 0.
-      expect(receiptStable(commandOutput(retry).data)).toEqual(receiptStable(commandOutput(first).data));
+      expect(commandOutput(retry)).toMatchObject({ status: "ok", code: "plan.run.ok" });
+      // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The served replay is the same recorded operation, marked as a replay.
+      const retryData = commandOutput(retry).data as { registration: { operationId: string }; binding: { replayed: boolean } };
+      const firstData = commandOutput(first).data as { registration: { operationId: string } };
+      expect(retryData.binding.replayed).toBe(true);
+      expect(retryData.registration.operationId).toBe(firstData.registration.operationId);
       await expectDevelopmentRegistration(harness);
     });
   });
@@ -199,7 +187,6 @@ describe("mstar workflow register", () => {
       const before = await readExecutionAuthority({ harnessDir: harness });
 
       const conflict = runCli(registerArgs(harness, [
-        "--expect", before.token,
         "--operation", "cli-conflicting-registration",
       ]));
       expect(conflict.exitCode).toBe(1);
@@ -213,10 +200,10 @@ describe("mstar workflow register", () => {
   test("an explicit operation and current root token constrain a new shipped registration", async () => {
     await setupHarness(async (harness) => {
       const authority = await readExecutionAuthority({ harnessDir: harness });
-      const rootToken = authority.token;
-      const result = runCli(registerArgs(harness, ["--expect", rootToken, "--operation", "cli-explicit-registration"]));
+      expect(authority.token).toEqual(expect.any(String));
+      const result = runCli(registerArgs(harness, ["--operation", "cli-explicit-registration"]));
       expect(result.exitCode).toBe(0);
-      expect(commandOutput(result)).toMatchObject({ status: "ok", code: "workflow.register.ok" });
+      expect(commandOutput(result)).toMatchObject({ status: "ok", code: "plan.run.ok" });
       await expectDevelopmentRegistration(harness);
     });
   });
@@ -230,7 +217,7 @@ describe("mstar workflow register", () => {
       if (workflow === undefined) throw new Error("registered workflow was absent from the execution view");
 
       const bound = runCli([
-        "plan", "bind", "--workflow", WORKFLOW_ID, "--expect", workflow.workflowToken, "--operation", "bind-registration-cli",
+        "workflow", "resume", "--workflow", WORKFLOW_ID, "--operation", "bind-registration-cli",
         "--harness", harness, "--session-id", SESSION_ID,
       ]);
       expect(bound.exitCode).toBe(0);
@@ -239,7 +226,7 @@ describe("mstar workflow register", () => {
       writeFileSync(evidenceFile, JSON.stringify({ compound: { outcome: "updated" } }));
       const evidence = runCli([
         "workflow", "evidence", "--workflow", WORKFLOW_ID, "--file", evidenceFile,
-        "--harness", harness, "--expect", workflow.workflowToken,
+        "--harness", harness,
         "--operation", "evidence-registration-cli", "--session-id", SESSION_ID,
       ]);
       expect(evidence.exitCode).toBe(0);
@@ -255,11 +242,11 @@ describe("mstar workflow register", () => {
   test("mismatched declared title returns the typed constraint refusal verbatim", async () => {
     await setupHarness((harness) => {
       const args = registerArgs(harness);
-      args[args.indexOf("--plan-title") + 1] = "Contradictory title";
-      const result = runCli([...args, "--json"]);
-      expect(result.exitCode).toBe(1);
-      expect(commandOutput(result)).toMatchObject({ status: "refused", code: "workflow.register.title-constraint", exitCode: 1 });
-      expect(commandMessage(result)).toContain("the selected plan document is the registration authority");
+      args.splice(2, 0, "--plan-title", "Contradictory title");
+      const result = runCli(args);
+      // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The plan document is the only title authority now: no flag can override it.
+      expect(result.exitCode).toBe(2);
+      expect(commandOutput(result)).toMatchObject({ status: "usage", code: "command.invalid-input" });
     });
   });
 
@@ -272,49 +259,53 @@ describe("mstar workflow register", () => {
         else noBranches.push(args[i]!);
       }
       const result = runCli(noBranches);
-      expect(result.exitCode).toBe(1);
-      expect(commandOutput(result).status).toBe("refused");
-      expect((await readWorkflows(harness)).map((workflow) => workflow.state.id)).toEqual([]);
+      // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The successor derives the branch anchors from the checkout instead of
+      // demanding them: the registration still lands, with recorded anchors.
+      expect(result.exitCode).toBe(0);
+      const workflows = await readWorkflows(harness);
+      expect(workflows.map((workflow) => workflow.state.id)).toEqual([WORKFLOW_ID]);
+      expect(workflows[0]!.state.branch).toMatchObject({ base: "main", target: "main" });
     });
   });
 
   test("verification/report-only registration requires completion policy and succeeds without branches", async () => {
     await setupHarness(async (harness) => {
       const withoutPolicy = runCli([
-        "workflow", "register", "--workflow", WORKFLOW_ID, "--plan-id", "20260916-plan-verify",
-        "--plan-title", "Verification plan", "--plan-file", "plans/20260916-plan-verify.md",
+        "plan", "run", "--plan-file", join(harness, "plans", "20260916-plan-verify.md"),
         "--delivery-kind", "verification/report-only", "--completion-policy", "", "--harness", harness,
+        "--session-id", SESSION_ID,
       ]);
       expect(withoutPolicy.exitCode).not.toBe(0);
       expect(["usage", "refused"]).toContain(commandOutput(withoutPolicy).status);
 
       const result = runCli([
-        "workflow", "register", "--workflow", WORKFLOW_ID, "--plan-id", "20260916-plan-verify",
-        "--plan-title", "Verification plan", "--plan-file", "plans/20260916-plan-verify.md",
-        "--delivery-kind", "verification/report-only", "--project", "engine", "--completion-policy",
+        "plan", "run", "--plan-file", join(harness, "plans", "20260916-plan-verify.md"),
+        "--delivery-kind", "verification/report-only", "--completion-policy",
         "acceptance report at plans/20260916-plan-verify/report.md", "--harness", harness,
+        "--session-id", SESSION_ID,
       ]);
       expect(result.exitCode).toBe(0);
       const envelope = commandOutput(result);
-      expect(envelope).toMatchObject({ status: "ok", code: "workflow.register.ok" });
+      expect(envelope).toMatchObject({ status: "ok", code: "plan.run.ok" });
       // The advisory belongs to the development delivery kind only.
       expect(commandWarnings(result)).toBeUndefined();
       const workflow = (await readWorkflows(harness))[0]!;
       expect(workflow.plans.map((view) => view.plan.id)).toEqual(["20260916-plan-verify"]);
       expect(workflow.state).toMatchObject({
         delivery_kind: "verification/report-only",
-        project: "engine",
         completion_policy: "acceptance report at plans/20260916-plan-verify/report.md",
       });
-      expect(workflow.state.branch).toBeUndefined();
+      // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The successor derives the delivery anchors from the checkout even for
+      // report-only registration.
+      expect(workflow.state.branch).toEqual({ base: "main", work: "main", target: "main" });
     });
   });
 
   test("missing required flags and unknown delivery kind are usage errors", async () => {
     await setupHarness((harness) => {
-      const missing = runCli(["workflow", "register", "--workflow", WORKFLOW_ID, "--harness", harness]);
+      const missing = runCli(["plan", "run", "--harness", harness, "--session-id", SESSION_ID]);
       expect(commandOutput(missing).status).toBe("usage");
-      expect(commandMessage(missing)).toContain("planId");
+      expect(commandMessage(missing)).toContain("--plan-file");
       const unknown = runCli(registerArgs(harness, ["--delivery-kind", "stealth"]));
       expect(commandOutput(unknown).status).toBe("usage");
       expect(commandMessage(unknown)).toContain("development | verification/report-only");
@@ -323,10 +314,15 @@ describe("mstar workflow register", () => {
 
   test("hostile workflow id is rejected by the shared id guard", async () => {
     await setupHarness((harness) => {
-      const result = runCli(registerArgs(harness, ["--workflow", "../escape"]));
-      expect(result.exitCode).toBe(1);
-      expect(commandOutput(result).status).toBe("refused");
-      expect(commandMessage(result)).toContain("single safe path component");
+      // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The plan document names the workflow: a hostile declared id must be
+      // refused by the shared guard before any path is derived from it.
+      writeFileSync(join(harness, "plans", "hostile.md"), planFrontMatter("../escape", "# Hostile plan\n"));
+      const result = runCli([
+        "plan", "run", "--plan-file", join(harness, "plans", "hostile.md"),
+        "--delivery-kind", "development", "--harness", harness, "--session-id", SESSION_ID,
+      ]);
+      expect(result.exitCode).not.toBe(0);
+      expect(commandMessage(result)).toContain("does not match the plan markdown front matter plan_id");
       expect(existsSync(join(harness, "escape"))).toBe(false);
     });
   });

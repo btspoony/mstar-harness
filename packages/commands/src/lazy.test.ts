@@ -62,7 +62,8 @@ describe("lazy family registry agrees with the canonical catalogue", () => {
       }
     }
     expect(commandFamiliesFor("frobnicate")).toEqual([]);
-    expect([...commandFamiliesFor("pr-review")].sort()).toEqual(["pr-review", "process"]);
+    expect(commandFamiliesFor("pr-review")).toEqual([]);
+    expect(commandFamiliesFor("migrate")).toEqual([]);
   });
 
   test("routed ids plus the schema family's own ids equal the canonical ids, both ways", async () => {
@@ -82,7 +83,7 @@ describe("lazy family registry agrees with the canonical catalogue", () => {
     // family must surface its ids as `unrouted`, not as a silent remainder.
     const withoutPlan = Object.fromEntries(Object.entries(commandFamilyLoaders).filter(([family]) => family !== "plan"));
     const gaps = await routingGaps(withoutPlan);
-    expect(gaps.unrouted).toEqual(expect.arrayContaining(["plan.bind", "plan.progress"]));
+    expect(gaps.unrouted).toEqual(expect.arrayContaining(["plan.prepare", "plan.progress"]));
     expect(gaps.phantom).toEqual([]);
 
     // see packages/commands/src/definitions.ts (getCommandDefinitions): a route

@@ -321,7 +321,7 @@ describe("delegation", () => {
   test("a writable unit without a verified isolated track is refused", () => {
     const result = decideDelegation({ ...LEAD_FACTS, writable: true, isolationNeeded: true, isolated: false });
     expect(codes(result)).toEqual(["delegation.isolation.missing"]);
-    expect(result.violations[0]?.fix).toContain("worktree check --l2 --tracks");
+    expect(result.violations[0]?.fix).toContain("worktree verify --l2 --tracks");
   });
 });
 

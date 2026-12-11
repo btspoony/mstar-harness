@@ -36,8 +36,8 @@ function withinRoot<T>(root: string, fn: () => T): T {
 
 describe("scopedArgv", () => {
   test("appends the flag-supplied session id and the harness", () => {
-    expect(scopedArgv(["mstar", "plan", "show"], { ...flagSession, harness: "/tmp/harness" }))
-      .toEqual(["mstar", "plan", "show", "--session-id", "flag-session", "--harness", "/tmp/harness"]);
+    expect(scopedArgv(["mstar", "plan", "prepare"], { ...flagSession, harness: "/tmp/harness" }))
+      .toEqual(["mstar", "plan", "prepare", "--session-id", "flag-session", "--harness", "/tmp/harness"]);
   });
 
   test("leaves an env-supplied or absent session id out", () => {
@@ -48,10 +48,10 @@ describe("scopedArgv", () => {
   });
 
   test("does not repeat a selector the argv already names", () => {
-    expect(scopedArgv(["mstar", "session", "recover", "--session-id", "<new-session-id>"], { ...flagSession, harness: "/tmp/harness" }))
-      .toEqual(["mstar", "session", "recover", "--session-id", "<new-session-id>", "--harness", "/tmp/harness"]);
-    expect(scopedArgv(["mstar", "plan", "show", "--harness", "<root>"], { ...flagSession, harness: "/tmp/harness" }))
-      .toEqual(["mstar", "plan", "show", "--harness", "<root>", "--session-id", "flag-session"]);
+    expect(scopedArgv(["mstar", "workflow", "resume", "--workflow", "wf", "--prior-session", "p", "--session-id", "<new-session-id>"], { ...flagSession, harness: "/tmp/harness" }))
+      .toEqual(["mstar", "workflow", "resume", "--workflow", "wf", "--prior-session", "p", "--session-id", "<new-session-id>", "--harness", "/tmp/harness"]);
+    expect(scopedArgv(["mstar", "plan", "prepare", "--harness", "<root>"], { ...flagSession, harness: "/tmp/harness" }))
+      .toEqual(["mstar", "plan", "prepare", "--harness", "<root>", "--session-id", "flag-session"]);
   });
 
   test("names the identity only where the destination declares the selector", () => {
@@ -133,10 +133,10 @@ describe("scopedNext", () => {
   });
 
   test("scopes every argv of a continuation", () => {
-    expect(scopedNext([["mstar", "status", "validate"], ["mstar", "plan", "show"]], { ...flagSession, harness: "/tmp/harness" }))
+    expect(scopedNext([["mstar", "status", "validate"], ["mstar", "plan", "prepare"]], { ...flagSession, harness: "/tmp/harness" }))
       .toEqual([
         ["mstar", "status", "validate", "--session-id", "flag-session", "--harness", "/tmp/harness"],
-        ["mstar", "plan", "show", "--session-id", "flag-session", "--harness", "/tmp/harness"],
+        ["mstar", "plan", "prepare", "--session-id", "flag-session", "--harness", "/tmp/harness"],
       ]);
   });
 });
@@ -197,17 +197,17 @@ describe("statusReadThen", () => {
 
 describe("bindArgv", () => {
   test("names a replacement identity only when one is supplied", () => {
-    expect(bindArgv("wf-1")).toEqual(["mstar", "plan", "bind", "--workflow", "wf-1"]);
+    expect(bindArgv("wf-1")).toEqual(["mstar", "workflow", "resume", "--workflow", "wf-1"]);
     expect(bindArgv("wf-1", "<session-id>"))
-      .toEqual(["mstar", "plan", "bind", "--workflow", "wf-1", "--session-id", "<session-id>"]);
+      .toEqual(["mstar", "workflow", "resume", "--workflow", "wf-1", "--session-id", "<session-id>"]);
   });
 });
 
 describe("recoverArgv", () => {
   test("carries the prior holder and the operator's own proof document", () => {
     expect(recoverArgv("wf-1", "prior-session")).toEqual([
-      "mstar", "session", "recover", "--workflow", "wf-1",
-      "--prior-session", "prior-session", "--reason", "<text>", "--operation", "<id>", "--session-id", "<new-session-id>",
+      "mstar", "workflow", "resume", "--workflow", "wf-1", "--recover",
+      "--prior-session", "prior-session", "--reason", "<text>", "--operation", "<id>",
       "--attestation", "<absolute-attestation.json>",
     ]);
   });

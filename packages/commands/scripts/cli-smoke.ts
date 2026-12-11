@@ -31,7 +31,7 @@ if (read.status !== 0 || readEnvelope.data?.host !== "opencode") {
 
 const refusal = run(["status", "archive-residuals"]);
 const refusalEnvelope = JSON.parse(refusal.stdout);
-if (refusal.status !== 1 || refusalEnvelope.status !== "refused" || refusalEnvelope.code !== "status.verb-retired") {
+if (refusal.status !== 2 || refusalEnvelope.code !== "command.invalid-input") {
   throw new Error(`built refusal failed: status=${refusal.status} stdout=${refusal.stdout} stderr=${refusal.stderr}`);
 }
 

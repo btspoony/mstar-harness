@@ -13,11 +13,11 @@
  * one over the whole corpus.
  *
  * The rule (identical on both sides): a command is a coordinator-seat command
- * when it establishes or replaces a seat (`plan.bind`, `plan.complete`,
- * `session.recover`, `session.run`) or writes workflow-scope delivery,
+ * when it establishes or replaces a seat (`workflow.resume`, `plan.run`, `plan.done`,
+ * `session.run`) or writes workflow-scope delivery,
  * lifecycle, adoption or coordinator-ledger state — every action of the
- * `workflow` family, plus `status.workflow-close`, `workflow-note.append` and
- * `iteration.register`, `iteration.run` and `worktree.register`. Naming the whole family is deliberate: a workflow
+ * `workflow` family, plus `workflow-note.append`, `iteration.run` and
+ * `worktree.register`. Naming the whole family is deliberate: a workflow
  * action added later is refused for a leaf the moment it publishes, instead of
  * waiting for someone to remember this file.
  *
@@ -31,11 +31,10 @@ const SEAT_FAMILIES: readonly string[] = ['workflow']
 
 /** Family → the coordinator-seat actions of an otherwise leaf-reachable family. */
 const SEAT_ACTIONS: Readonly<Record<string, readonly string[]>> = {
-  plan: ['bind', 'complete', 'run', 'done'],
-  session: ['recover', 'run'],
-  status: ['workflow-close'],
+  plan: ['run', 'done'],
+  session: ['run'],
   'workflow-note': ['append'],
-  iteration: ['register', 'run'],
+  iteration: ['run'],
   worktree: ['register'],
 }
 

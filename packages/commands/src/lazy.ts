@@ -28,7 +28,6 @@ import type { CommandDefinition } from "./types.js";
 export const commandFamilyLoaders = {
   status: async () => (await import("./families/status.js")).getStatusCommandDefinitions(),
   persist: async () => (await import("./families/persist.js")).getPersistCommandDefinitions(),
-  "coordination-checks": async () => (await import("./families/coordination-checks.js")).getCoordinationChecksCommandDefinitions(),
   plan: async () => {
     const [plan, entries] = await Promise.all([import("./families/plan.js"), import("./families/execution-entries.js")]);
     return [...plan.getPlanCommandDefinitions(), ...entries.getExecutionEntryCommandDefinitions().filter((definition) => definition.cli.path[0] === "plan")];
@@ -49,7 +48,6 @@ export const commandFamilyLoaders = {
   sdd: async () => (await import("./families/sdd.js")).getSddCommandDefinitions(),
   audit: async () => (await import("./families/audit.js")).getAuditCommandDefinitions(),
   validation: async () => (await import("./families/validation.js")).getValidationCommandDefinitions(),
-  "pr-review": async () => (await import("./families/pr-review.js")).getPrReviewCommandDefinitions(),
   review: async () => (await import("./families/review.js")).getReviewCommandDefinitions(),
   pr: async () => (await import("./families/pr.js")).getPrCommandDefinitions(),
   process: async () => (await import("./families/process.js")).getProcessCommandDefinitions(),
@@ -63,14 +61,13 @@ export type CommandFamily = keyof typeof commandFamilyLoaders;
 
 /**
  * The top-level CLI tokens each family declares. A token can belong to more
- * than one family (`worktree.setup` and `pr-review.worktree-setup` are declared
+ * than one family (`worktree.cleanup` and `worktree.register` are declared
  * by different families), so registration loads every family that claims the
  * invoked token.
  */
 export const commandFamilyTokens: Readonly<Record<CommandFamily, readonly string[]>> = {
   status: ["status"],
   persist: ["persist"],
-  "coordination-checks": ["iteration", "migrate"],
   plan: ["plan"],
   session: ["session"],
   iteration: ["iteration"],
@@ -85,12 +82,11 @@ export const commandFamilyTokens: Readonly<Record<CommandFamily, readonly string
   sdd: ["sdd"],
   audit: ["audit"],
   validation: ["compound", "design-md", "dispatch", "lint", "qc", "review", "roles", "skill", "worktree"],
-  "pr-review": ["pr-review"],
   review: ["review"],
   pr: ["pr"],
-  process: ["pr-review", "sdd", "worktree"],
+  process: ["sdd", "worktree"],
   run: ["run"],
-  local: ["doctor", "harness", "host", "path", "plugin"],
+  local: ["doctor", "harness", "host", "plugin"],
   dashboard: ["dashboard"],
   report: ["report"],
 };

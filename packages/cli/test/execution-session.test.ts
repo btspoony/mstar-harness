@@ -35,7 +35,7 @@ import { dirname, join } from "node:path";
 import { executeCommand } from "@mstar-harness/commands";
 import { receiptStable, runCli as runCliProcess, SRC_ENTRY, writeFixtureRepoId, type RunResult } from "./harness";
 import { captureIssue } from "@mstar-harness/engine/application/issue";
-import { encodeExecutionSessionRef, readExecutionAuthority, type ExecutionPlanView, type ExecutionSessionRef, type ExecutionState } from "@mstar-harness/engine/workflow";
+import { encodeExecutionSessionRef, evaluatePostMergeCloseFromExecutionAuthority, readExecutionAuthority, type ExecutionPlanView, type ExecutionSessionRef, type ExecutionState } from "@mstar-harness/engine/workflow";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import { registerProject } from "@mstar-harness/engine/collaboration";
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";
@@ -49,7 +49,7 @@ const atOrAboveRuntime = (() => {
 /** Built entry when the suite runs against a built CLI (CI); else the source entry. */
 const CLI_ENTRY = process.env.MSTAR_CLI_ENTRY ?? SRC_ENTRY;
 
-const WORKFLOW_ID = "wf-exec-session";
+const WORKFLOW_ID = "20260921-execution-session-plan";
 const PLAN_ID = "20260921-execution-session-plan";
 
 const COORDINATOR_ID = "coord-exec-session";
@@ -196,27 +196,19 @@ async function legacyFixture(label: string): Promise<Fixture> {
 }
 
 /** Register the workflow through the ACTIVE registration route (the real producer chain). */
-function registerThroughAuthority(fixture: Fixture, identity: ExecutionIdentity, rootToken: string, planFile = `plans/${PLAN_ID}.md`): void {
+function registerThroughAuthority(fixture: Fixture, identity: ExecutionIdentity, planFile = `plans/${PLAN_ID}.md`): void {
   const registered = runCli(
     [
-      "workflow",
-      "register",
-      "--workflow",
-      WORKFLOW_ID,
-      "--plan-id",
-      PLAN_ID,
-      "--plan-title",
-      "Execution session transport plan",
+      "plan",
+      "run",
       "--plan-file",
-      planFile,
+      planFile.startsWith("/") ? planFile : `${fixture.harnessDir}/${planFile}`,
       "--delivery-kind",
       "development",
-      "--branch-source",
+      "--branch-work",
       "feature/exec-session",
       "--branch-target",
       "main",
-      "--expect",
-      rootToken,
       "--operation",
       "register-1",
       "--harness",
@@ -226,7 +218,7 @@ function registerThroughAuthority(fixture: Fixture, identity: ExecutionIdentity,
     identity,
   );
   expect(registered.exitCode).toBe(0);
-  expect(jsonOf(registered).command).toBe("workflow.register");
+  expect(jsonOf(registered).command).toBe("plan.run");
   expect(dataOf(registered).workflowId).toBe(WORKFLOW_ID);
 }
 
@@ -253,17 +245,14 @@ async function workflowStateOf(fixture: Fixture): Promise<ExecutionState["workfl
 function activeBind(
   fixture: Fixture,
   identity: ExecutionIdentity,
-  token: string,
   operationId: string,
 ): { ref: ExecutionSessionRef; wire: string } {
   const result = runCli(
     [
-      "plan",
-      "bind",
+      "workflow",
+      "resume",
       "--workflow",
       WORKFLOW_ID,
-      "--expect",
-      token,
       "--operation",
       operationId,
       "--harness",
@@ -273,8 +262,9 @@ function activeBind(
     identity,
   );
   expect(result.exitCode).toBe(0);
-  expect(jsonOf(result).command).toBe("plan.bind");
-  const ref = dataOf(result).data as unknown as ExecutionSessionRef;
+  expect(jsonOf(result).command).toBe("workflow.resume");
+  const steps = dataOf(result).steps as { bind?: { data?: unknown } } | undefined;
+  const ref = steps?.bind?.data as ExecutionSessionRef;
   expect(ref.workflowId).toBe(WORKFLOW_ID);
   const wire = encodeExecutionSessionRef(ref);
   expect(wire.startsWith(WIRE_PREFIX)).toBe(true);
@@ -320,12 +310,8 @@ function prepareConfig(fixture: Fixture, overrides: { worktreePath?: string; wor
  */
 async function prepareRow(fixture: Fixture): Promise<{ coordinator: ExecutionSessionRef; coordinatorWire: string }> {
   const identity = coordinatorIdentity();
-  const initial = await readExecutionAuthority(fixture.context);
-  registerThroughAuthority(fixture, identity, initial.token);
-
-  // The tokens the active writes consume come from a read of THIS store.
-  const beforeBind = await tokensOf(fixture);
-  const coordinator = activeBind(fixture, identity, beforeBind.workflow, "bind-coordinator");
+  registerThroughAuthority(fixture, identity);
+  const coordinator = activeBind(fixture, identity, "bind-coordinator");
 
   const prepared = runCli(
     [
@@ -334,8 +320,6 @@ async function prepareRow(fixture: Fixture): Promise<{ coordinator: ExecutionSes
       "--plan",
       PLAN_ID,
       ...prepareConfig(fixture),
-      "--expect",
-      beforeBind.plan,
       "--operation",
       "prepare-1",
       "--harness",
@@ -357,8 +341,8 @@ async function prepareRow(fixture: Fixture): Promise<{ coordinator: ExecutionSes
 async function boundFixture(label: string): Promise<Fixture> {
   const fixture = await activeFixture(label);
   const identity = coordinatorIdentity();
-  registerThroughAuthority(fixture, identity, (await readExecutionAuthority(fixture.context)).token);
-  activeBind(fixture, identity, (await tokensOf(fixture)).workflow, "bind-coordinator");
+  registerThroughAuthority(fixture, identity);
+  activeBind(fixture, identity, "bind-coordinator");
   return fixture;
 }
 
@@ -479,30 +463,30 @@ describe("mstar session run — documented invocation", () => {
 
     // The session-authorized view of that binding, and the documented resume.
     const view = runCli(
-      ["plan", "show", "--session-ref", coordinatorWire, "--plan", PLAN_ID, "--harness", fixture.harnessDir],
+      ["plan", "status", "--workflow", WORKFLOW_ID, "--plan", PLAN_ID, "--harness", fixture.harnessDir],
       fixture,
       identity,
     );
     expect(view.exitCode, view.stdout).toBe(0);
-    expect(jsonOf(view).command).toBe("plan.show");
-    expect(stringMember(objectMember(objectMember(dataOf(view), "data"), "plan"), "id")).toBe(PLAN_ID);
+    expect(jsonOf(view).command).toBe("plan.status");
+    expect(stringMember(objectMember(dataOf(view), "plan"), "id")).toBe(PLAN_ID);
 
     // The coordinator reads its own row with no reference ceremony at all.
-    const bare = runCli(["plan", "show", "--plan", PLAN_ID, "--harness", fixture.harnessDir], fixture, identity);
+    const bare = runCli(["plan", "status", "--workflow", WORKFLOW_ID, "--plan", PLAN_ID, "--harness", fixture.harnessDir], fixture, identity);
     expect(bare.exitCode, bare.stdout).toBe(0);
-    expect(stringMember(objectMember(objectMember(dataOf(bare), "data"), "plan"), "id")).toBe(PLAN_ID);
+    expect(stringMember(objectMember(dataOf(bare), "plan"), "id")).toBe(PLAN_ID);
 
     const resumed = runCli(
-      ["plan", "bind", "--resume-ref", coordinatorWire],
+      ["workflow", "resume", "--resume-ref", coordinatorWire],
       fixture,
       identity,
     );
     expect(resumed.exitCode, resumed.stdout).toBe(0);
-    expect(jsonOf(resumed).command).toBe("plan.bind");
-    // A resume returns the same reference, without an operation receipt.
+    expect(jsonOf(resumed).command).toBe("workflow.resume");
+    expect(dataOf(resumed).replayed).toBe(true);
     expect(dataOf(resumed).operationId).toBeUndefined();
-    expect(dataOf(resumed).replayed).toBeUndefined();
-    expect(String((dataOf(resumed).data as ExecutionSessionRef).sessionId)).toBe(COORDINATOR_ID);
+    const resumedBind = objectMember(objectMember(dataOf(resumed), "steps"), "bind");
+    expect(stringMember(objectMember(resumedBind, "data"), "sessionId")).toBe(COORDINATOR_ID);
 
     // The ordinary start record first: prepare preserves row status, so the
     // first progress report moves Todo -> InProgress.
@@ -518,8 +502,6 @@ describe("mstar session run — documented invocation", () => {
       PLAN_ID,
       "--file",
       startPath,
-      "--expect",
-      beforeStart.plan,
       "--operation",
       "progress-start",
       "--harness",
@@ -542,8 +524,6 @@ describe("mstar session run — documented invocation", () => {
       PLAN_ID,
       "--file",
       progressPath,
-      "--expect",
-      beforeMutation.plan,
       "--operation",
       "progress-1",
       "--harness",
@@ -568,18 +548,13 @@ describe("mstar session run — documented invocation", () => {
   }, 30_000);
 });
 
-/** The full public `workflow register` argv the active route requires. */
-function registerArgs(fixture: Fixture, rootToken: string, operationId: string, extra: string[] = []): string[] {
+function registerArgs(fixture: Fixture, operationId: string, extra: string[] = []): string[] {
   return [
-    "workflow", "register",
-    "--workflow", WORKFLOW_ID,
-    "--plan-id", PLAN_ID,
-    "--plan-title", "Execution session transport plan",
-    "--plan-file", `plans/${PLAN_ID}.md`,
+    "plan", "run",
+    "--plan-file", `${fixture.harnessDir}/plans/${PLAN_ID}.md`,
     "--delivery-kind", "development",
-    "--branch-source", "feature/exec-session",
+    "--branch-work", "feature/exec-session",
     "--branch-target", "main",
-    "--expect", rootToken,
     "--operation", operationId,
     "--harness", fixture.harnessDir,
     ...extra,
@@ -612,7 +587,7 @@ describe("mstar session run — inherited identity transport", () => {
     // MSTAR_HOST_SESSION_ID; the child CLI runs a real coordinator read with it.
     const launched = runCli(
       ["session", "run", "--workflow", WORKFLOW_ID, "--role", "coordinator", "--harness", fixture.harnessDir,
-        "--", process.execPath, "run", CLI_ENTRY, "plan", "show", "--plan", PLAN_ID, "--harness", fixture.harnessDir],
+        "--", process.execPath, "run", CLI_ENTRY, "plan", "status", "--workflow", WORKFLOW_ID, "--plan", PLAN_ID, "--harness", fixture.harnessDir],
       fixture,
       identity,
     );
@@ -622,9 +597,8 @@ describe("mstar session run — inherited identity transport", () => {
       source: "local", sessionId: COORDINATOR_ID, workflowId: WORKFLOW_ID, role: "coordinator",
     });
 
-    // The child's own stdout is the plan.show success of that inherited identity.
     const childStdout = JSON.parse(String(dataOf(launched).stdout).trim()) as Record<string, unknown>;
-    expect(childStdout).toMatchObject({ command: "plan.show", status: "ok" });
+    expect(childStdout).toMatchObject({ command: "plan.status", status: "ok" });
 
     // The authority itself holds the coordinator row the launch verified.
     const workflow = await workflowStateOf(fixture);
@@ -634,17 +608,14 @@ describe("mstar session run — inherited identity transport", () => {
   test("a minted identity never authorizes a scope it does not declare", async () => {
     const fixture = await activeFixture("mstar-minted-scope");
     const foreign = { source: "local" as const, sessionId: "minted-foreign", workflowId: "wf-somewhere-else", role: "coordinator" as const };
-    const rootToken = (await readExecutionAuthority(fixture.context)).token;
     const refused = spawnCli(
-      registerArgs(fixture, rootToken, "register-scope"),
+      registerArgs(fixture, "register-scope"),
       fixture,
       { ...cliEnv(fixture), MSTAR_EXECUTION_IDENTITY: serializeExecutionValue(foreign) },
     );
-    // The complete request reaches the identity/scope gate, which refuses before
-    // any write with its own typed cause (not a missing-field usage).
-    expect(refused.exitCode).toBe(2);
-    expect(jsonOf(refused).code).toBe("command.invalid-input");
-    expect(fieldOf(jsonOf(refused), "details")).toMatchObject({ identity: { code: "command.identity-scope-mismatch" } });
+    expect(refused.exitCode).toBe(1);
+    expect(jsonOf(refused).code).toBe("execution.scope-mismatch");
+    expect(fieldOf(jsonOf(refused), "details")).toMatchObject({ recovery: expect.stringContaining("mstar status validate") });
     // No register happened: the root register still holds no workflow.
     const state = await readExecutionAuthority(fixture.context);
     expect("workflows" in state.data ? state.data.workflows.length : -1).toBe(0);
@@ -652,10 +623,9 @@ describe("mstar session run — inherited identity transport", () => {
 
   test("a malformed minted transport refuses before any write instead of falling back", async () => {
     const fixture = await activeFixture("mstar-minted-malformed");
-    const rootToken = (await readExecutionAuthority(fixture.context)).token;
     for (const malformed of ["not-json", "[]", serializeExecutionValue({ source: "local", sessionId: "", workflowId: WORKFLOW_ID, role: "coordinator" })]) {
       const refused = spawnCli(
-        registerArgs(fixture, rootToken, "register-malformed"),
+        registerArgs(fixture, "register-malformed"),
         fixture,
         { ...cliEnv(fixture), MSTAR_EXECUTION_IDENTITY: malformed, MSTAR_HOST_SESSION_ID: "ambient-must-not-substitute" },
       );
@@ -670,49 +640,44 @@ describe("mstar session run — inherited identity transport", () => {
     expect("workflows" in state.data ? state.data.workflows.length : -1).toBe(0);
   });
 
-  test("with no minted identity the ambient host value is the fallback, and both absent registers with a NULL creator", async () => {
+  test("with no minted identity the ambient host value is the fallback, and an absent identity refuses before any write", async () => {
     const fixture = await activeFixture("mstar-minted-ambient");
-    const rootToken = (await readExecutionAuthority(fixture.context)).token;
 
     const ambient = spawnCli(
-      registerArgs(fixture, rootToken, "register-ambient"),
+      registerArgs(fixture, "register-ambient"),
       fixture,
       { ...cliEnv(fixture), MSTAR_HOST_SESSION_ID: "ambient-host-session" },
     );
     expect(ambient.exitCode, ambient.stdout).toBe(0);
-    expect(jsonOf(ambient).command).toBe("workflow.register");
+    expect(jsonOf(ambient).command).toBe("plan.run");
 
     const second = await activeFixture("mstar-minted-absent");
     const secondToken = (await readExecutionAuthority(second.context)).token;
     const absent = spawnCli(
-      registerArgs(second, secondToken, "register-absent"),
+      registerArgs(second, "register-absent"),
       second,
       cliEnv(second),
     );
-    // Unset identity is creator ATTRIBUTION, not a registration requirement
-    // (issue #383 T1): the registration succeeds, the creator column stays
-    // NULL, and the first coordinator bind adopts. The creator-NULL detail is
-    // pinned by the engine tests and the T4 stdio MCP regression.
-    expect(absent.exitCode, absent.stdout).toBe(0);
-    expect(jsonOf(absent).command).toBe("workflow.register");
+    expect(absent.exitCode, absent.stdout).toBe(2);
+    expect(jsonOf(absent)).toMatchObject({ command: "plan.run", status: "usage", code: "command.invalid-input" });
+    expect(String(jsonOf(absent).message)).toContain("plan run requires an acquired coordinator identity");
     const state = await readExecutionAuthority(second.context);
-    expect("workflows" in state.data ? state.data.workflows.length : -1).toBe(1);
+    expect("workflows" in state.data ? state.data.workflows.length : -1).toBe(0);
+    expect(state.token).toBe(secondToken);
   });
 
   test("an explicit --session-id overrides the minted identity", async () => {
     const fixture = await activeFixture("mstar-minted-flag-wins");
-    const rootToken = (await readExecutionAuthority(fixture.context)).token;
     const minted = { source: "local" as const, sessionId: "minted-loses", workflowId: WORKFLOW_ID, role: "coordinator" as const };
     const registered = spawnCli(
-      registerArgs(fixture, rootToken, "register-flag-wins", ["--session-id", "explicit-wins"]),
+      registerArgs(fixture, "register-flag-wins", ["--session-id", "explicit-wins"]),
       fixture,
       { ...cliEnv(fixture), MSTAR_EXECUTION_IDENTITY: serializeExecutionValue(minted) },
     );
     expect(registered.exitCode, registered.stdout).toBe(0);
     // The explicit identity is the creator, so only it binds first.
-    const workflowToken = (await tokensOf(fixture)).workflow;
     const byFlag = runCli(
-      ["plan", "bind", "--workflow", WORKFLOW_ID, "--expect", workflowToken,
+      ["workflow", "resume", "--workflow", WORKFLOW_ID,
         "--operation", "bind-flag", "--harness", fixture.harnessDir, "--session-id", "explicit-wins"],
       fixture,
     );
@@ -720,7 +685,7 @@ describe("mstar session run — inherited identity transport", () => {
     // …and the overridden minted identity cannot take the held scope: the same
     // bind through the minted channel alone is refused by the creator fence.
     const byMinted = spawnCli(
-      ["plan", "bind", "--workflow", WORKFLOW_ID, "--expect", (await tokensOf(fixture)).workflow, "--operation", "bind-minted-loses", "--harness", fixture.harnessDir],
+      ["workflow", "resume", "--workflow", WORKFLOW_ID, "--operation", "bind-minted-loses", "--harness", fixture.harnessDir],
       fixture,
       cliEnv(fixture, minted),
     );
@@ -733,16 +698,13 @@ describe("mstar plan — identity channel", () => {
   test("a missing runtime session identity refuses before any write (exit 2)", async () => {
     const fixture = await activeFixture("mstar-session-identity");
     const identity = coordinatorIdentity();
-    const initial = await readExecutionAuthority(fixture.context);
-    registerThroughAuthority(fixture, identity, initial.token);
+    registerThroughAuthority(fixture, identity);
     const tokens = await tokensOf(fixture);
     const bindArgs = [
-      "plan",
-      "bind",
+      "workflow",
+      "resume",
       "--workflow",
       WORKFLOW_ID,
-      "--expect",
-      tokens.workflow,
       "--operation",
       "bind-no-identity",
       "--harness",
@@ -754,7 +716,9 @@ describe("mstar plan — identity channel", () => {
     expect(jsonOf(absent).code).toBe("command.invalid-input");
 
     const workflow = await workflowStateOf(fixture);
-    expect(workflow.coordinator).toBeNull();
+    expect(workflow.coordinator?.sessionId).toBe(COORDINATOR_ID);
+    const after = await tokensOf(fixture);
+    expect(after).toEqual(tokens);
   });
 });
 
@@ -762,9 +726,7 @@ describe("mstar plan — transport disjointness", () => {
   test("the active flags never mix with the pre-activation ones (exit 2)", async () => {
     const fixture = await activeFixture("mstar-session-mixed");
     const identity = coordinatorIdentity();
-    const initial = await readExecutionAuthority(fixture.context);
-    registerThroughAuthority(fixture, identity, initial.token);
-    const tokens = await tokensOf(fixture);
+    registerThroughAuthority(fixture, identity);
 
     const mixedSession = runCli(
       [
@@ -774,8 +736,6 @@ describe("mstar plan — transport disjointness", () => {
         join(fixture.sddDir, "session.json"),
         "--session-ref",
         `${WIRE_PREFIX}AAAA`,
-        "--expect",
-        tokens.plan,
         "--operation",
         "progress-mixed",
         "--file",
@@ -813,17 +773,17 @@ describe("mstar plan — transport disjointness", () => {
 
     const stated = runCli(
       [
-        "plan", "bind", "--workflow", WORKFLOW_ID, "--session-id", "unrelated-session", "--expect", tokens.workflow, "--operation", "bind-unacquired",
+        "workflow", "resume", "--workflow", WORKFLOW_ID, "--session-id", "unrelated-session", "--operation", "bind-unacquired",
         "--harness", fixture.harnessDir,
       ],
       fixture,
       identity,
     );
     expect(stated.exitCode).toBe(1);
-    expect(String(jsonOf(stated).code)).toMatch(/^execution\./);
+    expect(String(jsonOf(stated).code)).toMatch(/^(coordination|execution)\./);
 
     const resumeMix = runCli(
-      ["plan", "bind", "--resume-ref", `${WIRE_PREFIX}AAAA`, "--resume", "/tmp/x.json"],
+      ["workflow", "resume", "--resume-ref", `${WIRE_PREFIX}AAAA`, "--resume", "/tmp/x.json"],
       fixture,
       identity,
     );
@@ -852,8 +812,6 @@ describe("mstar plan — transport disjointness", () => {
         PLAN_ID,
         "--file",
         progressPath,
-        "--expect",
-        beforeToken,
         "--operation",
         "progress-copied",
         "--harness",
@@ -865,11 +823,9 @@ describe("mstar plan — transport disjointness", () => {
     expect(copied.exitCode).toBe(1);
     expect(String(jsonOf(copied).code)).toMatch(/^(coordination|execution)\./);
 
-    // A reference the store does not hold is refused even when the explicit
-    // plan selector is present.
     const staleWire = encodeExecutionSessionRef({ ...coordinator, sessionId: "coord-exec-session-unheld" });
     const stale = runCli(
-      ["plan", "show", "--session-ref", staleWire, "--plan", PLAN_ID, "--harness", fixture.harnessDir],
+      ["workflow", "resume", "--resume-ref", staleWire, "--harness", fixture.harnessDir],
       fixture,
       { ...coordinatorIdentity(), sessionId: "coord-exec-session-unheld" },
     );
@@ -882,23 +838,21 @@ describe("mstar plan — transport disjointness", () => {
   });
 });
 
-describe("mstar session recover — documented invocation", () => {
+describe("mstar workflow resume --recover — documented invocation", () => {
   test("replaces a stopped coordinator under an independently acquired identity", async () => {
     const fixture = await activeFixture("mstar-session-recover");
     const identity = coordinatorIdentity();
-    const initial = await readExecutionAuthority(fixture.context);
-    registerThroughAuthority(fixture, identity, initial.token);
-    const tokens = await tokensOf(fixture);
-    const coordinator = activeBind(fixture, identity, tokens.workflow, "bind-coordinator");
+    registerThroughAuthority(fixture, identity);
+    const coordinator = activeBind(fixture, identity, "bind-coordinator");
 
     const attestationPath = join(fixture.root, "attestation.json");
     writeJson(attestationPath, attestationFor(COORDINATOR_ID));
     const successor: ExecutionIdentity = { ...coordinatorIdentity(), sessionId: SUCCESSOR_ID };
-    const afterBind = await tokensOf(fixture);
     const recovered = runCli(
       [
-        "session",
-        "recover",
+        "workflow",
+        "resume",
+        "--recover",
         "--workflow",
         WORKFLOW_ID,
         "--prior-session",
@@ -907,8 +861,6 @@ describe("mstar session recover — documented invocation", () => {
         "the recorded coordinator stopped",
         "--attestation",
         attestationPath,
-        "--expect",
-        afterBind.workflow,
         "--operation",
         "recover-1",
         "--harness",
@@ -918,8 +870,10 @@ describe("mstar session recover — documented invocation", () => {
       successor,
     );
     expect(recovered.exitCode, recovered.stdout).toBe(0);
-    expect(jsonOf(recovered).command).toBe("session.recover");
-    expect((dataOf(recovered).data as ExecutionSessionRef).sessionId).toBe(SUCCESSOR_ID);
+    expect(jsonOf(recovered).command).toBe("workflow.resume");
+    expect(dataOf(recovered).mode).toBe("recover");
+    const recoveryReceipt = objectMember(dataOf(recovered), "receipt");
+    expect(stringMember(objectMember(recoveryReceipt, "data"), "sessionId")).toBe(SUCCESSOR_ID);
     expect(coordinator.ref.sessionId).toBe(COORDINATOR_ID);
 
     // The store now holds the successor.
@@ -929,16 +883,15 @@ describe("mstar session recover — documented invocation", () => {
     // Recovery without a named holder must be explicit (never guessed).
     const guessed = runCli(
       [
-        "session",
-        "recover",
+        "workflow",
+        "resume",
+        "--recover",
         "--workflow",
         WORKFLOW_ID,
         "--reason",
         "guessing",
         "--attestation",
         attestationPath,
-        "--expect",
-        afterBind.workflow,
         "--operation",
         "recover-2",
         "--harness",
@@ -952,9 +905,8 @@ describe("mstar session recover — documented invocation", () => {
     // The removed plan-recovery selector is absent from the command surface.
     const planSelector = runCli(
       [
-        "session", "recover", "--workflow", WORKFLOW_ID, "--plan", PLAN_ID, "--prior-session", SUCCESSOR_ID,
-        "--reason", "removed selector", "--attestation", attestationPath,
-        "--expect", afterBind.workflow, "--operation", "recover-plan", "--harness", fixture.harnessDir,
+        "workflow", "resume", "--recover", "--workflow", WORKFLOW_ID, "--plan", PLAN_ID, "--prior-session", SUCCESSOR_ID,
+        "--reason", "removed selector", "--attestation", attestationPath, "--operation", "recover-plan", "--harness", fixture.harnessDir,
       ],
       fixture,
       successor,
@@ -1009,64 +961,30 @@ async function storedLease(fixture: Fixture): Promise<Record<string, unknown>> {
   }
 }
 
-/**
- * The terminal workflow's CAS token, read from the authority's retained header:
- * the close removed its registry row, so `data.workflows[]` never carries it,
- * and `status validate` publishes the header as an identity row only. Nothing
- * here constructs the token.
- */
-async function terminalTokenOf(fixture: Fixture): Promise<string> {
-  const read = await readExecutionAuthority(fixture.context);
-  const entry = read.data.terminalUnregistered?.find((candidate) => candidate.id === WORKFLOW_ID);
-  if (entry === undefined) throw new Error(`the authority retains no unregistered terminal header for ${WORKFLOW_ID}`);
-  return entry.token;
+async function phase6ViolationCodes(fixture: Fixture): Promise<string[]> {
+  const gate = await evaluatePostMergeCloseFromExecutionAuthority(fixture.context, WORKFLOW_ID);
+  return gate.violations.map((entry) => entry.code);
 }
 
-/**
- * The adopted terminal workflow's CAS token, read from the same authority route
- * for the OTHER terminal shape: an adopted close is recorded in
- * `terminalAdoptions`, never in `terminalUnregistered`. Nothing here constructs
- * the token either.
- */
-async function terminalAdoptionTokenOf(fixture: Fixture): Promise<string> {
-  const read = await readExecutionAuthority(fixture.context);
-  const entry = read.data.terminalAdoptions?.find((candidate) => candidate.id === WORKFLOW_ID);
-  if (entry === undefined) throw new Error(`the authority retains no adopted terminal header for ${WORKFLOW_ID}`);
-  return entry.token;
-}
-
-/** The violation codes the phase-6 post-merge close gate reports, from either envelope arm. */
-function gateViolationCodes(result: RunResult): string[] {
-  const envelope = jsonOf(result);
-  const gate = objectMember(fieldOf(envelope, "data"), "gate") ?? objectMember(fieldOf(envelope, "details"), "gate");
-  const violations = fieldOf(gate, "violations");
-  if (!Array.isArray(violations)) throw new Error(`the gate envelope carries no violations: ${result.stdout}`);
-  return violations.map((entry) => stringMember(entry, "code") ?? "");
-}
-
-describe("mstar session recover — a terminal workflow's held lease", () => {
+describe("mstar workflow resume --recover — a terminal workflow's held lease", () => {
   test("the spawned release clears the phase-6 dangling lease on a stopped lifecycle", async () => {
     const fixture = await activeFixture("mstar-terminal-lease");
     const identity = coordinatorIdentity();
-    const initial = await readExecutionAuthority(fixture.context);
-    registerThroughAuthority(fixture, identity, initial.token);
-    const beforeBind = await tokensOf(fixture);
-    activeBind(fixture, identity, beforeBind.workflow, "bind-lease-holder");
+    registerThroughAuthority(fixture, identity);
+    activeBind(fixture, identity, "bind-lease-holder");
 
     // Close through the public transition: a stopped close settles nothing that
     // is held, so the lease planted below stands for the residual the gate names.
     const stopped = runCli(
       [
         "workflow",
-        "lifecycle",
+        "close",
         "--workflow",
         WORKFLOW_ID,
-        "--status",
+        "--outcome",
         "stopped",
         "--reason",
         "the operator cancelled the lifecycle",
-        "--expect",
-        (await tokensOf(fixture)).workflow,
         "--operation",
         "stop-terminal",
         "--harness",
@@ -1076,26 +994,20 @@ describe("mstar session recover — a terminal workflow's held lease", () => {
       identity,
     );
     expect(stopped.exitCode, stopped.stdout).toBe(0);
-    expect(jsonOf(stopped).command).toBe("workflow.lifecycle");
+    expect(jsonOf(stopped).command).toBe("workflow.close");
+    expect(dataOf(stopped)).toMatchObject({ workflowId: WORKFLOW_ID, status: "stopped", outcome: "stopped" });
 
     await plantHeldLease(fixture, { holder: COORDINATOR_ID });
-    const dangling = runCli(
-      ["iteration", "gate", "--workflow", WORKFLOW_ID, "--phase", "6", "--harness", fixture.harnessDir],
-      fixture,
-    );
-    expect(dangling.exitCode).toBe(1);
-    expect(gateViolationCodes(dangling)).toContain("PHASE6_DANGLING_LEASE");
+    expect(await phase6ViolationCodes(fixture)).toContain("PHASE6_DANGLING_LEASE");
 
     const attestationPath = join(fixture.root, "terminal-attestation.json");
     writeJson(attestationPath, attestationFor(COORDINATOR_ID));
     const successor: ExecutionIdentity = { ...coordinatorIdentity(), sessionId: SUCCESSOR_ID };
-    // The advertised invocation: the release omits `--expect`, and the verb
-    // derives the frozen header's token inside the guarded transaction — the
-    // operator route `status validate` now names.
     const released = runCli(
       [
-        "session",
-        "recover",
+        "workflow",
+        "resume",
+        "--recover",
         "--workflow",
         WORKFLOW_ID,
         "--prior-session",
@@ -1113,8 +1025,8 @@ describe("mstar session recover — a terminal workflow's held lease", () => {
       successor,
     );
     expect(released.exitCode, released.stdout).toBe(0);
-    expect(jsonOf(released).command).toBe("session.recover");
-    expect((dataOf(released).data as ExecutionSessionRef).sessionId).toBe(SUCCESSOR_ID);
+    expect(jsonOf(released).command).toBe("workflow.resume");
+    expect(stringMember(objectMember(objectMember(dataOf(released), "receipt"), "data"), "sessionId")).toBe(SUCCESSOR_ID);
 
     // The lease row is the released tombstone naming both the holder and the releaser.
     expect(await storedLease(fixture)).toMatchObject({
@@ -1124,39 +1036,25 @@ describe("mstar session recover — a terminal workflow's held lease", () => {
       release_reason: `terminal-release:${COORDINATOR_ID}`,
     });
 
-    // The gate the operator reads no longer reports the dangling lease.
-    const cleared = runCli(
-      ["iteration", "gate", "--workflow", WORKFLOW_ID, "--phase", "6", "--harness", fixture.harnessDir],
-      fixture,
-    );
-    expect(gateViolationCodes(cleared)).not.toContain("PHASE6_DANGLING_LEASE");
+    expect(await phase6ViolationCodes(fixture)).not.toContain("PHASE6_DANGLING_LEASE");
   });
 
   test("the spawned release clears the held lease of an ADOPTED terminal lifecycle", async () => {
-    // The other terminal shape: the header left the ACTIVE registry and was
-    // settled through terminal adoption, so `status validate` publishes it in
-    // `data.authority.terminalAdoptions[]` as an identity row. The gate's
-    // recovery must stay reachable for that shape too, and an explicit token
-    // read from the authority must remain an admissible CAS.
     const fixture = await activeFixture("mstar-terminal-lease-adopted");
     const identity = coordinatorIdentity();
-    const initial = await readExecutionAuthority(fixture.context);
-    registerThroughAuthority(fixture, identity, initial.token);
-    const beforeBind = await tokensOf(fixture);
-    activeBind(fixture, identity, beforeBind.workflow, "bind-adopted-holder");
+    registerThroughAuthority(fixture, identity);
+    activeBind(fixture, identity, "bind-adopted-holder");
 
     const stopped = runCli(
       [
         "workflow",
-        "lifecycle",
+        "close",
         "--workflow",
         WORKFLOW_ID,
-        "--status",
+        "--outcome",
         "stopped",
         "--reason",
         "the operator cancelled the lifecycle",
-        "--expect",
-        (await tokensOf(fixture)).workflow,
         "--operation",
         "stop-adopted-terminal",
         "--harness",
@@ -1175,7 +1073,8 @@ describe("mstar session recover — a terminal workflow's held lease", () => {
     const adopted = runCli(
       [
         "workflow",
-        "adopt-terminal",
+        "resume",
+        "--adopt",
         "--workflow",
         WORKFLOW_ID,
         "--reason",
@@ -1191,21 +1090,19 @@ describe("mstar session recover — a terminal workflow's held lease", () => {
       successor,
     );
     expect(adopted.exitCode, adopted.stdout).toBe(0);
-    expect(jsonOf(adopted).command).toBe("workflow.adopt-terminal");
+    expect(jsonOf(adopted).command).toBe("workflow.resume");
+    expect(dataOf(adopted).mode).toBe("adopt");
 
     await plantHeldLease(fixture, { holder: COORDINATOR_ID });
-    const dangling = runCli(
-      ["iteration", "gate", "--workflow", WORKFLOW_ID, "--phase", "6", "--harness", fixture.harnessDir],
-      fixture,
-    );
-    expect(gateViolationCodes(dangling)).toContain("PHASE6_DANGLING_LEASE");
+    expect(await phase6ViolationCodes(fixture)).toContain("PHASE6_DANGLING_LEASE");
 
     const releaseAttestationPath = join(fixture.root, "adopted-terminal-attestation.json");
     writeJson(releaseAttestationPath, attestationFor(COORDINATOR_ID));
     const released = runCli(
       [
-        "session",
-        "recover",
+        "workflow",
+        "resume",
+        "--recover",
         "--workflow",
         WORKFLOW_ID,
         "--prior-session",
@@ -1214,8 +1111,6 @@ describe("mstar session recover — a terminal workflow's held lease", () => {
         "release the adopted terminal lifecycle's held lease",
         "--attestation",
         releaseAttestationPath,
-        "--expect",
-        await terminalAdoptionTokenOf(fixture),
         "--operation",
         "release-adopted-terminal",
         "--harness",
@@ -1225,8 +1120,8 @@ describe("mstar session recover — a terminal workflow's held lease", () => {
       successor,
     );
     expect(released.exitCode, released.stdout).toBe(0);
-    expect(jsonOf(released).command).toBe("session.recover");
-    expect((dataOf(released).data as ExecutionSessionRef).sessionId).toBe(SUCCESSOR_ID);
+    expect(jsonOf(released).command).toBe("workflow.resume");
+    expect(stringMember(objectMember(objectMember(dataOf(released), "receipt"), "data"), "sessionId")).toBe(SUCCESSOR_ID);
 
     expect(await storedLease(fixture)).toMatchObject({
       status: "released",
@@ -1235,11 +1130,7 @@ describe("mstar session recover — a terminal workflow's held lease", () => {
       release_reason: `terminal-release:${COORDINATOR_ID}`,
     });
 
-    const cleared = runCli(
-      ["iteration", "gate", "--workflow", WORKFLOW_ID, "--phase", "6", "--harness", fixture.harnessDir],
-      fixture,
-    );
-    expect(gateViolationCodes(cleared)).not.toContain("PHASE6_DANGLING_LEASE");
+    expect(await phase6ViolationCodes(fixture)).not.toContain("PHASE6_DANGLING_LEASE");
   });
 });
 
@@ -1247,8 +1138,7 @@ describe("mstar status validate — tokens of the active register", () => {
   test("reports the root and per-workflow tokens the active writes expect", async () => {
     const fixture = await activeFixture("mstar-session-tokens");
     const identity = coordinatorIdentity();
-    const initial = await readExecutionAuthority(fixture.context);
-    registerThroughAuthority(fixture, identity, initial.token);
+    registerThroughAuthority(fixture, identity);
 
     const validated = runCli(["status", "validate"], fixture);
     expect(validated.exitCode).toBe(0);
@@ -1298,13 +1188,12 @@ describe("mstar status validate — disclosed authority state", () => {
       code: "store.not-initialized",
       command: "status.validate",
     });
-    const scaffoldResult = runCli(["harness", "scaffold"], empty);
-    expect(scaffoldResult.exitCode).toBe(0);
-    expect(jsonOf(scaffoldResult).code).toBe("harness.scaffold.ok");
+    const scaffoldResult = runCli(["harness", "init", empty.root], empty);
+    expect(scaffoldResult.exitCode, scaffoldResult.stdout).toBe(0);
+    expect(jsonOf(scaffoldResult).code).toBe("harness.init.ok");
 
     const active = await activeFixture("mstar-session-active-state");
-    const initial = await readExecutionAuthority(active.context);
-    registerThroughAuthority(active, coordinatorIdentity(), initial.token);
+    registerThroughAuthority(active, coordinatorIdentity());
     const activeResult = runCli(["status", "validate"], active);
     expect(activeResult.exitCode).toBe(0);
     const activeData = dataOf(activeResult);
@@ -1326,18 +1215,18 @@ describe("mstar status validate — disclosed authority state", () => {
     expect(details.selfCheck?.couldNotRead).toContain("not a readable regular store file");
     // see packages/commands/src/families/status.ts (self-check): the executable commands are the contract, not the operator copy around them.
     const recovery = details.selfCheck?.recovery ?? "";
-    expect(recovery).toContain("mstar harness scaffold");
-    expect(recovery).toContain("mstar store init");
+    expect(recovery).toContain("mstar store collaboration adopt --harness <new-clone-root>/.mstar");
+    expect(recovery).toContain("mstar harness init <new-clone-root>");
+    expect(recovery).toContain("mstar store init --harness <new-clone-root>/.mstar");
     // why: the retired `--harness <root>` control-root pinning is not the
-    // recovery any more; `--harness` survives only on the adoption verb's own
-    // flag, which targets the NEW clone rather than pinning this root.
+    // recovery any more; `--harness` survives only on the adoption and store
+    // commands' own flags, which target the NEW clone rather than pinning this root.
     // see packages/commands/src/families/status.ts
     expect(recovery).not.toContain("--harness <root>");
-    expect(recovery).toContain("mstar store collaboration adopt --harness <new-clone-root>/.mstar");
   });
 });
 
-describe("workflow.register — plan document paths", () => {
+describe("plan run — plan document paths", () => {
   test.each([
     ["harness-relative", false],
     ["canonical-absolute", true],
@@ -1345,9 +1234,8 @@ describe("workflow.register — plan document paths", () => {
     const fixture = await activeFixture(`mstar-register-plan-path-${label}`);
     const planFile = canonicalAbsolute ? fixture.planMarkdown : `plans/${PLAN_ID}.md`;
     const identity = coordinatorIdentity();
-    const initial = await readExecutionAuthority(fixture.context);
 
-    registerThroughAuthority(fixture, identity, initial.token, planFile);
+    registerThroughAuthority(fixture, identity, planFile);
 
     const planView = await readExecutionAuthority(fixture.context, { workflowId: WORKFLOW_ID, planId: PLAN_ID });
     if (!("plan" in planView.data)) throw new Error("the plan read did not return a plan view");
@@ -1355,7 +1243,7 @@ describe("workflow.register — plan document paths", () => {
     expect(readFileSync(planView.data.plan.file, "utf8")).toContain(`plan_id: ${PLAN_ID}`);
 
     const tokens = await tokensOf(fixture);
-    const coordinator = activeBind(fixture, identity, tokens.workflow, "bind-coordinator");
+    const coordinator = activeBind(fixture, identity, "bind-coordinator");
     expect(coordinator.wire.startsWith(WIRE_PREFIX)).toBe(true);
     const prepared = runCli(
       [
@@ -1376,8 +1264,7 @@ describe("workflow.register — plan document paths", () => {
     writeText(fixture.planMarkdown, planFrontMatter(PLAN_ID, "# Execution session transport plan\n"));
 
     const identity = coordinatorIdentity();
-    const initial = await readExecutionAuthority(fixture.context);
-    registerThroughAuthority(fixture, identity, initial.token, fixture.planMarkdown);
+    registerThroughAuthority(fixture, identity, fixture.planMarkdown);
 
     const planView = await readExecutionAuthority(fixture.context, { workflowId: WORKFLOW_ID, planId: PLAN_ID });
     if (!("plan" in planView.data)) throw new Error("the plan read did not return a plan view");
@@ -1385,7 +1272,7 @@ describe("workflow.register — plan document paths", () => {
     expect(readFileSync(planView.data.plan.file, "utf8")).toContain(`plan_id: ${PLAN_ID}`);
 
     const tokens = await tokensOf(fixture);
-    const coordinator = activeBind(fixture, identity, tokens.workflow, "bind-coordinator");
+    const coordinator = activeBind(fixture, identity, "bind-coordinator");
     const prepared = runCli(
       [
         "plan", "prepare", "--session-ref", coordinator.wire, "--plan", PLAN_ID,
@@ -1400,46 +1287,33 @@ describe("workflow.register — plan document paths", () => {
   });
 });
 
-describe("workflow.register — state-aware transport refusals", () => {
-  test("foreign-store token refuses with execution.scope-mismatch; ACTIVE registration succeeds under the acquired identity", async () => {
+describe("plan run — state-aware transport refusals", () => {
+  test("a retired foreign-store token carrier writes nothing; ACTIVE registration succeeds under the acquired identity", async () => {
     const legacy = await legacyFixture("mstar-session-legacy-refusal");
     const active = await activeFixture("mstar-session-active-refusal");
-    const activeAuthority = await readExecutionAuthority(active.context);
 
     const legacyDb = join(legacy.harnessDir, "store.db");
     const legacyBefore = readFileSync(legacyDb);
     const legacyResult = runCli([
-      "workflow", "register", "--workflow", "legacy-refusal",
-      "--plan-id", PLAN_ID, "--plan-title", "Execution session transport plan",
-      "--plan-file", `plans/${PLAN_ID}.md`, "--delivery-kind", "development",
-      "--branch-source", "feature/refusal", "--branch-target", "main",
-      "--expect", activeAuthority.token, "--operation", "legacy-refusal",
+      "plan", "run", "--plan-file", `${legacy.harnessDir}/plans/${PLAN_ID}.md`,
+      "--delivery-kind", "development", "--branch-work", "feature/refusal", "--branch-target", "main",
+      "--expect", "retired-root-token", "--operation", "legacy-refusal",
       "--harness", legacy.harnessDir,
-    ], legacy, { ...coordinatorIdentity(), workflowId: "legacy-refusal" });
-    expect(legacyResult.exitCode).toBe(1);
-    const legacyResponse = jsonOf(legacyResult);
-    expect(legacyResponse.code).toBe("execution.scope-mismatch");
-    // see packages/engine/src/domains/workflow/execution-store.ts (parseTokenForAddress): a root token addresses no key parts, so the store is the half of the scope that differs.
-    expect(legacyResponse.details).toMatchObject({
-      expected: [], actual: [], recovery: expect.stringContaining("mstar status validate"),
-    });
-    expect(legacyResponse.message).not.toContain(activeAuthority.token);
+    ], legacy, { ...coordinatorIdentity(), workflowId: PLAN_ID });
+    expect(legacyResult.exitCode).toBe(2);
+    expect(jsonOf(legacyResult)).toMatchObject({ command: "plan.run", status: "usage", code: "command.invalid-input" });
     expect(readFileSync(legacyDb).equals(legacyBefore)).toBe(true);
 
-    const activeDb = join(active.harnessDir, "store.db");
-    const activeBefore = readFileSync(activeDb);
     const activeResult = runCli([
-      "workflow", "register", "--workflow", "active-refusal",
-      "--plan-id", PLAN_ID, "--plan-title", "Execution session transport plan",
-      "--plan-file", `plans/${PLAN_ID}.md`, "--delivery-kind", "development",
-      "--branch-source", "feature/refusal", "--branch-target", "main",
+      "plan", "run", "--plan-file", `${active.harnessDir}/plans/${PLAN_ID}.md`,
+      "--delivery-kind", "development", "--branch-work", "feature/refusal", "--branch-target", "main",
       "--harness", active.harnessDir,
-    ], active, { ...coordinatorIdentity(), workflowId: "active-refusal" });
-    expect(activeResult.exitCode).toBe(0);
+    ], active, { ...coordinatorIdentity(), workflowId: PLAN_ID });
+    expect(activeResult.exitCode, activeResult.stdout).toBe(0);
     expect(jsonOf(activeResult)).toMatchObject({
-      command: "workflow.register",
+      command: "plan.run",
       status: "ok",
-      code: "workflow.register.ok",
+      code: "plan.run.ok",
     });
   });
 });
@@ -1586,18 +1460,15 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
   test("the coordinator prepares, progresses and completes the row with no second seat", async () => {
     const fixture = await activeDeliveryFixture("mstar-direct-completion");
     const identity = coordinatorIdentity();
-    const initial = await readExecutionAuthority(fixture.context);
-    registerThroughAuthority(fixture, identity, initial.token);
-    const beforeBind = await tokensOf(fixture);
-    const coordinator = activeBind(fixture, identity, beforeBind.workflow, "bind-coordinator");
+    registerThroughAuthority(fixture, identity);
+    const coordinator = activeBind(fixture, identity, "bind-coordinator");
 
     // One coordinator prepares the row through the ordinary configuration and
     // later completes it: no plan session, no bind after prepare.
     const prepared = runCli(
       [
         "plan", "prepare", "--session-ref", coordinator.wire, "--plan", PLAN_ID,
-        ...prepareConfig(fixture, { worktreePath: fixture.featurePath, workingBranch: "feature/exec-session" }),
-        "--expect", beforeBind.plan, "--operation", "prepare-direct", "--harness", fixture.harnessDir,
+        ...prepareConfig(fixture, { worktreePath: fixture.featurePath, workingBranch: "feature/exec-session" }), "--operation", "prepare-direct", "--harness", fixture.harnessDir,
       ],
       fixture,
       identity,
@@ -1629,8 +1500,8 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
       identity,
     );
     expect(reprepped.exitCode, reprepped.stdout).toBe(0);
-    const shownAfterCorrection = runCli(["plan", "show", "--plan", PLAN_ID, "--harness", fixture.harnessDir], fixture, identity);
-    expect(objectMember(objectMember(objectMember(dataOf(shownAfterCorrection), "data"), "plan"), "metadata")).toMatchObject({
+    const shownAfterCorrection = runCli(["plan", "status", "--workflow", WORKFLOW_ID, "--plan", PLAN_ID, "--harness", fixture.harnessDir], fixture, identity);
+    expect(objectMember(objectMember(dataOf(shownAfterCorrection), "plan"), "metadata")).toMatchObject({
       worktree_path: correctedPath,
       working_branch: "feature/corrected",
     });
@@ -1672,12 +1543,12 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
       acceptance: { gate: "pm-acceptance", decision: "pass", report: fixture.acceptanceReport },
     });
     const completed = runCli(
-      ["plan", "complete", "--plan", PLAN_ID, "--file", evidencePath, "--harness", fixture.harnessDir],
+      ["plan", "done", "--plan", PLAN_ID, "--file", evidencePath, "--harness", fixture.harnessDir],
       fixture,
       identity,
     );
     expect(completed.exitCode, completed.stdout).toBe(0);
-    expect(jsonOf(completed).command).toBe("plan.complete");
+    expect(jsonOf(completed).command).toBe("plan.done");
     expect(await storedRowStatus(fixture)).toBe("Done");
     expect(await servedRoot(fixture)).toHaveLength(1);
 
@@ -1703,32 +1574,25 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
     });
 
     const closed = runCli(
-      ["status", "workflow-close", "--workflow", WORKFLOW_ID, "--reason", "delivery complete", "--harness", fixture.harnessDir],
+      ["workflow", "close", "--workflow", WORKFLOW_ID, "--reason", "delivery complete", "--harness", fixture.harnessDir],
       fixture,
       identity,
     );
     expect(closed.exitCode, closed.stdout).toBe(0);
-    expect(jsonOf(closed).command).toBe("status.workflow-close");
+    expect(jsonOf(closed).command).toBe("workflow.close");
     expect(await servedRoot(fixture)).toHaveLength(0);
     const completedRow = await storedTerminalState(fixture);
     expect(completedRow.status).toBe("completed");
     expect(typeof completedRow.ended_at).toBe("string");
 
-    const phase6 = runCli(
-      ["iteration", "gate", "--phase", "6", "--workflow", WORKFLOW_ID, "--harness", fixture.harnessDir],
-      fixture,
-    );
-    expect(phase6.exitCode).toBe(0);
-    expect(jsonOf(phase6)).toMatchObject({ status: "ok", data: { phase: 6 } });
+    expect(await phase6ViolationCodes(fixture)).toEqual([]);
   }, 30_000);
 
-  test("the plan.complete refusal advertises a recovery that completes the row verbatim", async () => {
+  test("the plan.done refusal advertises a recovery that completes the row verbatim", async () => {
     const fixture = await activeDeliveryFixture("mstar-completion-recovery");
     const identity = coordinatorIdentity();
-    const initial = await readExecutionAuthority(fixture.context);
-    registerThroughAuthority(fixture, identity, initial.token);
-    const beforeBind = await tokensOf(fixture);
-    activeBind(fixture, identity, beforeBind.workflow, "bind-recovery");
+    registerThroughAuthority(fixture, identity);
+    activeBind(fixture, identity, "bind-recovery");
 
     const prepared = runCli(
       ["plan", "prepare", "--plan", PLAN_ID,
@@ -1758,13 +1622,13 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
     // The refusal an operator sees before the row is review-complete: the text
     // this case then executes IS the recovery that refusal advertised.
     const refused = runCli(
-      ["plan", "complete", "--plan", "plan-absent", "--file", evidencePath, "--harness", fixture.harnessDir],
+      ["plan", "done", "--plan", "plan-absent", "--file", evidencePath, "--harness", fixture.harnessDir],
       fixture,
       identity,
     );
     expect(refused.exitCode).toBe(1);
     const recovery = stringMember(objectMember(jsonOf(refused), "details"), "recovery");
-    if (recovery === undefined) throw new Error(`the plan.complete refusal carries no details.recovery: ${refused.stdout}`);
+    if (recovery === undefined) throw new Error(`the plan.done refusal carries no details.recovery: ${refused.stdout}`);
 
     const reviewPath = join(fixture.root, "recovery-review.json");
     writeJson(reviewPath, { status: "InReview", summary: "recovery review", evidence_paths: [fixture.acceptanceReport] });
@@ -1783,17 +1647,15 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
     ]);
     const applied = runCli(advertised, fixture, identity);
     expect(applied.exitCode, applied.stdout).toBe(0);
-    expect(jsonOf(applied).command).toBe("plan.complete");
+    expect(jsonOf(applied).command).toBe("plan.done");
     expect(await storedRowStatus(fixture)).toBe("Done");
   }, 30_000);
 
   test("the scope-mismatch refusal advertises the delivery-anchor repair, not the generic completion recovery", async () => {
     const fixture = await activeDeliveryFixture("mstar-completion-anchor-mismatch");
     const identity = coordinatorIdentity();
-    const initial = await readExecutionAuthority(fixture.context);
-    registerThroughAuthority(fixture, identity, initial.token);
-    const beforeBind = await tokensOf(fixture);
-    activeBind(fixture, identity, beforeBind.workflow, "bind-anchor-mismatch");
+    registerThroughAuthority(fixture, identity);
+    activeBind(fixture, identity, "bind-anchor-mismatch");
 
     // The row records a real feature checkout on a branch that is NOT the
     // registered delivery source (`feature/exec-session`) — issue #499's anchor
@@ -1828,7 +1690,7 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
     });
 
     const refused = runCli(
-      ["plan", "complete", "--plan", PLAN_ID, "--file", evidencePath, "--harness", fixture.harnessDir],
+      ["plan", "done", "--plan", PLAN_ID, "--file", evidencePath, "--harness", fixture.harnessDir],
       fixture,
       identity,
     );
@@ -1841,13 +1703,11 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
     expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "delivery-anchors"]);
   }, 30_000);
 
-  test("a plan.complete refusal for a row with no recorded scope recovers through plan prepare, not the anchor repair", async () => {
+  test("a plan.done refusal for a row with no recorded scope recovers through plan prepare, not the anchor repair", async () => {
     const fixture = await activeDeliveryFixture("mstar-completion-no-scope");
     const identity = coordinatorIdentity();
-    const initial = await readExecutionAuthority(fixture.context);
-    registerThroughAuthority(fixture, identity, initial.token);
-    const beforeBind = await tokensOf(fixture);
-    activeBind(fixture, identity, beforeBind.workflow, "bind-no-scope");
+    registerThroughAuthority(fixture, identity);
+    activeBind(fixture, identity, "bind-no-scope");
 
     // Prepare is optional, so the row records no worktree/branch scope: the
     // refusal is the missing-scope cause of `coordination.scope-mismatch`, whose
@@ -1870,7 +1730,7 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
     });
 
     const refused = runCli(
-      ["plan", "complete", "--plan", PLAN_ID, "--file", evidencePath, "--harness", fixture.harnessDir],
+      ["plan", "done", "--plan", PLAN_ID, "--file", evidencePath, "--harness", fixture.harnessDir],
       fixture,
       identity,
     );
@@ -1899,17 +1759,14 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
     expect(await readExecutionAuthority(fixture.context)).toEqual(before);
   }, 30_000);
 
-  test("complete refuses the delivery block on the standalone development route", async () => {
+  test("plan done refuses the delivery block on the standalone development route", async () => {
     const fixture = await activeDeliveryFixture("mstar-direct-completion-contamination");
     const identity = coordinatorIdentity();
-    const initial = await readExecutionAuthority(fixture.context);
-    registerThroughAuthority(fixture, identity, initial.token);
-    const beforeBind = await tokensOf(fixture);
-    const coordinator = activeBind(fixture, identity, beforeBind.workflow, "bind-coordinator");
+    registerThroughAuthority(fixture, identity);
+    const coordinator = activeBind(fixture, identity, "bind-coordinator");
     const prepared = runCli(
       ["plan", "prepare", "--session-ref", coordinator.wire, "--plan", PLAN_ID,
-        ...prepareConfig(fixture, { worktreePath: fixture.featurePath, workingBranch: "feature/exec-session" }),
-        "--expect", beforeBind.plan, "--operation", "prepare-contamination", "--harness", fixture.harnessDir],
+        ...prepareConfig(fixture, { worktreePath: fixture.featurePath, workingBranch: "feature/exec-session" }), "--operation", "prepare-contamination", "--harness", fixture.harnessDir],
       fixture,
       identity,
     );
@@ -1930,7 +1787,7 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
       acceptance: { gate: "pm-acceptance", decision: "pass", report: fixture.acceptanceReport },
     });
     const contaminated = runCli(
-      ["plan", "complete", "--plan", PLAN_ID, "--file", evidencePath,
+      ["plan", "done", "--plan", PLAN_ID, "--file", evidencePath,
         "--delivery-base-sha", fixture.baseSha, "--delivery-result-sha", fixture.sourceSha, "--delivery-layer-ref", fixture.deliveryRef,
         "--harness", fixture.harnessDir],
       fixture,
@@ -1942,7 +1799,7 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
     expect(await storedRowStatus(fixture)).toBe("InReview");
 
     const partial = runCli(
-      ["plan", "complete", "--plan", PLAN_ID, "--file", evidencePath, "--delivery-base-sha", fixture.baseSha, "--harness", fixture.harnessDir],
+      ["plan", "done", "--plan", PLAN_ID, "--file", evidencePath, "--delivery-base-sha", fixture.baseSha, "--harness", fixture.harnessDir],
       fixture,
       identity,
     );
@@ -1950,15 +1807,14 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
     expect(jsonOf(partial).code).toBe("command.invalid-input");
   }, 30_000);
 
-  test("a direct command-context complete without an acquired identity refuses before any write", async () => {
+  test("a direct command-context plan done without an acquired identity refuses before any write", async () => {
     const fixture = await activeDeliveryFixture("mstar-direct-completion-identity");
     const identity = coordinatorIdentity();
-    const initial = await readExecutionAuthority(fixture.context);
-    registerThroughAuthority(fixture, identity, initial.token);
+    registerThroughAuthority(fixture, identity);
     const tokens = await tokensOf(fixture);
     const before = await storedRowStatus(fixture);
 
-    const direct = await executeCommand("plan.complete", {
+    const direct = await executeCommand("plan.done", {
       plan: PLAN_ID,
       harness: fixture.harnessDir,
       file: join(fixture.root, "absent.json"),
@@ -2043,12 +1899,6 @@ function mergeInto(integrationPath: string, sourceSha: string, message: string):
   return headAt(integrationPath);
 }
 
-/**
- * A temp Git workspace with an ACTIVE authority and TWO plan rows of ONE
- * iteration: a real feature checkout per row and a real integration checkout
- * on the registered integration branch. The rows are registered through the
- * CLI (`iteration register`), so the fixture only prepares the artifacts.
- */
 async function continuationFixture(label: string): Promise<ContinuationFixture> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), `${label}-`)));
   roots.push(root);
@@ -2074,6 +1924,7 @@ async function continuationFixture(label: string): Promise<ContinuationFixture> 
       "status: active\n" +
       "iteration_base_branch: main\n" +
       "target_branch: main\n" +
+      "pr_merge_policy: reviewed-auto\n" +
       "plans:\n" +
       `  - ${CONTINUATION_PLAN_A}\n` +
       `  - ${CONTINUATION_PLAN_B}\n` +
@@ -2174,51 +2025,46 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
       return result;
     };
 
-    // (1) Register BOTH rows of ONE iteration through the CLI producer.
     const registered = step(
       [
-        "iteration", "register",
-        "--workflow", CONTINUATION_WORKFLOW,
-        "--compass-ref", CONTINUATION_COMPASS_REF,
+        "iteration", "run",
+        "--compass", CONTINUATION_COMPASS_REF,
         "--branch-base", "main",
         "--branch-target-iteration", "main",
-        "--row", JSON.stringify({ id: CONTINUATION_PLAN_A, title: "Continuation plan 1", file: `plans/${CONTINUATION_PLAN_A}.md` }),
-        "--row", JSON.stringify({ id: CONTINUATION_PLAN_B, title: "Continuation plan 2", file: `plans/${CONTINUATION_PLAN_B}.md` }),
-        "--expect", (await readExecutionAuthority(fixture.context)).token,
         "--operation", "register-continuation",
         ...harnessArg,
       ],
-      "iteration register",
+      "iteration run",
     );
-    expect(jsonOf(registered).command).toBe("iteration.register");
+    expect(jsonOf(registered).command).toBe("iteration.run");
 
     // (2) ONE coordinator bind for the whole workflow: every later plan verb is
     // an ordinary operation of this very session, never a second seat.
     const bound = step(
       [
-        "plan", "bind", "--workflow", CONTINUATION_WORKFLOW,
-        "--expect", await continuationWorkflowToken(fixture),
+        "workflow", "resume", "--workflow", CONTINUATION_WORKFLOW,
         "--operation", "bind-continuation",
         ...sessionArg,
         ...harnessArg,
       ],
-      "plan bind",
+      "workflow resume",
     );
-    const reference = dataOf(bound).data as unknown as ExecutionSessionRef;
-    expect(reference.sessionId).toBe(COORDINATOR_ID);
-    expect(reference.role).toBe("coordinator");
+    const reference = objectMember(objectMember(dataOf(bound), "steps"), "bind")?.data as ExecutionSessionRef | undefined;
+    expect(reference?.sessionId).toBe(COORDINATOR_ID);
+    expect(reference?.role).toBe("coordinator");
 
     step(
       [
-        "workflow", "delivery-worktree",
+        "worktree", "register",
         "--workflow", CONTINUATION_WORKFLOW,
-        "--expect", await continuationWorkflowToken(fixture),
         "--operation", "iw-continuation",
         "--path", fixture.integrationPath,
+        "--delivery",
+        "--reason", "continuation integration checkout",
         ...sessionArg,
         ...harnessArg,
       ],
-      "workflow delivery-worktree",
+      "worktree register",
     );
 
     // (4) The one session drives plan A's whole chain, then plan B's, in the
@@ -2235,7 +2081,6 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
           "--working-branch", plan.branch,
           "--acceptance-gate", "pm-acceptance",
           "--findings-cleanup", "allow-residual",
-          "--expect", await continuationPlanToken(fixture, plan.id),
           "--operation", `prepare-${plan.id}`,
           ...sessionArg,
           ...workflowArg,
@@ -2272,7 +2117,7 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
       });
       const completed = step(
         [
-          "plan", "complete",
+          "plan", "done",
           "--plan", plan.id,
           "--file", evidencePath,
           "--delivery-base-sha", plan.mergeBase,
@@ -2284,7 +2129,7 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
         ],
         `${label} complete`,
       );
-      expect(jsonOf(completed).command).toBe("plan.complete");
+      expect(jsonOf(completed).command).toBe("plan.done");
 
       // The plan's layer row lands right after its completion, because the next
       // plan's completion refuses while an earlier Done plan has no row. The row
@@ -2420,12 +2265,10 @@ describe("status validate — public authority reads", () => {
       workflowId: WORKFLOW_ID,
       role: "coordinator",
     };
-    const rootToken = (await readExecutionAuthority(fixture.context)).token;
-    registerThroughAuthority(fixture, identity, rootToken);
-    const workflowToken = (await tokensOf(fixture)).workflow;
+    registerThroughAuthority(fixture, identity);
     const bound = spawnCli(
       [
-        "plan", "bind", "--workflow", WORKFLOW_ID, "--expect", workflowToken, "--operation", "bind-redaction", "--harness", fixture.harnessDir,
+        "workflow", "resume", "--workflow", WORKFLOW_ID, "--operation", "bind-redaction", "--harness", fixture.harnessDir,
       ],
       fixture,
       cliEnv(fixture, identity),

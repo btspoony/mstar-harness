@@ -125,7 +125,7 @@ export function assertTrackBranches(
 
 export function assertGitObjectId(value: unknown, what: string): string {
   if (!isNonEmptyString(value) || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value)) {
-    throw new CoordinationError("coordination.invalid-input", "Invalid Git object id: provide a full lowercase 40- or 64-character hexadecimal value. Inspect workflow state with mstar status validate.", { field: what, actual: value });
+    throw new CoordinationError("coordination.invalid-input", "Invalid Git object id: a full lowercase 40- or 64-character hexadecimal value is required. Inspect workflow state with mstar status validate.", { field: what, actual: value });
   }
   return value;
 }
@@ -148,13 +148,13 @@ export type ValidatedCompletionEvidence = {
 };
 
 export function readCompletionEvidence(value: unknown): ValidatedCompletionEvidence {
-  if (!isPlainObject(value)) throw new CoordinationError("coordination.invalid-input", "Invalid completion evidence: provide an evidence object. Inspect workflow state with mstar status validate.");
+  if (!isPlainObject(value)) throw new CoordinationError("coordination.invalid-input", "Invalid completion evidence: an evidence object is required. Inspect workflow state with mstar status validate.");
   if (value.qa !== undefined) {
     // A submission still carrying the retired `qa` member is not completion
     // evidence: it names a seat this system does not have. The refusal points at
     // the member that is accepted so the retry is mechanical. Stored rows are a
     // different question — `validateRowCoordination` still reads their legacy key.
-    throw new CoordinationError("coordination.invalid-input", "Completion evidence must carry `acceptance` ({gate, decision, report}), not the retired `qa` member; correct the completion evidence and retry plan complete with the acceptance evidence object.");
+    throw new CoordinationError("coordination.invalid-input", "Completion evidence must carry `acceptance` ({gate, decision, report}), not the retired `qa` member; correct the completion evidence and retry plan done with the acceptance evidence object.");
   }
   assertExactKeys(value, ["source_sha", "review_base", "review_head", "qc", "acceptance", "evidence_paths"], "completion evidence");
   // The commits are provenance the engine derives from the recorded worktree;
@@ -167,16 +167,16 @@ export function readCompletionEvidence(value: unknown): ValidatedCompletionEvide
   assertExactKeys(value.qc, ["decision", "reports", "consolidated"], "completion evidence qc");
   const qc = value.qc;
   if (qc.decision !== "Approve" && qc.decision !== "Approve with residuals") {
-    throw new CoordinationError("coordination.invalid-input", "Invalid QC decision: provide Approve or Approve with residuals. Inspect workflow state with mstar status validate.");
+    throw new CoordinationError("coordination.invalid-input", "Invalid QC decision: Approve or Approve with residuals is required. Inspect workflow state with mstar status validate.");
   }
   if (!Array.isArray(qc.reports) || qc.reports.length === 0 || !qc.reports.every(isNonEmptyString)) {
     throw new CoordinationError("coordination.invalid-input", "Invalid QC evidence: qc.reports must name at least one report. Inspect workflow state with mstar status validate.");
   }
   if (!isNonEmptyString(qc.consolidated)) throw new CoordinationError("coordination.invalid-input", "Invalid QC evidence: qc.consolidated must name the plan QC decision report. Inspect workflow state with mstar status validate.");
-  if (!isPlainObject(value.acceptance)) throw new CoordinationError("coordination.invalid-input", "Invalid completion evidence: provide a PM acceptance report and retry plan complete.");
+  if (!isPlainObject(value.acceptance)) throw new CoordinationError("coordination.invalid-input", "Invalid completion evidence: the PM acceptance report is missing; the recovery is mstar plan done --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json>.");
   assertExactKeys(value.acceptance, ["gate", "decision", "report"], "completion evidence acceptance");
   if (value.acceptance.gate !== "pm-acceptance" || value.acceptance.decision !== "pass" || !isNonEmptyString(value.acceptance.report)) {
-    throw new CoordinationError("coordination.invalid-input", "Acceptance evidence requires acceptance.gate pm-acceptance, acceptance.decision pass and a PM acceptance report; correct the completion evidence and retry plan complete.");
+    throw new CoordinationError("coordination.invalid-input", "Acceptance evidence requires acceptance.gate pm-acceptance, acceptance.decision pass and a PM acceptance report; correct the completion evidence and retry plan done.");
   }
   const acceptanceGate = value.acceptance.gate;
   const acceptanceReport = value.acceptance.report;
@@ -186,13 +186,13 @@ export function readCompletionEvidence(value: unknown): ValidatedCompletionEvide
     // refusal names the index. The message cannot also name a command here
     // (Rule #341 class 4: an interpolated message carries no statically provable
     // verb), so the transport's recovery channel names the repair.
-    // reachability: manual — the message must name the runtime index of the offending entry, so no statically provable command can live in it; the transport recovery channel names plan show
+    // reachability: manual — the message must name the runtime index of the offending entry, so no statically provable command can live in it; the transport recovery channel names plan status
     const entries: readonly unknown[] = Array.isArray(extra) ? extra : [];
     const index = entries.findIndex((entry) => !isNonEmptyString(entry));
     throw new CoordinationError(
       "coordination.invalid-input",
       index < 0
-        ? "Invalid evidence_paths: provide an array of absolute evidence paths. Inspect workflow state with mstar status validate."
+        ? "Invalid evidence_paths: an array of absolute evidence paths is required. Inspect workflow state with mstar status validate."
         : `Invalid evidence_paths[${index}]: every entry must be a non-empty evidence path.`,
       index < 0 ? {} : { field: `evidence_paths[${index}]`, value: entries[index] },
     );
@@ -223,7 +223,7 @@ export function assertCompletionReviewDecision(
   acceptanceGate: "mandatory" | "pm-acceptance",
 ): void {
   if (evidence.acceptance_gate !== acceptanceGate) {
-    throw new CoordinationError("coordination.invalid-transition", "The plan retains a retired mandatory acceptance gate. Run mstar plan prepare --workflow <workflow-id> --plan <plan-id> --acceptance-gate pm-acceptance for this plan, then retry plan complete with PM acceptance evidence.", { plan_id: planId, required: acceptanceGate });
+    throw new CoordinationError("coordination.invalid-transition", "The plan retains a retired mandatory acceptance gate. Run mstar plan prepare --workflow <workflow-id> --plan <plan-id> --acceptance-gate pm-acceptance for this plan, then retry plan done with PM acceptance evidence.", { plan_id: planId, required: acceptanceGate });
   }
 }
 
@@ -270,7 +270,7 @@ export function deliveryAnchors(snapshot: WorkflowSnapshot, planId: string): Del
   const headRef = snapshot.delivery?.head_ref;
   const worktreePath = snapshot.delivery_worktree_path;
   if (!isNonEmptyString(worktreePath)) {
-    throw deliveryUnresolved("The workflow records no delivery worktree, so the serial merge has no workspace. Record it with `mstar workflow delivery-worktree --workflow <workflow-id> --path <absolute-path>`, then retry the completion.", { plan_id: planId, delivery_worktree: worktreePath });
+    throw deliveryUnresolved("The workflow records no delivery worktree, so the serial merge has no workspace. Record it with `mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>`, then retry the completion.", { plan_id: planId, delivery_worktree: worktreePath });
   }
   return isNonEmptyString(headRef) ? { headRef, worktreePath } : { worktreePath };
 }

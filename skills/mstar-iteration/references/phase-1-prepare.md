@@ -181,17 +181,17 @@ Allowed owners are `product-manager`, `architect`, `writing-specialist` or `PM` 
 
 迭代 identity、compass 位置与 project/iteration 归属分别是 **`{HARNESS_DIR}/store.db`** 的 execution workflow 行与 collaboration 记录；compass 是 `{ITERATION_DIR}` 下的文件，store 只存其 harness 相对指针。**不**在 `{ITERATION_DIR}/README.md` 维护「一行 = 一次迭代」的登记行（README 只作散文导览），也**没有**第二份文档登记表 —— knowledge / specs / ADR 直接由文档根发现（Git 是唯一文档权威），不欠任何注册行。
 
-- **登记**：唯一入口是 §1.5 的 `mstar iteration register`；它在一次事务里写 workflow 行、Todo plan 行与 compass ref 并发布 receipt，不单独登记 document。
+- **登记**：唯一入口是 §1.5 的 `mstar iteration run`；它在一次事务里写 workflow 行、Todo plan 行与 compass ref 并发布 receipt，不单独登记 document。
 - **限制**：`store.db` 本地且默认 gitignored —— execution 行可丢弃，长期事实只在 compass 文件与 collaboration 记录里。
 
 ## 1.5 登记执行状态（formal iteration 必填）
 
-iteration 正式全流程**必须**经 **`mstar iteration register`** 注册到当前权威（登记要求各 plan 行文档已就绪）。完成注册后先取得本 session 的 coordinator 席位 —— **席位绑定是各宿主自己的入口，不是 `## Host hooks` 锚点**：托管宿主 omp 用 `mstar_coordinator {operation:"bind", workflowId}`（→ **`mstar-host`** `mstar-host/references/host-quirks.md` § `omp`），dsh 用原生 `mstar_plan_bind`（→ `mstar-host/references/host-quirks.md` § `dsh`），其余本地操作者用短形式 `mstar plan bind --workflow <id>`（形状 → **`mstar-use-cli`** `mstar-use-cli/references/plan-and-workflow.md`）；席位取得后再执行下面的 `direction-lock` host action，最后进入 §1.6 Review & Edit；该 ACTIVE arm 不支持未注册 workflow 的预留。
+iteration 正式全流程**必须**经 **`mstar iteration run`** 注册到当前权威（登记要求各 plan 行文档已就绪）。完成注册后先取得本 session 的 coordinator 席位 —— **席位绑定是各宿主自己的入口，不是 `## Host hooks` 锚点**：托管宿主 omp 用 `mstar_coordinator {operation:"bind", workflowId}`（→ **`mstar-host`** `mstar-host/references/host-quirks.md` § `omp`），dsh 用原生 `mstar_plan_bind`（→ `mstar-host/references/host-quirks.md` § `dsh`），其余本地操作者用短形式 `mstar workflow resume --workflow <id>`（形状 → **`mstar-use-cli`** `mstar-use-cli/references/plan-and-workflow.md`）；席位取得后再执行下面的 `direction-lock` host action，最后进入 §1.6 Review & Edit；该 ACTIVE arm 不支持未注册 workflow 的预留。
 <!-- host-hook: direction-lock -->
 > Execute the active host reference's `## Host hooks` declaration for `direction-lock`; this file defines no host action.
 
 
-- **ACTIVE**：registration 写 `{HARNESS_DIR}/store.db` 的 workflow / Todo plan 行与 `execution_registry`；使用 `--expect <root-execution-token> --operation <id>`，token 经 `mstar status validate` 获取。注册不授权实现。注册输入与写入顺序 → **`mstar-artifacts`** `mstar-artifacts/references/plan-workflow-lifecycle-contract.md` §4a。输入与 flags 以 `mstar iteration register --help` 为准。
+- **ACTIVE**：registration 写 `{HARNESS_DIR}/store.db` 的 workflow / Todo plan 行与 `execution_registry`；使用 `--expect <root-execution-token> --operation <id>`，token 经 `mstar status validate` 获取。注册不授权实现。注册输入与写入顺序 → **`mstar-artifacts`** `mstar-artifacts/references/plan-workflow-lifecycle-contract.md` §4a。输入与 flags 以 `mstar iteration run --help` 为准。
 - 分支锚点在 ACTIVE workflow 执行行：`base`（= `iteration_base_branch`，delivery 线的祖先 ref 与注册 base，**不是**隐式 `main`）、`target`（= PR 目标分支）。
 - 各 plan 行的 `file` 指针统一走**唯一**的注册 plan 解析器：落盘的是**规范绝对路径** `{PLAN_DIR}/<plan-id>.md`，不是调用方拼写的副本。可接受的输入只有规范绝对路径或**规范化 harness 相对路径**；仓库相对拼写 `.mstar/plans/<id>.md` 在第一条 journal 行、snapshot 或任何根写入之前即被拒绝（诊断给出收到的形式、base、期望的规范目标与允许的形式）。既有合法的 harness 相对行仍由同一解析器可读——这是声明的输入形式，不是回退搜索。
 - 各 plan 行 `metadata.iteration_refs` 由 producer 从 compass 输入**派生**——PM 无需也不应手工构造；`spec_integration_branch` / `merge_target` 是退役字段，ACTIVE 行携带即被拒（delivery 线只经 `delivery.head_ref` 前进）。
@@ -199,9 +199,9 @@ iteration 正式全流程**必须**经 **`mstar iteration register`** 注册到�
 compass frontmatter 的 `iteration_base_branch` / `target_branch` **必须与**当前权威 workflow `branch` 一致；缺失处理见 Phase 2 §2.3。不得手工回填受保护状态。
 - **注册重试与 phase 写入**：`mstar iteration run` 的 registration retry 只有在当前意图（anchors、`pr_merge_policy`、plan 行与 compass）与已提交 receipt 的 fingerprint 一致时才读取该 receipt；意图改变或同一 operation id 被另一意图占用时以 `execution.operation-conflict` 拒绝。Prepare 阶段省略 `--operation` 只读取该 receipt，绝不写 phase；任何 phase 迁移都必须携带自己的 `--operation`，省略时以 `iteration.run.operation-required` 拒绝。
 
-ACTIVE 的中途增减范围先按 §1.5 取得 coordinator 身份（托管宿主走宿主入口，本地 `mstar plan bind --workflow <id>`），再经 `mstar plan prepare` 修订受影响 plan 行的 Prepare 配置（source worktree/branch、PM Acceptance gate、findings cleanup；形状见 help）：行集在注册期确定，行配置的修订面是 `mstar plan prepare`。
+ACTIVE 的中途增减范围先按 §1.5 取得 coordinator 身份（托管宿主走宿主入口，本地 `mstar workflow resume --workflow <id>`），再经 `mstar plan prepare` 修订受影响 plan 行的 Prepare 配置（source worktree/branch、PM Acceptance gate、findings cleanup；形状见 help）：行集在注册期确定，行配置的修订面是 `mstar plan prepare`。
 
-**中途增减范围（已存在且仍在 Prepare 的 workflow）**：用户/产品批准的范围扩张**不得**手改受保护状态。先以**显式获取的身份**取得该 workflow 的 coordinator 席位 —— 本地操作者用 `mstar plan bind --workflow <id>`（引擎从不生成 coordinator id，继承的 `MSTAR_HOST_SESSION_ID` 不授权 coordinator bootstrap），托管宿主走其宿主自有入口而**不经** shell；再经 `mstar plan show` 读取当前 plan 行视图、经 `mstar plan prepare` 修订受影响行的 Prepare 配置（PM Acceptance gate / findings cleanup / source worktree / branch）。行集在注册期确定；delivery checkout 与 execution policy 分别经 `mstar workflow delivery-worktree` / `mstar workflow execution-policy`。owner 席位丢失时经 `mstar session recover` 恢复（**不是** per-row identity；attestation 由引擎自动生成，`--attestation <path>` 仅为显式覆盖）。字段权威 → **`mstar-artifacts`** `mstar-artifacts/references/status-and-residuals.md`；forms / exit codes → **`mstar-use-cli`** `mstar-use-cli/references/plan-and-workflow.md`。
+**中途增减范围（已存在且仍在 Prepare 的 workflow）**：用户/产品批准的范围扩张**不得**手改受保护状态。先以**显式获取的身份**取得该 workflow 的 coordinator 席位 —— 本地操作者用 `mstar workflow resume --workflow <id>`（引擎从不生成 coordinator id，继承的 `MSTAR_HOST_SESSION_ID` 不授权 coordinator bootstrap），托管宿主走其宿主自有入口而**不经** shell；再经 `mstar plan status` 读取当前 plan 行视图、经 `mstar plan prepare` 修订受影响行的 Prepare 配置（PM Acceptance gate / findings cleanup / source worktree / branch）。行集在注册期确定；delivery checkout 与 execution policy 分别经 `mstar worktree register` / `mstar workflow config`。owner 席位丢失时经 `mstar workflow resume --recover` 恢复（**不是** per-row identity；attestation 由引擎自动生成，`--attestation <path>` 仅为显式覆盖）。字段权威 → **`mstar-artifacts`** `mstar-artifacts/references/status-and-residuals.md`；forms / exit codes → **`mstar-use-cli`** `mstar-use-cli/references/plan-and-workflow.md`。
 
 ## 1.5.5 产物边界（specs · iterations · knowledge）
 

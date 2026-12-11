@@ -635,7 +635,7 @@ export async function evaluatePostMergeCloseFromExecutionAuthority(context: Stor
             "high",
             "PHASE6_ROOT_ENTRY_PRESENT",
             `Workflow '${workflowId}' is still registered in the root register \u2014 post-merge close unregisters it (removal-at-terminal)`,
-            "Run 'mstar status workflow-close --workflow <id>' to finish the unregister",
+            "Run 'mstar workflow close --workflow <id>' to finish the unregister",
           ),
         );
       }
@@ -688,7 +688,7 @@ export async function evaluatePostMergeCloseFromExecutionAuthority(context: Stor
           violation(
             "high",
             "PHASE6_NOT_TERMINAL",
-            `Workflow status is ${JSON.stringify(snapshot.status)} \u2014 post-merge close requires a terminal state (completed | failed | stopped); run 'mstar status workflow-close --workflow <id>' first`,
+            `Workflow status is ${JSON.stringify(snapshot.status)} \u2014 post-merge close requires a terminal state (completed | failed | stopped); run 'mstar workflow close --workflow <id>' first`,
           ),
         );
       }
@@ -708,7 +708,7 @@ export async function evaluatePostMergeCloseFromExecutionAuthority(context: Stor
                 "high",
                 "PHASE6_DANGLING_LEASE",
                 "The workflow still carries a held integration merge mutex; completed close cannot release it, and failed/stopped close needs an attested recovery of the exact recorded coordinator holder before terminal close.",
-                "Cause: the workflow is stopped and its integration merge lease remains held by the recorded coordinator. Run `mstar status validate` (with no arguments), then locate this workflow by `id` in the returned `data.authority.terminalUnregistered[]` collection, or in `data.authority.terminalAdoptions[]` for an adopted close (a closed lifecycle is out of `data.workflows[]`); that row publishes the terminal status and the header revision. Then run `mstar session recover --workflow <id> --prior-session <holder-id> --reason <text> --attestation <absolute-json> --operation <id>`: omit `--expect` and the verb derives the terminal header's current CAS token itself inside the guarded transaction (pass `--expect <workflow-token>` when you already hold the token). That is the terminal lease release: it proceeds only while the lease is still held and the attestation names exactly that recorded holder as stopped, and it releases the lease alone \u2014 the terminal header, snapshot, registry membership and session rows stay exactly as recorded.",
+                "Cause: the workflow is stopped and its integration merge lease remains held by the recorded coordinator. Run `mstar status validate` (with no arguments), then locate this workflow by `id` in the returned `data.authority.terminalUnregistered[]` collection, or in `data.authority.terminalAdoptions[]` for an adopted close (a closed lifecycle is out of `data.workflows[]`); that row publishes the terminal status and the header revision. Then run `mstar workflow resume --workflow <id> --prior-session <holder-id> --reason <text> --attestation <absolute-json> --operation <id>`: omit `--expect` and the verb derives the terminal header's current CAS token itself inside the guarded transaction (pass `--expect <workflow-token>` when you already hold the token). That is the terminal lease release: it proceeds only while the lease is still held and the attestation names exactly that recorded holder as stopped, and it releases the lease alone \u2014 the terminal header, snapshot, registry membership and session rows stay exactly as recorded.",
               ),
             );
           }
@@ -725,7 +725,7 @@ export async function evaluatePostMergeCloseFromExecutionAuthority(context: Stor
                 "high",
                 "PHASE6_PLAN_ROW_NOT_DONE",
                 `Workflow '${workflowId}' is completed but owned plan row '${String(plan.id)}' is ${JSON.stringify(plan.status)} \u2014 a completed close requires every plan row Done`,
-                "Bring the owned plan row to Done (or close the lifecycle as failed/stopped with a recorded reason), then re-run 'mstar iteration gate --phase 6 --workflow <id>'",
+                "Bring the owned plan row to Done (or close the lifecycle as failed/stopped with a recorded reason), then re-run 'mstar iteration next --iteration <iteration-id>' after the row is Done",
               ),
             );
           }

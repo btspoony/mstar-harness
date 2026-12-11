@@ -579,12 +579,11 @@ describe("generated CLI adapter", () => {
     // against its own Git main worktree instead of the checkout's state.
     const { invocation } = await cliHarness();
     const args = [
-      "session", "recover",
+      "workflow", "resume", "--recover",
       "--workflow", "wf-recover-selector",
       "--operation", "recover-op",
       "--reason", "prior coordinator stopped",
       "--attestation", "/tmp/missing-recovery-attestation.json",
-      "--expect", "exec-v1:workflow:00000000-0000-4000-8000-000000000000:1:WyJ3Zi1yZWNvdmVyLXNlbGVjdG9yIiwiY29vcmRpbmF0b3IiXQ:1",
       "--prior-session", "prior-coordinator",
     ];
     const recovered = await run([...args, "--session-id", "cli-main-session"], undefined, false, invocation);
@@ -602,7 +601,7 @@ describe("generated CLI adapter", () => {
       const withoutRuntimeIdentity = await run(args, undefined, false, invocation);
       const usageEnvelope = JSON.parse(withoutRuntimeIdentity.stdout);
       expect(usageEnvelope).toMatchObject({ status: "usage" });
-      expect(String(usageEnvelope.message)).toContain("--session-id");
+      expect(JSON.stringify(usageEnvelope)).toContain("sessionId");
     } finally {
       if (priorIdentity !== undefined) process.env.MSTAR_HOST_SESSION_ID = priorIdentity;
       if (priorMinted !== undefined) process.env.MSTAR_EXECUTION_IDENTITY = priorMinted;
@@ -628,7 +627,7 @@ describe("generated CLI adapter", () => {
 
   test("published descriptions label only declared input fields as payloads", () => {
     const persist = getCommandDefinitions().find((definition) => definition.id === "persist.write");
-    const worktree = getCommandDefinitions().find((definition) => definition.id === "worktree.check");
+    const worktree = getCommandDefinitions().find((definition) => definition.id === "worktree.verify");
     if (persist === undefined || worktree === undefined) throw new Error("canonical definitions missing");
 
     const persistCli = renderCommandContract(persist, "cli");
@@ -669,8 +668,8 @@ describe("generated CLI adapter", () => {
 
   test("retired status verb refuses without a mutation", async () => {
     const result = await run(["status", "archive-residuals"]);
-    expect(result.status).toBe(1);
-    expect(JSON.parse(result.stdout)).toMatchObject({ command: "status.archive-residuals", status: "refused", code: "status.verb-retired" });
+    expect(result.status).toBe(2);
+    expect(JSON.parse(result.stdout)).toMatchObject({ status: "usage", code: "command.invalid-input" });
   });
 
   test("a foreign flag with a valid selector stays a lone parser refusal", async () => {
@@ -775,30 +774,27 @@ test("workflow registration discloses missing plan identity and succeeds after t
   // packages/engine/src/kernel/store-db.ts.
   (await openStore({ harnessDir: harness }, "read")).close();
   const args = [
-    "workflow", "register",
-    "--workflow", "wf-public-registration",
-    "--plan-id", "plan-public-registration",
-    "--plan-title", "Public registration plan",
-    "--plan-file", "plans/plan-public-registration.md",
+    "plan", "run",
+    "--plan-file", join(harness, "plans", "plan-public-registration.md"),
     "--delivery-kind", "development",
-    "--project", "engine",
-    "--branch-source", "feature/plan-public-registration",
+    "--branch-work", "feature/plan-public-registration",
     "--branch-target", "main",
     "--harness", harness,
+    "--session-id", "registration-cli-session",
   ];
   try {
     const missing = await run(args);
     expect(missing.status).toBe(1);
     const refusal = JSON.parse(missing.stdout) as { command: string; status: string; code: string; message?: string };
-    expect(refusal).toMatchObject({ command: "workflow.register", status: "refused", code: "plan-path.identity-mismatch" });
+    expect(refusal).toMatchObject({ command: "plan.run", status: "refused" });
     expect(refusal.message).toContain("declares no plan_id in its front matter");
-    expect(refusal.message).toContain("Help: mstar workflow register --help");
+    expect(refusal.message).toContain("Help: mstar plan run --help");
 
     writeFileSync(planFile, planFrontMatter("plan-public-registration", "# Public registration plan\n"));
     const corrected = await run(args);
     expect(corrected.status).toBe(0);
     expect(JSON.parse(corrected.stdout)).toMatchObject({
-      command: "workflow.register", status: "ok", code: "workflow.register.ok",
+      command: "plan.run", status: "ok", code: "plan.run.ok",
     });
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -838,12 +834,12 @@ test("workflow registration discloses missing plan identity and succeeds after t
 
 describe("schema selector routes", () => {
   test("CLI --command returns the selected leaf contract with the typed tracks schema", async () => {
-    const result = await run(["schema", "--command", "worktree.check"]);
+    const result = await run(["schema", "--command", "worktree.verify"]);
     expect(result.status).toBe(0);
     const envelope = JSON.parse(result.stdout);
     expect(envelope).toMatchObject({ version: 1, command: "schema", status: "ok", exitCode: 0 });
     expect(envelope.data.kind).toBe("command");
-    expect(envelope.data.descriptor.id).toBe("worktree.check");
+    expect(envelope.data.descriptor.id).toBe("worktree.verify");
     // The discovery route publishes the same contract the runtime enforces:
     // tracks is the typed array, not an opaque placeholder.
     expect(envelope.data.descriptor.input.properties.tracks).toMatchObject({ type: "array" });
@@ -881,7 +877,7 @@ describe("schema selector routes", () => {
     expect(envelope.data.kind).toBe("family");
     expect(envelope.data.family).toBe("worktree");
     const ids = envelope.data.members.map((member: { id: string }) => member.id);
-    expect(ids).toContain("worktree.check");
+    expect(ids).toContain("worktree.verify");
   });
 
   test("CLI refuses an unknown command id with grouped selectors", async () => {
@@ -894,7 +890,7 @@ describe("schema selector routes", () => {
   });
 
   test("CLI refuses colliding positional and option selectors", async () => {
-    const result = await run(["schema", "CaptureInput", "--command", "worktree.check"]);
+    const result = await run(["schema", "CaptureInput", "--command", "worktree.verify"]);
     expect(result.status).toBe(2);
     const envelope = JSON.parse(result.stdout);
     expect(envelope.status).toBe("usage");
@@ -930,29 +926,27 @@ describe("payload option decoding", () => {
     }
   });
 
-  test("worktree cleanup refuses a JSON-object --worktree occurrence via the declared schema", async () => {
-    const result = await run(["worktree", "cleanup", "--worktree", '{"a":1}']);
+  test("worktree verify refuses a JSON-object --tracks occurrence via the declared schema", async () => {
+    const result = await run(["worktree", "verify", "--tracks", '{"a":1}']);
     expect(result.status).toBe(2);
     const envelope = JSON.parse(result.stdout);
-    expect(envelope).toMatchObject({ command: "worktree.cleanup", status: "usage", code: "command.invalid-input", exitCode: 2 });
+    expect(envelope).toMatchObject({ command: "worktree.verify", status: "usage", code: "command.invalid-input", exitCode: 2 });
     const diagnostics = envelope.details?.diagnostics as Array<{ path: string; received?: string }>;
     // The payload's own member failure is reported with the missing workflow
     // requirement; the object value is the rejected received fact.
-    expect(diagnostics).toContainEqual(expect.objectContaining({ path: "worktree[0]", received: "object" }));
-    expect(diagnostics.some((entry) => entry.path === "workflow")).toBe(true);
+    expect(diagnostics).toContainEqual(expect.objectContaining({ path: "tracks", received: "object" }));
   });
 
-  test("worktree cleanup refuses a malformed JSON-looking --worktree occurrence", async () => {
-    const result = await run(["worktree", "cleanup", "--worktree", "{not json"]);
+  test("worktree verify refuses a malformed JSON-looking --tracks occurrence", async () => {
+    const result = await run(["worktree", "verify", "--tracks", "{not json"]);
     expect(result.status).toBe(2);
     const envelope = JSON.parse(result.stdout);
-    expect(envelope).toMatchObject({ command: "worktree.cleanup", status: "usage", code: "command.invalid-input", exitCode: 2 });
+    expect(envelope).toMatchObject({ command: "worktree.verify", status: "usage", code: "command.invalid-input", exitCode: 2 });
     const diagnostics = envelope.details?.diagnostics as Array<{ path: string; code: string; index?: number }>;
     // The malformed entry stays one literal occurrence the declared schema
     // rejects as a typed element; the missing workflow requirement groups
     // alongside it rather than being suppressed.
-    expect(diagnostics).toContainEqual(expect.objectContaining({ path: "worktree[0]", code: "invalid_type", index: 0 }));
-    expect(diagnostics.some((entry) => entry.path === "workflow")).toBe(true);
+    expect(diagnostics).toContainEqual(expect.objectContaining({ path: "tracks", code: "invalid_json" }));
   });
 });
 
@@ -1026,7 +1020,7 @@ describe("generated CLI adapter — minted identity transport", () => {
       process.env.MSTAR_HOST_SESSION_ID = "ambient-host";
       for (const malformed of ["not json", "[]", '"scalar"', minted({ sessionId: "" }), minted({ planId: null })]) {
         process.env.MSTAR_EXECUTION_IDENTITY = malformed;
-        const result = await run(["plan", "bind", "--workflow", "wf-adapter"]);
+        const result = await run(["workflow", "resume", "--workflow", "wf-adapter"]);
         const envelope: unknown = JSON.parse(result.stdout);
         expect(field(envelope, "exitCode")).toBe(2);
         expect(field(envelope, "code")).toBe("command.invalid-input");
@@ -1044,7 +1038,7 @@ describe("generated CLI adapter — minted identity transport", () => {
     const prior = process.env.MSTAR_EXECUTION_IDENTITY;
     try {
       process.env.MSTAR_EXECUTION_IDENTITY = minted({ workflowId: "wf-elsewhere" });
-      const result = await run(["plan", "bind", "--workflow", "wf-adapter"]);
+      const result = await run(["workflow", "resume", "--workflow", "wf-adapter"]);
       const envelope: unknown = JSON.parse(result.stdout);
       expect(result.status).toBe(2);
       expect(field(envelope, "code")).toBe("command.invalid-input");
@@ -1767,8 +1761,8 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
 
 describe("owning-skill pointer renderings", () => {
   test("a mapped command's CLI help has exactly one Skill: line naming the mapped skill", () => {
-    const definition = getCommandDefinitions().find((candidate) => candidate.id === "plan.show");
-    if (definition === undefined) throw new Error("plan.show definition missing");
+    const definition = getCommandDefinitions().find((candidate) => candidate.id === "plan.status");
+    if (definition === undefined) throw new Error("plan.status definition missing");
     const lines = renderCommandContract(definition, "cli").split("\n").filter((line) => line.includes("Skill:"));
     expect(lines).toEqual(["Skill: mstar-artifacts"]);
   });
@@ -1780,8 +1774,8 @@ describe("owning-skill pointer renderings", () => {
   });
 
   test("the same command's MCP rendering has no Skill: line", () => {
-    const definition = getCommandDefinitions().find((candidate) => candidate.id === "plan.show");
-    if (definition === undefined) throw new Error("plan.show definition missing");
+    const definition = getCommandDefinitions().find((candidate) => candidate.id === "plan.status");
+    if (definition === undefined) throw new Error("plan.status definition missing");
     expect(renderCommandContract(definition, "mcp")).not.toContain("Skill:");
   });
 

@@ -140,10 +140,10 @@ test("CLI scope gate constrains a minted identity to the scope it declares", asy
     storeId: "stores/scope", epoch: 1, workflowId: identity.workflowId, role: "coordinator", sessionId: "s",
   });
   expect(await mintedIdentityScopeProblem(identity, { sessionRef: sameWorkflowRef, operation: "op" }, "plan.progress")).toBeUndefined();
-  expect(await mintedIdentityScopeProblem(identity, { workflow: identity.workflowId }, "plan.bind")).toBeUndefined();
-  expect(await mintedIdentityScopeProblem(identity, { workflow: identity.workflowId, expect: "exec-v1:plan:x:1:k:1" }, "workflow.register")).toBeUndefined();
+  expect(await mintedIdentityScopeProblem(identity, { workflow: identity.workflowId }, "workflow.resume")).toBeUndefined();
+  expect(await mintedIdentityScopeProblem(identity, { workflow: identity.workflowId, expect: "exec-v1:plan:x:1:k:1" }, "plan.progress")).toBeUndefined();
   // An ambient identity that addresses nothing derivable is never constrained.
-  expect(await mintedIdentityScopeProblem(undefined, { workflow: "wf-other" }, "workflow.register")).toBeUndefined();
+  expect(await mintedIdentityScopeProblem(undefined, { workflow: "wf-other" }, "workflow.resume")).toBeUndefined();
 
   // A reference whose declared workflow differs is refused, and so is an active
   // bind to another workflow — the refusal is a presence, not a prose match.
@@ -151,23 +151,21 @@ test("CLI scope gate constrains a minted identity to the scope it declares", asy
     storeId: "stores/scope", epoch: 1, workflowId: "wf-elsewhere", role: "coordinator", sessionId: "s",
   });
   expect(await mintedIdentityScopeProblem(identity, { sessionRef: otherRef }, "plan.progress")).toBeDefined();
-  expect(await mintedIdentityScopeProblem(identity, { workflow: "wf-elsewhere" }, "plan.bind")).toBeDefined();
-
-  // A coordinator-seat registration addresses the coordinator seat regardless of
-  // its registered plan selector: the registered plan is a row, not the caller
-  // seat, so a selector the identity does not declare is never reinterpreted.
-  expect(await mintedIdentityScopeProblem(identity, { workflow: identity.workflowId, planId: "plan-registered", expect: "exec-v1:plan:x:1:k:1" }, "workflow.register")).toBeUndefined();
-  // An active bind to another workflow states a seat the identity does not declare.
-  expect(await mintedIdentityScopeProblem(identity, {
-    workflow: "wf-elsewhere",
-  }, "plan.bind")).toBeDefined();
-
-  // `plan.bind` is keyed on its command id: the short form still states the
-  // workflow it binds, so the scope check reads that selector directly.
+  // A bind to another workflow states a seat the identity does not declare.
   // see packages/cli/src/command-adapter.ts (mintedIdentityScopeProblem)
-  expect(await mintedIdentityScopeProblem(identity, { workflow: identity.workflowId }, "plan.bind")).toBeUndefined();
-  expect(await mintedIdentityScopeProblem(identity, { workflow: "wf-elsewhere" }, "plan.bind")).toBeDefined();
-  expect(await mintedIdentityScopeProblem(identity, { workflow: "wf-elsewhere" }, "plan.bind")).toBeDefined();
+  expect(await mintedIdentityScopeProblem(identity, { workflow: "wf-elsewhere" }, "workflow.resume")).toBeDefined();
+
+  // A registration derives its workflow from the plan document, so its plan
+  // selector is a row, not the caller seat: an id the identity does not declare
+  // is never reinterpreted as a scope mismatch.
+  // see packages/cli/src/command-adapter.ts (mintedIdentityScopeProblem)
+  expect(await mintedIdentityScopeProblem(identity, { plan: "plan-registered" }, "plan.run")).toBeUndefined();
+
+  // `workflow resume` is the coordinator bind on its own command id: the short
+  // form still states the workflow it binds, so the scope check reads that
+  // selector directly.
+  // see packages/cli/src/command-adapter.ts (mintedIdentityScopeProblem)
+  expect(await mintedIdentityScopeProblem(identity, { workflow: identity.workflowId }, "workflow.resume")).toBeUndefined();
   // `session.run` states the coordinator seat it launches: an inherited identity
   // minted for another workflow never re-targets it, and its own launches.
   expect(await mintedIdentityScopeProblem(identity, { workflow: identity.workflowId, role: "coordinator" }, "session.run")).toBeUndefined();
@@ -351,11 +349,11 @@ async function runCliMappingParserErrors(argv: readonly string[]): Promise<Recor
 }
 
 for (const flag of ["--execution", "--coordinator"] as const) {
-  test(`plan bind refuses the retired ${flag} flag as an unknown option`, async () => {
-    const envelope = await runCliMappingParserErrors(["plan", "bind", "--workflow", "wf-plan", flag]);
-    expect(envelope).toMatchObject({ command: "plan.bind", status: "usage", code: "command.invalid-input", exitCode: 2 });
+  test(`workflow resume refuses the retired ${flag} mode flag as an unknown option`, async () => {
+    const envelope = await runCliMappingParserErrors(["workflow", "resume", "--workflow", "wf-plan", flag]);
+    expect(envelope).toMatchObject({ command: "workflow.resume", status: "usage", code: "command.invalid-input", exitCode: 2 });
     const details = envelope.details as { diagnostics?: Array<Record<string, unknown>>; helpRoute?: string } | undefined;
     expect(details?.diagnostics).toContainEqual(expect.objectContaining({ expected: "recognized option", received: flag }));
-    expect(details?.helpRoute).toBe("mstar plan bind --help");
+    expect(details?.helpRoute).toBe("mstar workflow resume --help");
   });
 }

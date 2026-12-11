@@ -1,9 +1,3 @@
-/**
- * `session.recover` automatic attestation provisioning (I-000297), driven
- * through the public `executeCommand` route: no `--attestation` succeeds and
- * records the generated document; an explicit file overrides it 1:1; the
- * caller cannot name itself as the prior holder it replaces.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -107,12 +101,13 @@ async function recordedRecovery(harness: string, operationId: string): Promise<R
   }
 }
 
-describe("session.recover generates its operator document when --attestation is omitted", () => {
+describe("workflow resume --recover generates its operator document when --attestation is omitted", () => {
   test("a recovery with no --attestation succeeds and records the generated facts", async () => {
     const { root, harness, priorSession } = await recoverableFixture();
     const result = await executeCommand(
-      "session.recover",
+      "workflow.resume",
       {
+        recover: true,
         workflow: WORKFLOW,
         priorSession,
         reason: "prior coordinator stopped",
@@ -122,16 +117,15 @@ describe("session.recover generates its operator document when --attestation is 
       context(root, "replacement-session"),
     );
     expect(result.status === "ok" ? undefined : JSON.stringify(result)).toBeUndefined();
-    // The envelope carries the receipt; the receipt's own data is the bound session.
-    expect((result.data as { data: Record<string, unknown> }).data).toMatchObject({
+    const payload = result.status === "ok" ? result.data : null;
+    expect(payload).toMatchObject({
+      mode: "recover",
       workflowId: WORKFLOW,
-      sessionId: "replacement-session",
-    });
-    // The prior holder was LIVE when attested stopped: the narrowed
-    // provenance warning survives generation unchanged.
-    expect((result.data as Record<string, unknown>)).toMatchObject({
-      replayed: false,
-      holder_live_warning: { code: "recovery.holder-live", holder: priorSession },
+      receipt: {
+        data: { workflowId: WORKFLOW, sessionId: "replacement-session" },
+        replayed: false,
+        holder_live_warning: { code: "recovery.holder-live", holder: priorSession },
+      },
     });
     const recovery = await recordedRecovery(harness, "op-recover-generated");
     // The generated document's facts: the caller is the operator, the replay
@@ -158,8 +152,9 @@ describe("session.recover generates its operator document when --attestation is 
     );
     const bytes = readFileSync(attestationPath);
     const result = await executeCommand(
-      "session.recover",
+      "workflow.resume",
       {
+        recover: true,
         workflow: WORKFLOW,
         priorSession,
         reason: "prior coordinator stopped",
@@ -180,8 +175,9 @@ describe("session.recover generates its operator document when --attestation is 
   test("the caller cannot name itself as the prior holder it replaces", async () => {
     const { root, harness, priorSession } = await recoverableFixture();
     const result = await executeCommand(
-      "session.recover",
+      "workflow.resume",
       {
+        recover: true,
         workflow: WORKFLOW,
         priorSession,
         reason: "self-replacement",

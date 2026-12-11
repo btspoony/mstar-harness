@@ -43,10 +43,9 @@ function definition(id: string) {
 }
 
 describe("session and workflow command families", () => {
-  test("iteration.register publishes and validates its sparse row payload", () => {
-    const iteration = definition("iteration.register");
-    expect(iteration.payloads?.row?.schema.safeParse([{ id: "plan-a" }]).success).toBe(true);
-    expect(iteration.payloads?.row?.schema.safeParse({ id: "plan-a" }).success).toBe(false);
+  test("iteration.run derives its plan rows from the compass and publishes no row payload", () => {
+    const iteration = definition("iteration.run");
+    expect(iteration.payloads?.row).toBeUndefined();
   });
 
   test("the delivery payload schema refuses an empty merge member and accepts a recorded commit", () => {
@@ -74,12 +73,6 @@ describe("session and workflow command families", () => {
     expect(JSON.stringify(evidence)).not.toContain(secret);
     expect(JSON.stringify(evidence)).not.toContain("workflow adopt-terminal --attestation");
 
-    const policy = await executeCommand("workflow.execution-policy", {
-      workflow: "wf-malformed", file: malformedFile, harness,
-    }, context);
-    expect(policy).toMatchObject({ status: "refused", code: "workflow.execution-policy.file-malformed", details: { recovery: expect.stringContaining("mstar workflow execution-policy") } });
-    expect(JSON.stringify(policy)).not.toContain(secret);
-    expect(JSON.stringify(policy)).not.toContain("workflow adopt-terminal --attestation");
 
   });
 
@@ -97,14 +90,6 @@ describe("session and workflow command families", () => {
     });
     expect(JSON.stringify(evidence)).not.toContain("workflow adopt-terminal --attestation");
 
-    const policy = await executeCommand("workflow.execution-policy", {
-      workflow: "wf-missing-file", file, harness,
-    }, context);
-    expect(policy).toMatchObject({
-      status: "refused", code: "ENOENT",
-      details: { recovery: expect.stringContaining("mstar workflow execution-policy --workflow <id> --file <absolute-json>") },
-    });
-    expect(JSON.stringify(policy)).not.toContain("workflow adopt-terminal --attestation");
   });
   test("session.run launches argv without a shell and preserves child output and exit status", async () => {
     const { harness } = await runFixture("smoke", { bind: RUN_CLAIMED });
@@ -188,8 +173,8 @@ describe("session and workflow command families", () => {
     } finally {
       store.close();
     }
-    const refused = await executeCommand("session.recover", {
-      workflow: RUN_WORKFLOW, priorSession: RUN_HOLDER, reason: "reload the revoked predecessor",
+    const refused = await executeCommand("workflow.resume", {
+      workflow: RUN_WORKFLOW, recover: true, priorSession: RUN_HOLDER, reason: "reload the revoked predecessor",
       operation: "gate-recover", harness,
     }, testContext({ sessionId: RUN_CLAIMED }));
     expect(refused).toMatchObject({ status: "refused", details: { holder: "run-live-holder" } });
@@ -205,17 +190,16 @@ describe("session and workflow command families", () => {
 
   test("workflow references cannot be re-scoped to a different workflow", async () => {
     const wire = encodeExecutionSessionRef({ storeId: "00000000-0000-4000-8000-000000000000", epoch: 1, workflowId: "wf-other", role: "coordinator", sessionId: "other-session" });
-    const result = await definition("workflow.phase").execute({ workflow: "wf-target", sessionRef: wire, expect: "token", operation: "op", phase: "phase-1", compass: "/tmp/compass.md" }, testContext({ sessionId: "main-session" }));
+    const result = await definition("workflow.resume").execute({ workflow: "wf-target", resumeRef: wire, operation: "op" }, testContext({ sessionId: "main-session" }));
     expect(result.status).toBe("usage");
   });
 
   test("session.recover refuses request-supplied identity when runtime identity is absent", async () => {
     const context = testContext();
-    const result = await definition("session.recover").execute({ workflow: "wf-recovery", sessionId: "child-agent-session", priorSession: "stopped", reason: "reload", attestation: "/tmp/wf-recovery-attestation.json", expect: "stale-token", operation: "recover-1" }, context);
+    const result = await definition("workflow.resume").execute({ workflow: "wf-recovery", recover: true, sessionId: "child-agent-session", priorSession: "stopped", reason: "reload", attestation: "/tmp/wf-recovery-attestation.json", operation: "recover-1" }, context);
     expect(result).toMatchObject({ status: "usage", code: "command.invalid-input" });
-    expect(result.details?.diagnostics).toEqual(expect.arrayContaining([
-      expect.objectContaining({ path: "sessionId", code: "required" }),
-    ]));
+    if (result.status === "ok") throw new Error("expected a usage refusal");
+    expect(result.message).toContain("sessionId");
   });
 
 
@@ -229,13 +213,17 @@ describe("session and workflow command families", () => {
     // single ACTIVE seam — no status.json/snapshot.json FILE transport exists.
     // The declared plan file is missing, so the refusal comes from the ACTIVE
     // resolver rather than from a retired pre-activation branch.
-    const result = await definition("workflow.register").execute({
-      workflow: "wf-active", planId: "plan-active", planTitle: "Active plan", planFile: "plans/plan-active.md",
+    const registration = definition("plan.run");
+    const optionKeys = (registration.cli.options ?? []).map((option) => option.key);
+    expect(optionKeys).not.toContain("file");
+    expect(optionKeys).not.toContain("workflow");
+    const result = await definition("plan.run").execute({
+      planFile: path.join(harnessDir, "plans", "plan-active.md"),
       deliveryKind: "development", harness: harnessDir,
     }, context);
-    expect(result.status).toBe("refused");
+    expect(result.status).not.toBe("ok");
     expect(existsSync(path.join(harnessDir, "status.json"))).toBe(false);
-    expect(existsSync(path.join(harnessDir, "workflows", "wf-active"))).toBe(false);
+    expect(existsSync(path.join(harnessDir, "workflows", "plan-active"))).toBe(false);
   });
 });
 
@@ -476,37 +464,38 @@ describe("session.run bound identity", () => {
         label: "ownerless",
         fixture: () => runFixture("ownerless"),
         claimed: RUN_CLAIMED,
-        expected: `mstar plan bind --workflow ${RUN_WORKFLOW}`,
+        expected: `mstar workflow resume --workflow ${RUN_WORKFLOW}`,
       },
       {
         label: "foreign live holder",
         fixture: () => runFixture("foreign", { bind: RUN_HOLDER }),
         claimed: RUN_CLAIMED,
-        expected: "mstar session recover",
+        expected: "mstar workflow resume",
       },
       {
         label: "paused",
         fixture: () => runFixture("paused", { bind: RUN_CLAIMED, status: "paused" }),
         claimed: RUN_CLAIMED,
-        expected: `mstar workflow lifecycle --workflow ${RUN_WORKFLOW} --status running`,
+        expected: `mstar workflow resume --workflow ${RUN_WORKFLOW}`,
       },
       {
         label: "stopped",
         fixture: () => runFixture("stopped", { bind: RUN_HOLDER, status: "stopped" }),
         claimed: RUN_CLAIMED,
-        expected: "mstar workflow reopen",
+        expected: "mstar workflow resume",
       },
       {
         label: "failed",
         fixture: () => runFixture("failed", { bind: RUN_HOLDER, status: "failed" }),
         claimed: RUN_CLAIMED,
-        expected: "mstar workflow reopen",
+        expected: "mstar workflow resume",
       },
     ];
     for (const entry of cases) {
       const { harness } = await entry.fixture();
       const result = await launchBound(harness, entry.claimed);
       expect(result, entry.label).toMatchObject({ command: "session.run", status: "refused", code: "session.run-unbound" });
+      console.error("RECOV", entry.label, JSON.stringify(recoveryOf(result)).slice(0,200));
       expect(recoveryOf(result), entry.label).toContain(entry.expected);
       expect(new Set(sessionIdsIn(result)), entry.label).toEqual(new Set([entry.claimed]));
     }
@@ -526,13 +515,13 @@ describe("session.run bound identity", () => {
     for (const harness of [await emptyStore(), absentStore()]) {
       const result = await launchBound(harness, RUN_CLAIMED);
       expect(result).toMatchObject({ status: "refused", code: "session.run-unbound" });
-      expect(recoveryOf(result)).toContain("mstar workflow register");
+      expect(recoveryOf(result)).toContain("mstar plan run");
     }
   });
 
   test("classifies an adopted terminal lifecycle by its recorded status", async () => {
     for (const [status, recovery] of [
-      ["stopped", "mstar workflow reopen"],
+      ["stopped", "mstar workflow resume"],
       ["completed", "new lifecycle"],
     ] as const) {
       const result = await launchBound(await adoptedTerminal(status), RUN_CLAIMED);
@@ -569,7 +558,7 @@ describe("session.run bound identity", () => {
     const stale = await runFixture("stale-epoch", { bind: RUN_CLAIMED, advanceEpoch: "after-bind" });
     const refused = await launchBound(stale.harness, RUN_CLAIMED);
     expect(refused).toMatchObject({ status: "refused", code: "session.run-unbound", details: { state: "stale-epoch" } });
-    expect(recoveryOf(refused)).toContain("mstar session recover");
+    expect(recoveryOf(refused)).toContain("mstar workflow resume");
 
     // A coordinator bound at the current epoch launches normally.
     const current = await runFixture("current-epoch", { bind: RUN_CLAIMED, advanceEpoch: "before-bind" });

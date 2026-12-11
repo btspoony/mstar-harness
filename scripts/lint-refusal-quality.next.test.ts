@@ -154,13 +154,13 @@ describe("next[] prover", () => {
     // see scripts/lint-refusal-quality.ts (tokenAlternatives): a local array binding is
     // control flow the proof does not follow; the entry must be a direct literal.
     const findings = failures(`
-      const RETRY = [["mstar", "status", "validate"], ["mstar", "plan", "show", "--workflow", "wf"]];
+      const RETRY = [["mstar", "status", "validate"], ["mstar", "plan", "status", "--workflow", "wf"]];
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: RETRY });
     `);
     expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
     expect(findings[0]?.reason).toMatch(/shape cannot be established/);
     const literal = failures(`
-      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [["mstar", "status", "validate"], ["mstar", "plan", "show", "--workflow", "wf"]] });
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [["mstar", "status", "validate"], ["mstar", "plan", "status", "--workflow", "wf"]] });
     `);
     expect(literal).toEqual([]);
   });
@@ -282,8 +282,8 @@ describe("next[] prover", () => {
         const workflow = "<workflow-id>";
         const plan = "<plan-id>";
         switch (id) {
-          case "plan.complete":
-            return [["mstar", "plan", "complete", "--workflow", workflow, "--plan", plan, "--file", "<absolute-evidence.json>"${mutation}]];
+          case "plan.done.record":
+            return [["mstar", "plan", "done", "--workflow", workflow, "--plan", plan, "--file", "<absolute-evidence.json>"${mutation}]];
           default:
             return undefined;
         }
@@ -850,7 +850,7 @@ describe("next[] prover", () => {
     expect(nestedBogus[0]?.reason).toMatch(/unsupported option --bogus/);
     const nestedValid = failures(`
       import { scopedNext, statusRead } from "./navigation.js";
-      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: scopedNext(statusRead(scope, ["mstar", "plan", "show", "--workflow", "wf"]), scope) });
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: scopedNext(statusRead(scope, ["mstar", "plan", "status", "--workflow", "wf"]), scope) });
     `);
     // A nested statusRead is still possibly empty: an empty emitted set maps to an empty
     // continuation. Only the caller's length guard eliminates that arm.
@@ -886,7 +886,7 @@ describe("next[] prover", () => {
     // The same value in an operand slot is a runtime value, not a possible flag.
     // see scripts/lint-refusal-quality.ts (tokenAlternatives identifier arm)
     const operand = failures(`
-      function build(workflow: string) { return [["mstar", "plan", "show", "--workflow", workflow]]; }
+      function build(workflow: string) { return [["mstar", "plan", "status", "--workflow", workflow]]; }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: build("wf") });
     `);
     expect(operand).toEqual([]);
@@ -932,7 +932,7 @@ describe("next[] prover", () => {
     // see scripts/lint-refusal-quality.ts (tokenAlternatives template arm)
     const operand = failures(`
       const root = "/tmp/x";
-      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [["mstar", "plan", "show", "--workflow", \`\${root}\`]] });
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [["mstar", "plan", "status", "--workflow", \`\${root}\`]] });
     `);
     expect(operand).toEqual([]);
   });
@@ -1214,7 +1214,7 @@ describe("next[] prover", () => {
 
 
   test("rejects an unknown flag in a next argv entry beside a valid recovery", () => {
-    const findings = failures(envelope('recovery: "Run mstar status validate", next: [["mstar", "plan", "show", "--workflow", "wf", "--bogus"]]'));
+    const findings = failures(envelope('recovery: "Run mstar status validate", next: [["mstar", "plan", "status", "--workflow", "wf", "--bogus"]]'));
     expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
     expect(findings[0]?.reason).toMatch(/unsupported option --bogus/);
   });

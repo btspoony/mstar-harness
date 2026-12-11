@@ -1,27 +1,14 @@
-/**
- * CLI `mstar iteration gate|push-cadence` — engine-backed wrappers.
- *
- * `gate` reads the registered workflow from the ACTIVE execution authority
- * (issue #428: the pre-activation snapshot file route is retired), parses
- * delivery-compass.md frontmatter, evaluates `iteration.evaluatePhaseGate`,
- * prints the transition and both checklists, and exits 1 when the engine gate
- * verdict fails (`result.ok === false`).
- * `push-cadence` wraps `iteration.pushCadenceProbe` (§5.1a) — exit 1 when
- * CI or an AI review wave blocks the push.
- *
- * Each case runs the real CLI as a subprocess against a temp ACTIVE store.
- */
 import { describe, expect, test } from "bun:test";
 import { createExecutionWorkflow, readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { initializeStore, openStore } from "@mstar-harness/engine/kernel";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { runCli, type RunResult } from "./harness";
 
 const WORKFLOW_ID = "v9-9-9";
+const COMPASS_REF = `iterations/${WORKFLOW_ID}/delivery-compass.md`;
 
-/** Compass frontmatter: active iteration (no end_date) with two plans. */
 const COMPASS_ACTIVE = `---
 iteration_id: v9.9.9
 start_date: 2026-08-01
@@ -36,7 +23,6 @@ plans:
 # v9.9.9 Delivery Compass
 `;
 
-/** Compass frontmatter: closed iteration (status completed + end_date). */
 const COMPASS_COMPLETED = `---
 iteration_id: v9.9.9
 start_date: 2026-08-01
@@ -57,14 +43,14 @@ const TS = "2026-08-01T00:00:00.000Z";
 /** Iteration snapshot the ACTIVE authority stores for the gate to read. */
 function iterationSnapshot(planStatuses: Array<[string, string]>) {
   return {
-    schema_version: 1,
+    schema_version: 1 as const,
     id: WORKFLOW_ID,
     type: "iteration",
     status: "running",
     phase: "prepare",
     started_at: TS,
     updated_at: "2026-08-08",
-    compass_ref: "iterations/v9-9-9/delivery-compass.md",
+    compass_ref: COMPASS_REF,
     branch: { base: "main", target: "main" },
 
     plans: planStatuses.map(([id, status]) => ({ id, title: `Plan ${id}`, file: `plans/${id}.md`, status })),
@@ -96,16 +82,35 @@ function data(result: RunResult): Record<string, unknown> {
 
 type GateViolation = { code: string; message?: string };
 
+function isViolation(value: unknown): value is GateViolation {
+  return value !== null && typeof value === "object" && "code" in value && typeof value.code === "string";
+}
+
+function readArray(source: unknown, key: "violations" | "blockers"): GateViolation[] {
+  if (source === null || typeof source !== "object" || !(key in source)) return [];
+  const list = source[key];
+  return Array.isArray(list) ? list.filter(isViolation) : [];
+}
+
+function violationsOf(source: unknown): GateViolation[] {
+  return [...readArray(source, "violations"), ...readArray(source, "blockers")];
+}
+
 function violations(result: RunResult): GateViolation[] {
   const response = envelope(result);
-  const sources = [response.data?.entry, response.data?.exit, response.data?.gate, response.details?.gate, response.details];
-  return sources.flatMap((source) => {
-    if (!source || typeof source !== "object" || !Array.isArray((source as { violations?: unknown }).violations)) return [];
-    return (source as { violations: unknown[] }).violations.flatMap((violation) =>
-      violation && typeof violation === "object" && typeof (violation as { code?: unknown }).code === "string"
-        ? [violation as GateViolation]
-        : []);
-  });
+  const gate = response.data?.gate;
+  const checklist = gate !== null && typeof gate === "object"
+    ? ["entry" in gate ? gate.entry : undefined, "exit" in gate ? gate.exit : undefined]
+    : [];
+  const detailsGate = response.details !== undefined && "gate" in response.details ? response.details.gate : undefined;
+  return [gate, ...checklist, detailsGate, response.details]
+    .flatMap(violationsOf);
+}
+
+function gateOf(result: RunResult): Record<string, unknown> {
+  const gate = data(result).gate;
+  if (gate === null || typeof gate !== "object") throw new Error(`expected a gate payload, got ${JSON.stringify(gate)}`);
+  return gate as Record<string, unknown>;
 }
 
 function violationCodes(result: RunResult): string[] {
@@ -116,13 +121,8 @@ function violationMessages(result: RunResult): string[] {
   return violations(result).flatMap(({ message: text }) => typeof text === "string" ? [text] : []);
 }
 
-/**
- * Temp ACTIVE store with the workflow registered in the authority, plus a
- * delivery-compass.md fixture. Plan row statuses come from the case (the
- * retired snapshot file is never written; leftover file bytes never serve).
- */
 async function withFixtures(
-  fn: (dir: string, snapshotPath: string, compassPath: string) => void | Promise<void>,
+  fn: (dir: string, compassPath: string) => void | Promise<void>,
   planStatuses: Array<[string, string]> = [["plan-a", "Todo"], ["plan-b", "Todo"]],
 ): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), "mstar-iteration-cli-"));
@@ -146,22 +146,21 @@ async function withFixtures(
     } finally {
       store.close();
     }
-    const snapshotPath = join(dir, "workflows", WORKFLOW_ID, "snapshot.json");
-    const compassPath = join(dir, "delivery-compass.md");
+    const compassPath = join(dir, COMPASS_REF);
+    mkdirSync(dirname(compassPath), { recursive: true });
     writeFileSync(compassPath, COMPASS_ACTIVE);
-    await fn(dir, snapshotPath, compassPath);
+    await fn(dir, compassPath);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-/** The `--workflow` flag form used by every gate invocation. */
-function gateArgs(dir: string, compassPath: string, extra: string[] = []): string[] {
-  return ["iteration", "gate", "--workflow", WORKFLOW_ID, "--harness", dir, "--compass", compassPath, ...extra];
+function nextArgs(dir: string, extra: string[] = []): string[] {
+  return ["iteration", "next", "--iteration", WORKFLOW_ID, "--harness", dir, ...extra];
 }
 
 describe("Phase-5 F1 — custom `.mstarc` workflow_dir (Bugbot b1f402ec) — ACTIVE disposition", () => {
-  test("iteration gate answers from the ACTIVE authority; the retired custom workflow_dir layout is never consulted", async () => {
+  test("iteration next answers from the ACTIVE authority; the retired custom workflow_dir layout is never consulted", async () => {
     const dir = mkdtempSync(join(tmpdir(), "mstar-iteration-cli-custom-"));
     try {
       writeFileSync(join(dir, ".mstarc"), "[config]\nworkflow_dir=custom-wf\n", "utf8");
@@ -183,10 +182,11 @@ describe("Phase-5 F1 — custom `.mstarc` workflow_dir (Bugbot b1f402ec) — ACT
           operationId: `create-${WORKFLOW_ID}`,
         },
       );
-      const compassPath = join(dir, "delivery-compass.md");
+      const compassPath = join(dir, COMPASS_REF);
+      mkdirSync(dirname(compassPath), { recursive: true });
       writeFileSync(compassPath, COMPASS_ACTIVE);
 
-      const result = runCli(gateArgs(dir, compassPath));
+      const result = runCli(nextArgs(dir));
       expect(result.exitCode).toBe(0);
       expect(data(result).transition).toBe("phase-2-execute");
     } finally {
@@ -195,60 +195,55 @@ describe("Phase-5 F1 — custom `.mstarc` workflow_dir (Bugbot b1f402ec) — ACT
   });
 });
 
-describe("mstar iteration gate — phase-transition evaluation", () => {
-  test("plans not all Done → phase-2-execute, exit 0 (gate passes, keep executing)", async () => {
-    await withFixtures((dir, _snapshotPath, compassPath) => {
-      const result = runCli(["iteration", "gate", "--workflow", WORKFLOW_ID, "--harness", dir, "--compass", compassPath]);
+describe("mstar iteration next — phase-transition evaluation", () => {
+  test("plans not all Done → phase-2-execute, entry reports them, gate passes (exit 0)", async () => {
+    await withFixtures((dir) => {
+      const result = runCli(nextArgs(dir));
       expect(result.exitCode).toBe(0);
-      expect(data(result).transition).toBe("phase-2-execute");
-      // Entry checklist reports the still-executing plans (expected mid-run);
-      // only the gate verdict (result.ok) drives the exit code.
+      const resultData = data(result);
+      expect(resultData.transition).toBe("phase-2-execute");
+      expect(resultData.blocked).toBe(false);
+      expect(gateOf(result).ok).toBe(true);
       expect(violationCodes(result)).toContain("PLAN_NOT_DONE");
     });
   });
 
-  test("all plans Done + active compass → phase-3-close required, exit 1 with exit-checklist violations", async () => {
-    await withFixtures((dir, _snapshotPath, compassPath) => {
-      const result = runCli(["iteration", "gate", "--workflow", WORKFLOW_ID, "--harness", dir, "--compass", compassPath]);
-      expect(result.exitCode).toBe(1);
-      expect((envelope(result).details?.gate as { transition?: string }).transition).toBe("phase-3-close");
+  test("all plans Done + active compass → phase-3-close required, exit-checklist violations published", async () => {
+    await withFixtures((dir) => {
+      const result = runCli(nextArgs(dir));
+      expect(result.exitCode).toBe(0);
+      expect(data(result).transition).toBe("phase-3-close");
+      expect(gateOf(result).ok).toBe(false);
       expect(violationCodes(result)).toContain("EXIT_STATUS_NOT_COMPLETED");
       expect(violationCodes(result)).toContain("EXIT_END_DATE_REQUIRED");
     }, [["plan-a", "Done"], ["plan-b", "Done"]]);
   });
 
-  test("all plans Done + completed compass + full probes → phase-3-close, exit 0", async () => {
-    await withFixtures((dir, _snapshotPath, compassPath) => {
+  test("all plans Done + completed compass + full probes → phase-3-close with both checklists passing", async () => {
+    await withFixtures((dir, compassPath) => {
       writeFileSync(compassPath, COMPASS_COMPLETED);
-      const result = runCli([
-        "iteration", "gate",
-        "--workflow", WORKFLOW_ID,
-        "--harness", dir,
-        "--compass", compassPath,
-        "--delivery-head", "iteration-stack/v9.9.9/s1",
-        "--target", "main",
-      ]);
+      const result = runCli(nextArgs(dir, ["--delivery-head", "iteration-stack/v9.9.9/s1", "--target", "main"]));
       expect(result.exitCode).toBe(0);
-      const resultData = data(result);
-      expect(resultData.transition).toBe("phase-3-close");
-      expect((resultData.entry as { ok?: boolean }).ok).toBe(true);
-      expect((resultData.exit as { ok?: boolean }).ok).toBe(true);
+      expect(data(result).transition).toBe("phase-3-close");
+      expect(data(result).blocked).toBe(false);
+      expect(gateOf(result).ok).toBe(true);
+      expect(violationCodes(result)).toEqual([]);
     }, [["plan-a", "Done"], ["plan-b", "Done"]]);
   });
 
-  test("the retired --branch selector is not an alias: the flag is an unknown option", async () => {
-    await withFixtures((dir, _snapshotPath, compassPath) => {
-      const result = runCli(gateArgs(dir, compassPath, ["--branch", "iteration/v9.9.9"]));
+  test("the retired --workflow selector is not an alias: the flag is an unknown option", async () => {
+    await withFixtures((dir) => {
+      const result = runCli(nextArgs(dir, ["--workflow", WORKFLOW_ID]));
       expect(result.exitCode).toBe(2);
       const refusal = envelope(result);
       expect(refusal.code).toBe("command.invalid-input");
-      expect(String(refusal.message)).toContain("--branch");
+      expect(String(refusal.message)).toContain("--workflow");
     });
   });
 
-  test("compass-registered plan missing from status.json → phase-2-execute with entry violation printed", async () => {
-    await withFixtures((dir, _snapshotPath, compassPath) => {
-      const result = runCli(["iteration", "gate", "--workflow", WORKFLOW_ID, "--harness", dir, "--compass", compassPath]);
+  test("compass-registered plan missing from the registered rows → phase-2-execute with entry violation", async () => {
+    await withFixtures((dir) => {
+      const result = runCli(nextArgs(dir));
       expect(result.exitCode).toBe(0);
       expect(data(result).transition).toBe("phase-2-execute");
       expect(violationCodes(result)).toContain("PLAN_NOT_IN_STATUS");
@@ -257,7 +252,7 @@ describe("mstar iteration gate — phase-transition evaluation", () => {
   });
 
   test("plans: [] flow-style empty array → gate runs without PLAN_NOT_IN_STATUS noise", async () => {
-    await withFixtures((dir, _snapshotPath, compassPath) => {
+    await withFixtures((dir, compassPath) => {
       writeFileSync(
         compassPath,
         `---
@@ -270,7 +265,7 @@ plans: []
 ---
 `,
       );
-      const result = runCli(["iteration", "gate", "--workflow", WORKFLOW_ID, "--harness", dir, "--compass", compassPath]);
+      const result = runCli(nextArgs(dir));
       expect(result.exitCode).toBe(0);
       expect(data(result).transition).toBe("phase-2-execute");
       // Parsed as an empty array: the frontmatter schema accepts it, and the
@@ -283,7 +278,7 @@ plans: []
   });
 
   test("plans: [a, b] flow-style array → gate checks those plan ids", async () => {
-    await withFixtures((dir, _snapshotPath, compassPath) => {
+    await withFixtures((dir, compassPath) => {
       writeFileSync(
         compassPath,
         `---
@@ -296,12 +291,9 @@ plans: [plan-a, plan-b]
 ---
 `,
       );
-      const result = runCli(["iteration", "gate", "--workflow", WORKFLOW_ID, "--harness", dir, "--compass", compassPath]);
+      const result = runCli(nextArgs(dir));
       expect(result.exitCode).toBe(0);
       expect(data(result).transition).toBe("phase-2-execute");
-      // Parsed as ["plan-a", "plan-b"]: both ids are looked up in status.json
-      // and reported as still-executing (PLAN_NOT_DONE) — not lost to a
-      // scalar misparse (COMPASS_NO_PLANS / COMPASS_INVALID_FIELD).
       expect(violationCodes(result)).toContain("PLAN_NOT_DONE");
       expect(violationMessages(result).join("\n")).toContain("plan-a");
       expect(violationMessages(result).join("\n")).toContain("plan-b");
@@ -312,7 +304,7 @@ plans: [plan-a, plan-b]
   });
 
   test("plans: [\"hello, world\"] → exit 1: comma inside quotes is ambiguous, not split", async () => {
-    await withFixtures((dir, _snapshotPath, compassPath) => {
+    await withFixtures((dir, compassPath) => {
       writeFileSync(
         compassPath,
         `---
@@ -325,7 +317,7 @@ plans: ["hello, world"]
 ---
 `,
       );
-      const result = runCli(["iteration", "gate", "--workflow", WORKFLOW_ID, "--harness", dir, "--compass", compassPath]);
+      const result = runCli(nextArgs(dir));
       expect(result.exitCode).toBe(1);
       expect(message(result)).toContain("unsupported flow array");
       expect(message(result)).toContain(JSON.stringify(`plans: ["hello, world"]`));
@@ -337,7 +329,7 @@ plans: ["hello, world"]
   });
 
   test("plans: [\"a, b\", \"c\"] → exit 1: first quoted item's comma is ambiguous", async () => {
-    await withFixtures((dir, _snapshotPath, compassPath) => {
+    await withFixtures((dir, compassPath) => {
       writeFileSync(
         compassPath,
         `---
@@ -350,7 +342,7 @@ plans: ["a, b", "c"]
 ---
 `,
       );
-      const result = runCli(["iteration", "gate", "--workflow", WORKFLOW_ID, "--harness", dir, "--compass", compassPath]);
+      const result = runCli(nextArgs(dir));
       expect(result.exitCode).toBe(1);
       expect(message(result)).toContain("unsupported flow array");
       expect(message(result)).toContain(JSON.stringify(`plans: ["a, b", "c"]`));
@@ -359,7 +351,7 @@ plans: ["a, b", "c"]
   });
 
   test("plans: ['a, b'] → exit 1: comma inside single quotes is ambiguous, not split", async () => {
-    await withFixtures((dir, _snapshotPath, compassPath) => {
+    await withFixtures((dir, compassPath) => {
       writeFileSync(
         compassPath,
         `---
@@ -372,7 +364,7 @@ plans: ['a, b']
 ---
 `,
       );
-      const result = runCli(["iteration", "gate", "--workflow", WORKFLOW_ID, "--harness", dir, "--compass", compassPath]);
+      const result = runCli(nextArgs(dir));
       expect(result.exitCode).toBe(1);
       expect(message(result)).toContain("unsupported flow array");
       expect(message(result)).toContain(JSON.stringify(`plans: ['a, b']`));
@@ -384,7 +376,7 @@ plans: ['a, b']
   });
 
   test("plans: ['a, b', 'c'] → exit 1: first single-quoted item's comma is ambiguous", async () => {
-    await withFixtures((dir, _snapshotPath, compassPath) => {
+    await withFixtures((dir, compassPath) => {
       writeFileSync(
         compassPath,
         `---
@@ -397,7 +389,7 @@ plans: ['a, b', 'c']
 ---
 `,
       );
-      const result = runCli(["iteration", "gate", "--workflow", WORKFLOW_ID, "--harness", dir, "--compass", compassPath]);
+      const result = runCli(nextArgs(dir));
       expect(result.exitCode).toBe(1);
       expect(message(result)).toContain("unsupported flow array");
       expect(message(result)).toContain(JSON.stringify("plans: ['a, b', 'c']"));
@@ -406,7 +398,7 @@ plans: ['a, b', 'c']
   });
 
   test("plans: ['a\", b'] → exit 1: a foreign quote inside the quoted item must not toggle the scan", async () => {
-    await withFixtures((dir, _snapshotPath, compassPath) => {
+    await withFixtures((dir, compassPath) => {
       writeFileSync(
         compassPath,
         `---
@@ -419,7 +411,7 @@ plans: ['a", b']
 ---
 `,
       );
-      const result = runCli(["iteration", "gate", "--workflow", WORKFLOW_ID, "--harness", dir, "--compass", compassPath]);
+      const result = runCli(nextArgs(dir));
       expect(result.exitCode).toBe(1);
       expect(message(result)).toContain("unsupported flow array");
       expect(message(result)).toContain(JSON.stringify(`plans: ['a", b']`));
@@ -428,7 +420,7 @@ plans: ['a", b']
   });
 
   test("plans: ['ok'] → single-quoted item without comma parses to ['ok']", async () => {
-    await withFixtures((dir, _snapshotPath, compassPath) => {
+    await withFixtures((dir, compassPath) => {
       writeFileSync(
         compassPath,
         `---
@@ -441,11 +433,9 @@ plans: ['ok']
 ---
 `,
       );
-      const result = runCli(["iteration", "gate", "--workflow", WORKFLOW_ID, "--harness", dir, "--compass", compassPath]);
+      const result = runCli(nextArgs(dir));
       expect(result.exitCode).toBe(0);
       expect(data(result).transition).toBe("phase-2-execute");
-      // Parsed as ["ok"]: the plan id is looked up in status.json and
-      // reported as missing (PLAN_NOT_IN_STATUS) — not a scalar misparse.
       expect(violationCodes(result)).toContain("PLAN_NOT_IN_STATUS");
       expect(violationMessages(result).join("\n")).toContain("'ok'");
       expect(violationCodes(result)).not.toContain("COMPASS_NO_PLANS");
@@ -454,7 +444,7 @@ plans: ['ok']
   });
 
   test("plans: ['unterminated] → exit 1: unterminated single quote rejected", async () => {
-    await withFixtures((dir, _snapshotPath, compassPath) => {
+    await withFixtures((dir, compassPath) => {
       writeFileSync(
         compassPath,
         `---
@@ -467,7 +457,7 @@ plans: ['unterminated]
 ---
 `,
       );
-      const result = runCli(["iteration", "gate", "--workflow", WORKFLOW_ID, "--harness", dir, "--compass", compassPath]);
+      const result = runCli(nextArgs(dir));
       expect(result.exitCode).toBe(1);
       expect(message(result)).toContain("unsupported flow array");
       expect(message(result)).toContain(JSON.stringify("plans: ['unterminated]"));
@@ -475,7 +465,7 @@ plans: ['unterminated]
   });
 
   test("plans: [[a]] → exit 1: nested flow-style array rejected", async () => {
-    await withFixtures((dir, _snapshotPath, compassPath) => {
+    await withFixtures((dir, compassPath) => {
       writeFileSync(
         compassPath,
         `---
@@ -488,7 +478,7 @@ plans: [[a]]
 ---
 `,
       );
-      const result = runCli(["iteration", "gate", "--workflow", WORKFLOW_ID, "--harness", dir, "--compass", compassPath]);
+      const result = runCli(nextArgs(dir));
       expect(result.exitCode).toBe(1);
       expect(message(result)).toContain("unsupported flow array");
       expect(message(result)).toContain(JSON.stringify("plans: [[a]]"));
@@ -496,7 +486,7 @@ plans: [[a]]
   });
 
   test("plans: [\"ok\"] → quoted item without comma parses to [\"ok\"]", async () => {
-    await withFixtures((dir, _snapshotPath, compassPath) => {
+    await withFixtures((dir, compassPath) => {
       writeFileSync(
         compassPath,
         `---
@@ -509,11 +499,9 @@ plans: ["ok"]
 ---
 `,
       );
-      const result = runCli(["iteration", "gate", "--workflow", WORKFLOW_ID, "--harness", dir, "--compass", compassPath]);
+      const result = runCli(nextArgs(dir));
       expect(result.exitCode).toBe(0);
       expect(data(result).transition).toBe("phase-2-execute");
-      // Parsed as ["ok"]: the plan id is looked up in status.json and
-      // reported as missing (PLAN_NOT_IN_STATUS) — not a scalar misparse.
       expect(violationCodes(result)).toContain("PLAN_NOT_IN_STATUS");
       expect(violationMessages(result).join("\n")).toContain("'ok'");
       expect(violationCodes(result)).not.toContain("COMPASS_NO_PLANS");
@@ -521,58 +509,60 @@ plans: ["ok"]
     });
   });
 
-  test("missing workflow snapshot → exit 1 with precise message", async () => {
-    await withFixtures((dir, _snapshotPath, compassPath) => {
-      const result = runCli(["iteration", "gate", "--workflow", "no-such-wf", "--harness", dir, "--compass", compassPath]);
+  test("iteration not registered in the authority → exit 1 with precise message", async () => {
+    await withFixtures((dir) => {
+      const result = runCli(["iteration", "next", "--iteration", "no-such-wf", "--harness", dir]);
       expect(result.exitCode).toBe(1);
-      expect(message(result)).toContain("not found in the registered execution authority");
+      expect(envelope(result).code).toBe("iteration.next.not-active");
+      expect(message(result)).toContain("is not an ACTIVE execution row");
     });
   });
 
-  test("compass without frontmatter fence → exit 1 with precise message", async () => {
-    await withFixtures((dir, _snapshotPath, compassPath) => {
+  test("registered compass without frontmatter fence → exit 1 with precise message", async () => {
+    await withFixtures((dir, compassPath) => {
       writeFileSync(compassPath, "# no frontmatter here\n");
-      const result = runCli(["iteration", "gate", "--workflow", WORKFLOW_ID, "--harness", dir, "--compass", compassPath]);
+      const result = runCli(nextArgs(dir));
       expect(result.exitCode).toBe(1);
       expect(message(result)).toContain("no YAML frontmatter fence");
     });
   });
 
-  test("hostile workflow id (path traversal) is rejected before any read, exit 1", async () => {
-    await withFixtures((dir, _snapshotPath, compassPath) => {
+  test("hostile iteration id (path traversal) is rejected before any read, exit 1", async () => {
+    await withFixtures((dir) => {
       for (const bad of ["../../etc", "a/b", "..", "."]) {
-        const result = runCli(["iteration", "gate", "--workflow", bad, "--harness", dir, "--compass", compassPath]);
+        const result = runCli(["iteration", "next", "--iteration", bad, "--harness", dir]);
         expect(result.exitCode).toBe(1);
         expect(message(result)).toContain("invalid workflow id");
-        expect(message(result)).not.toContain("not found in the registered execution authority");
+        expect(message(result)).not.toContain("is not an ACTIVE execution row");
       }
     });
   });
 });
 
-describe("mstar iteration push-cadence — §5.1a push gate", () => {
+describe("mstar iteration push-check — §5.1a push gate", () => {
   test("no flags (CI idle, no review wave) → push allowed, exit 0", () => {
-    const result = runCli(["iteration", "push-cadence"]);
+    const result = runCli(["iteration", "push-check", "--iteration", WORKFLOW_ID]);
     expect(result.exitCode).toBe(0);
     expect(data(result).allowed).toBe(true);
+    expect(data(result).blockers).toEqual([]);
   });
 
   test("--ci-running → push blocked (PUSH_BLOCKED_CI), exit 1", () => {
-    const result = runCli(["iteration", "push-cadence", "--ci-running"]);
+    const result = runCli(["iteration", "push-check", "--iteration", WORKFLOW_ID, "--ci-running"]);
     expect(result.exitCode).toBe(1);
     expect(violationCodes(result)).toContain("PUSH_BLOCKED_CI");
     expect(violationCodes(result)).not.toContain("PUSH_BLOCKED_REVIEW_WAVE");
   });
 
   test("--review-wave → push blocked (PUSH_BLOCKED_REVIEW_WAVE), exit 1", () => {
-    const result = runCli(["iteration", "push-cadence", "--review-wave"]);
+    const result = runCli(["iteration", "push-check", "--iteration", WORKFLOW_ID, "--review-wave"]);
     expect(result.exitCode).toBe(1);
     expect(violationCodes(result)).toContain("PUSH_BLOCKED_REVIEW_WAVE");
     expect(violationCodes(result)).not.toContain("PUSH_BLOCKED_CI");
   });
 
   test("both flags → blocked with both violations, exit 1", () => {
-    const result = runCli(["iteration", "push-cadence", "--ci-running", "--review-wave"]);
+    const result = runCli(["iteration", "push-check", "--iteration", WORKFLOW_ID, "--ci-running", "--review-wave"]);
     expect(result.exitCode).toBe(1);
     expect(violationCodes(result)).toContain("PUSH_BLOCKED_CI");
     expect(violationCodes(result)).toContain("PUSH_BLOCKED_REVIEW_WAVE");

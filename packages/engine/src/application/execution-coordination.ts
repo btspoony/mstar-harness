@@ -198,7 +198,7 @@ export type ExecutionPlanIntent<Operation extends CoordinationOperation = Coordi
 
 function resolvePlanAddress(stated: string | undefined, kind: string): string {
   if (isNonEmptyString(stated)) return stated;
-  throw new CoordinationError("coordination.invalid-input", "Invalid coordination operation: provide the explicit planId it addresses; inspect plan rows with mstar plan show.", {
+  throw new CoordinationError("coordination.invalid-input", "Invalid coordination operation: the explicit planId it addresses is required; inspect plan rows with mstar plan status.", {
     operation_kind: kind,
     path: "planId",
   });
@@ -396,7 +396,7 @@ export async function withExecutionPlanAuthority<T>(
 ): Promise<T> {
   const operation = call.operation;
   if (!isPlainObject(operation) || !isNonEmptyString(operation.kind)) {
-    throw new CoordinationError("coordination.invalid-input", "Invalid plan operation: provide an operation with a kind; inspect the operation contract with mstar schema.");
+    throw new CoordinationError("coordination.invalid-input", "Invalid plan operation: an operation with a kind is required; inspect the operation contract with mstar schema.");
   }
   const planId = resolvePlanAddress(call.planId, operation.kind);
   assertPlanOperationAdmissible(operation.kind);
@@ -467,13 +467,13 @@ function resolvePlanOperationRequest<Operation extends CoordinationOperation>(
   request: ExecutionPlanRequest<Operation>,
   kind: string,
 ): ResolvedPlanOperation<Operation> {
-  if (!isPlainObject(request)) throw invalidPlanInput("Invalid plan operation: provide a request object; inspect the operation contract with mstar schema.");
+  if (!isPlainObject(request)) throw invalidPlanInput("Invalid plan operation: a request object is required; inspect the operation contract with mstar schema.");
   if (!isNonEmptyString(caller?.sessionId)) {
-    throw invalidPlanInput("Invalid execution caller: provide a non-empty session identity; inspect the workflow with mstar status validate.");
+    throw invalidPlanInput("Invalid execution caller: a non-empty session identity is required; inspect the workflow with mstar status validate.");
   }
   const operationId = assertOperationId(request.operationId);
   const planId = request.planId;
-  if (!isNonEmptyString(planId)) throw invalidPlanInput("Invalid plan operation: provide the non-empty plan id; inspect plan rows with mstar plan show.");
+  if (!isNonEmptyString(planId)) throw invalidPlanInput("Invalid plan operation: the non-empty plan id is required; inspect plan rows with mstar plan status.");
   assertPlanOperationAdmissible(kind);
   const read = resolvePlanRead(caller, request.session, planId);
   return { call: { ...request, operationId, planId }, read };
@@ -807,7 +807,7 @@ type PreparedInputs = {
 function branchOfClaim(value: string): string {
   if (/[\r\n]/.test(value)) {
     throw invalidPlanInput(
-      "Invalid prepare workingBranch: the claim must be a single line \u2014 a branch name or \"create <branch> from <base>\"; retry through mstar plan prepare.",
+      "Invalid prepare workingBranch: the claim must be a single line \u2014 a branch name or \"create <branch> from <base>\"; recovery: mstar plan prepare.",
       { field: "workingBranch", value },
     );
   }
@@ -824,7 +824,7 @@ function branchOfClaim(value: string): string {
     return value;
   }
   throw invalidPlanInput(
-    "Invalid prepare workingBranch: record a branch name, or the Assignment's \"create <branch> from <base>\" form; retry through mstar plan prepare.",
+    "Invalid prepare workingBranch: record a branch name, or the Assignment's \"create <branch> from <base>\" form; recovery: mstar plan prepare.",
     { field: "workingBranch", value },
   );
 }
@@ -842,16 +842,16 @@ function readPrepareInputs(call: ExecutionPlanRequest<PrepareOperation>): Prepar
     "prepare config",
   );
   if (config.worktreePath !== undefined && (!isNonEmptyString(config.worktreePath) || !isAbsolute(config.worktreePath))) {
-    throw invalidPlanInput("Invalid prepare worktreePath: provide an absolute path; retry through mstar plan prepare.");
+    throw invalidPlanInput("Invalid prepare worktreePath: an absolute path is required; recovery: mstar plan prepare.");
   }
   if (config.workingBranch !== undefined && !isNonEmptyString(config.workingBranch)) {
-    throw invalidPlanInput("Invalid prepare workingBranch: provide a non-empty branch name; retry through mstar plan prepare.");
+    throw invalidPlanInput("Invalid prepare workingBranch: a non-empty branch name is required; recovery: mstar plan prepare.");
   }
   if (config.acceptanceGate !== undefined && config.acceptanceGate !== "pm-acceptance") {
     throw invalidPlanInput("The mandatory acceptance gate is retired. Retry mstar plan prepare --workflow <workflow-id> --plan <plan-id> --acceptance-gate pm-acceptance.");
   }
   if (config.findingsCleanup !== undefined && !["zero-residual", "allow-residual"].includes(config.findingsCleanup)) {
-    throw invalidPlanInput("Invalid prepare findingsCleanup: choose zero-residual or allow-residual; retry through mstar plan prepare.");
+    throw invalidPlanInput("Invalid prepare findingsCleanup: choose zero-residual or allow-residual; recovery: mstar plan prepare.");
   }
   const protection = protectionEdit(config);
   const branch = config.workingBranch === undefined ? undefined : branchOfClaim(config.workingBranch);
@@ -881,7 +881,7 @@ function protectionEdit(config: PlanPrepareConfig): { add?: string; remove?: str
   if (add === undefined && remove === undefined) return undefined;
   if (add !== undefined && remove !== undefined) {
     throw invalidPlanInput(
-      "A prepare protection edit names ONE membership change: reissue it with --protect-worktree-path or --unprotect-worktree-path, never both, then retry through mstar plan prepare.",
+      "A prepare protection edit names ONE membership change: reissue it with --protect-worktree-path or --unprotect-worktree-path, never both, then recovery: mstar plan prepare.",
     );
   }
   const value = add ?? remove!;
@@ -914,14 +914,14 @@ function assertWorkingBranchIsFeature(context: ExecutionContext, workingBranch: 
   if (repositoryRoot === undefined || controlBranch === undefined || controlBranch === "" || controlBranch === "HEAD") {
     throw new CoordinationError(
       "plan.prepare.control-branch-unresolved",
-      "Cannot resolve the control checkout branch; provide a valid Git control checkout, then retry through mstar plan prepare.",
+      "Cannot resolve the control checkout branch; a valid Git control checkout is required, then recovery: mstar plan prepare.",
       { harness_root: controlRoot },
     );
   }
   if (workingBranch === controlBranch) {
     throw new CoordinationError(
       "plan.prepare.working-branch-control",
-      "The working branch is the control checkout branch; record a feature branch, then retry through mstar plan prepare.",
+      "The working branch is the control checkout branch; record a feature branch, then recovery: mstar plan prepare.",
       { working_branch: workingBranch, control_branch: controlBranch },
     );
   }
@@ -1152,7 +1152,7 @@ function validateSuppliedCheckout(worktreePath: string, workingBranch: string | 
   if (head === undefined) {
     throw new CoordinationError(
       "coordination.not-in-git",
-      "Prepare requires the supplied worktreePath to be a readable Git worktree; inspect it with mstar worktree check.",
+      "Prepare requires the supplied worktreePath to be a readable Git worktree; inspect it with mstar worktree verify.",
       { plan_id: planId, worktree_path: worktreePath },
     );
   }
@@ -1160,7 +1160,7 @@ function validateSuppliedCheckout(worktreePath: string, workingBranch: string | 
   if (dirty === undefined) {
     throw new CoordinationError(
       "coordination.not-in-git",
-      "Prepare cannot read the Git state of the supplied worktreePath; inspect it with mstar worktree check.",
+      "Prepare cannot read the Git state of the supplied worktreePath; inspect it with mstar worktree verify.",
       { plan_id: planId, worktree_path: worktreePath },
     );
   }
@@ -1344,7 +1344,7 @@ export function deriveResidualEntries(entries: readonly unknown[], projectId: st
   if (problems.length > 0) {
     throw new CoordinationError(
       "coordination.invalid-input",
-      "Invalid residual-add entries; correct each reported problem, then retry through mstar plan issue-add.",
+      "Invalid residual-add entries; correct each reported problem, then recovery: mstar plan issue-add.",
       { problems },
     );
   }
@@ -1404,7 +1404,7 @@ function residualPartialRefusal(input: {
       reserved_revision: input.reservedRevision,
       current_revision: input.witness.revision,
       recovery:
-        `Re-read this plan row with mstar plan show --workflow ${input.witness.workflowId} --plan ${input.witness.planId}, ` +
+        `Re-read this plan row with mstar plan status --workflow ${input.witness.workflowId} --plan ${input.witness.planId}, ` +
         `then reissue ${verb} with the same --operation id and payload. The committed collaboration effect is never ` +
         `re-applied, no second issue is allocated, and the reservation refresh is recorded.`,
     },
@@ -1563,7 +1563,7 @@ export async function residualAddExecutionPlan(
   assertExactKeys(operation as unknown as Record<string, unknown>, ["kind", "entries"], "residual-add operation");
   const entries = operation.entries;
   if (!Array.isArray(entries) || entries.length === 0) {
-    throw invalidPlanInput("Invalid residual-add request: provide at least one entry; retry through mstar plan issue-add.");
+    throw invalidPlanInput("Invalid residual-add request: at least one entry is required; recovery: mstar plan issue-add.");
   }
   const requestHash = planOperationRequestHash(context.caller, resolved.read, operation);
   const actor = issueWriteSeat(context.caller.role);
@@ -1685,7 +1685,7 @@ export async function residualCloseExecutionPlan(
     "residual-close operation",
   );
   if (!isNonEmptyString(operation.issueId)) {
-    throw invalidPlanInput("Invalid residual-close request: provide a non-empty issueId; retry through mstar plan issue-close.");
+    throw invalidPlanInput("Invalid residual-close request: a non-empty issueId is required; recovery: mstar plan issue-close.");
   }
   if (!Number.isInteger(operation.expectedIssueRevision) || operation.expectedIssueRevision < 0) {
     throw invalidPlanInput(
@@ -1903,7 +1903,7 @@ function assertEarlierLayersPublished(context: ExecutionContext, snapshot: Workf
     // reachability: manual — the message names the runtime block ids, so no statically provable command can live in it; see skills/mstar-iteration/references/pr-stack.md
     throw new CoordinationError(
       "coordination.layer-unpublished",
-      `The compass \`## PR stack\` table carries no \`Accountable plan\` column, so no row records a plan layer and rows added under another header are ignored; the earlier Done plans left unrecorded are ${blocking}. Add that column and one row per plan, then retry mstar plan complete --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --delivery-base-sha <base> --delivery-result-sha <result> --delivery-layer-ref <ref> (same --operation id).`,
+      `The compass \`## PR stack\` table carries no \`Accountable plan\` column, so no row records a plan layer and rows added under another header are ignored; the earlier Done plans left unrecorded are ${blocking}. Add that column and one row per plan, then retry mstar plan done --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --delivery-base-sha <base> --delivery-result-sha <result> --delivery-layer-ref <ref> (same --operation id).`,
       details,
     );
   }
@@ -1911,7 +1911,7 @@ function assertEarlierLayersPublished(context: ExecutionContext, snapshot: Workf
     // reachability: manual — the message names the runtime block ids, so no statically provable command can live in it; see skills/mstar-iteration/references/pr-stack.md
     throw new CoordinationError(
       "coordination.layer-unpublished",
-      `The compass carries no \`## PR stack\` section, so no layer record names any plan's publication; the earlier Done plans left unrecorded are ${blocking}. Add that section and one row per plan, then retry mstar plan complete --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --delivery-base-sha <base> --delivery-result-sha <result> --delivery-layer-ref <ref> (same --operation id).`,
+      `The compass carries no \`## PR stack\` section, so no layer record names any plan's publication; the earlier Done plans left unrecorded are ${blocking}. Add that section and one row per plan, then retry mstar plan done --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --delivery-base-sha <base> --delivery-result-sha <result> --delivery-layer-ref <ref> (same --operation id).`,
       details,
     );
   }
@@ -1920,7 +1920,7 @@ function assertEarlierLayersPublished(context: ExecutionContext, snapshot: Workf
     // reachability: manual — the message names the runtime unproven plan ids, so no statically provable command can live in it; see skills/mstar-iteration/references/pr-stack.md
     throw new CoordinationError(
       "coordination.layer-build-unproven",
-      `An earlier Done plan of this iteration has a \`## PR stack\` row naming a real layer PR whose \`Build\` cell records no passing build, so the layer's build is unproven; fill that row's \`Build\` cell with \`pass (<command>)\` after the layer's build succeeds, then retry mstar plan complete --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --delivery-base-sha <base> --delivery-result-sha <result> --delivery-layer-ref <ref> (same --operation id). The plans with an unproven build are ${unproven}.`,
+      `An earlier Done plan of this iteration has a \`## PR stack\` row naming a real layer PR whose \`Build\` cell records no passing build, so the layer's build is unproven; fill that row's \`Build\` cell with \`pass (<command>)\` after the layer's build succeeds, then retry mstar plan done --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --delivery-base-sha <base> --delivery-result-sha <result> --delivery-layer-ref <ref> (same --operation id). The plans with an unproven build are ${unproven}.`,
       details,
     );
   }
@@ -1929,7 +1929,7 @@ function assertEarlierLayersPublished(context: ExecutionContext, snapshot: Workf
   // reachability: manual — the message names the runtime unrecorded plan ids, so no statically provable command can live in it; see skills/mstar-iteration/references/pr-stack.md
   throw new CoordinationError(
     "coordination.layer-unpublished",
-    `An earlier Done plan of this iteration has no PR stack row, so no layer record names its publication; add that row to the compass \`## PR stack\` table, then retry mstar plan complete --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --delivery-base-sha <base> --delivery-result-sha <result> --delivery-layer-ref <ref> (same --operation id). The unrecorded plans are ${unrecorded}. ` +
+    `An earlier Done plan of this iteration has no PR stack row, so no layer record names its publication; add that row to the compass \`## PR stack\` table, then retry mstar plan done --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --delivery-base-sha <base> --delivery-result-sha <result> --delivery-layer-ref <ref> (same --operation id). The unrecorded plans are ${unrecorded}. ` +
       "The row names a real layer PR, or `\u2014` for an empty range, or the iteration's already-open aggregate PR; a compass without that section needs it added first, with one row per Done plan.",
     details,
   );
@@ -2453,7 +2453,7 @@ async function captureCompletionWitnesses(
         "coordination.scope-mismatch",
         // see docs/specs/architecture/store-authority.md - Literal by contract (Rule #341 class 4): a message advertising a command cannot interpolate values.
         "The plan's recorded working branch must match the workflow's registered delivery source. This refusal's details name the two values as expected and actual. " +
-        "Correct the registered anchor with mstar workflow delivery-anchors, or re-record the row scope with mstar plan prepare. Inspect the plan with mstar plan show.",
+        "Correct the registered anchor with mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>, or re-record the row scope with mstar plan prepare. Inspect the plan with mstar plan status.",
         { plan_id: read.planId, expected: anchors.sourceBranch, actual: scope.workingBranch },
       );
     }
@@ -2529,7 +2529,7 @@ function completeInTransaction(
         "coordination.scope-mismatch",
         // see docs/specs/architecture/store-authority.md - Literal by contract (Rule #341 class 4): a message advertising a command cannot interpolate values.
         "The plan's recorded working branch must match the workflow's registered delivery source. This refusal's details name the two values as expected and actual. " +
-        "Correct the registered anchor with mstar workflow delivery-anchors, or re-record the row scope with mstar plan prepare. Inspect the plan with mstar plan show.",
+        "Correct the registered anchor with mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>, or re-record the row scope with mstar plan prepare. Inspect the plan with mstar plan status.",
         { plan_id: planId, expected: anchors.sourceBranch, actual: scope!.workingBranch },
       );
     }
@@ -2563,7 +2563,7 @@ function completeInTransaction(
   if (prepared.findings_cleanup !== witnesses.findings.mode) {
     throw new CoordinationError(
       "coordination.version-conflict",
-      "The plan's findings-cleanup mode changed before the completion transaction; repeat the same completion with the same semantic id so it is judged against the current policy: mstar plan complete --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --operation <operation-id>.",
+      "The plan's findings-cleanup mode changed before the completion transaction; repeat the same completion with the same semantic id so it is judged against the current policy: mstar plan done --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --operation <operation-id>.",
       {
         plan_id: planId,
         observed: witnesses.findings.mode,
@@ -2604,7 +2604,7 @@ function requireOwnMergeClaim(
   if (lease.plan_id !== planId || lease.source_branch !== sourceBranch || lease.target_branch !== targetBranch) {
     throw new CoordinationError(
       "coordination.merge-lease-foreign",
-      "The merge lease is held by another plan's attempt; this operation cannot release a foreign claim. Its holder finishes it and inspects the plan with mstar plan show, then corrects recorded scope with mstar plan prepare.",
+      "The merge lease is held by another plan's attempt; this operation cannot release a foreign claim. Its holder finishes it and inspects the plan with mstar plan status, then corrects recorded scope with mstar plan prepare.",
       {
         plan_id: planId,
         workflow_id: witness.workflowId,
@@ -2626,7 +2626,7 @@ function requireOwnMergeClaim(
     // by completing a different row.
     throw new CoordinationError(
       "coordination.identity-mismatch",
-      "The merge lease is held by a live foreign coordinator; a live claim is never released. Its holder finishes that attempt and inspects the plan with mstar plan show.",
+      "The merge lease is held by a live foreign coordinator; a live claim is never released. Its holder finishes that attempt and inspects the plan with mstar plan status.",
       {
         holder_plan_id: lease.plan_id,
         holder_source_branch: lease.source_branch,
@@ -2659,7 +2659,7 @@ function requireOwnMergeClaim(
       claim_target_branch: lease.target_branch,
       claim_holder: lease.holder,
       claim_taken_at: lease.claimed_at ?? null,
-      supported_route: "mstar session recover (--workflow, --prior-session, --reason, --attestation, --expect, --operation)",
+      supported_route: "mstar workflow resume (--workflow, --prior-session, --reason, --attestation, --expect, --operation)",
     },
   );
 }
@@ -2721,7 +2721,7 @@ export async function mutateExecutionPlan(
 ): Promise<ExecutionReceipt<ExecutionPlanView>> {
   const operation = request?.operation;
   if (!isPlainObject(operation) || !isNonEmptyString(operation.kind)) {
-    throw invalidPlanInput("Invalid plan operation: provide an operation with a kind; inspect the operation contract with mstar schema.");
+    throw invalidPlanInput("Invalid plan operation: an operation with a kind is required; inspect the operation contract with mstar schema.");
   }
   const resolved = await resolvePlanIntent(context, request, operation);
   const strict = resolved.operation;

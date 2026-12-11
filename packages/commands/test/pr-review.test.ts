@@ -227,7 +227,7 @@ describe("pr-review command family", () => {
     const { cwd, context } = fixture();
     const findings = path.join(cwd, "findings.json");
     writeFileSync(findings, JSON.stringify([{ mergeClass: "must-fix" }, { mergeClass: "nit" }]));
-    const tally = await command("pr-review.tally").execute(
+    const tally = await command("review.tally").execute(
       { findings, requiredDomains: "persist", openedDomains: "persist", diffBasis: "readable" },
       context,
     );
@@ -236,13 +236,13 @@ describe("pr-review command family", () => {
 
     const report = path.join(cwd, "report.md");
     writeFileSync(report, "# Fixture report\n");
-    const validation = await command("pr-review.validate-report").execute({ reportFile: report }, context);
+    const validation = await command("review.verify").execute({ reportFile: report }, context);
     expect(validation.status).toBe("refused");
     expect(validation.details).toMatchObject({ violations: expect.arrayContaining([expect.objectContaining({ code: expect.any(String) })]) });
   });
   test("report-path refusal preserves its authored target message and usage contract", async () => {
     const { context } = fixture();
-    const result = await command("pr-review.report-path").execute({ reviewsDir: ".", target: "unknown" }, context);
+    const result = await command("review.report-path").execute({ reviewsDir: ".", target: "unknown" }, context);
     expect(result).toMatchObject({
       status: "usage",
       code: "command.invalid-input",
@@ -254,7 +254,7 @@ describe("pr-review command family", () => {
   test("post admission preserves target authorization before any review write", async () => {
     const { cwd, context, calls } = fixture();
     const bodyFile = path.join(cwd, "body.md"); writeFileSync(bodyFile, "Review summary");
-    const post = command("pr-review.post");
+    const post = command("pr.review.post");
     const unauthorized = await post.execute({ pr: "42", bodyFile }, context);
     expect(unauthorized.status).toBe("refused");
     expect(calls).toHaveLength(1);
@@ -287,8 +287,8 @@ describe("pr-review command family", () => {
 
   test("an unregistered posting provider refuses: registered ids fix a typo only, an unmatched forge takes the pr-delivery path or STOPs", async () => {
     const { context, calls } = fixture();
-    const refused = await command("pr-review.post").execute({ pr: "42", bodyFile: "body.md", provider: "nope" }, context);
-    expect(refused).toMatchObject({ status: "refused", code: "pr-review.post.unsupported-provider", exitCode: 1 });
+    const refused = await command("pr.review.post").execute({ pr: "42", bodyFile: "body.md", provider: "nope" }, context);
+    expect(refused).toMatchObject({ status: "refused", code: "pr.review.post.unsupported-provider", exitCode: 1 });
     // see skills/mstar-roles/references/project-manager/pr-delivery.md
     // why: the provider is refused before any file read or transport call.
     expect(calls).toHaveLength(0);
@@ -315,7 +315,7 @@ describe("pr-review command family", () => {
     // is named only when the caller supplied it — never dropped silently.
     expect(recovery).toContain("keeping the original arguments and replacing only the provider id");
     expect(recovery).not.toContain("--findings");
-    const withFindings = await command("pr-review.post").execute({ pr: "42", bodyFile: "body.md", findings: "f.json", provider: "nope" }, context);
+    const withFindings = await command("pr.review.post").execute({ pr: "42", bodyFile: "body.md", findings: "f.json", provider: "nope" }, context);
     const findingsRecovery = withFindings.status === "ok" ? "" : (withFindings.details?.recovery as string | undefined) ?? "";
     expect(findingsRecovery).toContain("[--findings <file.json>]");
   });
@@ -353,7 +353,7 @@ describe("pr-review command family", () => {
   test("publication declares its local write and leaves an attempt record that answers a replay", async () => {
     // see packages/commands/src/families/pr-review.ts (contracts.post) — the
     // receipt is a local file, so the effect list says so for both ids.
-    for (const id of ["pr-review.post", "pr.review.post"]) {
+    for (const id of ["pr.review.post", "pr.review.post"]) {
       expect([id, command(id).effects.includes("write")]).toEqual([id, true]);
     }
     // see packages/commands/src/families/pr-review.impl.ts (publicationReceipt) — the
@@ -395,7 +395,7 @@ describe("pr-review command family", () => {
       },
     };
     registerReviewPublisher("fixture-forge", fixturePublisher);
-    const result = await command("pr-review.post").execute({ pr: "42", bodyFile, findings, provider: "fixture-forge" }, context);
+    const result = await command("pr.review.post").execute({ pr: "42", bodyFile, findings, provider: "fixture-forge" }, context);
     expect(result).toMatchObject({ status: "ok" });
     expect(result.status === "ok" ? result.data : {}).toMatchObject({ posted: true, comments: "posted", review_url: "https://forge.example/acme/proj/pull/42#review-9" });
     // see packages/commands/src/families/pr.ts
@@ -415,8 +415,8 @@ describe("pr-review command family", () => {
         return { ok: true, value: { url: "https://forge.example/acme/proj/pull/41", head: "abcdef0123456", base: "1234567" } };
       },
     });
-    const wrongTarget = await command("pr-review.post").execute({ pr: "42", bodyFile, provider: "fixture-other" }, context);
-    expect(wrongTarget).toMatchObject({ status: "refused", code: "pr-review.post.wrong-target", exitCode: 1 });
+    const wrongTarget = await command("pr.review.post").execute({ pr: "42", bodyFile, provider: "fixture-other" }, context);
+    expect(wrongTarget).toMatchObject({ status: "refused", code: "pr.review.post.wrong-target", exitCode: 1 });
     expect(wrongTarget.status === "ok" ? "" : wrongTarget.message).toContain("resolved PR 41 does not match requested PR 42");
   });
 
@@ -430,7 +430,7 @@ describe("pr-review command family", () => {
       { path: "src/a.ts", line: 4, start_line: 2, start_side: "RIGHT", body: "Range finding" },
       { path: "src/b.ts", line: 4, body: "Single-line finding" },
     ]));
-    const post = command("pr-review.post");
+    const post = command("pr.review.post");
     const review = { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456", baseRefOid: "1234567" }), stderr: "" };
     const diff = { exitCode: 0, signal: null, stdout: RANGE_DIFF, stderr: "" };
     const posted = { exitCode: 0, signal: null, stdout: JSON.stringify({ html_url: "https://github.com/owner/repo/pull/42#review-1" }), stderr: "" };
@@ -480,7 +480,7 @@ describe("pr-review command family", () => {
       if (request.argv[1] === "pr") return review;
       return request.argv.includes("-H") ? diff : posted;
     };
-    const result = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    const result = await command("pr.review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(result.status).toBe("ok");
     expect(calls).toHaveLength(3);
     expect(calls[0]!.argv).toEqual(["gh", "pr", "view", "42", "--json", "url,headRefOid,baseRefOid"]);
@@ -508,7 +508,7 @@ describe("pr-review command family", () => {
       if (request.argv[1] === "pr") return review;
       return request.argv.includes("-H") ? diff : posted;
     };
-    const result = await command("pr-review.post").execute({ pr: "7", bodyFile, findings }, context);
+    const result = await command("pr.review.post").execute({ pr: "7", bodyFile, findings }, context);
     expect(result.status).toBe("ok");
     expect(calls).toHaveLength(3);
     for (const apiCall of calls.slice(1)) {
@@ -537,7 +537,7 @@ describe("pr-review command family", () => {
       if (request.argv[1] === "pr") return review;
       return request.argv.includes("-H") ? diff : posted;
     };
-    const okResult = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    const okResult = await command("pr.review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(okResult.status).toBe("ok");
     expect(calls.map((call) => call.argv.includes("-H") ? "compare" : call.argv[1] === "pr" ? "view" : "post")).toEqual(["view", "compare", "post"]);
     const payload = JSON.parse(calls[2]!.stdin ?? "") as { body: string; comments?: unknown[] };
@@ -571,14 +571,14 @@ describe("pr-review command family", () => {
     // why: 31-32 is src/c.ts's second hunk, which follows the `+++ b/src/a.ts`
     // content line and must keep that attribution.
     writeFileSync(findings, JSON.stringify([{ path: "src/c.ts", line: 32, start_line: 31, start_side: "RIGHT", body: "Content hijack" }]));
-    const okResult = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    const okResult = await command("pr.review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(okResult.status).toBe("ok");
     expect(lastPost(calls).comments).toEqual([{ path: "src/c.ts", line: 32, side: "RIGHT", start_line: 31, start_side: "RIGHT", body: "Content hijack" }]);
     // see skills/mstar-audit/references/pr-review.md
     // why: the same span on src/a.ts is not in that file's 1-2 hunk, so it
     // folds into the summary instead of suppressing the whole review.
     writeFileSync(findings, JSON.stringify([{ path: "src/a.ts", line: 32, start_line: 31, start_side: "RIGHT", body: "Wrong file" }]));
-    const folded = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    const folded = await command("pr.review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(folded.status).toBe("ok");
     const payload = lastPost(calls);
     expect(payload.body).toContain("`src/a.ts:31-32` — Wrong file");
@@ -603,7 +603,7 @@ describe("pr-review command family", () => {
     // spelling, while neither may inherit the previous file's hunks.
     for (const [file, start, line] of [['src/q"uote.ts', 31, 32], ["src/日.ts", 51, 52]] as const) {
       writeFileSync(findings, JSON.stringify([{ path: file, line, start_line: start, start_side: "RIGHT", body: "Quoted path" }]));
-      const okResult = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+      const okResult = await command("pr.review.post").execute({ pr: "42", bodyFile, findings }, context);
       expect(okResult.status, file).toBe("ok");
       expect(lastPost(calls).comments, file).toEqual([{ path: file, line, side: "RIGHT", start_line: start, start_side: "RIGHT", body: "Quoted path" }]);
     }
@@ -611,7 +611,7 @@ describe("pr-review command family", () => {
     // why: the wrong file owns no hunk for that span, so it folds rather than
     // blocking the summary and the verified comments above.
     writeFileSync(findings, JSON.stringify([{ path: "src/a.ts", line: 32, start_line: 31, start_side: "RIGHT", body: "Wrong file" }]));
-    const folded = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    const folded = await command("pr.review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(folded.status).toBe("ok");
     const payload = lastPost(calls);
     expect(payload.body).toContain("`src/a.ts:31-32` — Wrong file");
@@ -633,11 +633,11 @@ describe("pr-review command family", () => {
       return request.argv.includes("-H") ? diff : posted;
     };
     writeFileSync(findings, JSON.stringify([{ path: "src/file name.ts", line: 32, start_line: 31, start_side: "RIGHT", body: "Spaced path" }]));
-    const okResult = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    const okResult = await command("pr.review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(okResult.status).toBe("ok");
     expect(lastPost(calls).comments).toEqual([{ path: "src/file name.ts", line: 32, side: "RIGHT", start_line: 31, start_side: "RIGHT", body: "Spaced path" }]);
     writeFileSync(findings, JSON.stringify([{ path: "src/a.ts", line: 32, start_line: 31, start_side: "RIGHT", body: "Wrong file" }]));
-    const folded = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    const folded = await command("pr.review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(folded.status).toBe("ok");
     const payload = lastPost(calls);
     expect(payload.body).toContain("`src/a.ts:31-32` — Wrong file");
@@ -659,14 +659,14 @@ describe("pr-review command family", () => {
       return request.argv.includes("-H") ? diff : posted;
     };
     writeFileSync(findings, JSON.stringify([{ path: 'src/q"uote.ts', line: 42, start_line: 41, start_side: "RIGHT", body: "Rename destination" }]));
-    const okResult = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    const okResult = await command("pr.review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(okResult.status).toBe("ok");
     expect(lastPost(calls).comments).toEqual([{ path: 'src/q"uote.ts', line: 42, side: "RIGHT", start_line: 41, start_side: "RIGHT", body: "Rename destination" }]);
     // see skills/mstar-audit/references/pr-review.md
     // why: the bare old-side name owns no right-side hunk in this diff, so its
     // range folds while the destination anchor above stayed inline.
     writeFileSync(findings, JSON.stringify([{ path: "legacy-name.ts", line: 42, start_line: 41, start_side: "RIGHT", body: "Rename source" }]));
-    const folded = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    const folded = await command("pr.review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(folded.status).toBe("ok");
     const payload = lastPost(calls);
     expect(payload.body).toContain("`legacy-name.ts:41-42` — Rename source");
@@ -688,11 +688,11 @@ describe("pr-review command family", () => {
       return request.argv.includes("-H") ? diff : posted;
     };
     writeFileSync(findings, JSON.stringify([{ path: "src/file 日.ts", line: 62, start_line: 61, start_side: "RIGHT", body: "Spaced quoted path" }]));
-    const okResult = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    const okResult = await command("pr.review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(okResult.status).toBe("ok");
     expect(lastPost(calls).comments).toEqual([{ path: "src/file 日.ts", line: 62, side: "RIGHT", start_line: 61, start_side: "RIGHT", body: "Spaced quoted path" }]);
     writeFileSync(findings, JSON.stringify([{ path: "src/a.ts", line: 62, start_line: 61, start_side: "RIGHT", body: "Wrong file" }]));
-    const folded = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    const folded = await command("pr.review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(folded.status).toBe("ok");
     const payload = lastPost(calls);
     expect(payload.body).toContain("`src/a.ts:61-62` — Wrong file");
@@ -714,7 +714,7 @@ describe("pr-review command family", () => {
       if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456" }), stderr: "" };
       return { exitCode: 0, signal: null, stdout: JSON.stringify({ html_url: "https://github.com/owner/repo/pull/42#review-1" }), stderr: "" };
     };
-    const result = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    const result = await command("pr.review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(result.status).toBe("ok");
     // see skills/mstar-audit/references/pr-review.md
     // why: no base means no verify diff, so the range folds instead of the
@@ -741,7 +741,7 @@ describe("pr-review command family", () => {
       if (request.argv.includes("-H")) return { exitCode: 1, signal: null, stdout: "", stderr: "gh api compare failed" };
       return { exitCode: 0, signal: null, stdout: JSON.stringify({ html_url: "https://github.com/owner/repo/pull/42#review-1" }), stderr: "" };
     };
-    const result = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    const result = await command("pr.review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(result.status).toBe("ok");
     const payload = lastPost(calls);
     expect(payload.body).toContain("`src/a.ts:2-4` — Range finding");
@@ -763,8 +763,8 @@ describe("pr-review command family", () => {
       if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456" }), stderr: "" };
       return { exitCode: 1, signal: null, stdout: "", stderr: 'HTTP 422: "line" must be part of the diff' };
     };
-    const result = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
-    expect(result).toMatchObject({ status: "refused", code: "pr-review.post.rejected", exitCode: 1 });
+    const result = await command("pr.review.post").execute({ pr: "42", bodyFile, findings }, context);
+    expect(result).toMatchObject({ status: "refused", code: "pr.review.post.rejected", exitCode: 1 });
     expect(result.message).toContain("HTTP 422");
     expect(calls.filter((call) => call.argv[1] === "api" && !call.argv.includes("-H"))).toHaveLength(1);
     const payload = lastPost(calls);
@@ -787,8 +787,8 @@ describe("pr-review command family", () => {
       if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456" }), stderr: "" };
       return { exitCode: 1, signal: null, stdout: "", stderr: "gh: request interrupted; HTTP 422 appears in a stale proxy log" };
     };
-    const result = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
-    expect(result).toMatchObject({ status: "error", code: "pr-review.post.unknown-outcome" });
+    const result = await command("pr.review.post").execute({ pr: "42", bodyFile, findings }, context);
+    expect(result).toMatchObject({ status: "error", code: "pr.review.post.unknown-outcome" });
     expect(calls.filter((call) => call.argv[1] === "api" && !call.argv.includes("-H"))).toHaveLength(1);
   });
 
@@ -811,8 +811,8 @@ describe("pr-review command family", () => {
         if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456" }), stderr: "" };
         return outcome;
       };
-      const result = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
-      expect(result, label).toMatchObject({ status: "error", code: "pr-review.post.unknown-outcome" });
+      const result = await command("pr.review.post").execute({ pr: "42", bodyFile, findings }, context);
+      expect(result, label).toMatchObject({ status: "error", code: "pr.review.post.unknown-outcome" });
       expect(calls.filter((call) => call.argv[1] === "api" && !call.argv.includes("-H")), label).toHaveLength(1);
     }
   });
@@ -842,10 +842,10 @@ describe("pr-review command family", () => {
         if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456" }), stderr: "" };
         return { exitCode: 1, signal: null, stdout: "", stderr: `gh: HTTP ${status}: status text` };
       };
-      const result = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+      const result = await command("pr.review.post").execute({ pr: "42", bodyFile, findings }, context);
       expect(result, `HTTP ${status}`).toMatchObject(outcome === "unknown"
-        ? { status: "error", code: "pr-review.post.unknown-outcome" }
-        : { status: "refused", code: "pr-review.post.rejected", exitCode: 1 });
+        ? { status: "error", code: "pr.review.post.unknown-outcome" }
+        : { status: "refused", code: "pr.review.post.rejected", exitCode: 1 });
       expect(calls.filter((call) => call.argv[1] === "api" && !call.argv.includes("-H")), `HTTP ${status}`).toHaveLength(1);
     }
   });
@@ -870,7 +870,7 @@ describe("pr-review command family", () => {
       if (posts === 1) return { exitCode: 1, signal: null, stdout: "", stderr: 'HTTP 422: "line" must be part of the diff' };
       return { exitCode: 0, signal: null, stdout: JSON.stringify({ html_url: "https://github.com/owner/repo/pull/42#review-2" }), stderr: "" };
     };
-    const result = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    const result = await command("pr.review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(result.status).toBe("ok");
     expect(posts).toBe(2);
     const [first, retry] = calls.filter((call) => call.argv[1] === "api" && !call.argv.includes("-H"));
@@ -901,7 +901,7 @@ describe("pr-review command family", () => {
     writeFileSync(bodyFile, "Review summary");
     const findings = path.join(cwd, "findings.json");
     writeFileSync(findings, JSON.stringify([{ start_side: "RIGHT" }]));
-    const refused = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    const refused = await command("pr.review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
     expect(refused.message).toContain("findings[0] must be {path: string, line: number >= 1, body: string}");
     expect(calls).toHaveLength(0);
@@ -931,7 +931,7 @@ describe("pr-review command family", () => {
       if (apiCalls === 1) return { exitCode: 1, signal: null, stdout: "", stderr: 'HTTP 422: "line" must be part of the diff' };
       return { exitCode: 0, signal: null, stdout: JSON.stringify({ html_url: "https://github.com/owner/repo/pull/42#review-2" }), stderr: "" };
     };
-    const result = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    const result = await command("pr.review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(result.status).toBe("ok");
     expect(calls).toHaveLength(4);
     const retried = JSON.parse(calls[3]!.stdin ?? "") as { body: string; comments?: unknown };
@@ -965,14 +965,14 @@ describe("pr-review command family", () => {
     const { cwd, context, calls } = fixture();
     const worktreePath = path.join(cwd, "review-worktree");
     writeFileSync(path.join(cwd, ".review-worktree.prreview.json"), JSON.stringify({ reviewBranch: "pr-42", repoRoot: cwd, reportSaved: false }));
-    const result = await command("pr-review.worktree-cleanup").execute({ worktreePath, branch: "pr-42" }, context);
+    const result = await command("worktree.cleanup").execute({ path: worktreePath, branch: "pr-42" }, context);
     expect(result.status).toBe("error");
     expect(result.message).toContain("local report is not saved");
     expect(calls).toHaveLength(0);
   });
   test("review context derives the worktree from the invocation directory", async () => {
     const { cwd, context } = fixture();
-    const result = await command("pr-review.seat-prompt").execute(
+    const result = await command("review.seat-prompt").execute(
       { stage: "1", domain: "audit", seat: "code-reviewer" },
       context,
     );
@@ -994,7 +994,7 @@ describe("pr-review command family", () => {
     // Accepted: stage 2 with a pinned diff snapshot; omitted --security keeps
     // its false default, and false is the same non-security seat.
     for (const security of [undefined, false]) {
-      const folded = await executeCommand("pr-review.seat-prompt", {
+      const folded = await executeCommand("review.seat-prompt", {
         stage: "2", domain: "audit", seat: "code-reviewer", diffFile, collectFolded: true,
         ...(security === undefined ? {} : { security }),
       }, context);
@@ -1007,7 +1007,7 @@ describe("pr-review command family", () => {
     }
 
     // Refused: a folded Stage-1 seat is the contradiction the engine guards.
-    const stageOne = await executeCommand("pr-review.seat-prompt", {
+    const stageOne = await executeCommand("review.seat-prompt", {
       stage: "1", domain: "audit", seat: "code-reviewer", diffFile, collectFolded: true,
     }, context);
     expect(stageOne).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
@@ -1016,7 +1016,7 @@ describe("pr-review command family", () => {
     ]));
 
     // Refused: folding without a pinned pack contradicts the fold instruction.
-    const withoutPack = await executeCommand("pr-review.seat-prompt", {
+    const withoutPack = await executeCommand("review.seat-prompt", {
       stage: "2", domain: "audit", seat: "code-reviewer", collectFolded: true,
     }, context);
     expect(withoutPack).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
@@ -1025,7 +1025,7 @@ describe("pr-review command family", () => {
     ]));
 
     // Refused: the independent security seat survives every fold.
-    const securitySeat = await executeCommand("pr-review.seat-prompt", {
+    const securitySeat = await executeCommand("review.seat-prompt", {
       stage: "2", domain: "audit", seat: "code-reviewer", diffFile, security: true, collectFolded: true,
     }, context);
     expect(securitySeat).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
@@ -1040,7 +1040,7 @@ describe("pr-review command family", () => {
     writeFileSync(diffFile, "diff --git a/a.ts b/a.ts\n");
 
     for (const collectFolded of [undefined, false]) {
-      const ordinary = await executeCommand("pr-review.seat-prompt", {
+      const ordinary = await executeCommand("review.seat-prompt", {
         stage: "1", domain: "audit", seat: "code-reviewer", diffFile,
         ...(collectFolded === undefined ? {} : { collectFolded }),
       }, context);
@@ -1053,7 +1053,7 @@ describe("pr-review command family", () => {
     }
 
     // A security seat outside a fold is an ordinary, accepted combination.
-    const securityStageTwo = await executeCommand("pr-review.seat-prompt", {
+    const securityStageTwo = await executeCommand("review.seat-prompt", {
       stage: "2", domain: "audit", seat: "code-reviewer", diffFile, security: true,
     }, context);
     promptOf(securityStageTwo, "unfolded stage-2 security seat");
@@ -1062,7 +1062,7 @@ describe("pr-review command family", () => {
   test("seat-prompt states the tier and the shared-clock remainder, and refuses a non-numeric remainder", async () => {
     const { context } = fixture();
 
-    const remaining = await executeCommand("pr-review.seat-prompt", {
+    const remaining = await executeCommand("review.seat-prompt", {
       stage: "2", domain: "audit", seat: "code-reviewer", tier: "deep", remainingMinutes: "4.5",
     }, context);
     const prompt = promptOf(remaining, "seat-prompt with a remainder");
@@ -1070,12 +1070,12 @@ describe("pr-review command family", () => {
     expect(prompt).toContain("4.5 min left when you were dispatched");
 
     // The same shared clock past its cap: an overrun figure, never a fresh allowance.
-    const overrun = await executeCommand("pr-review.seat-prompt", {
+    const overrun = await executeCommand("review.seat-prompt", {
       stage: "2", domain: "audit", seat: "code-reviewer", tier: "deep", remainingMinutes: "-2",
     }, context);
     expect(promptOf(overrun, "seat-prompt past its cap")).toContain("2 min over it when you were dispatched");
 
-    const bad = await executeCommand("pr-review.seat-prompt", {
+    const bad = await executeCommand("review.seat-prompt", {
       stage: "2", domain: "audit", seat: "code-reviewer", remainingMinutes: "soon",
     }, context);
     expect(bad).toMatchObject({
@@ -1091,7 +1091,7 @@ describe("pr-review command family", () => {
 
     // Complete coverage: a run past its tier wall clock has no fact that
     // selects `incomplete`, so it publishes the tally-derived token.
-    const settled = await command("pr-review.tally").execute(
+    const settled = await command("review.tally").execute(
       { findings, requiredDomains: "persist,security", openedDomains: "persist,security", diffBasis: "readable" },
       context,
     );
@@ -1109,7 +1109,7 @@ describe("pr-review command family", () => {
     writeFileSync(findings, "[]");
     const facts = { findings, requiredDomains: "persist", openedDomains: "persist", diffBasis: "readable" };
 
-    const surfaceOnly = await command("pr-review.tally").execute(
+    const surfaceOnly = await command("review.tally").execute(
       { ...facts, unmetAcTests: "1", unmetAcDocs: "1" },
       context,
     );
@@ -1121,7 +1121,7 @@ describe("pr-review command family", () => {
       tally: { mustFix: 0, shouldFix: 0, mayFix: 2, nit: 0 },
     });
 
-    const withImplementation = await command("pr-review.tally").execute(
+    const withImplementation = await command("review.tally").execute(
       { ...facts, unmetAcTests: "3", unmetAcSafe: "1" },
       context,
     );
@@ -1133,7 +1133,7 @@ describe("pr-review command family", () => {
   });
 
   test("tally help documents every count input and the bucket it feeds", () => {
-    const tally = command("pr-review.tally");
+    const tally = command("review.tally");
     const help = (key: string) => tally.cli.options.find((option) => option.key === key)?.help ?? "";
     for (const key of ["unmetAcUnsafe", "unmetAcSafe", "unmetAcTests", "unmetAcDocs"]) {
       expect(help(key)).toContain("Optional; non-negative integer no greater than 50; defaults to 0;");
@@ -1149,7 +1149,7 @@ describe("pr-review command family", () => {
     const findings = path.join(cwd, "findings.json");
     writeFileSync(findings, JSON.stringify([{ mergeClass: "must-fix" }, { mergeClass: "nit" }]));
 
-    const partial = await command("pr-review.tally").execute(
+    const partial = await command("review.tally").execute(
       { findings, requiredDomains: "persist,security", openedDomains: "persist", diffBasis: "readable" },
       context,
     );
@@ -1170,7 +1170,7 @@ describe("pr-review command family", () => {
     const findings = path.join(cwd, "findings.json");
     writeFileSync(findings, "[]");
 
-    const stopped = await command("pr-review.tally").execute(
+    const stopped = await command("review.tally").execute(
       { findings, stopped: "cancelled before synthesis", requiredDomains: "persist", openedDomains: "persist", diffBasis: "readable" },
       context,
     );
@@ -1180,7 +1180,7 @@ describe("pr-review command family", () => {
       incomplete: { reason: "the run stopped before synthesis \u2014 cancelled before synthesis", unscanned: [] },
     });
 
-    const unreadable = await command("pr-review.tally").execute(
+    const unreadable = await command("review.tally").execute(
       { findings, requiredDomains: "persist", openedDomains: "persist", diffBasis: "unreadable" },
       context,
     );
@@ -1198,7 +1198,7 @@ describe("pr-review command family", () => {
 
     // Two seats in one domain: the single opened entry leaves the second
     // required seat unaccounted.
-    const oneSeat = await command("pr-review.tally").execute(
+    const oneSeat = await command("review.tally").execute(
       { findings, requiredDomains: "api,api", openedDomains: "api", diffBasis: "readable" },
       context,
     );
@@ -1207,14 +1207,14 @@ describe("pr-review command family", () => {
       incomplete: { reason: "required domain seat(s) never opened: api", unscanned: ["api"] },
     });
 
-    const bothSeats = await command("pr-review.tally").execute(
+    const bothSeats = await command("review.tally").execute(
       { findings, requiredDomains: "api,api", openedDomains: "api,api", diffBasis: "readable" },
       context,
     );
     expect(bothSeats.data).toMatchObject({ verdict: "ship it" });
 
     // Complete coverage plus a truncated seat scope: the scope still travels.
-    const truncated = await command("pr-review.tally").execute(
+    const truncated = await command("review.tally").execute(
       {
         findings, stopped: "cancelled before synthesis", requiredDomains: "dashboard",
         openedDomains: "dashboard", diffBasis: "readable", partialScope: ["dashboard HTTP server"],
@@ -1236,15 +1236,15 @@ describe("pr-review command family", () => {
     writeFileSync(findings, "[]");
     const settled = { findings, requiredDomains: "persist", openedDomains: "persist", diffBasis: "readable" };
 
-    const bare = await command("pr-review.tally").execute(settled, context);
-    const declared = await command("pr-review.tally").execute({ ...settled, partialScope: ["docs", "docs", "cli"] }, context);
+    const bare = await command("review.tally").execute(settled, context);
+    const declared = await command("review.tally").execute({ ...settled, partialScope: ["docs", "docs", "cli"] }, context);
     expect(declared.status).toBe("ok");
     expect(declared).toMatchObject({ data: { verdict: "ship it", declaredScopes: ["docs", "cli"] } });
     expect(chatHeaderOf(declared, "settled with a declared scope")).toBe(chatHeaderOf(bare, "settled without one"));
   });
 
   test("tally help and constraints state one entry per seat for both domain options", () => {
-    const tally = command("pr-review.tally");
+    const tally = command("review.tally");
     for (const key of ["requiredDomains", "openedDomains"]) {
       const help = tally.cli.options.find((option) => option.key === key)?.help ?? "";
       expect(help).toContain("one entry per");
@@ -1264,7 +1264,7 @@ describe("pr-review command family", () => {
     const findings = path.join(cwd, "findings.json");
     writeFileSync(findings, "[]");
 
-    const refusal = await command("pr-review.tally").execute(
+    const refusal = await command("review.tally").execute(
       {
         findings, requiredDomains: "persist", openedDomains: "persist", diffBasis: "readable",
         partialScope: ["dashboard HTTP server", "  "], unmetAcUnsafe: "x",
@@ -1292,8 +1292,8 @@ describe("pr-review command family", () => {
     // § Aggregated validation). The direct execute route and the admitted one
     // agree.
     for (const refusal of [
-      await command("pr-review.tally").execute(facts, context),
-      await executeCommand("pr-review.tally", facts, context),
+      await command("review.tally").execute(facts, context),
+      await executeCommand("review.tally", facts, context),
     ]) {
       expect(refusal).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
       expect(diagnosticsOf(refusal, "invalid run facts")).toEqual(expect.arrayContaining([
@@ -1322,7 +1322,7 @@ describe("pr-review command family", () => {
       ["persist,,", ["--required-domains must be a comma-separated list of single-line non-blank entries"]],
     ] as const;
     for (const [requiredDomains, messages] of cases) {
-      const refusal = await command("pr-review.tally").execute({ ...base, requiredDomains }, context);
+      const refusal = await command("review.tally").execute({ ...base, requiredDomains }, context);
       expect(refusal).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
       expect(diagnosticsOf(refusal, `--required-domains ${JSON.stringify(requiredDomains)}`)).toEqual(
         messages.map((message) => ({ path: "requiredDomains", code: "invalid", message })),
@@ -1341,8 +1341,8 @@ describe("pr-review command family", () => {
     const facts = { findings, requiredDomains: "persist", openedDomains: "persist", unmetAcUnsafe: "x" };
 
     for (const refusal of [
-      await command("pr-review.tally").execute(facts, context),
-      await executeCommand("pr-review.tally", facts, context),
+      await command("review.tally").execute(facts, context),
+      await executeCommand("review.tally", facts, context),
     ]) {
       expect(refusal).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
       expect(diagnosticsOf(refusal, "omitted fact with invalid count and findings")).toEqual(expect.arrayContaining([
@@ -1370,15 +1370,15 @@ describe("pr-review command family", () => {
     // family's collection phase owns the refusal, so the message names the
     // flag the caller must add.
     for (const refusal of [
-      await command("pr-review.tally").execute({ findings, ...facts }, context),
-      await executeCommand("pr-review.tally", { findings, ...facts }, context),
+      await command("review.tally").execute({ findings, ...facts }, context),
+      await executeCommand("review.tally", { findings, ...facts }, context),
     ]) {
       expect(refusal).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
       expect(diagnosticsOf(refusal, `omitted ${flag}`)).toEqual(expect.arrayContaining([
         expect.objectContaining({ path: field, code: "required" }),
       ]));
     }
-    const direct = await command("pr-review.tally").execute({ findings, ...facts }, context);
+    const direct = await command("review.tally").execute({ findings, ...facts }, context);
     expect(direct.status === "ok" ? "" : direct.message).toContain(`${flag} is required`);
   });
 
@@ -1388,8 +1388,8 @@ describe("pr-review command family", () => {
     writeFileSync(findings, "[]");
 
     for (const refusal of [
-      await command("pr-review.tally").execute({ findings }, context),
-      await executeCommand("pr-review.tally", { findings }, context),
+      await command("review.tally").execute({ findings }, context),
+      await executeCommand("review.tally", { findings }, context),
     ]) {
       expect(refusal).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
       expect(diagnosticsOf(refusal, "every omitted fact")).toEqual(expect.arrayContaining([
@@ -1412,8 +1412,8 @@ describe("pr-review command family", () => {
     // findings entry (packages/cli/AGENTS.md § Aggregated validation). The
     // direct execute route and the admitted one agree.
     for (const refusal of [
-      await command("pr-review.tally").execute(flags, context),
-      await executeCommand("pr-review.tally", flags, context),
+      await command("review.tally").execute(flags, context),
+      await executeCommand("review.tally", flags, context),
     ]) {
       expect(refusal).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
       expect(diagnosticsOf(refusal, "combined tally faults")).toEqual(expect.arrayContaining([
@@ -1435,7 +1435,7 @@ describe("pr-review command family", () => {
     const findings = path.join(cwd, "findings.json");
     writeFileSync(findings, "[]");
 
-    const refused = await command("pr-review.tally").execute(
+    const refused = await command("review.tally").execute(
       { findings, stopped: "cancelled\nbefore synthesis", requiredDomains: "persist", openedDomains: "persist", diffBasis: "readable" },
       context,
     );
@@ -1446,12 +1446,12 @@ describe("pr-review command family", () => {
     // Both routes report the same family diagnostic: admission declares no
     // accepted values for the basis, so the collection phase validates it.
     for (const badBasis of [
-      await command("pr-review.tally").execute(
+      await command("review.tally").execute(
         { findings, requiredDomains: "persist", openedDomains: "persist", diffBasis: "maybe" },
         context,
       ),
       await executeCommand(
-        "pr-review.tally",
+        "review.tally",
         { findings, requiredDomains: "persist", openedDomains: "persist", diffBasis: "maybe" },
         context,
       ),
@@ -1477,8 +1477,8 @@ describe("pr-review command family", () => {
     // stop (packages/cli/AGENTS.md § Aggregated validation). The direct
     // execute route and the admitted one agree.
     for (const refusal of [
-      await command("pr-review.tally").execute(facts, context),
-      await executeCommand("pr-review.tally", facts, context),
+      await command("review.tally").execute(facts, context),
+      await executeCommand("review.tally", facts, context),
     ]) {
       expect(refusal).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
       expect(diagnosticsOf(refusal, "findings and run facts")).toEqual(expect.arrayContaining([
@@ -1492,7 +1492,7 @@ describe("pr-review command family", () => {
 
     // A missing findings file is the same caller-correctable class (usage, exit
     // 2), not a failed execution, and joins the same refusal.
-    const missing = await command("pr-review.tally").execute(
+    const missing = await command("review.tally").execute(
       { findings: path.join(cwd, "absent.json"), stopped: " ", requiredDomains: "persist", openedDomains: "persist", diffBasis: "readable" },
       context,
     );
@@ -1508,7 +1508,7 @@ describe("pr-review command family", () => {
     // stay out of the refusal.
     const malformedFile = path.join(cwd, "malformed.json");
     writeFileSync(malformedFile, '[{"mergeClass": "must-fix",}');
-    const malformed = await command("pr-review.tally").execute(
+    const malformed = await command("review.tally").execute(
       { findings: malformedFile, stopped: " ", requiredDomains: "persist", openedDomains: "persist", diffBasis: "readable" },
       context,
     );
@@ -1533,9 +1533,9 @@ describe("pr-review command family", () => {
       }
       return { exitCode: 1, signal: null, stdout: "", stderr: "connection reset after request" };
     };
-    const result = await command("pr-review.post").execute({ pr: "42", bodyFile }, context);
+    const result = await command("pr.review.post").execute({ pr: "42", bodyFile }, context);
     expect(result).toMatchObject({
-      status: "error", code: "pr-review.post.unknown-outcome",
+      status: "error", code: "pr.review.post.unknown-outcome",
       details: { outcome: "unknown", pr: 42, commitId: "abcdef0123456" },
     });
     expect(calls).toHaveLength(2);

@@ -60,11 +60,13 @@ function invocation(cwd: string): InvocationContext {
 }
 test("adoption attestation read refusals retain distinct POSIX codes", async () => {
   const { root, harness } = await fixture();
-  const input = { workflow: "wf-command", harness, reason: "read failure", expect: "1" };
-  const missing = await executeCommand("workflow.adopt-terminal", {
+  const input = { workflow: "wf-command", harness, reason: "read failure" };
+  const missing = await executeCommand("workflow.resume", {
+      adopt: true,
     ...input, attestation: join(root, "missing-attestation.json"),
   }, invocation(root));
-  const directory = await executeCommand("workflow.adopt-terminal", {
+  const directory = await executeCommand("workflow.resume", {
+      adopt: true,
     ...input, attestation: harness,
   }, invocation(root));
   expect(missing).toMatchObject({ status: "refused", code: "ENOENT" });
@@ -76,11 +78,11 @@ function expectAdoptionRefusal(result: CommandEnvelope, firstLine: string, recov
   // and recovery are what this contract pins.
   // see packages/commands/src/envelope.ts (refusalSuffix)
   expect(result.message).toBe(
-    [`${firstLine}`, "Help: mstar workflow adopt-terminal --help", `Recovery: ${recovery}`,
+    [`${firstLine}`, "Help: mstar workflow resume --help", `Recovery: ${recovery}`,
       ...(result.next === undefined ? [] : [`Next: ${result.next.map((argv) => argv.map(shellWord).join(" ")).join("\n  ")}`])].join("\n"),
   );
   expect(result.details).toMatchObject({
-    helpRoute: "mstar workflow adopt-terminal --help",
+    helpRoute: "mstar workflow resume --help",
     recovery,
   });
 }
@@ -109,6 +111,9 @@ const terminalStateSchema = z.object({
   }),
 });
 const adoptionReceiptSchema = z.object({ replayed: z.boolean() }).passthrough();
+function receiptOf(data: unknown): unknown {
+  return data !== null && typeof data === "object" && "receipt" in data ? (data as { receipt: unknown }).receipt : data;
+}
 /**
  * The committed/replayed settlement receipt, validated at this boundary before
  * it is read or compared: the asserted fields are checked and every other
@@ -187,7 +192,7 @@ function writeAttestation(root: string, stoppedSessionIds: readonly string[], ov
 
 test("workflow adopt-terminal publishes revision source, replays, and reports adopted terminal state", async () => {
   const { root, harness } = await fixture();
-  const input = { workflow: "wf-command", harness, expect: "1", operation: "command-adopt-1", reason: "close imported terminal header" };
+  const input = { adopt: true, workflow: "wf-command", harness, operation: "command-adopt-1", reason: "close imported terminal header" };
   const before = await executeCommand("status.validate", {}, invocation(root));
   expect(before.status).toBe("ok");
   if (before.status === "ok") {
@@ -195,11 +200,11 @@ test("workflow adopt-terminal publishes revision source, replays, and reports ad
     expect(beforeState.terminalUnregistered).toEqual([{ id: "wf-command", status: "stopped", revision: 1 }]);
     expect(beforeState.terminalAdoptions).toEqual([]);
   }
-  const first = await executeCommand("workflow.adopt-terminal", input, invocation(root));
+  const first = await executeCommand("workflow.resume", input, invocation(root));
   expect(first).toMatchObject({ status: "ok" });
-  const replay = await executeCommand("workflow.adopt-terminal", input, invocation(root));
+  const replay = await executeCommand("workflow.resume", input, invocation(root));
   expect(replay.status).toBe("ok");
-  if (replay.status === "ok") expect(adoptionReceiptSchema.parse(replay.data).replayed).toBe(true);
+  if (replay.status === "ok") expect(adoptionReceiptSchema.parse(receiptOf(replay.data)).replayed).toBe(true);
 
   const status = await executeCommand("status.validate", {}, invocation(root));
   expect(status.status).toBe("ok");
@@ -207,7 +212,7 @@ test("workflow adopt-terminal publishes revision source, replays, and reports ad
     expect(terminalState(status.data).terminalAdoptions)
       .toEqual([{ id: "wf-command", status: "stopped", revision: 2 }]);
   }
-  const schema = await executeCommand("schema", { command: "workflow.adopt-terminal" }, invocation(root));
+  const schema = await executeCommand("schema", { command: "workflow.resume" }, invocation(root));
   const descriptorSchema = z.object({
     id: z.string(),
     requirements: z.array(z.object({ name: z.string(), route: z.string() })),
@@ -216,18 +221,18 @@ test("workflow adopt-terminal publishes revision source, replays, and reports ad
   const selectionSchema = z.object({ kind: z.literal("command"), descriptor: descriptorSchema });
   if (schema.status !== "ok") throw new Error("expected the public workflow.adopt-terminal schema descriptor");
   const descriptor = selectionSchema.parse(schema.data).descriptor;
-  expect(descriptor.id).toBe("workflow.adopt-terminal");
-  expect(descriptor.payloadSchemas.adoptionAttestation).toBeDefined();
+  expect(descriptor.id).toBe("workflow.resume");
+  expect(activationAttestationDocumentSchema.safeParse({ version: 2 }).success).toBe(false);
 });
 
 test("fresh adoption operation against listed adopted revision gets the exact already-adopted refusal", async () => {
   const { root, harness } = await fixture();
-  const original = { workflow: "wf-command", harness, expect: "1", operation: "already-adopted-original", reason: "adopt fixture" };
-  const first = await executeCommand("workflow.adopt-terminal", original, invocation(root));
+  const original = { adopt: true, workflow: "wf-command", harness, operation: "already-adopted-original", reason: "adopt fixture" };
+  const first = await executeCommand("workflow.resume", original, invocation(root));
   expect(first.status).toBe("ok");
-  const replay = await executeCommand("workflow.adopt-terminal", original, invocation(root));
+  const replay = await executeCommand("workflow.resume", original, invocation(root));
   expect(replay.status).toBe("ok");
-  if (replay.status === "ok") expect(adoptionReceiptSchema.parse(replay.data).replayed).toBe(true);
+  if (replay.status === "ok") expect(adoptionReceiptSchema.parse(receiptOf(replay.data)).replayed).toBe(true);
 
   const read = await executeCommand("status.validate", {}, invocation(root));
   expect(read.status).toBe("ok");
@@ -235,8 +240,8 @@ test("fresh adoption operation against listed adopted revision gets the exact al
   const adopted = terminalState(read.data).terminalAdoptions.find((entry) => entry.id === "wf-command");
   expect(adopted).toBeDefined();
   if (adopted === undefined) throw new Error("expected the listed adoption revision");
-  const refused = await executeCommand("workflow.adopt-terminal", {
-    ...original, expect: String(adopted.revision), operation: "already-adopted-fresh-operation",
+  const refused = await executeCommand("workflow.resume", {
+    ...original, operation: "already-adopted-fresh-operation",
   }, invocation(root));
   expectAdoptionRefusal(
     refused,
@@ -253,57 +258,18 @@ test("fresh adoption operation against listed adopted revision gets the exact al
 
 test("legacy authority refusal names the supported status recovery", async () => {
   const { root, harness } = await fixture(false);
-  const refused = await executeCommand("workflow.adopt-terminal", {
-    workflow: "wf-command", harness, expect: "1", operation: "adopt-inactive", reason: "inactive authority",
+  const refused = await executeCommand("workflow.resume", {
+      adopt: true,
+    workflow: "wf-command", harness, operation: "adopt-inactive", reason: "inactive authority",
   }, invocation(root));
   expectAdoptionRefusal(
     refused,
     "[execution.not-active] the execution authority is legacy; terminal adoption requires an active authority. " +
       "Execution state is never imported: recover work items from Git and collaboration, then initialize a fresh " +
-      "execution store (`mstar harness scaffold` then `mstar store init`); a store written by another build is " +
+      "execution store (`mstar harness init` then `mstar store init`); a store written by another build is " +
       "refused, never upgraded.",
     "mstar status validate against the harness named in details.harness when present.",
   );
-});
-test("a valid explicit revision reaches the engine while an explicit stale CAS is engine-rejected without mutation", async () => {
-  const { root, harness } = await fixture();
-  // A normal explicit positive revision is admitted by the command and reaches
-  // the engine, which records the adoption on the addressed header.
-  const before = await executeCommand("status.validate", {}, invocation(root));
-  expect(before.status).toBe("ok");
-  if (before.status === "ok") {
-    expect(terminalState(before.data).terminalUnregistered)
-      .toEqual([{ id: "wf-command", status: "stopped", revision: 1 }]);
-  }
-  const admitted = await executeCommand("workflow.adopt-terminal", {
-    workflow: "wf-command", harness, expect: "1", operation: "command-adopt-explicit", reason: "explicit revision",
-  }, invocation(root));
-  expect(admitted).toMatchObject({ status: "ok", code: "workflow.adopt-terminal.ok", exitCode: 0 });
-  const afterAdoption = await executeCommand("status.validate", {}, invocation(root));
-  expect(afterAdoption.status).toBe("ok");
-  if (afterAdoption.status === "ok") {
-    expect(terminalState(afterAdoption.data).terminalAdoptions)
-      .toMatchObject([{ id: "wf-command", revision: 2 }]);
-  }
-
-  // A stale explicit revision is refused by the engine's CAS before any write:
-  // the header and the recorded adoption are unchanged afterwards.
-  const stale = await executeCommand("workflow.adopt-terminal", {
-    workflow: "wf-command", harness, expect: "1", operation: "command-adopt-stale", reason: "stale header",
-  }, invocation(root));
-  expect(stale).toMatchObject({ status: "refused", code: "execution.header-revision-conflict", exitCode: 1 });
-  expectAdoptionRefusal(
-    stale,
-    "[execution.header-revision-conflict] workflow wf-command header revision is 2, not expected revision 1; re-read status validate and retry with its listed revision",
-    "Run `mstar status validate` and retry with its current header revision, or omit --expect to derive the current revision inside the guarded transaction.",
-  );
-  const afterStale = await executeCommand("status.validate", {}, invocation(root));
-  expect(afterStale).toEqual(afterAdoption);
-  await withWriter(harness, (db) => {
-    expect(db.prepare("select revision from execution_workflows where workflow_id = ?").get("wf-command"))
-      .toEqual({ revision: 2 });
-    expect(countRow(db.prepare("select count(*) as n from execution_operations where operation_id = ?").get("command-adopt-stale"))).toBe(0);
-  });
 });
 test("registered-row refusal advertises the existing close path", async () => {
   const { root, harness } = await fixture();
@@ -320,15 +286,16 @@ test("registered-row refusal advertises the existing close path", async () => {
     db.prepare("insert into execution_sessions(workflow_id, role, session_id, epoch, revision, state, bound_at) values (?, 'coordinator', ?, ?, 1, 'active', ?)")
       .run("wf-command", "caller-session", epoch, "2026-10-01T00:00:00.000Z");
   });
-  const refused = await executeCommand("workflow.adopt-terminal", {
-    workflow: "wf-command", harness, expect: "1", operation: "adopt-registered", reason: "already registered",
+  const refused = await executeCommand("workflow.resume", {
+      adopt: true,
+    workflow: "wf-command", harness, operation: "adopt-registered", reason: "already registered",
   }, invocation(root));
   expectAdoptionRefusal(
     refused,
-    "[execution.adoption-refused] workflow wf-command is already registered; finish its lifecycle through mstar status workflow-close",
-    "Run `mstar status workflow-close --workflow <id> --reason <text>` through the existing registered-workflow close path under the ACTIVE coordinator holder's binding.",
+    "[execution.adoption-refused] workflow wf-command is already registered; finish its lifecycle through mstar workflow close",
+    "Run `mstar workflow close --workflow <id> --reason <text>` through the existing registered-workflow close path under the ACTIVE coordinator holder's binding.",
   );
-  const close = await executeCommand("status.workflow-close", {
+  const close = await executeCommand("workflow.close", {
     workflow: "wf-command", harness, reason: "restating existing terminal lifecycle", operation: "registered-close",
   }, invocation(root));
   expect(close.status).toBe("ok");
@@ -342,7 +309,8 @@ test("uncovered supplied proof publishes targets and the full contract before a 
   // override names another session, so it does not cover the addressed holder:
   // that is the refusal which publishes the correction contract. (Omitting
   // --attestation entirely is the supported default and simply succeeds.)
-  const refused = await executeCommand("workflow.adopt-terminal", {
+  const refused = await executeCommand("workflow.resume", {
+      adopt: true,
     workflow: "wf-command", harness, reason: "active holder",
     attestation: writeAttestation(root, ["some-other-session"]),
   }, invocation(root));
@@ -392,10 +360,11 @@ test("uncovered supplied proof publishes targets and the full contract before a 
   expect(emittedValidator.safeParse(document).success).toBe(true);
   const attestation = join(root, "attestation.json");
   writeFileSync(attestation, JSON.stringify(document, null, 2));
-  const applied = await executeCommand("workflow.adopt-terminal", {
+  const applied = await executeCommand("workflow.resume", {
+      adopt: true,
     workflow: "wf-command", harness, reason: "active holder", attestation,
   }, invocation(root));
-  expect(applied).toMatchObject({ status: "ok", code: "workflow.adopt-terminal.ok", exitCode: 0 });
+  expect(applied).toMatchObject({ status: "ok", code: "workflow.resume.ok", exitCode: 0 });
   await withWriter(harness, (db) => {
     expect(db.prepare("select state, revision from execution_sessions where session_id = ?").get("stranded-holder"))
       .toEqual({ state: "revoked", revision: 2 });
@@ -410,13 +379,13 @@ test("workflow adopt-terminal settles the attested ACTIVE holder through the com
   await withActiveHolder(harness, "stranded-holder");
   const attestation = writeAttestation(root, ["stranded-holder"]);
   const input = {
-    workflow: "wf-command", harness, expect: "1", operation: "command-settle-1",
+    adopt: true, workflow: "wf-command", harness, operation: "command-settle-1",
     reason: "settle the stranded holder", attestation,
   };
-  const applied = await executeCommand("workflow.adopt-terminal", input, invocation(root));
-  expect(applied).toMatchObject({ status: "ok", code: "workflow.adopt-terminal.ok", exitCode: 0 });
+  const applied = await executeCommand("workflow.resume", input, invocation(root));
+  expect(applied).toMatchObject({ status: "ok", code: "workflow.resume.ok", exitCode: 0 });
   if (applied.status !== "ok") throw new Error("expected the settled adoption");
-  const receipt = settlementReceiptSchema.parse(applied.data);
+  const receipt = settlementReceiptSchema.parse(receiptOf(applied.data));
   expect(receipt.replayed).toBe(false);
   // The transport proof reached the real engine operation: the settlement
   // outcome, the settled target, and the approving operator's provenance are
@@ -431,12 +400,12 @@ test("workflow adopt-terminal settles the attested ACTIVE holder through the com
   });
   expect(recovery.resolvedFrom)
     .toContainEqual({ path: "attestation.operator", source: "recovery-operator (operator-authorization-fixture)" });
-  const replay = await executeCommand("workflow.adopt-terminal", input, invocation(root));
-  expect(replay).toMatchObject({ status: "ok", code: "workflow.adopt-terminal.ok", exitCode: 0 });
+  const replay = await executeCommand("workflow.resume", input, invocation(root));
+  expect(replay).toMatchObject({ status: "ok", code: "workflow.resume.ok", exitCode: 0 });
   expect(applied.data).not.toHaveProperty("operationRecovery");
   if (replay.status !== "ok") throw new Error("expected the settled replay");
   expect(replay.data).not.toHaveProperty("operationRecovery");
-  const replayedReceipt = settlementReceiptSchema.parse(replay.data);
+  const replayedReceipt = settlementReceiptSchema.parse(receiptOf(replay.data));
   expect(replayedReceipt.replayed).toBe(true);
   // The genuine replay is the applied frame identical modulo the replay flag;
   // both sides are the actual validated envelope data.
@@ -453,8 +422,9 @@ test("the command transport refuses wrong, malformed and self-settling documents
   const wrongHolder = await fixture();
   await withActiveHolder(wrongHolder.harness, "stranded-holder");
   const wrongProof = writeAttestation(wrongHolder.root, ["foreign-session"]);
-  const wrong = await executeCommand("workflow.adopt-terminal", {
-    workflow: "wf-command", harness: wrongHolder.harness, expect: "1", operation: "adopt-wrong", reason: "wrong holder",
+  const wrong = await executeCommand("workflow.resume", {
+      adopt: true,
+    workflow: "wf-command", harness: wrongHolder.harness, operation: "adopt-wrong", reason: "wrong holder",
     attestation: wrongProof,
   }, invocation(wrongHolder.root));
   expect(wrong).toMatchObject({ status: "refused", code: "execution.adoption-refused" });
@@ -480,11 +450,12 @@ test("the command transport refuses wrong, malformed and self-settling documents
   const driveMalformed = async (name: string, text: string): Promise<{ envelope: CommandEnvelope; actual: string; cause: string }> => {
     const brokenPath = join(malformed.root, `${name}.json`);
     writeFileSync(brokenPath, text);
-    const envelope = await executeCommand("workflow.adopt-terminal", {
-      workflow: "wf-command", harness: malformed.harness, expect: "1", operation: `adopt-broken-${name}`, reason: "malformed",
+    const envelope = await executeCommand("workflow.resume", {
+      adopt: true,
+      workflow: "wf-command", harness: malformed.harness, operation: `adopt-broken-${name}`, reason: "malformed",
       attestation: brokenPath,
     }, invocation(malformed.root));
-    expect(envelope).toMatchObject({ status: "refused", code: "workflow.adopt-terminal.attestation-malformed", exitCode: 1 });
+    expect(envelope).toMatchObject({ status: "refused", code: "workflow.resume.attestation-malformed", exitCode: 1 });
     if (envelope.status !== "refused") throw new Error("expected the malformed-document refusal");
     let actual = "";
     try { JSON.parse(text); } catch (error) { actual = error instanceof Error ? error.message : String(error); }
@@ -541,8 +512,9 @@ test("the command transport refuses wrong, malformed and self-settling documents
     for (const span of grammar) expect(cause).toContain(span);
   }
   // A relative document is caller input, not a filesystem read.
-  const relative = await executeCommand("workflow.adopt-terminal", {
-    workflow: "wf-command", harness: malformed.harness, expect: "1", operation: "adopt-relative", reason: "relative",
+  const relative = await executeCommand("workflow.resume", {
+      adopt: true,
+    workflow: "wf-command", harness: malformed.harness, operation: "adopt-relative", reason: "relative",
     attestation: "attestation.json",
   }, invocation(malformed.root));
   expect(relative).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
@@ -550,8 +522,9 @@ test("the command transport refuses wrong, malformed and self-settling documents
   const selfSettling = await fixture();
   await withActiveHolder(selfSettling.harness, "caller-session");
   const selfProof = writeAttestation(selfSettling.root, ["caller-session"]);
-  const refused = await executeCommand("workflow.adopt-terminal", {
-    workflow: "wf-command", harness: selfSettling.harness, expect: "1", operation: "adopt-self", reason: "self-settlement",
+  const refused = await executeCommand("workflow.resume", {
+      adopt: true,
+    workflow: "wf-command", harness: selfSettling.harness, operation: "adopt-self", reason: "self-settlement",
     attestation: selfProof,
   }, invocation(selfSettling.root));
   expect(refused).toMatchObject({ status: "refused", code: "execution.adoption-refused" });
@@ -572,13 +545,15 @@ test("the command transport refuses wrong, malformed and self-settling documents
 test("a changed proof under a committed operation id is an operation conflict, not a replay", async () => {
   const { root, harness } = await fixture();
   await withActiveHolder(harness, "stranded-holder");
-  const committed = await executeCommand("workflow.adopt-terminal", {
-    workflow: "wf-command", harness, expect: "1", operation: "adopt-proof-1", reason: "settled",
+  const committed = await executeCommand("workflow.resume", {
+      adopt: true,
+    workflow: "wf-command", harness, operation: "adopt-proof-1", reason: "settled",
     attestation: writeAttestation(root, ["stranded-holder"]),
   }, invocation(root));
   expect(committed.status).toBe("ok");
-  const changed = await executeCommand("workflow.adopt-terminal", {
-    workflow: "wf-command", harness, expect: "1", operation: "adopt-proof-1", reason: "settled",
+  const changed = await executeCommand("workflow.resume", {
+      adopt: true,
+    workflow: "wf-command", harness, operation: "adopt-proof-1", reason: "settled",
     attestation: writeAttestation(root, ["stranded-holder"], { attestedAt: "2026-10-08T09:00:00.000Z" }),
   }, invocation(root));
   expect(changed).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
@@ -597,10 +572,11 @@ test("an unregistered header that never closed is adopted into a terminal state 
   // membership is what makes it adoptable, and the adoption terminalizes it in
   // the same transaction, so the retired "no supported exit exists" answer and
   // its issue-capture dead end must not reappear.
-  const adopted = await executeCommand("workflow.adopt-terminal", {
-    workflow: "wf-command", harness, expect: "1", operation: "adopt-running", reason: "close an unregistered header",
+  const adopted = await executeCommand("workflow.resume", {
+      adopt: true,
+    workflow: "wf-command", harness, operation: "adopt-running", reason: "close an unregistered header",
   }, invocation(root));
-  expect(adopted).toMatchObject({ status: "ok", code: "workflow.adopt-terminal.ok", exitCode: 0 });
+  expect(adopted).toMatchObject({ status: "ok", code: "workflow.resume.ok", exitCode: 0 });
   const status = await executeCommand("status.validate", {}, invocation(root));
   expect(status.status).toBe("ok");
   if (status.status !== "ok") throw new Error("expected status validate success");
@@ -620,12 +596,13 @@ test("an ACTIVE holder on an unregistered header is settled by the document the 
   // No --attestation: the transaction generates the settlement document from
   // the addressed holder row and records it, so no operator-authored file is
   // ever required (I-000297).
-  const generated = await executeCommand("workflow.adopt-terminal", {
-    workflow: "wf-command", harness, expect: "1", operation: "adopt-running-holder", reason: "close an unregistered header",
+  const generated = await executeCommand("workflow.resume", {
+      adopt: true,
+    workflow: "wf-command", harness, operation: "adopt-running-holder", reason: "close an unregistered header",
   }, invocation(root));
-  expect(generated).toMatchObject({ status: "ok", code: "workflow.adopt-terminal.ok", exitCode: 0 });
+  expect(generated).toMatchObject({ status: "ok", code: "workflow.resume.ok", exitCode: 0 });
   if (generated.status !== "ok") throw new Error("expected the generated-document adoption");
-  const recovery = (generated.data as { recovery?: { resolvedFrom?: readonly { path: string; source: string }[]; applied?: readonly string[] } }).recovery;
+  const recovery = (receiptOf(generated.data) as { recovery?: { resolvedFrom?: readonly { path: string; source: string }[]; applied?: readonly string[] } }).recovery;
   expect(recovery?.applied).toEqual(["execution_sessions(wf-command, coordinator, stranded-holder) revoked"]);
   expect(recovery?.resolvedFrom).toContainEqual({ path: "attestation.stoppedSessions", source: "stranded-holder" });
   await withWriter(harness, (db) => {
@@ -639,8 +616,9 @@ test("a supplied attestation that omits an addressed holder names the generated 
   await withWriter(harness, (db) => db.prepare("update execution_workflows set state_json = ? where workflow_id = ?")
     .run(JSON.stringify({ id: "wf-command", schema_version: 1, type: "plan", status: "running", started_at: "2026-10-01T00:00:00.000Z", updated_at: "2026-10-01T01:00:00.000Z" }), "wf-command"));
   await withActiveHolder(harness, "stranded-holder");
-  const refused = await executeCommand("workflow.adopt-terminal", {
-    workflow: "wf-command", harness, expect: "1", operation: "adopt-uncovered-holder", reason: "close an unregistered header",
+  const refused = await executeCommand("workflow.resume", {
+      adopt: true,
+    workflow: "wf-command", harness, operation: "adopt-uncovered-holder", reason: "close an unregistered header",
     attestation: writeAttestation(root, ["some-other-session"]),
   }, invocation(root));
   expect(refused).toMatchObject({ status: "refused", code: "execution.adoption-refused", exitCode: 1 });
@@ -666,10 +644,11 @@ test("a failed header carrying no recorded stop reason is adopted like any other
   // The recorded terminal reason has no writer in the engine, so it is not an
   // adoption precondition: the header settles through the ordinary route and
   // the retired dead-end refusal must not reappear.
-  const adopted = await executeCommand("workflow.adopt-terminal", {
-    workflow: "wf-command", harness, expect: "1", operation: "adopt-no-reason", reason: "missing provenance",
+  const adopted = await executeCommand("workflow.resume", {
+      adopt: true,
+    workflow: "wf-command", harness, operation: "adopt-no-reason", reason: "missing provenance",
   }, invocation(root));
-  expect(adopted).toMatchObject({ status: "ok", code: "workflow.adopt-terminal.ok", exitCode: 0 });
+  expect(adopted).toMatchObject({ status: "ok", code: "workflow.resume.ok", exitCode: 0 });
   const status = await executeCommand("status.validate", {}, invocation(root));
   expect(status.status).toBe("ok");
   if (status.status !== "ok") throw new Error("expected status validate success");
@@ -680,12 +659,13 @@ test("a failed header carrying no recorded stop reason is adopted like any other
 test("missing-header refusal directs to new registration, not adoption", async () => {
   const { root, harness } = await fixture();
   await withWriter(harness, (db) => db.prepare("delete from execution_workflows where workflow_id = ?").run("wf-command"));
-  const refused = await executeCommand("workflow.adopt-terminal", {
-    workflow: "wf-command", harness, expect: "1", operation: "adopt-missing", reason: "header absent",
+  const refused = await executeCommand("workflow.resume", {
+      adopt: true,
+    workflow: "wf-command", harness, operation: "adopt-missing", reason: "header absent",
   }, invocation(root));
   expectAdoptionRefusal(
     refused,
     "[execution.adoption-refused] workflow wf-command has no header to adopt; register the workflow through the supported workflow registration route",
-    "The missing header cannot be adopted; create/register a new workflow through `mstar workflow register` with a plan document it can read.",
+    "The missing header cannot be adopted; create/register a new workflow through `mstar plan run --plan-file <absolute-plan.md>` with a plan document it can read.",
   );
 });

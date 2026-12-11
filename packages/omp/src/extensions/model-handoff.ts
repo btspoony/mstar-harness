@@ -4,7 +4,7 @@
  * Native omp settings own the preference. This extension records one session-
  * local ledger, arms `@slow` at the direction-lock entry, validates Phase 1
  * readiness against ACTIVE execution authority facts, then performs at most one
- * model switch. It never writes workflow lifecycle or engine state.
+ * model switch. It never writes workflow or engine state.
  *
  * Authority comes from the host session and canonical control-root facts, not
  * caller-declared role, identity or paths. The operation observes session
@@ -12,6 +12,7 @@
  * uncertainty is never replayed, and an invoked action is never retried.
  *
  * Navigation fencing is in-memory and synchronous at the event boundary;
+ * see packages/omp/README.md (Model handoff)
  * notices disclose observed state without asserting a guessed status.
  */
 import { isAbsolute } from "node:path";
@@ -1206,7 +1207,7 @@ export default function modelHandoff(pi: ExtensionAPI): void {
     name: "mstar_model_handoff",
     label: "Model handoff",
     description:
-      'Morning Star coordinator model handoff. Use `{operation:"start", workflowId}` once the PM direction is locked, and `{operation:"phase1-complete", workflowId, mainWorktreeBranch, reviews[], plans[]}` at the Phase 1 completion checkpoint. The host derives the ACTIVE DB coordinator authority: a leaf/task session or a coordinator bound elsewhere is refused, a disabled `modelHandoff` preference returns an ok `preference-off` no-op that arms and switches nothing, and no caller-supplied authority, identity, root or path is accepted. It switches only this coordinator session\'s model; no other session or workflow lifecycle is written. A refusal leaves the session model and any pending binding unchanged and carries its stable code in the result details. The result is one bounded receipt; every readiness diagnostic stays in `details.mstarModelHandoff.diagnostics` (the text shows the first few and names the rest), and the full plan row is readable with `mstar plan show --workflow <id> --plan <plan-id>`.',
+      'Morning Star coordinator model handoff. Use `{operation:"start", workflowId}` once the PM direction is locked, and `{operation:"phase1-complete", workflowId, mainWorktreeBranch, reviews[], plans[]}` at the Phase 1 completion checkpoint. The host derives the ACTIVE DB coordinator authority: a leaf/task session or a coordinator bound elsewhere is refused, a disabled `modelHandoff` preference returns an ok `preference-off` no-op that arms and switches nothing, and no caller-supplied authority, identity, root or path is accepted. It switches only this coordinator session\'s model; no other session or workflow is written. A refusal leaves the session model and any pending binding unchanged and carries its stable code in the result details. The result is one bounded receipt; every readiness diagnostic stays in `details.mstarModelHandoff.diagnostics` (the text shows the first few and names the rest), and the full plan row is readable with `mstar plan status --workflow <id> --plan <plan-id>`.',
     parameters: z
       .object({
         operation: z.enum(["start", "phase1-complete"]),
@@ -1277,7 +1278,7 @@ export default function modelHandoff(pi: ExtensionAPI): void {
     name: "mstar_coordinator",
     label: "Coordinator identity",
     description:
-      'Morning Star coordinator identity entry. Use it only from the iteration coordinator seat: the host derives the control root, native session id and leaf seat, and a leaf session is refused. `{operation:"bind", workflowId}` binds this session under ACTIVE DB authority, resolving omitted CAS inputs inside the engine; `{operation:"show-recovery", workflowId}` reads current workflow and coordinator facts; `{operation:"recover"}` replaces the explicitly named prior coordinator (or `null` only when none is recorded), with the optional attestation the engine validates or generates. No operation accepts a caller-selected identity, root or credential path, and no other session is written. A refusal changes nothing and carries its stable code in the result details. The result is one bounded receipt: read plan rows with `mstar plan show --workflow <id> --plan <plan-id>` and ACTIVE lifecycles with `mstar status validate`.',
+      'Morning Star coordinator identity entry. Use it only from the iteration coordinator seat: the host derives the control root, native session id and leaf seat, and a leaf session is refused. `{operation:"bind", workflowId}` binds this session under ACTIVE DB authority, resolving omitted CAS inputs inside the engine; `{operation:"show-recovery", workflowId}` reads current workflow and coordinator facts; `{operation:"recover"}` replaces the explicitly named prior coordinator (or `null` only when none is recorded), with the optional attestation the engine validates or generates. No operation accepts a caller-selected identity, root or credential path, and no other session is written. A refusal changes nothing and carries its stable code in the result details. The result is one bounded receipt: read plan rows with `mstar plan status --workflow <id> --plan <plan-id>` and ACTIVE lifecycles with `mstar status validate`.',
     parameters: z
       .union([
         z

@@ -1727,7 +1727,7 @@ function staleBinding(
     "collaboration.stale-binding",
     `The collaboration store at ${dbPath} records repository ${recorded.repoKey} mode ${recorded.mode}` +
       `${recorded.storeId === undefined ? "" : ` store ${recorded.storeId} epoch ${String(recorded.epoch)}`}, ` +
-      `which does not match ${expected}. Re-resolve this scope with "mstar path resolve"; a store is never ` +
+      `which does not match ${expected}. Re-resolve this scope with "mstar harness paths"; a store is never ` +
       `re-bound by editing its selection, and an old write is never retried against a new authority.`,
   );
 }
@@ -3801,7 +3801,7 @@ export async function adoptCollaborationBinding(
         "collaboration.stale-binding",
         `The lane at ${location.dbPath} records publications for more than one generation (${generations.join(", ")}) but ` +
           `none of them is the live store ${authority.storeId} epoch ${authority.epoch}, so its provenance is ambiguous and ` +
-          `no checkout adopts it. Inspect it with mstar path resolve. Nothing was written.`,
+          `no checkout adopts it. Inspect it with mstar harness paths. Nothing was written.`,
       );
     }
     throw new StoreError(
@@ -3825,7 +3825,7 @@ export async function adoptCollaborationBinding(
       throw new StoreError(
         "collaboration.stale-binding",
         `This checkout is already bound to authority store ${binding.storeId}, not the live ${authority.storeId}; adoption ` +
-          `never overwrites a binding. Inspect the checkout with mstar path resolve. Nothing was written.`,
+          `never overwrites a binding. Inspect the checkout with mstar harness paths. Nothing was written.`,
       );
     }
     if (claim !== null) clearBindingClaim(context);
@@ -4224,7 +4224,7 @@ function assertBindingMatches(binding: CollaborationBinding, location: Collabora
       "collaboration.stale-binding",
       `This control checkout is bound to repository ${binding.repoKey} (${binding.mode}), but now resolves to ` +
         `${location.repoKey} (${location.mode}); an origin or .mstarc retarget never re-points a bound checkout. Re-resolve ` +
-        `the scope deliberately (mstar path resolve) and start a new checkout for the other repository. Nothing was modified.`,
+        `the scope deliberately (mstar harness paths) and start a new checkout for the other repository. Nothing was modified.`,
     );
   }
   if (binding.version !== 3) return;
@@ -4235,7 +4235,7 @@ function assertBindingMatches(binding: CollaborationBinding, location: Collabora
       `This control checkout is bound to the remote selector commit ${binding.selectorCommit} generation ` +
         `${String(binding.generation)}, but the origin's checked selector is ` +
         `${selection === undefined ? "not part of this resolution" : `${selection.commit} generation ${String(selection.generation)}`}. ` +
-        `A moved or replaced selector is adopted only by the reviewed remote bind; inspect it with mstar path resolve. ` +
+        `A moved or replaced selector is adopted only by the reviewed remote bind; inspect it with mstar harness paths. ` +
         `Nothing was modified.`,
     );
   }
@@ -4316,7 +4316,7 @@ async function assertControlBinding(
       `This control checkout was bound to repository ${binding.repoKey} (${binding.mode}) store ${binding.storeId} epoch ` +
         `${String(binding.epoch)}, but the lane at ${location.dbPath} is repository ${authority.repoKey} (${authority.mode}) ` +
         `store ${authority.storeId} epoch ${String(authority.epoch)}. A replaced authority is adopted deliberately by its own ` +
-        `activation, restore or "store collaboration adopt", never by drift; inspect it with mstar path resolve. Nothing was modified.`,
+        `activation, restore or "store collaboration adopt", never by drift; inspect it with mstar harness paths. Nothing was modified.`,
     );
   }
 }

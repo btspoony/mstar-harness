@@ -1272,22 +1272,13 @@
       "status.validate": {
         "excluded": "status corpus/authority mutation; only the retired-route scenario is represented concretely"
       },
-      "status.workflow-close": {
-        "excluded": "status corpus/authority mutation; only the retired-route scenario is represented concretely"
-      },
-      "status.archive-residuals": {
-        "scenario": "bounded-res-retired-route"
+      "workflow.close": {
+        "excluded": "composed terminal close; needs an isolated delivery-evidence fixture"
       },
       "status.findings-cleanup": {
         "excluded": "status corpus/authority mutation; only the retired-route scenario is represented concretely"
       },
       "status.tech-debt": {
-        "excluded": "status corpus/authority mutation; only the retired-route scenario is represented concretely"
-      },
-      "status.backlog-register": {
-        "excluded": "status corpus/authority mutation; only the retired-route scenario is represented concretely"
-      },
-      "status.backlog-close": {
         "excluded": "status corpus/authority mutation; only the retired-route scenario is represented concretely"
       },
       "persist.write": {
@@ -1302,20 +1293,17 @@
       "persist.delete": {
         "excluded": "no concrete delete input/outcome pair authored (the stale-write refusal is a different action); explicit unverified route"
       },
-      "migrate": {
-        "excluded": "host-environment dependent or destructive corpus route; explicit unverified route"
-      },
-      "iteration.gate": {
+      "iteration.next": {
         "excluded": "requires a live coordinator session/workflow fixture; explicit unverified route"
       },
-      "iteration.push-cadence": {
-        "excluded": "requires a live coordinator session/workflow fixture; explicit unverified route"
+      "iteration.push-check": {
+        "excluded": "supplied CI/review-wave facts only; no live corpus route pinned, explicit unverified route"
       },
-      "plan.bind": {
-        "excluded": "coordinator-only bootstrap/resume needs an isolated workflow identity fixture; unverified here"
+      "workflow.resume": {
+        "excluded": "composed bind/reopen/adopt/recovery entry; needs isolated coordinator and terminal-header fixtures"
       },
-      "plan.show": {
-        "excluded": "requires a live coordinator session/workflow fixture; explicit unverified route"
+      "plan.status": {
+        "excluded": "read-only plan-row projection; needs an isolated registered workflow fixture"
       },
       "plan.prepare": {
         "excluded": "ordinary revisable source/configuration, no sealed Assignment; needs isolated coordinator fixture"
@@ -1329,35 +1317,17 @@
       "plan.issue-close": {
         "excluded": "requires a live coordinator session/workflow fixture; explicit unverified route"
       },
-      "plan.complete": {
-        "excluded": "direct coordinator QC/QA and declared-route proof needs isolated source/merge/policy fixture"
+      "plan.done": {
+        "excluded": "composed completion entry; needs isolated QC/PM Acceptance evidence and a registered workflow"
       },
       "plan.run": {
         "excluded": "composed registration/prepare entry; needs an isolated plan document and coordinator fixture"
       },
-      "plan.status": {
-        "excluded": "read-only plan-row projection; needs an isolated registered workflow fixture"
-      },
-      "plan.done": {
-        "excluded": "composed completion entry; needs isolated QC/PM Acceptance evidence and a registered workflow"
-      },
       "session.run": {
         "excluded": "coordinator-only child identity launch; isolated child fixture, no row scope or plan-PM role"
       },
-      "session.recover": {
-        "excluded": "explicit stopped workflow-coordinator recovery; isolated attestation fixture, no per-plan owner"
-      },
-      "workflow.register": {
-        "excluded": "requires a live coordinator session/workflow fixture; explicit unverified route"
-      },
       "workflow.status": {
         "excluded": "read-only workflow projection; needs an isolated registered workflow fixture"
-      },
-      "workflow.resume": {
-        "excluded": "composed bind/reopen/adopt/recovery entry; needs isolated coordinator and terminal-header fixtures"
-      },
-      "workflow.close": {
-        "excluded": "composed terminal close; needs an isolated delivery-evidence fixture"
       },
       "workflow.cleanup": {
         "excluded": "composed discard of terminal execution rows; needs an isolated terminal workflow fixture"
@@ -1371,32 +1341,14 @@
       "workflow.evidence": {
         "excluded": "requires a live coordinator session/workflow fixture; explicit unverified route"
       },
-      "workflow.phase": {
-        "excluded": "requires a live coordinator session/workflow fixture; explicit unverified route"
-      },
-      "workflow.lifecycle": {
-        "excluded": "requires a live coordinator session/workflow fixture; explicit unverified route"
-      },
-      "workflow.execution-policy": {
-        "excluded": "requires a live coordinator session/workflow fixture; explicit unverified route"
-      },
-      "workflow.checkout": {
-        "excluded": "requires a live coordinator session/workflow fixture; explicit unverified route"
-      },
-      "iteration.register": {
-        "excluded": "requires a live coordinator session/workflow fixture; explicit unverified route"
+      "worktree.register": {
+        "excluded": "requires a live coordinator session/workflow fixture and a linked checkout; explicit unverified route"
       },
       "iteration.run": {
         "excluded": "composes registration or an existing iteration phase transition; requires a live coordinator session/workflow fixture; explicit unverified route"
       },
       "iteration.status": {
         "excluded": "requires a live coordinator session/workflow fixture; explicit unverified route"
-      },
-      "iteration.next": {
-        "excluded": "requires a live coordinator session/workflow fixture; explicit unverified route"
-      },
-      "iteration.push-check": {
-        "excluded": "supplied CI/review-wave facts only; no live corpus route pinned, explicit unverified route"
       },
       "issue.add": {
         "excluded": "store-backed mutation route; only the ungrouped close refusal is represented concretely"
@@ -1476,25 +1428,13 @@
       "sdd.check-context": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
-      "audit.scaffold": {
-        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
-      },
       "audit.report": {
-        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
-      },
-      "audit.secret-scan": {
-        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
-      },
-      "audit.supply-chain": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
       "audit.scan": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
       "dispatch.validate": {
-        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
-      },
-      "worktree.check": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
       "worktree.verify": {
@@ -1527,47 +1467,38 @@
       "qc.validate-report": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
-      "pr-review.tally": {
+      "review.tally": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
-      "pr-review.report-path": {
+      "review.report-path": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
-      "pr-review.validate-report": {
+      "review.verify": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
-      "pr-review.post": {
+      "pr.review.post": {
+        "excluded": "publishes a review to a forge (the pr-review.post implementation); no bounded-resolution outcome pair"
+      },
+      "worktree.cleanup": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
-      "pr-review.worktree-cleanup": {
+      "review.size": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
-      "pr-review.size": {
+      "review.seat-prompt": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
-      "pr-review.seat-prompt": {
-        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
-      },
-      "pr-review.budget": {
+      "review.budget": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
       "sdd.exec": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
-      "worktree.cleanup": {
-        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
-      },
-      "worktree.register": {
-        "excluded": "requires a live coordinator session/workflow fixture and a linked checkout; explicit unverified route"
-      },
-      "pr-review.worktree-setup": {
+      "review.prepare": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
       "dashboard": {
         "excluded": "external provider/service; explicit unverified route (no external authorization)"
-      },
-      "harness.scaffold": {
-        "excluded": "host-environment dependent or destructive corpus route; explicit unverified route"
       },
       "harness.init": {
         "excluded": "host-environment dependent or destructive corpus route; explicit unverified route"
@@ -1576,9 +1507,6 @@
         "excluded": "host-environment dependent or destructive corpus route; explicit unverified route"
       },
       "plugin.validate": {
-        "excluded": "host-environment dependent or destructive corpus route; explicit unverified route"
-      },
-      "path.resolve": {
         "excluded": "host-environment dependent or destructive corpus route; explicit unverified route"
       },
       "harness.paths": {
@@ -1596,9 +1524,6 @@
       "report": {
         "excluded": "host-environment dependent or destructive corpus route; explicit unverified route"
       },
-      "workflow.adopt-terminal": {
-        "excluded": "Covered indirectly: adopted-terminal behavior is exercised by the pack-consumers smoke ordering (build -> pack -> runSmoke) and the host reference; a dedicated eval case is deferred as low-value duplication."
-      },
       "issue.reopen": {
         "excluded": "Deferred: reopen is guarded by the engine CAS refusal surface (requires --expect revision); eval duplication adds no oracle value until a real regression appears."
       },
@@ -1607,18 +1532,6 @@
       },
       "workflow-note.append": {
         "excluded": "Deferred: append-only ledger writes are asserted by engine store tests; bounded-res duplication would mirror engine coverage."
-      },
-      "workflow-note.coverage": {
-        "excluded": "Deferred: coverage projection is read-only and covered by engine projection tests."
-      },
-      "workflow.reopen": {
-        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
-      },
-      "workflow.discard": {
-        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
-      },
-      "workflow.delivery-worktree": {
-        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
       },
       "issue.batch": {
         "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
@@ -1713,9 +1626,6 @@
       "pr.merge-gate": {
         "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
       },
-      "path.check": {
-        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
-      },
       "run.origin": {
         "scenario": "bounded-res-run-origin"
       },
@@ -1727,30 +1637,6 @@
       },
       "review.run": {
         "excluded": "creates a review run record and prepares a worktree; no authored bounded-resolution outcome pair"
-      },
-      "review.prepare": {
-        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
-      },
-      "review.size": {
-        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
-      },
-      "review.seat-prompt": {
-        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
-      },
-      "review.budget": {
-        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
-      },
-      "review.tally": {
-        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
-      },
-      "review.report-path": {
-        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
-      },
-      "review.verify": {
-        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
-      },
-      "pr.review.post": {
-        "excluded": "publishes a review to a forge (the pr-review.post implementation); no bounded-resolution outcome pair"
       }
     },
     "slashDispositions": {

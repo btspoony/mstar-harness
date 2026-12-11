@@ -106,7 +106,7 @@ function authorityActivationPointer(db: StoreDb, authorityState: string): string
   if (authorityState !== "staged") {
     return (
       " Execution state is never imported: recover work items from Git and collaboration, then initialize a fresh " +
-      "execution store (`mstar harness scaffold` then `mstar store init`); a store written by another build is " +
+      "execution store (`mstar harness init` then `mstar store init`); a store written by another build is " +
       "refused, never upgraded."
     );
   }
@@ -157,7 +157,7 @@ export function assertOperationId(value: unknown): string {
   if (typeof value !== "string" || !OPERATION_ID_RE.test(value)) {
     throw new CoordinationError(
       "coordination.invalid-input",
-      "Invalid operation id: provide 1-128 ASCII characters from [A-Za-z0-9._:-]. Inspect workflow authority with mstar status validate.",
+      "Invalid operation id: 1-128 ASCII characters from [A-Za-z0-9 is required._:-]. Inspect workflow authority with mstar status validate.",
       { rejectedValue: value },
     );
   }

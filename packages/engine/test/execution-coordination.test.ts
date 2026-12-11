@@ -1445,7 +1445,7 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
     } as unknown as CoordinationOperation));
     expect(refused.code).toBe("coordination.invalid-input");
     expect(refused.message).toContain("acceptance");
-    expect(refused.message).toContain("plan complete");
+    expect(refused.message).toContain("plan done");
   }, 30000);
 
   test("a Todo row refuses on status with otherwise-valid proof, and InProgress completes in one write", async () => {
@@ -1911,7 +1911,7 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
     expect(refusal.details).toMatchObject({ expected: "main", actual: `feature/${OWN_PLAN}` });
     expect(refusal.message).toContain("mstar workflow delivery-anchors");
     expect(refusal.message).toContain("mstar plan prepare");
-    expect(refusal.message).toContain("mstar plan show");
+    expect(refusal.message).toContain("mstar plan status");
     expect(footprint(context)).toEqual(before);
   }, 30000);
 

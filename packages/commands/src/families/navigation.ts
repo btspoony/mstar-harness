@@ -23,17 +23,14 @@ export type NavigationScope = Readonly<{
  * disagree in either direction.
  */
 export const SESSION_SELECTOR_VERBS: Readonly<Record<string, true>> = {
-  "status validate": true, "status workflow-close": true,
-  "plan bind": true, "plan show": true, "plan prepare": true, "plan progress": true,
+  "status validate": true,
+  "plan prepare": true, "plan progress": true,
+  "plan issue-add": true, "plan issue-close": true,
   "plan run": true, "plan done": true,
-  "plan issue-add": true, "plan issue-close": true, "plan complete": true,
-  "session run": true, "session recover": true,
-  "workflow register": true, "workflow evidence": true, "workflow delivery-anchors": true,
   "workflow resume": true, "workflow close": true, "workflow cleanup": true,
-  "workflow compass-ref": true, "workflow adopt-terminal": true, "workflow reopen": true, "workflow discard": true,
-  "workflow phase": true, "workflow lifecycle": true, "workflow execution-policy": true,
-  "workflow delivery-worktree": true, "workflow checkout": true,
-  "iteration register": true, "iteration run": true, "worktree register": true, "workflow-note append": true,
+  "workflow evidence": true, "workflow delivery-anchors": true, "workflow compass-ref": true,
+  "session run": true, "iteration run": true,
+  "worktree register": true, "workflow-note append": true,
 };
 
 // see packages/cli/src/command-adapter.ts (resolveCliSessionIdentity): a flag-supplied identity does not survive into the next process.
@@ -41,10 +38,10 @@ export function scopedArgv(argv: readonly string[], scope: NavigationScope): str
   const args = [...argv];
   // A recovery names its own replacement identity; the caller's flag-supplied id
   // is never a second one.
-  // see packages/commands/src/families/session.ts (session.recover --session-id)
+  const recovery = argv.includes("--prior-session") || argv.includes("--unowned");
   if (scope.sessionIdSource === "flag" && scope.sessionId !== undefined && !argv.includes("--session-id")
     && SESSION_SELECTOR_VERBS[argv.slice(1, 3).join(" ")] === true) {
-    args.push("--session-id", scope.sessionId);
+    args.push("--session-id", recovery ? "<new-session-id>" : scope.sessionId);
   }
   // Every continuation that addresses a store names it, including `status validate`,
   // which accepts `--harness` like the rest of the surface. The root is resolved for
@@ -137,9 +134,9 @@ export function statusReadThen(scope: NavigationScope, retry: readonly string[])
   return read.length === 0 ? undefined : scopedNext([...read, [...retry]], scope);
 }
 
-// see packages/commands/src/families/plan.ts (plan.bind requires an acquired identity; a recovery names the live holder it replaces)
+// see packages/commands/src/families/execution-entries.ts (workflow resume binds the running lifecycle)
 export function bindArgv(workflow: string, identity?: string): string[] {
-  return ["mstar", "plan", "bind", "--workflow", workflow, ...(identity === undefined ? [] : ["--session-id", identity])];
+  return ["mstar", "workflow", "resume", "--workflow", workflow, ...(identity === undefined ? [] : ["--session-id", identity])];
 }
 
 // One close argv per open finding: the refusal lists every issue, in order, and the
@@ -161,7 +158,7 @@ export function issueCloseArgvs(workflow: string, plan: string, issues: readonly
 // engine from generating the attestation this continuation is supposed to require.
 // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
 export function recoverArgv(workflow: string, prior: string): string[] {
-  return ["mstar", "session", "recover", "--workflow", workflow,
-    "--prior-session", prior, "--reason", "<text>", "--operation", "<id>", "--session-id", "<new-session-id>",
+  return ["mstar", "workflow", "resume", "--workflow", workflow, "--recover",
+    "--prior-session", prior, "--reason", "<text>", "--operation", "<id>",
     "--attestation", "<absolute-attestation.json>"];
 }

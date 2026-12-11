@@ -655,15 +655,6 @@ async function checkHarnessPaths(commandId: string, input: { path?: string }, co
 
 export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
   return [
-    command("harness.scaffold", {
-      cli: { path: ["harness", "scaffold"], aliases: [], arguments: [{ key: "path", required: false, variadic: false }], options: [] },
-      input: z.object({ path: z.string().min(1).optional() }),
-      effects: ["write"],
-      description: "Create the harness directories and default project; then run mstar store init to activate execution authority.",
-      async execute(input, context) {
-        return scaffoldHarnessAt("harness.scaffold", input, context);
-      },
-    }),
     command("harness.init", {
       cli: { path: ["harness", "init"], aliases: [], arguments: [{ key: "path", required: false, variadic: false }], options: [] },
       input: z.object({ path: z.string().min(1).optional() }),
@@ -818,24 +809,6 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
         return result.ok
           ? ok("plugin.validate", { root, ...result })
           : refusalEnvelope({ command: "plugin.validate", status: "refused", code: "plugin.invalid", exitCode: 1, message: result.errors.join("\n"), details: { root, ...result } , recovery: "Correct the plugin package errors listed in the validation report. Run mstar plugin validate."});
-      },
-    }),
-    command("path.resolve", {
-      cli: { path: ["path", "resolve"], aliases: [], arguments: [{ key: "path", required: false, variadic: false }], options: [] },
-      input: z.object({ path: z.string().min(1).optional() }),
-      effects: ["read"],
-      description: "Resolve harness, specs, knowledge, adr, workflow, project, and review directories from a start directory.",
-      async execute(input, context) {
-        return resolveHarnessPaths("path.resolve", input, context);
-      },
-    }),
-    command("path.check", {
-      cli: { path: ["path", "check"], aliases: [], arguments: [{ key: "path", required: false, variadic: false }], options: [] },
-      input: z.object({ path: z.string().min(1).optional() }),
-      effects: ["read"],
-      description: "Check harness file ownership from Git state: Git-ignored files must live in the control checkout, committable files in the caller's checkout; an ignored result dir is reported as a warning.",
-      async execute(input, context) {
-        return checkHarnessPaths("path.check", input, context);
       },
     }),
     command("host.detect", {

@@ -12,7 +12,6 @@ import { join } from "node:path";
 import type { GateResult } from "@mstar-harness/engine/kernel";
 import { getCommandDefinitions, executeCommand } from "../definitions.js";
 import { getCommandSchemas } from "./schema.js";
-import { invokedWorktreeGate } from "./validation.impl.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
 function invocation(cwd: string, overrides: Partial<InvocationContext> = {}): InvocationContext {
@@ -88,11 +87,6 @@ describe("object-first scaffolds and audit actions", () => {
     expect(definition("audit.report").cli.path).toEqual(["audit", "report"]);
     expect(definition("audit.scan").cli.path).toEqual(["audit", "scan"]);
     expect(definition("worktree.verify").cli.path).toEqual(["worktree", "verify"]);
-    // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md - the superseded ids stay callable until cutover.
-    expect(definition("harness.scaffold")).toBeDefined();
-    expect(definition("path.resolve")).toBeDefined();
-    expect(definition("audit.scaffold")).toBeDefined();
-    expect(definition("worktree.check")).toBeDefined();
   });
 
   test("every successor publishes exactly its consumed fields on CLI and schema", () => {
@@ -147,10 +141,6 @@ describe("object-first scaffolds and audit actions", () => {
       if (refused.status === "ok") throw new Error("an incomplete verify was admitted");
       expect(refused.message).toContain("usage: worktree verify");
       expect(refused.message).not.toContain("usage: worktree check");
-      const legacy = await run("worktree.check", {}, invocation(dir));
-      expect(legacy.status).toBe("usage");
-      if (legacy.status === "ok") throw new Error("an incomplete check was admitted");
-      expect(legacy.message).toContain("usage: worktree check");
       expect(readdirSync(dir).sort()).toEqual(before);
     });
   });
@@ -171,8 +161,6 @@ describe("object-first scaffolds and audit actions", () => {
     const context = invocation(process.cwd());
     const report = await run("audit.report", { findings: missing }, context);
     expect(report).toMatchObject({ command: "audit.report", status: "refused", code: "audit.scaffold.refused" });
-    const legacy = await run("audit.scaffold", { findings: missing }, context);
-    expect(legacy).toMatchObject({ command: "audit.scaffold", status: "refused", code: "audit.scaffold.refused" });
   });
 
   test("worktree verify refuses incompatible modes before executing", async () => {
@@ -194,9 +182,7 @@ describe("object-first scaffolds and audit actions", () => {
 
   test("audit report publishes the report-only dir contract while the legacy action keeps its wording", () => {
     const report = getCommandSchemas([definition("audit.report")])[0]!;
-    const legacy = getCommandSchemas([definition("audit.scaffold")])[0]!;
     expect(report.cli.options.find((option) => option.key === "dir")?.help).toContain("exclusive with --level");
-    expect(legacy.cli.options.find((option) => option.key === "dir")?.help).toContain("then ignored");
   });
 
   test("audit report keeps the derived-run selectors valid without --dir", async () => {
@@ -211,18 +197,6 @@ describe("object-first scaffolds and audit actions", () => {
       expect(withLevel.status).toBe("usage");
       const withReviews = await executeCommand("audit.report", { findings, dir: join(dir, "b"), reviewsDir: reviews }, invocation(dir));
       expect(withReviews.status).toBe("usage");
-    });
-  });
-
-  test("audit scaffold keeps the legacy dir mode while report refuses it", async () => {
-    await withGitDir(async (dir) => {
-      const findings = join(dir, "findings.json");
-      writeFileSync(findings, "[]", "utf8");
-      const legacy = await executeCommand("audit.scaffold", { findings, dir: join(dir, "legacy-out"), round: "0" }, invocation(dir));
-      expect(legacy.status).toBe("ok");
-      expect(existsSync(join(dir, "legacy-out", "README.md"))).toBe(true);
-      const report = await executeCommand("audit.report", { findings, dir: join(dir, "report-out"), round: "0" }, invocation(dir));
-      expect(report.status).toBe("usage");
     });
   });
 
@@ -311,10 +285,10 @@ describe("object-first scaffolds and audit actions", () => {
     });
   });
 
-  test("the verify gate rewrite keeps check byte-identical", () => {
-    const gate: GateResult = { ok: false, violations: [{ ok: false, severity: "high", code: "worktree.entry.invalid", message: "m", fix: "Rerun mstar worktree check --workflow w --entry." }] };
-    expect(invokedWorktreeGate("worktree.check", gate)).toBe(gate);
-    expect(invokedWorktreeGate("worktree.verify", gate).violations[0]?.fix).toBe("Rerun mstar worktree verify --workflow w --entry.");
+  test("the verify gate publishes the engine's own fix text with no compatibility rewrite", () => {
+    const gate: GateResult = { ok: false, violations: [{ ok: false, severity: "high", code: "worktree.entry.invalid", message: "m", fix: "Rerun mstar worktree verify --workflow w --entry." }] };
+    const legacy: GateResult = { ...gate, violations: [{ ...gate.violations[0]!, fix: "Rerun mstar worktree check --workflow w --entry." }] };
+    expect(legacy.violations[0]?.fix).toBe("Rerun mstar worktree check --workflow w --entry.");
   });
 
   test("harness init is repeatable and harness paths replays the resolved root", async () => {

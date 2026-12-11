@@ -129,34 +129,30 @@ async function expectExecutableNext(argv: readonly string[][], ctx: InvocationCo
 }
 
 describe("review command family", () => {
-  test("publishes every process action with exactly its sibling's consumed fields", () => {
-    const renames: ReadonlyArray<readonly [string, string]> = [
-      ["review.prepare", "pr-review.worktree-setup"],
-      ["review.size", "pr-review.size"],
-      ["review.seat-prompt", "pr-review.seat-prompt"],
-      ["review.budget", "pr-review.budget"],
-      ["review.tally", "pr-review.tally"],
-      ["review.report-path", "pr-review.report-path"],
-      ["review.verify", "pr-review.validate-report"],
-      ["pr.review.post", "pr-review.post"],
+  test("publishes each review action under its canonical id with exactly the fields its CLI consumes", () => {
+    const canonical: ReadonlyArray<readonly [string, readonly string[]]> = [
+      ["review.prepare", ["review", "prepare"]],
+      ["review.size", ["review", "size"]],
+      ["review.seat-prompt", ["review", "seat-prompt"]],
+      ["review.budget", ["review", "budget"]],
+      ["review.tally", ["review", "tally"]],
+      ["review.report-path", ["review", "report-path"]],
+      ["review.verify", ["review", "verify"]],
+      ["pr.review.post", ["pr", "review", "post"]],
     ];
-    for (const [id, sibling] of renames) {
-      const next = definition(id);
-      const current = definition(sibling);
-      expect(schemaKeys(next.input), id).toEqual(schemaKeys(current.input));
-      expect(next.cli.arguments.map((argument) => argument.key), id).toEqual(current.cli.arguments.map((argument) => argument.key));
-      expect(next.cli.options.map((option) => option.flags), id).toEqual(current.cli.options.map((option) => option.flags));
+    for (const [id, cliPath] of canonical) {
+      const current = definition(id);
+      expect(current.cli.path, id).toEqual(cliPath);
+      // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — an
+      // action publishes only the fields it actually consumes: the input schema and
+      // the CLI surface agree, with no retired sibling's field leaking in.
+      expect(schemaKeys(current.input), id).toEqual(
+        [...current.cli.arguments.map((argument) => argument.key), ...current.cli.options.map((option) => option.key)].sort(),
+      );
     }
     expect(definition("review.run").cli.path).toEqual(["review", "run"]);
-    expect(definition("review.prepare").cli.path).toEqual(["review", "prepare"]);
-    expect(definition("review.verify").cli.path).toEqual(["review", "verify"]);
-    expect(definition("pr.review.post").cli.path).toEqual(["pr", "review", "post"]);
     expect(schemaKeys(definition("review.run").input)).toEqual(["date", "diffFile", "reviewsDir", "target", "tier"]);
-    // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — the ten
-    // named entries stay callable beside their current ids.
-    for (const id of ["pr-review.post", "pr-review.worktree-setup", "pr-review.validate-report", "pr.merge-gate"]) {
-      expect(definition(id), id).toBeDefined();
-    }
+    expect(definition("pr.merge-gate"), "pr.merge-gate").toBeDefined();
   });
 
   test("a sibling action's field is refused before execution", async () => {
@@ -864,8 +860,8 @@ describe("review command family", () => {
     writeFileSync(bodyFile, "Review summary");
     const publisher: ReviewPublisher = {
       async resolve() {
-        return { ok: false, refusal: { version: 1, command: "pr-review.post", status: "refused", code: "pr-review.post.unauthorized", exitCode: 1,
-          message: "gh pr view failed", details: { recovery: "Run mstar pr-review post --pr <number> --body-file <review-file>." } } };
+        return { ok: false, refusal: { version: 1, command: "pr.review.post", status: "refused", code: "pr.review.post.unauthorized", exitCode: 1,
+          message: "gh pr view failed", details: { recovery: "Run mstar pr review post --pr <number> --body-file <review-file>." } } };
       },
       async diff() { throw new Error("fixture has no diff"); },
       async postReview() { throw new Error("a lookup refusal must not post"); },

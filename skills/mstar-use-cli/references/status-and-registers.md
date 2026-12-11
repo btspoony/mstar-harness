@@ -32,7 +32,7 @@ Complete synthetic `CaptureInput` example (adapt evidence, timestamp and semanti
 
 ## The execution authority and its historical import sources
 
-ACTIVE root/workflow/plan/merge-exclusion/session authority is `{HARNESS_DIR}/store.db` (`execution_*`), read through `mstar status validate` / `mstar plan show` and written only through public workflow/plan verbs.
+ACTIVE root/workflow/plan/merge-exclusion/session authority is `{HARNESS_DIR}/store.db` (`execution_*`), read through `mstar status validate` / `mstar plan status` and written only through public workflow/plan verbs.
 The object-first execution entries compose the verbs above: `plan run`, `plan status`, `plan done`, `workflow status`, `workflow resume`, `workflow close` and `workflow cleanup`; the superseded ids stay callable until the cutover. The files below are **read-only history**: execution state is active-only, so no importer reads them. Public persist and engine `ArtifactKind` accept `review` and `json` only.
 
 The two retained import files — root `{HARNESS_DIR}/status.json` and workflow `{WORKFLOW_DIR}/<workflow-id>/snapshot.json` — and what each one holds (root registry; one lifecycle's blocks) → **`mstar-project-governance`** `mstar-project-governance/references/migration-source-shapes.md`.
@@ -65,7 +65,7 @@ Closing one finished lifecycle is a single verb whose work has a fixed order:
 
 ```sh
 # the coordinator's own reference plus the workflow's full execution token
-mstar status workflow-close --workflow <id> --session-ref <wire> \
+mstar workflow close --workflow <id> --session-ref <wire> \
   --expect <full-execution-token> --operation <id> --reason <text> [--harness <absolute-path>] [--json]
 ```
 
@@ -80,10 +80,10 @@ Failure between steps 2 and 3 is reported as a partial close. A re-run finishes 
 
 ## Lifecycle reopen
 
-A `failed` or `stopped` lifecycle returns to `running` on the SAME id through `mstar workflow reopen`; a `completed` lifecycle is never reopened and keeps `workflow.reopen-completed` with no override:
+A `failed` or `stopped` lifecycle returns to `running` on the SAME id through `mstar workflow resume`; a `completed` lifecycle is never reopened and keeps `workflow.reopen-completed` with no override:
 
 ```sh
-mstar workflow reopen --workflow <id> --reason <text> [--attestation <absolute-json>] \
+mstar workflow resume --workflow <id> --reason <text> [--attestation <absolute-json>] \
   [--expect <terminal-token>] [--operation <id>] [--harness <absolute-path>]
 ```
 
@@ -91,7 +91,7 @@ The header keeps its identity anchors, plan rows, session rows and retained oper
 
 ## Lifecycle discard
 
-`mstar workflow discard --workflow <id> --reason <text> [--operation <id>] [--expect <revision>]` deletes one terminal lifecycle's execution rows. The header must be `completed`/`failed`/`stopped` and unregistered; a `completed` lifecycle is deleted only after the discard re-reads the promotion its close proved: a `development` plan needs the close's delivery evidence (`consultDeliveryEvidence` returns no violation) plus every row `Done`; an `iteration` needs every row `Done` with a `completion` record (QC + PM Acceptance); a `verification/report-only` plan needs a non-empty registered `completion_policy` plus every row `Done` with a `completion` record; `failed`/`stopped` needs no promotion. The delete and the discard's own replay receipt commit in one transaction, so an identical retry replays and a different operation id answers `workflow.discard-unknown` once the header is gone. Git documents and collaboration work items are untouched. Refusals: `workflow.discard-not-terminal` → finish through `mstar status workflow-close`; `workflow.discard-promotion-missing` → only a missing `delivery.compound` on a `development` lifecycle is recoverable, recorded with `mstar workflow evidence --workflow <id> --file <absolute-json> --reason <text>` (the payload's `reason` member is required when the outcome is `skipped`); a row `status`/`completion` gap, an unregistered `delivery_kind`, a missing branch anchor and an absent `completion_policy` have no mutating recovery on a terminal header — preserve the header and escalate; `workflow.discard-composite-open` → abandon the listed composite; `execution.header-revision-conflict` → re-read `status validate` and retry with its revision.
+`mstar workflow cleanup --workflow <id> --reason <text> [--operation <id>] [--expect <revision>]` deletes one terminal lifecycle's execution rows. The header must be `completed`/`failed`/`stopped` and unregistered; a `completed` lifecycle is deleted only after the discard re-reads the promotion its close proved: a `development` plan needs the close's delivery evidence (`consultDeliveryEvidence` returns no violation) plus every row `Done`; an `iteration` needs every row `Done` with a `completion` record (QC + PM Acceptance); a `verification/report-only` plan needs a non-empty registered `completion_policy` plus every row `Done` with a `completion` record; `failed`/`stopped` needs no promotion. The delete and the discard's own replay receipt commit in one transaction, so an identical retry replays and a different operation id answers `workflow.discard-unknown` once the header is gone. Git documents and collaboration work items are untouched. Refusals: `workflow.discard-not-terminal` → finish through `mstar workflow close`; `workflow.discard-promotion-missing` → only a missing `delivery.compound` on a `development` lifecycle is recoverable, recorded with `mstar workflow evidence --workflow <id> --file <absolute-json> --reason <text>` (the payload's `reason` member is required when the outcome is `skipped`); a row `status`/`completion` gap, an unregistered `delivery_kind`, a missing branch anchor and an absent `completion_policy` have no mutating recovery on a terminal header — preserve the header and escalate; `workflow.discard-composite-open` → abandon the listed composite; `execution.header-revision-conflict` → re-read `status validate` and retry with its revision.
 
 ## Open items: the collaboration issue lane
 
@@ -99,7 +99,7 @@ Open findings are issues in the repository's collaboration lane (`collaboration.
 
 - **Capture** is plan-scoped (`mstar plan issue-add`; `--session-ref`/`--operation` under the caller's independently acquired `--session-id`/`sessionId`, the execution token supplied only as an explicit constraint — on plan operations an omitted one is derived by the engine from the plan's own read; the report names the DB-assigned issue ids and revisions) or unscoped (`mstar issue add`). A recurrence appends an occurrence to the existing issue instead of opening a second one.
 - **Close** is a separate authorized act with a terminal disposition: `mstar plan issue-close` on the plan's own linked issue (`--issue`, `--disposition`, `--expect-issue`), or `mstar issue close|waive|duplicate|supersede` unscoped. Each mutation is CAS-guarded by the issue revision.
-- **Removed plan aliases:** residual-add/residual-close are absent, not a compatibility/refusal path. Use issue-add/issue-close under the coordinator; no second findings store. Status backlog-register/backlog-close retain their independently documented refusal surface.
+- **Removed plan aliases:** residual-add/residual-close are absent, not a compatibility/refusal path. Use issue-add/issue-close under the coordinator; no second findings store. The retired backlog verbs retain their independently documented refusal surface.
 - **Reading is not a rollup of the registers.** `mstar status tech-debt` prints the collaboration lane's open-issue rollup and `mstar status findings-cleanup <plan-id>` enforces the plan's mode over its **linked open issues**; a missing, corrupt or staged lane refuses (exit 1) instead of reporting an empty rollup.
 
 ## Store lifecycle: migration, activation, retirement

@@ -124,8 +124,18 @@ describe("uncoded throws reach the shared classifier from each family", () => {
     expect(aborted).toMatchObject({ status: "error", code: "command.cancelled", ...cancelled, message: "cancelled" });
   });
 
-  test("pr-review.seat-prompt publishes the failure facts", async () => {
-    const { uncoded, aborted } = await run("pr-review.seat-prompt", { stage: "1", domain: "review", seat: "one" });
+  test("review.seat-prompt publishes the failure facts", async () => {
+    const { ctx } = fixture();
+    await installUncodedProbe();
+    uncodedFlag = true;
+    let uncoded;
+    let aborted;
+    try {
+      uncoded = await executeCommand("review.seat-prompt", { stage: "1", domain: "review", seat: "one" }, ctx);
+      aborted = await executeCommand("review.seat-prompt", { stage: "1", domain: "review", seat: "one" }, { ...ctx, signal: AbortSignal.abort() });
+    } finally {
+      uncodedFlag = false;
+    }
     expect(uncoded).toMatchObject({ status: "error", code: "command.internal", ...facts });
     expect(aborted).toMatchObject({ status: "error", code: "command.cancelled", ...cancelled, message: "cancelled" });
   });

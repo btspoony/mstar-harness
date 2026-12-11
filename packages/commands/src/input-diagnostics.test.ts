@@ -49,13 +49,13 @@ describe("executeCommand input diagnostics", () => {
   // definition.input.safeParse itself, so these cases prove the canonical
   // admission envelope — not a handler's own recovery path.
   test("enum schema rejection names the CLI flag, accepted values, and received value", async () => {
-    const envelope = await executeCommand("workflow.register", { deliveryKind: "pr" }, context());
+    const envelope = await executeCommand("plan.run", { deliveryKind: "pr" }, context());
     expect(envelope.status).toBe("usage");
     if (envelope.status !== "usage") throw new Error("expected usage envelope");
     expect(at(usageDiagnostics(envelope), "deliveryKind")).toMatchObject({
       code: "invalid_value", expected: "development | verification/report-only", received: "pr",
     });
-    expect(envelope.details?.helpRoute).toBe("mstar workflow register --help");
+    expect(envelope.details?.helpRoute).toBe("mstar plan run --help");
   });
 
   test("two identical violations at different object paths keep distinct safe paths in one grouped response", async () => {
@@ -160,29 +160,29 @@ describe("session selector admission", () => {
   // must carry the same factory metadata as every other usage refusal, with the
   // code and exit unchanged.
   test("an empty session selector is rejected with the shared usage shape", async () => {
-    const envelope = await executeCommand("plan.bind", { sessionId: "" }, context());
+    const envelope = await executeCommand("workflow.resume", { sessionId: "" }, context());
     expect(envelope).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
     if (envelope.status !== "usage") throw new Error("expected usage envelope");
     expect(at(usageDiagnostics(envelope), "sessionId")).toMatchObject({ expected: "non-empty string", received: '""' });
     expect(envelope.details).toMatchObject({
-      helpRoute: "mstar plan bind --help",
-      recovery: expect.stringContaining("mstar plan bind --help"),
+      helpRoute: "mstar workflow resume --help",
+      recovery: expect.stringContaining("mstar workflow resume --help"),
     });
   });
 
   test("a whitespace session selector is rejected the same way", async () => {
-    const envelope = await executeCommand("plan.bind", { sessionId: "   " }, context());
+    const envelope = await executeCommand("workflow.resume", { sessionId: "   " }, context());
     expect(envelope).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
     if (envelope.status !== "usage") throw new Error("expected usage envelope");
     expect(at(usageDiagnostics(envelope), "sessionId")).toMatchObject({ expected: "non-empty string", received: '"   "' });
   });
 
   test("a non-string session selector names the received type", async () => {
-    const envelope = await executeCommand("plan.bind", { sessionId: 42 }, context());
+    const envelope = await executeCommand("workflow.resume", { sessionId: 42 }, context());
     expect(envelope).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
     if (envelope.status !== "usage") throw new Error("expected usage envelope");
     expect(at(usageDiagnostics(envelope), "sessionId")).toMatchObject({ expected: "non-empty string", received: "number" });
-    expect(envelope.details).toMatchObject({ helpRoute: "mstar plan bind --help" });
+    expect(envelope.details).toMatchObject({ helpRoute: "mstar workflow resume --help" });
   });
 });
 

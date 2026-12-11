@@ -92,7 +92,7 @@ function parseKind(kind: unknown, command: string): PersistKind | CommandEnvelop
 function readPayload(input: string | undefined, file: string | undefined, cwd: string, command: string): string | CommandEnvelope<never> {
   if (input !== undefined && file !== undefined) return refusalEnvelope({ command: command, status: "usage", code: "command.invalid-input", exitCode: 2, message: "input and file are mutually exclusive" });
   if (input !== undefined) return input;
-  if (file === undefined) return refusalEnvelope({ command: command, status: "usage", code: "command.invalid-input", exitCode: 2, message: "provide input or file; protocol stdin is never read implicitly" });
+  if (file === undefined) return refusalEnvelope({ command: command, status: "usage", code: "command.invalid-input", exitCode: 2, message: "input or file is required; protocol stdin is never read implicitly" });
   const requested = resolveCliPath(file, cwd);
   if (!existsSync(requested)) return refusalEnvelope({ command: command, status: "refused", code: "persist.input-file-not-found", exitCode: 1, message: `persist payload file not found: ${requested}`, recovery: "Make the payload file readable at the reported path, then run mstar persist write review --key <key> --file <path> to retry." });
   try {

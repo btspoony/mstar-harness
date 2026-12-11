@@ -10,7 +10,7 @@
  * - an ACTIVE store answers `resolveExecutionReadRoute` / `resolveCurrentAuthority`
  *   / `readExecutionSource` from the execution DB;
  * - a store that is ABSENT refuses `store.not-initialized` with the TWO-path
- *   bootstrap recovery (`mstar harness scaffold` + `mstar store init` for a
+ *   bootstrap recovery (`mstar harness init` + `mstar store init` for a
  *   genuinely empty workspace, or `mstar store init --discard-legacy` for a
  *   workspace holding historical file state) — never leftover JSON;
  * - a store that is PRESENT but not ACTIVE (`legacy`/`staged`) refuses
@@ -133,7 +133,7 @@ describe("execution-route \u2014 every non-ACTIVE store is a typed refusal with 
     ]) {
       const refusal = await refusalOf(run);
       expect(refusal.code).toBe("store.not-initialized");
-      expect(refusal.message).toContain("mstar harness scaffold");
+      expect(refusal.message).toContain("mstar harness init");
       expect(refusal.message).toContain("mstar store init");
       expect(refusal.message).toContain("mstar store init --discard-legacy");
       expect(refusal.message).toContain("pre-activation file route is retired");

@@ -1195,7 +1195,7 @@ export async function resolveSddExecutionContext(input: SddExecutionContext): Pr
           "sdd.context.plan-not-registered",
           `plan "${planId}" has no active registered workflow row in the control harness's ACTIVE execution authority \u2014 ` +
             "on the normal plan route, SDD execution requires a registered running workflow row (plan-workflow-lifecycle contract \u00a76 S2; a retained terminal row is history, never registration evidence): " +
-            "register it with `mstar workflow register --workflow <id> --plan-id <id> --plan-title <title> --plan-file <path> " +
+            "register it with `mstar plan run --plan-file <absolute-plan.md> " +
             `--delivery-kind <${WORKFLOW_DELIVERY_KINDS.join("|")}> ...` +
             "`, then retry \u2014 registration is create-only and preserves prior state; " +
             "re-running the same register command completes an interrupted registration without duplicating identity",

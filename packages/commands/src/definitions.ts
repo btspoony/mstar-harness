@@ -2,7 +2,6 @@ import { commandEnvelopeSchema } from "./envelope.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "./types.js";
 import { CommandDefinitionError, admitCommandInput, payloadComposedSchema, validateCommandDefinitions } from "./admission.js";
 import { getStatusCommandDefinitions } from "./families/status.js";
-import { getCoordinationChecksCommandDefinitions } from "./families/coordination-checks.js";
 import { getPersistCommandDefinitions } from "./families/persist.js";
 import { getPlanCommandDefinitions } from "./families/plan.js";
 import { getExecutionEntryCommandDefinitions } from "./families/execution-entries.js";
@@ -19,7 +18,6 @@ import { getIssueSyncCommandDefinitions } from "./families/issue-sync.js";
 import { getSddCommandDefinitions } from "./families/sdd.js";
 import { getValidationCommandDefinitions } from "./families/validation.js";
 import { getAuditCommandDefinitions } from "./families/audit.js";
-import { getPrReviewCommandDefinitions } from "./families/pr-review.js";
 import { getReviewCommandDefinitions } from "./families/review.js";
 import { getPrCommandDefinitions } from "./families/pr.js";
 import { getProcessCommandDefinitions } from "./families/process.js";
@@ -49,7 +47,6 @@ export { commandEnvelopeSchema };
 const catalogWithoutSchema: CommandDefinition[] = [
   ...getStatusCommandDefinitions(),
   ...getPersistCommandDefinitions(),
-  ...getCoordinationChecksCommandDefinitions(),
   ...getPlanCommandDefinitions(),
   ...getExecutionEntryCommandDefinitions(),
   ...getSessionCommandDefinitions(),
@@ -65,7 +62,6 @@ const catalogWithoutSchema: CommandDefinition[] = [
   ...getSddCommandDefinitions(),
   ...getAuditCommandDefinitions(),
   ...getValidationCommandDefinitions(),
-  ...getPrReviewCommandDefinitions(),
   ...getReviewCommandDefinitions(),
   ...getPrCommandDefinitions(),
   ...getProcessCommandDefinitions(),

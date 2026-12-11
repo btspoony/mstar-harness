@@ -10,7 +10,7 @@ applies_when:
   - "Dispatching leaf implementers across several concurrent track worktrees"
   - "A dispatched task edits a package whose contract another track has already changed"
   - "A woody agent must write files (not just run commands) in a worktree that is not the primary checkout"
-  - "Writing delivery evidence for `mstar plan complete`"
+  - "Writing delivery evidence for `mstar plan done`"
 tags:
   - git-worktree
   - parallel-dispatch

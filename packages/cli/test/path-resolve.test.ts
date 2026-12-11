@@ -1,5 +1,5 @@
-/**
- * CLI `mstar path resolve` — {HARNESS_DIR} + {SPECS_DIR} + {WORKFLOW_DIR} +
+/** see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md —
+ * CLI `mstar harness paths` — {HARNESS_DIR} + {SPECS_DIR} + {WORKFLOW_DIR} +
  * {PROJECT_DIR} resolution wrapper.
  *
  * Thin wrapper over engine `path.resolveHarnessDir` + `path.resolveSpecsDir`
@@ -8,7 +8,7 @@
  * compass ruling 4 — the v3 workflow/project dirs join the path-symbol SSOT):
  * - Exit 0 returns resolved directories in a structured CLI envelope.
  * - Refusal with guidance when no harness dir resolves from the start dir.
- * - Specs resolution is read-only: `mstar path resolve` never creates the
+ * - Specs resolution is read-only: `mstar harness paths` never creates the
  *   `<repoRoot>/.agents/specs/` fallback as a side effect.
  *
  * Each case runs the real CLI as a subprocess against a temp fixture tree.
@@ -57,7 +57,7 @@ function data(result: RunResult): NonNullable<PathEnvelope["data"]> {
 }
 
 function runResolve(args: string[], env?: Record<string, string | undefined>): RunResult {
-  return runCli(["path", "resolve", ...args], env === undefined ? {} : { env });
+  return runCli(["harness", "paths", ...args], env === undefined ? {} : { env });
 }
 
 /** why: Empty temp root (realpath'd: the CLI reports physical paths on macOS, where
@@ -80,7 +80,7 @@ function gitInit(root: string): void {
   execFileSync("git", ["-C", root, "-c", "user.email=f@f", "-c", "user.name=f", "commit", "-q", "--allow-empty", "-m", "init"], { stdio: "ignore" });
 }
 
-describe("mstar path resolve — harness/specs dir resolution", () => {
+describe("mstar harness paths — harness/specs dir resolution", () => {
   test(".mstar/ present → exit 0, prints harness + specs dirs", () => {
     withRoot((root) => {
       gitInit(root);
@@ -88,7 +88,7 @@ describe("mstar path resolve — harness/specs dir resolution", () => {
       writeFileSync(join(root, ".mstar", "specs", "adr.md"), "# ADR\n");
       const result = runResolve([root]);
       expect(result.exitCode).toBe(0);
-      expect(envelope(result)).toMatchObject({ command: "path.resolve", status: "ok" });
+      expect(envelope(result)).toMatchObject({ command: "harness.paths", status: "ok" });
       expect(data(result).harnessDir).toBe(join(root, ".mstar"));
       expect(data(result).specsDir).toBe(join(root, ".agents", "specs"));
     });
@@ -241,7 +241,7 @@ describe("mstar path resolve — harness/specs dir resolution", () => {
   });
 });
 
-describe("mstar path resolve — collaboration diagnostic", () => {
+describe("mstar harness paths — collaboration diagnostic", () => {
   test("path resolve discloses collaboration selection (main and linked) without creating a database", () => {
     const home = mkdtempSync(join(tmpdir(), "mstar-collab-home-"));
     try {
@@ -332,7 +332,7 @@ describe("mstar path check — verdict from Git state", () => {
       commitIgnore(root, TRACKED_RESULTS_IGNORE);
       mkdirSync(join(root, ".mstar"), { recursive: true });
       const worktree = addWorktree(root, root);
-      const result = runCli(["path", "check"], { cwd: worktree });
+      const result = runCli(["harness", "paths", "--check"], { cwd: worktree });
       expect(result.exitCode).toBe(0);
       expect(data(result).trackedHarness).toBe(join(realpathSync(worktree), ".mstar"));
       expect(data(result).specsDir).toBe(join(realpathSync(worktree), ".agents", "specs"));
@@ -346,10 +346,10 @@ describe("mstar path check — verdict from Git state", () => {
       writeFileSync(join(root, ".gitignore"), ".mstar/\n");
       mkdirSync(join(root, ".mstar", "specs"), { recursive: true });
       writeFileSync(join(root, ".mstar", "specs", "spec.md"), "# spec\n");
-      const result = runCli(["path", "check"], { cwd: root });
+      const result = runCli(["harness", "paths", "--check"], { cwd: root });
       expect(result.exitCode).toBe(0);
       const okEnvelope = envelope(result);
-      expect(okEnvelope).toMatchObject({ command: "path.check", status: "ok", code: "path.check.ok" });
+      expect(okEnvelope).toMatchObject({ command: "harness.paths", status: "ok", code: "harness.paths.ok" });
       expect(data(result).ok).toBe(true);
       expect(data(result).findings).toEqual([]);
       // why: `.mstar/specs` is no longer a result dir; the tracked default wins.
@@ -368,7 +368,7 @@ describe("mstar path check — verdict from Git state", () => {
       writeFileSync(join(root, ".mstar", "knowledge", "kb.md"), "# kb\n");
       mkdirSync(join(root, ".mstar", "adr"), { recursive: true });
       writeFileSync(join(root, ".mstar", "adr", "0001.md"), "# adr\n");
-      const result = runCli(["path", "check"], { cwd: root });
+      const result = runCli(["harness", "paths", "--check"], { cwd: root });
       expect(result.exitCode).toBe(0);
       expect(data(result).ok).toBe(true);
       expect(data(result).findings).toEqual([]);
@@ -389,12 +389,12 @@ describe("mstar path check — verdict from Git state", () => {
       writeFileSync(join(root, ".mstar", "plans", "20260808-x.md"), "# plan\n");
       mkdirSync(join(root, "docs", "adr"), { recursive: true });
       writeFileSync(join(root, "docs", "adr", "0001.md"), "# adr\n");
-      const ignored = runCli(["path", "check", ".mstar/plans"], { cwd: root });
+      const ignored = runCli(["harness", "paths", "--check", ".mstar/plans"], { cwd: root });
       expect(ignored.exitCode).toBe(0);
       expect(envelope(ignored).status).toBe("ok");
       expect(data(ignored).warnings ?? []).toEqual([]);
 
-      const okDir = runCli(["path", "check", "docs/adr"], { cwd: root });
+      const okDir = runCli(["harness", "paths", "--check", "docs/adr"], { cwd: root });
       expect(okDir.exitCode).toBe(0);
       expect(data(okDir).ok).toBe(true);
       expect(data(okDir).warnings).toEqual([]);
@@ -407,7 +407,7 @@ describe("mstar path check — verdict from Git state", () => {
       writeFileSync(join(root, ".gitignore"), ".mstar/\n");
       mkdirSync(join(root, ".mstar", "specs"), { recursive: true });
       writeFileSync(join(root, ".mstar", "specs", "0001.md"), "# spec\n");
-      const result = runCli(["path", "check", ".mstar/specs/0001.md"], { cwd: root });
+      const result = runCli(["harness", "paths", "--check", ".mstar/specs/0001.md"], { cwd: root });
       expect(result.exitCode).toBe(0);
       expect(data(result).warnings ?? []).toEqual([]);
     });
@@ -416,7 +416,7 @@ describe("mstar path check — verdict from Git state", () => {
   test("outside any Git checkout the named probe refuses as path.unverifiable", () => {
     withRoot((root) => {
       mkdirSync(join(root, "docs", "adr"), { recursive: true });
-      const result = runCli(["path", "check", "docs/adr"], { cwd: root });
+      const result = runCli(["harness", "paths", "--check", "docs/adr"], { cwd: root });
       expect(result.exitCode).toBe(1);
       expect(envelope(result).code).toBe("path.unverifiable");
     });
@@ -435,7 +435,7 @@ describe("mstar path check — verdict from Git state", () => {
       // Committable results live in the caller's checkout (the branch it carries).
       mkdirSync(join(worktree, ".mstar", "specs"), { recursive: true });
       writeFileSync(join(worktree, ".mstar", "specs", "0001.md"), "# spec\n");
-      const result = runCli(["path", "check"], { cwd: worktree });
+      const result = runCli(["harness", "paths", "--check"], { cwd: worktree });
       expect(result.exitCode).toBe(0);
       expect(realpathSync(data(result).trackedHarness!)).toBe(realpathSync(join(worktree, ".mstar")));
       expect(realpathSync(data(result).processHarness!)).toBe(realpathSync(join(control, ".mstar")));
@@ -452,7 +452,7 @@ describe("mstar path check — verdict from Git state", () => {
       commitIgnore(control, TRACKED_RESULTS_IGNORE);
       const worktree = addWorktree(root, control);
       mkdirSync(join(worktree, ".mstar", "plans"), { recursive: true });
-      const result = runCli(["path", "check", join(worktree, ".mstar", "plans")], { cwd: worktree });
+      const result = runCli(["harness", "paths", "--check", join(worktree, ".mstar", "plans")], { cwd: worktree });
       expect(result.exitCode).toBe(1);
       expect(envelope(result).code).toBe("path.process-outside-control");
     });
@@ -467,7 +467,7 @@ describe("mstar path check — verdict from Git state", () => {
       const worktree = addWorktree(root, control);
       mkdirSync(join(control, ".mstar", "specs"), { recursive: true });
       writeFileSync(join(control, ".mstar", "specs", "0001.md"), "# spec\n");
-      const result = runCli(["path", "check", join(control, ".mstar", "specs")], { cwd: worktree });
+      const result = runCli(["harness", "paths", "--check", join(control, ".mstar", "specs")], { cwd: worktree });
       expect(result.exitCode).toBe(1);
       expect(envelope(result).code).toBe("path.result-outside-worktree");
     });

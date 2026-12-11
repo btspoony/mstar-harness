@@ -98,8 +98,8 @@ describe("recovery executability", () => {
 
   test("does not end a candidate at the dot inside a path value", () => {
     const surface = extractCliGrammar();
-    expect(recoveryFailure("Run mstar plan complete --workflow wf --plan p --file /tmp/evidence.json --bogus", surface)).toMatch(/unsupported option --bogus/);
-    expect(recoveryFailure("Run mstar plan complete --workflow wf --plan p --file /tmp/evidence.json", surface)).toBeUndefined();
+    expect(recoveryFailure("Run mstar plan done --workflow wf --plan p --file /tmp/evidence.json --bogus", surface)).toMatch(/unsupported option --bogus/);
+    expect(recoveryFailure("Run mstar plan done --workflow wf --plan p --file /tmp/evidence.json", surface)).toBeUndefined();
   });
 });
 
@@ -209,14 +209,14 @@ describe("recovery executability at the repository gate", () => {
   test("rejects a malformed empty-suffix concatenation arm", () => {
     // see scripts/lint-refusal-quality.ts (RECOVERY_EMPTY): the empty suffix is a real
     // command (`--workflow` with no value), not an unreachable representative.
-    const findings = failures(envelope('recovery: "Run mstar plan bind --workflow" + (condition ? "" : " wf")'));
+    const findings = failures(envelope('recovery: "Run mstar worktree register --workflow" + (condition ? "" : " wf")'));
     expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
     expect(findings[0]?.reason).toMatch(/option value for --workflow/);
   });
 
   test("rejects a malformed empty/nullish concatenation arm", () => {
     // see scripts/lint-refusal-quality.ts (coalescing texts): `??` keeps an empty left operand while the sibling outcome is nullish.
-    const findings = failures(envelope('recovery: "Run mstar plan bind --workflow" + ((condition ? "" : undefined) ?? " wf")'));
+    const findings = failures(envelope('recovery: "Run mstar worktree register --workflow" + ((condition ? "" : undefined) ?? " wf")'));
     expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
     expect(findings[0]?.reason).toMatch(/option value for --workflow/);
   });
@@ -344,7 +344,7 @@ describe("recovery executability at the repository gate", () => {
   test("rejects a required option left without a value by the `--` terminator", () => {
     // see scripts/lint-refusal-quality.ts (ARGV_CLASS): a terminator is never an option value,
     // so this recovery is as unexecutable as a missing positional and must reach this gate.
-    const findings = failures(envelope('recovery: "Run mstar plan bind --workflow --"'));
+    const findings = failures(envelope('recovery: "Run mstar worktree register --workflow --"'));
     expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
     expect(findings[0]?.reason).toMatch(/option value for --workflow/);
   });
@@ -356,7 +356,7 @@ describe("recovery executability at the repository gate", () => {
   });
 
   test("rejects an unknown flag after a dotted path value", () => {
-    const findings = failures(envelope('recovery: "Run mstar plan complete --workflow wf --plan p --file /tmp/evidence.json --bogus"'));
+    const findings = failures(envelope('recovery: "Run mstar plan done --workflow wf --plan p --file /tmp/evidence.json --bogus"'));
     expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
     expect(findings[0]?.reason).toMatch(/unsupported option --bogus/);
   });
@@ -656,7 +656,7 @@ describe("refusal quality scanner", () => {
           case "paused":
             return \`Resume the lifecycle first with mstar workflow lifecycle --workflow \${workflow} --status running, then retry mstar session run --workflow \${workflow} --role coordinator <argv>.\`;
           case "unregistered":
-            return "Register the workflow first with mstar workflow register.";
+            return "Start the iteration with mstar iteration run --compass <compass.md>.";
           default:
             return "Inspect the binding state with mstar status validate.";
         }
@@ -672,20 +672,20 @@ describe("refusal quality scanner", () => {
       const holderList = "a, b";
       const recovery = flag ? \`Add every listed session (\${holderList}) and retry.\` : undefined;
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: recovery ?? (flag ? "Run mstar status validate." : "Register a new lifecycle through mstar workflow register.") });
+        recovery: recovery ?? (flag ? "Run mstar status validate." : "Start a new lifecycle with mstar iteration run --compass <compass.md>.") });
     `, "packages/commands/src/fixture.ts");
     expect(findings).toEqual([]);
   });
 
   test("expands a declared closed-value interpolation over every value", () => {
     const proven = scanSource(`
-      const verbUsage = flag ? "worktree verify" : "worktree check";
+      const verbUsage = flag ? "worktree verify" : "plan status";
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: \`Rerun mstar \${verbUsage} --plan <plan-id>.\` });
     `, "packages/commands/src/fixture.ts");
     expect(proven).toEqual([]);
     const broken = scanSource(`
-      const verbUsage = flag ? "worktree verify" : "worktree check";
+      const verbUsage = flag ? "worktree verify" : "plan status";
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: \`Rerun mstar \${verbUsage} --bogus.\` });
     `, "packages/commands/src/fixture.ts");
@@ -706,7 +706,7 @@ describe("refusal quality scanner", () => {
 
   test("fails closed when a destructured parameter shadows a declared value", () => {
     const source = `
-      const verbUsage = flag ? "worktree verify" : "worktree check";
+      const verbUsage = flag ? "worktree verify" : "plan status";
       function scoped({ verbUsage }: { verbUsage: string }) {
         refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked",
           recovery: \`Rerun mstar \${verbUsage} --plan <plan-id>.\` });
@@ -717,14 +717,14 @@ describe("refusal quality scanner", () => {
 
   test("resolves a declared interpolation through its lexical immutable binding", () => {
     const mutable = scanSource(`
-      let verbUsage = "worktree check";
+      let verbUsage = "worktree verify";
       verbUsage = "worktree bogus";
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: \`Rerun mstar \${verbUsage} --plan <plan-id>.\` });
     `, "packages/commands/src/fixture.ts");
     expect(mutable.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
     const shadowed = scanSource(`
-      const verbUsage = "worktree check --bogus";
+      const verbUsage = "worktree verify --bogus";
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: \`Rerun mstar \${verbUsage} --plan <plan-id>.\` });
     `, "packages/commands/src/fixture.ts");
@@ -891,7 +891,7 @@ describe("refusal quality scanner", () => {
       function outer(runtimeRecovery: string) {
         refused(runtimeRecovery);
       }
-      refused("Register the workflow first with mstar workflow register.");
+      refused("Start the iteration with mstar iteration run --compass <compass.md>.");
     `, "packages/commands/src/fixture.ts");
     expect(findings.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
     expect(findings[0]?.line).toBe(7);
@@ -924,7 +924,7 @@ describe("refusal quality scanner", () => {
     expect(scan(`"" || "Run mstar status validate."`)).toEqual([]);
     expect(scan(`"   " ?? "Run mstar status validate."`).map(({ classification }) => classification)).toEqual(["missing-recovery"]);
     expect(scan(`(flag ? "" : undefined) ?? "Run mstar status validate."`).map(({ classification }) => classification)).toEqual(["missing-recovery"]);
-    expect(scan(`(flag ? "" : "Run mstar status validate.") || "Register the workflow first with mstar workflow register."`)).toEqual([]);
+    expect(scan(`(flag ? "" : "Run mstar status validate.") || "Start the iteration with mstar iteration run --compass <compass.md>."`)).toEqual([]);
   });
 
   test("keeps a helper's parameters out of the caller's wrapper bindings", () => {
@@ -938,7 +938,7 @@ describe("refusal quality scanner", () => {
       }
       refused("Run mstar status validate.");
       function literalHelper(unused: string): string {
-        return "Register the workflow first with mstar workflow register.";
+        return "Start the iteration with mstar iteration run --compass <compass.md>.";
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: literalHelper(dynamicRecovery()) });
@@ -953,7 +953,7 @@ describe("refusal quality scanner", () => {
     );
     expect(scan(`(flag ? "Run mstar status validate." : "   ") ?? "Run mstar status validate."`).map(({ classification }) => classification)).toEqual(["missing-recovery"]);
     expect(scan(`(flag ? "Run mstar status validate." : "   ") || "Run mstar status validate."`).map(({ classification }) => classification)).toEqual(["missing-recovery"]);
-    expect(scan(`(flag ? "Run mstar status validate." : "Register the workflow first with mstar workflow register.") ?? "Run mstar status validate."`)).toEqual([]);
+    expect(scan(`(flag ? "Run mstar status validate." : "Start the iteration with mstar iteration run --compass <compass.md>.") ?? "Run mstar status validate."`)).toEqual([]);
   });
 
   test("fails closed on an omitted wrapper recovery argument (deliberate limitation)", () => {
@@ -1000,8 +1000,8 @@ describe("refusal quality scanner", () => {
     const refuse = (recovery: string) => `refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: ${recovery} });`;
     expect(scan(`var recovery = "Run mstar status validate."; for (var recovery of [""]) { noop(); } ${refuse("recovery")}`)).toEqual(["missing-recovery"]);
     expect(scan(`function f() { ${refuse("recovery")} var recovery = "Run mstar status validate."; }`)).toEqual(["missing-recovery"]);
-    expect(scan(`var recovery = "Run mstar status validate."; var recovery = "Register the workflow first with mstar workflow register."; ${refuse("recovery")}`)).toEqual([]);
-    expect(scan(`var recovery = "Run mstar status validate."; recovery = dynamicRecovery(); var recovery = "Register the workflow first with mstar workflow register."; ${refuse("recovery")}`)).toEqual([]);
+    expect(scan(`var recovery = "Run mstar status validate."; var recovery = "Start the iteration with mstar iteration run --compass <compass.md>."; ${refuse("recovery")}`)).toEqual([]);
+    expect(scan(`var recovery = "Run mstar status validate."; recovery = dynamicRecovery(); var recovery = "Start the iteration with mstar iteration run --compass <compass.md>."; ${refuse("recovery")}`)).toEqual([]);
   });
 
   test("fails closed when a mutable binding is captured and written anywhere", () => {
@@ -1039,7 +1039,7 @@ describe("refusal quality scanner", () => {
       }
       var recovery = "Run mstar status validate.";
       try { throw ""; } catch (recovery) {
-        refused("Register the workflow first with mstar workflow register.");
+        refused("Start the iteration with mstar iteration run --compass <compass.md>.");
       }
     `, "packages/commands/src/fixture.ts");
     expect(findings).toEqual([]);
@@ -1110,7 +1110,7 @@ describe("refusal quality scanner", () => {
       ${call}
     `, "packages/commands/src/fixture.ts").map(({ classification }) => classification);
     expect(scan("refused(dynamicRecovery());")).toEqual(["missing-recovery"]);
-    expect(scan(`refused("Register the workflow first with mstar workflow register.");`)).toEqual([]);
+    expect(scan(`refused("Run mstar plan status --plan p.");`)).toEqual([]);
   });
 
   test("reads error-wrapper fields from an inline object literal only", () => {
@@ -1137,7 +1137,7 @@ describe("refusal quality scanner", () => {
   test("checks every message arm and only proves a const message", () => {
     const scan = (source: string) => scanSource(source, "packages/engine/src/fixture.ts").map(({ classification }) => classification);
     expect(scan(`new CoordinationError("valid.code", flag ? "Run mstar status validate." : "Use mstar nonexistent --bad");`)).toEqual(["unreachable-recovery"]);
-    expect(scan(`new CoordinationError("valid.code", flag ? "Run mstar status validate." : "Register the workflow first with mstar workflow register.");`)).toEqual([]);
+    expect(scan(`new CoordinationError("valid.code", flag ? "Run mstar status validate." : "Run mstar plan status --plan p.");`)).toEqual([]);
     expect(scan(`let message = "Run mstar status validate."; message = "Use mstar nonexistent --bad"; new CoordinationError("valid.code", message);`)).toEqual(["unreachable-recovery"]);
     expect(scan(`const message = "Run mstar status validate."; new CoordinationError("valid.code", message);`)).toEqual([]);
     expect(scan(`
@@ -1169,7 +1169,7 @@ describe("refusal quality scanner", () => {
       new CoordinationError("valid.code", message);
     `)).toEqual(["unreachable-recovery"]);
     expect(scan(`
-      const message = flag ? "Run mstar status validate." : "Register the workflow first with mstar workflow register.";
+      const message = flag ? "Run mstar status validate." : "Start the iteration with mstar iteration run --compass <compass.md>.";
       new CoordinationError("valid.code", message);
     `)).toEqual([]);
   });

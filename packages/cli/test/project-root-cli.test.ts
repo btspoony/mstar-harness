@@ -189,15 +189,15 @@ plan_path: .mstar/plans/20260808-example.md
       },
     },
     {
-      name: "audit scaffold <relative findings file> + <relative --dir>",
-      args: ["audit", "scaffold", "findings/findings.json", "--dir", "out", "--sha", "deadbee"],
+      name: "audit report <relative findings file> + <relative --dir>",
+      args: ["audit", "report", "findings/findings.json", "--dir", "out"],
       setup: (dir) => {
         mkdirSync(join(dir, "findings"), { recursive: true });
         writeFileSync(join(dir, "findings", "findings.json"), JSON.stringify(AUDIT_FINDINGS));
       },
       assert: (dir, result) => {
         expect(result.exitCode).toBe(0);
-        expect(cliEnvelope(result, "ok", "audit.scaffold.ok").data).toMatchObject({
+        expect(cliEnvelope(result, "ok", "audit.report.ok").data).toMatchObject({
           outDir: join(dir, "out"),
           file: join(dir, "out", "README.md"),
         });
@@ -206,12 +206,12 @@ plan_path: .mstar/plans/20260808-example.md
       },
     },
     {
-      name: "pr-review report-path <relative --reviews-dir>",
-      args: ["pr-review", "report-path", "--reviews-dir", "reviews", "--target", "branch:fix-parity", "--date", "2026-10-24"],
+      name: "review report-path <relative --reviews-dir>",
+      args: ["review", "report-path", "--reviews-dir", "reviews", "--target", "branch:fix-parity", "--date", "2026-10-24"],
       setup: () => {},
       assert: (dir, result) => {
         expect(result.exitCode).toBe(0);
-        const data = cliEnvelope(result, "ok", "pr-review.report-path.ok").data as { path: string };
+        const data = cliEnvelope(result, "ok", "review.report-path.ok").data as { path: string };
         expect(data.path.startsWith(join(dir, "reviews") + "/")).toBe(true);
       },
     },
@@ -258,9 +258,9 @@ plan_path: .mstar/plans/20260808-example.md
       // The child's cwd is the PHYSICAL directory, so the root it walks to is
       // the physical form of this fixture.
       const physical = realpathSync(dir);
-      const result = runCli(["audit", "scaffold", "findings/findings.json", "--dir", "walked-out", "--sha", "deadbee"], { cwd: member });
+      const result = runCli(["audit", "report", "findings/findings.json", "--dir", "walked-out"], { cwd: member });
       expect(result.exitCode).toBe(0);
-      expect(cliEnvelope(result, "ok", "audit.scaffold.ok").data).toMatchObject({ outDir: join(physical, "walked-out") });
+      expect(cliEnvelope(result, "ok", "audit.report.ok").data).toMatchObject({ outDir: join(physical, "walked-out") });
       expect(existsSync(join(physical, "walked-out", "README.md"))).toBe(true);
     });
   });

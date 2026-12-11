@@ -110,7 +110,7 @@ export async function spawn(context: InvocationContext, argv: string[], options:
   });
 }
 
-const reviewPostId = "pr-review.post";
+const reviewPostId = "pr.review.post";
 
 function rejectedStatus(stderr: string): number | undefined {
   const match = /^(?:gh: )?HTTP (\d{3})\b/m.exec(stderr);
@@ -122,7 +122,7 @@ const githubReviewPublisher: ReviewPublisher = {
   async resolve({ pr }, context) {
     const unauthorized = (cause: string): CommandEnvelope => refusalEnvelope({
       command: reviewPostId, status: "refused", code: `${reviewPostId}.unauthorized`, exitCode: 1, message: cause,
-      recovery: "GitHub authentication and access to the requested pull request must be valid. Run mstar pr-review post --pr <number> --body-file <review-file>.",
+      recovery: "GitHub authentication and access to the requested pull request must be valid. Run mstar pr review post --pr <number> --body-file <review-file>.",
     });
     const viewResult = await spawn(context, ["gh", "pr", "view", String(pr), "--json", "url,headRefOid,baseRefOid"]);
     if (viewResult.exitCode !== 0 || viewResult.signal !== null) return { ok: false, refusal: unauthorized(viewResult.stderr || "GitHub authentication/target lookup failed") };

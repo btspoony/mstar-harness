@@ -681,9 +681,9 @@ describe("folded MCP command families", () => {
    */
   test("a session selector the selected action does not read refuses before admission", async () => {
     const cases = [
-      { tool: "mstar_status", id: "status.tech-debt", action: "tech-debt", accepting: ["validate", "workflow-close"] },
-      { tool: "mstar_iteration", id: "iteration.gate", action: "gate", accepting: ["run", "register"] },
-      { tool: "mstar_workflow_note", id: "workflow-note.coverage", action: "coverage", accepting: ["append"] },
+      { tool: "mstar_status", id: "status.tech-debt", action: "tech-debt", accepting: ["validate"] },
+      { tool: "mstar_iteration", id: "iteration.next", action: "next", accepting: ["run"] },
+      { tool: "mstar_worktree", id: "worktree.verify", action: "verify", accepting: ["register"] },
     ] as const;
     await withClient(async (client, tools) => {
       const value = "selector-value-that-must-not-be-echoed";
@@ -705,8 +705,8 @@ describe("folded MCP command families", () => {
         const clean = envelope(await call(client, entry.tool, { action: entry.action }));
         expect(clean.details?.selectors).toBeUndefined();
       }
-      const coverage = envelope(await call(client, "mstar_workflow_note", { action: "coverage", workflow: "wf-1" }));
-      expect(coverage).toMatchObject({ command: "workflow-note.coverage", status: "ok" });
+      const sibling = envelope(await call(client, "mstar_schema", { action: "schema", family: "plan" }));
+      expect(sibling).toMatchObject({ command: "schema", status: "ok" });
     });
   });
 
@@ -753,17 +753,17 @@ describe("folded MCP command families", () => {
   test("a refused selector, a rejected field and a missing field share one refusal", async () => {
     await withClient(async (client) => {
       const value = "selector-value-that-must-not-be-echoed";
-      const refused = envelope(await call(client, "mstar_iteration", { action: "gate", sessionId: value, bogus: 1 }));
-      expect(refused).toMatchObject({ command: "iteration.gate", status: "usage", code: "command.invalid-input", exitCode: 2 });
+      const refused = envelope(await call(client, "mstar_workflow", { action: "status", sessionId: value, bogus: 1 }));
+      expect(refused).toMatchObject({ command: "workflow.status", status: "usage", code: "command.invalid-input", exitCode: 2 });
       const paths = (refused.details?.diagnostics ?? []).map((entry) => (entry as { path?: string }).path);
       // The refused selector, the rejected key, then the action's own admission
       // problem — the refused selector is never re-offered to admission.
       expect(paths).toEqual(["sessionId", "bogus", "workflow"]);
-      expect(refused.details?.selectors).toEqual([{ key: "sessionId", acceptingActions: ["run", "register"] }]);
+      expect(refused.details?.selectors).toEqual([{ key: "sessionId", acceptingActions: ["resume", "close", "cleanup", "evidence", "delivery-anchors", "compass-ref"] }]);
       expect(refused.details?.fields).toEqual(["bogus"]);
       for (const text of [refused.message, String(refused.details?.recovery)]) {
         expect(text).toContain("bogus");
-        expect(text).toContain("register");
+        expect(text).toContain("resume");
       }
       expect(JSON.stringify(refused)).not.toContain(value);
     });
@@ -773,13 +773,12 @@ describe("folded MCP command families", () => {
     await withClient(async (client) => {
       // The one status action that declares `sessionId`: the call reaches its
       // own definition instead of the selector refusal above.
-      const accepted = envelope(await call(client, "mstar_status", { action: "workflow-close", sessionId: "accepted-session" }));
-      expect(accepted.command).toBe("status.workflow-close");
+      const accepted = envelope(await call(client, "mstar_workflow", { action: "close", sessionId: "accepted-session" }));
+      expect(accepted.command).toBe("workflow.close");
       expect(accepted.message).not.toContain("does not declare");
 
-      // Every `mstar_plan` action declares the selector, so the guard is silent.
-      const uniform = envelope(await call(client, "mstar_plan", { action: "show", sessionId: "uniform-session" }));
-      expect(uniform.command).toBe("plan.show");
+      const uniform = envelope(await call(client, "mstar_harness", { action: "init", sessionId: "uniform-session" }));
+      expect(uniform.command).toBe("harness.init");
       expect(uniform.message).not.toContain("does not declare");
     });
   });
@@ -867,13 +866,11 @@ describe("folded MCP command families", () => {
     });
   });
 
-  test("the folded plan complete line states the delivery group and where it binds", async () => {
+  test("the folded plan done line states its file-carried evidence", async () => {
     await withClient(async (_client, tools) => {
       const plan = tools.find((tool) => tool.name === "mstar_plan");
-      expect(plan?.description).toContain("- complete:");
-      expect(plan?.description).toContain("delivery group deliveryBaseSha+deliveryResultSha+deliveryLayerRef");
-      expect(plan?.description).toContain("all three on the iteration route");
-      expect(plan?.description).toContain("all three omitted on a non-iteration route");
+      expect(plan?.description).toContain("- done: plan, file");
+      expect(plan?.description).not.toContain("- complete:");
     });
   });
 

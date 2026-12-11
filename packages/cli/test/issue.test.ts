@@ -415,7 +415,7 @@ describe("mstar issue CLI bundle", () => {
     const file = join(root, "incomplete.json");
     writeJson(file, { title: "only supplied field" });
     const result = runBundle(
-      "bun-shebang",
+      "shebang",
       ["issue", "add", "--file", file, "--operation-id", "capture-incomplete", "--actor", "project-manager"],
       root,
     );
@@ -432,7 +432,7 @@ describe("mstar issue CLI bundle", () => {
   });
 
   test("unscoped capture with no plan, both launchers", async () => {
-    for (const launcher of ["bun-shebang", "node"] as const) {
+    for (const launcher of ["shebang", "node"] as const) {
       const { root, harness } = await makeHarness();
       const file = join(root, "capture.json");
       writeJson(file, capturePayload());
@@ -779,8 +779,8 @@ registerHooks({
   test("unrelated --help does not open SQLite", () => {
     const root = mkdtempSync(join(tmpdir(), "mstar-issue-help-"));
     roots.push(root);
-    for (const launcher of ["bun-shebang", "node"] as const) {
-      const result = runBundle(launcher, ["path", "resolve", "--help"], root);
+    for (const launcher of ["shebang", "node"] as const) {
+      const result = runBundle(launcher, ["harness", "paths", "--help"], root);
       expect(result.exitCode).toBe(0);
       expect(existsSync(join(root, "store.db"))).toBe(false);
       expect(existsSync(join(root, ".mstar", "store.db"))).toBe(false);

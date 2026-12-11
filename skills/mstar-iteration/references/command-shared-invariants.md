@@ -49,7 +49,7 @@ The primary coordinator tracks the entire selected iteration in Morning Star's o
 | plan-wave milestones | 进入 Phase 2 | 各 plan `Done` |
 | `phase-3-iteration-close` | 仅剩 1 个非 `Done` plan | Phase 3 §3.5 exit 全 `[x]` |
 | `delivery-chain` | 首个 layer PR 发布时（execute 期间） | 每层 PR 均已 merge 且整链证明记录在 compass `PR stack` 表（第 7 项是每层 merge 前置、该层第 8 项 merged 后才可勾） |
-| `workflow-close` | 整链证明记录后 | Workflow Close Out 完成：Terminal write → Unregister → Projection reconciliation → Cleanup handoff（`mstar status workflow-close --workflow <id>` exit 0 + 投影一致） |
+| `workflow-close` | 整链证明记录后 | Workflow Close Out 完成：Terminal write → Unregister → Projection reconciliation → Cleanup handoff（`mstar workflow close --workflow <id>` exit 0 + 投影一致） |
 
 Phase/gate 转换按 ACTIVE 执行行、authored plan 证据与 compass `PR stack` 刷新自有进度板（参见 **`mstar-host`** § `3. Plan & /goal Projections (No Host Todo Tools)`）：不调用宿主 Todo 工具，也不由投影授权转换。
 

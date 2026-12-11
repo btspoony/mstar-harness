@@ -124,7 +124,6 @@ function makeScanDefinition(): CommandDefinition<ScanInput, unknown> {
 
 export function getAuditCommandDefinitions(): readonly CommandDefinition[] {
   return [
-    ...verbs.map((verb) => makeAuditDefinition(verb, executeAudit)),
     makeAuditDefinition("scaffold", (verb, input, context) => executeAudit(verb, input, context, "audit.report"), {
       id: "audit.report",
       path: ["audit", "report"],

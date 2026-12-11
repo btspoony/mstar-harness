@@ -851,7 +851,7 @@ export function consultDeliveryEvidence(snapshot: WorkflowSnapshot): ValidationR
         "high",
         "PHASE6_DELIVERY_KIND_UNREGISTERED",
         `Workflow '${workflowId}' is type 'plan' but carries no registered delivery_kind \u2014 a plan workflow declares its delivery kind at registration (mstar-artifacts/references/plan-workflow-lifecycle-contract.md \u00a71), so this snapshot's delivery evidence cannot be consulted`,
-        "Cause: this plan workflow has no registered delivery_kind, so delivery evidence cannot be checked. The kind is fixed at registration and cannot be added to an existing workflow. Close it honestly with `mstar workflow lifecycle --workflow <id> --status failed --reason \"<blocker>\"`, then register a replacement workflow with a new id and the correct declared delivery kind; keep the failed workflow as history.",
+        "Cause: this plan workflow has no registered delivery_kind, so delivery evidence cannot be checked. The kind is fixed at registration and cannot be added to an existing workflow. Close it honestly with `mstar workflow resume --workflow <id> --status failed --reason \"<blocker>\"`, then register a replacement workflow with a new id and the correct declared delivery kind; keep the failed workflow as history.",
       ),
     ];
   }
@@ -892,7 +892,7 @@ export function consultDeliveryEvidence(snapshot: WorkflowSnapshot): ValidationR
           `${record}: the compound disposition (\u00a74c). The PR identity is the registered branch anchors, not a recorded copy, and the merge is proven from local Git \u2014 record \u00a74f's optional provider commit only when the merge was a squash or rebase. Done rows alone are not delivery evidence`,
         )
       : incomplete(
-          `completion_policy is declared at registration and cannot be added to an existing workflow: close it honestly with 'mstar workflow lifecycle --workflow ${workflowId} --status failed --reason "<blocker>"', then register a replacement with --completion-policy (\u00a71)`,
+          `completion_policy is declared at registration and cannot be added to an existing workflow: close it honestly with 'mstar workflow resume --workflow ${workflowId} --status failed --reason "<blocker>"', then register a replacement with --completion-policy (\u00a71)`,
         ),
   ];
 }

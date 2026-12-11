@@ -1,15 +1,3 @@
-/**
- * CLI `mstar pr-review` — thin engine-backed wrappers over the Task 1/3
- * engine APIs (`computePrTally` / `prReviewReportPath` /
- * `validatePrReviewReport`, pr-review.md § Tally / § Output shape and the
- * {REVIEW_DIR} run-directory layout).
- *
- * Exit codes: 0 = success, 1 = execution failures / report violations,
- * 2 = invalid input or usage.
- *
- * Each case runs the real CLI as a subprocess against temp fixtures and
- * asserts the exit code + printed output.
- */
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -59,7 +47,7 @@ function withTempDir(fn: (dir: string) => void): void {
   }
 }
 
-describe("mstar pr-review tally", () => {
+describe("mstar review tally", () => {
   /** The three required run facts of a run that covered its plan and read its diff. */
   const settled = ["--required-domains", "persist", "--opened-domains", "persist", "--diff-basis", "readable"];
 
@@ -67,7 +55,7 @@ describe("mstar pr-review tally", () => {
     withTempDir((dir) => {
       const findings = join(dir, "findings.json");
       writeFileSync(findings, JSON.stringify([{ mergeClass: "should-fix" }, { mergeClass: "nit" }, { mergeClass: "nit" }]));
-      const result = runCli(["pr-review", "tally", "--findings", findings, ...settled]);
+      const result = runCli(["review", "tally", "--findings", findings, ...settled]);
       expect(result.exitCode).toBe(0);
       // § Display contract: should-fix 12 + nit (2+1) = 15 → 85.
       const resultData = data(result);
@@ -83,7 +71,7 @@ describe("mstar pr-review tally", () => {
       const findings = join(dir, "findings.json");
       writeFileSync(findings, "[]");
       const result = runCli([
-        "pr-review",
+        "review",
         "tally",
         "--findings",
         findings,
@@ -106,7 +94,7 @@ describe("mstar pr-review tally", () => {
     withTempDir((dir) => {
       const findings = join(dir, "findings.json");
       writeFileSync(findings, JSON.stringify([{ mergeClass: "may-fix" }]));
-      const result = runCli(["pr-review", "tally", "--findings", findings, ...settled]);
+      const result = runCli(["review", "tally", "--findings", findings, ...settled]);
       expect(result.exitCode).toBe(0);
       // A class outside MERGE_CLASSES is a usage refusal (see the bad-mergeClass
       // case below), so exit 0 here proves the enum still carries `may-fix`.
@@ -120,7 +108,7 @@ describe("mstar pr-review tally", () => {
     withTempDir((dir) => {
       const findings = join(dir, "findings.json");
       writeFileSync(findings, '[{"mergeClass":"blocker"}]');
-      const result = runCli(["pr-review", "tally", "--findings", findings, ...settled]);
+      const result = runCli(["review", "tally", "--findings", findings, ...settled]);
       expect(result.exitCode).toBe(2);
       expect(envelope(result)).toMatchObject({ status: "usage", code: "command.invalid-input" });
     });
@@ -128,7 +116,7 @@ describe("mstar pr-review tally", () => {
 
   test("missing findings file is a usage refusal (exit 2)", () => {
     withTempDir((dir) => {
-      const result = runCli(["pr-review", "tally", "--findings", join(dir, "absent.json"), ...settled]);
+      const result = runCli(["review", "tally", "--findings", join(dir, "absent.json"), ...settled]);
       expect(result.exitCode).toBe(2);
       expect(envelope(result)).toMatchObject({ status: "usage", code: "command.invalid-input" });
       expect(message(result)).toContain("not found");
@@ -139,7 +127,7 @@ describe("mstar pr-review tally", () => {
     withTempDir((dir) => {
       const findings = join(dir, "findings.json");
       writeFileSync(findings, "{");
-      const result = runCli(["pr-review", "tally", "--findings", findings, ...settled]);
+      const result = runCli(["review", "tally", "--findings", findings, ...settled]);
       expect(result.exitCode).toBe(2);
       expect(envelope(result)).toMatchObject({ status: "usage", code: "command.invalid-input" });
       expect(message(result)).toContain("findings file must contain valid JSON");
@@ -150,7 +138,7 @@ describe("mstar pr-review tally", () => {
     withTempDir((dir) => {
       const findings = join(dir, "findings.json");
       writeFileSync(findings, '{"mergeClass":"must-fix"}');
-      const result = runCli(["pr-review", "tally", "--findings", findings, ...settled]);
+      const result = runCli(["review", "tally", "--findings", findings, ...settled]);
       expect(result.exitCode).toBe(2);
       expect(message(result)).toContain("must be a JSON array");
     });
@@ -160,7 +148,7 @@ describe("mstar pr-review tally", () => {
     withTempDir((dir) => {
       const findings = join(dir, "findings.json");
       writeFileSync(findings, "[]");
-      const result = runCli(["pr-review", "tally", "--findings", findings, ...settled, "--unmet-ac-unsafe", raw]);
+      const result = runCli(["review", "tally", "--findings", findings, ...settled, "--unmet-ac-unsafe", raw]);
       expect(result.exitCode).toBe(2);
       expect(message(result)).toContain("--unmet-ac-unsafe must be a non-negative integer");
     });
@@ -170,7 +158,7 @@ describe("mstar pr-review tally", () => {
     withTempDir((dir) => {
       const findings = join(dir, "findings.json");
       writeFileSync(findings, "[]");
-      const result = runCli(["pr-review", "tally", "--findings", findings, ...settled, "--unmet-ac-unsafe", "51"]);
+      const result = runCli(["review", "tally", "--findings", findings, ...settled, "--unmet-ac-unsafe", "51"]);
       expect(result.exitCode).toBe(2);
       expect(message(result)).toContain("must be a non-negative integer no greater than 50");
     });
@@ -183,7 +171,7 @@ describe("mstar pr-review tally", () => {
         const findings = join(dir, "findings.json");
         writeFileSync(findings, "[]");
         const result = runCli([
-          "pr-review",
+          "review",
           "tally",
           "--findings",
           findings,
@@ -205,7 +193,7 @@ describe("mstar pr-review tally", () => {
         const findings = join(dir, "findings.json");
         writeFileSync(findings, "[]");
         const result = runCli([
-          "pr-review",
+          "review",
           "tally",
           "--findings",
           findings,
@@ -233,7 +221,7 @@ describe("mstar pr-review tally", () => {
         const findings = join(dir, "findings.json");
         writeFileSync(findings, "[]");
         const result = runCli([
-          "pr-review",
+          "review",
           "tally",
           "--findings",
           findings,
@@ -263,7 +251,7 @@ describe("mstar pr-review tally", () => {
       // reported beside the omitted fact, the invalid count and the invalid
       // findings entry in the same refusal.
       const result = runCli([
-        "pr-review",
+        "review",
         "tally",
         "--findings",
         findings,
@@ -289,7 +277,7 @@ describe("mstar pr-review tally", () => {
       const findings = join(dir, "findings.json");
       writeFileSync(findings, "[]");
       const result = runCli([
-        "pr-review",
+        "review",
         "tally",
         "--findings",
         findings,
@@ -321,7 +309,7 @@ describe("mstar pr-review tally", () => {
     withTempDir((dir) => {
       const findings = join(dir, "findings.json");
       writeFileSync(findings, "[]");
-      const result = runCli(["pr-review", "tally", "--findings", findings, ...remaining]);
+      const result = runCli(["review", "tally", "--findings", findings, ...remaining]);
       expect(result.exitCode).toBe(2);
       expect(envelope(result)).toMatchObject({ status: "usage", code: "command.invalid-input" });
       // The family's collection phase refuses the omission; no default stands in.
@@ -334,7 +322,7 @@ describe("mstar pr-review tally", () => {
       const findings = join(dir, "findings.json");
       writeFileSync(findings, "[{}]");
       const result = runCli([
-        "pr-review",
+        "review",
         "tally",
         "--findings",
         findings,
@@ -355,7 +343,7 @@ describe("mstar pr-review tally", () => {
       const findings = join(dir, "findings.json");
       writeFileSync(findings, '[{"mergeClass": "must-fix",}');
       const result = runCli([
-        "pr-review",
+        "review",
         "tally",
         "--findings",
         findings,
@@ -376,7 +364,7 @@ describe("mstar pr-review tally", () => {
       const findings = join(dir, "findings.json");
       writeFileSync(findings, "[]");
       const result = runCli([
-        "pr-review",
+        "review",
         "tally",
         "--findings",
         findings,
@@ -408,7 +396,7 @@ describe("mstar pr-review tally", () => {
       const findings = join(dir, "findings.json");
       writeFileSync(findings, "[]");
       const result = runCli([
-        "pr-review",
+        "review",
         "tally",
         "--findings",
         findings,
@@ -436,7 +424,7 @@ describe("mstar pr-review tally", () => {
       const findings = join(dir, "findings.json");
       writeFileSync(findings, JSON.stringify([{ mergeClass: "should-fix" }, { mergeClass: "nit" }]));
       const result = runCli([
-        "pr-review",
+        "review",
         "tally",
         "--findings",
         findings,
@@ -462,7 +450,7 @@ describe("mstar pr-review tally", () => {
       const findings = join(dir, "findings.json");
       writeFileSync(findings, '[{"mergeClass":"must-fix"},{"mergeClass":"nit"}]');
       const result = runCli([
-        "pr-review",
+        "review",
         "tally",
         "--findings",
         findings,
@@ -485,7 +473,7 @@ describe("mstar pr-review tally", () => {
       const findings = join(dir, "findings.json");
       writeFileSync(findings, "[]");
       const result = runCli([
-        "pr-review",
+        "review",
         "tally",
         "--findings",
         findings,
@@ -509,8 +497,8 @@ describe("mstar pr-review tally", () => {
     withTempDir((dir) => {
       const findings = join(dir, "findings.json");
       writeFileSync(findings, '[{"mergeClass":"should-fix"}]');
-      const bare = runCli(["pr-review", "tally", "--findings", findings, ...settled]);
-      const declared = runCli(["pr-review", "tally", "--findings", findings, ...settled, "--partial-scope", "docs"]);
+      const bare = runCli(["review", "tally", "--findings", findings, ...settled]);
+      const declared = runCli(["review", "tally", "--findings", findings, ...settled, "--partial-scope", "docs"]);
       expect(bare.exitCode).toBe(0);
       expect(declared.exitCode).toBe(0);
       const declaredData = data(declared);
@@ -528,7 +516,7 @@ describe("mstar pr-review tally", () => {
       const findings = join(dir, "findings.json");
       writeFileSync(findings, "[]");
       const result = runCli([
-        "pr-review",
+        "review",
         "tally",
         "--findings",
         findings,
@@ -551,7 +539,7 @@ describe("mstar pr-review tally", () => {
   });
 });
 
-describe("mstar pr-review report-path", () => {
+describe("mstar review report-path", () => {
   test("--reviews-dir defaults to {REVIEW_DIR} under the discovered harness dir", () => {
     withTempDir((dir) => {
       // why: cwd = a real Git main worktree whose fixed root is <cwd>/.mstar, so
@@ -559,7 +547,7 @@ describe("mstar pr-review report-path", () => {
       execFileSync("git", ["init", "-q", "-b", "main"], { cwd: dir });
       execFileSync("git", ["-c", "user.email=f@f", "-c", "user.name=f", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: dir });
       mkdirSync(join(dir, ".mstar"), { recursive: true });
-      const result = runCli(["pr-review", "report-path", "--target", "pr:134", "--date", "2026-08-24"], { cwd: dir });
+      const result = runCli(["review", "report-path", "--target", "pr:134", "--date", "2026-08-24"], { cwd: dir });
       expect(result.exitCode).toBe(0);
       // macOS resolves /var to /private/var: the CLI path derives from the realpath'd cwd.
       expect(data(result).path).toBe(join(realpathSync(dir), ".mstar", "reviews", "2026-08-24-pr134", "report.md"));
@@ -571,7 +559,7 @@ describe("mstar pr-review report-path", () => {
       const reviewsDir = join(dir, "reviews");
       mkdirSync(join(reviewsDir, "2026-08-24-pr134"), { recursive: true });
       writeFileSync(join(reviewsDir, "2026-08-24-pr134", "report.md"), "prior report — never overwritten");
-      const result = runCli(["pr-review", "report-path", "--reviews-dir", reviewsDir, "--target", "pr:134", "--date", "2026-08-24"]);
+      const result = runCli(["review", "report-path", "--reviews-dir", reviewsDir, "--target", "pr:134", "--date", "2026-08-24"]);
       expect(result.exitCode).toBe(0);
       expect(data(result).path).toBe(join(reviewsDir, "2026-08-24-pr134", "report-r2.md"));
       // resolution never writes or reserves: the prior report is untouched
@@ -582,7 +570,7 @@ describe("mstar pr-review report-path", () => {
   test("fresh directory yields the plain stem (never overwrites)", () => {
     withTempDir((dir) => {
       const reviewsDir = join(dir, "empty");
-      const result = runCli(["pr-review", "report-path", "--reviews-dir", reviewsDir, "--target", "pr:9", "--date", "2026-08-24"]);
+      const result = runCli(["review", "report-path", "--reviews-dir", reviewsDir, "--target", "pr:9", "--date", "2026-08-24"]);
       expect(result.exitCode).toBe(0);
       expect(data(result).path).toBe(join(reviewsDir, "2026-08-24-pr9", "report.md"));
       expect(existsSync(join(reviewsDir, "2026-08-24-pr9"))).toBe(false);
@@ -598,7 +586,7 @@ describe("mstar pr-review report-path", () => {
         ["diff:abc1234def5678", join("2026-08-24-diff-abc1234", "report.md")],
         ["diff", join("2026-08-24-diff", "report.md")], // no head sha → no fabricated SHA segment
       ] as const) {
-        const result = runCli(["pr-review", "report-path", "--reviews-dir", reviewsDir, "--target", target, "--date", "2026-08-24"]);
+        const result = runCli(["review", "report-path", "--reviews-dir", reviewsDir, "--target", target, "--date", "2026-08-24"]);
         expect({ target, exitCode: result.exitCode }).toEqual({ target, exitCode: 0 });
         expect(data(result).path).toBe(join(reviewsDir, expected));
       }
@@ -608,7 +596,7 @@ describe("mstar pr-review report-path", () => {
   test("--stage without --slug is a usage error (exit 2)", () => {
     withTempDir((dir) => {
       const result = runCli([
-        "pr-review",
+        "review",
         "report-path",
         "--reviews-dir",
         join(dir, "r"),
@@ -626,7 +614,7 @@ describe("mstar pr-review report-path", () => {
     withTempDir((dir) => {
       const reviewsDir = join(dir, "evidence");
       const result = runCli([
-        "pr-review",
+        "review",
         "report-path",
         "--reviews-dir",
         reviewsDir,
@@ -646,7 +634,7 @@ describe("mstar pr-review report-path", () => {
 
   test("unknown target kind exits 2", () => {
     withTempDir((dir) => {
-      const result = runCli(["pr-review", "report-path", "--reviews-dir", join(dir, "r"), "--target", "sha:deadbeef"]);
+      const result = runCli(["review", "report-path", "--reviews-dir", join(dir, "r"), "--target", "sha:deadbeef"]);
       expect(result.exitCode).toBe(2);
       expect(message(result)).toContain("pr:<n> | branch:<slug> | diff:<sha> | diff");
     });
@@ -669,12 +657,12 @@ body
 `;
 }
 
-describe("mstar pr-review validate-report", () => {
+describe("mstar review validate-report", () => {
   test("valid report passes (exit 0)", () => {
     withTempDir((dir) => {
       const file = join(dir, "report.md");
       writeFileSync(file, report(""));
-      const result = runCli(["pr-review", "validate-report", file]);
+      const result = runCli(["review", "verify", file]);
       expect(result.exitCode).toBe(0);
       expect(data(result).ok).toBe(true);
     });
@@ -684,7 +672,7 @@ describe("mstar pr-review validate-report", () => {
     withTempDir((dir) => {
       const file = join(dir, "report.md");
       writeFileSync(file, report("").replace("score_pct: 85", "score_pct: 90"));
-      const result = runCli(["pr-review", "validate-report", file]);
+      const result = runCli(["review", "verify", file]);
       expect(envelope(result).status).toBe("refused");
       expect(violationCodes(result)).toContain("prreview.report.score-mismatch");
     });
@@ -702,7 +690,7 @@ describe("mstar pr-review validate-report", () => {
             "review_url: failed: gh: Resource not accessible by integration",
           ),
       );
-      const result = runCli(["pr-review", "validate-report", file]);
+      const result = runCli(["review", "verify", file]);
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toContain("prreview.report.failed-comments-collapsed");
     });
@@ -712,30 +700,30 @@ describe("mstar pr-review validate-report", () => {
     withTempDir((dir) => {
       const file = join(dir, "plain.md");
       writeFileSync(file, "# just prose\n");
-      const result = runCli(["pr-review", "validate-report", file]);
+      const result = runCli(["review", "verify", file]);
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toContain("prreview.report.missing-frontmatter");
     });
   });
 });
 
-describe("mstar pr-review seat-prompt", () => {
+describe("mstar review seat-prompt", () => {
   test("--remaining-minutes reaches the rendered prompt (shared-clock snapshot at dispatch, exit 0)", () => {
-    const result = runCli(["pr-review", "seat-prompt", "--stage", "2", "--domain", "api", "--seat", "s1", "--tier", "deep", "--remaining-minutes", "4.5"]);
+    const result = runCli(["review", "seat-prompt", "--stage", "2", "--domain", "api", "--seat", "s1", "--tier", "deep", "--remaining-minutes", "4.5"]);
     expect(result.exitCode).toBe(0);
     expect(String(data(result).prompt)).toContain("4.5 min left when you were dispatched");
   });
 
   test("a malformed --remaining-minutes is a usage refusal (exit 2), never an execution failure", () => {
-    const result = runCli(["pr-review", "seat-prompt", "--stage", "2", "--domain", "api", "--seat", "s1", "--remaining-minutes", "soon"]);
+    const result = runCli(["review", "seat-prompt", "--stage", "2", "--domain", "api", "--seat", "s1", "--remaining-minutes", "soon"]);
     expect(result.exitCode).toBe(2);
     expect(result.stdout).toContain("--remaining-minutes");
   });
 });
 
-describe("mstar pr-review budget", () => {
+describe("mstar review budget", () => {
   test("prints one line per tier with the engine numbers (exit 0)", () => {
-    const result = runCli(["pr-review", "budget"]);
+    const result = runCli(["review", "budget"]);
     expect(result.exitCode).toBe(0);
     // Numbers come from the engine export — a cap change must not break the test shape.
     expect(data(result).budgets).toEqual(PR_REVIEW_TIER_BUDGETS);

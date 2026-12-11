@@ -70,7 +70,7 @@ function familySchema(actions: readonly string[], selectorActions: readonly stri
   );
 }
 
-const MIXED = "mcp__morning_star_mstar_status";
+const MIXED = "mcp__morning_star_mstar_workflow";
 const UNIFORM = "mcp__morning_star_mstar_plan";
 const UNINDEXED = "mcp__morning_star_mstar_issue";
 const FOREIGN = "mcp__other_server__mstar_plan_bind";
@@ -78,18 +78,16 @@ const FOREIGN = "mcp__other_server__mstar_plan_bind";
 /** One fixture registry: a mixed family, a uniform one, an unindexed one, a foreign tool. */
 function fixtureTools(): Array<{ name: string; description: string; parameters: unknown }> {
   return [
-    // `mstar_status` in miniature: `workflow-close` declares the selector,
-    // `tech-debt` does not, and both share one published `sessionId` property.
     {
       name: MIXED,
-      description: "status",
-      parameters: familySchema(["tech-debt", "workflow-close"], ["workflow-close"], { workflow: { type: "string" } }),
+      description: "workflow",
+      parameters: familySchema(["status", "close"], ["close"], { workflow: { type: "string" } }),
     },
     // Every action declares it: the index lists the whole family.
     {
       name: UNIFORM,
       description: "plan",
-      parameters: familySchema(["bind", "progress"], ["bind", "progress"], { execution: { type: "boolean" } }),
+      parameters: familySchema(["run", "progress"], ["run", "progress"], { execution: { type: "boolean" } }),
     },
     // A selector property with no per-action index cannot be qualified per
     // action, so no call to it is eligible.
@@ -169,10 +167,10 @@ describe("mcp-identity extension (host tool_call path)", () => {
       type: "tool_call",
       toolCallId: "t1",
       toolName: MIXED,
-      input: { action: "workflow-close", workflow: "wf-1" },
+      input: { action: "close", workflow: "wf-1" },
     } as never);
     expect(result).toEqual({
-      input: { action: "workflow-close", workflow: "wf-1", sessionId },
+      input: { action: "close", workflow: "wf-1", sessionId },
     });
     // A uniform family is eligible for every action it publishes.
     const uniform = await runner.emitToolCall({
@@ -184,21 +182,13 @@ describe("mcp-identity extension (host tool_call path)", () => {
     expect(uniform).toEqual({ input: { action: "progress", execution: true, sessionId } });
   });
 
-  /**
-   * The P1: the family publishes `sessionId` for the whole tool, but only
-   * `workflow-close` declares it. Injecting it into `tech-debt` made the CLI
-   * refuse every non-identity action of a mixed family with a recovery ("drop
-   * `sessionId`") this hook would undo on the next call. The untouched return is
-   * the whole guarantee: no key is added, so what reaches the transport is byte
-   * for byte what the model sent.
-   */
   test("leaves a sibling action that declares no selector untouched, even when the caller supplies one", async () => {
     const { runner } = await createHarness("mcp-id-mixed-sibling");
     const plain = await runner.emitToolCall({
       type: "tool_call",
       toolCallId: "t3",
       toolName: MIXED,
-      input: { action: "tech-debt" },
+      input: { action: "status" },
     } as never);
     expect(plain).toBeUndefined();
     // A caller-supplied id is passed through, never rewritten: the CLI refuses
@@ -208,7 +198,7 @@ describe("mcp-identity extension (host tool_call path)", () => {
       type: "tool_call",
       toolCallId: "t4",
       toolName: MIXED,
-      input: { action: "tech-debt", sessionId: "claimed-id" },
+      input: { action: "status", sessionId: "claimed-id" },
     } as never);
     expect(claimed).toBeUndefined();
   });
@@ -224,19 +214,19 @@ describe("mcp-identity extension (host tool_call path)", () => {
       type: "tool_call",
       toolCallId: "t5",
       toolName: MIXED,
-      input: { action: "workflow-close", workflow: "wf-1", sessionId: foreign.sessionId },
+      input: { action: "close", workflow: "wf-1", sessionId: foreign.sessionId },
     } as never);
-    expect(result).toEqual({ input: { action: "workflow-close", workflow: "wf-1", sessionId: host.sessionId } });
+    expect(result).toEqual({ input: { action: "close", workflow: "wf-1", sessionId: host.sessionId } });
     // Never a block, never a reason: the revision is the whole mechanism.
     expect((result as { block?: unknown }).block).toBeUndefined();
     expect((result as { reason?: unknown }).reason).toBeUndefined();
     // The pure decision pins the same rule: the host id replaces the claim.
     const injected = mcpIdentityInjection(
-      { toolName: MIXED, input: { action: "workflow-close", sessionId: foreign.sessionId } },
+      { toolName: MIXED, input: { action: "close", sessionId: foreign.sessionId } },
       host.sessionId,
       true,
     );
-    expect(injected?.input).toEqual({ action: "workflow-close", sessionId: host.sessionId });
+    expect(injected?.input).toEqual({ action: "close", sessionId: host.sessionId });
   });
 
   test("prefilters the name prefix and requires a resolvable per-action registry answer", async () => {
@@ -247,7 +237,7 @@ describe("mcp-identity extension (host tool_call path)", () => {
         type: "tool_call",
         toolCallId: "t6",
         toolName: FOREIGN,
-        input: { action: "bind" },
+        input: { action: "run" },
       } as never),
     ).toBeUndefined();
     // A Morning Star name the registry does not list is not eligible either.
@@ -256,7 +246,7 @@ describe("mcp-identity extension (host tool_call path)", () => {
         type: "tool_call",
         toolCallId: "t7",
         toolName: "mcp__morning_star_mstar_unknown_verb",
-        input: { action: "bind" },
+        input: { action: "run" },
       } as never),
     ).toBeUndefined();
     // A selector without a per-action index cannot be qualified, so it is not
@@ -280,17 +270,17 @@ describe("mcp-identity extension (host tool_call path)", () => {
         type: "tool_call",
         toolCallId: "t9",
         toolName: MIXED,
-        input: { action: "workflow-close" },
+        input: { action: "close" },
       } as never),
       second.runner.emitToolCall({
         type: "tool_call",
         toolCallId: "t10",
         toolName: MIXED,
-        input: { action: "workflow-close" },
+        input: { action: "close" },
       } as never),
     ]);
-    expect(resultA).toEqual({ input: { action: "workflow-close", sessionId: first.sessionId } });
-    expect(resultB).toEqual({ input: { action: "workflow-close", sessionId: second.sessionId } });
+    expect(resultA).toEqual({ input: { action: "close", sessionId: first.sessionId } });
+    expect(resultB).toEqual({ input: { action: "close", sessionId: second.sessionId } });
   });
 });
 
@@ -306,9 +296,9 @@ describe("mcp-identity pure decision and per-action schema probe", () => {
   });
 
   test("actionDeclaresSessionId answers per selected action, never per family", () => {
-    const mixed = familySchema(["tech-debt", "workflow-close"], ["workflow-close"], {});
-    expect(actionDeclaresSessionId(mixed, "workflow-close")).toBe(true);
-    expect(actionDeclaresSessionId(mixed, "tech-debt")).toBe(false);
+    const mixed = familySchema(["status", "close"], ["close"], {});
+    expect(actionDeclaresSessionId(mixed, "close")).toBe(true);
+    expect(actionDeclaresSessionId(mixed, "status")).toBe(false);
     // The union property alone is not the answer: an action absent from the
     // index, an unknown action, and a missing action all declare nothing.
     expect(actionDeclaresSessionId(mixed, "no-such-action")).toBe(false);
@@ -323,8 +313,8 @@ describe("mcp-identity pure decision and per-action schema probe", () => {
     // A different selector key never qualifies as `sessionId`.
     expect(
       actionDeclaresSessionId(
-        schemaWith({}, { [MSTAR_SELECTORS_KEYWORD]: [{ key: "harness", actions: ["bind"] }] }),
-        "bind",
+        schemaWith({}, { [MSTAR_SELECTORS_KEYWORD]: [{ key: "harness", actions: ["run"] }] }),
+        "run",
       ),
     ).toBe(false);
   });
@@ -332,6 +322,6 @@ describe("mcp-identity pure decision and per-action schema probe", () => {
   test("the pure decision refuses non-object input and non-prefixed names", () => {
     expect(mcpIdentityInjection({ toolName: MIXED, input: "not-an-object" }, "s", true)).toBeUndefined();
     expect(mcpIdentityInjection({ toolName: "mstar_plan_bind", input: {} }, "s", true)).toBeUndefined();
-    expect(mcpIdentityInjection({ toolName: MIXED, input: { action: "tech-debt" } }, "s", false)).toBeUndefined();
+    expect(mcpIdentityInjection({ toolName: MIXED, input: { action: "status" } }, "s", false)).toBeUndefined();
   });
 });

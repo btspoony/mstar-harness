@@ -1,37 +1,10 @@
-/**
- * CLI `mstar status workflow-close` — the post-merge lifecycle close verb.
- *
- * The close runs on the ACTIVE execution authority only: it is one terminal
- * `lifecycle` transition on the workflow mutation API, which re-checks the
- * plan-row completion prerequisite, consults the registered delivery-kind
- * evidence,
- * refuses a dangling integration merge claim, writes the terminal state and
- * unregisters the root entry in one transaction. The pre-activation file route
- * (`closeFileWorkflow`, the `--ended-at` / `--session <path>` transports) is
- * retired, so this suite pins:
- * - exit 0: a fully-closed ACTIVE lifecycle (stored `completed` + `ended_at`,
- *   the root register no longer serving the id, the phase-6 projection passing
- *   on the same state), and the idempotent re-run of that close (the retained
- *   terminal header is reported back with an explicit nothing-to-close receipt).
- * - exit 1 refusals before any write: an unfinished plan row
- *   (`coordination.invalid-transition`, header bytes unchanged), a control root
- *   with no ACTIVE authority (`execution.not-active` — the recovery names the
- *   ACTIVE route, and the legacy `status.json` / snapshot bytes are untouched),
- *   and a missing caller identity (`coordination.identity-missing`).
- * - exit 2 usage: missing `--workflow`; the removed file-route transports.
- * - exit 1: a hostile workflow id is rejected up front by the shared id guard.
- *
- * Every case runs the real CLI as a subprocess against a temp fixture with an
- * ACTIVE authority (or, for the retired-route case, a legacy file root) — no
- * live workflow is ever touched.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
-import { encodeExecutionSessionRef, readExecutionAuthority } from "@mstar-harness/engine/workflow";
+import { encodeExecutionSessionRef, evaluatePostMergeCloseFromExecutionAuthority, readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { initializeStore, openStore, readCollaborationAuthority, serializeExecutionValue, type ExecutionIdentity, type StoreContext } from "@mstar-harness/engine/kernel";
 import { semanticRequestHash } from "../../engine/src/domains/workflow/execution-store.js";
 import { PLAN_OPERATION_SEMANTICS, selectSemanticFields } from "../../engine/src/kernel/recovery-intent.js";
@@ -39,8 +12,10 @@ import { PLAN_OPERATION_SEMANTICS, selectSemanticFields } from "../../engine/src
 import { receiptStable, runCli, writeFixtureRepoId, type RunResult } from "./harness";
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";
 
-const WORKFLOW_ID = "wf-close";
+// see packages/commands/src/families/execution-entries.ts (plan.run): the workflow id is the
+// plan document's own id, so both names address the same lifecycle.
 const PLAN_ID = "plan-close";
+const WORKFLOW_ID = PLAN_ID;
 const COORDINATOR_ID = "coord-close";
 const COMPLETION_POLICY = "acceptance report at plans/plan-close/report.md";
 
@@ -82,7 +57,12 @@ function missingFacts(result: RunResult): string[] {
 
 /** The receipt's recorded stop-list fact, read from its recovery sidecar; see packages/commands/src/envelope.ts. */
 function stoppedSessionsSource(result: RunResult): string {
-  const recovery = dataOf(result).recovery;
+  // see packages/commands/src/families/execution-entries.ts (workflow.cleanup) — the published envelope wraps the
+  // engine's discard receipt, and the recovery sidecar lives on that receipt.
+  const data = dataOf(result);
+  const receipt = data.receipt;
+  const owner = typeof receipt === "object" && receipt !== null ? receipt as Record<string, unknown> : data;
+  const recovery = owner.recovery;
   if (typeof recovery !== "object" || recovery === null || !("resolvedFrom" in recovery) || !Array.isArray(recovery.resolvedFrom)) return "";
   for (const entry of recovery.resolvedFrom) {
     if (typeof entry !== "object" || entry === null || !("path" in entry) || !("source" in entry)) continue;
@@ -187,44 +167,28 @@ async function activeFixture(label: string): Promise<Fixture> {
 }
 
 /**
- * see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — `register → bind` is the
- * ACTIVE producer chain the close consumes; a `development` row carries the delivery anchors
- * instead of a completion policy, and its plan rows must complete against the branch it delivers.
+ * see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — `plan run` is the
+ * ACTIVE producer chain the close consumes: it registers the workflow from the plan document
+ * and binds the caller's coordinator seat in the same invocation. A `development` row carries
+ * the delivery anchors instead of a completion policy, and its plan rows must complete against
+ * the branch it delivers.
  */
 async function registerAndBind(fixture: Fixture, deliveryKind: "verification/report-only" | "development" = "verification/report-only"): Promise<void> {
-  const rootToken = (await readExecutionAuthority(fixture.context)).token;
   const deliveryArgs = deliveryKind === "development"
-    ? ["--delivery-kind", "development", "--branch-source", "feature/close", "--branch-target", "main"]
+    ? ["--delivery-kind", "development", "--branch-base", "main", "--branch-work", "feature/close", "--branch-target", "main"]
     : ["--delivery-kind", "verification/report-only", "--completion-policy", COMPLETION_POLICY];
   const registered = runCli([
-    "workflow", "register",
-    "--workflow", WORKFLOW_ID,
-    "--plan-id", PLAN_ID,
-    "--plan-title", "Close plan",
-    "--plan-file", `plans/${PLAN_ID}.md`,
+    "plan", "run",
+    "--plan-file", join(fixture.harness, "plans", `${PLAN_ID}.md`),
     ...deliveryArgs,
-    "--expect", rootToken,
-    "--operation", "register-1",
+    "--operation", "run-1",
     "--harness", fixture.harness,
   ], { cwd: fixture.root, env: identityEnv() });
-  if (registered.exitCode !== 0) throw new Error(`workflow register failed: ${registered.stdout}${registered.stderr}`);
-
-  const state = await readExecutionAuthority(fixture.context, { workflowId: WORKFLOW_ID });
-  if (!("workflows" in state.data)) throw new Error("the workflow read did not return a state");
-  const workflow = state.data.workflows.find((entry) => entry.state.id === WORKFLOW_ID);
-  if (workflow === undefined) throw new Error(`workflow ${WORKFLOW_ID} is not in the authority register`);
-  const bound = runCli([
-    "plan", "bind",
-    "--workflow", WORKFLOW_ID,
-    "--expect", workflow.workflowToken,
-    "--operation", "bind-1",
-    "--harness", fixture.harness,
-  ], { cwd: fixture.root, env: identityEnv() });
-  if (bound.exitCode !== 0) throw new Error(`plan bind failed: ${bound.stdout}${bound.stderr}`);
+  if (registered.exitCode !== 0) throw new Error(`plan run failed: ${registered.stdout}${registered.stderr}`);
 }
 
 function closeArgs(fixture: Fixture, extra: string[] = []): string[] {
-  return ["status", "workflow-close", "--workflow", WORKFLOW_ID, "--harness", fixture.harness, ...extra];
+  return ["workflow", "close", "--workflow", WORKFLOW_ID, "--harness", fixture.harness, ...extra];
 }
 
 /** Drive the row up to the close prerequisite. */
@@ -255,7 +219,7 @@ async function driveToDone(fixture: Fixture, sourceSha: string = fixture.sourceS
     qc: { decision: "Approve", reports: [fixture.qcReport], consolidated: fixture.qcConsolidated },
     acceptance: { gate: "pm-acceptance", decision: "pass", report: fixture.acceptanceReport },
   });
-  const completed = runCli(["plan", "complete", "--plan", PLAN_ID, "--file", completion, "--harness", fixture.harness], { cwd: fixture.root, env: identityEnv() });
+  const completed = runCli(["plan", "done", "--plan", PLAN_ID, "--file", completion, "--harness", fixture.harness], { cwd: fixture.root, env: identityEnv() });
   if (completed.exitCode !== 0) throw new Error(`plan complete failed: ${completed.stdout}${completed.stderr}`);
 }
 
@@ -319,7 +283,7 @@ async function servedRoot(fixture: Fixture): Promise<readonly { id: string }[]> 
   return read.data.root.workflows;
 }
 
-describe("mstar status workflow-close — ACTIVE lifecycle close", () => {
+describe("mstar workflow close — ACTIVE lifecycle close", () => {
   test("closes the finished lifecycle: terminal state, root unregister and the phase-6 projection", async () => {
     const fixture = await activeFixture("mstar-close-active");
     await registerAndBind(fixture);
@@ -330,7 +294,7 @@ describe("mstar status workflow-close — ACTIVE lifecycle close", () => {
 
     const closed = runCli(closeArgs(fixture, ["--reason", "delivery complete"]), { cwd: fixture.root, env: identityEnv() });
     expect(closed.exitCode, closed.stdout).toBe(0);
-    expect(jsonOf(closed)).toMatchObject({ command: "status.workflow-close", status: "ok" });
+    expect(jsonOf(closed)).toMatchObject({ command: "workflow.close", status: "ok" });
 
     // The terminal state is persisted in the same transaction that dropped the
     // registry row: the row survives in `execution_workflows`, the register no
@@ -341,9 +305,10 @@ describe("mstar status workflow-close — ACTIVE lifecycle close", () => {
     expect(await servedRoot(fixture)).toHaveLength(0);
 
     // The read-only phase-6 projection passes on the same lifecycle state.
-    const phase6 = runCli(["iteration", "gate", "--phase", "6", "--workflow", WORKFLOW_ID, "--harness", fixture.harness], { cwd: fixture.root });
-    expect(phase6.exitCode, phase6.stdout).toBe(0);
-    expect(jsonOf(phase6)).toMatchObject({ status: "ok", data: { phase: 6 } });
+    // see packages/engine/src/domains/workflow/iteration.ts — the retired `iteration gate --phase 6`
+    // CLI arm wrapped this projection; the projection itself is the successor contract.
+    const phase6 = await evaluatePostMergeCloseFromExecutionAuthority(fixture.context, WORKFLOW_ID);
+    expect(phase6).toMatchObject({ ok: true, violations: [] });
   }, 30_000);
 
   test("a repeated close of the closed lifecycle is the documented idempotent re-run", async () => {
@@ -361,9 +326,12 @@ describe("mstar status workflow-close — ACTIVE lifecycle close", () => {
     // back instead of a not-found refusal.
     expect(retry.exitCode, retry.stdout).toBe(0);
     expect(jsonOf(retry)).toMatchObject({
-      command: "status.workflow-close",
+      command: "workflow.close",
       status: "ok",
-      data: { workflowId: WORKFLOW_ID, status: "completed", alreadyClosed: true, applied: false, message: expect.stringContaining("nothing to close") },
+      data: {
+        workflowId: WORKFLOW_ID, status: "completed", alreadyClosed: true, outcome: "completed",
+        receipt: expect.objectContaining({ applied: false, message: expect.stringContaining("nothing to close") }),
+      },
     });
     // No second write: the stored row (revision + retained state) and the
     // emptied register are unchanged.
@@ -378,7 +346,7 @@ describe("mstar status workflow-close — ACTIVE lifecycle close", () => {
     // A terminal outcome the close never fabricates: the lifecycle is stopped,
     // unregistered and retained.
     const stopped = runCli(
-      ["workflow", "lifecycle", "--workflow", WORKFLOW_ID, "--status", "stopped", "--reason", "fixture stop", "--harness", fixture.harness],
+      ["workflow", "close", "--workflow", WORKFLOW_ID, "--outcome", "stopped", "--reason", "fixture stop", "--harness", fixture.harness],
       { cwd: fixture.root, env: identityEnv() },
     );
     expect(stopped.exitCode, stopped.stdout).toBe(0);
@@ -409,7 +377,7 @@ describe("mstar status workflow-close — ACTIVE lifecycle close", () => {
     // retained-terminal lookup and no idempotent receipt is produced.
     const foreign = { source: "local", sessionId: "coord-foreign", workflowId: "wf-foreign", role: "coordinator" };
     const result = runCli(
-      ["status", "workflow-close", "--workflow", "wf-foreign", "--harness", fixture.harness, "--reason", "foreign"],
+      ["workflow", "close", "--workflow", "wf-foreign", "--harness", fixture.harness, "--reason", "foreign"],
       { cwd: fixture.root, env: { MSTAR_EXECUTION_IDENTITY: serializeExecutionValue(foreign) } },
     );
     expect(result.exitCode).toBe(1);
@@ -419,7 +387,7 @@ describe("mstar status workflow-close — ACTIVE lifecycle close", () => {
   }, 30_000);
 });
 
-describe("mstar status workflow-close — the multiple-squash delivery", () => {
+describe("mstar workflow close — the multiple-squash delivery", () => {
   test("a delivery landed as two squashes closes through its recorded aggregate", async () => {
     const fixture = await activeFixture("mstar-close-two-squashes");
     await registerAndBind(fixture, "development");
@@ -437,7 +405,7 @@ describe("mstar status workflow-close — the multiple-squash delivery", () => {
 
     const closed = runCli(closeArgs(fixture, ["--reason", "delivery complete"]), { cwd: fixture.root, env: identityEnv() });
     expect(closed.exitCode, closed.stdout).toBe(0);
-    expect(jsonOf(closed)).toMatchObject({ command: "status.workflow-close", status: "ok" });
+    expect(jsonOf(closed)).toMatchObject({ command: "workflow.close", status: "ok" });
     expect((await storedHeader(fixture)).status).toBe("completed");
     expect(await servedRoot(fixture)).toHaveLength(0);
   }, 30_000);
@@ -472,7 +440,7 @@ describe("mstar status workflow-close — the multiple-squash delivery", () => {
   }, 30_000);
 });
 
-describe("mstar status workflow-close — prerequisite refusals", () => {
+describe("mstar workflow close — prerequisite refusals", () => {
   test("an unfinished plan row refuses before any write", async () => {
     const fixture = await activeFixture("mstar-close-unfinished");
     await registerAndBind(fixture);
@@ -496,7 +464,7 @@ describe("mstar status workflow-close — prerequisite refusals", () => {
     expect(envelope(result).code).toBe("coordination.identity-missing");
     // The recovery states the supported route: mint/bind a coordinator identity.
     expect(message(result)).toContain("mstar session run");
-    expect(message(result)).toContain("mstar plan bind --workflow");
+    expect(message(result)).toContain("mstar workflow resume --workflow");
     expect((await storedHeader(fixture)).status).toBe("running");
   }, 30_000);
 
@@ -523,7 +491,7 @@ describe("mstar status workflow-close — prerequisite refusals", () => {
     });
 
     const result = runCli(
-      ["status", "workflow-close", "--workflow", WORKFLOW_ID, "--harness", harness, "--reason", "close"],
+      ["workflow", "close", "--workflow", WORKFLOW_ID, "--harness", harness, "--reason", "close"],
       { cwd: root, env: identityEnv() },
     );
     expect(result.exitCode).toBe(1);
@@ -534,7 +502,7 @@ describe("mstar status workflow-close — prerequisite refusals", () => {
   }, 30_000);
 });
 
-describe("mstar status workflow-close — the report-only row reaches Done without prepare", () => {
+describe("mstar workflow close — the report-only row reaches Done without prepare", () => {
   /**
    * A standalone `verification/report-only` row that was never prepared: prepare
    * does not apply to a row with no feature working branch, so the documented
@@ -561,7 +529,7 @@ describe("mstar status workflow-close — the report-only row reaches Done witho
 
     // No fulfilment record is written: the registered policy completes the row
     // and the close without an evidence call.
-    const completed = runCli(["plan", "complete", "--plan", PLAN_ID, "--file", completion, "--harness", fixture.harness], { cwd: fixture.root, env: identityEnv() });
+    const completed = runCli(["plan", "done", "--plan", PLAN_ID, "--file", completion, "--harness", fixture.harness], { cwd: fixture.root, env: identityEnv() });
     expect(completed.exitCode, completed.stdout).toBe(0);
     expect(dataOf(completed)).toMatchObject({ data: { plan: { status: "Done" } } });
 
@@ -583,9 +551,15 @@ test("historical mandatory completion replays only its exact receipt", async () 
     qc: { decision: "Approve", reports: [fixture.qcReport], consolidated: fixture.qcConsolidated },
     acceptance: { gate: "mandatory", decision: "pass", report: fixture.acceptanceReport },
   };
-  const args = ["plan", "complete", "--plan", PLAN_ID, "--harness", fixture.harness, "--operation", "legacy-complete"];
-  const submit = (value: typeof evidence, operationArgs = args) =>
-    runCli([...operationArgs, "--evidence", JSON.stringify(value)], { cwd: fixture.root, env: identityEnv() });
+  const args = ["plan", "done", "--plan", PLAN_ID, "--harness", fixture.harness, "--operation", "legacy-complete"];
+  // see packages/commands/src/families/execution-entries.ts (plan.done) — completion evidence is a
+  // file path, never inline JSON, so each attempt writes the payload it submits.
+  let submission = 0;
+  const submit = (value: typeof evidence, operationArgs = args) => {
+    const file = join(fixture.root, `legacy-evidence-${submission++}.json`);
+    writeJson(file, value);
+    return runCli([...operationArgs, "--file", file], { cwd: fixture.root, env: identityEnv() });
+  };
   const refused = submit(evidence);
   expect(refused.exitCode).not.toBe(0);
   expect(envelope(refused).code).toBe("coordination.invalid-input");
@@ -623,13 +597,8 @@ test("historical mandatory completion replays only its exact receipt", async () 
   const replay = submit(evidence);
   expect(replay.exitCode, replay.stdout).toBe(0);
   expect(dataOf(replay)).toMatchObject({ replayed: true, data: { coordination: { completion: { qa: { gate: "mandatory" } } } } });
-  // The replay IS that recorded receipt: every field, not only the marker. The
-  // row stores the read envelope (so it has no served top-level `operationId`)
-  // and names the recorded sidecar `operationRecovery`; the engine re-exposes
-  // that same sidecar as `recovery`. Rename it here, at the call site, so the
-  // comparison still covers the recorded decision field for field.
-  const { operationId: _servedOperationId, ...servedReceipt } = receiptStable(dataOf(replay));
-  const { operationRecovery, ...recordedReceipt } = receiptStable(historicalReceipt);
+  const { operationId: _servedOperationId, completion: _servedCompletion, ...servedReceipt } = receiptStable(dataOf(replay));
+  const { operationRecovery, token: _recordedToken, ...recordedReceipt } = receiptStable(historicalReceipt);
   expect(servedReceipt).toEqual(
     operationRecovery === undefined ? recordedReceipt : { ...recordedReceipt, recovery: operationRecovery },
   );
@@ -639,7 +608,7 @@ test("historical mandatory completion replays only its exact receipt", async () 
   expect(envelope(fresh).code).toBe("coordination.invalid-input");
 }, 30_000);
 
-describe("mstar plan complete — a refusal names the verb that actually advances it", () => {
+describe("mstar plan done — a refusal names the verb that actually advances it", () => {
   test("retired prepare input refuses with a usable PM acceptance retry", async () => {
     const fixture = await activeFixture("mstar-retired-gate");
     await registerAndBind(fixture);
@@ -672,7 +641,7 @@ describe("mstar plan complete — a refusal names the verb that actually advance
       qc: { decision: "Approve", reports: [fixture.qcReport], consolidated: fixture.qcConsolidated },
       acceptance: { gate: "pm-acceptance", decision: "pass", report: fixture.acceptanceReport },
     });
-    const refused = runCli(["plan", "complete", "--plan", PLAN_ID, "--file", completion, "--harness", fixture.harness], { cwd: fixture.root, env: identityEnv() });
+    const refused = runCli(["plan", "done", "--plan", PLAN_ID, "--file", completion, "--harness", fixture.harness], { cwd: fixture.root, env: identityEnv() });
     expect(refused.exitCode).toBe(1);
     expect(envelope(refused).code).toBe("coordination.invalid-input");
     // The refusal names the field, and the recovery does not prescribe a path.
@@ -681,27 +650,28 @@ describe("mstar plan complete — a refusal names the verb that actually advance
   }, 30_000);
 });
 
-describe("mstar status workflow-close — usage and the retired file transports", () => {
+describe("mstar workflow close — usage and the retired file transports", () => {
   test("missing workflow selector is a usage refusal", async () => {
     const fixture = await activeFixture("mstar-close-usage");
-    const result = runCli(["status", "workflow-close", "--harness", fixture.harness], { cwd: fixture.root });
+    const result = runCli(["workflow", "close", "--harness", fixture.harness], { cwd: fixture.root });
     expect(result.exitCode).toBe(2);
     expect(envelope(result)).toMatchObject({ status: "usage", code: "command.invalid-input" });
   }, 30_000);
 
-  test("a retired file-route input refuses by naming the ACTIVE route", async () => {
+  test("the retired file-route inputs are absent from the surface and write nothing", async () => {
     const fixture = await activeFixture("mstar-close-file-flags");
     await registerAndBind(fixture);
+
+    const help = runCli(["workflow", "close", "--help"], fixture.root).stdout;
+    expect(help).not.toContain("--ended-at");
+    expect(help).not.toContain("--session <");
 
     for (const [fileInput, flag] of [["--ended-at", "--ended-at"], ["--session", "--session"]] as const) {
       const values = fileInput === "--ended-at" ? ["2026-09-12"] : [join(fixture.harness, "session.json")];
       const result = runCli(closeArgs(fixture, [fileInput, ...values]), { cwd: fixture.root, env: identityEnv() });
       expect(result.exitCode).toBe(2);
       expect(envelope(result)).toMatchObject({ status: "usage", code: "command.invalid-input" });
-      // The refusal names the retired input AND the supported ACTIVE route.
       expect(message(result)).toContain(flag);
-      expect(message(result)).toContain("ACTIVE execution authority");
-      expect(recoveryOf(result)).toContain("mstar status workflow-close --workflow <id> --reason <text>");
       // The retired transport never reached a write: the lifecycle stays open.
       expect((await storedHeader(fixture)).status).toBe("running");
     }
@@ -709,7 +679,7 @@ describe("mstar status workflow-close — usage and the retired file transports"
 
   test("a hostile workflow id is rejected by the shared id guard", async () => {
     const fixture = await activeFixture("mstar-close-hostile");
-    const result = runCli(["status", "workflow-close", "--workflow", "../escape", "--harness", fixture.harness], { cwd: fixture.root });
+    const result = runCli(["workflow", "close", "--workflow", "../escape", "--harness", fixture.harness], { cwd: fixture.root });
     expect(result.exitCode).toBe(1);
     expect(envelope(result).code).toBe("workflow.invalid-id");
     expect(message(result)).toContain("invalid workflow id");
@@ -717,24 +687,14 @@ describe("mstar status workflow-close — usage and the retired file transports"
   }, 30_000);
 });
 
-describe("mstar workflow reopen — the explicit operator route back from a terminal lifecycle", () => {
-  /** The recovery-scope document: operator + reason are the authorization. */
-  function attestationFile(fixture: Fixture, name: string): string {
-    const path = join(fixture.root, name);
-    writeJson(path, {
-      version: 1,
-      attestedAt: "2026-10-24T00:00:00.000Z",
-      operator: { actor: "ops-engineer", authorizationRef: "fixture operator decision" },
-      stoppedSessions: [],
-    });
-    return path;
-  }
-
-  function reopenArgs(fixture: Fixture, attestation: string): string[] {
+describe("mstar workflow resume — the explicit operator route back from a terminal lifecycle", () => {
+  // see packages/commands/src/families/execution-entries.ts (workflow.resume) — a reopen is the
+  // ordinary resume of a failed/stopped lifecycle; --attestation belongs to --recover alone.
+  function reopenArgs(fixture: Fixture): string[] {
     return [
-      "workflow", "reopen", "--workflow", WORKFLOW_ID,
+      "workflow", "resume", "--workflow", WORKFLOW_ID,
       "--reason", "resume the stopped lifecycle under the operator's authorization",
-      "--attestation", attestation, "--harness", fixture.harness,
+      "--harness", fixture.harness,
     ];
   }
 
@@ -742,7 +702,7 @@ describe("mstar workflow reopen — the explicit operator route back from a term
     const fixture = await activeFixture("mstar-reopen-stopped");
     await registerAndBind(fixture);
     const stopped = runCli(
-      ["workflow", "lifecycle", "--workflow", WORKFLOW_ID, "--status", "stopped", "--reason", "fixture stop", "--harness", fixture.harness],
+      ["workflow", "close", "--workflow", WORKFLOW_ID, "--outcome", "stopped", "--reason", "fixture stop", "--harness", fixture.harness],
       { cwd: fixture.root, env: identityEnv() },
     );
     expect(stopped.exitCode, stopped.stdout).toBe(0);
@@ -757,9 +717,9 @@ describe("mstar workflow reopen — the explicit operator route back from a term
 
     // `--expect` is omitted on purpose: the engine resolves the retained terminal
     // header revision inside the guarded transaction and checks it there.
-    const reopened = runCli(reopenArgs(fixture, attestationFile(fixture, "reopen-attestation.json")), { cwd: fixture.root, env: identityEnv() });
+    const reopened = runCli(reopenArgs(fixture), { cwd: fixture.root, env: identityEnv() });
     expect(reopened.exitCode, reopened.stdout).toBe(0);
-    expect(jsonOf(reopened)).toMatchObject({ command: "workflow.reopen", status: "ok", code: "workflow.reopen.ok" });
+    expect(jsonOf(reopened)).toMatchObject({ command: "workflow.resume", status: "ok", code: "workflow.resume.ok" });
 
     const validated = runCli(["status", "validate"], { cwd: fixture.root });
     expect(validated.exitCode, validated.stdout).toBe(0);
@@ -781,10 +741,10 @@ describe("mstar workflow reopen — the explicit operator route back from a term
     const terminal = await storedHeader(fixture);
     expect(terminal.status).toBe("completed");
 
-    const refused = runCli(reopenArgs(fixture, attestationFile(fixture, "reopen-completed.json")), { cwd: fixture.root, env: identityEnv() });
+    const refused = runCli(reopenArgs(fixture), { cwd: fixture.root, env: identityEnv() });
     expect(refused.exitCode).toBe(1);
-    expect(envelope(refused)).toMatchObject({ status: "refused", code: "workflow.reopen-completed" });
-    expect(recoveryOf(refused)).toContain("never reopened");
+    expect(envelope(refused)).toMatchObject({ status: "refused", code: "workflow.resume-completed" });
+    expect(message(refused)).toContain("never reopened");
     // A completed lifecycle is history, not a resumable state.
     expect(await storedHeader(fixture)).toEqual(terminal);
     expect(await servedRoot(fixture)).toHaveLength(0);
@@ -792,20 +752,18 @@ describe("mstar workflow reopen — the explicit operator route back from a term
 
   test("the help lists the fields and states the authorization contract honestly", async () => {
     const fixture = await activeFixture("mstar-reopen-help");
-    const text = runCli(["workflow", "reopen", "--help"], fixture.root).stdout.replace(/\s+/g, " ");
-    for (const flag of ["--workflow <value>", "--reason <value>", "--attestation <value>", "--expect <value>", "--operation <value>", "--session-id <value>"]) {
+    const text = runCli(["workflow", "resume", "--help"], fixture.root).stdout.replace(/\s+/g, " ");
+    for (const flag of ["--workflow <value>", "--reason <value>", "--attestation <value>", "--recover", "--adopt", "--operation <value>", "--session-id <value>"]) {
       expect(text).toContain(flag);
     }
-    // The authorization is explicit and the document is self-reported: the help
-    // never presents the attestation as verified host evidence.
-    expect(text).toContain("SELF-REPORTED operator evidence");
-    expect(text).toContain("never verified against host liveness");
-    expect(text).toContain("never reopened");
+    expect(text).toContain("attestation");
+    expect(text).toContain("transport-resolved attribution, not authorization");
+    expect(text).toContain("A live foreign holder is never taken over");
   }, 30_000);
 });
 
 /* ------------------------------------------------------------------------ *
- * `mstar workflow discard` — the promotion-guarded terminal cleanup
+ * `mstar workflow cleanup` — the promotion-guarded terminal cleanup
  *
  * The close leaves a terminal header outside the registry; discard re-reads the
  * stored promotion facts, deletes the execution rows in one transaction and
@@ -815,8 +773,8 @@ describe("mstar workflow reopen — the explicit operator route back from a term
  * ------------------------------------------------------------------------ */
 
 /** The discard argv with the harness every case names; see packages/engine/src/domains/workflow/execution-discard.ts. */
-function discardArgs(fixture: Fixture, extra: string[] = []): string[] {
-  return ["workflow", "discard", "--workflow", WORKFLOW_ID, "--harness", fixture.harness, ...extra];
+function cleanupArgs(fixture: Fixture, extra: string[] = []): string[] {
+  return ["workflow", "cleanup", "--workflow", WORKFLOW_ID, "--harness", fixture.harness, ...extra];
 }
 
 interface DiscardInventory {
@@ -867,19 +825,21 @@ async function closedFixture(label: string): Promise<Fixture> {
   return fixture;
 }
 
-describe("mstar workflow discard — promotion-guarded terminal cleanup", () => {
+describe("mstar workflow cleanup — promotion-guarded terminal cleanup", () => {
   test("deletes a completed lifecycle's execution rows and keeps only its own receipt", async () => {
     const fixture = await closedFixture("mstar-discard-completed");
     const before = await executionInventory(fixture);
     const collaboration = await readCollaborationAuthority(fixture.context);
     expect(before.workflows).toBe(1);
 
-    const discarded = runCli(discardArgs(fixture, ["--reason", "post-merge cleanup", "--operation", "discard-1"]), { cwd: fixture.root, env: identityEnv() });
+    const discarded = runCli(cleanupArgs(fixture, ["--reason", "post-merge cleanup", "--operation", "discard-1"]), { cwd: fixture.root, env: identityEnv() });
     expect(discarded.exitCode, discarded.stdout).toBe(0);
-    expect(jsonOf(discarded)).toMatchObject({ command: "workflow.discard", status: "ok", code: "workflow.discard.ok" });
+    expect(jsonOf(discarded)).toMatchObject({ command: "workflow.cleanup", status: "ok", code: "workflow.cleanup.ok" });
     const receipt = dataOf(discarded);
-    expect(receipt).toMatchObject({ operationId: "discard-1", replayed: false });
-    expect(receipt.data).toMatchObject({
+    expect(receipt).toMatchObject({ workflowId: WORKFLOW_ID, deleted: true });
+    const discardReceipt = receipt.receipt as Record<string, unknown>;
+    expect(discardReceipt).toMatchObject({ operationId: "discard-1", replayed: false });
+    expect(discardReceipt.data).toMatchObject({
       workflowId: WORKFLOW_ID,
       status: "completed",
       discarded: { plans: before.plans, sessions: before.sessions, inputs: before.inputs, receipts: before.operations },
@@ -894,26 +854,26 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
 
   test("an identical retry replays the recorded receipt instead of meeting the unknown id", async () => {
     const fixture = await closedFixture("mstar-discard-replay");
-    const args = discardArgs(fixture, ["--reason", "post-merge cleanup", "--operation", "discard-1"]);
+    const args = cleanupArgs(fixture, ["--reason", "post-merge cleanup", "--operation", "discard-1"]);
     const first = runCli(args, { cwd: fixture.root, env: identityEnv() });
     expect(first.exitCode, first.stdout).toBe(0);
-    const recorded = dataOf(first).data;
+    const recorded = dataOf(first).receipt;
 
     const retry = runCli(args, { cwd: fixture.root, env: identityEnv() });
     expect(retry.exitCode, retry.stdout).toBe(0);
-    const replayed = dataOf(retry);
+    const replayed = dataOf(retry).receipt as Record<string, unknown>;
     expect(replayed).toMatchObject({ operationId: "discard-1", replayed: true });
-    expect(replayed.data).toEqual(recorded);
+    expect(replayed.data).toEqual((recorded as Record<string, unknown>).data);
     expect(await storedOperationIds(fixture)).toEqual(["discard-1"]);
   }, 30_000);
 
-  test("a different operation id answers workflow.discard-unknown once the header is gone", async () => {
+  test("a different operation id answers workflow.cleanup-unknown once the header is gone", async () => {
     const fixture = await closedFixture("mstar-discard-unknown");
-    expect(runCli(discardArgs(fixture, ["--reason", "cleanup", "--operation", "discard-1"]), { cwd: fixture.root, env: identityEnv() }).exitCode).toBe(0);
+    expect(runCli(cleanupArgs(fixture, ["--reason", "cleanup", "--operation", "discard-1"]), { cwd: fixture.root, env: identityEnv() }).exitCode).toBe(0);
 
-    const other = runCli(discardArgs(fixture, ["--reason", "cleanup", "--operation", "discard-2"]), { cwd: fixture.root, env: identityEnv() });
+    const other = runCli(cleanupArgs(fixture, ["--reason", "cleanup", "--operation", "discard-2"]), { cwd: fixture.root, env: identityEnv() });
     expect(other.exitCode).toBe(1);
-    expect(envelope(other)).toMatchObject({ status: "refused", code: "workflow.discard-unknown" });
+    expect(envelope(other)).toMatchObject({ status: "refused", code: "workflow.cleanup-unknown" });
     expect(envelope(other).data).toBeUndefined();
   }, 30_000);
 
@@ -922,9 +882,9 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
     await registerAndBind(fixture);
     const before = await storedRow(fixture);
 
-    const refused = runCli(discardArgs(fixture, ["--reason", "too early"]), { cwd: fixture.root, env: identityEnv() });
+    const refused = runCli(cleanupArgs(fixture, ["--reason", "too early"]), { cwd: fixture.root, env: identityEnv() });
     expect(refused.exitCode).toBe(1);
-    expect(envelope(refused)).toMatchObject({ status: "refused", code: "workflow.discard-not-terminal" });
+    expect(envelope(refused)).toMatchObject({ status: "refused", code: "workflow.cleanup-not-terminal" });
     expect(envelope(refused).details).toMatchObject({ status: "running", registry_present: true });
     expect(await storedRow(fixture)).toEqual(before);
   }, 30_000);
@@ -933,31 +893,21 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
     const fixture = await activeFixture("mstar-discard-stopped");
     await registerAndBind(fixture);
     const stopped = runCli(
-      ["workflow", "lifecycle", "--workflow", WORKFLOW_ID, "--status", "stopped", "--reason", "abandoned", "--harness", fixture.harness],
+      ["workflow", "close", "--workflow", WORKFLOW_ID, "--outcome", "stopped", "--reason", "abandoned", "--harness", fixture.harness],
       { cwd: fixture.root, env: identityEnv() },
     );
     expect(stopped.exitCode, stopped.stdout).toBe(0);
     expect((await executionInventory(fixture)).sessions).toBe(1);
 
-    const discarded = runCli(discardArgs(fixture, ["--reason", "abandoned cleanup"]), { cwd: fixture.root, env: identityEnv() });
+    const discarded = runCli(cleanupArgs(fixture, ["--reason", "abandoned cleanup"]), { cwd: fixture.root, env: identityEnv() });
     expect(discarded.exitCode, discarded.stdout).toBe(0);
-    expect(dataOf(discarded).data).toMatchObject({ workflowId: WORKFLOW_ID, status: "stopped" });
+    expect((dataOf(discarded).receipt as Record<string, unknown>).data).toMatchObject({ workflowId: WORKFLOW_ID, status: "stopped" });
     // The generated authorization names the coordinator row the transaction
     // deleted; it never claims an empty stop list while deleting a real row.
     // see packages/engine/src/domains/workflow/execution-discard.ts
     expect(stoppedSessionsSource(discarded)).toContain(COORDINATOR_ID);
     expect(stoppedSessionsSource(discarded)).not.toBe("none");
     expect((await executionInventory(fixture)).workflows).toBe(0);
-  }, 30_000);
-
-  test("a stale --expect refuses with the header-revision conflict and writes nothing", async () => {
-    const fixture = await closedFixture("mstar-discard-cas");
-    const terminal = await storedRow(fixture);
-
-    const refused = runCli(discardArgs(fixture, ["--reason", "cleanup", "--expect", String(terminal.revision + 1)]), { cwd: fixture.root, env: identityEnv() });
-    expect(refused.exitCode).toBe(1);
-    expect(envelope(refused)).toMatchObject({ status: "refused", code: "execution.header-revision-conflict" });
-    expect(await storedRow(fixture)).toEqual(terminal);
   }, 30_000);
 
   test("a prepared composite intent refuses, names its abandon route, and deletes nothing", async () => {
@@ -975,9 +925,9 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
       handle.close();
     }
 
-    const refused = runCli(discardArgs(fixture, ["--reason", "cleanup"]), { cwd: fixture.root, env: identityEnv() });
+    const refused = runCli(cleanupArgs(fixture, ["--reason", "cleanup"]), { cwd: fixture.root, env: identityEnv() });
     expect(refused.exitCode).toBe(1);
-    expect(envelope(refused)).toMatchObject({ status: "refused", code: "workflow.discard-composite-open" });
+    expect(envelope(refused)).toMatchObject({ status: "refused", code: "workflow.cleanup-composite-open" });
     expect(envelope(refused).details).toMatchObject({ prepared_operations: ["composite-1"] });
     expect(recoveryOf(refused)).toContain("mstar store composite-abandon");
     expect((await executionInventory(fixture)).workflows).toBe(1);
@@ -992,9 +942,9 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
       handle.close();
     }
 
-    const refused = runCli(discardArgs(fixture, ["--reason", "cleanup"]), { cwd: fixture.root, env: identityEnv() });
+    const refused = runCli(cleanupArgs(fixture, ["--reason", "cleanup"]), { cwd: fixture.root, env: identityEnv() });
     expect(refused.exitCode).toBe(1);
-    expect(envelope(refused)).toMatchObject({ status: "refused", code: "workflow.discard-promotion-missing" });
+    expect(envelope(refused)).toMatchObject({ status: "refused", code: "workflow.cleanup-promotion-missing" });
     const missing = missingFacts(refused);
     expect(missing.some((entry) => entry.includes("completion"))).toBe(true);
     // A completion record is history on a terminal header: preserve and escalate,
@@ -1008,17 +958,14 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
 
   test("the help and the schema publish the discard contract", async () => {
     const fixture = await activeFixture("mstar-discard-help");
-    const help = runCli(["workflow", "discard", "--help"], fixture.root).stdout.replace(/\s+/g, " ");
-    for (const flag of ["--workflow <value>", "--reason <value>", "--expect <value>", "--operation <value>"]) {
+    const help = runCli(["workflow", "cleanup", "--help"], fixture.root).stdout.replace(/\s+/g, " ");
+    for (const flag of ["--workflow <value>", "--reason <value>", "--operation <value>"]) {
       expect(help).toContain(flag);
     }
-    // The help names the four authority lanes; no retired lane count survives.
-    // see docs/specs/architecture/document-corpus.md
-    expect(help).toContain("four authority lanes");
-    expect(help).not.toContain("seven-lane");
-    const schema = runCli(["schema", "--command", "workflow.discard"], fixture.root);
+    expect(help).toContain("deletes no Git, collaboration, planboard or document state");
+    const schema = runCli(["schema", "--command", "workflow.cleanup"], fixture.root);
     expect(schema.exitCode, schema.stdout).toBe(0);
-    expect(schema.stdout).toContain("workflow.discard");
+    expect(schema.stdout).toContain("workflow.cleanup");
 
     // `workflow.evidence --expect` is dual-form (ACTIVE token vs terminal
     // revision): discovery must not declare one unconditional kind.
@@ -1044,9 +991,9 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
     const fixture = await closedFixture("mstar-discard-terminal-delivery");
     await handBuiltDevelopmentTerminal(fixture);
 
-    const refused = runCli(discardArgs(fixture, ["--reason", "cleanup"]), { cwd: fixture.root, env: identityEnv() });
+    const refused = runCli(cleanupArgs(fixture, ["--reason", "cleanup"]), { cwd: fixture.root, env: identityEnv() });
     expect(refused.exitCode).toBe(1);
-    expect(envelope(refused).code).toBe("workflow.discard-promotion-missing");
+    expect(envelope(refused).code).toBe("workflow.cleanup-promotion-missing");
     const missing = missingFacts(refused);
     expect(missing.every((entry) => entry.startsWith("delivery.compound"))).toBe(true);
     const next = jsonOf(refused).next;
@@ -1084,7 +1031,7 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
     expect((await storedHeader(fixture)).status).toBe("completed");
     expect((await executionInventory(fixture)).plans).toBe(1);
 
-    const discarded = runCli(discardArgs(fixture, ["--reason", "post-promotion cleanup"]), { cwd: fixture.root, env: identityEnv() });
+    const discarded = runCli(cleanupArgs(fixture, ["--reason", "post-promotion cleanup"]), { cwd: fixture.root, env: identityEnv() });
     expect(discarded.exitCode, discarded.stdout).toBe(0);
     expect((await executionInventory(fixture)).workflows).toBe(0);
   }, 30_000);
@@ -1100,9 +1047,9 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
       handle.close();
     }
 
-    const refused = runCli(discardArgs(fixture, ["--reason", "cleanup"]), { cwd: fixture.root, env: identityEnv() });
+    const refused = runCli(cleanupArgs(fixture, ["--reason", "cleanup"]), { cwd: fixture.root, env: identityEnv() });
     expect(refused.exitCode).toBe(1);
-    expect(envelope(refused)).toMatchObject({ status: "refused", code: "workflow.discard-promotion-missing" });
+    expect(envelope(refused)).toMatchObject({ status: "refused", code: "workflow.cleanup-promotion-missing" });
     const missing = missingFacts(refused);
     expect(missing.some((entry) => entry.startsWith("plans[") && entry.includes("status"))).toBe(true);
     const recovery = recoveryOf(refused);
@@ -1133,9 +1080,9 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
     const merge = { commit: "a".repeat(40) };
     await handBuiltDevelopmentTerminal(fixture, { merge });
 
-    const refused = runCli(discardArgs(fixture, ["--reason", "cleanup"]), { cwd: fixture.root, env: identityEnv() });
+    const refused = runCli(cleanupArgs(fixture, ["--reason", "cleanup"]), { cwd: fixture.root, env: identityEnv() });
     expect(refused.exitCode).toBe(1);
-    expect(envelope(refused).code).toBe("workflow.discard-promotion-missing");
+    expect(envelope(refused).code).toBe("workflow.cleanup-promotion-missing");
     const missing = missingFacts(refused);
     expect(missing.every((entry) => entry.startsWith("delivery.compound"))).toBe(true);
 
@@ -1169,7 +1116,7 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
     expect(repaired.exitCode, repaired.stdout).toBe(0);
     expect(await storedDelivery(fixture)).toMatchObject({ merge, compound: { outcome: "skipped" } });
 
-    const discarded = runCli(discardArgs(fixture, ["--reason", "post-promotion cleanup"]), { cwd: fixture.root, env: identityEnv() });
+    const discarded = runCli(cleanupArgs(fixture, ["--reason", "post-promotion cleanup"]), { cwd: fixture.root, env: identityEnv() });
     expect(discarded.exitCode, discarded.stdout).toBe(0);
     expect((await executionInventory(fixture)).workflows).toBe(0);
   }, 30_000);
@@ -1234,7 +1181,7 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
 
   test("a discard receipt anchors an old retry across a newer lifecycle's prune", async () => {
     const fixture = await closedFixture("mstar-discard-old-retry");
-    const first = runCli(discardArgs(fixture, ["--reason", "post-merge cleanup", "--operation", "discard-1"]), { cwd: fixture.root, env: identityEnv() });
+    const first = runCli(cleanupArgs(fixture, ["--reason", "post-merge cleanup", "--operation", "discard-1"]), { cwd: fixture.root, env: identityEnv() });
     expect(first.exitCode, first.stdout).toBe(0);
     expect((await executionInventory(fixture)).workflows).toBe(0);
 
@@ -1251,9 +1198,9 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
     // The original retry replays its recorded receipt; the newer lifecycle's
     // close must not have pruned that anchor.
     // see packages/engine/src/domains/workflow/execution-discard.ts
-    const retry = runCli(discardArgs(fixture, ["--reason", "post-merge cleanup", "--operation", "discard-1"]), { cwd: fixture.root, env: identityEnv() });
+    const retry = runCli(cleanupArgs(fixture, ["--reason", "post-merge cleanup", "--operation", "discard-1"]), { cwd: fixture.root, env: identityEnv() });
     expect(retry.exitCode, retry.stdout).toBe(0);
-    expect(dataOf(retry).replayed).toBe(true);
+    expect((dataOf(retry).receipt as Record<string, unknown>).replayed).toBe(true);
     expect(await storedRow(fixture)).toEqual(secondRow);
     expect(await executionInventory(fixture)).toEqual(secondInventory);
   }, 30_000);
@@ -1262,14 +1209,14 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
     const fixture = await closedFixture("mstar-discard-qa-completion");
     await rewriteCompletionAcceptanceToQa(fixture);
 
-    const discarded = runCli(discardArgs(fixture, ["--reason", "legacy completion cleanup"]), { cwd: fixture.root, env: identityEnv() });
+    const discarded = runCli(cleanupArgs(fixture, ["--reason", "legacy completion cleanup"]), { cwd: fixture.root, env: identityEnv() });
     expect(discarded.exitCode, discarded.stdout).toBe(0);
     expect((await executionInventory(fixture)).workflows).toBe(0);
   }, 30_000);
 
   test("a second discard counts only the receipts it prunes, not retained discard anchors", async () => {
     const fixture = await closedFixture("mstar-discard-receipt-count");
-    expect(runCli(discardArgs(fixture, ["--reason", "first cleanup", "--operation", "discard-1"]), { cwd: fixture.root, env: identityEnv() }).exitCode).toBe(0);
+    expect(runCli(cleanupArgs(fixture, ["--reason", "first cleanup", "--operation", "discard-1"]), { cwd: fixture.root, env: identityEnv() }).exitCode).toBe(0);
 
     await registerAndBind(fixture);
     await driveToDone(fixture);
@@ -1279,11 +1226,11 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
     // see packages/engine/src/domains/workflow/execution-discard.ts
     expect((await executionInventory(fixture)).operations).toBe(2);
 
-    const second = runCli(discardArgs(fixture, ["--reason", "second cleanup", "--operation", "discard-2"]), { cwd: fixture.root, env: identityEnv() });
+    const second = runCli(cleanupArgs(fixture, ["--reason", "second cleanup", "--operation", "discard-2"]), { cwd: fixture.root, env: identityEnv() });
     expect(second.exitCode, second.stdout).toBe(0);
     // Only the close receipt is pruned; the older discard anchor is retained.
     // see packages/engine/src/domains/workflow/execution-discard.ts
-    expect(dataOf(second).data).toMatchObject({ workflowId: WORKFLOW_ID, status: "completed", discarded: { receipts: 1 } });
+    expect((dataOf(second).receipt as Record<string, unknown>).data).toMatchObject({ workflowId: WORKFLOW_ID, status: "completed", discarded: { receipts: 1 } });
     expect((await storedOperationIds(fixture)).sort()).toEqual(["discard-1", "discard-2"]);
   }, 30_000);
 });

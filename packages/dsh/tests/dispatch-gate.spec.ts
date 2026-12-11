@@ -1259,14 +1259,6 @@ describe('dispatch gate — the carrying-session hint is derived ONLY where the 
 
 /* ---------------------------------- leaf-seat tool boundary ---------------------------------- */
 
-/**
- * PR #558 must-fix 1: the profile-wide `mstar-mcp` row mounts ONE GENERIC
- * connection for the whole host (no identity, no `--seat`), so a known leaf
- * could name a bound coordinator session on that connection and run
- * `plan.complete`. The guard lives on `tools/pre-execute`, where the host knows
- * the calling agent is a leaf, and reads the folded tool's `action` from the
- * call's arguments.
- */
 
 /** The folded plan tool as the shipped bundle's `mstar` server publishes it. */
 const PLAN_TOOL = 'mcp__mstar__mstar_plan'
@@ -1285,9 +1277,9 @@ const foldedCall = (tool: string, args: Record<string, unknown>, agent: unknown)
   toolExec(tool, args, agent)
 
 describe('leaf-seat tool boundary — coordinator actions on the folded MCP surface', () => {
-  it('refuses plan.complete and plan.bind for a known leaf before the MCP child runs', async () => {
+  it('refuses plan.run and plan.done for a known leaf before the MCP child runs', async () => {
     const app = booted = await bootApp()
-    for (const action of ['complete', 'bind']) {
+    for (const action of ['run', 'done']) {
       const decision = await app.ctx.waterfall('tools/pre-execute', foldedCall(PLAN_TOOL, { action, plan: 'p', sessionId: 'coordinator-session' }, leafAgent()), defaultAllow)
       expect(decision.kind).toBe('deny')
       expect((decision as { reason?: string }).reason).toContain('leaf-seat.coordinator-action')
@@ -1297,13 +1289,13 @@ describe('leaf-seat tool boundary — coordinator actions on the folded MCP surf
 
   it('refuses the same actions for a leaf recognised by delegation depth', async () => {
     const app = booted = await bootApp()
-    const decision = await app.ctx.waterfall('tools/pre-execute', foldedCall(PLAN_TOOL, { action: 'complete' }, depthLeafAgent()), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', foldedCall(PLAN_TOOL, { action: 'done' }, depthLeafAgent()), defaultAllow)
     expect(decision.kind).toBe('deny')
   })
 
   it('does not refuse the same generic connection for a non-leaf session', async () => {
     const app = booted = await bootApp()
-    for (const action of ['complete', 'bind']) {
+    for (const action of ['run', 'done']) {
       expect(await app.ctx.waterfall('tools/pre-execute', foldedCall(PLAN_TOOL, { action }, coordinatingAgent()), defaultAllow))
         .toEqual({ kind: 'allow' })
     }
@@ -1314,12 +1306,9 @@ describe('leaf-seat tool boundary — coordinator actions on the folded MCP surf
     const allowed: ToolExecution[] = [
       foldedCall(PLAN_TOOL, { action: 'prepare' }, leafAgent()),
       foldedCall(PLAN_TOOL, { action: 'progress' }, leafAgent()),
-      foldedCall(PLAN_TOOL, { action: 'show' }, leafAgent()),
+      foldedCall(PLAN_TOOL, { action: 'status' }, leafAgent()),
       foldedCall('mcp__mstar__mstar_issue', { action: 'add' }, leafAgent()),
-      // The `workflow-note` family is coordinator-scoped for its WRITE
-      // (`append`); its read action stays reachable, so the guard is not
-      // refusing a whole family it was never asked about.
-      foldedCall('mcp__mstar__mstar_workflow_note', { action: 'coverage', workflow: 'wf-a' }, leafAgent()),
+      foldedCall('mcp__mstar__mstar_workflow', { action: 'status', workflow: 'wf-a' }, leafAgent()),
       foldedCall('mcp__mstar__mstar_sdd', { task_number: 1 }, leafAgent()),
       foldedCall('mcp__mstar__mstar_schema', { family: 'plan' }, leafAgent()),
       toolExec('bash', { command: 'ls' }, leafAgent()),
@@ -1331,7 +1320,7 @@ describe('leaf-seat tool boundary — coordinator actions on the folded MCP surf
 
   it('refuses the workflow family’s coordinator actions, not only the plan pair', async () => {
     const app = booted = await bootApp()
-    for (const action of ['evidence', 'delivery-anchors', 'adopt-terminal', 'lifecycle', 'execution-policy']) {
+    for (const action of ['evidence', 'delivery-anchors', 'resume', 'close', 'cleanup', 'compass-ref']) {
       const decision = await app.ctx.waterfall(
         'tools/pre-execute',
         foldedCall('mcp__mstar__mstar_workflow', { action, workflow: 'wf-a' }, leafAgent()),
@@ -1349,7 +1338,7 @@ describe('leaf-seat tool boundary — coordinator actions on the folded MCP surf
 
   it('does not refuse the workflow family for a non-leaf session on the same generic connection', async () => {
     const app = booted = await bootApp()
-    for (const action of ['evidence', 'delivery-anchors', 'adopt-terminal']) {
+    for (const action of ['evidence', 'delivery-anchors', 'close']) {
       expect(await app.ctx.waterfall('tools/pre-execute', foldedCall('mcp__mstar__mstar_workflow', { action, workflow: 'wf-a' }, coordinatingAgent()), defaultAllow))
         .toEqual({ kind: 'allow' })
     }
@@ -1370,15 +1359,15 @@ describe('leaf-seat tool boundary — coordinator actions on the folded MCP surf
     }
   })
 
-  it('refuses the session actions that establish a seat, including the child-identity launch', async () => {
+  it('refuses the actions that establish a seat, including the child-identity launch', async () => {
     const app = booted = await bootApp()
     const decision = await app.ctx.waterfall(
       'tools/pre-execute',
-      foldedCall('mcp__mstar__mstar_session', { action: 'recover', workflow: 'wf-a' }, leafAgent()),
+      foldedCall('mcp__mstar__mstar_workflow', { action: 'resume', workflow: 'wf-a' }, leafAgent()),
       defaultAllow,
     )
     expect(decision.kind).toBe('deny')
-    expect((decision as { reason?: string }).reason).toContain('session.recover')
+    expect((decision as { reason?: string }).reason).toContain('workflow.resume')
     // The launch (`session.run`) mints a coordinator identity for a CHILD
     // process and spawns it, so the child binds on that minted seat without
     // ever passing this boundary: for a leaf that IS seat establishment, not a
@@ -1399,7 +1388,7 @@ describe('leaf-seat tool boundary — coordinator actions on the folded MCP surf
     // this boundary has to reach the same refusal.
     const app = booted = await bootApp()
     for (const [tool, action, commandId] of [
-      ['mcp__mstar__prod__mstar_plan', 'complete', 'plan.complete'],
+      ['mcp__mstar__prod__mstar_plan', 'done', 'plan.done'],
       ['mcp__ops__mstar__mstar_workflow', 'evidence', 'workflow.evidence'],
     ] as const) {
       const decision = await app.ctx.waterfall('tools/pre-execute', foldedCall(tool, { action }, leafAgent()), defaultAllow)

@@ -48,7 +48,7 @@ describe("audit command family", () => {
     const findings = path.join(root, "findings.json");
     const outDir = path.join(root, "audit-2026-09-27");
     writeFileSync(findings, JSON.stringify([{ title: "Leaked credential", description: "Credential is exposed", priority: "P1", effort: "S", risk: "HIGH", category: "security", evidence: ["settings.ts:9"] }]));
-    const result = await command("audit.scaffold").execute({ findings, dir: outDir, sha: "abc1234", date: "2026-09-27", repo: "fixture" }, context(root));
+    const result = await command("audit.report").execute({ findings, dir: outDir, sha: "abc1234", date: "2026-09-27", repo: "fixture" }, context(root));
     expect(result.status).toBe("ok");
     expect(result.data).toMatchObject({ outDir, file: path.join(outDir, "README.md"), date: "2026-09-27", level: "standard", round: 1 });
     expect(readFileSync(path.join(outDir, "README.md"), "utf8")).toContain("Credential is exposed");
@@ -62,8 +62,9 @@ describe("audit command family", () => {
     const findings = path.join(root, "findings.json");
     const outDir = path.join(root, "pinned-run");
     writeFileSync(findings, JSON.stringify([{ title: "Bounded finding", description: "A fixture finding", priority: "P2", effort: "S", risk: "LOW", category: "bug" }]));
-    const result = await command("audit.scaffold").execute({ findings, dir: outDir, level: "thorough", round: "0", date: "2026-09-27" }, context(root));
-    expect(result).toMatchObject({ status: "ok", data: { outDir, level: "standard", round: 1 } });
+    const result = await command("audit.report").execute({ findings, dir: outDir, level: "thorough", round: "0", date: "2026-09-27" }, context(root));
+    expect(result).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    expect(existsSync(outDir)).toBe(false);
   });
 
   test("a findings file carrying the retired rejected key refuses by name", async () => {
@@ -74,7 +75,7 @@ describe("audit command family", () => {
       findings: [{ title: "Bounded finding", description: "A fixture finding", priority: "P2", effort: "S", risk: "LOW", category: "bug" }],
       rejected: [{ title: "Add dark mode", reason: "not worth doing" }],
     }));
-    const result = await command("audit.scaffold").execute({ findings, dir: outDir, date: "2026-09-27" }, context(root));
+    const result = await command("audit.report").execute({ findings, dir: outDir, date: "2026-09-27" }, context(root));
     expect(result).toMatchObject({ status: "usage", exitCode: 2 });
     if (!("message" in result)) throw new Error("expected a refusal envelope with a message");
     expect(result.message).toContain('"rejected" is not a scaffold input');
@@ -91,23 +92,23 @@ describe("audit command family", () => {
     writeFileSync(findings, JSON.stringify([{ title: "Bounded finding", description: "A fixture finding", priority: "P2", effort: "S", risk: "LOW", category: "bug" }]));
     const reviewsDir = path.join(root, ".mstar", "reviews");
     const runDir = path.join(reviewsDir, "2026-09-27-codebase-standard-1");
-    const result = await command("audit.scaffold").execute({ findings, sha: "abc1234", date: "2026-09-27" }, context(root));
+    const result = await command("audit.report").execute({ findings, sha: "abc1234", date: "2026-09-27" }, context(root));
     expect(result).toMatchObject({ status: "ok", data: { outDir: runDir, file: path.join(runDir, "README.md"), date: "2026-09-27", level: "standard", round: 1 } });
     expect(readdirSync(runDir)).toEqual(["README.md"]);
 
     // Another level gets its own run dir; an explicit round reuses that exact dir.
-    const deep = await command("audit.scaffold").execute({ findings, sha: "abc1234", date: "2026-09-27", level: "deep" }, context(root));
+    const deep = await command("audit.report").execute({ findings, sha: "abc1234", date: "2026-09-27", level: "deep" }, context(root));
     expect(deep.data).toMatchObject({ outDir: path.join(reviewsDir, "2026-09-27-codebase-deep-1"), level: "deep", round: 1 });
-    const reused = await command("audit.scaffold").execute({ findings, sha: "abc1234", date: "2026-09-27", round: "2" }, context(root));
+    const reused = await command("audit.report").execute({ findings, sha: "abc1234", date: "2026-09-27", round: "2" }, context(root));
     expect(reused.data).toMatchObject({ outDir: path.join(reviewsDir, "2026-09-27-codebase-standard-2"), round: 2 });
 
     // An --reviews-dir override moves the root; --level / --round stay validated input.
     const elsewhere = path.join(root, "elsewhere");
-    const moved = await command("audit.scaffold").execute({ findings, sha: "abc1234", date: "2026-09-27", reviewsDir: elsewhere }, context(root));
+    const moved = await command("audit.report").execute({ findings, sha: "abc1234", date: "2026-09-27", reviewsDir: elsewhere }, context(root));
     expect(moved.data).toMatchObject({ outDir: path.join(elsewhere, "2026-09-27-codebase-standard-1") });
 
     for (const bad of [{ level: "thorough" }, { round: "0" }, { round: "two" }]) {
-      const refused = await command("audit.scaffold").execute({ findings, sha: "abc1234", ...bad }, context(root));
+      const refused = await command("audit.report").execute({ findings, sha: "abc1234", ...bad }, context(root));
       expect({ input: bad, status: refused.status, exitCode: refused.exitCode }).toEqual({ input: bad, status: "usage", exitCode: 2 });
     }
   });
@@ -117,7 +118,7 @@ describe("audit command family", () => {
     gitInit(root);
     writeFileSync(path.join(root, "credentials.ts"), 'const token = "ghp_abcdefghijklmnopqrstuvwxyz1234567890";\n');
     execFileSync("git", ["add", "credentials.ts"], { cwd: root });
-    const result = await command("audit.secret-scan").execute({ path: root }, context(root));
+    const result = await command("audit.scan").execute({ kind: "secret-scan", path: root }, context(root));
     expect(result.details).toMatchObject({ findings: expect.arrayContaining([expect.objectContaining({ file: path.join(root, "credentials.ts"), line: 1 })]) });
     expect(JSON.stringify(result)).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz1234567890");
   });
@@ -128,11 +129,11 @@ describe("audit command family", () => {
     writeFileSync(path.join(root, "bun.lock"), "{}\n");
     mkdirSync(path.join(root, ".github", "workflows"), { recursive: true });
     writeFileSync(path.join(root, ".github", "workflows", "ci.yml"), "on: pull_request_target\njobs:\n  test:\n    steps:\n      - uses: actions/checkout@main\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n");
-    const result = await command("audit.supply-chain").execute({ path: root }, context(root));
+    const result = await command("audit.scan").execute({ kind: "supply-chain", path: root }, context(root));
     expect(result.status).toBe("refused");
     expect(result).toMatchObject({ code: "audit.supply-chain.findings", exitCode: 1 });
     expect(result.message.split("\n")[0]).toMatch(/^\d+ supply-chain findings$/);
-    expect(result.details).toMatchObject({ helpRoute: "mstar audit supply-chain --help" });
+    expect(result.details).toMatchObject({ helpRoute: "mstar audit scan --help" });
     expect(result.details).toMatchObject({ findings: expect.arrayContaining([
       expect.objectContaining({ kind: "lockfile-duplicate" }), expect.objectContaining({ kind: "action-unpinned", file: ".github/workflows/ci.yml" }), expect.objectContaining({ kind: "pull_request_target-head", file: ".github/workflows/ci.yml" }),
     ]) });
@@ -147,7 +148,7 @@ describe("audit command family", () => {
       findings,
       JSON.stringify([{ title: "Bump a", description: "one", priority: "P2", effort: "XS", risk: "LOW", category: "tech-debt", proposedDiff }]),
     );
-    const result = await command("audit.scaffold").execute({ findings, dir: outDir, sha: "deadbee", date: "2026-09-28" }, context(root));
+    const result = await command("audit.report").execute({ findings, dir: outDir, sha: "deadbee", date: "2026-09-28" }, context(root));
     expect(result.status).toBe("ok");
     const report = readFileSync(path.join(outDir, "README.md"), "utf8");
     expect(report).toContain(`**Proposed diff**\n\n${"```"}diff\n${proposedDiff}\n${"```"}`);
@@ -162,7 +163,7 @@ describe("audit command family", () => {
       const findings = path.join(root, "findings.json");
       const outDir = path.join(root, "out");
       writeFileSync(findings, JSON.stringify([{ title: "X", description: "d", priority: "P1", effort: "M", risk: "LOW", category: "perf", ...bad }]));
-      const result = await command("audit.scaffold").execute({ findings, dir: outDir, date: "2026-09-28" }, context(root));
+      const result = await command("audit.report").execute({ findings, dir: outDir, date: "2026-09-28" }, context(root));
       expect({ input: bad, status: result.status, exitCode: result.exitCode }).toEqual({ input: bad, status: "usage", exitCode: 2 });
       expect(existsSync(outDir)).toBe(false);
     }
@@ -171,7 +172,7 @@ describe("audit command family", () => {
   test("an uncoded secret-scan throw publishes the classifier failure facts", async () => {
     const ctx = context(tempRoot());
     const throwing = { ...ctx, effects: { ...ctx.effects, async spawn(): Promise<never> { throw new Error("boom"); } } };
-    const envelope = await command("audit.secret-scan").execute({}, throwing);
+    const envelope = await command("audit.scan").execute({ kind: "secret-scan" }, throwing);
     // see packages/commands/src/families/audit.ts (failure): the shared classifier owns
     // the failure facts for an uncoded throw.
     expect(envelope).toMatchObject({
@@ -188,7 +189,7 @@ describe("audit command family", () => {
       signal: AbortSignal.abort(),
       effects: { ...ctx.effects, async spawn(): Promise<never> { throw new Error("boom"); } },
     };
-    const envelope = await command("audit.secret-scan").execute({}, throwing);
+    const envelope = await command("audit.scan").execute({ kind: "secret-scan" }, throwing);
     // see packages/commands/src/families/audit.ts (failure): a signal alone does not
     // place the write boundary.
     expect(envelope).toMatchObject({

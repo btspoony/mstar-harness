@@ -781,7 +781,7 @@ function assertManifestScope(location: CollaborationLocation, manifest: CutoverM
     throw new StoreError(
       "collaboration.stale-binding",
       `The supplied manifest belongs to ${manifest.repoKey} (${manifest.mode}), while this checkout resolves ` +
-        `${location.repoKey} (${location.mode}). Re-resolve the scope with "mstar path resolve" and plan the manifest ` +
+        `${location.repoKey} (${location.mode}). Re-resolve the scope with "mstar harness paths" and plan the manifest ` +
         `for THIS repository; a manifest is never applied across a different repository or mode. Nothing was written.`,
     );
   }
@@ -1170,7 +1170,7 @@ async function planUnderCutoverLock(context: StoreContext): Promise<CutoverManif
       `The combined store at ${storeDbPath(context)} was already cut over (manifest ${state.fence.manifestId}, ` +
         `fenced at ${state.fence.fencedAt}) and keeps its rows only through the verified pre-fence image ` +
         `${state.fence.backupPath}. There is nothing left to plan for this source; read collaboration through ` +
-        `"mstar path resolve" and the active repository authority instead. Nothing was written.`,
+        `"mstar harness paths" and the active repository authority instead. Nothing was written.`,
     );
   }
   const snapshot = state.snapshot!;
