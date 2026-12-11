@@ -1728,11 +1728,11 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
   test("an iteration close accepts a provider squash with the delivery tip's exact tree", async () => {
     const fixture = await workflowFixture("iteration-squash", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
-    seedDeliveryHeadRef(fixture);
     writeText(join(fixture.integrationPath, "layer.txt"), "the squashed layer\n");
     runGit(["add", "-A"], fixture.integrationPath);
     runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
     const tip = publishDeliveryRef(fixture);
+    seedDeliveryHeadRef(fixture);
     runGit(["merge", "--squash", "-q", DELIVERY_REF], fixture.repoRoot);
     runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "squash the stack"], fixture.repoRoot);
     expect(gitStatus(["merge-base", "--is-ancestor", tip, "main"], fixture.repoRoot)).toBe(1);
@@ -1780,11 +1780,18 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
   test("a merge-commit landing plus a recorded same-tree successor closes without a squash", async () => {
     const fixture = await workflowFixture("iteration-merge-landing-successor", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
+    const baseCommit = headOf(fixture.repoRoot);
     writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
     runGit(["add", "-A"], fixture.integrationPath);
     runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
     const accepted = publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
+    withRaw(fixture.context, (db) => {
+      const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string };
+      const state = parsedJson(row.state_json);
+      state.branch = { ...(state.branch as Record<string, unknown>), base: baseCommit };
+      db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
+    });
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the
     // delivery lands through a normal merge commit, never a squash.
     runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
@@ -1809,11 +1816,18 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
   test("a normal merge landing closes when the target advanced independently", async () => {
     const fixture = await workflowFixture("iteration-merge-progress", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
+    const baseCommit = headOf(fixture.repoRoot);
     writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
     runGit(["add", "-A"], fixture.integrationPath);
     runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
     const accepted = publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
+    withRaw(fixture.context, (db) => {
+      const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string };
+      const state = parsedJson(row.state_json);
+      state.branch = { ...(state.branch as Record<string, unknown>), base: baseCommit };
+      db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
+    });
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — independent
     // target work before the landing must not break the content proof.
     writeText(join(fixture.repoRoot, "target.txt"), "target work\n");
@@ -2060,6 +2074,34 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       reason: "the literal delivered paths are on the target",
     });
     expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+  });
+
+  test("a moving base ref cannot prove a deleted earlier layer path", async () => {
+    const fixture = await workflowFixture("iteration-multi-layer-moving-base", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    writeText(join(fixture.integrationPath, "layer-1.txt"), "layer one\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    writeText(join(fixture.integrationPath, "layer-2.txt"), "layer two\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer two"], fixture.integrationPath);
+    publishDeliveryRef(fixture);
+    seedDeliveryHeadRef(fixture);
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — no pinned
+    // base: branch.base is the moving ref `main`, which the landing has already swallowed, so
+    // the range cannot be proven rather than collapsing to an empty pass.
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
+    runGit(["rm", "-q", "layer-1.txt"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "delete the first layer path"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
+    publishDeliveryRef(fixture);
+
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-iteration-multi-layer-moving-base-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 
   test("an iteration close accepts a landing that sits exactly on the delivery/target fork", async () => {

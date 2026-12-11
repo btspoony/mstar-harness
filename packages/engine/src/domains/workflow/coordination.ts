@@ -1209,16 +1209,28 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
   // absent. This closes a merge that later deleted a delivered path.
   const acceptedContentOnTarget = (): boolean => {
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the
-    // delivered range is everything the delivery line added since its REGISTERED base, so
-    // every layer is checked; a target/accepted merge-base collapses once it landed.
-    const registeredBase = isNonEmptyString(branch.base) ? registeredBaseCommit(checkout, branch.base) : undefined;
+    // delivered range is everything the delivery line added since its base, so every layer is
+    // checked. A pinned delivery.base_sha is authoritative; a moving branch.base ref that has
+    // already swallowed accepted collapses the range and proves nothing.
+    const pinnedBase = isNonEmptyString(delivery.base_sha)
+      ? gitRead(checkout, ["rev-parse", "--verify", `${delivery.base_sha}^{commit}`])
+      : undefined;
     let entries: Array<{ status: string; path: string }> | undefined;
-    if (registeredBase !== undefined) {
-      const baseFork = gitRead(checkout, ["merge-base", registeredBase, accepted]);
-      if (baseFork === undefined) return false;
-      entries = acceptedRangeEntries(checkout, baseFork, accepted);
+    if (pinnedBase !== undefined) {
+      const pinFork = gitRead(checkout, ["merge-base", pinnedBase, accepted]);
+      if (pinFork === undefined || (pinFork === accepted && pinnedBase !== accepted)) return false;
+      entries = acceptedRangeEntries(checkout, pinFork, accepted);
       if (entries === undefined) return false;
-    } else {
+    } else if (isNonEmptyString(branch.base)) {
+      const resolvedBase = registeredBaseCommit(checkout, branch.base);
+      if (resolvedBase !== undefined) {
+        const baseFork = gitRead(checkout, ["merge-base", resolvedBase, accepted]);
+        if (baseFork === undefined || (baseFork === accepted && resolvedBase !== accepted)) return false;
+        entries = acceptedRangeEntries(checkout, baseFork, accepted);
+        if (entries === undefined) return false;
+      }
+    }
+    if (entries === undefined) {
       const acceptedFork = gitRead(checkout, ["merge-base", target, accepted]);
       if (acceptedFork === undefined) return false;
       if (acceptedFork !== accepted) {
