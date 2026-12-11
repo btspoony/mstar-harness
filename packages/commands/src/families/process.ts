@@ -27,14 +27,25 @@ const execInput = z.object({
   task: execTaskSchema.optional(),
   operation: z.string().refine((value) => value.trim() !== "", "must be a non-empty string").optional(),
   taskReview: z.enum(["selected", "none"]).optional(),
-}).superRefine((value, ctx) => {
-  if ((value.task === undefined) === (value.operation === undefined)) return;
-  // see skills/mstar-sdd/references/file-handoffs.md (Bound child launch) - a recorded attempt needs both halves or resume can reconcile neither.
-  ctx.addIssue({
-    code: "custom",
-    path: [value.task === undefined ? "operation" : "task"],
-    message: "a resumable launch pairs --task <n> with --operation <id>; pass both, or neither for a launch that records no unit attempt",
-  });
+}).strict().superRefine((value, ctx) => {
+  if ((value.task === undefined) !== (value.operation === undefined)) {
+    // see skills/mstar-sdd/references/file-handoffs.md (Bound child launch) - a recorded attempt needs both halves or resume can reconcile neither.
+    ctx.addIssue({
+      code: "custom",
+      path: [value.task === undefined ? "operation" : "task"],
+      message: "a resumable launch pairs --task <n> with --operation <id>; pass both, or neither for a launch that records no unit attempt",
+    });
+  }
+  // see packages/commands/src/families/sdd.ts (checkpoint) - the policy is
+  // recorded on the attempt boundary, so a launch that records no attempt
+  // consumes none of it; a stray flag would otherwise be dropped.
+  if (value.taskReview !== undefined && value.task === undefined) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["taskReview"],
+      message: "--task-review describes the attempt boundary, so it needs --task <n> and --operation <id>; pass both, or omit --task-review",
+    });
+  }
 }) as z.ZodType<Input>;
 const cleanupInput = z.object({ workflow: z.string(), harness: z.string().optional(), apply: z.boolean().optional(), remote: z.boolean().optional(), worktree: cleanupWorktreeSchema.optional(), allWorkflows: z.boolean().optional(), verbose: z.boolean().optional() }) as z.ZodType<Input>;
 const setupInput = z.object({ pr: z.string().optional(), branch: z.string().optional(), diff: z.boolean().optional(), workingTree: z.boolean().optional(), commit: z.string().optional(), targetPath: z.string().optional() }) as z.ZodType<Input>;

@@ -54,7 +54,7 @@ export type Violation = GateResult["violations"][number] & { line?: number };
 
 export const verbs = ["dispatch.validate", "worktree.check", "worktree.qc-alignment", "review.seats", "lint", "design-md.validate", "compound.validate", "skill.lint", "roles.validate", "roles.direct", "qc.validate-report"] as const;
 export const schemas: Record<(typeof verbs)[number], z.ZodType<Input>> = {
-  "dispatch.validate": z.object({ assignmentFile: z.string().optional(), branch: z.string().optional() }),
+  "dispatch.validate": z.object({ assignmentFile: z.string().optional(), branch: z.string().optional() }).strict(),
   "worktree.check": z.object({ planId: z.string().optional(), plan: z.string().optional(), workflow: z.string().optional(), harness: z.string().optional(), mainBranch: z.string().optional(), entry: z.boolean().optional(), l2: z.boolean().optional(), controlClean: z.boolean().optional(), tracks: tracksSchema.optional(), deliveryCheck: deliveryCheckSchema.optional() }),
   "worktree.qc-alignment": z.object({ files: z.array(z.string()).optional() }),
   "review.seats": z.object({ assignmentFile: z.string().optional(), mode: z.string().optional(), reviewers: z.array(z.string()).optional(), risks: z.array(z.string()).optional(), handoffs: z.array(z.string()).optional(), tri: z.string().optional() }),
@@ -76,6 +76,18 @@ export const schemas: Record<(typeof verbs)[number], z.ZodType<Input>> = {
     host: z.string().optional(),
     rolesDir: z.string().optional(),
     skillsDir: z.string().optional(),
+  }).strict().superRefine((value, ctx) => {
+    // see packages/commands/src/families/validation.impl.ts (roles.direct) — `--facts` answers from the compiled trigger tables and returns before any other field is read, so a call that also names one would have it dropped.
+    if (value.facts !== true) return;
+    for (const key of ["role", "requestKind", "trigger", "skillPresets", "mode", "intent", "preset", "assignment", "host", "rolesDir", "skillsDir"] as const) {
+      if (value[key] !== undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: [key],
+          message: `--facts reads no other input; omit ${key} or drop --facts to select a closure`,
+        });
+      }
+    }
   }),
   "qc.validate-report": z.object({ reportFile: z.string().optional() }),
 };

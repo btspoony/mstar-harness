@@ -54,11 +54,12 @@ type SddInput = {
   taskReview?: TaskReviewPolicy;
 };
 const verbs = ["workspace", "task-brief", "review-package", "check-context", "checkpoint", "resume"] as const;
+// see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md §1 — a verb publishes only the fields it consumes; a sibling verb's field is refused by admission instead of being stripped silently.
 const inputSchemas: Record<(typeof verbs)[number], z.ZodType<SddInput>> = {
-  workspace: z.object({ planId: nonBlank, controlRoot: z.string().optional() }) as z.ZodType<SddInput>,
-  "task-brief": z.object({ planFile: nonBlank, taskNumber, outfile: z.string().optional(), context: absolutePath.optional() }) as z.ZodType<SddInput>,
-  "review-package": z.object({ base: nonBlank, head: nonBlank, outfile: z.string().optional(), context: absolutePath.optional() }) as z.ZodType<SddInput>,
-  "check-context": z.object({ context: absolutePath, kind: z.enum(["source", "artifact", "launch"]), target: z.string().optional() }) as z.ZodType<SddInput>,
+  workspace: z.object({ planId: nonBlank, controlRoot: z.string().optional() }).strict() as z.ZodType<SddInput>,
+  "task-brief": z.object({ planFile: nonBlank, taskNumber, outfile: z.string().optional(), context: absolutePath.optional() }).strict() as z.ZodType<SddInput>,
+  "review-package": z.object({ base: nonBlank, head: nonBlank, outfile: z.string().optional(), context: absolutePath.optional() }).strict() as z.ZodType<SddInput>,
+  "check-context": z.object({ context: absolutePath, kind: z.enum(["source", "artifact", "launch"]), target: z.string().optional() }).strict() as z.ZodType<SddInput>,
   checkpoint: z.object({
     context: absolutePath,
     phase: z.enum(["started", "settled"]),
@@ -66,8 +67,19 @@ const inputSchemas: Record<(typeof verbs)[number], z.ZodType<SddInput>> = {
     operation: nonBlank.optional(),
     outcome: z.enum(runOutcomeStatuses).optional(),
     taskReview: z.enum(["selected", "none"]).optional(),
-  }) as z.ZodType<SddInput>,
-  resume: z.object({ context: absolutePath, reset: z.boolean().optional(), reconciled: z.boolean().optional(), taskReview: z.enum(["selected", "none"]).optional() }) as z.ZodType<SddInput>,
+  }).strict() as z.ZodType<SddInput>,
+  resume: z.object({ context: absolutePath, reset: z.boolean().optional(), reconciled: z.boolean().optional(), taskReview: z.enum(["selected", "none"]).optional() })
+    .strict()
+    .superRefine((value, ctx) => {
+      // see packages/engine/src/domains/workflow/run-resume.ts (resetResumeCheckpoint) — `--reconciled` certifies inspection of the effects a reset discards, so it is consumed only together with `--reset`; alone it used to vanish.
+      if (value.reconciled === true && value.reset !== true) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["reconciled"],
+          message: "--reconciled belongs only with --reset; it certifies the unfinished units a reset rebuilds",
+        });
+      }
+    }) as z.ZodType<SddInput>,
 };
 
 function ok(id: string, data: unknown): CommandEnvelope {

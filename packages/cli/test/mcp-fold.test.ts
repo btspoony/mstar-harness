@@ -169,6 +169,40 @@ describe("folded MCP command families", () => {
     }
   });
 
+  // see packages/cli/src/mcp/fold.ts (acceptedFields) — the support-family
+  // actions narrowed by the object-first input plan publish one MCP field set
+  // per action; it must equal the CLI syntax exactly, because a field only one
+  // transport publishes would be refused (or silently dropped) on the other,
+  // and a field neither handler consumes would be invented.
+  test("owned support actions publish exactly their CLI fields to MCP", () => {
+    const owned = [
+      "sdd.workspace",
+      "sdd.task-brief",
+      "sdd.review-package",
+      "sdd.check-context",
+      "sdd.checkpoint",
+      "sdd.resume",
+      "sdd.exec",
+      "run.origin",
+      "dispatch.validate",
+      "roles.direct",
+    ];
+    const folded = foldFamilyTools(publishedMembers().map((entry) => entry.member));
+    for (const id of owned) {
+      const definition = definitions.find((candidate) => candidate.id === id);
+      if (definition === undefined) throw new Error(`missing command: ${id}`);
+      const family = folded.find((candidate) => candidate.definitions.some((member) => member.id === id));
+      if (family === undefined) throw new Error(`unfolded command: ${id}`);
+      const accepted = family.acceptedFields.get(actionOf(id));
+      if (accepted === undefined) throw new Error(`unpublished action: ${id}`);
+      const syntax = [
+        ...definition.cli.arguments.map(({ key }) => key),
+        ...definition.cli.options.filter(({ context }) => context === undefined).map(({ key }) => key),
+      ].sort();
+      expect({ id, accepted: [...accepted].sort() }).toEqual({ id, accepted: syntax });
+    }
+  });
+
   /**
    * The projection registration publishes: composed properties, descriptor
    * defaults and overrides, plus the connection facts. `SHARED_CONNECTION` is
