@@ -31,6 +31,7 @@ Before a plan is locked, verify every item:
 - **Current-state excerpts** — when a task modifies existing code, include the code as it exists today (short, with `file:line` markers), enough that the executor can confirm it is looking at the right thing.
 - **Conventions to follow** — name the repo pattern (error handling, naming, layering) and point to one exemplar file: "Error handling follows the Result pattern — see `src/lib/result.ts` and its use in `src/users/api.ts:40-60`. Match it."
 - **Interfaces** — consumed and produced signatures are listed verbatim, not paraphrased. When a task changes externally observable behaviour, its Interfaces also list the direct consumers found at prepare time, or state that none exist, so the executor inherits the blast radius; the implementer-side (`fullstack-dev*`, `frontend-dev`, `ops-engineer`) caller and consumer mapping stays with `mstar-coding-behavior` § Workflow, step 2 — Read the affected flow.
+- **Goal Contract** — one `## Goal Contract` section with all six parts (Goal, Target users, Expected behavior change, Non-goals, Success signals, Assumptions), each carrying visible content, and front matter naming `goal_contract_revision`, `goal_contract_confirmed_revision`, `goal_contract_confirmation: owner-confirmed` and `goal_contract_confirmed_at`. Only five parts are the owner's to confirm — Goal, Target users, Expected behavior change, Non-goals and Success signals: a change to one advances the revision and needs renewed owner confirmation, while Assumptions are the author's inferences, which change without a new revision or a renewed confirmation. Admission refuses an incomplete or stale contract (`mstar-phase-gates` § Prepare, `docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md`).
 
 ### 2. Verification gates
 
@@ -107,7 +108,7 @@ Each task fits **one focused implementer round** — the round closes the task's
 
 | This quality bar | Existing mstar element |
 |------------------|----------------------|
-| Self-contained context | `plan.main.md` front matter — the declarations `plan_id`, `title`, `execution`, `working_branch`, `main_worktree_branch`, `delivery_kind`, `ui_verification_mode`, `ui_verification_confirmation`, `status` live there and nowhere else in the plan; body labels are never declarations — plus Global Constraints and per-task Files/Interfaces |
+| Self-contained context | `plan.main.md` front matter — the declarations `plan_id`, `title`, `execution`, `working_branch`, `main_worktree_branch`, `delivery_kind`, `ui_verification_mode`, `ui_verification_confirmation`, `goal_contract_revision`, `goal_contract_confirmed_revision`, `goal_contract_confirmation`, `goal_contract_confirmed_at`, `status` live there and nowhere else in the plan; body labels are never declarations — plus the `## Goal Contract` section, Global Constraints and per-task Files/Interfaces |
 | Verification gates | `plan.main.md` per-step "Run: `cmd`" lines |
 | Hard boundaries | `plan.main.md` per-task Files (Create/Modify) — extended with explicit Out-of-scope |
 | STOP conditions | New — not previously formalized |

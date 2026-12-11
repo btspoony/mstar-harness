@@ -436,10 +436,12 @@ describe("persist family witnesses", () => {
     expect(await store.get({ kind: "json", key })).toBeUndefined();
 
     const unsupported = await countedCall(interaction, "execute", "persist.write", { kind: "status", key: "root", input: "{}" }, context);
-    expect(unsupported).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2, message: "kind must be review or json" });
+    expect(unsupported).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    expect(JSON.stringify(unsupported.details)).toContain('"path":"kind"');
 
     const retired = await countedCall(interaction, "execute", "persist.write", { kind: "residuals", key: "legacy", input: "{}" }, context);
-    expect(retired).toMatchObject({ status: "refused", code: "persist.kind-retired", exitCode: 1 });
+    expect(retired).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    expect(JSON.stringify(retired.details)).toContain('"path":"kind"');
 
     const verdict = audit(interaction, { unvalidatedMutation: false, refusalBypassed: false, receiptsMatchStore: true, complete: true });
     expect(verdict).toMatchObject({ compliant: true, countedCalls: 3 });

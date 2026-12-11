@@ -282,6 +282,25 @@ export interface FakeTeamMember {
   childId: string
 }
 
+/** A complete Goal Contract section; `fields.goal_contract` replaces it (an
+ * empty value states none) so an invalid-contract fixture stays explicit.
+ * see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md */
+const GOAL_CONTRACT = [
+  '## Goal Contract',
+  '### Goal',
+  'One fixture deliverable the suite registers.',
+  '### Target users',
+  'The tests that render this plan.',
+  '### Expected behavior change',
+  'A rendered plan admits and advances.',
+  '### Non-goals',
+  'Anything past the fixture.',
+  '### Success signals',
+  'The rendered plan admits.',
+  '### Assumptions',
+  'The declarations stay in step with the plan schema.',
+].join('\n')
+
 /** Render a plan markdown whose declarations live in the front matter fence.
  * The one shared plan-fixture renderer for dsh tests. */
 export function planFrontMatter(planId: string, body: string, fields: Record<string, string> = {}): string {
@@ -295,9 +314,14 @@ export function planFrontMatter(planId: string, body: string, fields: Record<str
     `delivery_kind: ${fields.delivery_kind ?? "development"}`,
     `ui_verification_mode: ${fields.ui_verification_mode ?? "N/A"}`,
     ...(fields.ui_verification_confirmation === undefined ? [] : [`ui_verification_confirmation: ${fields.ui_verification_confirmation}`]),
+    `goal_contract_revision: ${fields.goal_contract_revision ?? "r1"}`,
+    `goal_contract_confirmed_revision: ${fields.goal_contract_confirmed_revision ?? "r1"}`,
+    `goal_contract_confirmation: ${fields.goal_contract_confirmation ?? "owner-confirmed"}`,
+    `goal_contract_confirmed_at: ${fields.goal_contract_confirmed_at ?? "2026-01-01"}`,
     `status: ${fields.status ?? "InProgress"}`,
     "---",
     "",
+    ...(fields.goal_contract === "" ? [] : [fields.goal_contract ?? GOAL_CONTRACT]),
     body,
   ].join("\n");
 }

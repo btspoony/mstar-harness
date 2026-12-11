@@ -502,6 +502,159 @@ describe("iteration.run", () => {
     expect(state.data.workflows.some((entry) => entry.state.id === "iter-second")).toBe(false);
   });
 
+  test("a deleted compass replays only the caller and identity the registration committed to", async () => {
+    const fixture = await iterationFixture();
+    const ctx = context(fixture.root, "iteration-session");
+    await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-replay-caller", harness: fixture.harness }, ctx);
+    rmSync(join(fixture.harness, fixture.compassRef));
+
+    // see packages/engine/src/domains/workflow/execution-registration.ts - The registration fingerprint binds the
+    // trusted caller session, so document absence removes document proof, never caller proof.
+    const otherSession = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-replay-caller", harness: fixture.harness }, context(fixture.root, "another-session"));
+    expect(otherSession).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+
+    const foreignIdentity = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-replay-caller", harness: fixture.harness }, {
+      ...ctx,
+      executionIdentity: { source: "host", sessionId: "iteration-session", workflowId: "iter-foreign", role: "coordinator" },
+    });
+    expect(foreignIdentity).toMatchObject({ status: "usage", code: "command.invalid-input" });
+
+    const replay = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-replay-caller", harness: fixture.harness }, ctx);
+    expect(replay).toMatchObject({ status: "ok", data: { operationId: "op-replay-caller", replayed: true, created: false } });
+  });
+
+  test("a repaired delivery anchor does not claim the registration's receipt and the original anchor still replays", async () => {
+    const fixture = await iterationFixture();
+    const ctx = context(fixture.root, "iteration-session");
+    const operation = "op-replay-anchor-repair";
+    await executeCommand("iteration.run", {
+      compass: "iter-object-first", branchTargetIteration: "main", operation, harness: fixture.harness,
+    }, ctx);
+    await executeCommand("workflow.resume", { workflow: "iter-object-first", operation: "iteration-bind", harness: fixture.harness }, ctx);
+    const repaired = await executeCommand("workflow.delivery-anchors", {
+      workflow: "iter-object-first", branchTarget: "main-repaired", reason: "the recorded target was the wrong branch", harness: fixture.harness,
+    }, ctx);
+    expect(repaired).toMatchObject({ status: "ok" });
+    rmSync(join(fixture.harness, fixture.compassRef));
+
+    // see packages/engine/src/domains/workflow/execution-registration.ts - The receipt keeps the intent it was
+    // committed under, so the repaired live anchor cannot stand in for the caller's original selection.
+    const substituted = await executeCommand("iteration.run", {
+      compass: "iter-object-first", branchTargetIteration: "main-repaired", operation, harness: fixture.harness,
+    }, ctx);
+    expect(substituted).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+
+    const replay = await executeCommand("iteration.run", {
+      compass: "iter-object-first", branchTargetIteration: "main", operation, harness: fixture.harness,
+    }, ctx);
+    expect(replay).toMatchObject({ status: "ok", data: { operationId: operation, replayed: true, created: false } });
+  });
+
+  test("a registration replays from the alias spelling after its compass target disappears", async () => {
+    const fixture = await iterationFixture();
+    const ctx = context(fixture.root, "iteration-session");
+    const alias = join(fixture.harness, "compass-alias.md");
+    symlinkSync(join(fixture.harness, fixture.compassRef), alias);
+    const operation = "op-replay-compass-alias";
+    const registered = await executeCommand("iteration.run", { compass: alias, operation, harness: fixture.harness }, ctx);
+    expect(registered).toMatchObject({ status: "ok", data: { created: true } });
+    rmSync(join(fixture.harness, fixture.compassRef));
+
+    // see packages/engine/src/domains/workflow/execution-registration-request.ts - The identity keeps the caller's
+    // compass spelling, so a dangling alias still replays its own operation instead of comparing the alias name
+    // against the canonical live pointer.
+    const replay = await executeCommand("iteration.run", { compass: alias, operation, harness: fixture.harness }, ctx);
+    expect(replay).toMatchObject({ status: "ok", data: { operationId: operation, replayed: true, created: false } });
+
+    const otherReference = await executeCommand("iteration.run", { compass: "iter-object-first", operation, harness: fixture.harness }, ctx);
+    expect(otherReference).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+  });
+
+  test("a repaired delivery base never stands in for the base the registration committed", async () => {
+    const fixture = await iterationFixture();
+    const ctx = context(fixture.root, "iteration-session");
+    const operation = "op-replay-base-repair";
+    // see packages/commands/src/families/workflow.impl.ts - The compass declares the base, so the caller supplies only the target.
+    const registered = await executeCommand("iteration.run", {
+      compass: "iter-object-first", branchTargetIteration: "main", operation, harness: fixture.harness,
+    }, ctx);
+    expect(registered).toMatchObject({ status: "ok", data: { created: true } });
+    await executeCommand("workflow.resume", { workflow: "iter-object-first", operation: "iteration-bind", harness: fixture.harness }, ctx);
+    const repaired = await executeCommand("workflow.delivery-anchors", {
+      workflow: "iter-object-first", branchBase: "release-base", reason: "the recorded base was the wrong branch", harness: fixture.harness,
+    }, ctx);
+    expect(repaired).toMatchObject({ status: "ok" });
+    rmSync(join(fixture.harness, fixture.compassRef));
+
+    // see packages/engine/src/domains/workflow/execution-registration.ts - The receipt records the intent it was
+    // committed under, so the omitted base replays the registration's own value, not the repaired live header.
+    const replay = await executeCommand("iteration.run", {
+      compass: "iter-object-first", branchTargetIteration: "main", operation, harness: fixture.harness,
+    }, ctx);
+    expect(replay).toMatchObject({ status: "ok", data: { operationId: operation, replayed: true, created: false } });
+  });
+
+  test("an alias shaped like another iteration's canonical compass path replays after its target disappears", async () => {
+    const fixture = await iterationFixture();
+    const ctx = context(fixture.root, "iteration-session");
+    const aliasDir = join(fixture.harness, "iterations", "iter-other-canonical");
+    mkdirSync(aliasDir, { recursive: true });
+    const alias = join(aliasDir, "delivery-compass.md");
+    symlinkSync(join(fixture.harness, fixture.compassRef), alias);
+    const operation = "op-replay-canonical-shaped-alias";
+    const registered = await executeCommand("iteration.run", { compass: alias, operation, harness: fixture.harness }, ctx);
+    expect(registered).toMatchObject({ status: "ok", data: { created: true } });
+    rmSync(join(fixture.harness, fixture.compassRef));
+
+    // see packages/engine/src/domains/workflow/execution-registration.ts - The workflow id is the receipt's, never
+    // the id the alias path happens to spell, so this retry replays its own registration.
+    const replay = await executeCommand("iteration.run", { compass: alias, operation, harness: fixture.harness }, ctx);
+    expect(replay).toMatchObject({
+      status: "ok",
+      data: { operationId: operation, iteration: "iter-object-first", replayed: true, created: false },
+    });
+
+    const unrelatedDir = join(fixture.harness, "iterations", "iter-unrelated");
+    mkdirSync(unrelatedDir, { recursive: true });
+    const unrelated = join(unrelatedDir, "delivery-compass.md");
+    symlinkSync(join(fixture.harness, "iterations", "nowhere", "delivery-compass.md"), unrelated);
+    const refused = await executeCommand("iteration.run", { compass: unrelated, operation, harness: fixture.harness }, ctx);
+    expect(refused).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+  });
+
+  test("a bare missing selector never replays a receipt committed under its own spelling for another iteration", async () => {
+    const fixture = await iterationFixture();
+    const ctx = context(fixture.root, "iteration-session");
+    const rootSpelling = join(fixture.harness, "iter-foreign");
+    // see packages/commands/src/families/iteration.ts - an explicit path is the caller's own document and may declare
+    // any iteration, so the receipt keeps that root-level spelling.
+    writeFileSync(rootSpelling, readFileSync(join(fixture.harness, fixture.compassRef), "utf8"));
+    const operation = "op-replay-bare-foreign-id";
+    const registered = await executeCommand("iteration.run", { compass: rootSpelling, operation, harness: fixture.harness }, ctx);
+    expect(registered).toMatchObject({ status: "ok", data: { created: true, iteration: "iter-object-first" } });
+    rmSync(rootSpelling);
+
+    // see packages/commands/src/families/workflow.impl.ts - a bare id selects its own iteration, so the same spelling
+    // must never answer with a receipt committed for a different workflow.
+    const refused = await executeCommand("iteration.run", { compass: "iter-foreign", operation, harness: fixture.harness }, ctx);
+    expect(refused).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+  });
+
+  test("a changed readable sibling refuses a replay whose other row document is gone", async () => {
+    const fixture = await iterationFixture();
+    const ctx = context(fixture.root, "iteration-session");
+    const operation = "op-replay-missing-row-sibling";
+    const registered = await executeCommand("iteration.run", { compass: "iter-object-first", operation, harness: fixture.harness }, ctx);
+    expect(registered).toMatchObject({ status: "ok", data: { created: true } });
+    rmSync(join(fixture.harness, "plans", `${fixture.planA}.md`));
+    writeFileSync(join(fixture.harness, "plans", `${fixture.planB}.md`), planFrontMatter(fixture.planB, "# A rewritten sibling title\n"));
+
+    // see packages/commands/src/families/workflow.impl.ts - only the absent row's facts come from the retained
+    // registration intent; the readable sibling still forms the request, so its changed title conflicts.
+    const refused = await executeCommand("iteration.run", { compass: "iter-object-first", operation, harness: fixture.harness }, ctx);
+    expect(refused).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+  });
+
   test("surfaces a genuine registration proof error on an omitted-ID retry", async () => {
     const fixture = await iterationFixture();
     const ctx = context(fixture.root, "iteration-session");
@@ -512,7 +665,8 @@ describe("iteration.run", () => {
     const refused = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
     expect(refused).toMatchObject({ status: "refused", code: "plan-path.not-a-file" });
     const explicit = await executeCommand("iteration.run", { compass: "iter-object-first", operation: registrationId, harness: fixture.harness }, ctx);
-    expect(explicit).toMatchObject({ status: "refused", code: "plan-path.not-a-file" });
+    // see packages/commands/src/families/workflow.impl.ts (committedRegistrationReceipt) - one committed operation id is authoritative for one intent, so the explicit retry is answered by its receipt even after the plan document is deleted.
+    expect(explicit).toMatchObject({ status: "ok", data: { operationId: registrationId, replayed: true } });
   });
 
   test("surfaces a registration-retry conflict instead of falling into the phase arm", async () => {

@@ -31,6 +31,10 @@ const PLAN_FM = [
   "delivery_kind: development",
   "ui_verification_mode: N/A",
   "status: Todo",
+  "goal_contract_revision: r1",
+  "goal_contract_confirmed_revision: r1",
+  "goal_contract_confirmation: owner-confirmed",
+  "goal_contract_confirmed_at: 2026-12-11",
 ].join("\n");
 
 const ASSIGNMENT_FM = [
@@ -98,16 +102,8 @@ describe("validateDocumentFrontmatter — missing required fields", () => {
   test("missing plan fields report document.frontmatter.missing per field", () => {
     const gate = validateDocumentFrontmatter("plan", doc("plan_id: p1"), "plan");
     expect(gate.ok).toBe(false);
-    const codes = codesOf(gate);
-    expect(codes).toEqual([
-      "document.frontmatter.missing",
-      "document.frontmatter.missing",
-      "document.frontmatter.missing",
-      "document.frontmatter.missing",
-      "document.frontmatter.missing",
-      "document.frontmatter.missing",
-    ]);
     for (const v of gate.violations) {
+      expect(v.code).toBe("document.frontmatter.missing");
       expect(v.severity).toBe("high");
     }
     const fields = gate.violations.map((v) => v.message);
@@ -117,6 +113,10 @@ describe("validateDocumentFrontmatter — missing required fields", () => {
     expect(fields.join(" ")).toContain("delivery_kind");
     expect(fields.join(" ")).toContain("ui_verification_mode");
     expect(fields.join(" ")).toContain("status");
+    expect(fields.join(" ")).toContain("goal_contract_revision");
+    expect(fields.join(" ")).toContain("goal_contract_confirmed_revision");
+    expect(fields.join(" ")).toContain("goal_contract_confirmation");
+    expect(fields.join(" ")).toContain("goal_contract_confirmed_at");
     // The confirmation follows the mode: without a declared mode the plan
     // reports one defect, not a guess at whether it is a frontend plan.
     // see docs/adr/implemented/process/2026-12-06-frontend-verification-mode.md
@@ -342,19 +342,9 @@ describe("validateDocumentFrontmatter — absent front matter", () => {
 });
 
 describe("documentSchema — the field table", () => {
-  test("plan schema lists required and optional fields", () => {
+  test("plan schema exposes its optional fields and value sets", () => {
     const schema = documentSchema("plan");
     expect(schema.kind).toBe("plan");
-    expect(schema.required.map((f) => f.name)).toEqual([
-      "plan_id",
-      "execution",
-      "working_branch",
-      "main_worktree_branch",
-      "delivery_kind",
-      "ui_verification_mode",
-      "ui_verification_confirmation",
-      "status",
-    ]);
     expect(schema.optional.map((f) => f.name)).toContain("title");
     const status = schema.required.find((f) => f.name === "status");
     expect(status?.enum).toEqual(["Todo", "InProgress", "InReview", "Done", "Blocked"]);
@@ -443,6 +433,75 @@ describe("validateDocumentFrontmatter — plan ui verification declarations", ()
     const v = onlyViolation(validateDocumentFrontmatter("plan", doc(planFm("visual-e2e", "confirmed")), "plan"));
     expect(v.code).toBe("document.frontmatter.invalid");
     expect(v.message).toContain("owner-confirmed");
+  });
+});
+
+describe("validateDocumentFrontmatter — Goal Contract declarations", () => {
+  function planFmWithout(field: string): string {
+    return PLAN_FM.split("\n")
+      .filter((line) => !line.startsWith(`${field}:`))
+      .join("\n");
+  }
+
+  test.each(["goal_contract_revision", "goal_contract_confirmed_revision", "goal_contract_confirmation", "goal_contract_confirmed_at"])(
+    "a plan without %s refuses as a missing required field",
+    (field) => {
+      const v = onlyViolation(validateDocumentFrontmatter("plan", doc(planFmWithout(field)), "plan"));
+      expect(v.code).toBe("document.frontmatter.missing");
+      expect(v.severity).toBe("high");
+      expect(v.message).toContain(field);
+    },
+  );
+
+  test("a blank contract revision is missing, not admitted", () => {
+    const fm = PLAN_FM.replace("goal_contract_revision: r1", "goal_contract_revision:   ");
+    const v = onlyViolation(validateDocumentFrontmatter("plan", doc(fm), "plan"));
+    expect(v.code).toBe("document.frontmatter.missing");
+    expect(v.message).toContain("goal_contract_revision");
+  });
+
+  test("only owner-confirmed admits the contract", () => {
+    const fm = PLAN_FM.replace("goal_contract_confirmation: owner-confirmed", "goal_contract_confirmation: pending");
+    const v = onlyViolation(validateDocumentFrontmatter("plan", doc(fm), "plan"));
+    expect(v.code).toBe("document.frontmatter.invalid");
+    expect(v.message).toContain("goal_contract_confirmation");
+    expect(v.message).toContain("owner-confirmed");
+  });
+
+  test("the confirmation date accepts a calendar date and an ISO-8601 date-time", () => {
+    expect(validateDocumentFrontmatter("plan", doc(PLAN_FM), "plan").ok).toBe(true);
+    const datetime = PLAN_FM.replace("goal_contract_confirmed_at: 2026-12-11", "goal_contract_confirmed_at: 2026-12-11T09:30:00Z");
+    expect(validateDocumentFrontmatter("plan", doc(datetime), "plan").ok).toBe(true);
+  });
+
+  test.each(["yesterday", "2026-02-30"])("the confirmation date refuses %s", (value) => {
+    const fm = PLAN_FM.replace("goal_contract_confirmed_at: 2026-12-11", `goal_contract_confirmed_at: ${value}`);
+    const v = onlyViolation(validateDocumentFrontmatter("plan", doc(fm), "plan"));
+    expect(v.code).toBe("document.frontmatter.invalid");
+    expect(v.message).toContain("goal_contract_confirmed_at");
+    expect(v.message).toContain("ISO-8601");
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A revision id is TEXT: an unquoted
+  // numeric-looking id decodes as a number, and `1.10` would then equal `1.1`.
+  test("an unquoted numeric-looking revision refuses with quote guidance", () => {
+    const fm = PLAN_FM.replace("goal_contract_revision: r1", "goal_contract_revision: 1.10").replace(
+      "goal_contract_confirmed_revision: r1",
+      "goal_contract_confirmed_revision: 1.1",
+    );
+    const gate = validateDocumentFrontmatter("plan", doc(fm), "plan");
+    expect(gate.ok).toBe(false);
+    expect(codesOf(gate)).toEqual(["document.frontmatter.invalid", "document.frontmatter.invalid"]);
+    expect(gate.violations.some((v) => v.message.includes("goal_contract_revision") && v.fix.includes("quote"))).toBe(true);
+    expect(gate.violations.some((v) => v.message.includes("goal_contract_confirmed_revision") && v.fix.includes("quote"))).toBe(true);
+  });
+
+  test("matching quoted numeric-looking revisions admit", () => {
+    const fm = PLAN_FM.replace("goal_contract_revision: r1", 'goal_contract_revision: "1.10"').replace(
+      "goal_contract_confirmed_revision: r1",
+      'goal_contract_confirmed_revision: "1.10"',
+    );
+    expect(validateDocumentFrontmatter("plan", doc(fm), "plan").ok).toBe(true);
   });
 });
 
@@ -739,11 +798,14 @@ describe("validateDocumentFrontmatter — empty fenced front matter", () => {
     const gate = validateDocumentFrontmatter("plan", "---\n---\n# Body\n", "plan");
     expect(gate.ok).toBe(false);
     expect(codesOf(gate)).not.toContain("document.frontmatter.absent");
-    const missingCount = gate.violations.filter((v) => v.code === "document.frontmatter.missing").length;
     // The confirmation is conditional on a declared frontend mode, so an
-    // empty front matter owes its seven unconditional declarations only.
+    // empty front matter owes only absences: the reader names each declaration
+    // a plan must supply and never guesses a value.
     // see docs/adr/implemented/process/2026-12-06-frontend-verification-mode.md
-    expect(missingCount).toBe(7);
+    expect(gate.violations.every((v) => v.code === "document.frontmatter.missing")).toBe(true);
+    const fields = gate.violations.map((v) => v.message).join(" ");
+    expect(fields).toContain("goal_contract_revision");
+    expect(fields).not.toContain("ui_verification_confirmation");
   });
 
   test("a whitespace-only fenced front matter is parsed, not absent", () => {

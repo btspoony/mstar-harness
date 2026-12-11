@@ -52,6 +52,7 @@ import {
   DocumentFrontmatterError,
   extractFrontmatterAndBody,
   parseDocumentFrontmatter,
+  quoteFrontmatterScalar,
   type JsonObject,
 } from "../../kernel/document-frontmatter.js";
 import { validateDocumentFrontmatterExtraction } from "../../kernel/document-schema.js";
@@ -1184,6 +1185,198 @@ const VERIFICATION_LINE_RE = /^\s*(?:[-*]\s*\[[ xX]\]|Run\s*:)/;
  * than marking a placeholder). */
 const NEGATION_RE = /\b(?:no|not|without|none)\b/i;
 
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The six Goal Contract parts, in template order. A confirmed-field
+ * change advances `goal_contract_revision` and requires the owner to confirm
+ * it again. */
+const GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"] as const;
+const GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Contract freshness: the plan's revision admits only once the owner has
+ * confirmed that same revision. A proposed confirmed-field change leaves the
+ * two declarations out of step, and renewal writes the new identifier to both. */
+function goalContractRevisionViolations(frontmatter: string): ValidationResult[] {
+  let doc: JsonObject;
+  try {
+    doc = parseDocumentFrontmatter(frontmatter, "plan");
+  } catch {
+    return [];
+  }
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Revision ids are TEXT and are
+  // compared as text: a non-string declaration is the schema's refusal, never a
+  // coerced value that could match another id, and trimming is only the blank test.
+  const declared = typeof doc.goal_contract_revision === "string" ? doc.goal_contract_revision : "";
+  const confirmed = typeof doc.goal_contract_confirmed_revision === "string" ? doc.goal_contract_confirmed_revision : "";
+  if (declared.trim() === "" || confirmed.trim() === "" || declared === confirmed) return [];
+  return [
+    violation(
+      "high",
+      "lint.plan.goal-contract.stale",
+      `Goal Contract revision ${quoteFrontmatterScalar(declared)} is not owner-confirmed \u2014 goal_contract_confirmed_revision still declares ${quoteFrontmatterScalar(confirmed)}`,
+      `renew owner confirmation of ${quoteFrontmatterScalar(declared)}, then set goal_contract_confirmed_revision: ${quoteFrontmatterScalar(declared)} and goal_contract_confirmed_at to the confirmation date`,
+    ),
+  ];
+}
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A contract part is filled by visible Markdown only: an HTML comment
+ * (single- or multi-line) and a nested heading are structure, not content.
+ * Returns the line's visible text and whether a comment stays open. */
+function visibleMarkdown(line: string, inComment: boolean): { text: string; inComment: boolean } {
+  let text = "";
+  let rest = line;
+  let open = inComment;
+  for (;;) {
+    if (open) {
+      const end = rest.indexOf("-->");
+      if (end === -1) return { text, inComment: true };
+      rest = rest.slice(end + 3);
+      open = false;
+    } else {
+      const begin = rest.indexOf("<!--");
+      if (begin === -1) return { text: text + rest, inComment: false };
+      text += rest.slice(0, begin);
+      rest = rest.slice(begin + 4);
+      open = true;
+    }
+  }
+}
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A closing fence repeats the opening marker
+ * character at least as many times as the opening run and carries no info string; a shorter run or the other marker is
+ * literal text inside the fence, so a nested example cannot close the fence that contains it. */
+function closesFence(line: string, fence: { marker: string; length: number }): boolean {
+  const text = line.trim();
+  let run = 0;
+  while (text[run] === fence.marker) run++;
+  return run >= fence.length && text.slice(run).trim() === "";
+}
+
+/** see skills/mstar-coding-behavior/references/comments.md - The heading one visible Markdown line states: its ATX level and text,
+ * with the optional closing `#` sequence removed (`### Goal ##` names `Goal`). A line that is no heading is not a heading. */
+function atxHeading(text: string): { level: number; name: string } | null {
+  const match = /^(#{1,6})\s+(.+)$/.exec(text);
+  if (match === null) return null;
+  const name = match[2]!.replace(/\s+#+\s*$/, "").trim();
+  return name === "" ? null : { level: match[1]!.length, name };
+}
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One `## Goal Contract` section carrying the six parts,
+ * visible in source order: a fence delimiter counts only outside a comment and outside the opposing fence, a fence hides
+ * its lines, and a comment delimiter inside a real fence is literal. One pass keeps the two states from bleeding into
+ * each other, so neither a fenced example nor a hidden contract satisfies the check and neither hides a visible one.
+ * `visible` keeps one entry per `body` line, so `body[index].line` still names the source line. */
+function goalContractSectionViolations(body: ReadonlyArray<{ line: number; text: string }>): ValidationResult[] {
+  const visible: string[] = [];
+  let inComment = false;
+  let fence: { marker: string; length: number } | null = null;
+  for (const item of body) {
+    if (fence !== null) {
+      if (closesFence(item.text, fence)) fence = null;
+      visible.push("");
+      continue;
+    }
+    const scanned = visibleMarkdown(item.text, inComment);
+    const text = scanned.text.trim();
+    const opening = /^(`{3,}|~{3,})/.exec(text)?.[0] ?? null;
+    if (opening !== null) {
+      fence = { marker: opening[0]!, length: opening.length };
+      inComment = false;
+      visible.push("");
+      continue;
+    }
+    inComment = scanned.inComment;
+    visible.push(text);
+  }
+  const sectionStarts = visible.flatMap((text, index) => {
+    const heading = atxHeading(text);
+    return heading !== null && heading.level === 2 && heading.name === "Goal Contract" ? [index] : [];
+  });
+  if (sectionStarts.length === 0) {
+    return [
+      violation(
+        "high",
+        "lint.plan.goal-contract.missing",
+        `missing the ## Goal Contract section \u2014 the plan carries one section with the six parts: ${GOAL_CONTRACT_PART_LIST}`,
+        "add a ## Goal Contract section and fill its six ### parts",
+      ),
+    ];
+  }
+  const violations: ValidationResult[] = [];
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One visible section carries the contract, so a
+  // second copy can never compete with it for the reader's intent.
+  for (const extra of sectionStarts.slice(1)) {
+    violations.push(
+      violation(
+        "high",
+        "lint.plan.goal-contract.duplicate",
+        `duplicate ## Goal Contract section at line ${body[extra]!.line} \u2014 the plan carries exactly one`,
+        "remove the second ## Goal Contract section, or merge its intent into the first one",
+      ),
+    );
+  }
+  const parts = GOAL_CONTRACT_PARTS.map((name) => ({ name, present: false, filled: false }));
+  let current: (typeof parts)[number] | null = null;
+  for (const [offset, text] of visible.slice(sectionStarts[0]! + 1).entries()) {
+    const line = body[sectionStarts[0]! + 1 + offset]!.line;
+    const heading = atxHeading(text);
+    if (heading !== null && heading.level <= 2) break;
+    if (heading !== null && heading.level === 3) {
+      const name = heading.name;
+      const part = parts.find((entry) => entry.name.toLowerCase() === name.toLowerCase());
+      if (part === undefined) {
+        // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The section carries the six named parts;
+        // a peer heading is a different structure and could hide competing intent.
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.goal-contract.heading",
+            `unexpected heading "### ${name}" at line ${line} inside the Goal Contract \u2014 the section carries only ${GOAL_CONTRACT_PART_LIST}`,
+            `remove "### ${name}" or move its content under one of: ${GOAL_CONTRACT_PART_LIST}`,
+          ),
+        );
+        current = null;
+        continue;
+      }
+      if (part.present) {
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.goal-contract.duplicate",
+            `duplicate Goal Contract part "### ${part.name}" at line ${line} \u2014 every part appears exactly once`,
+            `consolidate the repeated "### ${part.name}" part into one`,
+          ),
+        );
+      }
+      part.present = true;
+      current = part;
+      continue;
+    }
+    // see skills/mstar-coding-behavior/references/comments.md - A nested heading opens structure inside a part; only text under it fills the part.
+    if (current !== null && text !== "" && heading === null) current.filled = true;
+  }
+  for (const part of parts) {
+    if (!part.present) {
+      violations.push(
+        violation(
+          "high",
+          "lint.plan.goal-contract.part",
+          `missing Goal Contract part "### ${part.name}" \u2014 a complete contract carries ${GOAL_CONTRACT_PART_LIST}`,
+          `add the "### ${part.name}" part with its text`,
+        ),
+      );
+    } else if (!part.filled) {
+      violations.push(
+        violation(
+          "high",
+          "lint.plan.goal-contract.part",
+          `Goal Contract part "### ${part.name}" is empty \u2014 every part states its content`,
+          `write the content of "### ${part.name}" under its heading`,
+        ),
+      );
+    }
+  }
+  return violations;
+}
+
 /** see skills/mstar-coding-behavior/references/comments.md - Strip inline code spans (backticks) so `...` / tokens inside code are
  * exempt — file lists like `src/{core,path,...}.ts` are legitimate. */
 function stripInlineCode(line: string): string {
@@ -1251,8 +1444,10 @@ export function planQualityBar(planText: string): PlanQualityResult {
   // see skills/mstar-coding-behavior/references/comments.md - Body lines outside fences and frontmatter: the verification-set pass reads
   // only these, so a fenced example can neither add a surface nor supply a check.
   const bodyLines: string[] = [];
+  const bodySource: Array<{ line: number; text: string }> = [];
   for (let i = start; i < lines.length; i++) {
     const trimmed = lines[i].trim();
+    bodySource.push({ line: i + 1, text: lines[i] });
     if (/^```/.test(trimmed) || /^~~~/.test(trimmed)) {
       inFence = !inFence;
       continue;
@@ -1303,6 +1498,12 @@ export function planQualityBar(planText: string): PlanQualityResult {
         ),
       );
     }
+  }
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Goal Contract admission: the declared
+  // revision must be the owner-confirmed one, and the body must carry the six
+  // parts. An unfenced document is not a plan yet, so the schema refusal stands alone.
+  if (extraction.fenced) {
+    violations.push(...goalContractRevisionViolations(extraction.frontmatter), ...goalContractSectionViolations(bodySource));
   }
   // see skills/mstar-coding-behavior/references/comments.md - Verification set: a Files entry on a mapped code surface must be paired
   // with the check that surface maps to, on a verification line. Only the
