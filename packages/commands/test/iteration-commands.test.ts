@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
@@ -384,6 +384,48 @@ describe("iteration.run", () => {
     expect(omitted).toMatchObject({ status: "usage", code: "iteration.run.operation-required" });
     const held = await activeWorkflowState(fixture.harness, "iter-object-first");
     expect(held.state.phase).toBe("phase-1-prepare");
+  });
+
+  test("authors and restores through a compass symlink without replacing the link", async () => {
+    const fixture = await iterationFixture();
+    const ctx = context(fixture.root, "iteration-session");
+    const compassPath = join(fixture.harness, fixture.compassRef);
+    const target = join(fixture.harness, "iterations", "iter-object-first", "canonical-compass.md");
+    const text = readFileSync(compassPath, "utf8")
+      .replace("iteration_base_branch: main\n", "")
+      .replace("pr_merge_policy: reviewed-auto\n", "");
+    writeFileSync(target, text);
+    rmSync(compassPath);
+    symlinkSync(target, compassPath);
+    const registered = await executeCommand("iteration.run", {
+      compass: "iter-object-first", branchBase: "main", mergePolicy: "reviewed-auto", harness: fixture.harness,
+    }, ctx);
+    expect(registered).toMatchObject({ status: "ok", data: { created: true } });
+    expect(lstatSync(compassPath).isSymbolicLink()).toBe(true);
+    expect(realpathSync(compassPath)).toBe(realpathSync(target));
+    expect(readFileSync(target, "utf8")).toContain('iteration_base_branch: "main"');
+
+    const refusedFixture = await iterationFixture();
+    const refusedCtx = context(refusedFixture.root, "iteration-session");
+    const first = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-alias-reused", harness: refusedFixture.harness }, refusedCtx);
+    expect(first).toMatchObject({ status: "ok" });
+    const aliasTarget = join(refusedFixture.harness, "iterations", "iter-second", "canonical-compass.md");
+    mkdirSync(dirname(aliasTarget), { recursive: true });
+    const secondRef = "iterations/iter-second/delivery-compass.md";
+    const secondPath = join(refusedFixture.harness, secondRef);
+    const authored = readFileSync(join(refusedFixture.harness, refusedFixture.compassRef), "utf8")
+      .replaceAll("iter-object-first", "iter-second")
+      .replace("iteration_base_branch: main\n", "")
+      .replace("pr_merge_policy: reviewed-auto\n", "");
+    writeFileSync(aliasTarget, authored);
+    symlinkSync(aliasTarget, secondPath);
+    const refused = await executeCommand("iteration.run", {
+      compass: secondRef, branchBase: "main", mergePolicy: "reviewed-auto", operation: "op-alias-reused", harness: refusedFixture.harness,
+    }, refusedCtx);
+    expect(refused).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+    expect(lstatSync(secondPath).isSymbolicLink()).toBe(true);
+    expect(realpathSync(secondPath)).toBe(realpathSync(aliasTarget));
+    expect(readFileSync(aliasTarget, "utf8")).toBe(authored);
   });
 
   test("restores the original compass when the commit refuses after authoring", async () => {

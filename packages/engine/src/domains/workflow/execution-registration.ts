@@ -144,7 +144,7 @@ export async function lookupRegistrationRetry(
     try { stored = JSON.parse(recorded.resultJson); } catch { return { kind: "absent" }; }
     const data = isPlainObject(stored) && isPlainObject(stored.data) ? stored.data : null;
     const registrationShaped = data !== null && Object.keys(data).sort().join(",") === "operationId,workflowId";
-    // An id committed by another route (a phase receipt) is not this lookup's conflict: the phase route replays it.
+    // see docs/specs/architecture/store-authority.md — an id committed by a phase receipt is not this lookup's conflict: the phase route replays it.
     if (!registrationShaped) return { kind: "absent" };
     if (recorded.workflowId !== identity.workflow.workflowId || !hashes.includes(recorded.requestHash)) {
       return { kind: "conflict" };
