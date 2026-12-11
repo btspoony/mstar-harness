@@ -588,40 +588,41 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
                 if (context.executionIdentity !== undefined && context.executionIdentity.workflowId !== replay.workflowId) {
                   return usage(id, "the acquired identity addresses a different workflow than the recorded completion");
                 }
+                const completedBy = (replay.coordination.completion as { completed_by?: unknown } | null | undefined)?.completed_by;
+                const authorizedActor = (sessionId: string | undefined): boolean =>
+                  typeof sessionId === "string"
+                  && (sessionId === completedBy || (replay.adopted && replay.actorSessionId !== undefined && sessionId === replay.actorSessionId));
+                const authority = await readExecutionState({ harnessDir: preRoot });
                 if (input.sessionRef !== undefined) {
                   const ref = decodeExecutionSessionRef(input.sessionRef);
-                  const authority = await readExecutionState({ harnessDir: preRoot });
-                  const completedBy = (replay.coordination.completion as { completed_by?: unknown } | null | undefined)?.completed_by;
-                  const callerMatches = ref.sessionId === context.sessionId;
-                  // Authorization belongs to the SELECTED candidate: the recorded
-                  // completer, or the adopter of an adopted terminal header. An
-                  // implicit unique selection grants the same adopter authority.
-                  // see packages/engine/src/domains/workflow/execution-store.ts
-                  const acknowledged = (typeof completedBy === "string" && ref.sessionId === completedBy)
-                    || (replay.adopted && replay.actorSessionId !== undefined && ref.sessionId === replay.actorSessionId);
                   if (ref.workflowId !== replay.workflowId || ref.storeId !== authority.storeId || ref.epoch !== authority.epoch
-                    || !callerMatches || !acknowledged) {
-                    return usage(id, "sessionRef does not address this store/epoch and the recorded completing or current adopted session of the terminal completion");
+                    || ref.sessionId !== context.sessionId || !authorizedActor(ref.sessionId)) {
+                    return usage(id, "sessionRef does not address this store/epoch and the recorded completing or adopted session of the terminal completion");
                   }
                 }
                 if (input.operation !== undefined) {
-                  // Only the completion's own recorded operation may prove an
-                  // exact Done replay; a close/adopt operation or any other
-                  // surviving receipt of this workflow is not this completion.
+                  // An exact Done operation is still an AUTHORIZED replay: the
+                  // caller identity itself must be the completer or the selected
+                  // adopter, with or without an explicit sessionRef.
                   // see packages/engine/src/domains/workflow/execution-store.ts
                   const recordedCompletion = replay.coordination.completion as { operation_id?: unknown } | null | undefined;
                   const recordedDoneOperation = typeof recordedCompletion?.operation_id === "string" ? recordedCompletion.operation_id : undefined;
                   if (recordedDoneOperation !== input.operation) {
                     return usage(id, "operation is not the recorded completion of this terminal workflow; omit it or pass the completed operation id");
                   }
+                  if (!authorizedActor(context.sessionId)) {
+                    return usage(id, "the caller is not the recorded completer or adopted session of this terminal completion");
+                  }
                 }
                 const recorded = replay.coordination.completion ?? null;
                 const findings = (replay.plan.metadata as { completion_findings?: unknown } | undefined)?.completion_findings ?? replay.coordination.progress ?? null;
+                const authorizedReplay = input.sessionRef !== undefined || input.operation !== undefined;
                 return ok(id, {
                   workflowId: replay.workflowId,
                   planId: input.plan,
                   status: "completed",
-                  replayed: true,
+                  replayed: authorizedReplay,
+                  historicalRead: !authorizedReplay,
                   terminal: true,
                   completion: {
                     implementation: { complete: true, recorded: true, evidence: recorded !== null && typeof recorded === "object" && "qc" in recorded ? recorded.qc : null },

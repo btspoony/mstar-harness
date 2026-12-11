@@ -446,7 +446,9 @@ describe("terminal receipts are read through the terminal-aware contract", () =>
     rmSync(evidence);
     const replay = await executeCommand("plan.done", { plan: PLAN, file: evidence, harness: world.harness }, { ...context(), cwd: world.base });
     const replayData = okData(replay);
-    expect(replayData).toMatchObject({ workflowId: PLAN, replayed: true, terminal: true });
+    expect(replayData).toMatchObject({ workflowId: PLAN, replayed: false, historicalRead: true, terminal: true });
+    const authorized = await executeCommand("plan.done", { plan: PLAN, file: evidence, operation: "done-report", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(okData(authorized)).toMatchObject({ replayed: true, historicalRead: false });
     expect(replayData.completion).toMatchObject({ delivery: { complete: true, terminal: true, recorded: true } });
     expect(replayData.recorded).toMatchObject({ completion: expect.any(Object) });
     const unknown = await executeCommand("plan.done", { plan: PLAN, file: evidence, operation: "unknown-completion", harness: world.harness }, { ...context(), cwd: world.base });
@@ -645,6 +647,8 @@ describe("the independent-review regressions", () => {
     const adopterRef = encodeExecutionSessionRef({ storeId: authority.storeId, epoch: authority.epoch, workflowId: PLAN, role: "coordinator", sessionId: "adopter-session" });
     const adopterReplay = await executeCommand("plan.done", { plan: PLAN, sessionRef: adopterRef, file: evidence, harness: world.harness }, { ...context(), sessionId: "adopter-session", cwd: world.base });
     expect(adopterReplay.status).toBe("ok");
+    const adopterOperationReplay = await executeCommand("plan.done", { plan: PLAN, operation: "report-done", file: evidence, harness: world.harness }, { ...context(), sessionId: "adopter-session", cwd: world.base });
+    expect(okData(adopterOperationReplay)).toMatchObject({ replayed: true, historicalRead: false });
     // An earlier same-world command's real (surviving) receipt is not the Done
     // operation and must refuse.
     // see packages/commands/src/families/execution-entries.ts
@@ -762,6 +766,11 @@ describe("the independent-review regressions", () => {
     const recoveryRef = encodeExecutionSessionRef({ storeId: authority.storeId, epoch: authority.epoch, workflowId: PLAN, role: "coordinator", sessionId: "recovery-session" });
     const refused = await executeCommand("plan.done", { plan: PLAN, sessionRef: recoveryRef, file: evidence, harness: world.harness }, { ...context(), sessionId: "recovery-session", cwd: world.base });
     expect(refused).toMatchObject({ status: "usage" });
+    // The exact original Done operation does NOT bypass identity: a recovery
+    // actor that only closed the header is still unauthorized.
+    // see packages/commands/src/families/execution-entries.ts
+    const refusedOperation = await executeCommand("plan.done", { plan: PLAN, operation: "done-recover", file: evidence, harness: world.harness }, { ...context(), sessionId: "recovery-session", cwd: world.base });
+    expect(refusedOperation).toMatchObject({ status: "usage" });
   });
 
   test("plan.done refuses a leaf before any replay or read", async () => {
