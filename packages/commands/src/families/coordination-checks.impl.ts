@@ -161,7 +161,7 @@ export async function executeCoordinationCheck(
   } catch (error) { return engineFailure(id, error, "iteration.gate.refused"); }
 }
 
-/** The one gate evaluation both `iteration.gate` and `iteration.next` read. */
+/** see skills/mstar-iteration/SKILL.md — the one gate evaluation both `iteration.gate` and `iteration.next` read. */
 function phaseGateFor(
   snapshot: WorkflowSnapshot,
   compassText: string,
@@ -249,7 +249,7 @@ function scopedIterationNext(root: string, iteration: string): string[][] {
 }
 
 function phaseTransitionNext(root: string, iteration: string, compassPath: string, transition: string): string[][] {
-  // The close output is the delivery proof the terminal write consumes; the
+  // see skills/mstar-iteration/SKILL.md — the close output is the delivery proof the terminal write consumes; the
   // execute window's actionable step is the run that records the proved phase.
   return transition === "phase-3-close"
     ? [["mstar", "status", "workflow-close", "--workflow", iteration, "--reason", "<text>", "--harness", root]]

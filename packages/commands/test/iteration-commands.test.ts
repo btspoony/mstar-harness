@@ -32,7 +32,7 @@ function git(cwd: string, ...args: string[]): string {
 }
 
 /**
- * A control root holding an ACTIVE execution authority, two plan documents and
+ * see packages/commands/src/families/workflow.impl.ts — a control root holding an ACTIVE execution authority, two plan documents and
  * one reviewed compass whose `plans` list names them.
  */
 async function iterationFixture(): Promise<{ root: string; harness: string; planA: string; planB: string; compassRef: string }> {

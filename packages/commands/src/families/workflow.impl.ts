@@ -1171,7 +1171,7 @@ type IterationRunInput = {
   harness?: string;
 };
 
-/** The one compass spelling this entry accepts: absolute, harness-relative, or a bare iteration id. */
+/** see skills/mstar-iteration/SKILL.md — the one compass spelling this entry accepts: absolute, harness-relative, or a bare iteration id. */
 function resolveIterationCompass(input: string, root: string): { path: string } | { failure: string } {
   const explicit = path.isAbsolute(input) ? input : path.resolve(root, input);
   const byId = path.join(root, "iterations", input, "delivery-compass.md");
@@ -1220,7 +1220,7 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
     }
     const iteration = String(doc.iteration_id);
     const acquired = context.executionIdentity;
-    // A launched identity declares the one workflow it may address, before any
+    // see packages/engine/src/kernel/session-identity.ts — a launched identity declares the one workflow it may address, before any
     // store read or write.
     if (acquired !== undefined && (acquired.workflowId !== iteration || acquired.role !== "coordinator")) {
       return refusalEnvelope({
@@ -1232,7 +1232,7 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
     }
     const read = await readExecutionState({ harnessDir: root });
     const held = read.data.workflows.find((entry) => entry.state.id === iteration);
-    // A retry of a NEW registration is not an existing-iteration transition: the
+    // see packages/engine/src/domains/workflow/execution-registration.ts — a retry of a NEW registration is not an existing-iteration transition: the
     // registration transaction owns the replay, so an unbound caller still
     // reaches it while a bound coordinator takes the transition arm.
     const callerBound = held !== undefined && held.coordinator !== null && held.coordinator.sessionId === context.sessionId;
@@ -1293,7 +1293,7 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       );
       return ok(id, { ...receipt, iteration, phase: PREPARE_PHASE, created: true }, [bindArgv(iteration, context.sessionId)]);
     }
-    // An existing iteration is a transition, not a second registration: the
+    // see packages/engine/src/application/execution-workflow.ts — an existing iteration is a transition, not a second registration: the
     // gate is evaluated against the registered compass and the engine re-proves
     // the same transition inside its own CAS transaction.
     const { evaluateRegisteredPhaseGate } = await import("./coordination-checks.impl.js");
