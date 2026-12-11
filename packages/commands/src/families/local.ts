@@ -369,6 +369,7 @@ function pathCheckEnvelope(
   data: Record<string, unknown>,
   findings: readonly PathOwnershipFinding[],
   warnings: readonly PathOwnershipWarning[],
+  namedPath: boolean,
 ): CommandEnvelope {
   const first = findings[0];
   if (first === undefined) return ok(command, { ...data, ok: true, findings: [], warnings });
@@ -379,7 +380,9 @@ function pathCheckEnvelope(
     exitCode: 1,
     message: findings.map((finding) => finding.message).join("; "),
     details: { ...data, ok: false, findings, warnings },
-    recovery: "Keep Git-ignored harness files in the control checkout and committable results in the checkout that carries your branch; if a result dir is ignored, write it under .agents/ or declare specs_dir / knowledge_dir / adr_dir in .mstarc. Run mstar harness paths --check.",
+    recovery: namedPath
+      ? "Keep Git-ignored harness files in the control checkout and committable results in the checkout that carries your branch; if a result dir is ignored, write it under .agents/ or declare specs_dir / knowledge_dir / adr_dir in .mstarc. To recheck the same <path> you named, run mstar harness paths --check."
+      : "Keep Git-ignored harness files in the control checkout and committable results in the checkout that carries your branch; if a result dir is ignored, write it under .agents/ or declare specs_dir / knowledge_dir / adr_dir in .mstarc. Run mstar harness paths --check.",
   });
 }
 
@@ -582,6 +585,7 @@ async function checkHarnessPaths(commandId: string, input: { path?: string }, co
       { startDir, trackedHarness, controlRoot, callerCheckoutRoot, result: probe.result, ignored: probe.ignored, checkoutRoot: probe.checkoutRoot },
       probe.code === null ? [] : [probe],
       warning === null ? [] : [warning],
+      true,
     );
   }
   const { harnessDir, controlRoot, controlHarnessDir, linkedWorktree, control, unavailable } = controlFacts(startDir);
@@ -645,6 +649,7 @@ async function checkHarnessPaths(commandId: string, input: { path?: string }, co
     },
     check.findings,
     check.warnings,
+    false,
   );
 }
 

@@ -9,11 +9,13 @@ export type Verb = (typeof verbs)[number];
 export type Input = {
   findings?: string; dir?: string; level?: string; round?: string; reviewsDir?: string; sha?: string; date?: string; repo?: string;
   path?: string;
+  harness?: string;
 };
 const inputSchema = z.object({
   findings: z.string().optional(), dir: z.string().optional(), level: z.string().optional(), round: z.string().optional(), reviewsDir: z.string().optional(),
   sha: z.string().optional(), date: z.string().optional(), repo: z.string().optional(),
   path: z.string().optional(),
+  harness: z.string().min(1).optional(),
 });
 const contracts: Record<Verb, { args: { key: string; required: boolean; variadic: boolean }[]; options: { key: string; flags: string; required: boolean; help?: string; defaultValue?: unknown; context?: "sessionId" }[]; effects: readonly CommandEffect[]; description: string }> = {
   scaffold: { args: [{ key: "findings", required: true, variadic: false }], options: [
@@ -38,11 +40,14 @@ export function idFor(verb: Verb): string { return `audit.${verb}`; }
 export function makeAuditDefinition(
   verb: Verb,
   execute: (verb: Verb, input: Input, context: InvocationContext) => Promise<CommandEnvelope>,
-  published?: { id: string; path: string[] },
+  published?: { id: string; path: string[]; withHarness?: boolean },
 ): CommandDefinition<Input, unknown> {
   const contract = contracts[verb];
   const id = published?.id ?? idFor(verb);
-  const fields = [...contract.args.map(({ key }) => key), ...contract.options.filter(({ context }) => context === undefined).map(({ key }) => key)];
+  const options = published?.withHarness === true
+    ? [...contract.options, { key: "harness", flags: "--harness <path>", required: false, help: "Absolute harness root; defaults to the invocation workspace." }]
+    : contract.options;
+  const fields = [...contract.args.map(({ key }) => key), ...options.filter(({ context }) => context === undefined).map(({ key }) => key)];
   const input = inputSchema.pick(Object.fromEntries(fields.map((field) => [field, true])) as never);
   const routes = ["cli", "mcp"] as const;
   const requirements = routes.flatMap((route) => {
@@ -52,14 +57,15 @@ export function makeAuditDefinition(
       { name: "level", ownership: "derivable" as const, route, required: false, constraint: "one of quick | standard | deep; defaults to standard" },
       { name: "round", ownership: "derivable" as const, route, required: false, constraint: "integer >= 1; omitted, one more than the highest round already present for the date and level" },
       { name: "reviewsDir", ownership: "derivable" as const, route, required: false, constraint: "defaults to {REVIEW_DIR} under the harness dir" },
-      { name: "dir", ownership: "derivable" as const, route, required: false, constraint: "whole run-dir override; --level, --round and --reviews-dir are then ignored" },
+      { name: "dir", ownership: "derivable" as const, route, required: false, constraint: "whole run-dir override; the report action refuses --level, --round and --reviews-dir with it" },
       { name: "sha", ownership: "derivable" as const, route, required: false, constraint: "defaults to current Git HEAD short SHA or unknown if unavailable" },
+      ...(published?.withHarness === true ? [{ name: "harness", ownership: "caller" as const, route, required: false, constraint: "absolute harness root; required by an unpinned MCP connection and defaults to the invocation workspace on the CLI" }] : []),
     ];
     return [{ name: "path", ownership: "derivable" as const, route, required: false, constraint: "defaults to current working directory" }];
   });
   return {
     id,
-    cli: { path: published?.path ?? ["audit", verb], aliases: [], arguments: contract.args, options: contract.options },
+    cli: { path: published?.path ?? ["audit", verb], aliases: [], arguments: contract.args, options },
     input, output: commandEnvelopeSchema, effects: contract.effects, description: contract.description,
     requirements,
     async execute(raw, context) {
@@ -119,6 +125,7 @@ export function getAuditCommandDefinitions(): readonly CommandDefinition[] {
     makeAuditDefinition("scaffold", (verb, input, context) => executeAudit(verb, input, context, "audit.report"), {
       id: "audit.report",
       path: ["audit", "report"],
+      withHarness: true,
     }),
     makeScanDefinition(),
   ];

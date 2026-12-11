@@ -661,6 +661,21 @@ describe("refusal quality scanner", () => {
     expect(findings).toEqual([]);
   });
 
+  test("expands a declared closed-value interpolation over every value", () => {
+    const proven = scanSource(`
+      const verbUsage = flag ? "worktree verify" : "worktree check";
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
+        recovery: \`Rerun mstar \${verbUsage} --plan <plan-id>.\` });
+    `, "packages/commands/src/fixture.ts");
+    expect(proven).toEqual([]);
+    const broken = scanSource(`
+      const verbUsage = flag ? "worktree verify" : "worktree check";
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
+        recovery: \`Rerun mstar \${verbUsage} --bogus.\` });
+    `, "packages/commands/src/fixture.ts");
+    expect(broken.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+  });
+
   test("keeps failing recovery text whose interpolation is not a declared-safe placeholder", () => {
     const findings = scanSource(`
       function dynamicRecovery(code: string): string {

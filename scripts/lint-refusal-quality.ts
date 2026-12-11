@@ -560,7 +560,16 @@ export function findRefusalWrappers(source: ts.SourceFile): Map<string, RefusalW
  * `holderList` (packages/commands/src/families/workflow.ts). Adding a name is a decision,
  * not a convenience: an interpolated identifier outside this set fails closed.
  */
-const DECLARED_SAFE_INTERPOLATIONS: Readonly<Record<string, true>> = { workflow: true, holderList: true, controlRoot: true, quotedControlRoot: true, statusValidateCommand: true };
+export const DECLARED_SAFE_INTERPOLATIONS: Readonly<Record<string, true>> = { workflow: true, holderList: true, controlRoot: true, quotedControlRoot: true, statusValidateCommand: true };
+/**
+ * Interpolation identifiers whose closed value set this repository declares: every value is
+ * substituted and the resulting recovery must stay reachable for each. Unlike a safe
+ * placeholder, the identifier never reaches the grammar as its own name; a name not listed
+ * here or in `DECLARED_SAFE_INTERPOLATIONS` still fails closed.
+ */
+export const DECLARED_INTERPOLATION_VALUES: Readonly<Record<string, readonly string[]>> = {
+  verbUsage: ["worktree verify", "worktree check"],
+};
 // The builders that return the continuation they were handed: `scopedNext` scopes each
 // emitted argv and `statusRead` prefixes its own read. Any other call is its own value.
 // see packages/commands/src/families/navigation.ts (scopedNext, statusRead)
@@ -844,8 +853,19 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
       return { outcomes: new Set<RecoveryOutcome>([node.text.trim() === "" ? "blank" : "text"]), text: node.text, texts: [node.text] };
     }
     if (ts.isTemplateExpression(node)) {
-      if (!node.templateSpans.every((span) => ts.isIdentifier(span.expression) && DECLARED_SAFE_INTERPOLATIONS[span.expression.text] === true)) return undefined;
-      return recoveryText(node.head.text + node.templateSpans.map((span) => `${span.expression.getText(sf)}${span.literal.text}`).join(""));
+      let texts = [node.head.text];
+      for (const span of node.templateSpans) {
+        let values: readonly string[] | undefined;
+        if (ts.isIdentifier(span.expression)) {
+          values = DECLARED_SAFE_INTERPOLATIONS[span.expression.text] === true
+            ? [`${span.expression.getText(sf)}`]
+            : DECLARED_INTERPOLATION_VALUES[span.expression.text];
+        }
+        if (values === undefined) return undefined;
+        texts = texts.flatMap((prefix) => values.map((value) => `${prefix}${value}${span.literal.text}`));
+        if (texts.length > ALTERNATIVE_LIMIT) return undefined;
+      }
+      return { outcomes: new Set<RecoveryOutcome>(["text"]), text: texts[0]!, texts };
     }
     // Every arm of a conditional chain is analysed: the value can be any arm's outcome, and
     // an arm that cannot be proven fails the whole chain.

@@ -45,6 +45,21 @@ function rejected(id: string, result: GateResult, fallback: string, extra: Recor
   return refusal(id, first?.code ?? fallback, first?.message ?? fallback, { violations: result.violations, ...extra }, "Correct each violation listed in the details as its fix directs, then rerun this command; read this command's contract with mstar schema --command <id>.");
 }
 function gateData(result: GateResult) { return { ok: result.ok, violations: result.violations }; }
+/**
+ * The engine gate fixes name `mstar worktree check`; the successor must speak its
+ * own spelling while the legacy action stays byte-identical. Only the forwarded
+ * text changes, never a violation code, message or the gate verdict.
+ */
+export function invokedWorktreeGate(id: string, gate: GateResult): GateResult {
+  if (id !== "worktree.verify") return gate;
+  return {
+    ...gate,
+    violations: gate.violations.map((violation) => ({
+      ...violation,
+      fix: violation.fix?.replaceAll("mstar worktree check", "mstar worktree verify"),
+    })),
+  };
+}
 /** see packages/engine/src/domains/workflow/review-selection.ts `selectReview` — `none` is the declared-empty token; a list that mixes it with real names reaches the selector's unknown-name refusal. */
 function declaredSelectionNames(raw: readonly string[] | undefined): string[] | undefined {
   if (raw === undefined) return undefined;
@@ -1038,6 +1053,23 @@ export async function executeValidation(id: string, input: Input, context: Invoc
       case "worktree.verify":
       case "worktree.check": {
         const verbUsage = id === "worktree.verify" ? "worktree verify" : "worktree check";
+        if (id === "worktree.verify") {
+          const modes = [
+            input.deliveryCheck === undefined ? undefined : "--delivery-check",
+            input.controlClean === true ? "--control-clean" : undefined,
+            input.l2 === true ? "--l2" : undefined,
+            input.entry === true ? "--entry" : undefined,
+          ].filter((mode): mode is string => mode !== undefined);
+          if (modes.length > 1) {
+            throw new SddScriptError(`usage: worktree verify accepts one mode; ${modes.join(" / ")} were combined. Pass --delivery-check, --control-clean, --l2, --entry, or the default L1 check.`, 2);
+          }
+          if (input.l2 === true && (input.workflow !== undefined || input.plan !== undefined || input.planId !== undefined || input.mainBranch !== undefined)) {
+            throw new SddScriptError("usage: worktree verify --l2 --tracks <json> accepts only tracks; --workflow, the plan selector and --main-branch belong to the entry/L1 modes", 2);
+          }
+          if (input.entry === true && (input.plan !== undefined || input.planId !== undefined)) {
+            throw new SddScriptError("usage: worktree verify --entry --workflow <id> accepts no plan selector; plan selection belongs to the L1 mode", 2);
+          }
+        }
         if (input.deliveryCheck !== undefined) {
           const conflicting = [
             input.plan === undefined ? undefined : "--plan",
@@ -1060,7 +1092,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
               signal: context.signal,
             },
           );
-          return gate.ok ? ok(id, gateData(gate)) : rejected(id, gate, "worktree.delivery.failed");
+          return gate.ok ? ok(id, gateData(invokedWorktreeGate(id, gate))) : rejected(id, invokedWorktreeGate(id, gate), "worktree.delivery.failed");
         }
         if (input.controlClean) {
           // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — why: standalone control-clean mode decides one question, so every
@@ -1098,10 +1130,8 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — why: the literal recovery is what the refusal-quality rule can prove; each
           // violation's own fix stays in the details.
           return gate.ok
-            ? ok(id, gateData(gate))
-            : refusal(id, gate.violations[0]?.code ?? "worktree.main.invalid", gate.violations[0]?.message ?? "control root tracked-change check failed", gateData(gate), id === "worktree.verify"
-              ? `The control root carries only gitignored process state; move the edits to the checkout that carries the target branch (the delivery or feature worktree) and commit there. Run \`mstar worktree verify --control-clean\`.`
-              : `The control root carries only gitignored process state; move the edits to the checkout that carries the target branch (the delivery or feature worktree) and commit there. Run \`mstar worktree check --control-clean\`.`);
+            ? ok(id, gateData(invokedWorktreeGate(id, gate)))
+            : refusal(id, gate.violations[0]?.code ?? "worktree.main.invalid", gate.violations[0]?.message ?? "control root tracked-change check failed", gateData(invokedWorktreeGate(id, gate)), `The control root carries only gitignored process state; move the edits to the checkout that carries the target branch (the delivery or feature worktree) and commit there. Run \`mstar ${verbUsage} --control-clean\`.`);
         }
         if (input.l2) {
           // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — `tracks` reaches here already validated: the typed input field is
@@ -1111,7 +1141,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           // remains family-owned.
           if (input.tracks === undefined) throw new SddScriptError(`usage: ${verbUsage} --l2 --tracks <json>`, 2);
           const gate = l2PreDispatchCheck({ tracks: input.tracks });
-          return gate.ok ? ok(id, gateData(gate)) : rejected(id, gate, "worktree.l2.invalid");
+          return gate.ok ? ok(id, gateData(invokedWorktreeGate(id, gate))) : rejected(id, invokedWorktreeGate(id, gate), "worktree.l2.invalid");
         }
         const plan = input.plan ?? input.planId;
         if (!input.entry && !plan) throw new SddScriptError(`usage: ${verbUsage} <plan-id> --workflow <id> [--harness <path>] [--main-branch <branch>] (or --plan <plan-id>)`, 2);
@@ -1125,9 +1155,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         const { readExecutionState } = await import("@mstar-harness/engine/workflow");
         const graph = (await readExecutionState({ harnessDir: harness })).data;
         const registered = graph.workflows.find(({ state }) => state.id === workflow);
-        if (!registered) return refusal(id, "worktree.l1.workflow-not-found", `workflow "${workflow}" not found in the active execution authority graph`, { workflowId: workflow, authorityGraph: harness }, id === "worktree.verify"
-          ? `Rerun mstar worktree verify --workflow <id> --plan <plan-id> with a workflow id registered in the execution authority.`
-          : `Rerun mstar worktree check --workflow <id> --plan <plan-id> with a workflow id registered in the execution authority.`);
+        if (!registered) return refusal(id, "worktree.l1.workflow-not-found", `workflow "${workflow}" not found in the active execution authority graph`, { workflowId: workflow, authorityGraph: harness }, `Rerun mstar ${verbUsage} --workflow <id> --plan <plan-id> with a workflow id registered in the execution authority.`);
         const deliveryWorktreePath = typeof registered.state.delivery_worktree_path === "string" ? registered.state.delivery_worktree_path : undefined;
         const deliveryHeadRef = typeof registered.state.delivery?.head_ref === "string" ? registered.state.delivery.head_ref : undefined;
         if (input.entry) {
@@ -1141,32 +1169,20 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             lifecycleBranches: activeGraphLifecycleBranches(graph),
             integrationLease: registered.integrationLease ?? undefined,
           });
-          return gate.ok ? ok(id, gate) : refusal(id, gate.violations[0]?.code ?? "worktree.entry.invalid", gate.violations[0]?.message ?? "workflow-entry checks failed", { ...gate, workflowId: workflow }, id === "worktree.verify"
-            ? `Correct every engine-enforced workflow-entry violation listed in details, then rerun mstar worktree verify --workflow <id> --entry. This does not replace the full pre-dispatch checklist.`
-            : `Correct every engine-enforced workflow-entry violation listed in details, then rerun mstar worktree check --workflow <id> --entry. This does not replace the full pre-dispatch checklist.`);
+          return gate.ok ? ok(id, invokedWorktreeGate(id, gate)) : refusal(id, gate.violations[0]?.code ?? "worktree.entry.invalid", gate.violations[0]?.message ?? "workflow-entry checks failed", { ...invokedWorktreeGate(id, gate), workflowId: workflow }, `Correct every engine-enforced workflow-entry violation listed in details, then rerun mstar ${verbUsage} --workflow <id> --entry. This does not replace the full pre-dispatch checklist.`);
         }
         const planView = plan === undefined
           ? registered.plans.length === 1 ? registered.plans[0] : undefined
           : registered.plans.find((candidate) => candidate.plan.id === plan);
-        if (!planView) return refusal(id, "worktree.l1.plan-not-found", `plan "${plan}" not found in active execution authority graph workflow "${workflow}"`, { workflowId: workflow, planId: plan, authorityGraph: harness }, id === "worktree.verify"
-          ? `Rerun mstar worktree verify --plan <plan-id> --workflow <id> with a plan id that exists in the workflow.`
-          : `Rerun mstar worktree check --plan <plan-id> --workflow <id> with a plan id that exists in the workflow.`);
+        if (!planView) return refusal(id, "worktree.l1.plan-not-found", `plan "${plan}" not found in active execution authority graph workflow "${workflow}"`, { workflowId: workflow, planId: plan, authorityGraph: harness }, `Rerun mstar ${verbUsage} --plan <plan-id> --workflow <id> with a plan id that exists in the workflow.`);
         const selectedPlanId = planView.plan.id;
-        if (typeof selectedPlanId !== "string") return refusal(id, "worktree.l1.plan-not-found", `the selected plan row in workflow "${workflow}" has no string id`, { workflowId: workflow, authorityGraph: harness }, id === "worktree.verify"
-          ? `Correct the plan row named in the details, then rerun mstar worktree verify --plan <plan-id> --workflow <id>.`
-          : `Correct the plan row named in the details, then rerun mstar worktree check --plan <plan-id> --workflow <id>.`);
+        if (typeof selectedPlanId !== "string") return refusal(id, "worktree.l1.plan-not-found", `the selected plan row in workflow "${workflow}" has no string id`, { workflowId: workflow, authorityGraph: harness }, `Correct the plan row named in the details, then rerun mstar ${verbUsage} --plan <plan-id> --workflow <id>.`);
         const main = await awaitSpawn(context, ["git", "worktree", "list", "--porcelain"]);
-        if (!main.ok) return refusal(id, "worktree.probe.unavailable", main.stderr || "main worktree probe failed", undefined, id === "worktree.verify"
-          ? `Rerun mstar worktree verify --workflow <id> --plan <plan-id> after the main worktree and branch probes succeed.`
-          : `Rerun mstar worktree check --workflow <id> --plan <plan-id> after the main worktree and branch probes succeed.`);
+        if (!main.ok) return refusal(id, "worktree.probe.unavailable", main.stderr || "main worktree probe failed", undefined, `Rerun mstar ${verbUsage} --workflow <id> --plan <plan-id> after the main worktree and branch probes succeed.`);
         const primary = main.stdout.split(/\r?\n/).find((line) => line.startsWith("worktree "))?.slice("worktree ".length);
-        if (!primary) return refusal(id, "worktree.probe.unavailable", "main worktree probe returned no worktree", undefined, id === "worktree.verify"
-          ? `Rerun mstar worktree verify --workflow <id> --plan <plan-id> after the main worktree and branch probes succeed.`
-          : `Rerun mstar worktree check --workflow <id> --plan <plan-id> after the main worktree and branch probes succeed.`);
+        if (!primary) return refusal(id, "worktree.probe.unavailable", "main worktree probe returned no worktree", undefined, `Rerun mstar ${verbUsage} --workflow <id> --plan <plan-id> after the main worktree and branch probes succeed.`);
         const mainBranch = await awaitSpawn(context, ["git", "branch", "--show-current"], primary);
-        if (!mainBranch.ok) return refusal(id, "worktree.probe.unavailable", mainBranch.stderr || "branch probe failed", undefined, id === "worktree.verify"
-          ? `Rerun mstar worktree verify --workflow <id> --plan <plan-id> after the main worktree and branch probes succeed.`
-          : `Rerun mstar worktree check --workflow <id> --plan <plan-id> after the main worktree and branch probes succeed.`);
+        if (!mainBranch.ok) return refusal(id, "worktree.probe.unavailable", mainBranch.stderr || "branch probe failed", undefined, `Rerun mstar ${verbUsage} --workflow <id> --plan <plan-id> after the main worktree and branch probes succeed.`);
         const branch = registered.state.branch ?? {};
         const lifecycleBranches = activeGraphLifecycleBranches(graph);
         const metadata = isPlainRecord(planView.plan.metadata) ? planView.plan.metadata : {};
@@ -1187,10 +1203,8 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           gate.violations.push(...leaseGate.violations);
           gate.ok = gate.violations.length === 0;
         }
-        const gateResult = { ...gateData(gate), lease };
-        return gate.ok ? ok(id, gateResult) : refusal(id, gate.violations[0]?.code ?? "worktree.l1.invalid", gate.violations[0]?.message ?? "L1 worktree check failed", gateResult, id === "worktree.verify"
-          ? `Correct each violation listed in the details as its fix directs, then rerun mstar worktree verify.`
-          : `Correct each violation listed in the details as its fix directs, then rerun mstar worktree check.`);
+        const gateResult = { ...gateData(invokedWorktreeGate(id, gate)), lease };
+        return gate.ok ? ok(id, gateResult) : refusal(id, gate.violations[0]?.code ?? "worktree.l1.invalid", gate.violations[0]?.message ?? "L1 worktree check failed", gateResult, `Correct each violation listed in the details as its fix directs, then rerun mstar ${verbUsage} --plan <plan-id> --workflow <id>.`);
       }
       case "worktree.qc-alignment": {
         const files = input.files ?? [];

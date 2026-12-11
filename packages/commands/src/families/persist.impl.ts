@@ -133,6 +133,7 @@ export async function executePersist(id: PersistVerb, input: PersistInput, conte
         if (input.key === "") return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "key must be non-empty" });
         const keyProblem = invalidKey(kind, input.key);
         if (keyProblem !== null) return refusalEnvelope({ command: id, status: "refused", code: "persist.key-refused", exitCode: 1, message: keyProblem, recovery: "Correct the key against the supported kind and key constraints, then run mstar persist get review --key <key> to retry." });
+        if (input.validate === true && input.versioned === true) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "persist get: --validate and --versioned are exclusive — a versioned read returns the raw bytes and does not run the kind validator", recovery: "Run mstar persist get review --key <key> --versioned for the version token, or drop --versioned to validate the payload." });
         try {
           const store = await resolveStore(input.store, callHarness(input.harness, context));
           if (input.versioned === true) {

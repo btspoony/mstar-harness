@@ -6,11 +6,13 @@
  */
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { GateResult } from "@mstar-harness/engine/kernel";
 import { getCommandDefinitions } from "../definitions.js";
 import { getCommandSchemas } from "./schema.js";
+import { invokedWorktreeGate } from "./validation.impl.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
 function invocation(cwd: string, overrides: Partial<InvocationContext> = {}): InvocationContext {
@@ -86,7 +88,7 @@ describe("object-first scaffolds and audit actions", () => {
     expect(definition("audit.report").cli.path).toEqual(["audit", "report"]);
     expect(definition("audit.scan").cli.path).toEqual(["audit", "scan"]);
     expect(definition("worktree.verify").cli.path).toEqual(["worktree", "verify"]);
-    // see docs/commands.md - the superseded ids stay callable until cutover.
+    // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md - the superseded ids stay callable until cutover.
     expect(definition("harness.scaffold")).toBeDefined();
     expect(definition("path.resolve")).toBeDefined();
     expect(definition("audit.scaffold")).toBeDefined();
@@ -151,6 +153,88 @@ describe("object-first scaffolds and audit actions", () => {
       expect(legacy.message).toContain("usage: worktree check");
       expect(readdirSync(dir).sort()).toEqual(before);
     });
+  });
+
+  test("audit report refuses derived-run selectors with an explicit directory", async () => {
+    await withGitDir(async (dir) => {
+      const findings = join(dir, "findings.json");
+      writeFileSync(findings, "[]", "utf8");
+      const out = join(dir, "report-run");
+      const refused = await run("audit.report", { findings, dir: out, round: "0" }, invocation(dir));
+      expect(refused).toMatchObject({ command: "audit.report", status: "usage", code: "command.invalid-input" });
+      expect(existsSync(out)).toBe(false);
+    });
+  });
+
+  test("audit report keeps the scaffold domain code for a missing findings file", async () => {
+    const missing = join(tmpdir(), `missing-findings-${process.pid}.json`);
+    const context = invocation(process.cwd());
+    const report = await run("audit.report", { findings: missing }, context);
+    expect(report).toMatchObject({ command: "audit.report", status: "refused", code: "audit.scaffold.refused" });
+    const legacy = await run("audit.scaffold", { findings: missing }, context);
+    expect(legacy).toMatchObject({ command: "audit.scaffold", status: "refused", code: "audit.scaffold.refused" });
+  });
+
+  test("worktree verify refuses incompatible modes before executing", async () => {
+    await withGitDir(async (dir) => {
+      const context = invocation(dir);
+      const tracks = [{ worktreePath: join(dir, "wt"), workingBranch: "feat/x" }];
+      const combined = await run("worktree.verify", { l2: true, entry: true, tracks }, context);
+      expect(combined).toMatchObject({ command: "worktree.verify", status: "usage" });
+      const entryPlan = await run("worktree.verify", { entry: true, workflow: "wf", plan: "p" }, context);
+      expect(entryPlan).toMatchObject({ command: "worktree.verify", status: "usage" });
+      const l2Extra = await run("worktree.verify", { l2: true, workflow: "wf", tracks }, context);
+      expect(l2Extra).toMatchObject({ command: "worktree.verify", status: "usage" });
+    });
+  });
+
+  test("persist get refuses combining validate and versioned", async () => {
+    const refused = await run("persist.get", { kind: "review", key: "k", validate: true, versioned: true }, invocation(process.cwd()));
+    expect(refused).toMatchObject({ command: "persist.get", status: "usage", code: "command.invalid-input" });
+  });
+
+  test("audit scan recovery preserves the named target", async () => {
+    await withGitDir(async (dir) => {
+      const context = invocation(dir, {
+        effects: {
+          ...invocation(dir).effects,
+          async spawn() {
+            return { exitCode: 0, signal: null, stdout: "missing.txt\0", stderr: "" };
+          },
+        },
+      });
+      const named = await run("audit.scan", { kind: "secret-scan", path: dir }, context);
+      expect(named.status).toBe("refused");
+      if (named.status === "ok") throw new Error("an unreadable target was reported clean");
+      expect(named.details?.recovery).toContain("the same path you named");
+      const defaulted = await run("audit.scan", { kind: "secret-scan" }, context);
+      expect(defaulted.status).toBe("refused");
+      if (defaulted.status === "ok") throw new Error("an unreadable target was reported clean");
+      expect(defaulted.details?.recovery).toContain("the same path you named");
+    });
+  });
+
+  test("harness paths check preserves an explicit target in recovery", async () => {
+    await withGitDir(async (dir) => {
+      await run("harness.init", {}, invocation(dir));
+      execFileSync("git", ["add", "-A"], { cwd: dir });
+      execFileSync("git", ["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "commit", "-q", "-m", "fixture"], { cwd: dir });
+      const linked = join(dir, "linked");
+      execFileSync("git", ["worktree", "add", "-q", "-b", "linked", linked], { cwd: dir, stdio: "ignore" });
+      mkdirSync(join(linked, ".mstar"), { recursive: true });
+      const target = join(linked, ".mstar", "store.db");
+      writeFileSync(target, "");
+      const refused = await run("harness.paths", { check: true, path: target }, invocation(dir));
+      expect(refused.status).toBe("refused");
+      if (refused.status === "ok") throw new Error("a linked-checkout process path was reported clean");
+      expect(refused.details?.recovery).toContain("same <path> you named");
+    });
+  });
+
+  test("the verify gate rewrite keeps check byte-identical", () => {
+    const gate: GateResult = { ok: false, violations: [{ ok: false, severity: "high", code: "worktree.entry.invalid", message: "m", fix: "Rerun mstar worktree check --workflow w --entry." }] };
+    expect(invokedWorktreeGate("worktree.check", gate)).toBe(gate);
+    expect(invokedWorktreeGate("worktree.verify", gate).violations[0]?.fix).toBe("Rerun mstar worktree verify --workflow w --entry.");
   });
 
   test("harness init is repeatable and harness paths replays the resolved root", async () => {

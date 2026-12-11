@@ -642,6 +642,32 @@ describe("MCP harness root", () => {
     }
   });
 
+  test("audit.report runs through the production stdio resolver with a named harness", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "mcp-audit-report-"));
+    roots.push(root);
+    const checkout = gitMainWorktree(root, "repo");
+    const harness = path.join(checkout, ".mstar");
+    await initializeHarness(harness);
+    const findings = path.join(root, "findings.json");
+    writeFileSync(findings, JSON.stringify([{ title: "T", priority: "P2", effort: "S", risk: "LOW", category: "tech-debt", description: "D" }]));
+    const outDir = path.join(root, "report-run");
+    const definition = getCommandDefinitions().find((entry) => entry.id === "audit.report");
+    if (definition === undefined) throw new Error("missing command: audit.report");
+    const server = createMcpServer(createContextResolver(), [definition]);
+    const client = new Client({ name: "audit-report-client", version: "1.0.0" });
+    const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
+    try {
+      await server.connect(serverEnd);
+      await client.connect(clientEnd);
+      const envelope = await toolEnvelope(client, "mstar_audit", withAction("audit.report", { harness, findings, dir: outDir }));
+      expect(envelope).toMatchObject({ status: "ok", command: "audit.report" });
+      expect(existsSync(path.join(outDir, "README.md"))).toBe(true);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   test("the retired `mstar mcp --harness` flag is refused by name as an unknown option", async () => {
     const program = new Command();
     program.name("mstar").exitOverride();

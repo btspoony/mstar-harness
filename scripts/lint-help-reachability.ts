@@ -9,7 +9,7 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import ts from "typescript5";
-import { applyAllowlist, argvFailure, countViolations, exitCodeFor, formatStaleAllowlist, parseAllowlist, extractCliGrammar, findRefusalWrappers, objectAlternatives, recoveryFailure, type AllowlistEntry, type CliGrammar, type RefusalFinding, type RefusalWrapperDescriptor } from "./lint-refusal-quality";
+import { applyAllowlist, argvFailure, countViolations, exitCodeFor, formatStaleAllowlist, parseAllowlist, extractCliGrammar, findRefusalWrappers, objectAlternatives, recoveryFailure, DECLARED_INTERPOLATION_VALUES, DECLARED_SAFE_INTERPOLATIONS, type AllowlistEntry, type CliGrammar, type RefusalFinding, type RefusalWrapperDescriptor } from "./lint-refusal-quality";
 
 export type HelpReachabilityFinding = RefusalFinding;
 
@@ -135,33 +135,54 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
     });
     return bindings;
   };
+  const values = (
+    node: ts.Expression | undefined,
+    scope?: Scope,
+    seenDeclarations = new Set<ts.VariableDeclaration>(),
+    bindings = new Map<string, ts.Expression>(),
+    seenBindings = new Set<string>(),
+  ): string[] | undefined => {
+    if (!node) return undefined;
+    if (ts.isStringLiteralLike(node) || ts.isNoSubstitutionTemplateLiteral(node)) return [node.text];
+    if (ts.isTemplateExpression(node)) {
+      let texts = [node.head.text];
+      for (const span of node.templateSpans) {
+        const spanValues = ts.isIdentifier(span.expression) && DECLARED_SAFE_INTERPOLATIONS[span.expression.text] === true
+          ? [`${span.expression.getText(source)}`]
+          : ts.isIdentifier(span.expression) && DECLARED_INTERPOLATION_VALUES[span.expression.text] !== undefined
+            ? DECLARED_INTERPOLATION_VALUES[span.expression.text]
+            : values(span.expression, scopeByNode.get(span.expression), seenDeclarations, bindings, seenBindings);
+        if (spanValues === undefined) return undefined;
+        texts = texts.flatMap((prefix) => spanValues.map((value) => `${prefix}${value}${span.literal.text}`));
+      }
+      return texts;
+    }
+    if (ts.isIdentifier(node)) {
+      const currentScope = scope ?? scopeByNode.get(node);
+      const local = resolveLocalDeclaration(currentScope, node.text);
+      if (local?.initializer && !seenDeclarations.has(local)) {
+        return values(local.initializer, scopeByNode.get(local), new Set(seenDeclarations).add(local), bindings, seenBindings);
+      }
+      if (bindings.has(node.text) && !seenBindings.has(node.text)) {
+        const actual = bindings.get(node.text)!;
+        return values(actual, scopeByNode.get(actual), seenDeclarations, bindings, new Set(seenBindings).add(node.text));
+      }
+      const declaration = resolveDeclaration(currentScope, node.text);
+      if (declaration?.initializer && !seenDeclarations.has(declaration)) {
+        return values(declaration.initializer, scopeByNode.get(declaration), new Set(seenDeclarations).add(declaration), bindings, seenBindings);
+      }
+    }
+    return undefined;
+  };
   const value = (
     node: ts.Expression | undefined,
     scope?: Scope,
     seenDeclarations = new Set<ts.VariableDeclaration>(),
     bindings = new Map<string, ts.Expression>(),
     seenBindings = new Set<string>(),
-  ): string | undefined => {
-    if (!node) return undefined;
-    if (ts.isStringLiteralLike(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
-    if (ts.isTemplateExpression(node)) return node.head.text + node.templateSpans.map((span) => span.literal.text).join("");
-    if (ts.isIdentifier(node)) {
-      const currentScope = scope ?? scopeByNode.get(node);
-      const local = resolveLocalDeclaration(currentScope, node.text);
-      if (local?.initializer && !seenDeclarations.has(local)) {
-        return value(local.initializer, scopeByNode.get(local), new Set(seenDeclarations).add(local), bindings, seenBindings);
-      }
-      if (bindings.has(node.text) && !seenBindings.has(node.text)) {
-        const actual = bindings.get(node.text)!;
-        return value(actual, scopeByNode.get(actual), seenDeclarations, bindings, new Set(seenBindings).add(node.text));
-      }
-      const declaration = resolveDeclaration(currentScope, node.text);
-      if (declaration?.initializer && !seenDeclarations.has(declaration)) {
-        return value(declaration.initializer, scopeByNode.get(declaration), new Set(seenDeclarations).add(declaration), bindings, seenBindings);
-      }
-    }
-    return undefined;
-  };
+  ): string | undefined => node && ts.isTemplateExpression(node)
+    ? node.head.text + node.templateSpans.map((span) => span.literal.text).join("")
+    : values(node, scope, seenDeclarations, bindings, seenBindings)?.[0];
   const resolveBound = (node: ts.Expression, bindings: Map<string, ts.Expression>, seen = new Set<string>()): ts.Expression => {
     if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) || ts.isSatisfiesExpression(node)) {
       return resolveBound(node.expression, bindings, seen);
@@ -273,11 +294,14 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
       const failures: string[] = [];
       const recovery = fields.get("recovery");
       if (recovery) {
-        if (hasUnresolvedTemplate(recovery, scopeByNode.get(recovery), new Set(), bindings)) failures.push(unresolvedTemplateReason);
-        else {
-          const text = value(recovery, scopeByNode.get(recovery), new Set(), bindings);
-          const failure = text === undefined ? undefined : recoveryFailure(text, grammar);
-          if (failure !== undefined) failures.push(failure);
+        const texts = values(recovery, scopeByNode.get(recovery), new Set(), bindings);
+        if (texts !== undefined) {
+          for (const text of texts) {
+            const failure = recoveryFailure(text, grammar);
+            if (failure !== undefined && !failures.includes(failure)) failures.push(failure);
+          }
+        } else if (hasUnresolvedTemplate(recovery, scopeByNode.get(recovery), new Set(), bindings)) {
+          failures.push(unresolvedTemplateReason);
         }
       }
       const next = fields.get("next");
@@ -314,10 +338,11 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
         else inspectCoordinationError(node, wrapper.inner.arguments?.[1], bindings);
       } else if (callee === "recoveryRefusal") {
         const recovery = node.arguments[1];
-        if (hasUnresolvedTemplate(recovery)) reportFailure(node, unresolvedTemplateReason);
-        else {
-          const text = value(recovery);
-          if (text !== undefined) inspect(node, text);
+        const texts = values(recovery);
+        if (texts !== undefined) {
+          for (const text of texts) inspect(node, text);
+        } else if (hasUnresolvedTemplate(recovery)) {
+          reportFailure(node, unresolvedTemplateReason);
         }
       } else if (callee === "refusalEnvelope") {
         inspectEnvelope(node, node.arguments[0]);

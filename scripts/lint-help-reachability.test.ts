@@ -258,6 +258,20 @@ describe("help reachability lint", () => {
     `;
     expect(scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
   });
+  test("expands a declared closed-value interpolation and checks every value", () => {
+    const localGrammar = {
+      ...grammar,
+      verbs: new Set([...grammar.verbs, "worktree verify", "worktree check"]),
+      flagsByVerb: new Map([...grammar.flagsByVerb, ["worktree verify", new Set(["--plan"])], ["worktree check", new Set(["--plan"])]]),
+      optionsByVerb: new Map([...grammar.optionsByVerb, ["worktree verify", [{ flags: ["--plan"], required: false, takesValue: true }]], ["worktree check", [{ flags: ["--plan"], required: false, takesValue: true }]]]),
+    };
+    const source = `const verbUsage = flag ? "worktree verify" : "worktree check";
+      refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Blocked", recovery: \`Rerun mstar \${verbUsage} --plan <plan-id>.\` });`;
+    expect(scanRecoveryText(source, "packages/commands/src/fixture.ts", localGrammar)).toEqual([]);
+    const broken = source.replace("--plan", "--bogus");
+    expect(scanRecoveryText(broken, "packages/commands/src/fixture.ts", localGrammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+  });
+
   test("rejects runtime substitutions in otherwise-supported recovery templates", () => {
     const source = 'refusalEnvelope({ code: "NO_STATE", message: "Blocked", recovery: `Run mstar workflow --resume ${flag}` });';
     const findings = scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar);
