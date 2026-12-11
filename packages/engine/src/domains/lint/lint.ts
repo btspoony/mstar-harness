@@ -1236,18 +1236,32 @@ function visibleMarkdown(line: string, inComment: boolean): { text: string; inCo
   }
 }
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One `## Goal Contract` section carrying the six parts. Unfenced lines
- * only, so a fenced example cannot satisfy the check, and the section ends at
- * the next level-1/2 heading. Visibility spans the whole body so a comment
- * opened before the heading hides the section instead of exposing its parts;
- * index order matches `body`, so `body[index].line` still names the source line. */
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One `## Goal Contract` section carrying the six parts,
+ * visible in source order: a fence delimiter counts only outside a comment and outside the opposing fence, a fence hides
+ * its lines, and a comment delimiter inside a real fence is literal. One pass keeps the two states from bleeding into
+ * each other, so neither a fenced example nor a hidden contract satisfies the check and neither hides a visible one.
+ * `visible` keeps one entry per `body` line, so `body[index].line` still names the source line. */
 function goalContractSectionViolations(body: ReadonlyArray<{ line: number; text: string }>): ValidationResult[] {
   const visible: string[] = [];
   let inComment = false;
+  let fence: string | null = null;
   for (const item of body) {
+    if (fence !== null) {
+      if (item.text.trim().startsWith(fence)) fence = null;
+      visible.push("");
+      continue;
+    }
     const scanned = visibleMarkdown(item.text, inComment);
+    const text = scanned.text.trim();
+    const delimiter = /^(```|~~~)/.exec(text)?.[1] ?? null;
+    if (delimiter !== null) {
+      fence = delimiter;
+      inComment = false;
+      visible.push("");
+      continue;
+    }
     inComment = scanned.inComment;
-    visible.push(scanned.text.trim());
+    visible.push(text);
   }
   const start = visible.findIndex((text) => /^##\s+Goal Contract\s*$/.test(text));
   if (start === -1) {
@@ -1366,16 +1380,16 @@ export function planQualityBar(planText: string): PlanQualityResult {
   // see skills/mstar-coding-behavior/references/comments.md - Body lines outside fences and frontmatter: the verification-set pass reads
   // only these, so a fenced example can neither add a surface nor supply a check.
   const bodyLines: string[] = [];
-  const unfenced: Array<{ line: number; text: string }> = [];
+  const bodySource: Array<{ line: number; text: string }> = [];
   for (let i = start; i < lines.length; i++) {
     const trimmed = lines[i].trim();
+    bodySource.push({ line: i + 1, text: lines[i] });
     if (/^```/.test(trimmed) || /^~~~/.test(trimmed)) {
       inFence = !inFence;
       continue;
     }
     if (inFence) continue;
     bodyLines.push(lines[i]);
-    unfenced.push({ line: i + 1, text: lines[i] });
     const stripped = stripInlineCode(lines[i]);
  // see skills/mstar-coding-behavior/references/comments.md - Negation guard: "no TBD/placeholder/TODO" asserts absence (a mention
  // of the rule), not a placeholder. A negation word earlier in the same
@@ -1425,7 +1439,7 @@ export function planQualityBar(planText: string): PlanQualityResult {
   // revision must be the owner-confirmed one, and the body must carry the six
   // parts. An unfenced document is not a plan yet, so the schema refusal stands alone.
   if (extraction.fenced) {
-    violations.push(...goalContractRevisionViolations(extraction.frontmatter), ...goalContractSectionViolations(unfenced));
+    violations.push(...goalContractRevisionViolations(extraction.frontmatter), ...goalContractSectionViolations(bodySource));
   }
   // see skills/mstar-coding-behavior/references/comments.md - Verification set: a Files entry on a mapped code surface must be paired
   // with the check that surface maps to, on a verification line. Only the

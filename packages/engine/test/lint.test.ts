@@ -1662,6 +1662,26 @@ describe("planQualityBar Goal Contract", () => {
     expect(planQualityBar(contractPlan(section)).violations).toEqual([]);
   });
 
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Fence and comment visibility resolve in one
+  // source-order pass, so a marker in one state cannot hide content in the other.
+  test.each([
+    ["a backtick fence marker", "```"],
+    ["a tilde fence marker", "~~~"],
+  ])("%s inside a preceding HTML comment leaves the visible contract admitting", (_label, marker) => {
+    const section = `<!-- author note\n${marker}\n-->\n${GOAL_CONTRACT_SECTION}`;
+    expect(planQualityBar(contractPlan(section)).violations).toEqual([]);
+  });
+
+  test("comment delimiters inside a fenced example leave the later visible contract admitting", () => {
+    const section = `\`\`\`markdown\n<!-- a note that opens no comment -->\n${GOAL_CONTRACT_SECTION}\`\`\`\n${GOAL_CONTRACT_SECTION}`;
+    expect(planQualityBar(contractPlan(section)).violations).toEqual([]);
+  });
+
+  test("a visible Goal Contract between multiline HTML comments admits", () => {
+    const section = `<!-- owner note:\nthe contract below is confirmed\n-->\n${GOAL_CONTRACT_SECTION}<!-- review trail\nno further change\n-->\n`;
+    expect(planQualityBar(contractPlan(section)).violations).toEqual([]);
+  });
+
   test("a revision the owner has not confirmed refuses and names the renewal", () => {
     const result = planQualityBar(contractPlan(GOAL_CONTRACT_SECTION, declarationsWith("r2", "r1")));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.stale"]);
