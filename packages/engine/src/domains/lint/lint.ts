@@ -1398,7 +1398,11 @@ const TRACE_EVIDENCE_TYPES: Readonly<Record<string, true>> = {
 };
 const TRACE_EVIDENCE_LIST = "test, trace, screenshot/video, manual checklist";
 const TRACE_GOAL_PARTS: Readonly<Record<string, true>> = { "expected behavior change": true, "success signals": true };
-const TRACE_GOAL_ITEM_RE = /(?<![\w-])G(\d+)(?![\w-])/g;
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A goal item is DECLARED by its own list item,
+ * never by a prose mention, so "- **G2:** supersedes G1" declares G2 alone and a criterion can only map a declared id. */
+const TRACE_GOAL_DECLARATION_RE = /^(?:[-*+]|\d+[.)])\s+\*{0,2}G(\d+)(?![\w-])/;
+/** see packages/engine/src/domains/workflow/sdd.ts - Task recognition matches the SDD consumer's `^#+[ \t]+Task[ \t]+N`
+ * on the trimmed heading text, so every heading level SDD slices a task from is a task block here too. */
 const TRACE_TASK_HEADING_RE = /^Task\s+\d+\b/;
 const TRACE_SATISFIES_RE = /^Satisfies:\s*(.*)$/;
 
@@ -1421,7 +1425,8 @@ function contractGoalItems(visible: readonly string[]): string[] | null {
       continue;
     }
     if (TRACE_GOAL_PARTS[part] !== true) continue;
-    for (const match of text.matchAll(TRACE_GOAL_ITEM_RE)) goals.add(`G${match[1]!}`);
+    const declared = TRACE_GOAL_DECLARATION_RE.exec(text);
+    if (declared !== null) goals.add(`G${declared[1]!}`);
   }
   return [...goals].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
 }
@@ -1434,11 +1439,13 @@ function traceTasks(visible: readonly string[]): TraceTask[] {
   const tasks: TraceTask[] = [];
   for (let index = 0; index < visible.length; index++) {
     const heading = atxHeading(visible[index]!);
-    if (heading === null || heading.level !== 3 || !TRACE_TASK_HEADING_RE.test(heading.name)) continue;
+    if (heading === null || !TRACE_TASK_HEADING_RE.test(heading.name)) continue;
     let satisfies: string[] | null = null;
+    // see packages/engine/src/domains/workflow/sdd.ts - A block ends where the next task begins, at whatever level that
+    // task heading is: SDD slices a brief the same way, so a nested heading neither closes the task nor opens another.
     for (let inner = index + 1; inner < visible.length; inner++) {
       const next = atxHeading(visible[inner]!);
-      if (next !== null && next.level <= 3) break;
+      if (next !== null && TRACE_TASK_HEADING_RE.test(next.name)) break;
       const match = TRACE_SATISFIES_RE.exec(visible[inner]!);
       if (match === null) continue;
       satisfies = match[1]!
@@ -1454,8 +1461,9 @@ function traceTasks(visible: readonly string[]): TraceTask[] {
 
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Criterion and task trace: every criterion row names
  * the confirmed contract revision, at least one enumerated goal item and exactly one evidence type; every goal item is
- * served by a criterion; every task names only declared criteria. Goal inference from prose is not performed, and a plan
- * that declares no trace at all (no goal items, table or tasks) keeps the trace check inert. */
+ * served by a criterion; every task names only declared criteria. A visible contract always owes an enumerated goal
+ * universe and a criterion table, so neither prose-only contract locks an untraced plan; only a plan with no contract
+ * section keeps the trace check inert, because that contract refusal owns the fix. */
 function goalTraceViolations(
   visible: readonly string[],
   frontmatter: string,
@@ -1464,7 +1472,6 @@ function goalTraceViolations(
   if (goals === null) return [];
   const table = compassTable(visible, "Acceptance Criteria");
   const tasks = traceTasks(visible);
-  if (goals.length === 0 && table === null && tasks.length === 0) return [];
   const violations: ValidationResult[] = [];
   let declaredRevision = "";
   try {
@@ -1476,6 +1483,17 @@ function goalTraceViolations(
     // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md - The schema refusal owns an unreadable fence.
   }
   const goalList = goals.join(", ");
+  const goalsDeclared = goals.length > 0;
+  if (!goalsDeclared) {
+    violations.push(
+      violation(
+        "high",
+        "lint.plan.trace.enumeration",
+        "## Goal Contract enumerates no goal item \u2014 every plan enumerates its goal items as G<N> list items in ### Expected behavior change or ### Success signals",
+        `list each goal item as "- G1: <outcome>" under ### Expected behavior change or ### Success signals`,
+      ),
+    );
+  }
   const declaredIds = new Set<string>();
   const covered = new Set<string>();
   let headerValid = false;
@@ -1556,6 +1574,9 @@ function goalTraceViolations(
         );
       }
       for (const goal of goalIds) {
+        // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - An empty enumeration is one root refusal:
+        // reporting each named goal as unknown would repeat it per row.
+        if (!goalsDeclared) continue;
         if (!goals.includes(goal)) {
           violations.push(
             violation(
@@ -1586,6 +1607,16 @@ function goalTraceViolations(
             "lint.plan.trace.evidence",
             `${label} declares invalid evidence type "${evidence}" \u2014 the enum is exactly ${TRACE_EVIDENCE_LIST}`,
             `replace "${evidence}" with one of ${TRACE_EVIDENCE_LIST}`,
+          ),
+        );
+      }
+      if (cellText(cells[5]!) === "") {
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.trace.definition",
+            `${label} has no definition \u2014 the Definition column states the criterion prose`,
+            `write the ${label} prose in its Definition column`,
           ),
         );
       }

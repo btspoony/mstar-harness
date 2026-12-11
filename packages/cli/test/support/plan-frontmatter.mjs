@@ -5,8 +5,8 @@
  * see docs/knowledge/conventions/plan-frontmatter-declarations.md
  */
 
-/** A complete Goal Contract section; `fields.goal_contract` replaces it (an
- * empty value states none) so an invalid-contract fixture stays explicit.
+/** A complete Goal Contract section plus the criterion row tracing its one goal item; `fields.goal_contract`
+ * replaces it (an empty value states none) so an invalid-contract fixture stays explicit.
  * see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md */
 const GOAL_CONTRACT = [
   "## Goal Contract",
@@ -19,9 +19,14 @@ const GOAL_CONTRACT = [
   "### Non-goals",
   "Anything past the fixture.",
   "### Success signals",
-  "The rendered plan admits.",
+  "- G1: The rendered plan admits.",
   "### Assumptions",
   "The declarations stay in step with the plan schema.",
+  "## Acceptance Criteria",
+  "",
+  "| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |",
+  "|---|---|---|---|---|---|",
+  "| AC-1 | r1 | G1 | test | N/A | The rendered plan registers. |",
 ].join("\n");
 
 /** Render a plan markdown whose declarations live in the front matter fence. */

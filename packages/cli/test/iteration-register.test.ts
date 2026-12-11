@@ -79,7 +79,7 @@ const GOAL_CONTRACT = [
   "### Non-goals",
   "New commands and store rows.",
   "### Success signals",
-  "The fixture registers and replays.",
+  "- G1: The fixture registers and replays.",
   "### Assumptions",
   "The frontmatter reader stays the admission seam.",
 ].join("\n");
@@ -95,7 +95,9 @@ function planDocument(id: string, declarations: readonly string[] = CONTRACT_DEC
   // The requested declaration set is the fixture's state, never the renderer's
   // default: whatever the shared renderer supplies is replaced.
   // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md
-  const declared = planFrontMatter(id, `# Plan ${id}\n\n${GOAL_CONTRACT}\n`, { goal_contract: "" }).replace(/^goal_contract_.*$\n?/gm, "");
+  const revision = /^goal_contract_revision:\s*(\S+)/m.exec(declarations.join("\n"))?.[1] ?? "r1";
+  const body = `# Plan ${id}\n\n${GOAL_CONTRACT}\n\n## Acceptance Criteria\n\n| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |\n|---|---|---|---|---|---|\n| AC-1 | ${revision} | G1 | test | N/A | The fixture plan registers. |\n`;
+  const declared = planFrontMatter(id, body, { goal_contract: "" }).replace(/^goal_contract_.*$\n?/gm, "");
   return declarations.length === 0 ? declared : declared.replace(/^status:/m, `${declarations.join("\n")}\nstatus:`);
 }
 
