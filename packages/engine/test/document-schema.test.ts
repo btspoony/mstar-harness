@@ -45,7 +45,15 @@ const ASSIGNMENT_FM = [
   "working_branch: feature/synthetic-branch",
 ].join("\n");
 
-const BRIEF_FM = ["plan_id: 20261201-synthetic-plan", "task: 3", "files:", "- packages/engine/src/example.ts"].join("\n");
+const BRIEF_FM = [
+  "plan_id: 20261201-synthetic-plan",
+  "task: 3",
+  "goal_contract_revision: r1",
+  "satisfies:",
+  "- GC-1",
+  "files:",
+  "- packages/engine/src/example.ts",
+].join("\n");
 
 const ACCEPTANCE_FM = [
   "plan_id: 20261201-synthetic-plan",
@@ -124,10 +132,22 @@ describe("validateDocumentFrontmatter — missing required fields", () => {
   });
 
   test("missing brief task reports missing", () => {
-    const gate = validateDocumentFrontmatter("sdd-brief", doc("plan_id: p1"), "brief");
+    const gate = validateDocumentFrontmatter(
+      "sdd-brief",
+      doc("plan_id: p1\ngoal_contract_revision: r1\nsatisfies:\n- GC-1"),
+      "brief",
+    );
     const v = onlyViolation(gate);
     expect(v.code).toBe("document.frontmatter.missing");
     expect(v.message).toContain("task");
+  });
+
+  // see skills/mstar-sdd/references/file-handoffs.md - a brief without its inherited contract revision or criterion ids is untraced.
+  test("a brief without its trace identity reports both trace fields missing", () => {
+    const gate = validateDocumentFrontmatter("sdd-brief", doc("plan_id: p1\ntask: 1"), "brief");
+    const missing = gate.violations.map((v) => v.message).join(" ");
+    expect(missing).toContain("goal_contract_revision");
+    expect(missing).toContain("satisfies");
   });
 
   test("conditional budget/return_shape required for a review seat", () => {
@@ -282,7 +302,11 @@ describe("validateDocumentFrontmatter — invalid values", () => {
   });
 
   test("brief task must be an integer", () => {
-    const gate = validateDocumentFrontmatter("sdd-brief", doc("plan_id: p1\ntask: three"), "brief");
+    const gate = validateDocumentFrontmatter(
+      "sdd-brief",
+      doc("plan_id: p1\ntask: three\ngoal_contract_revision: r1\nsatisfies:\n- GC-1"),
+      "brief",
+    );
     const v = onlyViolation(gate);
     expect(v.code).toBe("document.frontmatter.invalid");
     expect(v.message).toContain("task");
@@ -417,7 +441,12 @@ task_budget: S
   });
 
   test("sdd-brief and pm-acceptance schemas", () => {
-    expect(documentSchema("sdd-brief").required.map((f) => f.name)).toEqual(["plan_id", "task"]);
+    expect(documentSchema("sdd-brief").required.map((f) => f.name)).toEqual([
+      "plan_id",
+      "task",
+      "goal_contract_revision",
+      "satisfies",
+    ]);
     const acceptance = documentSchema("pm-acceptance");
     expect(acceptance.required.map((f) => f.name)).toEqual(["plan_id", "gate", "verdict", "generated_at"]);
     const verdict = acceptance.required.find((f) => f.name === "verdict");

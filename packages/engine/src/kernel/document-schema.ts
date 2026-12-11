@@ -135,7 +135,13 @@ const ASSIGNMENT_SCHEMA: DocumentSchema = {
 
 const BRIEF_SCHEMA: DocumentSchema = {
   kind: "sdd-brief",
-  required: [{ name: "plan_id" }, { name: "task", type: "integer" }],
+  required: [
+    { name: "plan_id" },
+    { name: "task", type: "integer" },
+    // see skills/mstar-sdd/references/file-handoffs.md - a brief inherits the plan's confirmed contract revision and the criterion ids its task satisfies, so the trace survives the handoff.
+    { name: "goal_contract_revision", type: "string" },
+    { name: "satisfies", type: "list" },
+  ],
   optional: [{ name: "files", type: "list" }],
 };
 
@@ -289,7 +295,7 @@ export function validateDocumentFrontmatterExtraction(
     const requiredEntry = entries.get(field.name)!;
     const value = requiredEntry.value;
     // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
-    if (field.enum === undefined && Array.isArray(value) && value.length > 0) {
+    if (field.enum === undefined && field.type !== "list" && Array.isArray(value) && value.length > 0) {
       violations.push(
         violation(
           "high",
@@ -389,7 +395,7 @@ export function validateDocumentFrontmatterExtraction(
         violation(
           "high",
           "document.frontmatter.invalid",
-          `${source}:${entry.line}: invalid ${field.name} \u2014 accepted values: a list of paths`,
+          `${source}:${entry.line}: invalid ${field.name} \u2014 accepted values: a list of items`,
           `write ${field.name} as a "- item" block list or a [a, b] flow array`,
         ),
       );

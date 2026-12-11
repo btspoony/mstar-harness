@@ -59,7 +59,7 @@ import {
   resolveSddDir,
 } from "../../kernel/path.js";
 import { planDeclaredHeaders, planDeclaredHeadersFromContent } from "./plan-path.js";
-import { extractFrontmatterAndBody, fencedCodeTracker, quoteFrontmatterScalar } from "../../kernel/document-frontmatter.js";
+import { extractFrontmatterAndBody, fencedCodeTracker, parseDocumentFrontmatter, quoteFrontmatterScalar } from "../../kernel/document-frontmatter.js";
 import { validateDocumentFrontmatter } from "../../kernel/document-schema.js";
 import { type GateResult, type Severity, type ValidationResult } from "../../kernel/core.js";
 import { WORKFLOW_DELIVERY_KINDS } from "./workflow.js";
@@ -324,7 +324,11 @@ export function sddWorkspace(planId: string, opts: SddWorkspaceOptions = {}): st
  * nothing. Every written value is quoted when the shared reader would decode
  * it as another shape (`plan_id: "null"`, a `[`-leading path), and the
  * assembled header must pass the `sdd-brief` schema before anything is
- * written.
+ * written. The header also carries the plan's `goal_contract_revision` and the
+ * task's `satisfies` criterion ids (its visible `Satisfies:` line, read the
+ * way the plan's trace admission reads it); a missing revision or
+ * `Satisfies:` line is refused with exit 1, naming the field or task number,
+ * before any write.
  * Line state machine: ``` fences toggle
  * `infence`; headings inside fences are ignored; printing starts at the
  * heading for `taskN` and continues until the NEXT `## Task` heading (or
@@ -399,7 +403,7 @@ export function taskBrief(planFile: string, taskN: number, outFile?: string, opt
  // reads the BODY of the one snapshot read above: a task-shaped line inside
  // the front matter declares nothing.
  // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
-  const { body } = extractFrontmatterAndBody(content);
+  const { body, frontmatter } = extractFrontmatterAndBody(content);
   const records = body.endsWith("\n") ? body.split("\n").slice(0, -1) : body.split("\n");
   const headingRe = /^#+[ \t]+Task[ \t]+[0-9]+/;
   const targetRe = new RegExp(`^#+[ \t]+Task[ \t]+${taskN}([^0-9]|$)`);
@@ -440,10 +444,45 @@ export function taskBrief(planFile: string, taskN: number, outFile?: string, opt
     const entry = /^- (?:Create|Modify|Test|Delete|Rename): `([^`]+)`/.exec(line);
     if (entry !== null) files.add(entry[1]!);
   }
+  // The trace header: the plan's own contract revision and the task's visible
+  // `Satisfies:` ids. The plan-lock trace admission owns id validity; a brief
+  // that cannot read either declaration is refused rather than emitted without
+  // its trace identity.
+  // see skills/mstar-sdd/references/file-handoffs.md
+  const revision = parseDocumentFrontmatter(frontmatter, planFile).goal_contract_revision;
+  if (typeof revision !== "string" || revision.trim() === "") {
+    throw new SddScriptError(
+      `plan ${planFile} declares no usable goal_contract_revision in its front matter \u2014 an sdd brief inherits the plan's confirmed contract revision; add "goal_contract_revision: <revision>" to the plan's front matter`,
+      1,
+    );
+  }
+  const satisfies: string[] = [];
+  // The same fence tracker: a quoted `Satisfies:` example declares nothing.
+  // see packages/engine/src/kernel/plan-quality.ts
+  const inSatisfiesFence = fencedCodeTracker();
+  for (const line of printed) {
+    if (inSatisfiesFence(line)) continue;
+    const declared = /^Satisfies:\s*(.*)$/.exec(line);
+    if (declared === null) continue;
+    for (const id of declared[1]!.split(",")) {
+      const criterion = id.trim();
+      if (criterion !== "") satisfies.push(criterion);
+    }
+    break;
+  }
+  if (satisfies.length === 0) {
+    throw new SddScriptError(
+      `task ${taskN} in ${planFile} declares no Satisfies line \u2014 a brief carries the criteria its task satisfies; add "Satisfies: <criterion ids>" to task ${taskN} and rerun mstar sdd task-brief`,
+      1,
+    );
+  }
   const brief = [
     "---",
     `plan_id: ${quoteFrontmatterScalar(planId)}`,
     `task: ${taskN}`,
+    `goal_contract_revision: ${quoteFrontmatterScalar(revision)}`,
+    "satisfies:",
+    ...satisfies.map((criterion) => `- ${quoteFrontmatterScalar(criterion)}`),
     ...(files.size === 0 ? [] : ["files:", ...[...files].map((file) => `- ${quoteFrontmatterScalar(file)}`)]),
     "---",
   ].join("\n");
@@ -453,7 +492,7 @@ export function taskBrief(planFile: string, taskN: number, outFile?: string, opt
   const gate = validateDocumentFrontmatter("sdd-brief", `${brief}\n`, out);
   if (!gate.ok) {
     throw new SddScriptError(
-      `plan ${planFile} cannot produce a schema-valid sdd brief header: ${gate.violations[0]?.message ?? "invalid declaration"} \u2014 correct the plan's plan_id / task / file entry paths and rerun mstar sdd task-brief`,
+      `plan ${planFile} cannot produce a schema-valid sdd brief header: ${gate.violations[0]?.message ?? "invalid declaration"} \u2014 correct the plan's plan_id / goal_contract_revision, the task's Satisfies line and file entry paths, then rerun mstar sdd task-brief`,
       1,
     );
   }

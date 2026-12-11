@@ -9,8 +9,10 @@
  * via `SddScriptError`:
  * - `workspace`: 1 = resolution failure (unverifiable main worktree, bad
  *   CONTROL_ROOT, linked-checkout redirect), 2 = usage.
- * - `task-brief`: 2 = usage / missing plan file / missing SDD_DIR, 3 = task
- *   N not found in the plan.
+ * - `task-brief`: 1 = untraced task or missing plan contract revision, 2 =
+ *   usage / missing plan file / missing SDD_DIR, 3 = task
+ *   N not found in the plan (brief trace header: see
+ *   skills/mstar-sdd/references/file-handoffs.md).
  * - `review-package`: 2 = bad BASE/HEAD ref / missing SDD_DIR.
  * - `check-context` (spec A3): 0 = pass, 1 = gate fail, 2 = usage.
  * - `exec` (spec A3): 1 = gate failure (no child), 2 = usage,
@@ -45,6 +47,7 @@ const runExec = (args: string[], opts: { cwd?: string; env?: Record<string, stri
  */
 const SAMPLE_PLAN = `---
 plan_id: 20260907-sdd-brief-fixture
+goal_contract_revision: r1
 ---
 
 # Fixture Plan
@@ -54,6 +57,8 @@ plan_id: 20260907-sdd-brief-fixture
 Extract per-task briefs (engine taskBrief).
 
 ### Task 1: first task
+
+Satisfies: GC-1
 
 - [ ] step one
 
@@ -65,10 +70,14 @@ This block must not be treated as the Task 2 heading.
 
 ### Task 2: second task
 
+Satisfies: GC-1, GC-2
+
 - [ ] step three
 - [ ] step four
 
 ### Task 3: third task
+
+Satisfies: GC-2
 
 - [ ] step five
 `;
@@ -242,6 +251,8 @@ describe("mstar sdd task-brief — extract `## Task N` sections", () => {
       expect(content).toContain("### Task 2: second task");
       expect(content).toContain("- [ ] step three");
       expect(content).toContain("- [ ] step four");
+      expect(content).toContain("goal_contract_revision: r1");
+      expect(content).toContain("- GC-1");
       expect(content).not.toContain("### Task 3");
       expect(content).not.toContain("hidden behind a fence");
     } finally {
@@ -444,7 +455,7 @@ async function executionFixture(root: string, opts: { nested?: boolean } = {}): 
   mkdirSync(dirname(planFile), { recursive: true });
   // A declared plan_id is required: taskBrief refuses a plan without one.
   // see docs/knowledge/conventions/plan-frontmatter-declarations.md
-  writeFileSync(planFile, `---\nplan_id: ${PLAN_ID}\n---\n\n# Plan\n\n## Task 1\n\n- implement\n`);
+  writeFileSync(planFile, `---\nplan_id: ${PLAN_ID}\ngoal_contract_revision: r1\n---\n\n# Plan\n\n## Task 1\n\nSatisfies: GC-1\n\n- implement\n`);
   const sddDir = join(harnessDir, "sdd", PLAN_ID);
   mkdirSync(sddDir, { recursive: true });
   const ctxFile = join(sddDir, "context.json");
