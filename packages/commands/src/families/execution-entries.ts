@@ -288,10 +288,15 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         if (existing === undefined) {
           return refused(id, "plan.run-authority-unreadable", "the execution authority could not be read, so no registration was attempted", "Correct the store or runtime condition with mstar status validate, then retry the same plan run.");
         }
-        if (existing.length > 1) {
-          return refused(id, "plan.run-ambiguous", `plan ${planId} appears in ${existing.length} active workflows`, `Select the owning workflow explicitly in the plan rows, or read them with mstar status validate; no registration was attempted.`, { workflows: existing.map((workflow) => workflow.state.id) });
+        // Only PLAN lifecycles own an executable target: iteration rows are
+        // reviewed membership, not ownership, so they neither poison this plan
+        // nor create a second owner.
+        // see packages/engine/src/domains/workflow/execution-registration.ts
+        const planHolders = existing.filter((workflow) => workflow.state.type === "plan");
+        if (planHolders.length > 1) {
+          return refused(id, "plan.run-ambiguous", `plan ${planId} appears in ${planHolders.length} active plan workflows`, `Select the owning workflow explicitly in the plan rows, or read them with mstar status validate; no registration was attempted.`, { workflows: planHolders.map((workflow) => workflow.state.id) });
         }
-        const holder = existing[0]?.state.id;
+        const holder = planHolders[0]?.state.id;
         if (holder !== undefined && holder !== planId) {
           return refused(id, "plan.run-target-conflict", `plan ${planId} is already executed by workflow ${holder}, which is not the id this plan derives`, "Continue the workflow that already owns this plan with mstar plan status; registering a second workflow for one plan target is refused.", { plan_id: planId, workflow_id: holder });
         }

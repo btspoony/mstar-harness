@@ -460,6 +460,25 @@ describe("the independent-review regressions", () => {
     expect(await workflowIds(world.harness)).toEqual([PLAN]);
   });
 
+  test("an iteration carrying the plan does not block plan.run from owning it", async () => {
+    const world = await fixture();
+    const compassRef = "iterations/iter-entry/delivery-compass.md";
+    mkdirSync(join(world.harness, "iterations", "iter-entry"), { recursive: true });
+    writeFileSync(join(world.harness, compassRef), "---\niteration_id: iter-entry\nstart_date: 2026-12-11\nstatus: active\niteration_base_branch: main\ntarget_branch: main\n---\n");
+    const iteration = await executeCommand("iteration.register", {
+      workflow: "iter-entry",
+      compassRef,
+      branchBase: "main",
+      branchTargetIteration: "main",
+      row: [JSON.stringify({ id: PLAN, title: "Entry plan", file: `plans/${PLAN}.md` })],
+      harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    expect(iteration.status).toBe("ok");
+    const ran = await runPlan(world);
+    expect(ran.status).toBe("ok");
+    expect(okData(ran)).toMatchObject({ workflowId: PLAN, planId: PLAN });
+  });
+
   test("plan.done success publishes the lawful workflow-close next", async () => {
     const world = await completedWorld();
     const evidence = join(world.harness, "plans", "completion.json");

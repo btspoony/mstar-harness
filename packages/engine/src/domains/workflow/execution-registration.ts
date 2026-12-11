@@ -208,17 +208,18 @@ export async function commitExecutionRegistration(
       revision: tx.execution.revision,
     });
 
-    // Plan-target uniqueness is a REGISTRATION rule for PLAN lifecycles: the
-    // explicit and composed paths share this transaction, so a second ACTIVE
-    // plan workflow can never take a plan target another lifecycle executes.
-    // An iteration keeps its own row membership semantics (its rows may be the
-    // same reviewed plan documents another iteration carries).
+    // Plan-target ownership is a REGISTRATION rule, enforced for the requester
+    // and the holder alike: only a PLAN lifecycle owns an executable plan
+    // target. An iteration may carry the same reviewed plan row another
+    // iteration carries, but it may never coexist with a plan lifecycle that
+    // owns that target, and an iteration row never blocks a plan lifecycle from
+    // owning it.
     // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
-    const planIds = plan.request.workflow.kind === "plan" ? plan.snapshot.plans.flatMap(rowPlanIds) : [];
+    const planIds = plan.snapshot.plans.flatMap(rowPlanIds);
     const planOwner = tx.db.prepare(
       "select p.workflow_id as workflow_id, p.plan_id as plan_id from execution_plans p " +
         "join execution_registry r on r.workflow_id = p.workflow_id " +
-        "where p.plan_id = ? and p.workflow_id != ? limit 1",
+        "where p.plan_id = ? and p.workflow_id != ? and json_extract(r.entry_json, '$.type') = 'plan' limit 1",
     );
     for (const planId of planIds) {
       const holder = planOwner.get(planId, plan.workflowId) as { workflow_id?: unknown } | undefined;
