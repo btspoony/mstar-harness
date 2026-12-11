@@ -1987,11 +1987,11 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     withRaw(fixture.context, (db) => {
       const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string };
       const state = parsedJson(row.state_json);
-      state.branch = { ...(state.branch as Record<string, unknown>), base: baseCommit };
+      state.delivery = { ...(state.delivery as Record<string, unknown>), base_sha: baseCommit };
       db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
     });
-    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the range
-    // starts at the registered base, so every layer is measured.
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the pinned
+    // base starts the range, so every layer is measured.
     writeText(join(fixture.repoRoot, "target.txt"), "target work\n");
     runGit(["add", "-A"], fixture.repoRoot);
     runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target work"], fixture.repoRoot);
@@ -2101,6 +2101,39 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       workflowMutation(fixture, "op-iteration-multi-layer-moving-base-close", { kind: "lifecycle", status: "completed", reason: "done" }),
     );
     expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
+  test("an unresolvable base pin fails the terminal close", async () => {
+    const fixture = await workflowFixture("iteration-pin-unresolved", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    writeText(join(fixture.integrationPath, "layer-1.txt"), "layer one\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    writeText(join(fixture.integrationPath, "layer-2.txt"), "layer two\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer two"], fixture.integrationPath);
+    publishDeliveryRef(fixture);
+    seedDeliveryHeadRef(fixture);
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a recorded
+    // pin that cannot resolve is authoritative and fails closed, with the base name unusable too.
+    const missingPin = "0".repeat(40);
+    withRaw(fixture.context, (db) => {
+      const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string };
+      const state = parsedJson(row.state_json);
+      state.delivery = { ...(state.delivery as Record<string, unknown>), base_sha: missingPin };
+      state.branch = { ...(state.branch as Record<string, unknown>), base: "no-such-base" };
+      db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
+    });
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
+    publishDeliveryRef(fixture);
+
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-iteration-pin-unresolved-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(JSON.stringify(refused.details)).toContain(missingPin);
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 

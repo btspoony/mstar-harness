@@ -1202,6 +1202,20 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
   if (gitIsAncestor(checkout, tip, target)) return [];
   const targetTree = gitRead(checkout, ["rev-parse", `${target}^{tree}`]);
   const tipTree = gitRead(checkout, ["rev-parse", `${tip}^{tree}`]);
+  // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a recorded
+  // base pin is authoritative: when it does not resolve in the checkout the delivered range
+  // cannot be measured, so the close fails closed instead of using a weaker base or fallback.
+  const pinnedBaseDeclared = isNonEmptyString(delivery.base_sha);
+  const pinnedBase = pinnedBaseDeclared
+    ? gitRead(checkout, ["rev-parse", "--verify", `${delivery.base_sha}^{commit}`])
+    : undefined;
+  const pinnedBaseUnresolved = pinnedBaseDeclared && pinnedBase === undefined;
+  if (pinnedBaseUnresolved) {
+    return mergeUnproven(
+      `Workflow '${workflowId}' cannot prove its delivery merge: the recorded delivery.base_sha pin ${String(delivery.base_sha)} does not resolve to a commit in ${checkout}, so the delivered range cannot be measured`,
+      `Restore or fetch the pinned base commit into the recorded checkout, or repair the recorded delivery state, then retry; if the chain genuinely cannot land, ${stopped}.`,
+    );
+  }
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — route (d)
   // needs the delivered content itself, not an ancestry cheap positive: when the accepted
   // snapshot is already an ancestor of the target, its delivered range is taken from its
@@ -1212,9 +1226,6 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
     // delivered range is everything the delivery line added since its base, so every layer is
     // checked. A pinned delivery.base_sha is authoritative; a moving branch.base ref that has
     // already swallowed accepted collapses the range and proves nothing.
-    const pinnedBase = isNonEmptyString(delivery.base_sha)
-      ? gitRead(checkout, ["rev-parse", "--verify", `${delivery.base_sha}^{commit}`])
-      : undefined;
     let entries: Array<{ status: string; path: string }> | undefined;
     if (pinnedBase !== undefined) {
       const pinFork = gitRead(checkout, ["merge-base", pinnedBase, accepted]);
