@@ -80,9 +80,11 @@ export async function executeCoordinationCheck(
       }
       if (verb === "iteration.status") {
         const compassRef = held.state.compass_ref;
+        const authored = authoredCompassOf(root, compassRef);
         return ok(id, {
           iteration: parsed.iteration,
-          authored: authoredCompassOf(root, compassRef),
+          authored: authored.value,
+          ...(authored.error === undefined ? {} : { authoredError: authored.error }),
           execution: {
             status: held.state.status,
             phase: held.state.phase,
@@ -104,7 +106,6 @@ export async function executeCoordinationCheck(
         iteration: parsed.iteration,
         phase: evaluated.facts.snapshot.phase,
         transition: evaluated.facts.gate.transition,
-        blocked: !evaluated.facts.gate.ok,
         gate: evaluated.facts.gate,
       }, phaseTransitionNext(root, parsed.iteration, evaluated.facts.compassPath, evaluated.facts.gate.transition));
     } catch (error) {
@@ -229,18 +230,22 @@ export async function evaluateRegisteredPhaseGate(
       recovery: `Restore the reviewed compass at the registered pointer, then retry mstar iteration next --iteration ${iteration}.`,
     } };
   }
-  const { gate } = phaseGateFor(snapshot, readFileSync(compassPath, "utf8"), compassPath, { target: probes.target });
+  const branchTarget = typeof snapshot.branch?.target === "string" ? snapshot.branch.target : undefined;
+  const { gate } = phaseGateFor(snapshot, readFileSync(compassPath, "utf8"), compassPath, { target: probes.target ?? branchTarget });
   return { ok: true, facts: { snapshot, compassPath, gate } };
 }
 
-function authoredCompassOf(root: string, compassRef: unknown): Record<string, unknown> | null {
-  if (typeof compassRef !== "string" || compassRef.trim() === "") return null;
+function authoredCompassOf(root: string, compassRef: unknown): { value: Record<string, unknown> | null; error?: { code: string; message: string } } {
+  if (typeof compassRef !== "string" || compassRef.trim() === "") return { value: null };
   const path = resolve(root, compassRef);
   try {
     const doc = parseCompassFrontmatterText(readFileSync(path, "utf8"), path);
-    return { path: compassRef, status: doc.status, startDate: doc.start_date, endDate: doc.end_date, plans: doc.plans };
-  } catch {
-    return null;
+    return { value: { path: compassRef, status: doc.status, startDate: doc.start_date, endDate: doc.end_date, plans: doc.plans } };
+  } catch (error) {
+    return {
+      value: null,
+      error: { code: "iteration.status.compass-unreadable", message: `the registered compass ${compassRef} could not be read or parsed: ${error instanceof Error ? error.message : String(error)}` },
+    };
   }
 }
 

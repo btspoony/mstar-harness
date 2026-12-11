@@ -1232,10 +1232,9 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
     }
     const read = await readExecutionState({ harnessDir: root });
     const held = read.data.workflows.find((entry) => entry.state.id === iteration);
-    // see packages/engine/src/domains/workflow/execution-registration.ts — a retry of a NEW registration is not an existing-iteration transition: the
-    // registration transaction owns the replay, so an unbound caller still
-    // reaches it while a bound coordinator takes the transition arm.
-    const callerBound = held !== undefined && held.coordinator !== null && held.coordinator.sessionId === context.sessionId;
+    // Registry membership alone decides the arm: an existing iteration is never
+    // routed back through the create-only registration transaction.
+    // see packages/engine/src/domains/workflow/execution-registration.ts
     if (held === undefined) {
       const terminal = read.data.terminalUnregistered?.find((entry) => entry.id === iteration)
         ?? read.data.terminalAdoptions?.find((entry) => entry.id === iteration);
@@ -1247,8 +1246,6 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
           recovery: "Register a new iteration id with mstar iteration run --compass <path>; a terminal lifecycle's identity, rows and receipts stay as history.",
         });
       }
-    }
-    if (!callerBound) {
       const plans = doc.plans;
       if (!Array.isArray(plans) || plans.length === 0) {
         return refusalEnvelope({
@@ -1296,6 +1293,12 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
     // see packages/engine/src/application/execution-workflow.ts — an existing iteration is a transition, not a second registration: the
     // gate is evaluated against the registered compass and the engine re-proves
     // the same transition inside its own CAS transaction.
+    if (context.sessionId === undefined || context.sessionId.trim() === "") {
+      return refusalEnvelope({
+        command: id, status: "usage", code: "command.invalid-input", exitCode: 2,
+        message: `applying an iteration phase transition requires an acquired coordinator identity: ${IDENTITY_RECOVERY}`,
+      });
+    }
     const { evaluateRegisteredPhaseGate } = await import("./coordination-checks.impl.js");
     const evaluated = await evaluateRegisteredPhaseGate(root, iteration);
     if (!evaluated.ok) {
@@ -1311,6 +1314,14 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
     const next = transition === "phase-3-close"
       ? [["mstar", "status", "workflow-close", "--workflow", iteration, "--reason", "<text>", "--harness", root]]
       : [["mstar", "iteration", "status", "--iteration", iteration, "--harness", root]];
+    if (!gate.ok) {
+      return refusalEnvelope({
+        command: id, status: "refused", code: gate.violations[0]?.code ?? "iteration.run.gate-blocked", exitCode: 1,
+        message: `iteration '${iteration}' cannot record ${transition}: the registered gate is blocked`,
+        details: { iteration, transition, gate },
+        recovery: "Resolve the reported phase blockers, then rerun mstar iteration run --compass <path>. The close-entry phase remains recordable through mstar workflow phase --workflow <id> --phase phase-3-close --compass <path>. Complete the close checklist before the close write.",
+      });
+    }
     if (snapshot.phase === transition) {
       return ok(id, { iteration, phase: snapshot.phase, transition, applied: false, gate }, next);
     }
@@ -1366,6 +1377,11 @@ export async function executeWorktreeRegister(input: WorktreeRegisterInput, cont
     }
     if (deliverySelected && input.status !== undefined) {
       return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "--status belongs to the operation-checkout mode; omit it with --delivery" });
+    }
+    // see packages/engine/src/application/execution-workflow.ts — the delivery-worktree transition records no reason (the engine's exact
+    // shape is kind+path), so a supplied one would be accepted and discarded.
+    if (deliverySelected && input.reason !== undefined) {
+      return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "--reason belongs to the operation-checkout mode; omit it with --delivery" });
     }
     if (context.sessionId === undefined || context.sessionId.trim() === "") {
       return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: `registering a worktree requires an acquired coordinator identity: ${IDENTITY_RECOVERY}` });
