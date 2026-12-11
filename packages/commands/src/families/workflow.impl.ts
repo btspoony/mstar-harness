@@ -1198,6 +1198,17 @@ function iterationCompassRefOf(root: string, compassPath: string): string {
  */
 export async function executeIterationRun(input: IterationRunInput, context: InvocationContext): Promise<CommandEnvelope> {
   const id = "iteration.run";
+  // The CLI shell leaf marker is fail-closed: a leaf must not reach even the
+  // applied:false no-op arm, which performs no engine call of its own.
+  // see packages/cli/src/command-adapter.ts (resolveCliSessionIdentity)
+  if (context.leafSeat === true) {
+    return refusalEnvelope({
+      command: id, status: "refused", code: "iteration.run.leaf-seat", exitCode: 1,
+      message: "known leaf sessions cannot hold a workflow coordinator seat; iteration.run is coordinator-only",
+      details: { leafSeat: true },
+      recovery: "Run mstar iteration run --compass <path> from the non-leaf coordinating session, or let that session perform the phase transition.",
+    });
+  }
   try {
     const root = resolveProcessHarnessDir(context.cwd, input.harness);
     if (root === null) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "no control harness resolved; supply an absolute harness" });
@@ -1219,6 +1230,17 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       });
     }
     const iteration = String(doc.iteration_id);
+    // see packages/commands/src/families/iteration.ts — a bare id is a selector, so the selected document must declare it; an
+    // explicit path is the caller's own authority and may name any iteration.
+    const bareSelector = !path.isAbsolute(input.compass) && !input.compass.includes("/") && !input.compass.includes("\\");
+    if (bareSelector && iteration !== input.compass) {
+      return refusalEnvelope({
+        command: id, status: "refused", code: "iteration.run.compass-id-mismatch", exitCode: 1,
+        message: `the compass selected as '${input.compass}' declares iteration_id '${iteration}'`,
+        details: { selector: input.compass, iteration },
+        recovery: "Pass the iteration id the document declares, or pass the compass path explicitly; rerun mstar iteration run --compass <path>.",
+      });
+    }
     const acquired = context.executionIdentity;
     // see packages/engine/src/kernel/session-identity.ts — a launched identity declares the one workflow it may address, before any
     // store read or write.
@@ -1309,17 +1331,30 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
         recovery: "Correct the reported iteration compass or execution fact, then rerun mstar iteration run --compass <path>.",
       });
     }
+    if (input.branchBase !== undefined || input.branchTargetIteration !== undefined) {
+      return refusalEnvelope({
+        command: id, status: "usage", code: "command.invalid-input", exitCode: 2,
+        message: "branch anchors are registration-only inputs; an existing iteration keeps its recorded anchors",
+        details: { iteration, anchors: ["branchBase", "branchTargetIteration"] },
+        recovery: "Repair a running iteration's anchors with mstar workflow delivery-anchors --workflow <id> --reason <text>, then retry mstar iteration run --compass <path>.",
+      });
+    }
     const { gate, snapshot, compassPath: registeredCompass } = evaluated.facts;
     const transition = gate.transition;
     const next = transition === "phase-3-close"
       ? [["mstar", "status", "workflow-close", "--workflow", iteration, "--reason", "<text>", "--harness", root]]
       : [["mstar", "iteration", "status", "--iteration", iteration, "--harness", root]];
-    if (!gate.ok) {
+    // In the execute window a blocked gate proves no transition. In the close
+    // window `ok` is the close-COMPLETE signal: the exit checklist gates the
+    // close write, not entry, so the proved transition is recordable while its
+    // items stay pending.
+    // see packages/engine/src/domains/workflow/iteration.ts (PhaseGateResult)
+    if (transition === "phase-2-execute" && !gate.ok) {
       return refusalEnvelope({
         command: id, status: "refused", code: gate.violations[0]?.code ?? "iteration.run.gate-blocked", exitCode: 1,
-        message: `iteration '${iteration}' cannot record ${transition}: the registered gate is blocked`,
+        message: `iteration '${iteration}' cannot record ${transition}: the registered gate proves nothing`,
         details: { iteration, transition, gate },
-        recovery: "Resolve the reported phase blockers, then rerun mstar iteration run --compass <path>. The close-entry phase remains recordable through mstar workflow phase --workflow <id> --phase phase-3-close --compass <path>. Complete the close checklist before the close write.",
+        recovery: "Resolve the reported blockers, then rerun mstar iteration run --compass <path>.",
       });
     }
     if (snapshot.phase === transition) {
@@ -1410,7 +1445,7 @@ export async function executeWorktreeRegister(input: WorktreeRegisterInput, cont
       operationId: input.operation ?? randomUUID(),
       operation,
     });
-    return ok(id, applied, [["mstar", "worktree", "check", "--workflow", input.workflow, "--harness", root]]);
+    return ok(id, applied, [["mstar", "worktree", "check", "--workflow", input.workflow, "--entry", "--harness", root]]);
   } catch (error) {
     return await engineRefusal(id, error, { context, harness: input.harness }, input.workflow);
   }

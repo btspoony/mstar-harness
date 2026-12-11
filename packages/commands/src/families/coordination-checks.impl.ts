@@ -202,7 +202,7 @@ export type RegisteredPhaseGate =
 export async function evaluateRegisteredPhaseGate(
   root: string,
   iteration: string,
-  probes: { target?: string } = {},
+  probes: { target?: string; deliveryHead?: string } = {},
 ): Promise<RegisteredPhaseGate> {
   const snapshot = await readRegisteredWorkflowFromExecutionAuthority({ harnessDir: root }, iteration);
   if (snapshot === null) {
@@ -231,7 +231,14 @@ export async function evaluateRegisteredPhaseGate(
     } };
   }
   const branchTarget = typeof snapshot.branch?.target === "string" ? snapshot.branch.target : undefined;
-  const { gate } = phaseGateFor(snapshot, readFileSync(compassPath, "utf8"), compassPath, { target: probes.target ?? branchTarget });
+  const delivery: unknown = snapshot.delivery;
+  const recordedHead = typeof delivery === "object" && delivery !== null && "head_ref" in delivery && typeof delivery.head_ref === "string"
+    ? delivery.head_ref
+    : undefined;
+  const { gate } = phaseGateFor(snapshot, readFileSync(compassPath, "utf8"), compassPath, {
+    target: probes.target ?? branchTarget,
+    deliveryHead: probes.deliveryHead ?? recordedHead,
+  });
   return { ok: true, facts: { snapshot, compassPath, gate } };
 }
 
