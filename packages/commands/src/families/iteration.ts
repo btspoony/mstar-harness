@@ -30,6 +30,7 @@ export function getIterationCommandDefinitions(): readonly CommandDefinition[] {
           { key: "compass", flags: "--compass <path>", required: true },
           { key: "branchBase", flags: "--branch-base <branch>", required: false },
           { key: "branchTargetIteration", flags: "--branch-target-iteration <branch>", required: false },
+          { key: "deliveryHead", flags: "--delivery-head <ref>", required: false },
           { key: "operation", flags: "--operation <id>", required: false },
           { key: "harness", flags: "--harness <path>", required: false },
           { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" },
@@ -39,6 +40,7 @@ export function getIterationCommandDefinitions(): readonly CommandDefinition[] {
         compass: z.string().min(1),
         branchBase: z.string().min(1).optional(),
         branchTargetIteration: z.string().min(1).optional(),
+        deliveryHead: z.string().min(1).optional(),
         operation: z.string().min(1).optional(),
         harness: z.string().optional(),
       }).strict(),
@@ -48,6 +50,7 @@ export function getIterationCommandDefinitions(): readonly CommandDefinition[] {
         { name: "compass", ownership: "caller", route, required: true, constraint: "the reviewed delivery compass: an absolute path, a harness-relative pointer, or the bare iteration id resolved at iterations/<id>/delivery-compass.md" },
         { name: "branchBase", ownership: "caller", route, required: false, constraint: "optional override of the compass iteration_base_branch; omitted derives it from the compass" },
         { name: "branchTargetIteration", ownership: "caller", route, required: false, constraint: "optional override of the compass target_branch; omitted derives it from the compass" },
+        { name: "deliveryHead", ownership: "caller", route, required: false, constraint: "optional delivery head ref probe for the close exit checklist; omitted reports item 5 unverifiable" },
         { name: "operation", ownership: "caller", route, required: false, constraint: "optional replay identity; omitted derives it from the registration intent so a retry replays instead of re-registering" },
       ]),
       description:
@@ -83,15 +86,17 @@ export function getIterationCommandDefinitions(): readonly CommandDefinition[] {
         options: [
           { key: "iteration", flags: "--iteration <id>", required: true },
           { key: "target", flags: "--target <branch>", required: false },
+          { key: "deliveryHead", flags: "--delivery-head <ref>", required: false },
           { key: "harness", flags: "--harness <path>", required: false },
         ],
       },
-      input: z.object({ iteration: z.string().min(1), target: z.string().optional(), harness: z.string().optional() }).strict(),
+      input: z.object({ iteration: z.string().min(1), target: z.string().optional(), deliveryHead: z.string().optional(), harness: z.string().optional() }).strict(),
       output,
       effects: ["read", "validate"],
       requirements: (["cli", "mcp"] as const).flatMap((route): CommandRequirement[] => [
         { name: "iteration", ownership: "caller", route, required: true, constraint: "the exact iteration id whose registered phase gate is evaluated" },
         { name: "target", ownership: "caller", route, required: false, constraint: "optional PR base branch probe for the close exit checklist item; omitted reports it unverifiable" },
+        { name: "deliveryHead", ownership: "caller", route, required: false, constraint: "optional delivery head ref probe for the close exit checklist item; omitted reports it unverifiable" },
       ]),
       description:
         "Evaluate one ACTIVE iteration's phase gate against its registered compass and return the gate result plus the lawful next action. Read-only: it applies no transition and publishes no CAS token.",

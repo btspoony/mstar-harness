@@ -298,7 +298,7 @@ describe("folded MCP command families", () => {
       return { definition, input: getCommandSchemas([definition])[0]!.input as Record<string, unknown> };
     });
     const fields = new Map(foldFamilyTools(members).flatMap((family) => [...family.acceptedFields]));
-    expect([...fields.get("run")!].sort()).toEqual(["branchBase", "branchTargetIteration", "compass", "harness", "operation"]);
+    expect([...fields.get("run")!].sort()).toEqual(["branchBase", "branchTargetIteration", "compass", "deliveryHead", "harness", "operation"]);
     expect([...fields.get("push-check")!].sort()).toEqual(["ciRunning", "iteration", "reviewWave"]);
     expect([...fields.get("register")!].sort()).toEqual(["delivery", "harness", "operation", "path", "purpose", "reason", "status", "workflow"]);
 

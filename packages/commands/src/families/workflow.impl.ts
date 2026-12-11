@@ -1167,6 +1167,7 @@ type IterationRunInput = {
   compass: string;
   branchBase?: string;
   branchTargetIteration?: string;
+  deliveryHead?: string;
   operation?: string;
   harness?: string;
 };
@@ -1322,7 +1323,7 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       });
     }
     const { evaluateRegisteredPhaseGate } = await import("./coordination-checks.impl.js");
-    const evaluated = await evaluateRegisteredPhaseGate(root, iteration);
+    const evaluated = await evaluateRegisteredPhaseGate(root, iteration, { deliveryHead: input.deliveryHead });
     if (!evaluated.ok) {
       return refusalEnvelope({
         command: id, status: "refused", code: evaluated.failure.code, exitCode: 1,
@@ -1345,11 +1346,10 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       ? [["mstar", "status", "workflow-close", "--workflow", iteration, "--reason", "<text>", "--harness", root]]
       : [["mstar", "iteration", "status", "--iteration", iteration, "--harness", root]];
     // In the execute window a blocked gate proves no transition. In the close
-    // window `ok` is the close-COMPLETE signal: the exit checklist gates the
-    // close write, not entry, so the proved transition is recordable while its
-    // items stay pending.
+    // window only the §3.5 exit items are deferred (that checklist gates the
+    // close write); the §3.1 entry checklist stays a hard gate.
     // see packages/engine/src/domains/workflow/iteration.ts (PhaseGateResult)
-    if (transition === "phase-2-execute" && !gate.ok) {
+    if (transition === "phase-2-execute" ? !gate.ok : !gate.entry.ok) {
       return refusalEnvelope({
         command: id, status: "refused", code: gate.violations[0]?.code ?? "iteration.run.gate-blocked", exitCode: 1,
         message: `iteration '${iteration}' cannot record ${transition}: the registered gate proves nothing`,

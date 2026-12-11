@@ -62,7 +62,7 @@ export async function executeCoordinationCheck(
   }
   if (verb === "iteration.status" || verb === "iteration.next") {
     const id = verb;
-    const parsed = input as { iteration: string; target?: string; harness?: string };
+    const parsed = input as { iteration: string; target?: string; deliveryHead?: string; harness?: string };
     try {
       const root = harnessDir(context, parsed.harness);
       assertWorkflowId(parsed.iteration);
@@ -93,7 +93,7 @@ export async function executeCoordinationCheck(
           plans: held.plans.map(({ plan: row }) => ({ id: row.id, title: row.title, file: row.file, status: row.status })),
         }, scopedIterationNext(root, parsed.iteration));
       }
-      const evaluated = await evaluateRegisteredPhaseGate(root, parsed.iteration, { target: parsed.target });
+      const evaluated = await evaluateRegisteredPhaseGate(root, parsed.iteration, { target: parsed.target, deliveryHead: parsed.deliveryHead });
       if (!evaluated.ok) {
         return refusalEnvelope({
           command: id, status: "refused", code: evaluated.failure.code, exitCode: 1,
@@ -231,13 +231,9 @@ export async function evaluateRegisteredPhaseGate(
     } };
   }
   const branchTarget = typeof snapshot.branch?.target === "string" ? snapshot.branch.target : undefined;
-  const delivery: unknown = snapshot.delivery;
-  const recordedHead = typeof delivery === "object" && delivery !== null && "head_ref" in delivery && typeof delivery.head_ref === "string"
-    ? delivery.head_ref
-    : undefined;
   const { gate } = phaseGateFor(snapshot, readFileSync(compassPath, "utf8"), compassPath, {
     target: probes.target ?? branchTarget,
-    deliveryHead: probes.deliveryHead ?? recordedHead,
+    deliveryHead: probes.deliveryHead,
   });
   return { ok: true, facts: { snapshot, compassPath, gate } };
 }

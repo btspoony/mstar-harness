@@ -52,7 +52,7 @@ async function iterationFixture(): Promise<{ root: string; harness: string; plan
   mkdirSync(dirname(join(harness, compassRef)), { recursive: true });
   writeFileSync(
     join(harness, compassRef),
-    `---\niteration_id: ${iteration}\nstart_date: 2026-12-11\nstatus: active\niteration_base_branch: main\ntarget_branch: main\nplans: [${planA}, ${planB}]\n---\n\n# ${iteration}\n\n## Plans\n\n| plan_id | Name | Status | Notes |\n|---|---|---|---|\n| ${planA} | Iteration plan A | Todo | |\n| ${planB} | Iteration plan B | Todo | |\n`,
+    `---\niteration_id: ${iteration}\nstart_date: 2026-12-11\nstatus: active\niteration_base_branch: main\ntarget_branch: main\nplans: [${planA}, ${planB}]\n---\n\n# ${iteration}\n\n## Plans\n\n| plan_id | Name | Status | Notes |\n|---|---|---|---|\n| ${planA} | Iteration plan A | Todo | |\n| ${planB} | Iteration plan B | Todo | |\n\n## PR stack\n\n| # | Accountable plan | Repo / PR | Branch refs | Witnessed base -> head | Readiness | Merge evidence |\n|---|---|---|---|---|---|---|\n| s1 | ${planA} | o/r #1 | layer-1 <- main | a -> b | landed | pending |\n| s2 | ${planB} | o/r #2 | layer-2 <- layer-1 | b -> c | landed | pending |\n`,
   );
   (await initializeStore({ harnessDir: harness })).close();
   await ensureCollaborationAuthority({ harnessDir: harness });
@@ -195,7 +195,7 @@ describe("iteration.run", () => {
       store.close();
     }
     const close = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
-    expect(close).toMatchObject({ status: "ok", data: { transition: "phase-3-close", phase: "phase-3-close", applied: true, gate: { ok: false } } });
+    expect(close).toMatchObject({ status: "ok", data: { transition: "phase-3-close", phase: "phase-3-close", applied: true, gate: { ok: false, entry: { ok: true } } } });
     const after = await activeWorkflowState(fixture.harness, "iter-object-first");
     expect(after.state.phase).toBe("phase-3-close");
   });
@@ -342,9 +342,9 @@ describe("worktree.register", () => {
 describe("object-first discovery", () => {
   test("publishes exactly the consumed fields for each entry", () => {
     const expected: Record<string, string[]> = {
-      "iteration.run": ["branchBase", "branchTargetIteration", "compass", "harness", "operation"],
+      "iteration.run": ["branchBase", "branchTargetIteration", "compass", "deliveryHead", "harness", "operation"],
       "iteration.status": ["harness", "iteration"],
-      "iteration.next": ["harness", "iteration", "target"],
+      "iteration.next": ["deliveryHead", "harness", "iteration", "target"],
       "iteration.push-check": ["ciRunning", "iteration", "reviewWave"],
       "worktree.register": ["delivery", "harness", "operation", "path", "purpose", "reason", "status", "workflow"],
     };
