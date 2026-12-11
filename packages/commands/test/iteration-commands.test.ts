@@ -217,9 +217,16 @@ describe("iteration.run", () => {
     const close = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
     expect(close).toMatchObject({ status: "ok", data: { transition: "phase-3-close", phase: "phase-3-close", applied: true, gate: { ok: false, entry: { ok: true } } } });
     if (close.status !== "ok") throw new Error("unreachable");
-    expect(close.next).toEqual([["mstar", "iteration", "status", "--iteration", "iter-object-first", "--harness", fixture.harness]]);
+    expect(close.next).toEqual([["mstar", "iteration", "next", "--iteration", "iter-object-first", "--harness", fixture.harness]]);
     const after = await activeWorkflowState(fixture.harness, "iter-object-first");
     expect(after.state.phase).toBe("phase-3-close");
+    const closeNext = await executeCommand("iteration.next", { iteration: "iter-object-first", harness: fixture.harness }, context(fixture.root));
+    expect(closeNext).toMatchObject({ status: "ok", data: { transition: "phase-3-close", blocked: false } });
+    if (closeNext.status !== "ok") throw new Error("unreachable");
+    expect(closeNext.next?.[0]).toEqual(["mstar", "status", "workflow-close", "--workflow", "iter-object-first", "--reason", "<text>", "--harness", fixture.harness]);
+    const closeStatus = await executeCommand("iteration.status", { iteration: "iter-object-first", harness: fixture.harness }, context(fixture.root));
+    if (closeStatus.status !== "ok") throw new Error("unreachable");
+    expect(closeStatus.next?.[0]).toEqual(["mstar", "status", "workflow-close", "--workflow", "iter-object-first", "--reason", "<text>", "--harness", fixture.harness]);
   });
 
   test("replays an exact registration retry by operation id before any phase intent", async () => {
@@ -244,7 +251,7 @@ describe("iteration.run", () => {
     const text = readFileSync(compassPath, "utf8");
     writeFileSync(compassPath, text.replace("iteration_base_branch: main\n", "").replace("pr_merge_policy: reviewed-auto\n", ""));
     const noPolicy = await executeCommand("iteration.run", { compass: "iter-object-first", branchBase: "release", harness: fixture.harness }, context(fixture.root, "iteration-session"));
-    expect(noPolicy).toMatchObject({ status: "refused", code: "iteration.run.merge-policy-missing" });
+    expect(noPolicy).toMatchObject({ status: "usage", code: "iteration.run.merge-policy-missing" });
     const registered = await executeCommand("iteration.run", {
       compass: "iter-object-first", branchBase: "release", mergePolicy: "reviewed-bot", harness: fixture.harness,
     }, context(fixture.root, "iteration-session"));
@@ -277,6 +284,52 @@ describe("iteration.run", () => {
     writeFileSync(join(custom, "iter-custom", "delivery-compass.md"), readFileSync(source, "utf8").replace("iter-object-first", "iter-custom"));
     const registered = await executeCommand("iteration.run", { compass: "iter-custom", harness: fixture.harness }, context(fixture.root, "iteration-session"));
     expect(registered).toMatchObject({ status: "ok", data: { iteration: "iter-custom", created: true } });
+  });
+
+  test("surfaces a registration-retry conflict instead of falling into the phase arm", async () => {
+    const fixture = await iterationFixture();
+    const ctx = context(fixture.root, "iteration-session");
+    await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-replay", harness: fixture.harness }, ctx);
+    const alternateRef = "iterations/iter-object-first/alternate-compass.md";
+    mkdirSync(dirname(join(fixture.harness, alternateRef)), { recursive: true });
+    writeFileSync(join(fixture.harness, alternateRef), readFileSync(join(fixture.harness, fixture.compassRef), "utf8"));
+    const conflict = await executeCommand("iteration.run", { compass: alternateRef, operation: "op-replay", harness: fixture.harness }, ctx);
+    expect(conflict).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+  });
+
+  test("fills a bare declared anchor from the explicit input and still refuses non-string declarations", async () => {
+    const fixture = await iterationFixture();
+    const compassPath = join(fixture.harness, fixture.compassRef);
+    const text = readFileSync(compassPath, "utf8")
+      .replace("iteration_base_branch: main", "iteration_base_branch:")
+      .replace("target_branch: main", "target_branch:");
+    writeFileSync(compassPath, text);
+    const registered = await executeCommand("iteration.run", {
+      compass: "iter-object-first", branchBase: "release", branchTargetIteration: "main", harness: fixture.harness,
+    }, context(fixture.root, "iteration-session"));
+    expect(registered).toMatchObject({ status: "ok", data: { created: true } });
+    const held = await activeWorkflowState(fixture.harness, "iter-object-first");
+    expect(held.state.branch).toEqual({ base: "release", target: "main" });
+
+    const other = await iterationFixture();
+    const otherPath = join(other.harness, other.compassRef);
+    writeFileSync(otherPath, readFileSync(otherPath, "utf8").replace("iteration_base_branch: main", "iteration_base_branch: [main]"));
+    const refused = await executeCommand("iteration.run", { compass: "iter-object-first", branchBase: "release", harness: other.harness }, context(other.root, "iteration-session"));
+    expect(refused).toMatchObject({ status: "refused" });
+    if (refused.status === "ok") throw new Error("unreachable");
+    expect(refused.message).toContain("iteration_base_branch");
+  });
+
+  test("reports the wrong kind before a missing compass on a colliding plan workflow id", async () => {
+    const fixture = await iterationFixture();
+    const ctx = context(fixture.root, "iteration-session");
+    const registered = await executeCommand("workflow.register", {
+      workflow: "iter-object-first", planId: fixture.planA, planTitle: "Iteration plan A", planFile: `plans/${fixture.planA}.md`,
+      deliveryKind: "verification/report-only", completionPolicy: "report: plans/plan-anchor-report.md", harness: fixture.harness,
+    }, ctx);
+    expect(registered).toMatchObject({ status: "ok" });
+    const refused = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
+    expect(refused).toMatchObject({ status: "refused", code: "iteration.wrong-kind" });
   });
 
   test("refuses a sibling action's field before any execution", async () => {

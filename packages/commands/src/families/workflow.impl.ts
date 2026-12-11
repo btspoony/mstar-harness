@@ -1318,7 +1318,7 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
     const mergePolicy = declaredPolicy ?? input.mergePolicy;
     if (mergePolicy === undefined) {
       return refusalEnvelope({
-        command: id, status: "refused", code: "iteration.run.merge-policy-missing", exitCode: 1,
+        command: id, status: "usage", code: "iteration.run.merge-policy-missing", exitCode: 2,
         message: "the compass declares no pr_merge_policy and no explicit policy was supplied, so delivery would stop later",
         recovery: "Add pr_merge_policy to the compass frontmatter (reviewed-auto, reviewed-bot or owner-gated) or pass --merge-policy <policy>; then rerun mstar iteration run --compass <path>.",
       });
@@ -1390,18 +1390,18 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
         });
       }
       const receipt = await register(iterationRowsOf(doc, root), input.operation);
-      return ok(id, { ...receipt, iteration, phase: PREPARE_PHASE, created: true }, [["mstar", "iteration", "status", "--iteration", iteration, "--harness", root]]);
+      return ok(id, { ...receipt, iteration, phase: PREPARE_PHASE, created: true }, iterationNextRead(root, iteration));
     }
     // see packages/engine/src/domains/workflow/execution-registration.ts — an exact registration retry replays its receipt before any phase intent; a
     // different operation id continues into the transition arm.
     if (input.operation !== undefined && held.state.phase === PREPARE_PHASE) {
       try {
         const replayed = await register(iterationRowsOf(doc, root), input.operation);
-        return ok(id, { ...replayed, iteration, phase: held.state.phase, created: false, replayed: true }, [["mstar", "iteration", "status", "--iteration", iteration, "--harness", root]]);
+        return ok(id, { ...replayed, iteration, phase: held.state.phase, created: false, replayed: true }, iterationNextRead(root, iteration));
       } catch (error) {
         const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined;
-        if (code === "execution.operation-conflict") return await engineRefusal(id, error, { context, harness: input.harness }, iteration);
-        // see packages/engine/src/domains/workflow/execution-registration.ts — `execution.not-empty` (a new operation id) falls through to the phase arm.
+        // see packages/engine/src/domains/workflow/execution-registration.ts — only a new operation id's create-only refusal falls through; every other error is the retry's own.
+        if (code !== "execution.not-empty") return await engineRefusal(id, error, { context, harness: input.harness }, iteration);
       }
     }
     if (input.branchBase !== undefined || input.branchTargetIteration !== undefined || input.mergePolicy !== undefined) {
@@ -1430,7 +1430,6 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
     }
     const { gate, snapshot, compassPath: registeredCompass } = evaluated.facts;
     const transition = gate.transition;
-    const next = [["mstar", "iteration", "status", "--iteration", iteration, "--harness", root]];
     // see packages/engine/src/domains/workflow/iteration.ts — in the close window only the exit
     // checklist is deferred; the entry checklist stays a hard gate.
     if (transition === "phase-2-execute" ? !gate.ok : !gate.entry.ok) {
@@ -1451,17 +1450,21 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
           recovery: "Establish the coordinator binding with mstar plan bind --workflow <id>, then retry mstar iteration run --compass <path>.",
         });
       }
-      return ok(id, { iteration, phase: snapshot.phase, transition, applied: false, gate }, next);
+      return ok(id, { iteration, phase: snapshot.phase, transition, applied: false, gate }, iterationNextRead(root, iteration));
     }
     const applied = await mutateExecutionWorkflow(executionContextFor({ harnessDir: root }, identity), {
       workflowId: iteration,
       operationId: input.operation ?? randomUUID(),
       operation: { kind: "phase", phase: transition, compassPath: registeredCompass },
     });
-    return ok(id, { iteration, phase: transition, transition, applied: true, replayed: applied.replayed, gate }, next);
+    return ok(id, { iteration, phase: transition, transition, applied: true, replayed: applied.replayed, gate }, iterationNextRead(root, iteration));
   } catch (error) {
     return await engineRefusal(id, error, { context, harness: input.harness });
   }
+}
+
+function iterationNextRead(root: string, iteration: string): string[][] {
+  return [["mstar", "iteration", "next", "--iteration", iteration, "--harness", root]];
 }
 
 type WorktreeRegisterInput = {

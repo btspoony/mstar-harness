@@ -89,17 +89,20 @@ export async function executeCoordinationCheck(
       if (verb === "iteration.status") {
         const compassRef = held.state.compass_ref;
         const authored = authoredCompassOf(root, compassRef);
+        const phase = held.state.phase;
         return ok(id, {
           iteration: parsed.iteration,
           authored: authored.value,
           ...(authored.error === undefined ? {} : { authoredError: authored.error }),
           execution: {
             status: held.state.status,
-            phase: held.state.phase,
+            phase,
             startedAt: held.state.started_at,
           },
           plans: held.plans.map(({ plan: row }) => ({ id: row.id, title: row.title, file: row.file, status: row.status })),
-        }, scopedIterationNext(root, parsed.iteration));
+        }, phase === "phase-3-close"
+          ? [["mstar", "status", "workflow-close", "--workflow", parsed.iteration, "--reason", "<text>", "--harness", root]]
+          : scopedIterationNext(root, parsed.iteration));
       }
       const evaluated = await evaluateRegisteredPhaseGate(root, parsed.iteration, { target: parsed.target, deliveryHead: parsed.deliveryHead });
       if (!evaluated.ok) {
@@ -123,7 +126,7 @@ export async function executeCoordinationCheck(
         transition: evaluated.facts.gate.transition,
         blocked,
         gate: evaluated.facts.gate,
-      }, phaseTransitionNext(root, parsed.iteration, evaluated.facts.compassPath, evaluated.facts.gate.transition, blocked));
+      }, phaseTransitionNext(root, parsed.iteration, evaluated.facts.compassPath, evaluated.facts.gate.transition, blocked, evaluated.facts.snapshot.phase));
     } catch (error) {
       return engineFailure(id, error, `${id}.refused`);
     }
@@ -228,6 +231,14 @@ export async function evaluateRegisteredPhaseGate(
       recovery: `Run mstar status validate --harness ${root} to inspect the registered iteration ids, then retry with the exact id.`,
     } };
   }
+  if (snapshot.type !== "iteration") {
+    return { ok: false, failure: {
+      code: "iteration.wrong-kind",
+      message: `workflow '${iteration}' is a ${String(snapshot.type)} workflow, not an iteration`,
+      details: { iteration, kind: snapshot.type },
+      recovery: "Select an iteration workflow id. Run mstar status validate to list the registered workflows and their kinds.",
+    } };
+  }
   const compassRef = snapshot.compass_ref;
   if (typeof compassRef !== "string" || compassRef.trim() === "") {
     return { ok: false, failure: {
@@ -279,10 +290,14 @@ function scopedIterationNext(root: string, iteration: string): string[][] {
   return [["mstar", "iteration", "next", "--iteration", iteration, "--harness", root]];
 }
 
-function phaseTransitionNext(root: string, iteration: string, compassPath: string, transition: string, blocked: boolean): string[][] {
-  // see skills/mstar-iteration/SKILL.md — terminal close waits for Phase 3 work and
-  // delivery proof, and a blocked execute window never recommends its own run.
-  return blocked || transition === "phase-3-close"
-    ? [["mstar", "iteration", "status", "--iteration", iteration, "--harness", root]]
-    : [["mstar", "iteration", "run", "--compass", compassPath, "--harness", root]];
+function phaseTransitionNext(root: string, iteration: string, compassPath: string, transition: string, blocked: boolean, phase: unknown): string[][] {
+  // see skills/mstar-iteration/SKILL.md — close entry is a run, terminal close is the
+  // close write only once the phase is recorded; a blocked window recommends no mutation.
+  if (blocked) return [["mstar", "iteration", "status", "--iteration", iteration, "--harness", root]];
+  if (transition === "phase-3-close") {
+    return phase === "phase-3-close"
+      ? [["mstar", "status", "workflow-close", "--workflow", iteration, "--reason", "<text>", "--harness", root]]
+      : [["mstar", "iteration", "run", "--compass", compassPath, "--harness", root]];
+  }
+  return [["mstar", "iteration", "run", "--compass", compassPath, "--harness", root]];
 }

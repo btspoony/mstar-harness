@@ -259,7 +259,9 @@ function assertReviewedCompassDocument(
   // proof input, while the stored pointer still names the authored document.
   const merged = { ...doc };
   for (const [key, value] of Object.entries(overrides)) {
-    if (value === undefined || doc[key] !== undefined) continue;
+    const declared = doc[key];
+    const blank = declared === undefined || declared === null || declared === "";
+    if (value === undefined || !blank) continue;
     merged[key] = value;
   }
   const validation = validateCompassFrontmatter(merged);
