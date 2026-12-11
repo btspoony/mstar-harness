@@ -323,10 +323,19 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
   };
   const inspectEnvelope = (node: ts.Node, input: ts.Expression | undefined, bindings = new Map<string, ts.Expression>(), deferredParameters: ReadonlySet<string> = new Set()): void => {
     if (!input) return;
-    const referencesDeferred = (expression: ts.Expression): boolean => ts.isIdentifier(expression)
-      ? deferredParameters.has(expression.text)
-      : ts.isTemplateExpression(expression)
-        && expression.templateSpans.some((span) => ts.isIdentifier(span.expression) && deferredParameters.has(span.expression.text));
+    const referencesDeferred = (expression: ts.Expression, seen: ReadonlySet<ts.VariableDeclaration> = new Set()): boolean => {
+      const node = ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) || ts.isSatisfiesExpression(expression)
+        ? expression.expression
+        : expression;
+      if (ts.isIdentifier(node)) {
+        if (deferredParameters.has(node.text)) return true;
+        const scope = scopeByNode.get(node);
+        const declaration = resolveLocalDeclaration(scope, node.text) ?? resolveDeclaration(scope, node.text);
+        return declaration?.initializer !== undefined && !seen.has(declaration)
+          && referencesDeferred(declaration.initializer, new Set(seen).add(declaration));
+      }
+      return ts.isTemplateExpression(node) && node.templateSpans.some((span) => referencesDeferred(span.expression, seen));
+    };
     const alternatives = objectAlternatives(resolveBound(input, bindings));
     const failures = alternatives.flatMap(({ fields }) => {
       const failures: string[] = [];
