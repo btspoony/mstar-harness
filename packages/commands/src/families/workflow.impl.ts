@@ -1533,6 +1533,8 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
         replayed: true,
       }, iterationNextRead(root, committed.workflowId));
     };
+    // see packages/commands/src/families/iteration.ts — only a spelling with no root and no separator is a bare selector; any other spelling is the caller's own explicit path.
+    const bareSelector = !path.isAbsolute(input.compass) && !input.compass.includes("/") && !input.compass.includes("\\");
     const compass = resolveIterationCompass(input.compass, root);
     if ("failure" in compass) {
       // A missing compass replays only the registration recorded from the SAME
@@ -1543,7 +1545,8 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       // see packages/commands/src/families/iteration.ts - a bare id is a root-level
       // document of its own name or the canonical iteration compass, so a receipt
       // recorded from the root-level one replays from it; any other recorded
-      // reference still compares as the canonical one and refuses.
+      // reference still compares as the canonical one and refuses. An explicit
+      // path names only itself, so it never reaches the root-level document.
       const recordedRef = committed?.workflow.state.compass_ref;
       const replay = target === undefined || committed === undefined
         ? undefined
@@ -1552,7 +1555,7 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
           // path is bound by the recorded compass reference alone.
           // see packages/engine/src/domains/workflow/execution-registration-request.ts (canonicalIterationCompassRef)
           iteration: target.iteration ?? committed.workflowId,
-          compassRef: target.iteration !== undefined && recordedRef === target.iteration
+          compassRef: bareSelector && target.iteration !== undefined && recordedRef === target.iteration
             ? target.iteration
             : iterationCompassRefOf(root, target.compassPath),
           branch: {
@@ -1579,7 +1582,6 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
     const iteration = doc.iteration_id;
     // see packages/commands/src/families/iteration.ts — a bare id is a selector, so the selected document must declare it; an
     // explicit path is the caller's own authority and may name any iteration.
-    const bareSelector = !path.isAbsolute(input.compass) && !input.compass.includes("/") && !input.compass.includes("\\");
     if (bareSelector && iteration !== input.compass) {
       return refusalEnvelope({
         command: id, status: "refused", code: "iteration.run.compass-id-mismatch", exitCode: 1,

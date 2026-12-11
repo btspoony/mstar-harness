@@ -492,6 +492,24 @@ describe("mstar iteration run", () => {
     });
   });
 
+  test("an explicit canonical path never replays a receipt recorded from the root-level document", async () => {
+    await setupHarness(async (harness) => {
+      const operation = "op-iteration-run-root-level-explicit";
+      rmSync(compassPath(harness));
+      writeFileSync(join(harness, WORKFLOW_ID), compassFrontmatter(WORKFLOW_ID));
+      expect(runCli(registerArgs(harness, ["--operation", operation], WORKFLOW_ID)).exitCode).toBe(0);
+      const before = await registeredState(harness);
+
+      rmSync(join(harness, WORKFLOW_ID));
+      // see packages/commands/src/families/workflow.impl.ts - The root-level document replays only through the bare selector: an explicit canonical path names a different document, even for the same iteration id.
+      const explicit = runCli(registerArgs(harness, ["--operation", operation], `iterations/${WORKFLOW_ID}/delivery-compass.md`));
+      expect(explicit.exitCode, explicit.stdout).toBe(1);
+      expect(envelope(explicit).code).toBe("execution.operation-conflict");
+      expect(message(explicit)).toContain("recorded compass");
+      expect(await registeredState(harness)).toEqual(before);
+    });
+  });
+
   test("an unreadable row document refuses instead of replaying", async () => {
     await setupHarness(async (harness) => {
       const operation = "op-iteration-run-unreadable-row";
