@@ -1627,6 +1627,20 @@ describe("planQualityBar Goal Contract", () => {
     expect(result.violations[0]!.message).toContain('"### Goal" is empty');
   });
 
+  // see skills/mstar-artifacts/templates/plan.main.md - Architecture and Tech Stack sit under their own level-2
+  // heading, so a plan that makes no inference leaves Assumptions empty rather than filling it with that prose.
+  test("a template-shaped contract with an empty Assumptions part refuses naming Assumptions", () => {
+    const section = `${GOAL_CONTRACT_SECTION.replace("The frontmatter reader stays the admission seam.\n", "")}## Architecture\n\nAdmission reads one contract section and refuses an incomplete part.\n\n**Tech Stack:** TypeScript and Bun.\n`;
+    const result = planQualityBar(contractPlan(section));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.part"]);
+    expect(result.violations[0]!.message).toContain('"### Assumptions" is empty');
+  });
+
+  test("the same template shape admits once Assumptions carries its inference", () => {
+    const section = `${GOAL_CONTRACT_SECTION}## Architecture\n\nAdmission reads one contract section and refuses an incomplete part.\n\n**Tech Stack:** TypeScript and Bun.\n`;
+    expect(planQualityBar(contractPlan(section)).violations).toEqual([]);
+  });
+
   test.each([
     ["a single-line HTML comment", "<!-- awaiting owner input -->"],
     ["a multi-line HTML comment", "<!-- awaiting owner input\nand more context -->"],

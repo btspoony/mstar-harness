@@ -38,7 +38,9 @@ status: Todo
 ### Assumptions
 [What the author inferred and the owner did not say; a change here alone needs no renewed confirmation]
 
-**Architecture:** [2–3 sentences]
+## Architecture
+
+[2–3 sentences on how the change is built]
 
 **Tech Stack:** [Key technologies]
 
