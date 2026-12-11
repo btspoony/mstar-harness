@@ -1401,9 +1401,10 @@ const TRACE_GOAL_PARTS: Readonly<Record<string, true>> = { "expected behavior ch
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A goal item is DECLARED by its own list item,
  * never by a prose mention, so "- **G2:** supersedes G1" declares G2 alone and a criterion can only map a declared id. */
 const TRACE_GOAL_DECLARATION_RE = /^(?:[-*+]|\d+[.)])\s+\*{0,2}G(\d+)(?![\w-])/;
-/** see packages/engine/src/domains/workflow/sdd.ts - Task recognition matches the SDD consumer's `^#+[ \t]+Task[ \t]+N`
- * on the trimmed heading text, so every heading level SDD slices a task from is a task block here too. */
-const TRACE_TASK_HEADING_RE = /^Task\s+\d+\b/;
+/** see packages/engine/src/domains/workflow/sdd.ts - Task recognition matches the SDD consumers' `^#+[ \t]+Task[ \t]+\d+`
+ * on the trimmed heading text: any number of leading `#` is a heading there, and the number run ends at the first
+ * non-digit, so `## Task 1_setup` is task 1 for SDD and a task block here. */
+const TRACE_TASK_HEADING_RE = /^#+[ \t]+Task[ \t]+\d+/;
 const TRACE_SATISFIES_RE = /^Satisfies:\s*(.*)$/;
 
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The goal items the contract enumerates in Expected
@@ -1438,14 +1439,14 @@ type TraceTask = { name: string; satisfies: string[] | null };
 function traceTasks(visible: readonly string[]): TraceTask[] {
   const tasks: TraceTask[] = [];
   for (let index = 0; index < visible.length; index++) {
-    const heading = atxHeading(visible[index]!);
-    if (heading === null || !TRACE_TASK_HEADING_RE.test(heading.name)) continue;
+    const line = visible[index]!;
+    if (!TRACE_TASK_HEADING_RE.test(line)) continue;
+    const name = atxHeading(line)?.name ?? line.replace(/^#+[ \t]+/, "").trim();
     let satisfies: string[] | null = null;
     // see packages/engine/src/domains/workflow/sdd.ts - A block ends where the next task begins, at whatever level that
     // task heading is: SDD slices a brief the same way, so a nested heading neither closes the task nor opens another.
     for (let inner = index + 1; inner < visible.length; inner++) {
-      const next = atxHeading(visible[inner]!);
-      if (next !== null && TRACE_TASK_HEADING_RE.test(next.name)) break;
+      if (TRACE_TASK_HEADING_RE.test(visible[inner]!)) break;
       const match = TRACE_SATISFIES_RE.exec(visible[inner]!);
       if (match === null) continue;
       satisfies = match[1]!
@@ -1454,7 +1455,7 @@ function traceTasks(visible: readonly string[]): TraceTask[] {
         .filter((id) => id !== "");
       break;
     }
-    tasks.push({ name: heading.name, satisfies });
+    tasks.push({ name, satisfies });
   }
   return tasks;
 }
@@ -1610,7 +1611,8 @@ function goalTraceViolations(
           ),
         );
       }
-      if (cellText(cells[5]!) === "") {
+      // see https://spec.commonmark.org/0.31.2/#code-spans - a code span keeps its contents verbatim, so a backtick-delimited space is a blank Definition too.
+      if (cellText(cells[5]!).trim() === "") {
         violations.push(
           violation(
             "high",

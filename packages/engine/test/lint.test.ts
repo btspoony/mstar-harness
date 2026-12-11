@@ -2079,6 +2079,33 @@ The frontmatter reader stays the admission seam.
     expect(result.violations[0]!.message).toContain("AC-9");
   });
 
+  // see packages/engine/src/domains/workflow/sdd.ts (planTaskNumbers, taskBrief) - The SDD number run ends at the first
+  // non-digit, so `Task 1_setup` is task 1 there and its heading closes the previous task block.
+  test("an underscore-suffixed task heading is a task 1 block and closes the previous task", () => {
+    const block = `### Task 1: Trace the gate\n\n**Effort:** XS\n\n## Task 2_setup: Bootstrap\n\nSatisfies: AC-1\n`;
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.task"]);
+    expect(result.violations[0]!.message).toContain("Task 1");
+  });
+
+  // see packages/engine/src/domains/workflow/sdd.ts (planTaskNumbers, taskBrief) - SDD accepts more than six leading
+  // `#` characters, so a deeper heading is the same task block.
+  test("a task heading with more than six leading hashes refuses without a Satisfies line", () => {
+    const block = "####### Task 1: Trace the gate\n\n**Effort:** XS\n";
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.task"]);
+    expect(result.violations[0]!.message).toContain("Task 1");
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md §2 - A code span's contents are literal, so a
+  // backtick-delimited space states no criterion prose.
+  test("a whitespace-only code-span definition refuses naming the criterion", () => {
+    const rows = VALID_ROWS.slice(1).concat("| AC-5 | r1 | G1 | test | N/A | ` ` |");
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.definition"]);
+    expect(result.violations[0]!.message).toContain("AC-5");
+  });
+
   // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md §2 - A prose-only contract enumerates no goal, so
   // neither the criterion map nor a task trace can exist; the plan refuses instead of admitting an untraced lock.
   test("a complete contract with no goal enumeration and no criterion table refuses", () => {
