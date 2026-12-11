@@ -354,6 +354,34 @@ describe("documentSchema — the field table", () => {
     expect(confirmation?.enum).toEqual(["owner-confirmed"]);
   });
 
+  test.each(
+    documentSchema("plan")
+      .required.filter((field) => field.requiredWhen === undefined)
+      .map((field) => field.name),
+  )("omitting the required plan declaration %s reports that field missing", (field) => {
+    const fm = PLAN_FM.split("\n")
+      .filter((line) => !line.startsWith(`${field}:`))
+      .join("\n");
+    const gate = validateDocumentFrontmatter("plan", doc(fm), "plan");
+    const missing = gate.violations.filter((v) => v.code === "document.frontmatter.missing");
+    expect(missing.length).toBe(1);
+    expect(missing[0].message).toContain(`missing required field ${field}`);
+  });
+
+  test("the schema names every field once, so no row duplicates another", () => {
+    expect(new Set([...documentSchema("plan").required, ...documentSchema("plan").optional].map((field) => field.name)).size).toBe(
+      documentSchema("plan").required.length + documentSchema("plan").optional.length,
+    );
+  });
+
+  test("a required declaration repeated in the document refuses, leaving one declaration", () => {
+    const gate = validateDocumentFrontmatter("plan", doc(`${PLAN_FM}\ngoal_contract_revision: r2`), "plan");
+    const v = onlyViolation(gate);
+    expect(v.code).toBe("document.frontmatter.invalid");
+    expect(v.severity).toBe("high");
+    expect(v.message).toContain("goal_contract_revision");
+  });
+
   test("assignment schema covers the canonical template keys", () => {
     const schema = documentSchema("assignment");
     const names = [...schema.required, ...schema.optional].map((f) => f.name);

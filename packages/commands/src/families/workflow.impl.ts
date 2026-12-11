@@ -1214,7 +1214,7 @@ function resolveIterationCompass(input: string, root: string): { path: string } 
   if (explicitState === "file" && byIdState === "file") {
     return { missing: false, failure: `${JSON.stringify(input)} names both ${explicit} and the iteration compass ${byId}; pass the exact path you mean` };
   }
-  if (byIdState === "not-a-file" || (!bare && explicitState === "not-a-file")) {
+  if (explicitState === "not-a-file" || byIdState === "not-a-file") {
     const target = byIdState === "not-a-file" ? byId : explicit;
     return { missing: false, failure: `the compass target ${target} exists but is not a readable file` };
   }
@@ -1471,7 +1471,6 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       branch?: { base?: string; target?: string };
       mergePolicy?: string;
       rows?: readonly IterationRowFacts[];
-      changed?: boolean;
       reason?: string;
     }): Promise<CommandEnvelope | undefined> => {
       if (committed === undefined || input.operation === undefined) return undefined;
@@ -1490,7 +1489,6 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       const policy = selected.mergePolicy ?? options.executionPolicy?.pr_merge_policy;
       const rows = selected.rows ?? options.rows;
       if (base === undefined || target === undefined || policy === undefined || rows.length === 0) return undefined;
-      if (selected.changed === true) return registrationConflict(selected.workflowId, selected.reason);
       let conflicted = false;
       for (const compassRef of new Set(selected.compassRefs)) {
         let retry;
@@ -1766,7 +1764,7 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       // so a DELETED row still replays the receipt of its own operation, presented against the intent this call can
       // still read: the compass, its declared rows and the derived facts of every row that is still readable. The
       // missing row's own facts come from the retained registration intent, so the fingerprint compares them
-      // unchanged; a readable row that changed, or names an id its pointer does not declare, conflicts instead of
+      // unchanged; a readable row that changed, or one this operation never registered, conflicts instead of
       // receiving an old success. The live projection is never a source: it is not the intent the receipt committed.
       const planIds = Array.isArray(doc.plans) ? doc.plans.filter((value): value is string => typeof value === "string") : [];
       const intent = committed === undefined || input.operation === undefined
@@ -1774,7 +1772,6 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
         : await readRegistrationIntent({ harnessDir: root }, input.operation);
       const committedRows = intent?.workflow.kind === "iteration" ? intent.workflow.options.rows : undefined;
       const recorded = committed === undefined ? undefined : await committedView(iteration);
-      const changed = scanned.rows.some((row) => !planIds.includes(row.id));
       const rows = planIds.map((planId) => scanned.rows.find((row) => row.id === planId) ?? committedRows?.find((row) => row.id === planId));
       // see packages/engine/src/domains/workflow/execution-registration.ts - the readable document states the intent
       // this retry presents, so a conflict names the first fact it disagrees with while the fingerprint stays the authority.
@@ -1805,7 +1802,6 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
           branch: { base: branchBase, target: branchTarget },
           mergePolicy,
           rows: rows as IterationRowFacts[],
-          changed,
           ...(readableDifference === undefined ? {} : { reason: readableDifference }),
         });
       if (replay !== undefined) return replay;
