@@ -2779,7 +2779,7 @@ export type PlanCoordinationOperation =
   | { kind: "progress"; progress: PlanProgress }
   | { kind: "residual-add"; entries: ResidualInput[] }
   | { kind: "residual-close"; issueId: string; disposition: TerminalDisposition; evidence: ClosureEvidence; expectedIssueRevision: number }
-  | { kind: "complete"; evidence: CompletionEvidence; delivery?: DeliveryResultInput };
+  | { kind: "complete"; evidence: CompletionEvidence; delivery?: DeliveryResultInput; evidence_file?: string };
 
 export type DeliveryRoute = "report-only" | "development" | "integration";
 

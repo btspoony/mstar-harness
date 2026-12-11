@@ -583,11 +583,13 @@ function completeOperation(input: PlanInput): PlanCoordinationOperation {
   if (supplied.length !== 0 && supplied.length !== 3) {
     throw new PlanInputError("--delivery-base-sha, --delivery-result-sha and --delivery-layer-ref are one group: supply all three, or none");
   }
+  const evidenceFile = input.file === undefined ? {} : { evidence_file: input.file };
   return supplied.length === 0
-    ? { kind: "complete", evidence: evidence as never }
+    ? { kind: "complete", evidence: evidence as never, ...evidenceFile }
     : {
         kind: "complete",
         evidence: evidence as never,
+        ...evidenceFile,
         delivery: { base_sha: input.deliveryBaseSha!, result_sha: input.deliveryResultSha!, layer_ref: input.deliveryLayerRef! },
       };
 }

@@ -18,8 +18,13 @@ import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../t
 
 function statusReadRecovery(code: string): string {
   if (code === "coordination.workflow-not-found") return "Read the registered workflows with mstar status validate, then pass the owning --workflow and --plan.";
-  if (code.startsWith("store.") || code === "execution.not-active") return authorityRecoveryHint(code);
-  return "Correct the store or runtime condition with mstar status validate, then retry mstar plan status --plan <plan-id>.";
+  if (code === "store.corrupt") return authorityRecoveryHint(code);
+  if (code === "store.busy") return "Wait for the competing store writer to finish, then retry mstar plan status --plan <plan-id>.";
+  if (code === "store.not-initialized" || code === "execution.not-active") return "Create the ACTIVE execution authority with mstar harness scaffold then mstar store init, then retry mstar plan status --plan <plan-id>.";
+  if (code === "store.runtime-unsupported") return "Run mstar plan status with a runtime that provides native node:sqlite (Node.js >=24.18.0 on PATH); a retry that changes nothing reproduces this refusal.";
+  if (code === "store.schema-unsupported") return "Preserve the store file, publish any collaboration rows with the release that wrote the store, then initialize a fresh execution store and retry mstar plan status --plan <plan-id>.";
+  if (code === "store.schema-drift") return "Use the harness build that owns the applied schema, then retry mstar plan status --plan <plan-id>.";
+  return "Correct the store or runtime condition, then retry mstar plan status --plan <plan-id>.";
 }
 
 function leafRefusal(id: string, action: string): CommandEnvelope<never> {
@@ -636,11 +641,8 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
                       complete: true,
                       recorded: true,
                       // see packages/engine/src/kernel/coordination-primitives.ts (CompletionRecord)
-                      evidence: recorded !== null && typeof recorded === "object" && "qc" in recorded
-                        && typeof recorded.qc === "object" && recorded.qc !== null && "consolidated" in recorded.qc
-                        && typeof recorded.qc.consolidated === "object" && recorded.qc.consolidated !== null
-                        && "path" in recorded.qc.consolidated && typeof recorded.qc.consolidated.path === "string"
-                        ? recorded.qc.consolidated.path : null,
+                      evidence: recorded !== null && typeof recorded === "object" && "evidence_file" in recorded
+                        && typeof recorded.evidence_file === "string" ? recorded.evidence_file : null,
                     },
                     delivery: { complete: true, terminal: true, unknown: false, recorded: recorded !== null, source: "terminal close receipt" },
                   },

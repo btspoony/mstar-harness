@@ -248,6 +248,7 @@ export type CompletionRecord = {
   completed_by: string;
   completed_at: string;
   operation_id?: string;
+  evidence_file?: string | null;
 };
 export type PreparedCoordination = {
   // see docs/adr/implemented/process/2026-11-11-acceptance-carrier-rename.md — historical stored field name retained for recorded rows
@@ -398,7 +399,7 @@ function storedDeliveryOf(record: Record<string, unknown>): Record<string, unkno
 
 function validateCompletionRecord(value: unknown, what: string, route: RowValidationRoute): ValidationResult[] {
   if (!isPlainObject(value)) return [invalid("coordination.row.completion-shape", `${what} must be an object`)];
-  const allowed = ["source_branch", "source_sha", "worktree_path", "review_base", "review_head", "qc", "acceptance", "qa", "delivery", "integration", "completed_by", "completed_at", "operation_id"];
+  const allowed = ["source_branch", "source_sha", "worktree_path", "review_base", "review_head", "qc", "acceptance", "qa", "delivery", "integration", "completed_by", "completed_at", "operation_id", "evidence_file"];
   const violations = Object.keys(value)
     .filter((key) => !allowed.includes(key))
     .map((key) => invalid("coordination.row.completion-field", `${what} has unexpected key: ${key}`));
@@ -408,6 +409,9 @@ function validateCompletionRecord(value: unknown, what: string, route: RowValida
   }
   if (value.operation_id !== undefined && !isNonEmptyString(value.operation_id)) {
     violations.push(invalid("coordination.row.completion-field", `${what}.operation_id must be a non-empty string`));
+  }
+  if (value.evidence_file !== undefined && value.evidence_file !== null && !isNonEmptyString(value.evidence_file)) {
+    violations.push(invalid("coordination.row.completion-field", `${what}.evidence_file must be an absolute path or null`));
   }
   for (const key of ["completed_by", "completed_at"]) {
     if (!isNonEmptyString(value[key])) violations.push(invalid("coordination.row.completion-field", `${what}.${key} is required`));

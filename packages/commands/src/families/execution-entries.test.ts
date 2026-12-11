@@ -456,7 +456,7 @@ describe("terminal receipts are read through the terminal-aware contract", () =>
     const authorized = await executeCommand("plan.done", { plan: PLAN, file: evidence, operation: "done-report", harness: world.harness }, { ...context(), cwd: world.base });
     expect(okData(authorized)).toMatchObject({ replayed: true, historicalRead: false });
     expect(replayData.completion).toMatchObject({ delivery: { complete: true, terminal: true, recorded: true } });
-    expect(String((replayData.completion as { implementation?: { evidence?: unknown } }).implementation?.evidence)).toMatch(/qc-consolidated\.md$/);
+    expect((replayData.completion as { implementation?: { evidence?: unknown } }).implementation?.evidence).toBe(evidence);
     expect(replayData.recorded).toMatchObject({ completion: expect.any(Object) });
     const unknown = await executeCommand("plan.done", { plan: PLAN, file: evidence, operation: "unknown-completion", harness: world.harness }, { ...context(), cwd: world.base });
     expect(unknown).toMatchObject({ status: "usage" });
@@ -762,7 +762,10 @@ describe("the independent-review regressions", () => {
     expect(inactive).toMatchObject({ status: "refused" });
     if (inactive.status === "refused") {
       expect(inactive.code).toBe("store.not-initialized");
-      expect(String((inactive.details as { recovery?: unknown } | undefined)?.recovery ?? "")).toContain("Restore the store file");
+      const bootstrap = String((inactive.details as { recovery?: unknown } | undefined)?.recovery ?? "");
+      expect(bootstrap).toContain("mstar harness scaffold");
+      expect(bootstrap).toContain("mstar store init");
+      expect(bootstrap).not.toContain("status validate");
     }
   });
 
