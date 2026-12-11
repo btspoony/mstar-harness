@@ -417,6 +417,23 @@ describe("mstar iteration run", () => {
     });
   });
 
+  test("a bare id whose root path is a directory refuses instead of replaying", async () => {
+    await setupHarness(async (harness) => {
+      const operation = "op-iteration-run-directory-root";
+      expect(runCli(registerArgs(harness, ["--operation", operation])).exitCode).toBe(0);
+      const before = await registeredState(harness);
+      rmSync(compassPath(harness));
+      mkdirSync(join(harness, WORKFLOW_ID));
+
+      // see packages/commands/src/families/workflow.impl.ts - A present target that is not a readable file refuses for a bare selector too, so no receipt answers a directory.
+      const refused = runCli(["iteration", "run", "--compass", WORKFLOW_ID, "--operation", operation, "--harness", harness]);
+      expect(refused.exitCode, refused.stdout).toBe(2);
+      expect(envelope(refused).code).toBe("iteration.run.compass-not-found");
+      expect(message(refused)).toContain("not a readable file");
+      expect(await registeredState(harness)).toEqual(before);
+    });
+  });
+
   test("a missing explicit compass path replays only the reference it was registered from", async () => {
     await setupHarness(async (harness) => {
       const operation = "op-iteration-run-alternate-compass";
