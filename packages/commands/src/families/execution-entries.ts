@@ -657,7 +657,13 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
                       recorded: true,
                       // see packages/engine/src/kernel/coordination-primitives.ts (CompletionRecord)
                       evidence: recorded !== null && typeof recorded === "object" && "evidence_file" in recorded
-                        && typeof recorded.evidence_file === "string" ? recorded.evidence_file : null,
+                        && typeof recorded.evidence_file === "string"
+                        ? recorded.evidence_file
+                        : recorded !== null && typeof recorded === "object" && "qc" in recorded
+                          && typeof recorded.qc === "object" && recorded.qc !== null && "consolidated" in recorded.qc
+                          && typeof recorded.qc.consolidated === "object" && recorded.qc.consolidated !== null
+                          && "path" in recorded.qc.consolidated && typeof recorded.qc.consolidated.path === "string"
+                          ? recorded.qc.consolidated.path : null,
                     },
                     delivery: { complete: true, terminal: true, unknown: false, recorded: recorded !== null, source: "terminal close receipt" },
                   },

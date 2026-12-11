@@ -467,6 +467,21 @@ describe("terminal receipts are read through the terminal-aware contract", () =>
     // see packages/engine/src/application/execution-coordination.ts
     const prunedRetry = await executeCommand("plan.done", { plan: PLAN, file: evidence, operation: "done-report", harness: world.harness }, { ...context(), cwd: world.base });
     expect(prunedRetry).toMatchObject({ status: "ok" });
+    // A pre-change or inline completion has no evidence_file; the recorded
+    // consolidated QC path is its readable evidence pointer.
+    // see packages/engine/src/kernel/coordination-primitives.ts (CompletionRecord)
+    const legacyStore = await openStore({ harnessDir: world.harness }, "write");
+    try {
+      const row = legacyStore.db.prepare("select coordination_json from execution_plans where workflow_id = ? and plan_id = ?").get(PLAN, PLAN) as { coordination_json: string };
+      const coordination = JSON.parse(row.coordination_json) as { completion?: { evidence_file?: unknown } };
+      if (coordination.completion !== undefined) delete coordination.completion.evidence_file;
+      legacyStore.db.prepare("update execution_plans set coordination_json = ? where workflow_id = ? and plan_id = ?").run(JSON.stringify(coordination), PLAN, PLAN);
+    } finally {
+      legacyStore.close();
+    }
+    const legacy = await executeCommand("plan.done", { plan: PLAN, file: evidence, operation: "done-report", harness: world.harness }, { ...context(), cwd: world.base });
+    const legacyData = okData(legacy);
+    expect(String((legacyData.completion as { implementation?: { evidence?: unknown } }).implementation?.evidence)).toMatch(/qc-consolidated\.md$/);
 
     const authority = await readExecutionState({ harnessDir: world.harness });
     const fullRef = encodeExecutionSessionRef({ storeId: authority.storeId, epoch: authority.epoch, workflowId: PLAN, role: "coordinator", sessionId: SESSION });

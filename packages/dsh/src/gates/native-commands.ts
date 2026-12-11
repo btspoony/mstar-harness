@@ -1058,7 +1058,7 @@ export function nativeMissingDefinitionRefusal(): CommandEnvelope<never> {
 }
 
 export function resolveNativeCommandDefinition(definitions: readonly CommandDefinition[]): CommandDefinition {
-  for (const id of [NATIVE_COMMAND_SUCCESSOR, NATIVE_COMMAND_ID]) {
+  for (const id of [NATIVE_COMMAND_ID, NATIVE_COMMAND_SUCCESSOR]) {
     const definition = definitions.find((candidate: CommandDefinition) => candidate.id === id)
     if (definition !== undefined) return definition
   }

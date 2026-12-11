@@ -68,12 +68,12 @@ import { bootApp, executeToolCall, restartSeam, rootTableOf, seamDisposers, type
 
 const TS = '2026-09-21T00:00:00.000Z'
 
-describe('the native mstar_plan_bind slot routes the workflow.resume successor', () => {
-  it('prefers the predecessor while it is published and falls back to the successor after cutover', () => {
+describe('the native mstar_plan_bind slot stays on its predecessor until cutover', () => {
+  it('prefers plan.bind while both are published and falls back after its removal', () => {
     const all = getCommandDefinitions()
-    expect(resolveNativeCommandDefinition(all).id).toBe('workflow.resume')
-    const beforeSuccessor = all.filter((definition) => definition.id !== 'workflow.resume')
-    expect(resolveNativeCommandDefinition(beforeSuccessor).id).toBe('plan.bind')
+    expect(resolveNativeCommandDefinition(all).id).toBe('plan.bind')
+    const afterCutover = all.filter((definition) => definition.id !== 'plan.bind')
+    expect(resolveNativeCommandDefinition(afterCutover).id).toBe('workflow.resume')
   })
 
   it('names both the predecessor and its successor when neither definition is published', () => {
