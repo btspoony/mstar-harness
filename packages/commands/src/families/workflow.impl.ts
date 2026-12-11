@@ -742,17 +742,29 @@ async function executeTransitionBody(transition: (typeof transitions)[number], i
                   kind: "checkout",
                   path: absolute(input.path, "path"),
                   ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
-                  ...(input.status === undefined ? {} : { state: checkoutState(input.status) }),
+                  state: checkoutState(input.status ?? "active"),
                   reason: checkoutReason(input.reason),
                 }
                 : { kind: "delivery-worktree", path: absolute(input.path, "path") };
         const identity = withLeafSeat((acquired ?? { source: context.host === undefined ? "local" : "host", sessionId: context.sessionId, workflowId, role: "coordinator" }), context);
         setArtifactStore(createFsStore(root));
+        const operationId = input.operation ?? (transition.name === "checkout" || transition.name === "delivery-worktree"
+          ? derivedWorktreeOperationId({
+            workflow: workflowId,
+            mode: transition.name === "checkout" ? "checkout" : "delivery",
+            path: absolute(input.path, "path"),
+            ...(transition.name === "checkout" ? {
+              ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
+              state: input.status ?? "active",
+              ...(input.reason === undefined ? {} : { reason: input.reason }),
+            } : {}),
+          })
+          : randomUUID());
         const applied = await mutateExecutionWorkflow(executionContextFor({ harnessDir: root }, identity), {
           workflowId,
           ...(ref === undefined ? {} : { session: ref }),
           ...(input.expect === undefined ? {} : { expected: input.expect as never }),
-          operationId: input.operation ?? randomUUID(),
+          operationId,
           operation,
         });
         return ok(id, applied, await workflowNext(id, workflowId, applied, { context, harness: input.harness }));
@@ -1223,7 +1235,6 @@ function iterationRegistrationWorkflow(input: {
       branch: input.branch,
       rows: input.rows,
       executionPolicy: { pr_merge_policy: input.mergePolicy },
-      compassOverrides: { iteration_base_branch: input.branch.base, target_branch: input.branch.target, pr_merge_policy: input.mergePolicy },
     },
   };
 }
@@ -1295,15 +1306,15 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
         recovery: "Omit --branch-target-iteration, or correct the compass frontmatter; rerun mstar iteration run --compass <path>.",
       });
     }
-    const branchBase = declaredBase ?? input.branchBase;
-    const branchTarget = declaredTarget ?? input.branchTargetIteration;
+    const branchBase = declaredBase;
+    const branchTarget = declaredTarget;
     if (branchBase === undefined || branchTarget === undefined) {
-      const missing = branchBase === undefined ? "branchBase" : "branchTargetIteration";
+      const missing = branchBase === undefined ? "iteration_base_branch" : "target_branch";
       return refusalEnvelope({
         command: id, status: "usage", code: "iteration.run.anchor-missing", exitCode: 2,
-        message: `the compass declares no ${missing === "branchBase" ? "iteration_base_branch" : "target_branch"} and no explicit value was supplied`,
+        message: `the compass declares no ${missing}; later phase and delivery consumers read the authored compass, so an explicit flag cannot substitute`,
         details: { missing },
-        recovery: "Correct the selected anchor or add it to the compass frontmatter, then retry mstar iteration run --compass <path>.",
+        recovery: "Author the missing anchor into the compass frontmatter, then retry mstar iteration run --compass <path>.",
       });
     }
     const declaredPolicy = typeof doc.pr_merge_policy === "string" && doc.pr_merge_policy.trim() !== "" ? doc.pr_merge_policy : undefined;
@@ -1315,12 +1326,12 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
         recovery: "Omit --merge-policy, or correct the compass frontmatter; rerun mstar iteration run --compass <path>.",
       });
     }
-    const mergePolicy = declaredPolicy ?? input.mergePolicy;
+    const mergePolicy = declaredPolicy;
     if (mergePolicy === undefined) {
       return refusalEnvelope({
         command: id, status: "usage", code: "iteration.run.merge-policy-missing", exitCode: 2,
-        message: "the compass declares no pr_merge_policy and no explicit policy was supplied, so delivery would stop later",
-        recovery: "Add pr_merge_policy to the compass frontmatter (reviewed-auto, reviewed-bot or owner-gated) or pass --merge-policy <policy>; then rerun mstar iteration run --compass <path>.",
+        message: "the compass declares no pr_merge_policy; delivery consumers read the authored compass, so an explicit flag cannot substitute",
+        recovery: "Author pr_merge_policy into the compass frontmatter (reviewed-auto, reviewed-bot or owner-gated), then retry mstar iteration run --compass <path>.",
       });
     }
     if (!(ITERATION_MERGE_POLICIES as readonly string[]).includes(mergePolicy)) {
@@ -1331,7 +1342,7 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
         recovery: "Correct the policy value; rerun mstar iteration run --compass <path>.",
       });
     }
-    const validation = validateCompassFrontmatter({ ...doc, iteration_base_branch: branchBase, target_branch: branchTarget });
+    const validation = validateCompassFrontmatter(doc);
     if (!validation.ok) {
       return refusalEnvelope({
         command: id, status: "refused", code: "iteration.run.invalid-compass", exitCode: 1,
@@ -1392,16 +1403,30 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       const receipt = await register(iterationRowsOf(doc, root), input.operation);
       return ok(id, { ...receipt, iteration, phase: PREPARE_PHASE, created: true }, iterationNextRead(root, iteration));
     }
-    // see packages/engine/src/domains/workflow/execution-registration.ts — an exact registration retry replays its receipt before any phase intent; a
-    // different operation id continues into the transition arm.
-    if (input.operation !== undefined && held.state.phase === PREPARE_PHASE) {
-      try {
-        const replayed = await register(iterationRowsOf(doc, root), input.operation);
+    // see packages/engine/src/domains/workflow/execution-registration.ts — a committed registration receipt belongs to the
+    // iteration, not to a phase window: an explicit operation returns it at any phase, and an omitted id attaches it to the
+    // transition response (or returns it when no phase write is lawful yet).
+    let registrationReplay: { operationId: string; workflowId: string } | undefined;
+    try {
+      const replayed = await register(iterationRowsOf(doc, root), input.operation);
+      if (input.operation !== undefined) {
         return ok(id, { ...replayed, iteration, phase: held.state.phase, created: false, replayed: true }, iterationNextRead(root, iteration));
-      } catch (error) {
-        const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined;
-        // see packages/engine/src/domains/workflow/execution-registration.ts — only a new operation id's create-only refusal falls through; every other error is the retry's own.
-        if (code !== "execution.not-empty") return await engineRefusal(id, error, { context, harness: input.harness }, iteration);
+      }
+      registrationReplay = replayed;
+    } catch (error) {
+      const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined;
+      // see packages/engine/src/domains/workflow/execution-registration.ts — an explicit retry's failure is its own; an omitted id may simply be a new
+      // phase intent (or another caller), so it continues into the phase arm.
+      if (input.operation !== undefined && code !== "execution.not-empty") {
+        return await engineRefusal(id, error, { context, harness: input.harness }, iteration);
+      }
+    }
+    if (registrationReplay !== undefined && held.state.phase === PREPARE_PHASE) {
+      const sessionId = context.sessionId;
+      const holdsSeat = sessionId !== undefined && sessionId.trim() !== "" &&
+        await holdsLiveCoordinatorSession({ harnessDir: root }, iteration, sessionId);
+      if (!holdsSeat) {
+        return ok(id, { ...registrationReplay, iteration, phase: held.state.phase, created: false, replayed: true }, iterationNextRead(root, iteration));
       }
     }
     if (input.branchBase !== undefined || input.branchTargetIteration !== undefined || input.mergePolicy !== undefined) {
@@ -1450,14 +1475,25 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
           recovery: "Establish the coordinator binding with mstar plan bind --workflow <id>, then retry mstar iteration run --compass <path>.",
         });
       }
-      return ok(id, { iteration, phase: snapshot.phase, transition, applied: false, gate }, iterationNextRead(root, iteration));
+      // see packages/commands/src/families/iteration.ts — a still-Prepare retry returns the committed registration receipt; once the
+      // phase moved, the no-op response reports the current state without pretending
+      // to be the registration.
+      return ok(id, registrationReplay !== undefined && held.state.phase === PREPARE_PHASE
+        ? { ...registrationReplay, iteration, phase: snapshot.phase, created: false, replayed: true, gate }
+        : {
+          iteration, phase: snapshot.phase, transition, applied: false, gate,
+          ...(registrationReplay === undefined ? {} : { registration: registrationReplay }),
+        }, iterationNextRead(root, iteration));
     }
     const applied = await mutateExecutionWorkflow(executionContextFor({ harnessDir: root }, identity), {
       workflowId: iteration,
       operationId: input.operation ?? randomUUID(),
       operation: { kind: "phase", phase: transition, compassPath: registeredCompass },
     });
-    return ok(id, { iteration, phase: transition, transition, applied: true, replayed: applied.replayed, gate }, iterationNextRead(root, iteration));
+    return ok(id, {
+      iteration, phase: transition, transition, applied: true, replayed: applied.replayed, gate,
+      ...(registrationReplay === undefined ? {} : { registration: registrationReplay }),
+    }, iterationNextRead(root, iteration));
   } catch (error) {
     return await engineRefusal(id, error, { context, harness: input.harness });
   }
@@ -1465,6 +1501,26 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
 
 function iterationNextRead(root: string, iteration: string): string[][] {
   return [["mstar", "iteration", "next", "--iteration", iteration, "--harness", root]];
+}
+
+/** see packages/commands/src/families/iteration.ts — the canonical operation id a defaulted worktree registration derives, shared by both entry points. */
+function derivedWorktreeOperationId(intent: {
+  workflow: string;
+  mode: "delivery" | "checkout";
+  path: string;
+  purpose?: string;
+  state?: string;
+  reason?: string;
+}): string {
+  const canonical = {
+    workflow: intent.workflow,
+    mode: intent.mode,
+    path: canonicalTarget(intent.path),
+    purpose: intent.mode === "checkout" ? intent.purpose ?? null : null,
+    state: intent.mode === "checkout" ? intent.state ?? "active" : null,
+    reason: intent.reason ?? null,
+  };
+  return `worktree-register-${createHash("sha256").update(stableJson(canonical), "utf8").digest("hex").slice(0, 24)}`;
 }
 
 type WorktreeRegisterInput = {
@@ -1515,17 +1571,16 @@ export async function executeWorktreeRegister(input: WorktreeRegisterInput, cont
     const checkoutPath = absolute(input.path, "path");
     const operation: WorkflowExecutionOperation = deliverySelected
       ? { kind: "delivery-worktree", path: checkoutPath, reason: input.reason }
-      : { kind: "checkout", path: checkoutPath, purpose: input.purpose as never, ...(input.status === undefined ? {} : { state: checkoutState(input.status) }), reason: checkoutReason(input.reason) };
+      : { kind: "checkout", path: checkoutPath, purpose: input.purpose as never, state: checkoutState(input.status ?? "active"), reason: checkoutReason(input.reason) };
     // see packages/engine/src/domains/workflow/execution-store.ts — a retry of the same canonical intent reuses one receipt; a changed intent
     // (mode, path, purpose, state or reason) derives a different operation id.
-    const operationId = input.operation ?? `worktree-register-${createHash("sha256").update(stableJson({
+    const operationId = input.operation ?? derivedWorktreeOperationId({
       workflow: input.workflow,
       mode: deliverySelected ? "delivery" : "checkout",
-      path: canonicalTarget(checkoutPath),
-      purpose: deliverySelected ? null : input.purpose ?? null,
-      status: deliverySelected ? null : input.status ?? null,
+      path: checkoutPath,
+      ...(deliverySelected ? {} : { purpose: input.purpose, state: input.status ?? "active" }),
       reason: input.reason,
-    }), "utf8").digest("hex").slice(0, 24)}`;
+    });
     const identity = withLeafSeat(
       (acquired ?? {
         source: context.host === undefined ? "local" : "host",

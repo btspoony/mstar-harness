@@ -100,9 +100,7 @@ export async function executeCoordinationCheck(
             startedAt: held.state.started_at,
           },
           plans: held.plans.map(({ plan: row }) => ({ id: row.id, title: row.title, file: row.file, status: row.status })),
-        }, phase === "phase-3-close"
-          ? [["mstar", "status", "workflow-close", "--workflow", parsed.iteration, "--reason", "<text>", "--harness", root]]
-          : scopedIterationNext(root, parsed.iteration));
+        }, phase === "phase-3-close" ? undefined : scopedIterationNext(root, parsed.iteration));
       }
       const evaluated = await evaluateRegisteredPhaseGate(root, parsed.iteration, { target: parsed.target, deliveryHead: parsed.deliveryHead });
       if (!evaluated.ok) {
@@ -126,7 +124,7 @@ export async function executeCoordinationCheck(
         transition: evaluated.facts.gate.transition,
         blocked,
         gate: evaluated.facts.gate,
-      }, phaseTransitionNext(root, parsed.iteration, evaluated.facts.compassPath, evaluated.facts.gate.transition, blocked, evaluated.facts.snapshot.phase));
+      }, phaseTransitionNext(root, parsed.iteration, evaluated.facts.compassPath, evaluated.facts.gate.transition, blocked, evaluated.facts.snapshot.phase, evaluated.facts.gate.exit.ok));
     } catch (error) {
       return engineFailure(id, error, `${id}.refused`);
     }
@@ -290,14 +288,23 @@ function scopedIterationNext(root: string, iteration: string): string[][] {
   return [["mstar", "iteration", "next", "--iteration", iteration, "--harness", root]];
 }
 
-function phaseTransitionNext(root: string, iteration: string, compassPath: string, transition: string, blocked: boolean, phase: unknown): string[][] {
-  // see skills/mstar-iteration/SKILL.md — close entry is a run, terminal close is the
-  // close write only once the phase is recorded; a blocked window recommends no mutation.
-  if (blocked) return [["mstar", "iteration", "status", "--iteration", iteration, "--harness", root]];
+function phaseTransitionNext(
+  root: string,
+  iteration: string,
+  compassPath: string,
+  transition: string,
+  blocked: boolean,
+  phase: unknown,
+  exitAccepted: boolean,
+): string[][] | undefined {
+  // see skills/mstar-iteration/SKILL.md — close entry is a run, and the terminal write
+  // is advertised only after the authored close and exit proof are accepted; a blocked
+  // or unfinished window recommends no mutation (and never loops through a read).
+  if (blocked) return undefined;
   if (transition === "phase-3-close") {
-    return phase === "phase-3-close"
+    return phase === "phase-3-close" && exitAccepted
       ? [["mstar", "status", "workflow-close", "--workflow", iteration, "--reason", "<text>", "--harness", root]]
-      : [["mstar", "iteration", "run", "--compass", compassPath, "--harness", root]];
+      : undefined;
   }
   return [["mstar", "iteration", "run", "--compass", compassPath, "--harness", root]];
 }
