@@ -22,8 +22,6 @@ const SLICES: readonly Slice[] = [
     name: "plan-workflow",
     gate: "plan run",
     retired: [
-      "status.validate",
-      "status.findings-cleanup",
       "status.workflow-close",
       "plan.show",
       "plan.complete",
@@ -108,7 +106,7 @@ const SKIP_DIRS: Readonly<Record<string, true>> = {
 };
 const SKIP_FILE = /(\.test\.|\.spec\.|^CHANGELOG|\.lock$|\.(png|jpe?g|gif|svg|webp|ico|woff2?|pdf)$)/;
 
-/** Collect the source files a slice must be absent from; package READMEs are prose, not discovery. */
+/** see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md -- package READMEs are prose, not discovery surfaces. */
 function sourceFiles(root: string, includeMarkdown: boolean): string[] {
   const files: string[] = [];
   const walk = (dir: string): void => {
@@ -146,7 +144,6 @@ function boundary(id: string): RegExp {
 
 type Offender = Readonly<{ file: string; line: number; text: string }>;
 
-/** One pass over the shipped surfaces, so each slice's active assertions stay linear. */
 function offendersFor(ids: readonly string[]): Map<string, Offender[]> {
   const findings = new Map<string, Offender[]>();
   const patterns = ids.map((id) => ({ id, dotted: boundary(id), spaced: boundary(id.replace(".", " ")) }));
@@ -161,7 +158,7 @@ function offendersFor(ids: readonly string[]): Map<string, Offender[]> {
       const matches: Offender[] = [];
       for (const [index, line] of lines.entries()) {
         if (!dotted.test(line) && !spaced.test(line)) continue;
-        // Engine internals keep their own operation names; only emitted recovery counts there.
+        // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md -- engine internals keep operation names; only emitted recovery counts.
         if (recoveryOnly && !line.includes("mstar")) continue;
         matches.push({ file: path.relative(REPO_ROOT, file), line: index + 1, text: line.trim().slice(0, 200) });
       }
@@ -194,3 +191,17 @@ for (const slice of SLICES) {
     }
   });
 }
+
+/**
+ * Cutover-gated ids stay published until this plan proves its own condition; a predecessor
+ * merge never removes them.
+ * see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
+ */
+describe("object-first cutover: cutover-gated retirements", () => {
+  test("status.validate stays published until the token-free proof", () => {
+    expect(publishedIds.has("status.validate")).toBe(true);
+  });
+  test("status.findings-cleanup stays until plan status and plan done consume its checks", () => {
+    expect(publishedIds.has("status.findings-cleanup")).toBe(true);
+  });
+});
