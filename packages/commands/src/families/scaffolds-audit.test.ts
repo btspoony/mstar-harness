@@ -6,7 +6,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GateResult } from "@mstar-harness/engine/kernel";
@@ -185,7 +185,47 @@ describe("object-first scaffolds and audit actions", () => {
       expect(entryPlan).toMatchObject({ command: "worktree.verify", status: "usage" });
       const l2Extra = await run("worktree.verify", { l2: true, workflow: "wf", tracks }, context);
       expect(l2Extra).toMatchObject({ command: "worktree.verify", status: "usage" });
+      const tracksWithoutL2 = await run("worktree.verify", { tracks }, context);
+      expect(tracksWithoutL2).toMatchObject({ command: "worktree.verify", status: "usage" });
     });
+  });
+
+  test("audit report publishes the report-only dir contract while the legacy action keeps its wording", () => {
+    const report = getCommandSchemas([definition("audit.report")])[0]!;
+    const legacy = getCommandSchemas([definition("audit.scaffold")])[0]!;
+    expect(report.cli.options.find((option) => option.key === "dir")?.help).toContain("exclusive with --level");
+    expect(legacy.cli.options.find((option) => option.key === "dir")?.help).toContain("then ignored");
+  });
+
+  test("audit report stamps the caller checkout HEAD, not the control harness", async () => {
+    const root = mkdtempSync(join(tmpdir(), "audit-provenance-"));
+    try {
+      const repo = join(root, "repo");
+      mkdirSync(repo, { recursive: true });
+      const git = (cwd: string, args: string[]) => execFileSync("git", ["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", ...args], { cwd, stdio: "ignore" });
+      execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo, stdio: "ignore" });
+      execFileSync("git", ["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "commit", "-q", "--allow-empty", "-m", "main"], { cwd: repo, stdio: "ignore" });
+      await run("harness.init", {}, invocation(repo));
+      git(repo, ["add", "-A"]);
+      git(repo, ["commit", "-q", "-m", "harness"]);
+      const mainHead = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
+      const linked = join(root, "linked");
+      execFileSync("git", ["worktree", "add", "-q", "-b", "feature", linked], { cwd: repo, stdio: "ignore" });
+      writeFileSync(join(linked, "feature.txt"), "feature\n", "utf8");
+      git(linked, ["add", "-A"]);
+      git(linked, ["commit", "-q", "-m", "feature"]);
+      const expected = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: linked, encoding: "utf8" }).trim();
+      expect(expected).not.toBe(mainHead);
+      const findings = join(root, "findings.json");
+      writeFileSync(findings, "[]", "utf8");
+      const result = await run("audit.report", { harness: join(repo, ".mstar"), findings, dir: join(root, "out") }, invocation(linked));
+      expect(result.status).toBe("ok");
+      const report = readFileSync(join(root, "out", "README.md"), "utf8");
+      expect(report).toContain(expected);
+      expect(report).not.toContain(mainHead);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test("persist get refuses combining validate and versioned", async () => {

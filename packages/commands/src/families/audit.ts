@@ -45,7 +45,10 @@ export function makeAuditDefinition(
   const contract = contracts[verb];
   const id = published?.id ?? idFor(verb);
   const options = published?.withHarness === true
-    ? [...contract.options, { key: "harness", flags: "--harness <path>", required: false, help: "Absolute harness root; defaults to the invocation workspace." }]
+    ? [
+        ...contract.options.map((option) => option.key === "dir" ? { ...option, help: "Whole run-dir override; exclusive with --level, --round and --reviews-dir." } : option),
+        { key: "harness", flags: "--harness <path>", required: false, help: "Absolute harness root; defaults to the invocation workspace." },
+      ]
     : contract.options;
   const fields = [...contract.args.map(({ key }) => key), ...options.filter(({ context }) => context === undefined).map(({ key }) => key)];
   const input = inputSchema.pick(Object.fromEntries(fields.map((field) => [field, true])) as never);

@@ -272,6 +272,27 @@ describe("help reachability lint", () => {
     expect(scanRecoveryText(broken, "packages/commands/src/fixture.ts", localGrammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
   });
 
+  test("fails closed for a mutable interpolation binding", () => {
+    const localGrammar = {
+      ...grammar,
+      verbs: new Set([...grammar.verbs, "worktree verify", "worktree check"]),
+      flagsByVerb: new Map([...grammar.flagsByVerb, ["worktree verify", new Set(["--plan"])], ["worktree check", new Set(["--plan"])]]),
+      optionsByVerb: new Map([...grammar.optionsByVerb, ["worktree verify", [{ flags: ["--plan"], required: false, takesValue: true }]], ["worktree check", [{ flags: ["--plan"], required: false, takesValue: true }]]]),
+    };
+    const source = `let cmd = "worktree check";
+      cmd = "worktree bogus";
+      refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Blocked", recovery: \`Rerun mstar \${cmd} --plan <plan-id>.\` });`;
+    const findings = scanRecoveryText(source, "packages/commands/src/fixture.ts", localGrammar);
+    expect(findings.map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+    expect(findings[0]?.reason).toContain("unresolved runtime substitution");
+  });
+
+  test("bounds an oversized interpolation expansion", () => {
+    const source = `const verbUsage = flag ? "worktree verify" : "worktree check";
+      refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Blocked", recovery: \`\${verbUsage}\${verbUsage}\${verbUsage}\${verbUsage}\${verbUsage}\${verbUsage}\` });`;
+    expect(scanRecoveryText(source, "packages/commands/src/fixture.ts", grammar).map(({ classification }) => classification)).toContain("capability-unreachable");
+  });
+
   test("rejects runtime substitutions in otherwise-supported recovery templates", () => {
     const source = 'refusalEnvelope({ code: "NO_STATE", message: "Blocked", recovery: `Run mstar workflow --resume ${flag}` });';
     const findings = scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar);

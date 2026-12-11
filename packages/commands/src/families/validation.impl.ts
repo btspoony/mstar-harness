@@ -1069,6 +1069,9 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           if (input.entry === true && (input.plan !== undefined || input.planId !== undefined)) {
             throw new SddScriptError("usage: worktree verify --entry --workflow <id> accepts no plan selector; plan selection belongs to the L1 mode", 2);
           }
+          if (input.l2 !== true && input.tracks !== undefined) {
+            throw new SddScriptError("usage: worktree verify --tracks <json> is only valid with --l2; the entry, control-clean, delivery-check and default L1 modes refuse it", 2);
+          }
         }
         if (input.deliveryCheck !== undefined) {
           const conflicting = [

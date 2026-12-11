@@ -585,7 +585,7 @@ const STATUS_READ_EMPTY = "next[] statusRead output can be empty";
 // factors before the rows are allocated: a long chain of independent arms must not build a
 // product the gate then discards.
 // see scripts/lint-refusal-quality.next.test.ts ("bounds an oversized next[] expansion before allocating it")
-const ALTERNATIVE_LIMIT = 32;
+export const ALTERNATIVE_LIMIT = 32;
 export interface Scope { parent?: Scope; kind: "source" | "function" | "block" | "class"; declarations: Map<string, ts.VariableDeclaration[]>; functions: Map<string, ts.FunctionDeclaration>; shadowNames: Set<string>; }
 /**
  * The nearest declaration that textually precedes the use wins; a scope that binds the name

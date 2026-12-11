@@ -9,7 +9,7 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import ts from "typescript5";
-import { applyAllowlist, argvFailure, countViolations, exitCodeFor, formatStaleAllowlist, parseAllowlist, extractCliGrammar, findRefusalWrappers, objectAlternatives, recoveryFailure, DECLARED_INTERPOLATION_VALUES, DECLARED_SAFE_INTERPOLATIONS, type AllowlistEntry, type CliGrammar, type RefusalFinding, type RefusalWrapperDescriptor } from "./lint-refusal-quality";
+import { applyAllowlist, argvFailure, countViolations, exitCodeFor, formatStaleAllowlist, parseAllowlist, extractCliGrammar, findRefusalWrappers, objectAlternatives, recoveryFailure, ALTERNATIVE_LIMIT, DECLARED_INTERPOLATION_VALUES, DECLARED_SAFE_INTERPOLATIONS, type AllowlistEntry, type CliGrammar, type RefusalFinding, type RefusalWrapperDescriptor } from "./lint-refusal-quality";
 
 export type HelpReachabilityFinding = RefusalFinding;
 
@@ -154,13 +154,14 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
             : values(span.expression, scopeByNode.get(span.expression), seenDeclarations, bindings, seenBindings);
         if (spanValues === undefined) return undefined;
         texts = texts.flatMap((prefix) => spanValues.map((value) => `${prefix}${value}${span.literal.text}`));
+        if (texts.length > ALTERNATIVE_LIMIT) return undefined;
       }
       return texts;
     }
     if (ts.isIdentifier(node)) {
       const currentScope = scope ?? scopeByNode.get(node);
       const local = resolveLocalDeclaration(currentScope, node.text);
-      if (local?.initializer && !seenDeclarations.has(local)) {
+      if (local?.initializer && (local.parent.flags & ts.NodeFlags.Const) !== 0 && !seenDeclarations.has(local)) {
         return values(local.initializer, scopeByNode.get(local), new Set(seenDeclarations).add(local), bindings, seenBindings);
       }
       if (bindings.has(node.text) && !seenBindings.has(node.text)) {
@@ -168,7 +169,7 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
         return values(actual, scopeByNode.get(actual), seenDeclarations, bindings, new Set(seenBindings).add(node.text));
       }
       const declaration = resolveDeclaration(currentScope, node.text);
-      if (declaration?.initializer && !seenDeclarations.has(declaration)) {
+      if (declaration?.initializer && (declaration.parent.flags & ts.NodeFlags.Const) !== 0 && !seenDeclarations.has(declaration)) {
         return values(declaration.initializer, scopeByNode.get(declaration), new Set(seenDeclarations).add(declaration), bindings, seenBindings);
       }
     }
@@ -247,7 +248,7 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
     if (ts.isIdentifier(node)) {
       const currentScope = scope ?? scopeByNode.get(node);
       const local = resolveLocalDeclaration(currentScope, node.text);
-      if (local?.initializer && !seenDeclarations.has(local)) {
+      if (local?.initializer && (local.parent.flags & ts.NodeFlags.Const) !== 0 && !seenDeclarations.has(local)) {
         return hasUnresolvedTemplate(local.initializer, scopeByNode.get(local), new Set(seenDeclarations).add(local), bindings, seenBindings);
       }
       if (bindings.has(node.text) && !seenBindings.has(node.text)) {
@@ -255,7 +256,7 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
         return hasUnresolvedTemplate(actual, scopeByNode.get(actual), seenDeclarations, bindings, new Set(seenBindings).add(node.text));
       }
       const declaration = resolveDeclaration(currentScope, node.text);
-      if (declaration?.initializer && !seenDeclarations.has(declaration)) {
+      if (declaration?.initializer && (declaration.parent.flags & ts.NodeFlags.Const) !== 0 && !seenDeclarations.has(declaration)) {
         return hasUnresolvedTemplate(declaration.initializer, scopeByNode.get(declaration), new Set(seenDeclarations).add(declaration), bindings, seenBindings);
       }
     }

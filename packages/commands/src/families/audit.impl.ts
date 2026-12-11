@@ -159,10 +159,12 @@ export async function executeAudit(verb: Verb, input: Input, context: Invocation
       const payload = parseFindings(readFileSync(findingsFile, "utf8"));
       let sha = input.sha;
       if (sha === undefined) {
+        const probe = (cwd: string): string => execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
         try {
-          const out = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: harnessDir ?? context.cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-          sha = out.trim();
-        } catch { sha = "unknown"; }
+          sha = probe(context.cwd);
+        } catch {
+          try { sha = harnessDir === undefined ? "unknown" : probe(harnessDir); } catch { sha = "unknown"; }
+        }
       }
       let result;
       try {
