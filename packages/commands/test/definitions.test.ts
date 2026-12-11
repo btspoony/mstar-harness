@@ -61,11 +61,14 @@ describe("command definitions", () => {
   });
 
 
-  test("rejects MCP name collisions after command ID normalization", () => {
+  test("distinct families publish distinct tools even when their ids normalize alike", () => {
+    // see packages/cli/src/mcp/fold.ts — the published tool is selected by the
+    // CLI family, so `pr.review.post` (family pr) and `pr-review.post`
+    // (family pr-review) coexist during the cutover.
     expect(() => validateCommandDefinitions([
       definition("plan.issue-add", ["plan", "issue-add"]),
       definition("plan-issue.add", ["plan-issue", "add"]),
-    ])).toThrow("Duplicate MCP tool name: mstar_plan_issue_add");
+    ])).not.toThrow();
   });
 
   test("rejects CLI syntax whose keys diverge from its input schema", () => {

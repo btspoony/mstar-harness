@@ -476,7 +476,16 @@ export function recoveryFailure(recovery: string, grammar: CliGrammar): string |
     const actionStart = action.index ?? 0;
     const continuesCommandPath = references.some((match) => {
       const captureEnd = (match.index ?? 0) + match[0].length;
-      return captureEnd <= actionStart && recovery.slice(captureEnd, actionStart).trim() === "";
+      if (captureEnd > actionStart) return false;
+      const between = recovery.slice(captureEnd, actionStart).trim();
+      if (between === "") return true;
+      // see scripts/lint-refusal-quality.test.ts ("does not read an action word
+      // inside a multi-token verb path as a second command") — a declared verb
+      // may span several tokens (`store collaboration restore`): the word is part
+      // of the referenced command when everything between the capture and the
+      // word still spells one, so it never starts a second command the text does
+      // not advertise.
+      return grammar.verbs.has([match[1]!, ...between.split(/\s+/), action[0].trim()].join(" "));
     });
     if (continuesCommandPath) continue;
     const start = (action.index ?? 0) + action[0].length;

@@ -505,12 +505,15 @@ describe("MCP session identity", () => {
 });
 
 /**
- * Store-level operations belong to the local CLI: their payload is the whole
- * execution store, including `execution_sessions` rows, so publishing them on a
- * shared connection would hand out bearer ids that no redaction can remove
- * without making a backup unrestorable. MCP carries the runtime surface only.
+ * see packages/commands/src/cli-only.ts — store-level operations belong to the
+ * local CLI: their payload is the whole execution store, including
+ * `execution_sessions` rows, so publishing them on a shared connection would
+ * hand out bearer ids that no redaction can remove without making a backup
+ * unrestorable. The tool still names every action — silence would leave a
+ * caller guessing whether it exists — and each action refuses with its own
+ * verbatim CLI route.
  */
-describe("MCP surface — store-level commands stay on the CLI", () => {
+describe("MCP surface — store actions publish CLI-only refusals", () => {
   /** Every tool the production assembly publishes, with its description. */
   async function allPublishedTools(): Promise<Array<{ name: string; description?: string }>> {
     const server = new McpServer({ name: "surface-test-server", version: "1.0.0" });
@@ -528,22 +531,23 @@ describe("MCP surface — store-level commands stay on the CLI", () => {
     }
   }
 
-  test("no command whose id starts with `store.` is reachable through tools/list", async () => {
-    // Enumerated independently of the filter, so a new or misclassified
-    // store command cannot become MCP-readable and keep this test green: the
-    // list comes from the command registry, the assertion from the published
-    // tools.
+  test("every `store.` command is named on the store tool and nowhere else", async () => {
+    // see packages/commands/src/cli-only.ts — enumerated from the command
+    // registry, so a new or misclassified store command cannot become
+    // MCP-readable and keep this test green.
     const storeIds = getCommandDefinitions()
       .map((definition) => definition.id)
       .filter((id) => id.startsWith("store."));
     expect(storeIds.length).toBeGreaterThan(0);
 
     const tools = await allPublishedTools();
-    expect(tools.map((tool) => tool.name)).not.toContain(familyToolName("store"));
-    const surfaces = tools.map((tool) => `${tool.name}\n${tool.description ?? ""}`).join("\n");
-    for (const id of storeIds) {
-      expect([id, surfaces.includes(id)]).toEqual([id, false]);
-    }
+    const store = tools.find((tool) => tool.name === familyToolName("store"));
+    expect(store).toBeDefined();
+    // see packages/cli/src/mcp/fold.ts (foldFamilyTools) — the published action
+    // enum is the authority: the family purpose line names some store verbs as
+    // prose, so a description substring would pass for the wrong reason.
+    const actions = ((store!.inputSchema?.properties ?? {}) as { action?: { enum?: readonly string[] } }).action?.enum ?? [];
+    for (const id of storeIds) expect([id, actions.includes(actionOf(id))]).toEqual([id, true]);
 
     // A runtime family still publishes, so the assertion above is not vacuous.
     expect(tools.map((tool) => tool.name)).toContain(familyToolName("plan"));

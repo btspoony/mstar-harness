@@ -1703,6 +1703,33 @@
       },
       "sdd.resume": {
         "scenario": "bounded-res-sdd-resume"
+      },
+      "review.run": {
+        "excluded": "creates a review run record and prepares a worktree; no authored bounded-resolution outcome pair"
+      },
+      "review.prepare": {
+        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
+      },
+      "review.size": {
+        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
+      },
+      "review.seat-prompt": {
+        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
+      },
+      "review.budget": {
+        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
+      },
+      "review.tally": {
+        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
+      },
+      "review.report-path": {
+        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
+      },
+      "review.verify": {
+        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
+      },
+      "pr.review.post": {
+        "excluded": "publishes a review to a forge (the pr-review.post implementation); no bounded-resolution outcome pair"
       }
     },
     "slashDispositions": {

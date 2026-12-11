@@ -67,7 +67,7 @@ import {
   type SourceTree,
 } from "./manifest.ts";
 import { foldFamilyTools, publishedTriple } from "../../packages/cli/src/mcp/fold.ts";
-import { publishedFoldMember } from "../../packages/cli/src/mcp/register.ts";
+import { cliOnlyFoldMember, publishedFoldMember } from "../../packages/cli/src/mcp/register.ts";
 import { isCliOnlyCommand } from "../../packages/commands/src/cli-only.ts";
 import { getCommandDefinitions } from "../../packages/commands/src/definitions.ts";
 import { getCommandSchemas } from "../../packages/commands/src/families/schema.ts";
@@ -623,11 +623,15 @@ describe("folded tool schema measurement", () => {
     const result = await prepareManifest(prepareArgs(setupMemory(), makeSubprocessSpy()));
     expect(result.exit).toBe(0);
 
-    const definitions = getCommandDefinitions().filter((definition) => !isCliOnlyCommand(definition.id));
+    const definitions = getCommandDefinitions();
     const descriptors = new Map(getCommandSchemas(definitions).map((descriptor) => [descriptor.id, descriptor]));
+    // see packages/cli/src/mcp/register.ts (cliOnlyFoldMember) — a CLI-only
+    // command publishes its action with no fields, and the measurement folds it
+    // exactly as registration does.
     const published = foldFamilyTools(
-      definitions.map((definition) =>
-        publishedFoldMember(definition, descriptors.get(definition.id)!, MEASURED_CONNECTION_BASIS).member),
+      definitions.map((definition) => isCliOnlyCommand(definition.id)
+        ? cliOnlyFoldMember(definition)
+        : publishedFoldMember(definition, descriptors.get(definition.id)!, MEASURED_CONNECTION_BASIS).member),
     );
     const publishedBytes = measureFoldedToolSchemaBytes(published.map(publishedTriple));
     expect(result.manifest!.toolSchemaBytes).toEqual({

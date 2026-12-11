@@ -80,6 +80,22 @@ describe("recovery executability", () => {
     expect(recoveryFailure("Run mstar session recover --workflow <workflow-id> --reason <text> --operation <id>, then bind.", recoverGrammar)).toBeUndefined();
   });
 
+  test("does not read an action word inside a multi-token verb path as a second command", () => {
+    const restoreGrammar: CliGrammar = {
+      ...grammar,
+      verbs: new Set([...grammar.verbs, "store collaboration restore"]),
+      flagsByVerb: new Map([...grammar.flagsByVerb, ["store collaboration restore", new Set(["--harness", "--backup"])]]),
+      optionsByVerb: new Map([...grammar.optionsByVerb, ["store collaboration restore", [
+        { flags: ["--harness"], required: true, takesValue: true },
+        { flags: ["--backup"], required: true, takesValue: true },
+      ]]]),
+    };
+    expect(recoveryFailure("Run mstar store collaboration restore --harness <path> --backup <path> from a shell.", restoreGrammar)).toBeUndefined();
+    // see scripts/lint-refusal-quality.ts (recoveryFailure) — the same word
+    // outside a declared verb path still has to parse as one.
+    expect(recoveryFailure("Run mstar store collaboration restore-raised --harness <path> from a shell.", restoreGrammar)).toMatch(/absent from the help grammar/);
+  });
+
   test("does not end a candidate at the dot inside a path value", () => {
     const surface = extractCliGrammar();
     expect(recoveryFailure("Run mstar plan complete --workflow wf --plan p --file /tmp/evidence.json --bogus", surface)).toMatch(/unsupported option --bogus/);
