@@ -1,10 +1,11 @@
 /**
- * CLI `mstar iteration register` — active registration input contract plus the
+ * CLI `mstar iteration run` — active registration input contract plus the
  * registered-plan path resolver contract.
  *
- * The CLI test uses a real active harness and a valid row registration payload;
- * the resolver cases call the engine's shared resolver directly, which is the
- * contract that canonicalizes absolute and harness-relative plan pointers.
+ * The CLI test uses a real active harness and a reviewed compass declaring its
+ * plan rows; the resolver cases call the engine's shared resolver directly,
+ * which is the contract that canonicalizes absolute and harness-relative plan
+ * pointers.
  */
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
@@ -43,38 +44,13 @@ function jsonOf(result: RunResult): Record<string, unknown> {
 }
 
 
-async function rootToken(harness: string): Promise<string> {
-  return (await readExecutionAuthority({ harnessDir: harness })).token;
+function jsonOf(result: RunResult): Record<string, unknown> {
+  try {
+    return JSON.parse(result.stdout) as Record<string, unknown>;
+  } catch {
+    throw new Error(`expected JSON stdout, got ${JSON.stringify(result.stdout)} (stderr: ${result.stderr})`);
+  }
 }
-
-function registerArgs(harness: string, workflowId: string, file: string, token: string): string[] {
-  return [
-    "iteration",
-    "register",
-    "--workflow",
-    workflowId,
-    "--compass-ref",
-    compassRefFor(workflowId),
-    "--branch-base",
-    "main",
-    "--branch-target-iteration",
-    "main",
-    "--row",
-    JSON.stringify({ id: PLAN_ID, title: "Plan alpha", file }),
-    "--started-at",
-    "2026-09-18T00:00:00.000Z",
-    "--expect",
-    token,
-    "--operation",
-    `register-${workflowId}`,
-    "--harness",
-    harness,
-    "--session-id",
-    `coord-${workflowId}`,
-  ];
-}
-
-
 /**
  * Temp git-backed harness with a plan file under its configured plan root and
  * an initialized active store. Returns the harness plus the canonical path.
@@ -123,7 +99,7 @@ function expectInvalidRegisteredPath(harnessRoot: string, file: string): void {
 }
 
 describe("iteration registration inputs and registered plan paths", () => {
-  test("registers a valid active iteration input with a normalized harness-relative plan path", async () => {
+  test("registers a valid active iteration input with a normalized harness-relative plan pointer", async () => {
     const fixture = setupHarness();
     await initStore(fixture.harness);
     try {
@@ -133,18 +109,19 @@ describe("iteration registration inputs and registered plan paths", () => {
       mkdirSync(dirname(join(fixture.harness, compassRefFor(workflowId))), { recursive: true });
       writeFileSync(
         join(fixture.harness, compassRefFor(workflowId)),
-        `---\niteration_id: ${workflowId}\nstart_date: 2026-09-18\nstatus: active\niteration_base_branch: main\ntarget_branch: main\n---\n`,
+        `---\niteration_id: ${workflowId}\nstart_date: 2026-09-18\nstatus: active\niteration_base_branch: main\ntarget_branch: main\npr_merge_policy: reviewed-bot\nplans:\n  - ${PLAN_ID}\n---\n`,
       );
+      // The compass pointer is harness-relative: registration resolves it, and
+      // the plan row's pointer is resolved from the plan document the same way.
       const result = runCli(
-        registerArgs(fixture.harness, workflowId, `plans/${PLAN_ID}.md`, await rootToken(fixture.harness)),
+        ["iteration", "run", "--compass", compassRefFor(workflowId), "--operation", `register-${workflowId}`, "--harness", fixture.harness, "--session-id", `coord-${workflowId}`],
         fixture.harness,
         identityFor(workflowId),
       );
-      expect(result.exitCode).toBe(0);
+      expect(result.exitCode, result.stderr).toBe(0);
       expect(jsonOf(result)).toMatchObject({
-        command: "iteration.register",
+        command: "iteration.run",
         status: "ok",
-        code: "iteration.register.ok",
         exitCode: 0,
       });
 
@@ -153,9 +130,9 @@ describe("iteration registration inputs and registered plan paths", () => {
       const registered = registration.data.workflows.find((entry) => entry.state.id === workflowId);
       expect(registered?.plans[0]?.plan).toMatchObject({
         id: PLAN_ID,
-        title: "Plan alpha",
+        title: `Plan ${PLAN_ID}`,
         // The registered-plan path contract persists the resolver's canonical
-        // absolute pointer; the caller's relative spelling is accepted input.
+        // absolute pointer; the compass's relative plan root is accepted input.
         file: fixture.planPath,
         status: "Todo",
       });

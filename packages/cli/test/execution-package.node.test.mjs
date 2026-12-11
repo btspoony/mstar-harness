@@ -8,10 +8,9 @@
  * 1. THE BUILT CLI BUNDLE — the CLI package's declared `bin` entrypoint,
  *    built with `bun build --target node`.
  *    It is spawned as a subprocess under the runtime running this test and is
- *    driven through the ACTIVE execution transport: `workflow register`
- *    (write/creation), `plan bind --workflow` (bind), `plan prepare`
- *    (write), `plan show` (read), `plan bind --resume-ref`
- *    (read-only resume) and a `plan progress` write plus its
+ *    driven through the ACTIVE execution transport: `plan run` (admission,
+ *    bind and prepare in one write), `plan status` (read), `workflow resume
+ *    --resume-ref` (read-only resume) and a `plan progress` write plus its
  *    exact retry. Nothing asserts the CLI's own claim alone: the authority is
  *    re-read through the engine's public readers and through `node:sqlite`
  *    directly.
@@ -86,8 +85,9 @@ const HOOK_ENTRY = join(REPO, "hooks", "mstar-write-gate.mjs");
 assert.ok(existsSync(join(REPO, "package.json")), `repository root did not resolve: ${REPO}`);
 assert.ok(existsSync(join(CLI_ROOT, "package.json")), `CLI package root did not resolve: ${CLI_ROOT}`);
 
-const WORKFLOW_ID = "wf-r3-parity";
 const PLAN_ID = "20260921-r3-parity-plan";
+/** `plan run` derives the workflow id from the plan document's own id. */
+const WORKFLOW_ID = PLAN_ID;
 
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";
 const COORDINATOR_ID = "coord-r3";
@@ -356,32 +356,31 @@ test("built CLI runs bind/resume/read/write on a populated execution store (DB-o
   const progressPath = join(fixture.root, "progress.json");
   writeJson(progressPath, { status: "InReview", summary: "r3 assembled-package regression", evidence_paths: [evidencePath] });
 
-  // The creation CAS consumes the ROOT token this store actually reports.
-  const rootToken = (await readExecutionAuthority({ harnessDir: fixture.harness })).token;
-
-  // --- write: workflow creation through the ACTIVE route -------------------
+  // --- write: plan admission through the ACTIVE route ----------------------
+  // One invocation derives the row and pointer from the document, binds the
+  // coordinator session and records the preparation it was given.
   const registered = ok(
     runCli(
       fixture,
       [
-        "workflow",
-        "register",
-        "--workflow",
-        WORKFLOW_ID,
-        "--plan-id",
-        PLAN_ID,
-        "--plan-title",
-        "R3 parity plan",
+        "plan",
+        "run",
         "--plan-file",
         `plans/${PLAN_ID}.md`,
         "--delivery-kind",
         "development",
-        "--branch-source",
+        "--branch-work",
         BRANCH,
         "--branch-target",
         "main",
-        "--expect",
-        rootToken,
+        "--worktree-path",
+        worktreePath,
+        "--working-branch",
+        BRANCH,
+        "--acceptance-gate",
+        "pm-acceptance",
+        "--findings-cleanup",
+        "allow-residual",
         "--operation",
         "register-1",
         "--session-id",
@@ -391,107 +390,50 @@ test("built CLI runs bind/resume/read/write on a populated execution store (DB-o
       ],
       coordinatorIdentity(),
     ),
-    "workflow register",
+    "plan run",
   );
-  assert.equal(registered.command, "workflow.register");
+  assert.equal(registered.command, "plan.run");
   assert.equal(registered.status, "ok");
   assert.equal(registered.data.workflowId, WORKFLOW_ID);
-
-  // --- bind: the trusted local coordinator bootstrap -----------------------
-  const coordinatorToken = await tokenOf(fixture.harness, { workflowId: WORKFLOW_ID });
-  const claimed = ok(
-    runCli(
-      fixture,
-      [
-        "plan",
-        "bind",
-        "--workflow",
-        WORKFLOW_ID,
-        "--expect",
-        coordinatorToken,
-        "--operation",
-        "bind-coordinator",
-        "--harness",
-        fixture.harness,
-        "--session-id",
-        COORDINATOR_ID,
-      ],
-      coordinatorIdentity(),
-    ),
-    "plan bind --workflow",
-  );
-  assert.equal(claimed.command, "plan.bind");
-  assert.equal(claimed.status, "ok");
-  assert.equal(claimed.data.operationId, "bind-coordinator");
-  assert.equal(claimed.data.data.role, "coordinator");
-  assert.equal(claimed.data.data.sessionId, COORDINATOR_ID);
-  assert.equal(claimed.data.data.workflowId, WORKFLOW_ID);
-  const coordinatorWire = encodeExecutionSessionRef(claimed.data.data);
+  assert.equal(registered.data.planId, PLAN_ID);
+  const coordinatorWire = encodeExecutionSessionRef(plainRef(registered.data.binding.data));
   assert.ok(coordinatorWire.startsWith(WIRE_PREFIX), `unexpected session reference ${coordinatorWire}`);
-
-  // --- write: prepare records ordinary revisable execution configuration ----
-  const prePrepareToken = await tokenOf(fixture.harness, { workflowId: WORKFLOW_ID, planId: PLAN_ID });
-  const prepared = ok(
-    runCli(
-      fixture,
-      [
-        "plan",
-        "prepare",
-        "--session-ref",
-        coordinatorWire,
-        "--plan",
-        PLAN_ID,
-        "--worktree-path",
-        worktreePath,
-        "--working-branch",
-        BRANCH,
-        "--acceptance-gate",
-        "pm-acceptance",
-        "--findings-cleanup",
-        "allow-residual",
-        "--expect",
-        prePrepareToken,
-        "--operation",
-        "prepare-1",
-        "--harness",
-        fixture.harness,
-        "--session-id",
-        COORDINATOR_ID,
-      ],
-      coordinatorIdentity(),
-    ),
-    "plan prepare",
-  );
-  assert.equal(prepared.command, "plan.prepare");
-  assert.equal(prepared.status, "ok");
-  assert.equal(prepared.data.data.plan.id, PLAN_ID);
-  assert.equal(prepared.data.data.coordination.prepared.prepared_by, COORDINATOR_ID);
+  assert.equal(registered.data.binding.data.role, "coordinator");
+  assert.equal(registered.data.binding.data.sessionId, COORDINATOR_ID);
+  assert.equal(registered.data.binding.data.workflowId, WORKFLOW_ID);
+  assert.equal(registered.data.preparation.data.plan.id, PLAN_ID);
+  assert.equal(registered.data.preparation.data.coordination.prepared.prepared_by, COORDINATOR_ID);
 
   // --- read: the coordinator's view of the prepared row --------------------
   const viewed = ok(
     runCli(
       fixture,
-      ["plan", "show", "--session-ref", coordinatorWire, "--plan", PLAN_ID, "--harness", fixture.harness, "--session-id", COORDINATOR_ID],
+      ["plan", "status", "--workflow", WORKFLOW_ID, "--plan", PLAN_ID, "--harness", fixture.harness],
       coordinatorIdentity(),
     ),
-    "plan show",
+    "plan status",
   );
-  assert.equal(viewed.command, "plan.show");
+  assert.equal(viewed.command, "plan.status");
   assert.equal(viewed.status, "ok");
-  assert.equal(viewed.data.data.plan.id, PLAN_ID);
-  assert.equal(viewed.data.data.coordination.prepared.prepared_by, COORDINATOR_ID);
+  assert.equal(viewed.data.plan.id, PLAN_ID);
+  assert.equal(viewed.data.prepared.worktreePath, worktreePath);
+  assert.equal(viewed.data.prepared.workingBranch, BRANCH);
 
   // --- read-only resume: an existing reference resumes under this identity --
   const resumed = ok(
-    runCli(fixture, ["plan", "bind", "--resume-ref", coordinatorWire, "--session-id", COORDINATOR_ID], coordinatorIdentity()),
-    "plan bind --resume-ref",
+    runCli(
+      fixture,
+      ["workflow", "resume", "--resume-ref", coordinatorWire, "--session-id", COORDINATOR_ID, "--harness", fixture.harness],
+      coordinatorIdentity(),
+    ),
+    "workflow resume --resume-ref",
   );
-  assert.equal(resumed.command, "plan.bind");
+  assert.equal(resumed.command, "workflow.resume");
   assert.equal(resumed.status, "ok");
-  assert.equal(resumed.data.data.sessionId, COORDINATOR_ID);
-  // A resume is a read: it returns a session reference, not an operation receipt.
-  assert.equal(resumed.data.operationId, undefined);
-  assert.equal(resumed.data.replayed, undefined);
+  assert.equal(resumed.data.workflowId, WORKFLOW_ID);
+  // A resume is a read: it replays the recorded binding, never a new write.
+  assert.equal(resumed.data.replayed, true);
+  assert.equal(resumed.data.steps.bind.data.sessionId, COORDINATOR_ID);
 
   // --- write: the coordinator's progress mutations, then an exact retry -----
   // The ordinary start record first: prepare preserves row status.
@@ -545,7 +487,7 @@ test("built CLI runs bind/resume/read/write on a populated execution store (DB-o
   const workflowAuthority = await readExecutionAuthority({ harnessDir: fixture.harness }, { workflowId: WORKFLOW_ID });
   const currentWorkflow = workflowAuthority.data.workflows.find((entry) => entry.state.id === WORKFLOW_ID);
   assert.ok(currentWorkflow, "the addressed workflow remains in the authority");
-  assert.deepEqual(plainRef(currentWorkflow.coordinator), plainRef(claimed.data.data));
+  assert.deepEqual(plainRef(currentWorkflow.coordinator), plainRef(registered.data.binding.data));
   assert.equal(authority.data.coordination.progress.summary, "r3 assembled-package regression");
   assert.equal(authority.data.coordination.prepared.prepared_by, COORDINATOR_ID);
   assert.equal(progressed.data.storeId, authority.storeId, "the CLI's reported store disagrees with the authority read");
@@ -562,29 +504,20 @@ test("built CLI runs bind/resume/read/write on a populated execution store (DB-o
 test("the store the built CLI wrote is a real node:sqlite authority", async () => {
   const fixture = await makeActiveWorkspace("mstar-r3-sqlite");
   writeText(join(fixture.harness, "plans", `${PLAN_ID}.md`), planFrontMatter(PLAN_ID, "# R3 sqlite plan\n"));
-  const rootToken = (await readExecutionAuthority({ harnessDir: fixture.harness })).token;
   ok(
     runCli(
       fixture,
       [
-        "workflow",
-        "register",
-        "--workflow",
-        WORKFLOW_ID,
-        "--plan-id",
-        PLAN_ID,
-        "--plan-title",
-        "R3 sqlite plan",
+        "plan",
+        "run",
         "--plan-file",
         `plans/${PLAN_ID}.md`,
         "--delivery-kind",
         "development",
-        "--branch-source",
+        "--branch-work",
         BRANCH,
         "--branch-target",
         "main",
-        "--expect",
-        rootToken,
         "--operation",
         "register-1",
         "--session-id",
@@ -594,29 +527,7 @@ test("the store the built CLI wrote is a real node:sqlite authority", async () =
       ],
       coordinatorIdentity(),
     ),
-    "workflow register",
-  );
-  const coordinatorToken = await tokenOf(fixture.harness, { workflowId: WORKFLOW_ID });
-  ok(
-    runCli(
-      fixture,
-      [
-        "plan",
-        "bind",
-        "--workflow",
-        WORKFLOW_ID,
-        "--expect",
-        coordinatorToken,
-        "--operation",
-        "bind-coordinator",
-        "--harness",
-        fixture.harness,
-        "--session-id",
-        COORDINATOR_ID,
-      ],
-      coordinatorIdentity(),
-    ),
-    "plan bind --workflow",
+    "plan run",
   );
 
   // Read the store the CLI actually wrote, straight through node:sqlite.
@@ -658,7 +569,8 @@ test("the store the built CLI wrote is a real node:sqlite authority", async () =
       .prepare("select operation_id from execution_operations where workflow_id = ? order by operation_id")
       .all(WORKFLOW_ID)
       .map((row) => row.operation_id);
-    assert.ok(operations.includes("bind-coordinator"), `the bind's replay key is not recorded: ${JSON.stringify(operations)}`);
+    // `plan run` composes the bind under its own operation id.
+    assert.ok(operations.includes("register-1.bind"), `the bind's replay key is not recorded: ${JSON.stringify(operations)}`);
   } finally {
     db.close();
   }
