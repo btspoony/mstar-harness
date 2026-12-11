@@ -1077,20 +1077,51 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[]
  * one ancestry read answers "did the whole chain land" without the engine
  * authoring a per-layer inventory it cannot derive.
  *
- * Only a merge/fast-forward, an exact-tree squash, or a reconciliation merge
- * proves it. The plan branch's patch-equivalence and recorded-commit proofs
- * exist for provider squash/rebase, which no iteration declares (`delivery`
- * accepts `compound|merge`, §1); an iteration instead accepts a non-merge
- * commit on the target's first-parent line from the fork whose tree equals the
- * delivery tip. When the target advances after the accepted line landed, a
- * reconciliation merge of the current target into the delivery line is the
- * third proof: the tip contains the target AND carries its exact tree, so it
- * adds no content — an unrelated side branch sharing that tree has no target
- * ancestor and still refuses. A chain top with none of these associations is
- * the honest answer that the chain is still open, so the close refuses while
- * the iteration stays `running` and a partially merged stack discloses only
- * what did land.
+ * An ancestor tip proves it directly. Otherwise one of three content routes
+ * does: a non-merge target first-parent commit from the fork carrying the tip's
+ * exact tree (a provider squash); the tip carrying the current target's exact
+ * tree (a reconciliation merge); or a normal merge landing whose target contains
+ * the accepted snapshot. Every content route also requires the accepted
+ * snapshot's CONTENT on the target — each path `acceptedFork..accepted` changed
+ * carries the same blob/mode at the target tip, and a deleted path is absent —
+ * so independent target work is allowed while a delivery that deleted or changed
+ * a delivered path refuses. A chain top with none of these associations is the
+ * honest answer that the chain is still open, so the close refuses while the
+ * iteration stays `running` and a partially merged stack discloses only what did
+ * land.
  */
+
+/** see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — one path the accepted range changed, as Git named it (no rename detection). */
+function acceptedRangeEntries(
+  checkout: string,
+  from: string,
+  to: string,
+): Array<{ status: string; path: string }> | undefined {
+  const out = gitRead(checkout, ["diff", "--name-status", "-z", "--no-renames", from, to]);
+  if (out === undefined) return undefined;
+  const parts = out.split("\0");
+  const entries: Array<{ status: string; path: string }> = [];
+  for (let index = 0; index + 1 < parts.length; index += 2) {
+    const status = parts[index]!;
+    if (status === "") continue;
+    entries.push({ status: status.slice(0, 1), path: parts[index + 1]! });
+  }
+  return entries;
+}
+
+/** see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the tree entry one commit carries at a path: its mode and object id. */
+function treeEntryAt(checkout: string, commit: string, path: string): { mode: string; object: string } | undefined {
+  const out = gitRead(checkout, ["ls-tree", "-z", commit, "--", path]);
+  if (out === undefined || out === "") return undefined;
+  const tab = out.indexOf("\t");
+  if (tab < 0) return undefined;
+  const [mode, type, object] = out.slice(0, tab).split(" ");
+  if (mode === undefined || object === undefined) return undefined;
+  // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a gitlink names a commit object; comparing its id still makes a submodule change content.
+  if (type !== "blob" && type !== "commit") return undefined;
+  return { mode, object };
+}
+
 function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResult[] {
   const workflowId = isNonEmptyString(snapshot.id) ? snapshot.id : "<unknown>";
   const branch = isPlainObject(snapshot.branch) ? snapshot.branch : {};
@@ -1161,11 +1192,10 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
   const targetTree = gitRead(checkout, ["rev-parse", `${target}^{tree}`]);
   const tipTree = gitRead(checkout, ["rev-parse", `${tip}^{tree}`]);
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a
-  // non-ancestor proof is only complete when the ACCEPTED snapshot itself reached
-  // the target at or after the accepted/target fork: the target itself, that fork
-  // commit, or a later first-parent commit carrying the accepted tree. Without
-  // that bound, an old pre-fork target tree, or a conflict resolution that DROPS
-  // delivered content, would sit on a tip tree equal to the target's and prove nothing.
+  // content route is complete when the ACCEPTED snapshot's CONTENT is on the target:
+  // every path the accepted range changed carries the same blob/mode at the target
+  // tip, and a deleted path is absent there. Unrelated target changes are allowed;
+  // the identical-tree and unchanged-range answers are cheap positives.
   const acceptedLanded = (): boolean => {
     const acceptedTree = gitRead(checkout, ["rev-parse", `${accepted}^{tree}`]);
     if (acceptedTree === undefined) return false;
@@ -1173,22 +1203,41 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
     const acceptedFork = gitRead(checkout, ["merge-base", target, accepted]);
     if (acceptedFork === undefined) return false;
     if (gitRead(checkout, ["rev-parse", `${acceptedFork}^{tree}`]) === acceptedTree) return true;
-    const landedTrees = gitRead(checkout, ["log", "--first-parent", "--format=%T", `${acceptedFork}..${target}`]);
-    return landedTrees !== undefined && landedTrees.split("\n").includes(acceptedTree);
+    const entries = acceptedRangeEntries(checkout, acceptedFork, accepted);
+    if (entries === undefined) return false;
+    for (const entry of entries) {
+      const carried = treeEntryAt(checkout, target, entry.path);
+      if (entry.status === "D") {
+        if (carried !== undefined) return false;
+        continue;
+      }
+      const delivered = treeEntryAt(checkout, accepted, entry.path);
+      if (delivered === undefined || carried === undefined) return false;
+      if (carried.mode !== delivered.mode || carried.object !== delivered.object) return false;
+    }
+    return true;
   };
-  // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a
-  // delivery tip whose tree equals the CURRENT target is a direct content proof
-  // when the accepted snapshot itself landed at or after the accepted/target fork:
-  // a normal merge-commit landing plus a recorded same-tree successor closes here,
-  // with no squash and no target ancestor required. A pre-fork old tree, a
-  // dropped-content resolution or an unrelated side branch still refuses.
-  if (targetTree !== undefined && tipTree !== undefined && targetTree === tipTree) {
+  // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the tip
+  // carries the CURRENT target's exact tree (a reconciliation merge or a recorded
+  // same-tree successor); a side branch sharing that tree has no target ancestor and
+  // is not this delivery's landing.
+  const targetAncestorOfTip = gitIsAncestor(checkout, target, tip);
+  if (targetTree !== undefined && tipTree !== undefined && targetTree === tipTree && targetAncestorOfTip) {
     if (acceptedLanded()) return [];
     return mergeUnproven(
-      `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} carries ${targetBranch} (${target})'s exact tree, but the accepted delivery result ${accepted} did not land on ${targetBranch}'s first-parent history at or after the accepted/target fork, so the delivered content is not on the target`,
+      `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} carries ${targetBranch} (${target})'s exact tree, but the accepted delivery content is not carried by ${targetBranch}, so the delivered paths were dropped`,
       `Restore the accepted delivery content on ${targetBranch} and land it again through the provider, then retry; if the chain genuinely cannot land, ${stopped}.`,
     );
   }
+  // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a normal
+  // merge landing: the tip carries the accepted snapshot, the target strictly contains that
+  // snapshot, and the target carries every delivered path, so independent target work before
+  // the landing still closes, with or without a recorded same-tree successor.
+  const acceptedTreeForRoute = gitRead(checkout, ["rev-parse", `${accepted}^{tree}`]);
+  if (
+    accepted !== target && tipTree !== undefined && acceptedTreeForRoute === tipTree &&
+    gitIsAncestor(checkout, accepted, target) && acceptedLanded()
+  ) return [];
   const fork = gitRead(checkout, ["merge-base", target, tip]);
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — only a
   // mainline commit can carry the squash: a side branch's snapshot is not this delivery, and a

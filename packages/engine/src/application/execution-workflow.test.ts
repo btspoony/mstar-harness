@@ -1806,6 +1806,54 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
   });
 
+  test("a normal merge landing closes when the target advanced independently", async () => {
+    const fixture = await workflowFixture("iteration-merge-progress", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    const accepted = publishDeliveryRef(fixture);
+    seedDeliveryHeadRef(fixture);
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — independent
+    // target work before the landing must not break the content proof.
+    writeText(join(fixture.repoRoot, "target.txt"), "target work\n");
+    runGit(["add", "-A"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target work"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a recorded
+    // same-tree successor keeps the delivery line current without a squash.
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
+    publishDeliveryRef(fixture);
+    expect(gitStatus(["diff", "--quiet", accepted, "main"], fixture.repoRoot)).toBe(1);
+
+    const closed = await workflowMutation(fixture, "op-iteration-merge-progress-close", {
+      kind: "lifecycle",
+      status: "completed",
+      reason: "the merge landing carries the delivered paths",
+    });
+    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+  });
+
+  test("a normal merge landing closes directly without a recorded successor", async () => {
+    const fixture = await workflowFixture("iteration-merge-direct", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    publishDeliveryRef(fixture);
+    seedDeliveryHeadRef(fixture);
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the landing
+    // merge itself is an ancestor of the target, so no successor is needed.
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
+
+    const closed = await workflowMutation(fixture, "op-iteration-merge-direct-close", {
+      kind: "lifecycle",
+      status: "completed",
+      reason: "the landing merge contains the accepted tip",
+    });
+    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+  });
+
   test("an iteration close accepts a landing that sits exactly on the delivery/target fork", async () => {
     const fixture = await workflowFixture("iteration-fork-landing", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
@@ -1868,7 +1916,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       workflowMutation(fixture, "op-iteration-reconcile-side-close", { kind: "lifecycle", status: "completed", reason: "done" }),
     );
     expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
-    expect(JSON.stringify(refused.details)).toContain("did not land on main's first-parent history at or after the accepted/target fork");
+    expect(JSON.stringify(refused.details)).toContain("no non-merge commit on main's first-parent line after the fork carries the same tree");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 
@@ -1900,7 +1948,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       workflowMutation(fixture, "op-iteration-reconcile-dropped-close", { kind: "lifecycle", status: "completed", reason: "done" }),
     );
     expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
-    expect(JSON.stringify(refused.details)).toContain("did not land on main's first-parent history at or after the accepted/target fork");
+    expect(JSON.stringify(refused.details)).toContain("the accepted delivery content is not carried by main");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 
@@ -1949,7 +1997,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       workflowMutation(fixture, "op-iteration-prefork-tree-close", { kind: "lifecycle", status: "completed", reason: "done" }),
     );
     expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
-    expect(JSON.stringify(refused.details)).toContain("did not land on main's first-parent history at or after the accepted/target fork");
+    expect(JSON.stringify(refused.details)).toContain("the accepted delivery content is not carried by main");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 
@@ -1984,7 +2032,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 
-  test("a recorded close delta does not let a dropped accepted snapshot close", async () => {
+  test("a recorded close delta does not let a reconciliation that drops a delivered path close", async () => {
     const fixture = await workflowFixture("iteration-delta-dropped", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
@@ -1992,11 +2040,15 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
     const accepted = publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
-    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the first
-    // close delta preserves the accepted floor.
-    writeText(join(fixture.integrationPath, "other.txt"), "other content\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "close successor"], fixture.integrationPath);
+    writeText(join(fixture.repoRoot, "target.txt"), "target work\n");
+    runGit(["add", "-A"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target work"], fixture.repoRoot);
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the recorded
+    // successor reconciles that target and DROPS the delivered path, so its tree equals the
+    // target's tree.
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "--no-commit", "main"], fixture.integrationPath);
+    runGit(["rm", "-q", "-f", "layer.txt"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "reconcile by dropping the delivered path"], fixture.integrationPath);
     const successor = headOf(fixture.integrationPath);
     const closeRef = `iteration-stack/${WORKFLOW_ID}/s2`;
     runGit(["update-ref", `refs/heads/${closeRef}`, successor], fixture.repoRoot);
@@ -2006,35 +2058,15 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     });
     const stored = (recorded.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery as Record<string, unknown>;
     expect(stored.accepted_floor).toEqual({ head_ref: DELIVERY_REF, head_sha: accepted });
-    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a later
-    // delta keeps the original floor.
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "second close successor"], fixture.integrationPath);
-    const secondRef = `iteration-stack/${WORKFLOW_ID}/s3`;
-    const second = publishDeliveryRef(fixture, secondRef);
-    const advanced = await workflowMutation(fixture, "op-delta-dropped-record-2", {
-      kind: "delivery",
-      delivery: { delivery_close: { base_sha: successor, result_sha: second, layer_ref: secondRef } },
-    });
-    const kept = (advanced.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery as Record<string, unknown>;
-    expect(kept.accepted_floor).toEqual({ head_ref: DELIVERY_REF, head_sha: accepted });
-    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the target
-    // carries the successor tree, never the accepted snapshot.
-    const successorTree = execFileSync("git", ["rev-parse", `${second}^{tree}`], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
-    const carried = execFileSync(
-      "git",
-      ["-c", "user.email=t@t", "-c", "user.name=t", "commit-tree", successorTree, "-p", "main", "-m", "target carries the successor tree"],
-      { cwd: fixture.repoRoot, encoding: "utf8" },
-    ).trim();
-    runGit(["update-ref", "refs/heads/main", carried], fixture.repoRoot);
-    expect(gitStatus(["diff", "--quiet", second, "main"], fixture.repoRoot)).toBe(0);
-    expect(gitStatus(["diff", "--quiet", accepted, "main"], fixture.repoRoot)).toBe(1);
+    expect(gitStatus(["diff", "--quiet", successor, "main"], fixture.repoRoot)).toBe(0);
+    expect(gitStatus(["merge-base", "--is-ancestor", "main", successor], fixture.repoRoot)).toBe(0);
 
     const before = await workflowFootprint(fixture.context);
     const refused = await refusalOf(() =>
       workflowMutation(fixture, "op-delta-dropped-close", { kind: "lifecycle", status: "completed", reason: "done" }),
     );
     expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
-    expect(JSON.stringify(refused.details)).toContain("did not land on main's first-parent history at or after the accepted/target fork");
+    expect(JSON.stringify(refused.details)).toContain("the accepted delivery content is not carried by main");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 
