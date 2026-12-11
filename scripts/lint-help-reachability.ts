@@ -100,7 +100,7 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
     const kind = ts.isFunctionLike(node) ? "function" : ts.isBlock(node) ? "block" : undefined;
     const scope: Scope = kind ? { parent: inherited, kind, declarations: new Map() } : inherited;
     scopeByNode.set(node, scope);
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
       let target = scope;
       if (!(node.parent.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let))) {
         while (target.parent && target.kind === "block") target = target.parent;
@@ -330,14 +330,14 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
       if (ts.isIdentifier(node)) {
         const scope = scopeByNode.get(node);
         const local = resolveLocalDeclaration(scope, node.text);
-        if (local?.initializer !== undefined) {
-          if ((local.parent.flags & ts.NodeFlags.Const) === 0 || seen.has(local)) return false;
+        if (local !== undefined) {
+          if (local.initializer === undefined || (local.parent.flags & ts.NodeFlags.Const) === 0 || seen.has(local)) return false;
           return referencesDeferred(local.initializer, new Set(seen).add(local));
         }
         if (hasParameterShadow(node, node.text)) return deferredParameters.has(node.text);
         const declaration = resolveDeclaration(scope, node.text);
-        if (declaration?.initializer !== undefined) {
-          if ((declaration.parent.flags & ts.NodeFlags.Const) === 0 || seen.has(declaration)) return false;
+        if (declaration !== undefined) {
+          if (declaration.initializer === undefined || (declaration.parent.flags & ts.NodeFlags.Const) === 0 || seen.has(declaration)) return false;
           return referencesDeferred(declaration.initializer, new Set(seen).add(declaration));
         }
         return deferredParameters.has(node.text);

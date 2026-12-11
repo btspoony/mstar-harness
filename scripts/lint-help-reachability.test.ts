@@ -379,6 +379,17 @@ describe("help reachability lint", () => {
     expect(scanRecoveryText(envelope("Run mstar persist get review --key k"), "packages/engine/src/fixture.ts", surface)).toEqual([]);
   });
 
+  test("fails closed when a declared-then-assigned local shadows the wrapper parameter", () => {
+    const source = `
+      export function refused(verb: string) {
+        let verb: string;
+        verb = "workflow";
+        return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: \`Run mstar \${verb} --resume\` });
+      }
+    `;
+    expect(scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+  });
+
   test("fails closed when a nested block shadows the deferred wrapper parameter", () => {
     const source = `
       export function refused(verb: string) {
