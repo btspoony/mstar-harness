@@ -412,10 +412,21 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         if (matches.length === 0) {
           return refused(id, "coordination.plan-not-found", `plan ${input.plan} is not a row of any selected workflow`, "Read the registered workflows with mstar status validate, then pass the owning --workflow and --plan.", { plan_id: input.plan });
         }
-        if (matches.length > 1) {
-          return refused(id, "plan.status-ambiguous", `plan ${input.plan} resolves to ${matches.length} workflows`, "Read one of them with mstar plan status --workflow <workflow-id> --plan <plan-id>; the read never picks the most recent workflow.", { workflows: matches.map((workflow) => workflow.state.id) });
+        // A lawful iteration row beside its plan owner is not ambiguity: the read
+        // selects the single plan-type owner, exactly as the shared admission
+        // does. More than one plan owner, or several iteration-only matches,
+        // stays a refusal.
+        // see packages/engine/src/domains/workflow/execution-store.ts
+        let workflow = matches.length === 1 ? matches[0]! : undefined;
+        if (workflow === undefined) {
+          const planOwners = matches.filter((candidate) => candidate.state.type === "plan");
+          if (planOwners.length === 1) {
+            workflow = planOwners[0]!;
+          } else {
+            const refusedIds = (planOwners.length > 1 ? planOwners : matches).map((candidate) => candidate.state.id);
+            return refused(id, "plan.status-ambiguous", `plan ${input.plan} resolves to ${refusedIds.length} workflows`, "Read one of them with mstar plan status --workflow <workflow-id> --plan <plan-id>; the read never picks the most recent workflow.", { workflows: refusedIds });
+          }
         }
-        const workflow = matches[0]!;
         const plan = planRowOf(workflow, input.plan)!;
         const findings = await findingsCleanupGate({ harnessDir: resolved.root }, input.plan, input.mode === undefined ? undefined : { mode: input.mode })
           .then((gate) => gate.ok

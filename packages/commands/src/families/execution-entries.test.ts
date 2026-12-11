@@ -477,6 +477,11 @@ describe("the independent-review regressions", () => {
     const ran = await runPlan(world);
     expect(ran.status).toBe("ok");
     expect(okData(ran)).toMatchObject({ workflowId: PLAN, planId: PLAN });
+    // The read applies the same ownership rule: the iteration row beside its
+    // plan owner resolves to the plan workflow, not "ambiguous".
+    // see packages/engine/src/domains/workflow/execution-store.ts
+    const status = await executeCommand("plan.status", { plan: PLAN, harness: world.harness }, { ...context(false), cwd: world.base });
+    expect(okData(status)).toMatchObject({ workflowId: PLAN, plan: { id: PLAN } });
   });
 
   test("iteration row then plan.run lets plan.done resolve the plan owner without --workflow", async () => {
