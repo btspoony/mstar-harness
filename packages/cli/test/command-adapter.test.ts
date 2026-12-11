@@ -716,6 +716,16 @@ describe("generated CLI adapter", () => {
     expect(paths).toEqual(expect.arrayContaining(["branch", "facts=true|assignment|role|requestKind"]));
   });
 
+  test("an Assignment refuses an empty request-kind list as foreign to its mode", async () => {
+    const result = await run(["roles", "direct", "--assignment", "/tmp/assignment.md", "--request-kind", ""]);
+    expect(result.status).toBe(2);
+    const envelope = JSON.parse(result.stdout) as {
+      details?: { diagnostics?: Array<{ code: string; path?: string }> };
+    };
+    const paths = (envelope.details?.diagnostics ?? []).map((diagnostic) => diagnostic.path);
+    expect(paths).toContain("assignment|requestKind");
+  });
+
   test("unknown options map to a usage envelope and exit 2", async () => {
     const result = await run(["schema", "CaptureInput", "--nope"]);
     expect(result.status).toBe(2);

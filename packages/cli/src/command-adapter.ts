@@ -318,13 +318,13 @@ function scanArgv(
     if (foreignName !== "" && !foreign.some((entry) => entry.name === foreignName)) {
       foreign.push({ name: foreignName, index, token: foreignToken });
     }
-    // see packages/cli/src/command-adapter.ts (mapParserError) - a sibling
-    // option's declared arity decides whether its operand is consumed; an
-    // option unknown to every definition consumes a token only after every
-    // declared positional slot is filled.
+    // see packages/cli/src/command-adapter.ts (mapParserError) - an inline
+    // `--name=value` already carries its operand; otherwise a sibling option's
+    // declared arity decides, and an option unknown to every definition
+    // consumes a token only after every declared positional slot is filled.
     const sibling = siblingTakesValue?.(foreignToken);
     const positionalSlotsFilled = !variadicPositional && argumentTokens.length >= definition.cli.arguments.length;
-    const consumesOperand = sibling === true || (sibling === undefined && positionalSlotsFilled);
+    const consumesOperand = !token.includes("=") && (sibling === true || (sibling === undefined && positionalSlotsFilled));
     if (consumesOperand && argv[index + 1] !== undefined && !argv[index + 1]!.startsWith("-")) index++;
   }
   const variadic = definition.cli.arguments.find((argument) => argument.variadic);

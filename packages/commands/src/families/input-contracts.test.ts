@@ -208,6 +208,10 @@ describe("owned support-family input contracts", () => {
       expect(emptyKind.status).toBe("usage");
       expect(diagnosticPaths(emptyKind)).toContain("facts=true|assignment|role|requestKind");
 
+      const assignmentWithEmptyKind = await executeCommand("roles.direct", { assignment: join(root, "assignment.md"), requestKind: [] }, invocation(cwd));
+      expect(assignmentWithEmptyKind.status).toBe("usage");
+      expect(diagnosticPaths(assignmentWithEmptyKind)).toContain("assignment|requestKind");
+
       // see packages/commands/src/families/validation.impl.ts (roles.direct) - explicit role keeps its precedence beside a request kind.
       const explicit = await executeCommand("roles.direct", { role: "code-reviewer", requestKind: ["review"] }, invocation(cwd));
       expect(explicit.code).not.toBe("command.invalid-input");
