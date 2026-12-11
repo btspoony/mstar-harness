@@ -771,6 +771,11 @@ describe("the independent-review regressions", () => {
     // see packages/commands/src/families/execution-entries.ts
     const refusedOperation = await executeCommand("plan.done", { plan: PLAN, operation: "done-recover", file: evidence, harness: world.harness }, { ...context(), sessionId: "recovery-session", cwd: world.base });
     expect(refusedOperation).toMatchObject({ status: "usage" });
+    // Dropping both flags cannot turn the same actor's historical read into an
+    // authorized one either.
+    // see packages/commands/src/families/execution-entries.ts
+    const refusedHistorical = await executeCommand("plan.done", { plan: PLAN, file: evidence, harness: world.harness }, { ...context(), sessionId: "recovery-session", cwd: world.base });
+    expect(refusedHistorical).toMatchObject({ status: "usage" });
   });
 
   test("plan.done refuses a leaf before any replay or read", async () => {

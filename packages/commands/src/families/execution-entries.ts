@@ -540,8 +540,6 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           if ((activeOwners.length === 0 || input.workflow !== undefined) && preRoot !== null) {
             const state = await readExecutionState({ harnessDir: preRoot }).then((read) => read.data).catch(() => undefined);
             if (state !== undefined) {
-              const terminal = [...(state.terminalUnregistered ?? []), ...(state.terminalAdoptions ?? [])]
-                .filter((entry) => entry.status === "completed");
               const candidates: Array<{ workflowId: string; plan: Record<string, unknown>; coordination: Record<string, unknown>; adopted: boolean; actorSessionId?: string }> = [];
               const terminalWithSource = [
                 ...(state.terminalUnregistered ?? []).map((entry) => ({ entry, adopted: false as const })),
@@ -592,8 +590,11 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
                 const authorizedActor = (sessionId: string | undefined): boolean =>
                   typeof sessionId === "string"
                   && (sessionId === completedBy || (replay.adopted && replay.actorSessionId !== undefined && sessionId === replay.actorSessionId));
-                const authority = await readExecutionState({ harnessDir: preRoot });
+                if (!authorizedActor(context.sessionId)) {
+                  return usage(id, "the caller is not the recorded completer or adopted session of this terminal completion");
+                }
                 if (input.sessionRef !== undefined) {
+                  const authority = await readExecutionState({ harnessDir: preRoot });
                   const ref = decodeExecutionSessionRef(input.sessionRef);
                   if (ref.workflowId !== replay.workflowId || ref.storeId !== authority.storeId || ref.epoch !== authority.epoch
                     || ref.sessionId !== context.sessionId || !authorizedActor(ref.sessionId)) {
@@ -609,9 +610,6 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
                   const recordedDoneOperation = typeof recordedCompletion?.operation_id === "string" ? recordedCompletion.operation_id : undefined;
                   if (recordedDoneOperation !== input.operation) {
                     return usage(id, "operation is not the recorded completion of this terminal workflow; omit it or pass the completed operation id");
-                  }
-                  if (!authorizedActor(context.sessionId)) {
-                    return usage(id, "the caller is not the recorded completer or adopted session of this terminal completion");
                   }
                 }
                 const recorded = replay.coordination.completion ?? null;
