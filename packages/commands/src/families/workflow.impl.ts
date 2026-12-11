@@ -105,7 +105,7 @@ async function workflowNext(id: string, workflowId: unknown, data: unknown, call
   // held: the bind is lawful only for an identified caller the store does not
   // already bind elsewhere.
   // see packages/engine/src/domains/workflow/execution-store.ts (bindExecutionSession)
-  if (id === "workflow.register" || id === "workflow.reopen") {
+  if (id === "plan.run" || id === "workflow.resume") {
     // A different LIVE holder keeps the seat across a reopen: only recovery replaces it.
     // see packages/engine/src/application/execution-workflow.ts (reopenExecutionWorkflow preserves the coordinator binding)
     const held = (data as { data?: { workflows?: Array<{ state?: { id?: unknown }; coordinator?: { sessionId?: unknown } | null }> } } | null)
@@ -114,7 +114,7 @@ async function workflowNext(id: string, workflowId: unknown, data: unknown, call
     // No projection means no live seat: adoption kept the former holder's
     // revoked row, which the bind and the creator fence both refuse.
     // see packages/engine/src/domains/workflow/execution-store.ts (adoptTerminalWorkflow revokes the holder row)
-    const revoked = id === "workflow.reopen" && (held === undefined || held === "")
+    const revoked = id === "workflow.resume" && (held === undefined || held === "")
       ? await recordedHolder(call, workflow)
       : undefined;
     // Lawful from a distinct replacement identity, states a NEW --session-id.
@@ -140,27 +140,27 @@ async function workflowNext(id: string, workflowId: unknown, data: unknown, call
   // Adoption terminalizes a never-closed header to stopped, and only a completed
   // header admits the unregistered close replay.
   // see packages/engine/src/domains/workflow/execution-store.ts (adoptTerminalWorkflow)
-  if (id === "workflow.adopt-terminal") {
+  if (id === "workflow.resume") {
     return scopedNext([status === "failed" || status === "stopped"
-      ? ["mstar", "workflow", "reopen", "--workflow", workflow, "--reason", "<text>"]
-      : ["mstar", "status", "workflow-close", "--workflow", workflow, "--reason", "<text>"]], scope);
+      ? ["mstar", "workflow", "resume", "--workflow", workflow, "--reason", "<text>"]
+      : ["mstar", "workflow", "close", "--workflow", workflow, "--reason", "<text>"]], scope);
   }
   switch (status) {
     case "running":
-      return scopedNext([["mstar", "plan", "show", "--workflow", workflow, "--plan", "<plan-id>"]], scope);
+      return scopedNext([["mstar", "plan", "status", "--workflow", workflow, "--plan", "<plan-id>"]], scope);
     case "paused":
       // A paused lifecycle is resumed; a plan read on it is refused anyway.
       // see packages/engine/src/application/execution-workflow.ts (assertRunningWorkflow)
-      return scopedNext([["mstar", "workflow", "lifecycle", "--workflow", workflow, "--status", "running", "--reason", "<text>"]], scope);
+      return scopedNext([["mstar", "workflow", "resume", "--workflow", workflow, "--reason", "<text>"]], scope);
     case "failed":
     case "stopped":
-      return scopedNext([["mstar", "workflow", "reopen", "--workflow", workflow, "--reason", "<text>"]], scope);
+      return scopedNext([["mstar", "workflow", "resume", "--workflow", workflow, "--reason", "<text>"]], scope);
     case "completed": {
       // The closed header's own kind and anchors decide what its replacement
       // must restate; a bare register refuses an incomplete declaration.
       // see packages/engine/src/domains/workflow/workflow.ts (assertDeliveryRegistrationCoherence)
       const facts = await closedReplacementFacts(call.context.cwd, call.harness, workflow === "<workflow-id>" ? undefined : workflow);
-      return scopedNext([replacementRegistrationArgv("<new-workflow-id>", facts)], scope);
+      return scopedNext([replacementRegistrationArgv(facts)], scope);
     }
     default:
       return undefined;
@@ -168,7 +168,7 @@ async function workflowNext(id: string, workflowId: unknown, data: unknown, call
 }
 
 // see packages/engine/src/application/execution-workflow.ts (reopenExecutionWorkflow guards): the continuation keys on the structured cause, and undefined means the repair is not argv — the recovery states it.
-async function workflowRefusedNext(
+export async function workflowRefusedNext(
   id: string,
   code: string,
   details: Record<string, unknown> | undefined,
@@ -183,8 +183,8 @@ async function workflowRefusedNext(
   // The discard's own refusals: each names a different recovery surface, and
   // none of them is a generic retry of the same verb.
   // see packages/engine/src/domains/workflow/execution-discard.ts (discardRefusal)
-  if (code === "workflow.discard-not-terminal") {
-    return scopedNext([["mstar", "status", "workflow-close", "--workflow", workflow, "--reason", "<text>"]], scope);
+  if (code === "workflow.discard-not-terminal" || code === "workflow.cleanup-not-terminal") {
+    return scopedNext([["mstar", "workflow", "close", "--workflow", workflow, "--reason", "<text>"]], scope);
   }
   if (code === "workflow.discard-promotion-missing") {
     const missing = Array.isArray(details?.missing) ? details.missing.filter((entry): entry is string => typeof entry === "string") : [];
@@ -207,14 +207,14 @@ async function workflowRefusedNext(
     // A failed or stopped lifecycle promoted nothing, so it is discarded directly.
     // see packages/engine/src/domains/workflow/execution-discard.ts (terminalEvidenceRefusal not-completed)
     if (cause === "not-completed") {
-      return scopedNext([["mstar", "workflow", "discard", "--workflow", workflow, "--reason", "<text>"]], scope);
+      return scopedNext([["mstar", "workflow", "cleanup", "--workflow", workflow, "--reason", "<text>"]], scope);
     }
     if (cause === "already-recorded") {
       // see packages/commands/src/families/navigation.ts (terminalRepairStep):
       // absent promotion-gap facts are unknown, never a reason to advertise a write.
       const step = terminalRepairStep(details);
       if (step === "discard") {
-        return scopedNext([["mstar", "workflow", "discard", "--workflow", workflow, "--reason", "<text>"]], scope);
+        return scopedNext([["mstar", "workflow", "cleanup", "--workflow", workflow, "--reason", "<text>"]], scope);
       }
       return step === "retry"
         ? scopedNext([["mstar", "workflow", "evidence", "--workflow", workflow, "--reason", "<text>", "--file", "<absolute-json>"]], scope)
@@ -237,19 +237,17 @@ async function workflowRefusedNext(
   // see scripts/lint-refusal-quality.ts (tokenAlternatives identifier arm)
   const evidenceArgv = (): string[][] =>
     [["mstar", "workflow", "evidence", "--workflow", workflow, "--file", "<absolute-json>"]];
-  const executionPolicyArgv = (): string[][] =>
-    [["mstar", "workflow", "execution-policy", "--workflow", workflow, "--file", "<absolute-json>"]];
   if (code === "workflow.reopen-completed") {
-    return scopedNext([replacementRegistrationArgv("<new-workflow-id>", replacement)], scope);
+    return scopedNext([replacementRegistrationArgv(replacement)], scope);
   }
   // A retired integration anchor is never resurrected; further work registers
   // a replacement under the current shape.
   // see packages/engine/src/application/execution-workflow.ts (workflow.reopen-retired-anchor)
   if (code === "workflow.reopen-retired-anchor") {
-    return scopedNext([replacementRegistrationArgv("<new-workflow-id>", replacement)], scope);
+    return scopedNext([replacementRegistrationArgv(replacement)], scope);
   }
   if (code === "workflow.reopen-not-terminal") {
-    if (details?.status === "paused") return scopedNext([["mstar", "workflow", "lifecycle", "--workflow", workflow, "--status", "running", "--reason", "<text>"]], scope);
+    if (details?.status === "paused") return scopedNext([["mstar", "workflow", "resume", "--workflow", workflow, "--reason", "<text>"]], scope);
     if (details?.status !== "running") return undefined;
     // A running lifecycle needs no reopen, and the seat decides the step: this
     // caller's own held seat takes the bind (which resolves the root this call
@@ -286,7 +284,7 @@ async function workflowRefusedNext(
   if (code === "workflow.register.title-constraint") {
     const title = canonicalTitle(call.register);
     if (title === undefined) return undefined;
-    return scopedNext([registerArgv(workflow, call.register, title)], scope);
+    return scopedNext([registerArgv(call.register)], scope);
   }
   // The delivery-evidence consultation is the workflow close's own gate. Each
   // member the refusal names has its own repair: a registered anchor is
@@ -297,7 +295,7 @@ async function workflowRefusedNext(
     if (details.code === "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE") {
       const missing = Array.isArray(details.missing) ? details.missing.filter((entry): entry is string => typeof entry === "string") : [];
       if (missing.some((entry) => entry.startsWith("completion_policy"))) {
-        return scopedNext([["mstar", "workflow", "lifecycle", "--workflow", workflow, "--status", "failed", "--reason", "<text>"]], scope);
+        return scopedNext([["mstar", "workflow", "close", "--workflow", workflow, "--outcome", "failed", "--reason", "<text>"]], scope);
       }
       // see packages/commands/src/families/navigation.ts (scopedNext): the anchors are
       // emitted at the use site so the continuation is a direct literal.
@@ -310,14 +308,14 @@ async function workflowRefusedNext(
       return scopedNext(evidenceArgv(), scope);
     }
     if (details.code === "PHASE6_DELIVERY_KIND_UNREGISTERED") {
-      return scopedNext([["mstar", "workflow", "lifecycle", "--workflow", workflow, "--status", "failed", "--reason", "<text>"]], scope);
+      return scopedNext([["mstar", "workflow", "close", "--workflow", workflow, "--outcome", "failed", "--reason", "<text>"]], scope);
     }
     return undefined;
   }
   // A close before its rows are Done continues at the row read the refusal names.
   // see packages/engine/src/application/execution-workflow.ts (applyLifecycleTransition)
   if (code === "coordination.invalid-transition" && Array.isArray(details?.not_done)) {
-    return scopedNext([["mstar", "plan", "show", "--workflow", workflow, "--plan", "<plan-id>"]], scope);
+    return scopedNext([["mstar", "plan", "status", "--workflow", workflow, "--plan", "<plan-id>"]], scope);
   }
   // A recovery naming a revoked predecessor is refused while a DIFFERENT live
   // holder owns the workflow: the holder's own reference or an audited recovery
@@ -342,25 +340,24 @@ async function workflowRefusedNext(
       ? [["mstar", "workflow", "evidence", "--workflow", workflow, "--reason", "<text>", "--file", "<absolute-json>"]]
       : evidenceArgv(), scope);
   }
-  if (code === "workflow.execution-policy.file-malformed" || (readFailure && id === "workflow.execution-policy")) return scopedNext(executionPolicyArgv(), scope);
   // The engine refused the SUPPLIED attestation or blocked the activation on
   // it; the same verb without --attestation lets the engine generate the
   // document from its own recorded facts.
   // see packages/engine/src/domains/workflow/execution-store.ts (adoptTerminalWorkflow) and
   // packages/engine/src/application/store-activation.ts (attestationRefusal)
   if (code === "store.attestation-invalid" || code === "store.activation-blocked") {
-    return id === "workflow.reopen"
-      ? scopedNext([["mstar", "workflow", "reopen", "--workflow", workflow, "--reason", "<text>"]], scope)
-      : id === "workflow.adopt-terminal"
-        ? scopedNext([["mstar", "workflow", "adopt-terminal", "--workflow", workflow, "--reason", "<text>"]], scope)
+    return id === "workflow.resume"
+      ? scopedNext([["mstar", "workflow", "resume", "--workflow", workflow, "--reason", "<text>"]], scope)
+      : id === "workflow.resume"
+        ? scopedNext([["mstar", "workflow", "resume", "--adopt", "--workflow", workflow, "--reason", "<text>"]], scope)
         : undefined;
   }
   const attestationRefused = code === `${id}.attestation-unreadable` || code === `${id}.attestation-malformed` || readFailure;
   if (attestationRefused) {
-    return id === "workflow.reopen"
-      ? scopedNext([["mstar", "workflow", "reopen", "--workflow", workflow, "--reason", "<text>"]], scope)
-      : id === "workflow.adopt-terminal"
-        ? scopedNext([["mstar", "workflow", "adopt-terminal", "--workflow", workflow, "--reason", "<text>"]], scope)
+    return id === "workflow.resume"
+      ? scopedNext([["mstar", "workflow", "resume", "--workflow", workflow, "--reason", "<text>"]], scope)
+      : id === "workflow.resume"
+        ? scopedNext([["mstar", "workflow", "resume", "--adopt", "--workflow", workflow, "--reason", "<text>"]], scope)
         : undefined;
   }
   // see packages/engine/src/domains/workflow/execution-store.ts (adoptTerminalWorkflow: omitted --expect derives the revision)
@@ -369,7 +366,7 @@ async function workflowRefusedNext(
     // THAT file and extends its stop list, never an unsigned one the engine would
     // then generate for it.
     // see packages/engine/src/application/store-activation.ts (attestationRefusal)
-    return scopedNext([["mstar", "workflow", "adopt-terminal", "--workflow", workflow, "--reason", "<text>",
+    return scopedNext([["mstar", "workflow", "resume", "--adopt", "--workflow", workflow, "--reason", "<text>",
       ...(call.attestation === undefined ? [] : ["--attestation", call.attestation])]], scope);
   }
   if (code === "execution.header-revision-conflict") {
@@ -382,16 +379,16 @@ async function workflowRefusedNext(
       // see packages/commands/src/families/navigation.ts (statusReadThen)
       return statusReadThen(scope, ["mstar", "workflow", "evidence", "--workflow", workflow, "--reason", "<text>", "--file", "<absolute-json>"]);
     }
-    return scopedNext([id === "workflow.discard"
-      ? ["mstar", "workflow", "discard", "--workflow", workflow, "--reason", "<text>"]
-      : ["mstar", "workflow", "adopt-terminal", "--workflow", workflow, "--reason", "<text>"]], scope);
+    return scopedNext([id === "workflow.cleanup"
+      ? ["mstar", "workflow", "cleanup", "--workflow", workflow, "--reason", "<text>"]
+      : ["mstar", "workflow", "resume", "--adopt", "--workflow", workflow, "--reason", "<text>"]], scope);
   }
   if (code === "collaboration.mode-unavailable") return undefined;
   // A running lifecycle's token is published; a terminal header's is not, so the
   // reopen's own omitted expectation is the only repair.
   // see packages/engine/src/domains/workflow/execution-store.ts (assertExecutionToken)
   if (code === "execution.stale-token") {
-    if (id === "workflow.reopen") return scopedNext([["mstar", "workflow", "reopen", "--workflow", workflow, "--reason", "<text>"]], scope);
+    if (id === "workflow.resume") return scopedNext([["mstar", "workflow", "resume", "--workflow", workflow, "--reason", "<text>"]], scope);
     // The current token is published by `status validate`, which now names the
     // addressed root; a foreign invocation reads that store through --harness.
     // see packages/commands/src/families/navigation.ts (statusRead)
@@ -414,14 +411,14 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
   // workflow id. That is a caller-input refusal with a repair, not an internal
   // fault, so it keeps the register refusal contract instead of the classifier.
   // see packages/engine/src/kernel/path.ts (assertSafePathComponent)
-  if (code === undefined && id === "workflow.register" && message.includes("single safe path component")) {
+  if (code === undefined && id === "plan.run" && message.includes("single safe path component")) {
     return refusalEnvelope({
       command: id,
       status: "refused",
       code: "workflow.invalid-id",
       exitCode: 1,
       message,
-      recovery: "Pass --workflow with a single safe path component ([A-Za-z0-9._-]+, never `..` or a path separator), then rerun `mstar workflow register --workflow <id>`.",
+      recovery: "Pass --workflow with a single safe path component ([A-Za-z0-9._-]+, never `..` or a path separator), then rerun `mstar plan run --plan-file <absolute-plan.md>`.",
     });
   }
   // An uncoded throw carries no family code: the shared classifier owns the
@@ -465,7 +462,7 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
           "adoption settles; the settlement must come from an observer other than the identity being settled."
         : code.startsWith("workflow.discard-")
           ? code === "workflow.discard-not-terminal"
-            ? "Finish the lifecycle through `mstar status workflow-close --workflow <id> --reason <text>`, then retry the discard once the header is terminal and unregistered."
+            ? "Finish the lifecycle through `mstar workflow close --workflow <id> --reason <text>`, then retry the discard once the header is terminal and unregistered."
             : code === "workflow.discard-promotion-missing"
               ? promotionBlockIsRepairable
                 ? "Record the missing development delivery block with `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>` (positive header revision CAS), then retry the discard."
@@ -482,7 +479,7 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
                   : terminalRepairStep(details) === "escalate"
                     ? "The recorded evidence cannot be repaired into a promotion: non-delivery facts (a row status, completion record or registration anchor) still block it, and a terminal header never rewrites them. Preserve the execution store as evidence and escalate to the operator or PM; the repair and the discard stay refused."
                     : terminalRepairStep(details) === "discard"
-                      ? "This terminal header already records `compound`, which is the whole development delivery rule; no replacement document is admissible, so the repair is spent. Proceed with `mstar workflow discard --workflow <id> --reason <text>`, which consumes the recorded evidence."
+                      ? "This terminal header already records `compound`, which is the whole development delivery rule; no replacement document is admissible, so the repair is spent. Proceed with `mstar workflow cleanup --workflow <id> --reason <text>`, which consumes the recorded evidence."
                       : "Remove the recorded optional `merge` from the --file payload and retry the same `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>` supplying the missing `compound`; recorded evidence is preserved."
                 : details?.cause === "unexpected-member" || details?.cause === "missing-compound"
                   ? "Correct the --file payload and retry the same `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>`: only `compound` (and the optional `merge`) is accepted, and `compound` is required."
@@ -494,30 +491,30 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
               ? "Re-read `" + statusValidateCommand + "` for the current header revision and retry the same `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>`, or omit --expect so the engine derives the locked revision."
               : "Run `" + statusValidateCommand + "` and retry with its current header revision, or omit --expect to derive the current revision inside the guarded transaction."
             : code === "execution.adoption-refused" && message.includes("has no header to adopt")
-              ? "The missing header cannot be adopted; create/register a new workflow through `mstar workflow register` with a plan document it can read."
+              ? "The missing header cannot be adopted; create/register a new workflow through `mstar plan run --plan-file <absolute-plan.md>` with a plan document it can read."
               : code === "execution.adoption-refused" && message.includes("already registered")
-                ? "Run `mstar status workflow-close --workflow <id> --reason <text>` through the existing registered-workflow close path under the ACTIVE coordinator holder's binding."
+                ? "Run `mstar workflow close --workflow <id> --reason <text>` through the existing registered-workflow close path under the ACTIVE coordinator holder's binding."
                 : code === "execution.adoption-refused" && message.includes("already has a terminal-adoption record")
                   ? "Read `" + statusValidateCommand + "`; the existing terminal-adoption record is already the close receipt, so no further adoption is needed."
-                  : (id === "workflow.adopt-terminal" || id === "workflow.reopen") &&
+                  : (id === "workflow.resume" || id === "workflow.resume") &&
                       (code === `${id}.attestation-unreadable` ||
                         code === `${id}.attestation-malformed` || posixReadFailure)
-                      ? id === "workflow.reopen"
+                      ? id === "workflow.resume"
                         ? "Correct the --attestation override path, or omit --attestation and let the reopen generate the recovery-scope document from its own recorded facts (operator = the calling session, authorizationRef = the replay id). A supplied document carries version, attestedAt, operator.actor, operator.authorizationRef and a stoppedSessions array (possibly empty); consumers is optional and ignored."
-                        : "Correct the --attestation override path, or omit --attestation and let the adoption generate the settlement document from the addressed ACTIVE holder rows; `mstar schema --command workflow.adopt-terminal` (payload contract adoptionAttestation) publishes the supplied document's structure and semantic constraints."
+                        : "Correct the --attestation override path, or omit --attestation and let the adoption generate the settlement document from the addressed ACTIVE holder rows; `mstar schema --command workflow.resume` (payload contract adoptionAttestation) publishes the supplied document's structure and semantic constraints."
                     : (id === "workflow.evidence" || id === "workflow.execution-policy") &&
                       (code === `${id}.file-malformed` || posixReadFailure)
                       ? (id === "workflow.evidence"
                         ? call.terminalEvidence
                           ? "Correct the absolute JSON path supplied with --file, then retry the same terminal repair: `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>` (positive header revision CAS)."
                           : "Correct the absolute JSON path supplied with --file, then retry mstar workflow evidence --workflow <id> --file <absolute-json>."
-                        : "Correct the absolute JSON path supplied with --file, then retry mstar workflow execution-policy --workflow <id> --file <absolute-json>.")
+                        : "Correct the absolute JSON path supplied with --file, then retry mstar workflow config --workflow <id> --file <absolute-json>.")
                       : code === "store.attestation-invalid" || code === "store.activation-blocked"
-                        ? "The engine refused this supplied attestation. Omit --attestation to use the document the verb generates from its own recorded facts, or correct the file: `mstar schema --command workflow.adopt-terminal` publishes the structural contract and semantic rules; the engine validator remains authoritative. Do not invent operator, consumer-readiness, or stop facts."
+                        ? "The engine refused this supplied attestation. Omit --attestation to use the document the verb generates from its own recorded facts, or correct the file: `mstar schema --command workflow.resume` publishes the structural contract and semantic rules; the engine validator remains authoritative. Do not invent operator, consumer-readiness, or stop facts."
                         : code.startsWith("execution.adoption")
                           ? "Preserve the header and resolve the stated cause; re-read `" + statusValidateCommand + "` before retrying."
-                          : id === "workflow.checkout"
-                            ? "Record a LINKED checkout of this repository that no other owner holds — never the control checkout, this workflow's delivery checkout, a plan row's own checkout or another workflow's active claim. Create one with `git worktree add --detach <fresh-path> <commit>` and retry `mstar workflow checkout --workflow <id> --path <absolute-path> --reason <text>`; to free a path an existing record holds, release that record through the same verb with `--status released` first."
+                          : id === "worktree.register.checkout"
+                            ? "Record a LINKED checkout of this repository that no other owner holds — never the control checkout, this workflow's delivery checkout, a plan row's own checkout or another workflow's active claim. Create one with `git worktree add --detach <fresh-path> <commit>` and retry `mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>`; to free a path an existing record holds, release that record through the same verb with `--status released` first."
                             : undefined;
   let controlRoot: string | null = null;
   try {
@@ -538,7 +535,7 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
         } : {}),
       };
   const supportedRecovery = recovery ?? (code === "workflow.reopen-completed"
-    ? "A completed lifecycle is never reopened and this route has no override: keep its recorded history and register a new lifecycle for further work (mstar workflow register)."
+    ? "A completed lifecycle is never reopened and this route has no override: keep its recorded history and register a new lifecycle for further work (mstar plan run --plan-file <absolute-plan.md>)."
     : code === "workflow.reopen-not-terminal"
       ? "Read `" + statusValidateCommand + "`: only a failed or stopped lifecycle is reopened, and a running or paused one is already active."
       : statusValidateCommand + " against the harness named in details.harness when present.");
@@ -695,25 +692,25 @@ function deliveryAnchorWarnings(deliveryKind: string, base: string | undefined, 
     warnings.push(
       `--branch-work/--branch-target: both were recorded as ${JSON.stringify(work)}, so branch.work === branch.target and the anchors name no delivery PR. ` +
       "--branch-work is the branch the delivery PR comes from, normally the plan's own feature branch; " +
-      "`mstar plan complete` compares it with the plan row's recorded working branch. " +
-      "Either anchor may be the wrong one: if branch.work is the real delivery branch, record the branch it merges into with `mstar workflow delivery-anchors --workflow <id> --branch-target <branch> --reason <text>`; " +
-      "if branch.target is right, record the delivery branch instead with `mstar workflow delivery-anchors --workflow <id> --branch-work <branch> --reason <text>`.",
+      "`mstar plan done` compares it with the plan row's recorded working branch. " +
+      "Either anchor may be the wrong one: if branch.work is the real delivery branch, record the branch it merges into with `mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>`; " +
+      "if branch.target is right, record the delivery branch instead with `mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>`.",
     );
   }
   if (base === work) {
     warnings.push(
       `--branch-base/--branch-work: both were recorded as ${JSON.stringify(work)}, so branch.base === branch.work and the delivery branch is the source of the change. ` +
       "--branch-base is the protected branch the work was created from, not the delivery branch; " +
-      "`mstar plan complete` compares branch.work with the plan row's recorded working branch. " +
-      "Either anchor may be the wrong one: if branch.work is the real delivery branch, record its creation base with `mstar workflow delivery-anchors --workflow <id> --branch-base <branch> --reason <text>`; " +
-      "if branch.base is the real creation base, record the delivery branch instead with `mstar workflow delivery-anchors --workflow <id> --branch-work <branch> --reason <text>`.",
+      "`mstar plan done` compares branch.work with the plan row's recorded working branch. " +
+      "Either anchor may be the wrong one: if branch.work is the real delivery branch, record its creation base with `mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>`; " +
+      "if branch.base is the real creation base, record the delivery branch instead with `mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>`.",
     );
   }
   return warnings;
 }
 
 async function executeTransitionBody(transition: (typeof transitions)[number], input: WorkflowInput, context: InvocationContext): Promise<CommandEnvelope> {
-  const id = `workflow.${transition.name}`;
+  const id = transition.id;
 {
       try {
         if (context.sessionId === undefined) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: `active workflow transition requires an acquired coordinator identity: ${IDENTITY_RECOVERY} (${IDENTITY_SUPPLIES}).` });
@@ -773,10 +770,10 @@ async function executeTransitionBody(transition: (typeof transitions)[number], i
 }
 
 export async function executeWorkflow(commandId: string, input: WorkflowInput, context: InvocationContext): Promise<CommandEnvelope> {
-  const transition = transitions.find((candidate) => commandId === `workflow.${candidate.name}`);
+  const transition = transitions.find((candidate) => commandId === candidate.id);
   if (transition !== undefined) return executeTransitionBody(transition, input, context);
   switch (commandId) {
-    case "workflow.register": {
+    case "plan.run.register": {
 {
       // The registration inputs are the request a title repair restates: the
       // selected document is re-read for the canonical H1, never edited.
@@ -800,23 +797,23 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
       };
       try {
         const required = [input.workflow, input.planId, input.planTitle, input.planFile, input.deliveryKind];
-        if (required.some((value) => value === undefined || value.trim() === "")) return refusalEnvelope({ command: "workflow.register", status: "usage", code: "command.invalid-input", exitCode: 2, message: "workflow, planId, planTitle, planFile and deliveryKind are required" });
-        if (!(WORKFLOW_DELIVERY_KINDS as readonly string[]).includes(input.deliveryKind!)) return refusalEnvelope({ command: "workflow.register", status: "usage", code: "command.invalid-input", exitCode: 2, message: `deliveryKind must be one of ${WORKFLOW_DELIVERY_KINDS.join(" | ")}` });
+        if (required.some((value) => value === undefined || value.trim() === "")) return refusalEnvelope({ command: "plan.run", status: "usage", code: "command.invalid-input", exitCode: 2, message: "workflow, planId, planTitle, planFile and deliveryKind are required" });
+        if (!(WORKFLOW_DELIVERY_KINDS as readonly string[]).includes(input.deliveryKind!)) return refusalEnvelope({ command: "plan.run", status: "usage", code: "command.invalid-input", exitCode: 2, message: `deliveryKind must be one of ${WORKFLOW_DELIVERY_KINDS.join(" | ")}` });
         // see docs/specs/architecture/store-authority.md — The shared schema admits the repeatable form for `iteration.register`,
         // so an array reaching this handler is a caller mistake that must be
         // refused, never dropped: a plan workflow records ONE project id.
         if (Array.isArray(input.project)) {
           return refusalEnvelope({
-            command: "workflow.register",
+            command: "plan.run",
             status: "usage",
             code: "command.invalid-input",
             exitCode: 2,
             message: `project takes one value on this command; a plan workflow records one project register id (received ${JSON.stringify(input.project)})`,
-            recovery: "Pass the single project id once (--project <projectId>). Multi-project membership is an iteration surface: register it with repeated `mstar iteration register --project <projectId>`.",
+            recovery: "Pass the single project id once (--project <projectId>), then rerun mstar plan run --plan-file <absolute-plan.md>. Multi-project membership belongs to the iteration surface.",
           });
         }
         const harnessDir = resolveProcessHarnessDir(context.cwd, input.harness);
-        if (harnessDir === null) return refusalEnvelope({ command: "workflow.register", status: "usage", code: "command.invalid-input", exitCode: 2, message: "harness dir not found; supply harness" });
+        if (harnessDir === null) return refusalEnvelope({ command: "plan.run", status: "usage", code: "command.invalid-input", exitCode: 2, message: "harness dir not found; supply harness" });
         // see docs/specs/architecture/store-authority.md — `--branch-source` is the deprecated alias of `--branch-work`: the two
         // flags write the one delivery branch, and the current name wins when
         // both are supplied.
@@ -841,9 +838,9 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
           },
         );
         const warnings = deliveryAnchorWarnings(input.deliveryKind!, input.branchBase, branchWork, input.branchTarget);
-        return ok("workflow.register", warnings.length === 0 ? result : { ...result, warnings }, await workflowNext("workflow.register", input.workflow, result, call).catch(() => undefined));
+        return ok("plan.run", warnings.length === 0 ? result : { ...result, warnings }, await workflowNext("plan.run", input.workflow, result, call).catch(() => undefined));
       } catch (error) {
-        return await engineRefusal("workflow.register", error, call, input.workflow);
+        return await engineRefusal("plan.run", error, call, input.workflow);
       }
     }
     }
@@ -886,7 +883,7 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
             operationId: input.operation ?? randomUUID(),
             delivery: evidence as WorkflowDeliveryEvidence,
           });
-          return ok("workflow.evidence", repaired, scopedNext([["mstar", "workflow", "discard", "--workflow", input.workflow, "--reason", "<text>"]], scopeOf({ context, harness: input.harness })));
+          return ok("workflow.evidence", repaired, scopedNext([["mstar", "workflow", "cleanup", "--workflow", input.workflow, "--reason", "<text>"]], scopeOf({ context, harness: input.harness })));
         }
         const applied = await mutateExecutionWorkflow(executionContextFor({ harnessDir: root }, identity), {
           workflowId: input.workflow,
@@ -1004,9 +1001,9 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
         } catch (error) { return await engineRefusal(id, error, { context, harness: input.harness }); }
       }
     }
-    case "workflow.adopt-terminal": {
+    case "workflow.resume.adopt": {
 {
-        const id = "workflow.adopt-terminal";
+        const id = "workflow.resume";
         try {
           if (context.sessionId === undefined || context.sessionId.trim() === "") {
             return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: `terminal adoption requires an acquired coordinator identity (${IDENTITY_RECOVERY})` });
@@ -1048,9 +1045,9 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
         }
       }
     }
-    case "workflow.reopen": {
+    case "workflow.resume.reopen": {
 {
-        const id = "workflow.reopen";
+        const id = "workflow.resume";
         try {
           if (context.sessionId === undefined || context.sessionId.trim() === "") {
             return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: `reopening a workflow requires an acquired coordinator identity (${IDENTITY_RECOVERY})` });
@@ -1093,9 +1090,9 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
         }
       }
     }
-    case "workflow.discard": {
+    case "workflow.cleanup.discard": {
 {
-        const id = "workflow.discard";
+        const id = "workflow.cleanup";
         try {
           if (context.sessionId === undefined || context.sessionId.trim() === "") {
             return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: `discarding a workflow requires an acquired coordinator identity (${IDENTITY_RECOVERY})` });
@@ -1131,21 +1128,21 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
         }
       }
     }
-    case "iteration.register": {
+    case "iteration.run.register": {
 {
     try {
       if (input.workflow === undefined || input.workflow.trim() === "" || input.compassRef === undefined || input.compassRef.trim() === "" || input.branchBase === undefined || input.branchBase.trim() === "" || input.branchTargetIteration === undefined || input.branchTargetIteration.trim() === "" || input.row === undefined || input.row.length === 0) {
-        return refusalEnvelope({ command: "iteration.register", status: "usage", code: "command.invalid-input", exitCode: 2, message: "workflow, compassRef, both branch anchors (base, target) and rows are required" });
+        return refusalEnvelope({ command: "iteration.run", status: "usage", code: "command.invalid-input", exitCode: 2, message: "workflow, compassRef, both branch anchors (base, target) and rows are required" });
       }
       const rows = input.row.map((value) => {
         if (typeof value !== "string") return value;
         try { return JSON.parse(value); } catch { return undefined; }
       });
       if (rows.some((row) => row === null || typeof row !== "object" || Array.isArray(row))) {
-        return refusalEnvelope({ command: "iteration.register", status: "usage", code: "command.invalid-input", exitCode: 2, message: "each row must be a JSON object" });
+        return refusalEnvelope({ command: "iteration.run", status: "usage", code: "command.invalid-input", exitCode: 2, message: "each row must be a JSON object" });
       }
       const harnessDir = resolveProcessHarnessDir(context.cwd, input.harness);
-      if (harnessDir === null) return refusalEnvelope({ command: "iteration.register", status: "usage", code: "command.invalid-input", exitCode: 2, message: "harness dir not found; supply harness" });
+      if (harnessDir === null) return refusalEnvelope({ command: "iteration.run", status: "usage", code: "command.invalid-input", exitCode: 2, message: "harness dir not found; supply harness" });
       const projects = input.project === undefined ? undefined : Array.isArray(input.project) ? input.project : [input.project];
       const workflow: RegistrationWorkflow = { kind: "iteration", workflowId: input.workflow, options: { harnessDir, compassRef: input.compassRef, branch: { base: input.branchBase, target: input.branchTargetIteration }, rows: rows as never[], ...(projects === undefined ? {} : { projects }), ...(input.startedAt === undefined ? {} : { startedAt: input.startedAt }) } };
       const identity = withLeafSeat(
@@ -1157,7 +1154,7 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
         }) satisfies ExecutionIdentity,
         context,
       );
-      return ok("iteration.register", await registerShippedExecution(
+      return ok("iteration.run", await registerShippedExecution(
         executionContextFor({ harnessDir }, identity, { allowUnsetSessionId: true }),
         {
           actor: "mcp:iteration-register",
@@ -1167,7 +1164,7 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
         },
       ));
     } catch (error) {
-      return await engineRefusal("iteration.register", error, { context, harness: input.harness });
+      return await engineRefusal("iteration.run", error, { context, harness: input.harness });
     }
   }
     }
@@ -1333,7 +1330,7 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
     if ("failure" in compass) {
       return refusalEnvelope({
         command: id, status: "usage", code: "iteration.run.compass-not-found", exitCode: 2, message: compass.failure,
-        recovery: "Pass the reviewed compass as an absolute path, a harness-relative pointer such as iterations/<id>/delivery-compass.md, or the bare iteration id. Run `mstar path resolve` to print the control root.",
+        recovery: "Pass the reviewed compass as an absolute path, a harness-relative pointer such as iterations/<id>/delivery-compass.md, or the bare iteration id. Run `mstar harness paths` to print the control root.",
       });
     }
     const doc = parseCompassFrontmatterText(readFileSync(compass.path, "utf8"), compass.path);
@@ -1568,7 +1565,7 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
         command: id, status: "usage", code: "command.invalid-input", exitCode: 2,
         message: "branch anchors and merge policy are registration-only inputs; an existing iteration keeps its recorded facts",
         details: { iteration, fields: ["branchBase", "branchTargetIteration", "mergePolicy"] },
-        recovery: "Repair a running iteration's anchors with mstar workflow delivery-anchors --workflow <id> --reason <text>, then retry mstar iteration run --compass <path>.",
+        recovery: "Repair a running iteration's anchors with mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>, then retry mstar iteration run --compass <path>.",
       });
     }
     if (context.sessionId === undefined || context.sessionId.trim() === "") {
@@ -1606,7 +1603,7 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
           command: id, status: "refused", code: "coordination.session-not-found", exitCode: 1,
           message: `iteration '${iteration}' already records ${transition}, but this caller holds no live coordinator binding for it`,
           details: { iteration, transition, sessionId: context.sessionId },
-          recovery: "Establish the coordinator binding with mstar plan bind --workflow <id>, then retry mstar iteration run --compass <path>.",
+          recovery: "Establish the coordinator binding with mstar workflow resume --workflow <id>, then retry mstar iteration run --compass <path>.",
         });
       }
       // see packages/commands/src/families/iteration.ts — a no-op response reports the current state; it never pretends to be a
@@ -1730,9 +1727,26 @@ export async function executeWorktreeRegister(input: WorktreeRegisterInput, cont
       operationId: applied.operationId,
       replayed: applied.replayed,
     };
-    const next = deliverySelected ? [["mstar", "worktree", "check", "--workflow", input.workflow, "--entry", "--harness", root]] : undefined;
+    // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — A delivery checkout continues with its verify read; an operation checkout record completes the request.
+    const next = deliverySelected
+      ? [["mstar", "worktree", "verify", "--workflow", input.workflow, "--entry", "--harness", root]]
+      : undefined;
     return ok(id, receipt, next);
   } catch (error) {
     return await engineRefusal(id, error, { context, harness: input.harness }, input.workflow);
   }
+}
+
+/** Public-owner adapter: the migrated entries own their envelope, while the transition keeps the one recovery decision table. */
+export async function workflowRefusalNext(
+  code: string,
+  details: Record<string, unknown> | undefined,
+  workflow: unknown,
+  input: Readonly<{ harness?: unknown }>,
+  context: InvocationContext,
+): Promise<string[][] | undefined> {
+  return workflowRefusedNext("workflow.close", code, details, workflow, {
+    context,
+    harness: typeof input.harness === "string" ? input.harness : undefined,
+  }, undefined);
 }

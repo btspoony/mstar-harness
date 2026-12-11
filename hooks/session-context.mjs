@@ -3515,7 +3515,7 @@ function resolveProcessHarnessDir2(cwd = process.cwd(), harnessDir) {
         throw error;
     }
     if (linked) {
-      throw new CoordinationError2("coordination.not-in-git", "`mstar path resolve`; pass its `controlHarnessDir` where the command takes a control root. The linked checkout's main worktree cannot be read.", { cwd: start, marker: join6(dir, ".git") });
+      throw new CoordinationError2("coordination.not-in-git", "`mstar harness paths`; pass its `controlHarnessDir` where the command takes a control root. The linked checkout's main worktree cannot be read.", { cwd: start, marker: join6(dir, ".git") });
     }
     const parent = dirname5(dir);
     if (parent === dir)
@@ -7105,7 +7105,7 @@ async function openStore2(context, mode, options = {}) {
   const timeout = busyTimeoutMs2(options.busyTimeoutMs);
   assertAbsentOrRegularStoreFile2(dbPath);
   if (!existsSync2(dbPath)) {
-    throw new StoreError2("store.not-initialized", `No execution store exists at ${dbPath}, and the pre-activation file route is retired. For a genuinely ` + `empty workspace, run "mstar harness scaffold" then "mstar store init" to create and activate the store; ` + `for a workspace holding historical file state, run ` + `"mstar store init --discard-legacy --harness ${JSON.stringify(resolve4(context.harnessDir))}" to ` + `retire those inputs and create the store. Nothing was created.`);
+    throw new StoreError2("store.not-initialized", `No execution store exists at ${dbPath}, and the pre-activation file route is retired. For a genuinely ` + `empty workspace, run "mstar harness init" then "mstar store init" to create and activate the store; ` + `for a workspace holding historical file state, run ` + `"mstar store init --discard-legacy --harness ${JSON.stringify(resolve4(context.harnessDir))}" to ` + `retire those inputs and create the store. Nothing was created.`);
   }
   const attempts = mode === "read" ? READ_OPEN_ATTEMPTS2 : 1;
   for (let attempt = 1;; attempt++) {
@@ -7719,7 +7719,7 @@ function upgradeRequired(location, found) {
   return new StoreError2("collaboration.upgrade-required", `The collaboration store at ${location.dbPath} records schema version ${String(found)}, and this build reads ` + `version ${String(current)}. Ordinary reads never migrate a lane: ${recovery}, then retry the same verb. ` + `Nothing was read or modified.`);
 }
 function staleBinding(dbPath, recorded, expected) {
-  return new StoreError2("collaboration.stale-binding", `The collaboration store at ${dbPath} records repository ${recorded.repoKey} mode ${recorded.mode}` + `${recorded.storeId === undefined ? "" : ` store ${recorded.storeId} epoch ${String(recorded.epoch)}`}, ` + `which does not match ${expected}. Re-resolve this scope with "mstar path resolve"; a store is never ` + `re-bound by editing its selection, and an old write is never retried against a new authority.`);
+  return new StoreError2("collaboration.stale-binding", `The collaboration store at ${dbPath} records repository ${recorded.repoKey} mode ${recorded.mode}` + `${recorded.storeId === undefined ? "" : ` store ${recorded.storeId} epoch ${String(recorded.epoch)}`}, ` + `which does not match ${expected}. Re-resolve this scope with "mstar harness paths"; a store is never ` + `re-bound by editing its selection, and an old write is never retried against a new authority.`);
 }
 function assertRegularTarget(dbPath) {
   try {
@@ -8233,13 +8233,13 @@ function assertRemoteCacheIdentity2(authority, binding) {
 }
 function assertBindingMatches(binding, location) {
   if (binding.repoKey !== location.repoKey || binding.mode !== location.mode) {
-    throw new StoreError2("collaboration.stale-binding", `This control checkout is bound to repository ${binding.repoKey} (${binding.mode}), but now resolves to ` + `${location.repoKey} (${location.mode}); an origin or .mstarc retarget never re-points a bound checkout. Re-resolve ` + `the scope deliberately (mstar path resolve) and start a new checkout for the other repository. Nothing was modified.`);
+    throw new StoreError2("collaboration.stale-binding", `This control checkout is bound to repository ${binding.repoKey} (${binding.mode}), but now resolves to ` + `${location.repoKey} (${location.mode}); an origin or .mstarc retarget never re-points a bound checkout. Re-resolve ` + `the scope deliberately (mstar harness paths) and start a new checkout for the other repository. Nothing was modified.`);
   }
   if (binding.version !== 3)
     return;
   const selection = location.selection;
   if (selection === undefined || binding.selectorCommit !== selection.commit || binding.generation !== selection.generation) {
-    throw new StoreError2("collaboration.stale-binding", `This control checkout is bound to the remote selector commit ${binding.selectorCommit} generation ` + `${String(binding.generation)}, but the origin's checked selector is ` + `${selection === undefined ? "not part of this resolution" : `${selection.commit} generation ${String(selection.generation)}`}. ` + `A moved or replaced selector is adopted only by the reviewed remote bind; inspect it with mstar path resolve. ` + `Nothing was modified.`);
+    throw new StoreError2("collaboration.stale-binding", `This control checkout is bound to the remote selector commit ${binding.selectorCommit} generation ` + `${String(binding.generation)}, but the origin's checked selector is ` + `${selection === undefined ? "not part of this resolution" : `${selection.commit} generation ${String(selection.generation)}`}. ` + `A moved or replaced selector is adopted only by the reviewed remote bind; inspect it with mstar harness paths. ` + `Nothing was modified.`);
   }
 }
 function assertSelectedLane(context, location) {
@@ -8275,7 +8275,7 @@ async function assertControlBinding(context, location, authority, requirement) {
     throw new StoreError2("collaboration.stale-binding", `This checkout holds no collaboration binding for the ACTIVE authority store ${authority.storeId} at ` + `${location.dbPath}, so it cannot be proven to own it. Acquire it with the supported adoption verb: ` + `mstar store collaboration adopt --harness ${context.harnessDir} --expect-store ${authority.storeId} ` + `(or re-run the activation/restore that published this generation). store init never adopts an active authority, ` + `so it is not the recovery. Nothing was modified.`);
   }
   if (binding.repoKey !== location.repoKey || binding.mode !== location.mode || binding.storeId !== authority.storeId || binding.epoch !== authority.epoch) {
-    throw new StoreError2("collaboration.stale-binding", `This control checkout was bound to repository ${binding.repoKey} (${binding.mode}) store ${binding.storeId} epoch ` + `${String(binding.epoch)}, but the lane at ${location.dbPath} is repository ${authority.repoKey} (${authority.mode}) ` + `store ${authority.storeId} epoch ${String(authority.epoch)}. A replaced authority is adopted deliberately by its own ` + `activation, restore or "store collaboration adopt", never by drift; inspect it with mstar path resolve. Nothing was modified.`);
+    throw new StoreError2("collaboration.stale-binding", `This control checkout was bound to repository ${binding.repoKey} (${binding.mode}) store ${binding.storeId} epoch ` + `${String(binding.epoch)}, but the lane at ${location.dbPath} is repository ${authority.repoKey} (${authority.mode}) ` + `store ${authority.storeId} epoch ${String(authority.epoch)}. A replaced authority is adopted deliberately by its own ` + `activation, restore or "store collaboration adopt", never by drift; inspect it with mstar harness paths. Nothing was modified.`);
   }
 }
 async function withCollaborationWrite2(context, apply, expected) {
@@ -10293,7 +10293,7 @@ function readExecutionMetaRow2(db) {
 }
 function authorityActivationPointer(db, authorityState) {
   if (authorityState !== "staged") {
-    return " Execution state is never imported: recover work items from Git and collaboration, then initialize a fresh " + "execution store (`mstar harness scaffold` then `mstar store init`); a store written by another build is " + "refused, never upgraded.";
+    return " Execution state is never imported: recover work items from Git and collaboration, then initialize a fresh " + "execution store (`mstar harness init` then `mstar store init`); a store written by another build is " + "refused, never upgraded.";
   }
   return legacyRetirementStarted2(db) ? " This staged store belongs to `mstar store init --discard-legacy`: finish or retry that discard with " + "`mstar store init --discard-legacy --harness <abs>`." : " Finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>`.";
 }

@@ -78,7 +78,7 @@ export interface MstarEngineStatusPayload {
   readonly enforcement: EnforcementFlag
   /**
    * Iteration phase-gate section: present when an ACTIVE workflow and its
-   * steering compass resolve (the `mstar iteration gate` tool result shape).
+   * steering compass resolve (the `mstar iteration next` tool result shape).
    */
   readonly iteration?: MstarIterationGateView
   readonly state: MstarHarnessState | null
@@ -100,7 +100,7 @@ export interface IterationGateListView {
 
 /**
  * JSON projection of the engine `PhaseGateResult` (snake_case to match the
- * model-facing tool vocabulary of the CLI's `mstar iteration gate` — the
+ * model-facing tool vocabulary of the CLI's `mstar iteration next` — the
  * tool result shape reused verbatim by the pre-step catalog row).
  */
 export interface IterationGateView {

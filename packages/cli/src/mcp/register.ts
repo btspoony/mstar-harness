@@ -315,7 +315,7 @@ function unpinnedRootFacts(
 ): Readonly<{ message: string; recovery: string; diagnostic: RefusalDiagnostic }> {
   return {
     message: `${definition.id} needs the call's "${field}" selector: this MCP connection carries no root of its own, and the command resolves its root from that field`,
-    recovery: `pass \`${field}\` naming this call's control root \u2014 the absolute \`<main worktree>/.mstar\` path; \`mstar path resolve\` prints it as \`controlHarnessDir\``,
+    recovery: `pass \`${field}\` naming this call's control root \u2014 the absolute \`<main worktree>/.mstar\` path; \`mstar harness paths\` prints it as \`controlHarnessDir\``,
     diagnostic: {
       path: field,
       code: "required",
@@ -380,10 +380,10 @@ function callerIdentityFacts(
   selectors: readonly string[],
 ): Readonly<{ message: string; recovery: string; diagnostics: readonly RefusalDiagnostic[] }> {
   const cli = `mstar ${definition.cli.path.join(" ")}`;
-  const native = definition.id === "plan.bind"
+  const native = definition.id === "workflow.resume"
     ? "A host that ships a native plan-bind tool accepts it without a session id; in dsh that is `mstar_plan_bind`, whose identity is the carrying session's `exec.agent.id`. The CLI route above works in every host."
     : undefined;
-  const planGap = ["plan.prepare", "plan.progress", "plan.complete"].includes(definition.id);
+  const planGap = ["plan.prepare", "plan.progress", "plan.done"].includes(definition.id);
   return {
     message: `${definition.id} cannot run on this MCP connection: a caller-declared session identity was supplied, and this server was not launched with --trust-caller-session-id. `
       + "An MCP child process has no host-proven caller identity, so a sessionId on the wire cannot become a coordinator identity.",
@@ -391,7 +391,7 @@ function callerIdentityFacts(
       "Drop `sessionId` on this connection; it is not a published field unless the launcher opts in.",
       ...(native === undefined ? [] : [native]),
       `Otherwise run \`${cli}\` from the session's shell, which takes --session-id or MSTAR_HOST_SESSION_ID.`,
-      ...(planGap ? ["No dsh native tool covers plan prepare/progress/complete yet; the CLI is the only route for them."] : []),
+      ...(planGap ? ["No dsh native tool covers plan prepare/progress/done yet; the CLI is the only route for them."] : []),
     ].join(" "),
     diagnostics: selectors.map((key) => ({
       path: key,

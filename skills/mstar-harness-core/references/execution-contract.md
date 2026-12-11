@@ -10,7 +10,7 @@ This reference is part of `mstar-harness-core`. Load only the section required b
 
 ## Execution state
 
-ACTIVE 状态字段权威在 store.db 的 root register / workflow / plan 行；无 store 的 harness plan 不登记——走对话追踪（no-plan mode）。execution 只占四条 authority lane 之一（Git 文档 / collaboration 工作项 / `{HARNESS_DIR}/planboard.md` 指针队列 / 可丢弃的 execution store），且只拥有活跃工作集：durable 结果先 promotion 进 Git 或 collaboration，再由 `mstar workflow discard` 删除终态 lifecycle 的 execution 行（promotion 前置校验）。`status.json` / snapshot / `sessions/*.json` 无读写路线、也不被导入——遗留文件阻塞 `store init`，由 `mstar store init --discard-legacy` 退役；project register 无条件退役为迁移历史。字段、迁移与恢复语义 → **`mstar-artifacts/references/plan-workflow-lifecycle-contract.md`**；字段与 issue severity/lifecycle → **`mstar-artifacts`**。
+ACTIVE 状态字段权威在 store.db 的 root register / workflow / plan 行；无 store 的 harness plan 不登记——走对话追踪（no-plan mode）。execution 只占四条 authority lane 之一（Git 文档 / collaboration 工作项 / `{HARNESS_DIR}/planboard.md` 指针队列 / 可丢弃的 execution store），且只拥有活跃工作集：durable 结果先 promotion 进 Git 或 collaboration，再由 `mstar workflow cleanup` 删除终态 lifecycle 的 execution 行（promotion 前置校验）。`status.json` / snapshot / `sessions/*.json` 无读写路线、也不被导入——遗留文件阻塞 `store init`，由 `mstar store init --discard-legacy` 退役；project register 无条件退役为迁移历史。字段、迁移与恢复语义 → **`mstar-artifacts/references/plan-workflow-lifecycle-contract.md`**；字段与 issue severity/lifecycle → **`mstar-artifacts`**。
 
 ## Routing and long-task discipline
 

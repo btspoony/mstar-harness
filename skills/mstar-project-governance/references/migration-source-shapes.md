@@ -174,7 +174,7 @@ The severity order is `critical` > `high` > `medium` > `low` > `nit`; decision i
 
 Closed records add `lifecycle`, `closed_at` (`YYYY-MM-DD`) and non-empty `closure_note`; optional `closure_evidence` (PR/commit/test/doc anchor) and `superseded_by`. Missing close fields on a non-open record are a violation. Original records and durable plan summaries remain historical evidence.
 
-Old in-place close, empty-key removal, `residual_summary` and deletion rules explain migration inputs only; they create no update/delete duty. Plan ids aligned with register entry keys; no separate `residual_findings_plan_id` was stored. The register is replacement-retired in every authority state (`coordination.store`): do not close or delete entries or update the root. Live items close only through authorized issue dispositions (`mstar plan issue-close` / `mstar issue close | waive | duplicate | supersede`). The retired `mstar status archive-residuals` entry refuses and points to those issue verbs; it does not recreate v1 archives.
+Old in-place close, empty-key removal, `residual_summary` and deletion rules explain migration inputs only; they create no update/delete duty. Plan ids aligned with register entry keys; no separate `residual_findings_plan_id` was stored. The register is replacement-retired in every authority state (`coordination.store`): do not close or delete entries or update the root. Live items close only through authorized issue dispositions (`mstar plan issue-close` / `mstar issue close | waive | duplicate | supersede`). The retired residual-register entry refuses and points to those issue verbs; it does not recreate v1 archives.
 
 ### Plan-key compatibility
 

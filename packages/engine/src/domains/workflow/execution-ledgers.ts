@@ -409,7 +409,7 @@ function scanLedger(bytes: Buffer): LedgerScan {
 /** see docs/specs/architecture/store-authority.md
  * Open one leaf without ever following a symbolic link; a link refuses. The
  * `O_NOFOLLOW` flag comes from `fs.constants` (the repo's one source for open
- * flags); where a platform does not provide it, the `fstat` verification of the
+ * flags); where a platform does not it is required, the `fstat` verification of the
  * same descriptor remains the boundary.
  */
 function openWithoutFollowing(path: string, flags: number, mode?: number): number {

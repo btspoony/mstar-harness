@@ -55,7 +55,7 @@ If no authorized tracker is available or the write fails, report **not tracked**
 
 Compound 是**被生命周期流程调用**的知识结晶流程：本 SKILL 只拥有**执行步骤**（下方 + `references/compound-workflow.md`）；**触发时机、cwd、写入面与结果记录面由调用方流程声明**。本 SKILL **不复述调用方细节，也不维护调用方清单** —— 调用方各自指向本技能的步骤文件。
 
-每个 development plan `Done` 后执行一次（迭代行与独立 plan 相同），产出 `created` / `updated` / reasoned `skipped`。知识文档是 Git 通道的 durable 产物，不属于 execution store：execution 行只承载活跃 lifecycle，promotion 完成后终态行经 `mstar workflow discard` 删除（→ `mstar-artifacts/references/plan-workflow-lifecycle-contract.md` §4h）：
+每个 development plan `Done` 后执行一次（迭代行与独立 plan 相同），产出 `created` / `updated` / reasoned `skipped`。知识文档是 Git 通道的 durable 产物，不属于 execution store：execution 行只承载活跃 lifecycle，promotion 完成后终态行经 `mstar workflow cleanup` 删除（→ `mstar-artifacts/references/plan-workflow-lifecycle-contract.md` §4h）：
 
 - **迭代行**：在 delivery worktree 写 tracked `{KNOWLEDGE_DIR}` / `CONCEPTS.md`；有 tracked 变更时立即推进该 plan 的 layer ref（交付线），无变更的 reasoned `skipped` 只记录、不产生空 commit。disposition 记入该 plan 的 `## Review Gate Summary`（引擎 completion payload 不追改）。Child row 无 workflow delivery evidence。
 - **独立 development plan**：在 delivery branch 写，PR head 定稿前记录 `delivery.compound`。
@@ -200,4 +200,4 @@ Inventory → assess → classify/act → document-placement check（无登记�
 | 项目知识 bootstrap（absent/stale `STRATEGY.md` / `CONCEPTS.md` / `{KNOWLEDGE_DIR}`），on demand | `references/project-knowledge-bootstrap.md` |
 
 - Only when the harness runs: **`mstar-conventions`** — 完整路径发现链与其余路径符号（`mstar-conventions/references/path-resolution.md` / `mstar-conventions/references/artifact-storage-paths.md`）
-- When the harness runs: **`mstar-artifacts`** — store.db execution rows（文档不登记；execution 行在 promotion 后经 `mstar workflow discard` 删除，`status.json` / snapshot 无读写路线且不导入；project register 仅迁移历史）
+- When the harness runs: **`mstar-artifacts`** — store.db execution rows（文档不登记；execution 行在 promotion 后经 `mstar workflow cleanup` 删除，`status.json` / snapshot 无读写路线且不导入；project register 仅迁移历史）

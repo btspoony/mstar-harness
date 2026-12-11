@@ -57,7 +57,7 @@ The scan parses every `.ts` file with the TypeScript compiler API and walks the 
 
 Each specialized tool's registered description states its own contract: the seat and operation that may call it, the host-derived authority and the caller fields it never accepts, the refusal semantics (a refusal changes nothing and carries its stable code in the result details), what the tool never writes, and its bounded result with the retrieval handle for anything it does not enumerate. The record remains the admission evidence; a description states the model-facing subset and need not restate every protected control.
 
-Results never enumerate an unbounded list. A large collection stays complete in the machine-readable `details` field; the not-ready readiness text renders at most five distinct diagnostic details and at most five distinct next steps, and names the withheld detail count (`N more kept in details.mstarModelHandoff.diagnostics`). Retrieval handles are `mstar plan show --workflow <id> --plan <plan-id>` for plan rows, `mstar status validate` for ACTIVE lifecycles, and the host job tools for running jobs.
+Results never enumerate an unbounded list. A large collection stays complete in the machine-readable `details` field; the not-ready readiness text renders at most five distinct diagnostic details and at most five distinct next steps, and names the withheld detail count (`N more kept in details.mstarModelHandoff.diagnostics`). Retrieval handles are `mstar plan status --workflow <id> --plan <plan-id>` for plan rows, `mstar status validate` for ACTIVE lifecycles, and the host job tools for running jobs.
 
 ### Selection evidence fixture
 

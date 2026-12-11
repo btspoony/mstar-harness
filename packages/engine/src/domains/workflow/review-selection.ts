@@ -409,7 +409,7 @@ export function decideDelegation(facts: DelegationFacts): GateResult & { decisio
         violation(
           "delegation.isolation.missing",
           `unit "${facts.unit}" needs an isolated writable track, but no isolated track was verified`,
-          "run `mstar worktree check --l2 --tracks <json>` for the writable tracks, then record the isolated track",
+          "run `mstar worktree verify --l2 --tracks <json>` for the writable tracks, then record the isolated track",
         ),
       ],
     };

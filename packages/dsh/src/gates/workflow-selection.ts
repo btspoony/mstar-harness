@@ -295,7 +295,7 @@ function activeEntriesOf(registry: readonly unknown[]): { entries: ActiveEntry[]
       error: {
         kind: 'error',
         code: 'workflow.selection.no-active',
-        message: 'no active lifecycle is registered \u2014 the agent-flow writer appends only to an active lifecycle; register one with "mstar workflow register" (plan) or "mstar iteration register"',
+        message: 'no active lifecycle is registered \u2014 the agent-flow writer appends only to an active lifecycle; register one with "mstar plan run" (plan) or "mstar iteration run"',
       },
     }
   }

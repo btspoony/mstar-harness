@@ -30,7 +30,7 @@ function engineRefusal(id: string, error: unknown, harness?: string): CommandEnv
   const message = error instanceof Error ? error.message : String(error);
   const fallbackRecovery = id === "session.run"
     ? "Correct the reported executable or working directory, then rerun mstar session run."
-    : "Correct the workflow or recovery inputs, then rerun mstar session recover.";
+    : "Correct the workflow or recovery inputs, then rerun mstar workflow resume --recover.";
   // A recovery refused because a DIFFERENT session holds the workflow continues at
   // that holder's own audited recovery; this call never reaches it.
   // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
@@ -40,7 +40,7 @@ function engineRefusal(id: string, error: unknown, harness?: string): CommandEnv
   // continuation from letting the engine generate one. The retry restates the
   // root this call resolved, so it reaches the same authority from any cwd.
   // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
-  const recoverTarget = id === "session.recover" && holder !== undefined && workflowId !== undefined
+  const recoverTarget = id === "workflow.resume" && holder !== undefined && workflowId !== undefined
     ? { workflowId, holder }
     : undefined;
   // A recovery replaces an observed-dead holder: the stop and the operator's
@@ -55,8 +55,8 @@ function engineRefusal(id: string, error: unknown, harness?: string): CommandEnv
     details: details ?? {},
     recovery: gate + (recovery ?? fallbackRecovery),
     ...(recoverTarget === undefined ? {} : {
-      next: [["mstar", "session", "recover", "--workflow", recoverTarget.workflowId, "--prior-session", recoverTarget.holder,
-        "--reason", "<text>", "--operation", "<id>", "--session-id", "<new-session-id>",
+      next: [["mstar", "workflow", "resume", "--workflow", recoverTarget.workflowId, "--recover", "--prior-session", recoverTarget.holder,
+        "--reason", "<text>", "--operation", "<id>",
         "--attestation", "<absolute-attestation.json>",
         ...(harness === undefined ? [] : ["--harness", harness])]],
     }),
@@ -65,7 +65,7 @@ function engineRefusal(id: string, error: unknown, harness?: string): CommandEnv
 
 /**
  * One refusal this family authors itself, before the engine is reached. It
- * exists so the two input boundaries `session.recover` owns stay specific:
+ * exists so the two input boundaries `workflow resume --recover` owns stay specific:
  * the aggregated missing/exclusive facts carry one diagnostic per path, and a
  * caller-supplied attestation path is validated as the caller input it is
  * rather than being silently resolved against the process cwd.
@@ -158,7 +158,7 @@ function attestationParserCause(error: unknown): string {
   return location === undefined ? fact : `${fact} (${location})`;
 }
 
-/** The recovered caller inputs of `session.recover`; `expect` may be omitted for the derived CAS. */
+/** The recovered caller inputs of `workflow resume --recover`; `expect` may be omitted for the derived CAS. */
 type RecoverInputs = Readonly<{
   workflow: string;
   priorSessionId: string | null;
@@ -173,7 +173,7 @@ type RecoverInputs = Readonly<{
 const recoverInput = z.object({ workflow: z.string().min(1), priorSession: z.string().min(1).optional(), unowned: z.boolean().optional(), reason: z.string().min(1).optional(), attestation: z.string().min(1).optional(), expect: z.string().min(1).optional(), operation: z.string().min(1).optional(), harness: z.string().optional() });
 
 /**
- * The ONE resolution of `session.recover`'s caller inputs. Every known absent
+ * The ONE resolution of `workflow resume --recover`'s caller inputs. Every known absent
  * or contradictory field becomes its own diagnostic, so the caller sees all
  * of them in one refusal instead of discovering them one call at a time; the
  * combined guard below then performs the actual narrowing, so the engine call
@@ -273,7 +273,7 @@ type BindingState =
   | "stopped";
 
 /**
- * The compass-D12 recovery for one observed binding state: `plan bind` is not
+ * The compass-D12 recovery for one observed binding state: `workflow resume` is not
  * the recovery when a foreign/live holder has the seat or the lifecycle is not
  * running, so each state names the route that actually accepts it.
  */
@@ -282,24 +282,24 @@ function unboundRecovery(state: BindingState, workflow: string): string {
   // switch without a default can fall out in that proof even when the union is closed.
   // see scripts/lint-refusal-quality.ts (stringHelperReturns)
   if (state === "ownerless") {
-    return `Bind a coordinator first: run mstar plan bind --workflow ${workflow} as the workflow's creator or through ownerless adoption, then retry mstar session run --workflow ${workflow} --role coordinator <argv>.`;
+    return `Bind a coordinator first: run mstar workflow resume --workflow ${workflow} as the workflow's creator or through ownerless adoption, then retry mstar session run --workflow ${workflow} --role coordinator <argv>.`;
   }
   if (state === "stale-epoch") {
-    return `This workflow's coordinator row belongs to an earlier store epoch, so it no longer authorizes a launch. Under explicit operator authorization run the audited mstar session recover to rebind the coordinator at the current epoch, then launch under the recovered identity.`;
+    return `This workflow's coordinator row belongs to an earlier store epoch, so it no longer authorizes a launch. Under explicit operator authorization run the audited mstar workflow resume to rebind the coordinator at the current epoch, then launch under the recovered identity.`;
   }
   if (state === "foreign-holder") {
-    return "A foreign or still-live coordinator holds this workflow. Under explicit operator authorization run the audited mstar session recover, then launch under the recovered identity; plan bind never replaces a live holder.";
+    return "A foreign or still-live coordinator holds this workflow. Under explicit operator authorization run the audited mstar workflow resume --recover, then launch under the recovered identity; workflow resume never replaces a live holder.";
   }
   if (state === "paused") {
-    return `Resume the lifecycle first with mstar workflow lifecycle --workflow ${workflow} --status running, then retry mstar session run --workflow ${workflow} --role coordinator <argv>.`;
+    return `Resume the lifecycle first with mstar workflow resume --workflow ${workflow} --reason <text>, then retry mstar session run --workflow ${workflow} --role coordinator <argv>.`;
   }
   if (state === "stopped" || state === "failed") {
-    return `Reopen the lifecycle first with mstar workflow reopen --workflow ${workflow} --reason <text>, then retry mstar session run --workflow ${workflow} --role coordinator <argv>.`;
+    return `Reopen the lifecycle first with mstar workflow resume --workflow ${workflow} --reason <text>, then retry mstar session run --workflow ${workflow} --role coordinator <argv>.`;
   }
   if (state === "completed") {
     return "A completed lifecycle is never reopened or rebound; register a new lifecycle id for further work.";
   }
-  return "Register the workflow first with mstar workflow register under the operator's own identity (the creator binds first; an ownerless workflow adopts), or supply --harness naming the control harness that holds it.";
+  return "Register the workflow first with mstar plan run --plan-file <absolute-plan.md> under the operator's own identity (the creator binds first; an ownerless workflow adopts), or supply --harness naming the control harness that holds it.";
 }
 
 export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
@@ -323,7 +323,7 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
           constraint: "the operator's acquired session identity; it must be the running lifecycle's live coordinator and is never minted or derived",
         })),
       ],
-      description: "Launch argv under the workflow's live coordinator binding: resolve the claimed session id from --session-id or the inherited identity channel, verify it against the active execution authority, and refuse `session.run-unbound` with the recovery that matches the observed state (ownerless -> plan bind; foreign/live holder -> audited session recover; paused -> lifecycle resume; failed/stopped -> workflow reopen; completed -> a new lifecycle; unregistered -> workflow register). The launch writes no session row or lease, and the child carries the verified identity in MSTAR_EXECUTION_IDENTITY.",
+      description: "Launch argv under the workflow's live coordinator binding: resolve the claimed session id from --session-id or the inherited identity channel, verify it against the active execution authority, and refuse `session.run-unbound` with the recovery that matches the observed state (ownerless or paused -> workflow resume; foreign/live holder -> workflow resume --recover; failed/stopped -> workflow resume --reason; completed -> workflow close or cleanup; unregistered -> plan run). The launch writes no session row or lease, and the child carries the verified identity in MSTAR_EXECUTION_IDENTITY.",
       async execute(raw, context) {
         // see packages/commands/src/families/iteration.ts — the shell leaf marker is
         // fail-closed before the spawn effect, exactly as the MCP/dsh seat gates are.
@@ -473,44 +473,18 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
         }
       },
     }),
-    command({
-      id: "session.recover",
-      cli: { path: ["session", "recover"], aliases: [], arguments: [], options: [
-        { key: "workflow", flags: "--workflow <id>", required: true }, { key: "priorSession", flags: "--prior-session <id>", required: false, help: "Exactly one of --prior-session or --unowned=true is required." },
-        { key: "unowned", flags: "--unowned", required: false, help: "Only true selects ownerless recovery; false is not an alternative." }, { key: "reason", flags: "--reason <text>", required: true },
-        { key: "attestation", flags: "--attestation <path>", required: false, help: "Absolute path to the operator's recovery attestation JSON; optional — when omitted the recovery records the document generated from its own recorded facts. Supply it only to override that generated document." }, { key: "expect", flags: "--expect <token>", required: false, help: SESSION_RECOVER_EXPECT_HELP },
-        { key: "operation", flags: "--operation <id>", required: true }, { key: "harness", flags: "--harness <path>", required: false },
-        { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" },
-      ] },
-      input: recoverInput, output: commandEnvelopeSchema, effects: ["write"],
-      requirements: [
-        ...(["workflow", "reason", "operation"] as const).flatMap((name) => [
-          { name, ownership: "caller" as const, route: "cli" as const, required: true },
-          { name, ownership: "caller" as const, route: "mcp" as const, required: true },
-        ]),
-        ...(["cli", "mcp"] as const).map((route) => ({
-          name: "attestation" as const, ownership: "caller" as const, route, required: false,
-          constraint: "explicit override: an absolute JSON path replacing the generated document 1:1; when omitted the recovery records the document generated from its own recorded facts (operator = caller session, authorizationRef = the replay id, stops = the named prior holder)",
-        })),
-        ...(["cli", "mcp"] as const).map((route) => ({
-          name: "expect" as const, ownership: "caller" as const, route, required: false, tokenKind: "workflow" as const,
-          constraint: "CAS on the addressed workflow's current token; when omitted this verb reads that token itself inside the guarded transaction, so the terminal held-lease release needs no published token",
-        })),
-        ...(["cli", "mcp"] as const).flatMap((route) => [
-          { name: "priorSession", ownership: "caller" as const, route, required: false, alternatives: { cardinality: "exactly-one" as const, members: [{ name: "priorSession" }, { name: "unowned", whenTrue: true }] }, constraint: "exactly one of priorSession or unowned=true" },
-          { name: "unowned", ownership: "caller" as const, route, required: false, constraint: "only true selects ownerless recovery; false does not select this alternative" },
-          { name: "sessionId", ownership: "caller" as const, route, required: true, constraint: "current operator's acquired conversation identity; never derive or substitute it" },
-        ]),
-      ],
-      description: "Recover a stopped workflow coordinator through active DB authority. Requires the current operator identity, replay id and reason; specify exactly one prior session or --unowned=true. --attestation is an optional explicit override: when omitted the recovery records the operator document generated from its own recorded facts. --expect is an optional CAS token: when omitted this verb reads the addressed header's current token itself inside the guarded transaction. Recovery never resumes a session.",
-      async execute(raw, context: InvocationContext) {
+  ];
+}
+
+/** see packages/commands/src/families/execution-entries.ts (workflow resume --recover) -- the recovery seam, kept internal after the old recover verb retired. */
+export async function executeSessionRecover(raw: unknown, context: InvocationContext): Promise<CommandEnvelope> {
         const parsed = recoverInput.safeParse(raw);
-        if (!parsed.success) return refusalEnvelope({ command: "session.recover", status: "usage", code: "command.invalid-input", exitCode: 2, message: "Invalid input.", diagnostics: decodeInputDiagnostics(parsed.error, raw) });
+        if (!parsed.success) return refusalEnvelope({ command: "workflow.resume", status: "usage", code: "command.invalid-input", exitCode: 2, message: "Invalid input.", diagnostics: decodeInputDiagnostics(parsed.error, raw) });
         const resolved = resolveRecoverInputs(parsed.data, context.sessionId);
         if (!resolved.ok) {
           return refusalEnvelope({
-            command: "session.recover", status: "usage", code: "command.invalid-input", exitCode: 2,
-            message: "session recover inputs are incomplete or mutually exclusive",
+            command: "workflow.resume", status: "usage", code: "command.invalid-input", exitCode: 2,
+            message: "workflow resume inputs are incomplete or mutually exclusive",
             diagnostics: resolved.diagnostics,
           });
         }
@@ -520,7 +494,7 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
         try {
           const { workflow, priorSessionId, reason, attestationPath, expect, operation, sessionId, harness } = resolved.inputs;
           const root = resolveProcessHarnessDir(context.cwd, harness);
-          if (root === null) return refusalEnvelope({ command: "session.recover", status: "usage", code: "command.invalid-input", exitCode: 2, message: "no control harness resolved; supply an absolute harness" });
+          if (root === null) return refusalEnvelope({ command: "workflow.resume", status: "usage", code: "command.invalid-input", exitCode: 2, message: "no control harness resolved; supply an absolute harness" });
           retryRoot = root;
           const identity = withLeafSeat({ source: context.host === undefined ? "local" : "host", sessionId, workflowId: workflow, role: "coordinator" } satisfies ExecutionIdentity, context);
           // The file document is the explicit override; when omitted the
@@ -531,7 +505,7 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
             ...(expect === undefined ? {} : { expected: expect as never }), operationId: operation, priorSessionId, reason,
             ...(parsedAttestation === undefined ? {} : { attestation: parsedAttestation }),
           });
-          return ok("session.recover", receipt);
+          return ok("workflow.resume", receipt);
         } catch (error) {
           if (error instanceof RecoveryInputError) {
             // The refusal shape is a discriminated pair of branches, so status
@@ -540,14 +514,11 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
             // path stays the usage form (exit 2), and an unreadable or
             // malformed document stays the refused form (exit 1).
             return error.status === "usage"
-              ? refusalEnvelope({ command: "session.recover", status: "usage", code: error.code, exitCode: 2, message: error.message })
-              : refusalEnvelope({ command: "session.recover", status: "refused", code: error.code, exitCode: 1, message: error.message, recovery: "Run mstar status validate, then correct the rejected workflow or attestation input before retrying." });
+              ? refusalEnvelope({ command: "workflow.resume", status: "usage", code: error.code, exitCode: 2, message: error.message, recovery: "Correct the rejected workflow or attestation input, then rerun mstar workflow resume --workflow <workflow-id>." })
+              : refusalEnvelope({ command: "workflow.resume", status: "refused", code: error.code, exitCode: 1, message: error.message, recovery: "Run mstar status validate, then correct the rejected workflow or attestation input before retrying." });
           }
           return engineErrorFacts(error).code === undefined
-            ? unexpectedThrowFailure("session.recover", error, context)
-            : engineRefusal("session.recover", error, retryRoot);
+            ? unexpectedThrowFailure("workflow.resume", error, context)
+            : engineRefusal("workflow.resume", error, retryRoot);
         }
-      },
-    }),
-  ];
 }

@@ -887,7 +887,7 @@ export async function readOperationReceipt(
   context: StoreContext,
   operationId: string,
 ): Promise<{ operationId: string; workflowId: string; requestHash: string; result: unknown } | null> {
-  if (!isNonEmptyString(operationId)) throw invalidInput("Invalid operation id: provide a non-empty value; inspect registered workflows with mstar status validate.");
+  if (!isNonEmptyString(operationId)) throw invalidInput("Invalid operation id: a non-empty value is required; inspect registered workflows with mstar status validate.");
   return withExecutionReadTransaction(context, (tx) => {
     const row = readCommittedOperation(tx.db, tx.epoch, operationId);
     if (row === null) return null;
@@ -1090,7 +1090,7 @@ export async function readExecutionCleanupSnapshots(
   context: StoreContext,
   workflowId: string,
 ): Promise<{ selected: WorkflowSnapshot; workflows: readonly WorkflowSnapshot[] }> {
-  if (!isNonEmptyString(workflowId)) throw new CoordinationError("coordination.invalid-input", "Invalid workflowId: provide a non-empty value. Inspect registered workflows with mstar status validate.");
+  if (!isNonEmptyString(workflowId)) throw new CoordinationError("coordination.invalid-input", "Invalid workflowId: a non-empty value is required. Inspect registered workflows with mstar status validate.");
   return withExecutionReadTransaction(context, (tx) => {
     const store = { storeId: tx.storeId, epoch: tx.epoch };
     const registered = readExecutionGraph(tx.db, store, tx.execution);
@@ -1383,7 +1383,7 @@ export function resolveCreateWorkflow(
   operationId: unknown,
 ): ResolvedCreation {
   if (!isPlainObject(caller)) {
-    throw invalidInput("Invalid execution caller: provide a coordinator caller object. Inspect workflow authority with mstar status validate.");
+    throw invalidInput("Invalid execution caller: a coordinator caller object is required. Inspect workflow authority with mstar status validate.");
   }
   assertOperationId(operationId);
   const entryGate = validateWorkflowEntry(entry);
@@ -1785,7 +1785,7 @@ export async function adoptTerminalWorkflow(
   // a supplied and a generated document face the same predicate and the same
   // refusal text, and a refusal leaves no committed state either way.
   const requestHash = semanticRequestHash({
-    operation: "workflow.adopt-terminal",
+    operation: "workflow.resume",
     address: { workflowId: input.workflowId },
     caller,
     intent: {
@@ -1828,7 +1828,7 @@ export async function adoptTerminalWorkflow(
     }
     const registered = tx.db.prepare("select 1 as present from execution_registry where workflow_id = ?").get(input.workflowId);
     if (registered !== undefined) {
-      throw new ExecutionError("execution.adoption-refused", `workflow ${input.workflowId} is already registered; finish its lifecycle through mstar status workflow-close`);
+      throw new ExecutionError("execution.adoption-refused", `workflow ${input.workflowId} is already registered; finish its lifecycle through mstar workflow close`);
     }
     const state = storedJsonObject(row.state_json, `execution_workflows(${input.workflowId}).state_json`);
     // see docs/specs/architecture/store-authority.md - Registry membership, not the header's own status, decides eligibility
@@ -2104,11 +2104,11 @@ type SessionAddress = { workflowId: string; role: "coordinator"; sessionId: stri
 type ResolvedBind = { role: "coordinator"; workflowId: string; sessionId: string; operationId: string };
 
 function resolveBindRequest(caller: ExecutionCaller, input: unknown): ResolvedBind {
-  if (!isPlainObject(input)) throw invalidInput("Invalid session bind: provide a request object. Inspect workflow authority with mstar status validate.");
-  if (!isNonEmptyString(caller?.sessionId)) throw invalidInput("Invalid execution caller: provide a non-empty session identity. Inspect workflow authority with mstar status validate.");
+  if (!isPlainObject(input)) throw invalidInput("Invalid session bind: a request object is required. Inspect workflow authority with mstar status validate.");
+  if (!isNonEmptyString(caller?.sessionId)) throw invalidInput("Invalid execution caller: a non-empty session identity is required. Inspect workflow authority with mstar status validate.");
   const { workflowId } = input;
   const operationId = assertOperationId(input.operationId);
-  if (!isNonEmptyString(workflowId)) throw invalidInput("Invalid session bind: provide a non-empty workflowId. Inspect registered workflows with mstar status validate.");
+  if (!isNonEmptyString(workflowId)) throw invalidInput("Invalid session bind: a non-empty workflowId is required. Inspect registered workflows with mstar status validate.");
   if (caller.role !== "coordinator" || caller.workflowId !== workflowId) {
     throw new ExecutionError(
       "execution.scope-mismatch",
@@ -2633,7 +2633,7 @@ export function bindRecoveredSession(
  */
 export async function readInactiveCoordinatorSessions(context: StoreContext, workflowId: string): Promise<readonly string[]> {
   if (!isNonEmptyString(workflowId)) {
-    throw invalidInput("Invalid workflowId: provide a non-empty value. Inspect registered workflows with mstar status validate.");
+    throw invalidInput("Invalid workflowId: a non-empty value is required. Inspect registered workflows with mstar status validate.");
   }
   return withExecutionReadTransaction(context, (tx) =>
     readSessionRows(tx.db, { storeId: tx.storeId, epoch: tx.epoch }, workflowId)
@@ -3024,15 +3024,15 @@ export type ResolvedPlanRead = {
 
 /** Resolve an explicit plan address against the caller's coordinator identity. */
 export function resolvePlanRead(caller: ExecutionCaller, session: unknown, planId: unknown): ResolvedPlanRead {
-  if (!isPlainObject(session)) throw invalidInput("Invalid plan read: provide an execution session reference. Inspect workflow authority with mstar status validate.");
+  if (!isPlainObject(session)) throw invalidInput("Invalid plan read: an execution session reference is required. Inspect workflow authority with mstar status validate.");
   const { storeId, epoch, workflowId, role, sessionId } = session;
   if (
     !isNonEmptyString(storeId) || typeof epoch !== "number" || !Number.isSafeInteger(epoch) || epoch <= 0 ||
     !isNonEmptyString(workflowId) || !isNonEmptyString(sessionId) || role !== "coordinator"
   ) {
-    throw invalidInput("Invalid coordinator session reference: provide storeId, positive epoch, workflowId, role, and sessionId. Inspect workflow authority with mstar status validate.");
+    throw invalidInput("Invalid coordinator session reference: storeId is required, positive epoch, workflowId, role, and sessionId. Inspect workflow authority with mstar status validate.");
   }
-  if (!isNonEmptyString(planId)) throw invalidInput("Invalid plan read: provide the explicit plan id. Inspect workflow rows with mstar status validate.");
+  if (!isNonEmptyString(planId)) throw invalidInput("Invalid plan read: the explicit plan id is required. Inspect workflow rows with mstar status validate.");
   if (caller.role !== "coordinator" || caller.sessionId !== sessionId || caller.workflowId !== workflowId) {
     throw new CoordinationError(
       "coordination.identity-mismatch",
@@ -3110,7 +3110,7 @@ export async function bindExecutionSession(
     if (view.state.status !== "running") {
       throw new CoordinationError(
         "coordination.invalid-transition",
-        "Coordinator session binding requires a running workflow lifecycle. Inspect current workflow state with mstar status validate.",
+        "Coordinator session binding requires a running workflow. Inspect current workflow state with mstar status validate.",
         { workflow_id: bind.workflowId, status: view.state.status },
       );
     }
@@ -3134,7 +3134,7 @@ export async function bindExecutionSession(
           `workflow ${bind.workflowId} already holds the ACTIVE coordinator session ${JSON.stringify(live.ref.sessionId)} at ` +
           `epoch ${tx.epoch}; the holder's own live reference resumes it while it stays live \u2014 to replace it, first stop or reload ` +
           `the recorded holder and obtain explicit operator authorization before the audited recovery (the recovery asserts the stop ` +
-          `on the operator's authorization), then from a distinct replacement session run mstar session recover --workflow ` +
+          `on the operator's authorization), then from a distinct replacement session run mstar workflow resume --workflow ` +
           `${bind.workflowId} --prior-session ${JSON.stringify(live.ref.sessionId)} --reason <text> --operation <id> ` +
           `--session-id <new-session-id>.`,
         semantics:
@@ -3155,7 +3155,7 @@ export async function bindExecutionSession(
         detail:
           `workflow ${bind.workflowId} records session ${JSON.stringify(bind.sessionId)} in state ${mine.state} at epoch ` +
           `${mine.ref.epoch}; the current epoch is ${tx.epoch} \u2014 first stop or reload the recorded holder and obtain explicit ` +
-          `operator authorization before the audited recovery, then from a distinct replacement session run mstar session recover ` +
+          `operator authorization before the audited recovery, then from a distinct replacement session run mstar workflow resume ` +
           `--workflow ${bind.workflowId} --prior-session ${JSON.stringify(bind.sessionId)} --reason <text> --operation <id> ` +
           `--session-id <new-session-id>.`,
         semantics:
@@ -3184,11 +3184,11 @@ export async function bindExecutionSession(
           (recorded === undefined
             ? `no coordinator session row exists (the creator identity holds no binding), so there is no held session to ` +
               `stop or reload and the audited recovery is the only route: with explicit operator authorization, from a ` +
-              `distinct replacement session, run mstar session recover ` +
+              `distinct replacement session, run mstar workflow resume ` +
               `--workflow ${bind.workflowId} --unowned --reason <text> --operation <id> --session-id <new-session-id>.`
             : `only after stopping or reloading the recorded holder ${JSON.stringify(recorded.ref.sessionId)} and obtaining ` +
               `explicit operator authorization for the audited recovery, from a distinct replacement session run ` +
-              `mstar session recover ` +
+              `mstar workflow resume ` +
               `--workflow ${bind.workflowId} --prior-session ${JSON.stringify(recorded.ref.sessionId)} --reason <text> ` +
               `--operation <id> --session-id <new-session-id>.`),
         semantics:
@@ -3217,7 +3217,7 @@ export async function bindExecutionSession(
           detail:
             `workflow ${bind.workflowId} records ${String(rows.length)} coordinator session row(s) with no creator identity \u2014 ` +
             `first stop or reload the recorded holder and obtain explicit operator authorization before the audited recovery, then ` +
-            `from a distinct replacement session run mstar session recover --workflow ${bind.workflowId} --prior-session ` +
+            `from a distinct replacement session run mstar workflow resume --workflow ${bind.workflowId} --prior-session ` +
             `${JSON.stringify(recorded.ref.sessionId)} --reason <text> --operation <id> --session-id <new-session-id>.`,
           semantics:
             `First-bind adoption is unavailable once coordinator records exist; recoverExecutionCoordinator installs the new ` +
@@ -3407,13 +3407,13 @@ export function resolveWorkflowWrite(caller: ExecutionCaller, session: unknown, 
         `rerun from the addressed workflow's acquired coordinator session`,
     );
   }
-  if (!isNonEmptyString(caller.sessionId)) throw invalidInput("Invalid execution caller: provide a non-empty session identity. Inspect workflow authority with mstar status validate.");
-  if (!isNonEmptyString(workflowId)) throw invalidInput("Invalid workflow operation: provide the non-empty workflow id it addresses. Inspect registered workflows with mstar status validate.");
-  if (!isPlainObject(session)) throw invalidInput("Invalid workflow operation: provide an execution session reference. Inspect workflow authority with mstar status validate.");
+  if (!isNonEmptyString(caller.sessionId)) throw invalidInput("Invalid execution caller: a non-empty session identity is required. Inspect workflow authority with mstar status validate.");
+  if (!isNonEmptyString(workflowId)) throw invalidInput("Invalid workflow operation: the non-empty workflow id it addresses is required. Inspect registered workflows with mstar status validate.");
+  if (!isPlainObject(session)) throw invalidInput("Invalid workflow operation: an execution session reference is required. Inspect workflow authority with mstar status validate.");
   const { storeId, epoch, workflowId: boundWorkflowId, role, sessionId } = session;
   if (!isNonEmptyString(storeId) || typeof epoch !== "number" || !Number.isSafeInteger(epoch) || epoch <= 0 ||
     !isNonEmptyString(boundWorkflowId) || !isNonEmptyString(sessionId) || role !== "coordinator") {
-    throw invalidInput("Invalid workflow operation: provide a valid coordinator session reference. Inspect workflow authority with mstar status validate.");
+    throw invalidInput("Invalid workflow operation: a valid coordinator session reference is required. Inspect workflow authority with mstar status validate.");
   }
   if (caller.sessionId !== sessionId || caller.workflowId !== boundWorkflowId) {
     throw new ExecutionError(
@@ -3511,7 +3511,7 @@ export async function readExecutionPlan(
   addressedPlanId?: string,
 ): Promise<ExecutionRead<ExecutionPlanView>> {
   const planId = typeof sessionOrPlanId === "string" ? sessionOrPlanId : addressedPlanId;
-  if (!isNonEmptyString(planId)) throw invalidInput("Invalid plan read: provide the plan id it selects. Inspect plan rows with mstar status validate.");
+  if (!isNonEmptyString(planId)) throw invalidInput("Invalid plan read: the plan id it selects is required. Inspect plan rows with mstar status validate.");
   const session = typeof sessionOrPlanId === "string"
     ? (await readOwnExecutionSession(context)).data
     : sessionOrPlanId;
@@ -3530,7 +3530,7 @@ export async function readExecutionSession(
   session: ExecutionSessionRef,
 ): Promise<ExecutionRead<ExecutionSessionRef>> {
   if (!isPlainObject(session) || !isNonEmptyString(session.storeId) || !Number.isSafeInteger(session.epoch) || session.epoch <= 0) {
-    throw invalidInput("Invalid execution session reference: provide a store id and positive safe-integer epoch. Inspect workflow authority with mstar status validate.");
+    throw invalidInput("Invalid execution session reference: a store id and positive safe-integer epoch is required. Inspect workflow authority with mstar status validate.");
   }
   if (
     session.workflowId !== context.caller.workflowId ||

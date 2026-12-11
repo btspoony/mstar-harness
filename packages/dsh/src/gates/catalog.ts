@@ -92,7 +92,7 @@ function syncAuthoritySelection(_harnessDir: string, _hint?: SessionHint): Workf
   return {
     kind: 'error',
     code: 'status.missing',
-    message: 'no ACTIVE execution workflow was read by the synchronous catalog consumer \u2014 the execution authority serves the active set; register one with "mstar workflow register" (plan) or "mstar iteration register"',
+    message: 'no ACTIVE execution workflow was read by the synchronous catalog consumer \u2014 the execution authority serves the active set; register one with "mstar plan run" (plan) or "mstar iteration run"',
   }
 }
 

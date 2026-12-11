@@ -320,7 +320,7 @@ describe("#324 fixture discovery walkthrough", () => {
       // The prose half of the contract names a read and a retry; both must run.
       // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md (R3)
       const proseCommands = recoveryArgv(wrongKind);
-      expect(proseCommands.map((argv) => argv.slice(0, 3).join(" "))).toEqual(["mstar status validate", "mstar plan bind"]);
+      expect(proseCommands.map((argv) => argv.slice(0, 3).join(" "))).toEqual(["mstar status validate", "mstar workflow resume"]);
       let currentToken = "";
       for (const argv of proseCommands) {
         const prose = argv.slice(1).map((token) =>

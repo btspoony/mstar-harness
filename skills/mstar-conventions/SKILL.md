@@ -106,7 +106,7 @@ Plans are written to **`{PLAN_DIR}`** when persistent plan tracking is enabled. 
 
 ## Evidence
 
-正确结果 = `mstar harness paths` 输出与符号表一致；`mstar plan show` / `mstar status validate` 返回对应执行行与 root register；plan authored 文件存在于 `{PLAN_DIR}`；tracked 正文经 `listDocuments` / `getDocument` 在解析根与 frontmatter 下一致发现；gitignore/AGENTS 分层符合 canonical references。迁移源 `status.json` / snapshot 不构成 ACTIVE 证据。
+正确结果 = `mstar harness paths` 输出与符号表一致；`mstar plan status` / `mstar status validate` 返回对应执行行与 root register；plan authored 文件存在于 `{PLAN_DIR}`；tracked 正文经 `listDocuments` / `getDocument` 在解析根与 frontmatter 下一致发现；gitignore/AGENTS 分层符合 canonical references。迁移源 `status.json` / snapshot 不构成 ACTIVE 证据。
 
 ## References
 

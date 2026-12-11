@@ -9,31 +9,31 @@ The CLI publishes each command's owning skill itself: a refusal envelope carries
 
 | Task | Family |
 |---|---|
-| Read selected row state/configuration/evidence and token | `mstar plan show` |
-| Bootstrap/resume the workflow coordinator only | `mstar plan bind` |
+| Read selected row state/configuration/evidence and token | `mstar plan status` |
+| Bootstrap/resume the workflow coordinator only | `mstar workflow resume` |
 | Revise row source metadata and acceptance/cleanup configuration (the Prepare view and its amendments) | `mstar plan prepare` |
 | Update progress; capture findings on this plan as linked issues; close one with its disposition | `mstar plan progress`, `mstar plan issue-add`, `mstar plan issue-close` |
-| Record Done directly from QC/PM Acceptance and declared-route proof | `mstar plan complete` |
-| Register a standalone plan workflow; record delivery evidence | `mstar workflow register`, `mstar workflow evidence` |
+| Record Done directly from QC/PM Acceptance and declared-route proof | `mstar plan done` |
+| Register a standalone plan workflow; record delivery evidence | `mstar plan run`, `mstar workflow evidence` |
 | Run/register an iteration one-shot; read its authored and execution status; query the phase gate; check push cadence | `mstar iteration run`, `mstar iteration status`, `mstar iteration next`, `mstar iteration push-check` |
-| Close one finished lifecycle (terminal workflow state + root unregister in the current authority) | `mstar status workflow-close` |
-| Return a `failed`/`stopped` lifecycle to `running` on the same id under explicit operator authorization (`completed` is never reopened) | `mstar workflow reopen` |
+| Close one finished lifecycle (terminal workflow state + root unregister in the current authority) | `mstar workflow close` |
+| Return a `failed`/`stopped` lifecycle to `running` on the same id under explicit operator authorization (`completed` is never reopened) | `mstar workflow resume` |
 | Validate a coordination document before trusting or replacing it | `mstar status validate` |
 | Read the open-issue rollup; enforce a plan's findings-cleanup mode over the issues linked to it | `mstar status tech-debt`, `mstar status findings-cleanup` |
 | Initialize a fresh execution store; retire execution-only legacy inputs; advance the collaboration schema; or run the reviewed register migration, collaboration backup, activation and retirement | `mstar store init`, `mstar store init --discard-legacy`, `mstar store upgrade`, `mstar store migrate` / `backup` / `activate` / `retire` |
 | Recover from a discarded execution store | `mstar store init` (execution state is never imported, exported or restored) |
 | Recover from an unsupported or unreadable execution store | preserve its bytes and evidence, then a fresh same-repository clone: create `<clone>/.mstar`, `mstar store collaboration adopt --expect-store <id>`, `mstar harness init <clone>`, `mstar store init --harness <clone>/.mstar` |
 | Read/write/list/delete retained persisted documents (`review` / unrelated `json`); the `residuals` kind refuses and the root/snapshot kinds are outside this surface | `mstar persist get`, `mstar persist write`, `mstar persist list`, `mstar persist delete` |
-| Launch argv under a fresh local execution identity; recover a stopped coordinator or explicitly named plan owner (never resume) | `mstar session run`, `mstar session recover` |
+| Launch argv under a fresh local execution identity; recover a stopped coordinator or explicitly named plan owner (never resume) | `mstar session run`, `mstar workflow resume --recover` |
 | Land or check a QC seat report | `mstar qc validate-report` |
 | Validate an Assignment before dispatch | `mstar dispatch validate` |
 | Select a round's QC seats from its mode, declared risks/handoffs or a tri override; check a reviewer list against the selection | `mstar review seats` |
-| Check workflow-entry facts (branch anchors, main residency, delivery checkout cleanliness, delivery merge lease) or the L1 / L2 pre-dispatch worktree topology | `mstar worktree check` (L1 per-plan gains the lease fact; `--entry` is the workflow-level form) |
+| Check workflow-entry facts (branch anchors, main residency, delivery checkout cleanliness, delivery merge lease) or the L1 / L2 pre-dispatch worktree topology | `mstar worktree verify` (L1 per-plan gains the lease fact; `--entry` is the workflow-level form) |
 | Assert QC / PM Acceptance checkout alignment across seat files | `mstar worktree qc-alignment` |
 | Register the workflow's dedicated delivery checkout or an operation checkout (never creates one) | `mstar worktree register` |
 | Post-merge worktree and branch cleanup (dry-run first) | `mstar worktree cleanup` |
 | SDD helpers: workspace, brief, branch diff package, bound launch | `mstar sdd workspace`, `mstar sdd task-brief`, `mstar sdd review-package`, `mstar sdd check-context`, `mstar sdd exec` |
-| Evaluate a phase-transition gate; probe push cadence | `mstar iteration gate`, `mstar iteration push-cadence` |
+| Evaluate a phase-transition gate; probe push cadence | `mstar iteration next`, `mstar iteration push-check` |
 | Resolve the harness / plan / SDD / workflow / project / specs / knowledge / adr dirs; check that resolved result paths are committable and process state stays in the control root | `mstar harness paths`, `mstar harness paths --check` |
 | Read/export or mutate issues in `{HARNESS_DIR}/store.db` (`add` / `list` / `show` / `occurrence` / `triage` / `close` / `move` / `waive` / `duplicate` / `supersede` / `link` / `export`) | `mstar issue …` |
 | Serve the read-only local dashboard (issues, execution views, issue-flow chart) on `127.0.0.1` | `mstar dashboard` |
@@ -45,14 +45,14 @@ The CLI publishes each command's owning skill itself: a refusal envelope carries
 | Validate a knowledge doc's frontmatter and scope; the knowledge index-row assert is retired (`compound.index.retired`), documents are discovered from Git | `mstar compound validate` |
 | Validate DESIGN.md tokens and parity | `mstar design-md validate` |
 | Scaffold the audit review report; run static security checks | `mstar audit report`, `mstar audit scan secret-scan`, `mstar audit scan supply-chain` |
-| PR-review arithmetic, report path (`--reviews-dir`, default the resolved `{REVIEW_DIR}`), saved-report validation, worktree setup | `mstar pr-review tally`, `mstar pr-review report-path`, `mstar pr-review validate-report`, `mstar pr-review worktree-setup` |
+| PR-review arithmetic, report path (`--reviews-dir`, default the resolved `{REVIEW_DIR}`), saved-report validation, worktree setup | `mstar review tally`, `mstar review report-path`, `mstar review verify`, `mstar review prepare` |
 | Bootstrap a harness directory | `mstar harness init` |
 | Recover a workspace whose only historical inputs are execution-era (`status.json`, workflow snapshots) | `mstar store init --discard-legacy` (retire the inputs, then create the fresh store) |
 | Recover a workspace holding a project register or `iterations/` index | reviewed register migration first: `mstar store migrate --out`, review, `--apply`, then `mstar store activate --manifest <path> --operator <name>`; execution state is never imported |
-| Discard a terminal workflow's execution rows after its close proved promotion | `mstar workflow discard` |
+| Discard a terminal workflow's execution rows after its close proved promotion | `mstar workflow cleanup` |
 | Discover one command or payload contract | `mstar schema` |
 | Draft an offline redacted issue report | `mstar report` |
 
 Per-family detail — refusal codes, JSON envelopes, sequence walkthroughs — is in the references listed at the end. Validator and lint families are indexed in `references/checks-and-lints.md`.
-Retired, never live alternatives: `status archive-residuals` / `backlog-register` / `backlog-close` → `status.verb-retired`; removed plan verbs (including `plan residual-add` / `residual-close`) → exit `2`, `command.invalid-input`; `persist … residuals` → `persist.kind-retired`. Capture and disposition use issue verbs, not aliases.
+Retired, never live alternatives: the residual-register and backlog verbs → `status.verb-retired`; removed plan verbs (including `plan residual-add` / `residual-close`) → exit `2`, `command.invalid-input`; `persist … residuals` → `persist.kind-retired`. Capture and disposition use issue verbs, not aliases.
 

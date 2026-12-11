@@ -27,7 +27,7 @@ applies_when:
 registers anything. The gap is turning selected candidates into an ACTIVE `type: plan` lifecycle.
 `mstar audit` exposes only `scaffold`, `secret-scan` and `supply-chain`: the earlier `audit promote`
 verb and its `promoteAuditPlans` producer are deleted. Selected candidates now register through the
-general verb `mstar workflow register` (`commitExecutionRegistration` in
+general verb `mstar plan run` (`commitExecutionRegistration` in
 `packages/engine/src/execution-registration.ts`), the same route every plan or iteration uses.
 
 ## Guidance
@@ -87,7 +87,7 @@ registers no document and leaves `execution_inputs.input_pin_json` null. A `prep
 ## When to Apply
 
 - Any request to turn audit, candidate or backlog plans into an execution workflow → use
-  `mstar workflow register`; audit output stays advisory and never registers itself.
+  `mstar plan run`; audit output stays advisory and never registers itself.
 - Adding or changing an engine workflow/iteration registration branch → reuse snapshot-before-register,
   one ACTIVE transaction, derived row metadata and a replay identity that keeps the caller's
   committed spelling.
@@ -95,7 +95,7 @@ registers no document and leaves `execution_inputs.input_pin_json` null. A `prep
 ## Examples
 
 ```text
-mstar workflow register --plan-id 20261202-example --plan-title "Example Plan" \
+mstar plan run --plan-id 20261202-example --plan-title "Example Plan" \
   --plan-file .mstar/plans/20261202-example.md --delivery-kind development
 ```
 
@@ -111,4 +111,4 @@ the recorded receipt; a different intent under that id refuses `execution.operat
 - `docs/specs/architecture/document-corpus.md` — Git document discovery and the input pin.
 - `packages/engine/src/workflow.ts` (`planWorkflowSnapshot`, `iterationWorkflowSnapshot`,
   `normalizeIterationCompassRef`); `packages/engine/src/execution-registration.ts`
-  (`commitExecutionRegistration`); CLI verb `mstar workflow register`.
+  (`commitExecutionRegistration`); CLI verb `mstar plan run`.

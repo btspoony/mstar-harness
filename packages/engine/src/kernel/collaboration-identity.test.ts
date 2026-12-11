@@ -779,7 +779,7 @@ describe("remote selector resolution", () => {
     expect(draining.code).toBe("collaboration.stale-binding");
     expect(draining.message).toContain("draining");
     expect(draining.recovery).toContain("reviewed transition");
-    expect(draining.recovery).not.toContain("mstar path resolve");
+    expect(draining.recovery).not.toContain("mstar harness paths");
   });
 
   test("an origin-backed local or mirror lane keeps its declared authority when the origin cannot be asked", () => {

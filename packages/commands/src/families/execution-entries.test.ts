@@ -7,6 +7,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { executeCommand } from "../definitions.js";
+import { executeWorkflow } from "./workflow.impl.js";
+import { executePlan } from "./plan.js";
 import { planFrontMatter } from "../../../engine/src/plan-frontmatter.test-support.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 
@@ -93,7 +95,7 @@ async function bind(fixtureValue: Fixture, workflow: string): Promise<void> {
   const authority = await readExecutionAuthority({ harnessDir: fixtureValue.harness }, { workflowId: workflow });
   if (!("workflows" in authority.data)) throw new Error("fixture: no workflow view");
   const held = authority.data.workflows.find((entry) => entry.state.id === workflow);
-  const bound = await executeCommand("plan.bind", { workflow, expect: held?.workflowToken, operation: `bind-${workflow}`, harness: fixtureValue.harness }, { ...context(), cwd: fixtureValue.base });
+  const bound = await executePlan("workflow.resume.bind", { workflow, expect: held?.workflowToken, operation: `bind-${workflow}`, harness: fixtureValue.harness }, { ...context(), cwd: fixtureValue.base });
   if (bound.status !== "ok") throw new Error(`fixture: bind failed: ${JSON.stringify(bound)}`);
 }
 
@@ -142,7 +144,7 @@ describe("plan.status reads one row and never picks the most recent workflow", (
   test("a second workflow for one plan target is refused instead of creating ambiguity", async () => {
     const world = await fixture();
     await runPlan(world);
-    const second = await executeCommand("workflow.register", {
+    const second = await executeWorkflow("plan.run.register", {
       workflow: "wf-second",
       planId: PLAN,
       planTitle: "Entry plan",
@@ -251,7 +253,7 @@ describe("workflow.status is the leaf-readable workflow read", () => {
 describe("workflow.resume, close and cleanup compose the existing operations", () => {
   test("binds a running workflow and replays the same binding", async () => {
     const world = await fixture();
-    const registered = await executeCommand("workflow.register", {
+    const registered = await executeWorkflow("plan.run.register", {
       workflow: PLAN, planId: PLAN, planTitle: "Entry plan", planFile: `plans/${PLAN}.md`,
       deliveryKind: "development", branchWork: "feature/entry", branchTarget: "main", harness: world.harness,
     }, { ...context(), cwd: world.base });
@@ -346,7 +348,7 @@ describe("plan.run derives its registration facts from the document", () => {
 
   test("refuses before writing when a different workflow already executes the plan", async () => {
     const world = await fixture();
-    const other = await executeCommand("workflow.register", {
+    const other = await executeWorkflow("plan.run.register", {
       workflow: "wf-other", planId: PLAN, planTitle: "Entry plan", planFile: `plans/${PLAN}.md`,
       deliveryKind: "development", branchWork: "feature/other", branchTarget: "main", harness: world.harness,
     }, { ...context(), cwd: world.base });
@@ -390,12 +392,12 @@ describe("mode and selector validation refuses before any write", () => {
 
   test("a resumeRef must agree with an explicit workflow selector and binds through the original reference", async () => {
     const world = await fixture();
-    const registered = await executeCommand("workflow.register", {
+    const registered = await executeWorkflow("plan.run.register", {
       workflow: PLAN, planId: PLAN, planTitle: "Entry plan", planFile: `plans/${PLAN}.md`,
       deliveryKind: "development", branchWork: "feature/entry", branchTarget: "main", harness: world.harness,
     }, { ...context(), cwd: world.base });
     expect(registered.status).toBe("ok");
-    const bound = await executeCommand("plan.bind", { workflow: PLAN, operation: "bind-ref", harness: world.harness }, { ...context(), cwd: world.base });
+    const bound = await executePlan("workflow.resume.bind", { workflow: PLAN, operation: "bind-ref", harness: world.harness }, { ...context(), cwd: world.base });
     // encodeExecutionSessionRef re-validates the shape at runtime; the cast only
     // bridges the envelope's opaque receipt data.
     // see packages/engine/src/domains/workflow/execution-session.ts
@@ -498,7 +500,7 @@ describe("the independent-review regressions", () => {
   test("the old registration path refuses a second ACTIVE workflow for one plan target", async () => {
     const world = await fixture();
     await runPlan(world);
-    const second = await executeCommand("workflow.register", {
+    const second = await executeWorkflow("plan.run.register", {
       workflow: "wf-second", planId: PLAN, planTitle: "Entry plan", planFile: `plans/${PLAN}.md`,
       deliveryKind: "development", branchWork: "feature/second", branchTarget: "main", harness: world.harness,
     }, { ...context(), cwd: world.base });
@@ -511,7 +513,7 @@ describe("the independent-review regressions", () => {
     const compassRef = "iterations/iter-entry/delivery-compass.md";
     mkdirSync(join(world.harness, "iterations", "iter-entry"), { recursive: true });
     writeFileSync(join(world.harness, compassRef), "---\niteration_id: iter-entry\nstart_date: 2026-12-11\nstatus: active\niteration_base_branch: main\ntarget_branch: main\n---\n");
-    const iteration = await executeCommand("iteration.register", {
+    const iteration = await executeWorkflow("iteration.run.register", {
       workflow: "iter-entry",
       compassRef,
       branchBase: "main",
@@ -535,7 +537,7 @@ describe("the independent-review regressions", () => {
     const compassRef = "iterations/iter-entry/delivery-compass.md";
     mkdirSync(join(world.harness, "iterations", "iter-entry"), { recursive: true });
     writeFileSync(join(world.harness, compassRef), "---\niteration_id: iter-entry\nstart_date: 2026-12-11\nstatus: active\niteration_base_branch: main\ntarget_branch: main\n---\n");
-    expect((await executeCommand("iteration.register", {
+    expect((await executeWorkflow("iteration.run.register", {
       workflow: "iter-entry", compassRef, branchBase: "main", branchTargetIteration: "main",
       row: [JSON.stringify({ id: PLAN, title: "Entry plan", file: `plans/${PLAN}.md` })], harness: world.harness,
     }, { ...context(), cwd: world.base })).status).toBe("ok");
@@ -802,7 +804,7 @@ describe("the independent-review regressions", () => {
     if (inactive.status === "refused") {
       expect(inactive.code).toBe("store.not-initialized");
       const bootstrap = String((inactive.details as { recovery?: unknown } | undefined)?.recovery ?? "");
-      expect(bootstrap).toContain("mstar harness scaffold");
+      expect(bootstrap).toContain("mstar harness init");
       expect(bootstrap).toContain("mstar store init");
       expect(bootstrap).not.toContain("status validate");
     }

@@ -53,7 +53,7 @@ const failure = (error: unknown): CommandEnvelope<never> => {
     const executable = typeof declared === "string" ? declared : /executable not found in \$PATH: (\S+)/.exec(message)?.[1];
     const install = executable === "gh" ? "the GitHub CLI" : `${executable ?? "the provider"} executable`;
     // see docs/knowledge/best-practices/frozen-invariant-lints-need-ci-at-landing.md
-    // reachability: manual — the recovery interpolates the missing executable's own name into one fixed `mstar pr merge-gate` instruction, and every substitution the linter cannot prove is a binary name, not a command path.
+    // reachability: manual — the recovery interpolates the missing executable's own name into one fixed `mstar pr merge-gate --pr <n>` instruction, and every substitution the linter cannot prove is a binary name, not a command path.
     return refusalEnvelope({
       command: id, status: "refused", code, exitCode: 1, message,
       details: details ?? {},
@@ -163,7 +163,7 @@ async function mergeGate(input: Input, context: InvocationContext): Promise<Comm
   const provider = mergeGateProviders.get(providerId);
   if (provider === undefined) {
     // see docs/knowledge/best-practices/frozen-invariant-lints-need-ci-at-landing.md
-    // reachability: manual — the interpolation lists registered provider ids (names, not command paths); the runnable retry is the literal `mstar pr merge-gate --pr <n> --provider <id>` this recovery names.
+    // reachability: manual — the interpolation lists registered provider ids (names, not command paths); the runnable retry is the literal `mstar pr merge-gate --pr <n>` this recovery names.
     return refusalEnvelope({
       command: id, status: "refused", code: `${id}.unsupported-provider`, exitCode: 1,
       message: `merge-gate provider ${providerId} is not registered`,
@@ -173,7 +173,7 @@ async function mergeGate(input: Input, context: InvocationContext): Promise<Comm
       // registered adapter can only inspect its own forge's PR, so the
       // recovery must route an unsupported forge to the documented
       // project-tooling path instead of naming a GitHub adapter for a GitLab MR.
-      recovery: `If ${providerId} is a typo, rerun with a registered provider id (${[...mergeGateProviders.keys()].join(", ")}): Run mstar pr merge-gate --pr <n> --provider <id>. A registered id may be selected only when it matches the target forge's provider. For a forge no registered adapter serves, enumerate the threads with the project's own tooling per skills/mstar-roles/references/project-manager/pr-delivery.md (same owner-approval and waiver rules); when no documented equivalent exists, STOP — never merge.`,
+      recovery: `If ${providerId} is a typo, rerun with a registered provider id (${[...mergeGateProviders.keys()].join(", ")}): Run mstar pr merge-gate --pr <n>. A registered id may be selected only when it matches the target forge's provider. For a forge no registered adapter serves, enumerate the threads with the project's own tooling per skills/mstar-roles/references/project-manager/pr-delivery.md (same owner-approval and waiver rules); when no documented equivalent exists, STOP — never merge.`,
     });
   }
   // see docs/adr/implemented/architecture/2026-09-28-recovery-first-operations.md
@@ -200,13 +200,13 @@ async function mergeGate(input: Input, context: InvocationContext): Promise<Comm
       command: id, status: "refused", code: `${id}.unreadable`, exitCode: 1,
       message: "reviewThreads response carried no readable thread page (missing connection or nodes array)",
       details: providerDetails,
-      recovery: "The thread payload could not be read. Rerun the scan; if it repeats, verify that the host serving this PR returns reviewThreads. Run mstar pr merge-gate --pr <n> --provider <id>, passing details.provider.",
+      recovery: "The thread payload could not be read. Rerun the scan; if it repeats, verify that the host serving this PR returns reviewThreads. Run mstar pr merge-gate --pr <n>, passing details.provider.",
     });
     if (pageResult.headRefOid === null) return refusalEnvelope({
       command: id, status: "refused", code: `${id}.unreadable`, exitCode: 1,
       message: "reviewThreads response carried no headRefOid",
       details: providerDetails,
-      recovery: "The thread payload could not be read. Rerun the scan; if it repeats, verify that the host serving this PR returns reviewThreads. Run mstar pr merge-gate --pr <n> --provider <id>, passing details.provider.",
+      recovery: "The thread payload could not be read. Rerun the scan; if it repeats, verify that the host serving this PR returns reviewThreads. Run mstar pr merge-gate --pr <n>, passing details.provider.",
     });
     // see skills/mstar-audit/references/pr-review.md — why: threads are read across several requests, so a head that moves
     // mid-scan makes the enumeration — and any waiver bound to it — stale.
@@ -215,7 +215,7 @@ async function mergeGate(input: Input, context: InvocationContext): Promise<Comm
         command: id, status: "refused", code: `${id}.head-moved`, exitCode: 1,
         message: `PR head moved from ${head} to ${pageResult.headRefOid} while reading review threads`,
         details: { expected: head, actual: pageResult.headRefOid, ...providerDetails },
-        recovery: "A confirmation bound to the earlier head cannot merge; rerun the gate against the new head. Run mstar pr merge-gate --pr <n> --provider <id>, passing details.provider.",
+        recovery: "A confirmation bound to the earlier head cannot merge; rerun the gate against the new head. Run mstar pr merge-gate --pr <n>, passing details.provider.",
       });
     }
     threads.push(...pageResult.threads);
@@ -224,24 +224,24 @@ async function mergeGate(input: Input, context: InvocationContext): Promise<Comm
       command: id, status: "refused", code: `${id}.unreadable`, exitCode: 1,
       message: "reviewThreads reported more pages without an end cursor",
       details: providerDetails,
-      recovery: "The thread payload could not be read. Rerun the scan; if it repeats, verify that the host serving this PR returns reviewThreads. Run mstar pr merge-gate --pr <n> --provider <id>, passing details.provider.",
+      recovery: "The thread payload could not be read. Rerun the scan; if it repeats, verify that the host serving this PR returns reviewThreads. Run mstar pr merge-gate --pr <n>, passing details.provider.",
     });
     after = pageResult.endCursor;
     if (page >= maxPages - 1) return refusalEnvelope({
       command: id, status: "refused", code: `${id}.page-cap`, exitCode: 1,
       message: `review thread scan exceeded ${maxPages} page(s) (${maxPages * 100} threads); increase the page cap`,
       details: providerDetails,
-      recovery: "Raise the page cap for this scan. Run mstar pr merge-gate --pr <n> --provider <id> --max-pages <n>, passing details.provider.",
+      recovery: "Raise the page cap for this scan. Run mstar pr merge-gate --pr <n>, passing details.provider.",
     });
   }
   let confirmation: ThreadGateConfirmation | undefined;
   if (input.confirm !== undefined) {
     const file = abs(context.cwd, input.confirm);
-    const confirmRetry = `mstar pr merge-gate --pr <n> --provider ${providerId} --confirm <file>`;
+    const confirmRetry = `mstar pr merge-gate --pr <n>`;
     if (!existsSync(file)) throw new UsageError(
       `confirmation file not found: ${file}`,
       undefined,
-      `Resolve every unresolved thread and rerun without the flag: Run mstar pr merge-gate --pr <n> --provider ${providerId}. To merge with a named waiver, supply the record: Run ${confirmRetry}.`,
+      `Resolve every unresolved thread and rerun without the flag: Run mstar pr merge-gate --pr <n>. To merge with a named waiver, supply the record: Run ${confirmRetry}.`,
     );
     let raw: string;
     try { raw = readFileSync(file, "utf8"); } catch (error) {
@@ -284,7 +284,7 @@ async function mergeGate(input: Input, context: InvocationContext): Promise<Comm
     // otherwise tell which adapter the retry must name.
     details: { head, total: threads.length, digest, unresolved: decision.unresolved, problems: decision.problems, provider: providerId },
     // see docs/adr/implemented/architecture/2026-09-28-recovery-first-operations.md
-    recovery: `Resolve every listed thread and rerun without --confirm; to merge with a thread still open, obtain a per-thread waiver from the user, record two confirmations in {head, confirmations: 2, threads: [<thread id>...], digest}, and rerun mstar pr merge-gate --pr <number> --provider <id> --confirm <file>, passing the provider id this invocation selected (reported as details.provider).`,
+    recovery: `Resolve every listed thread and rerun without --confirm; to merge with a thread still open, obtain a per-thread waiver from the user, record two confirmations in {head, confirmations: 2, threads: [<thread id>...], digest}, and rerun mstar pr merge-gate --pr <n>, passing the provider id this invocation selected (reported as details.provider).`,
   });
 }
 

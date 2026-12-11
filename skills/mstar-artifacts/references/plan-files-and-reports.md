@@ -115,4 +115,4 @@ Plan front matter 与执行行必须保持一致；不一致时以 store plan �
 
 完成标记只写 plan front matter 的 `status`（`Todo` / `InProgress` / `InReview` / `Done` / `Blocked`；无 `done_at` 字段）；不重命名文件，`DONE__<name>.md` / `<name>.done.md` 不是标记方式。
 
-执行状态经 `mstar plan complete` 等公共 plan 动词写入 store；完成交付尾段后由 `mstar status workflow-close` 收口 root register。不要手写 root `status.json` 或 workflow snapshot；它们是 migration sources / retained history，不是执行权威。主 plan 标记不是执行状态权威。
+执行状态经 `mstar plan done` 等公共 plan 动词写入 store；完成交付尾段后由 `mstar workflow close` 收口 root register。不要手写 root `status.json` 或 workflow snapshot；它们是 migration sources / retained history，不是执行权威。主 plan 标记不是执行状态权威。

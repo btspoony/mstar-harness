@@ -54,11 +54,10 @@ export async function closedReplacementFacts(
  * header names both routes so the substitution stays lawful either way.
  * see packages/engine/src/domains/workflow/workflow.ts (assertDeliveryRegistrationCoherence)
  */
-export function replacementRegistrationArgv(workflow: string, facts: ReplacementFacts | undefined): string[] {
-  const argv = ["mstar", "workflow", "register", "--workflow", workflow,
-    "--plan-id", facts?.planId ?? "<plan-id>",
-    "--plan-title", facts?.planTitle ?? "<plan-title>",
+export function replacementRegistrationArgv(facts: ReplacementFacts | undefined): string[] {
+  const argv = ["mstar", "plan", "run",
     "--plan-file", facts?.planFile ?? "<plan-file>",
+    ...(facts?.planId === undefined ? [] : ["--plan", facts.planId]),
     "--delivery-kind", facts?.deliveryKind ?? "<delivery-kind>"];
   if (facts?.deliveryKind === "development") {
     argv.push("--branch-work", facts.branchWork ?? "<branch>", "--branch-target", facts.branchTarget ?? "<branch>");
@@ -93,14 +92,12 @@ export type RegisterFacts = Readonly<{
  * builders through the same imported-builder boundary.
  * see packages/engine/src/domains/workflow/workflow.ts (derivePlanRegistration)
  */
-export function registerArgv(workflow: string, facts: RegisterFacts | undefined, title: string): string[] {
-  const argv = ["mstar", "workflow", "register", "--workflow", workflow,
-    "--plan-id", facts?.planId ?? "<plan-id>",
-    "--plan-title", title,
+export function registerArgv(facts: RegisterFacts | undefined): string[] {
+  const argv = ["mstar", "plan", "run",
     "--plan-file", facts?.planFile ?? "<plan-file>",
     "--delivery-kind", facts?.deliveryKind ?? "<delivery-kind>"];
   const restated = [
-    ["--project", facts?.project], ["--branch-base", facts?.branchBase], ["--branch-work", facts?.branchWork],
+    ["--branch-base", facts?.branchBase], ["--branch-work", facts?.branchWork],
     ["--branch-target", facts?.branchTarget], ["--completion-policy", facts?.completionPolicy],
   ] as const;
   for (const [flag, value] of restated) if (value !== undefined) argv.push(flag, value);
@@ -113,8 +110,6 @@ export function registerArgv(workflow: string, facts: RegisterFacts | undefined,
   } else if (facts?.deliveryKind === "verification/report-only" && facts.completionPolicy === undefined) {
     argv.push("--completion-policy", "<completion-policy>");
   }
-  if (facts?.startedAt !== undefined) argv.push("--started-at", facts.startedAt);
-  if (facts?.expect !== undefined) argv.push("--expect", facts.expect);
   if (facts?.operation !== undefined) argv.push("--operation", facts.operation);
   return argv;
 }

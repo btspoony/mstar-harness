@@ -10,7 +10,7 @@
  *    engine row only; it cannot reach the dsh plugin's own store slot;
  * 2. it is a capability the MCP surface does not publish at all —
  *    `mstar_audit_validate` (the review-report credential scan behind
- *    `mstar audit scaffold`; the `mstar_audit` family publishes `scaffold` /
+ *    `mstar audit report`; the `mstar_audit` family publishes `scaffold` /
  *    `secret-scan` / `supply-chain`, none of which validates a report) and
  *    `mstar_execution_clear` (there is no shared `execution.clear` command).
  *
@@ -92,12 +92,11 @@ import { clearExecutionSessionBinding } from './execution-session.ts'
 import { clearExecutionBindingRoot, executionBindingRootOf, recordExecutionBindingRoot } from './execution-binding-roots.ts'
 
 /**
- * The ONE native command tool. `plan.bind` is here as the PRODUCER of the dsh
+ * The ONE native command tool. `workflow resume` is here as the PRODUCER of the dsh
  * durable record (the `executionBinding` slot + the adoption receipt); the
  * other six writable commands are MCP `action`s and stay there.
  */
-const NATIVE_COMMAND_ID = 'plan.bind'
-const NATIVE_COMMAND_SUCCESSOR = 'workflow.resume'
+const NATIVE_COMMAND_ID = 'workflow.resume'
 let resolvedNativeCommandId = NATIVE_COMMAND_ID
 
 /** The tool name for one command id — the same mapping the MCP route uses. */
@@ -218,7 +217,7 @@ function payloadTypeOf(node: unknown, depth: number): string {
  * one level (depth-capped), unions listed branch-by-branch. The source is
  * ALWAYS the published schema — the payload descriptor's own JSON Schema when
  * the input node is a permissive placeholder (the issue payloads), else the
- * input node itself (the shaped fields like `plan complete`'s evidence).
+ * input node itself (the shaped fields like `plan done`'s evidence).
  */
 function compactPayloadSummary(node: unknown, depth = 0): string | undefined {
   if (node === null || typeof node !== 'object' || Array.isArray(node)) return undefined
@@ -400,7 +399,7 @@ function toCanonicalValue(envelope: CommandEnvelope): JsonValue {
 }
 
 /**
- * The engine session reference inside a successful `plan bind` envelope: both
+ * The engine session reference inside a successful `workflow resume` envelope: both
  * bind arms (execution and resume) answer the engine's
  * `ExecutionRead<ExecutionSessionRef>` receipt as the envelope `data`, whose
  * `data` member is the canonical ref. `undefined` — not a recognizable bind
@@ -428,7 +427,7 @@ function bindReceiptRefOf(envelope: CommandEnvelope): ExecutionSessionRef | unde
 }
 
 /**
- * The workflow a `plan.bind` call addressed, for a refusal whose bind receipt
+ * The workflow a `workflow resume` call addressed, for a refusal whose bind receipt
  * could not be read: the explicit `workflow` selector, else the workflow named
  * by the caller-supplied `resumeRef` (both bind arms require one of the two,
  * and the shared admission decodes the reference before committing).
@@ -458,7 +457,7 @@ function recordedCwdOf(harnessDir: string, sessionId: string, cwd: string): stri
 
 /**
  * The stage of the POST-COMMIT adoption that refused. Both run only after the
- * shared `plan.bind` returned `ok`, so the engine seat is bound either way —
+ * shared `workflow resume` returned `ok`, so the engine seat is bound either way —
  * but the two failures have DIFFERENT recoveries and must never be conflated:
  * a refused resume rejects the very reference the resume re-bind would carry,
  * while a refused slot write leaves a resumable seat behind.
@@ -477,7 +476,7 @@ type AdoptionRefusalFacts = Readonly<{
   /** The engine-minted session reference, in the wire shape the bind accepts back as `resumeRef`. */
   ref?: ExecutionSessionRef
   workflowId?: string
-  /** The control root the engine bind committed in — `plan.bind`'s own root, never the plugin's probe. */
+  /** The control root the engine bind committed in — `workflow resume`'s own root, never the plugin's probe. */
   harness?: string
   /** The workspace the session's durable records are keyed to, when the store answered `cwd-mismatch`. */
   recordedCwd?: string
@@ -522,7 +521,7 @@ function adoptionRefusal(
  * - `resume`: the engine refused its own minted reference (or the resumed
  *   reference did not match the caller). Re-running the same resume re-bind
  *   presents exactly that refused value, so it loops — the engine's own
- *   coordinator recovery (`mstar session recover`, which replaces a recorded
+ *   coordinator recovery (`mstar workflow resume --recover`, which replaces a recorded
  *   stopped/stale holder after operator attestation) is the way out.
  * - `durable-slot`: the engine resume succeeded and only the dsh slot write
  *   failed, so the resume re-bind re-adopts. When the store reported
@@ -537,7 +536,7 @@ export function adoptionRecoveryText(
   if (stage === 'resume') {
     return 'The engine coordinator seat from the bind stays BOUND, but the durable execution binding slot was NOT written: ' +
       `the engine refused to resume this session reference (${causeCode}), so the resume re-bind that re-adopts is not available. ` +
-      'Recover the seat through the engine\'s own coordinator recovery: run `mstar session recover --workflow <workflow-id> ' +
+      'Recover the seat through the engine\'s own coordinator recovery: run `mstar workflow resume --recover --workflow <workflow-id> ' +
       '--prior-session <session-id> --reason <text> --attestation <path> --expect <token> --operation <id>` ' +
       '(both ids are carried in this refusal\'s `data.resumeRef`; use `--unowned=true` instead of `--prior-session` when the ' +
       'workflow records no coordinator row), then re-run the bind.'
@@ -577,10 +576,10 @@ export function postCommitAdoptionRefusal(failure: PostCommitAdoptionFailure): C
     const workflow = failure.workflowId ?? '<workflow-id>'
     return adoptionRefusal(
       'binding.receipt-unrecognizable',
-      'the plan bind envelope carried no recognizable execution session reference — the execution binding was NOT adopted',
+      'the workflow resume envelope carried no recognizable execution session reference — the execution binding was NOT adopted',
       'The engine coordinator seat from the bind stays BOUND (a live ACTIVE holder is never replaced by a bind), but the durable execution binding slot was NOT written: ' +
         'this build could not read the minted reference back out of the bind receipt. ' +
-        `Recover the seat through the engine's own coordinator recovery: run \`mstar session recover --workflow ${workflow} ` +
+        `Recover the seat through the engine's own coordinator recovery: run \`mstar workflow resume --recover --workflow ${workflow} ` +
         `--prior-session ${failure.sessionId} --reason <text> --attestation <path> --expect <token> --operation <id>\` ` +
         '(use `--unowned=true` instead of `--prior-session` when the workflow records no coordinator row), then re-run the bind.',
       { ...(failure.workflowId === undefined ? {} : { workflowId: failure.workflowId }) },
@@ -598,7 +597,7 @@ export function postCommitAdoptionRefusal(failure: PostCommitAdoptionFailure): C
       'binding.no-harness',
       'the carrying session has no resolved control root or workspace — the execution binding was NOT adopted',
       'The engine coordinator seat from the bind stays BOUND, but the durable execution binding slot was NOT written: this adoption could not resolve the control root the shared bind committed in. ' +
-        `Recover the seat through the engine's own coordinator recovery: run \`mstar session recover --workflow ${failure.ref.workflowId} ` +
+        `Recover the seat through the engine's own coordinator recovery: run \`mstar workflow resume --recover --workflow ${failure.ref.workflowId} ` +
         `--prior-session ${failure.ref.sessionId} --reason <text> --attestation <path> --expect <token> --operation <id>\` ` +
         '(use `--unowned=true` instead of `--prior-session` when the workflow records no coordinator row), then re-run the bind.',
       { ref: failure.ref, workflowId: failure.ref.workflowId },
@@ -619,7 +618,7 @@ export function postCommitAdoptionRefusal(failure: PostCommitAdoptionFailure): C
 
 /**
  * Task 3 (#527): persist the durable `executionBinding` slot after a native
- * `plan bind` succeeds — the adoption the removed slash command performed,
+ * `workflow resume` succeeds — the adoption the removed slash command performed,
  * kept on the native path. The binding order's durable-selection
  * rung and the workflow ledger's explicit route
  * (`resolveExecutionLedgerTarget`) read exactly this slot, so ledger
@@ -632,7 +631,7 @@ export function postCommitAdoptionRefusal(failure: PostCommitAdoptionFailure): C
  * goes through `adoptExecutionBinding` — the session's user selection is
  * preserved and the exclusion floor merges by max. The adoption target is the
  * root the SHARED ADMISSION bound in — `resolveProcessHarnessDir(cwd,
- * callHarness)`, the one resolution both `plan.bind` arms perform before
+ * callHarness)`, the one resolution both `workflow resume` arms perform before
  * committing (the explicit per-call `harness` when non-blank, the
  * git-top-level/workspace probe otherwise) — never the plugin's own
  * workspace-only probe: the two answers can differ (a session whose cwd is a
@@ -653,7 +652,7 @@ async function adoptNativeExecutionBinding(
   // incoming envelope unchanged BEFORE the bind-arm narrowing, so a refused
   // bind is never rewritten as a dsh-side adoption refusal.
   if (envelope.status !== 'ok') return envelope
-  // Every `plan.bind` arm adopts: the short form mints the ref, the resume arm
+  // Every `workflow resume` arm adopts: the short form mints the ref, the resume arm
   // echoes the caller's reference. The bind is identified by its own command
   // id, never by an input flag, so every lawful spelling adopts.
   // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md
@@ -761,7 +760,7 @@ function nativeCommandTool(
   const commandId = definition.id
   const required = descriptor.required.length === 0 ? '' : ` Required inputs: ${descriptor.required.join(', ')}.`
   return defineTool({
-    name: commandId === resolvedNativeCommandId && (commandId === NATIVE_COMMAND_ID || commandId === NATIVE_COMMAND_SUCCESSOR) ? 'mstar_plan_bind' : nativeCommandToolName(commandId),
+    name: commandId === resolvedNativeCommandId && commandId === NATIVE_COMMAND_ID ? 'mstar_plan_bind' : nativeCommandToolName(commandId),
     description:
       `${definition.description} Command id: ${commandId}.${required} ` +
       'The sessionId is injected from the calling agent identity (exec.agent.id) and a session id argument is ignored; ' +
@@ -781,7 +780,7 @@ function nativeCommandTool(
     // parallel with siblings), matching the read-only tools' registry default.
     isConcurrencySafe: () => false,
     async execute(args, exec) {
-      // Fail-closed leaf guard FIRST: `plan bind` is the command that mints a
+      // Fail-closed leaf guard FIRST: `workflow resume` is the command that mints a
       // coordinator seat, and a known leaf seat can never own one — refuse
       // before any admission or engine round-trip.
       if (isLeafSeatHeader(sessionHeaderOf(exec))) {
@@ -877,7 +876,7 @@ function executionClearTool(
   return defineTool({
     name: 'mstar_execution_clear',
     description:
-      "Clear the calling session's own durable mstar execution binding — the `executionBinding` slot a successful plan bind recorded in this session's control-root store. " +
+      "Clear the calling session's own durable mstar execution binding — the `executionBinding` slot a successful workflow resume recorded in this session's control-root store. " +
       'The session id comes from the calling agent identity (exec.agent.id) — there are no parameters and identity is never model-choosable; ' +
       "the user's workflow selection and exclusion floor are preserved. " +
       'Clearing a session whose binding is not reachable from the resolved control root is a named refusal (no clearable execution binding) naming the `harnessDir` config route, ' +
@@ -967,7 +966,7 @@ const AUDIT_VALIDATE_VIOLATION_SCHEMA = {
 /**
  * The native `mstar_audit_validate` tool — the review-report credential scan of
  * `mstar-audit` Hard Rule 4 (`redactSecrets`), and the validator behind
- * `mstar audit scaffold`. It has NO MCP twin: the `mstar_audit` family publishes
+ * `mstar audit report`. It has NO MCP twin: the `mstar_audit` family publishes
  * `scaffold` / `secret-scan` / `supply-chain`, none of which validates a report
  * document, so removing it would remove the capability instead of folding it.
  *
@@ -982,7 +981,7 @@ function auditValidateTool() {
     name: 'mstar_audit_validate',
     description:
       'Validate a review report under {REVIEW_DIR}: the credential scan of mstar-audit Hard ' +
-      'Rule 4 (redactSecrets) — no CLI equivalent, the validator behind `mstar audit scaffold`.',
+      'Rule 4 (redactSecrets) — no CLI equivalent, the validator behind `mstar audit report`.',
     parameters: {
       report_path: {
         type: 'string',
@@ -1052,18 +1051,16 @@ export function nativeMissingDefinitionRefusal(): CommandEnvelope<never> {
     status: 'refused',
     code: 'native.definition-missing',
     exitCode: 1,
-    message: `the native mstar_plan_bind slot found neither ${NATIVE_COMMAND_ID} nor its successor ${NATIVE_COMMAND_SUCCESSOR} in this build`,
+    message: `the native mstar_plan_bind slot found no ${NATIVE_COMMAND_ID} definition in this build`,
     recovery: 'Upgrade the dsh plugin with its CLI so the published native command definition is present, then retry the bind.',
   })
 }
 
 export function resolveNativeCommandDefinition(definitions: readonly CommandDefinition[]): CommandDefinition {
-  for (const id of [NATIVE_COMMAND_ID, NATIVE_COMMAND_SUCCESSOR]) {
-    const definition = definitions.find((candidate: CommandDefinition) => candidate.id === id)
-    if (definition !== undefined) return definition
-  }
+  const definition = definitions.find((candidate: CommandDefinition) => candidate.id === NATIVE_COMMAND_ID)
+  if (definition !== undefined) return definition
   throw new Error(
-    `no shared command definition for the native mstar_plan_bind slot: expected ${NATIVE_COMMAND_ID} or its successor ${NATIVE_COMMAND_SUCCESSOR}; ` +
+    `no shared command definition for the native mstar_plan_bind slot: expected ${NATIVE_COMMAND_ID}; ` +
       'restore the published definition or upgrade the dsh plugin with its CLI.',
   )
 }

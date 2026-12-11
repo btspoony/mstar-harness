@@ -62,7 +62,8 @@ describe("lazy family registry agrees with the canonical catalogue", () => {
       }
     }
     expect(commandFamiliesFor("frobnicate")).toEqual([]);
-    expect([...commandFamiliesFor("pr-review")].sort()).toEqual(["pr-review", "process"]);
+    expect(commandFamiliesFor("pr-review")).toEqual([]);
+    expect(commandFamiliesFor("migrate")).toEqual([]);
   });
 
   test("routed ids plus the schema family's own ids equal the canonical ids, both ways", async () => {

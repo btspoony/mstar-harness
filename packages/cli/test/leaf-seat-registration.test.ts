@@ -55,13 +55,12 @@ async function bindThroughCli(cwd: string, harness: string) {
   process.env.MSTAR_HOST_SESSION_ID = "leaf-session";
   const identity = resolveCliSessionIdentity(undefined);
   const envelope = await executeCommand(
-    "plan.bind",
+    "workflow.resume",
     {
       workflow: "wf-leaf",
       harness,
-      // A full token shape: the omission that skips the pre-bind authority read,
-      // so the leaf refusal is the FIRST engine contact.
-      expect: "exec-v1:workflow:unused",
+      // A complete bind input: the leaf refusal is the FIRST engine contact.
+      operation: "leaf-bind",
     },
     { ...context(cwd, "leaf-session"), ...identity },
   );
@@ -69,7 +68,7 @@ async function bindThroughCli(cwd: string, harness: string) {
 }
 
 describe("the shell leaf marker reaches the engine refusal on a CLI registration verb", () => {
-  test("DSH_MSTAR_LEAF_SEAT=1 refuses plan.bind with coordination.leaf-seat", async () => {
+  test("DSH_MSTAR_LEAF_SEAT=1 refuses workflow.resume with coordination.leaf-seat", async () => {
     const { root, cwd } = harnessFixture();
     try {
       process.env.DSH_MSTAR_LEAF_SEAT = "1";

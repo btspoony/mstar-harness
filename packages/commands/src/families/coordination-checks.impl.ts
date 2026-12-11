@@ -16,7 +16,6 @@ import type { CommandEnvelope, InvocationContext } from "../types.js";
  * `./coordination-checks.js` reaches it, inside the asynchronous `execute`
  * boundary, so publishing the catalog never initializes `workflow` or `lint`.
  */
-import type { CoordinationCheckVerb } from "./coordination-checks.js";
 
 function ok<T>(command: string, data: T, next?: string[][]): CommandEnvelope<T> {
   return { version: 1, command, status: "ok", code: `${command}.ok`, exitCode: 0, data, ...(next === undefined ? {} : { next }) };
@@ -37,12 +36,14 @@ function errorCode(error: unknown, fallback: string): string {
 }
 function harnessDir(context: InvocationContext, override?: string): string {
   const resolved = resolveProcessHarnessDir(context.cwd, override);
-  if (!resolved) throw new Error(`harness dir not found from ${context.cwd} — run \`mstar path resolve\` and pass its \`controlHarnessDir\``);
+  if (!resolved) throw new Error(`harness dir not found from ${context.cwd} — run \`mstar harness paths\` and pass its \`controlHarnessDir\``);
   return resolved;
 }
 function assertWorkflowId(id: string): void {
   if (id === "" || id === "." || id === ".." || id.includes("/") || id.includes("\\")) throw new Error(`invalid workflow id ${JSON.stringify(id)}`);
 }
+
+export type CoordinationCheckVerb = "iteration.status" | "iteration.next" | "iteration.push-check";
 
 export async function executeCoordinationCheck(
   verb: CoordinationCheckVerb,
@@ -109,7 +110,7 @@ export async function executeCoordinationCheck(
           command: id, status: "refused", code: evaluated.failure.code, exitCode: 1,
           message: evaluated.failure.message,
           details: { ...(evaluated.failure.details ?? {}), recovery: evaluated.failure.recovery },
-          recovery: "Correct the reported iteration compass or execution fact, then rerun mstar iteration next --iteration <id>.",
+          recovery: "Correct the reported iteration compass or execution fact, then rerun mstar iteration next --iteration <iteration-id>.",
         });
       }
       // `blocked` is the same applicability rule iteration run applies: the
@@ -131,57 +132,10 @@ export async function executeCoordinationCheck(
       return engineFailure(id, error, `${id}.refused`);
     }
   }
-  if (verb === "iteration.push-cadence") {
-    const id = "iteration.push-cadence";
-    const parsed = input as { ciRunning?: boolean; reviewWave?: boolean };
-    const gate = pushCadenceProbe(parsed.ciRunning === true, parsed.reviewWave === true);
-    return gate.ok ? ok(id, { allowed: true, violations: [] }) : refusalEnvelope({ command: id, status: "refused", code: gate.violations[0]?.code ?? "iteration.push-cadence.blocked", exitCode: 1, message: "push blocked by active CI or review wave", details: { violations: gate.violations }, recovery: "Wait for the reported CI/review wave to settle, then run mstar iteration push-cadence." });
-  }
-  const id = "iteration.gate";
-  const parsed = input as { workflow: string; compass?: string; phase?: string; harness?: string; deliveryHead?: string; target?: string };
-  try {
-    const phase6 = parsed.phase !== undefined && Number(parsed.phase) === 6;
-    if (parsed.phase !== undefined && !phase6) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: `usage: iteration gate --phase only supports 6 (got ${JSON.stringify(parsed.phase)})` });
-    if (!phase6 && (!parsed.compass || parsed.compass.trim() === "")) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "usage: iteration gate requires --compass <path> (or --phase 6 for the post-merge close form)" });
-    const root = harnessDir(context, parsed.harness);
-    assertWorkflowId(parsed.workflow);
-    // see docs/knowledge/architecture-patterns/active-authority-projection-capture.md — The ACTIVE execution authority is the only source (issue #428): a
-    // control root without one refuses out of the engine read instead of
-    // falling back to snapshot/status JSON.
-    if (phase6) {
-      // see docs/knowledge/architecture-patterns/active-authority-projection-capture.md — Phase-6 close facts are evaluated by the authority-specific engine
-      // form; it reads the addressed workflow regardless of registration.
-      const gate = await evaluatePostMergeCloseFromExecutionAuthority({ harnessDir: root }, parsed.workflow);
-      return gate.ok
-        ? ok(id, { phase: 6, gate })
-        : refusalEnvelope({ command: id, status: "refused", code: gate.violations[0]?.code ?? "iteration.gate.blocked", exitCode: 1, message: "phase 6 post-merge close gate is blocked", details: { gate }, recovery: "Resolve the reported post-merge blockers, then run mstar iteration gate --workflow <workflow-id> --phase 6." });
-    }
-    const snapshot = await readRegisteredWorkflowFromExecutionAuthority({ harnessDir: root }, parsed.workflow);
-    if (snapshot === null) {
-      return refusalEnvelope({ command: id, status: "refused", code: "iteration.gate.workflow-not-found", exitCode: 1, message: `workflow '${parsed.workflow}' not found in the registered execution authority`, recovery: "Run mstar status validate to inspect registered workflow IDs, select the intended workflow, then run mstar iteration gate --workflow <workflow-id> --compass <compass-path>." });
-    }
-    const compassPath = resolveCliPath(parsed.compass!, context.cwd);
-    if (!existsSync(compassPath)) return refusalEnvelope({ command: id, status: "refused", code: "iteration.gate.compass-not-found", exitCode: 1, message: `compass file not found: ${compassPath}`, recovery: "The compass must exist at the reported path before mstar iteration gate --workflow <workflow-id> --compass <compass-path>." });
-    const compassText = readFileSync(compassPath, "utf8");
-    // The layer reminder joins this gate's entry findings rather than opening a
-    // second verdict; only an iteration has layers, and the owed window is the
-    // store's `Done` rows.
-    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
-    const { gate, layerViolations } = phaseGateFor(snapshot, compassText, compassPath, {
-      deliveryHead: parsed.deliveryHead, target: parsed.target,
-    });
-    // The layer finding is the more actionable refusal: a plan-level entry code says one plan is
-    // unfinished, while a missing row or an unreadable `## Plans` header says the layer record
-    // itself is unpaid or unreadable.
-    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
-    const layerCode = layerViolations.find((item) => gate.violations.includes(item))?.code;
-    return gate.ok
-      ? ok(id, { transition: gate.transition, entry: gate.entry, exit: gate.exit })
-      : refusalEnvelope({ command: id, status: "refused", code: layerCode ?? gate.violations[0]?.code ?? "iteration.gate.blocked", exitCode: 1, message: "iteration phase gate is blocked", details: { gate }, recovery: "Resolve the reported phase blockers, then run mstar status validate and mstar iteration gate --workflow <workflow-id> --compass <compass-path>." });
-  } catch (error) { return engineFailure(id, error, "iteration.gate.refused"); }
+  throw new Error(`unhandled coordination check ${String(verb)}`);
 }
 
-/** see skills/mstar-iteration/SKILL.md — the one gate evaluation both `iteration.gate` and `iteration.next` read. */
+/** see skills/mstar-iteration/SKILL.md — the one gate evaluation `iteration.next` reads. */
 function phaseGateFor(
   snapshot: WorkflowSnapshot,
   compassText: string,
@@ -245,7 +199,7 @@ export async function evaluateRegisteredPhaseGate(
       code: "iteration.gate.compass-ref-missing",
       message: `iteration '${iteration}' records no compass_ref, so no phase gate can be evaluated`,
       details: { iteration },
-      recovery: `Repair the registered compass pointer with mstar workflow compass-ref --workflow ${iteration} --compass <path> --reason <text>, then retry mstar iteration next --iteration ${iteration}.`,
+      recovery: `Repair the registered compass pointer with mstar workflow compass-ref --workflow ${iteration} --compass <path> --reason <text>, then retry mstar iteration next --iteration <iteration-id>.`,
     } };
   }
   const compassPath = resolve(root, compassRef);
@@ -254,7 +208,7 @@ export async function evaluateRegisteredPhaseGate(
       code: "iteration.gate.compass-not-found",
       message: `registered compass file not found: ${compassPath}`,
       details: { iteration, compass: compassPath },
-      recovery: `Restore the reviewed compass at the registered pointer, then retry mstar iteration next --iteration ${iteration}.`,
+      recovery: `Restore the reviewed compass at the registered pointer, then retry mstar iteration next --iteration <iteration-id>.`,
     } };
   }
   const { gate } = phaseGateFor(snapshot, readFileSync(compassPath, "utf8"), compassPath, {

@@ -288,7 +288,7 @@ for (const legacySurface of ["status.json", "workflows/workflow-only/snapshot.js
       expect(result).toMatchObject({ status: "refused", code: "store.already-exists", exitCode: 1 });
       if (result.status === "ok" || result.status === "usage") throw new Error(`expected a refusal, got ${result.status}`);
       expect(result.message).toContain(historicalPath);
-      expect(result.message).toContain("mstar harness scaffold");
+      expect(result.message).toContain("mstar harness init");
       expect(result.message).toContain("mstar store init");
       expect(result.message).toContain("mstar store init --discard-legacy");
       expect(result.message).toContain(`--harness '${harness}'`);

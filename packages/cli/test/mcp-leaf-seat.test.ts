@@ -37,13 +37,13 @@ import { createMcpServer } from "../src/mcp/server";
 import { createContextResolver, type McpStdioOptions } from "../src/mcp/stdio";
 
 const SELECTED = [
-  "plan.bind",
-  "plan.complete",
+  "workflow.resume",
+  "plan.done",
   "plan.prepare",
   "session.run",
   "workflow.evidence",
   "workflow.delivery-anchors",
-  "workflow.adopt-terminal",
+  "workflow.close",
   "workflow-note.append",
   "schema",
 ].map((id): CommandDefinition => {
@@ -146,7 +146,7 @@ describe("MCP leaf seat", () => {
   });
 
   test("the object-first entries keep their declared leaf reachability", () => {
-    for (const id of ["iteration.run", "worktree.register", "session.run"]) {
+    for (const id of ["iteration.run", "worktree.register", "session.run", "plan.run", "plan.done"]) {
       expect({ id, seat: isCoordinatorSeatCommand(id) }).toEqual({ id, seat: true });
     }
     for (const id of ["iteration.status", "iteration.next", "iteration.push-check"]) {
@@ -160,7 +160,7 @@ describe("MCP leaf seat", () => {
       const envelope = await envelopeOf(
         { seat: "leaf" },
         "mstar_schema",
-        { action: "schema", command: "plan.bind" },
+        { action: "schema", command: "plan.prepare" },
       );
       expect(envelope).toMatchObject({ status: "ok", code: "schema.ok" });
       expect((envelope.data as { kind: string }).kind).toBe("command");
@@ -169,15 +169,15 @@ describe("MCP leaf seat", () => {
     }
   });
 
-  test.each(["bind", "complete"] as const)(
+  test.each([["done", { plan: "p", file: "/dev/null" }]] as const)(
     "plan.%s is refused fail-closed with the cause and the recovery",
-    async (action) => {
+    async (action, extra) => {
       const fixture = harnessFixture();
       try {
         const envelope = await envelopeOf(
           { seat: "leaf" },
           "mstar_plan",
-          { action, harness: fixture.harness },
+          { action, harness: fixture.harness, ...extra },
         );
         expect(envelope).toMatchObject({
           command: `plan.${action}`,
@@ -199,7 +199,7 @@ describe("MCP leaf seat", () => {
   test.each([
     ["mstar_workflow", "evidence", { workflow: "wf-a", file: "/dev/null" }],
     ["mstar_workflow", "delivery-anchors", { workflow: "wf-a", branchWork: "feature/x", reason: "typo" }],
-    ["mstar_workflow", "adopt-terminal", { workflow: "wf-a", reason: "stranded" }],
+    ["mstar_workflow", "close", { workflow: "wf-a", outcome: "failed" }],
   ] as const)(
     "%s action %s is refused on the leaf connection before any engine round-trip",
     async (tool, action, args) => {
@@ -286,9 +286,9 @@ describe("MCP leaf seat", () => {
     try {
       // Same command, no seat declared: the call reaches the shared command
       // (which refuses its own missing input facts), never the leaf refusal.
-      const envelope = await envelopeOf({}, "mstar_plan", { action: "bind", harness: fixture.harness });
-      expect(envelope.command).toBe("plan.bind");
-      expect(envelope.code).not.toBe("plan.bind.leaf-seat");
+      const envelope = await envelopeOf({}, "mstar_plan", { action: "prepare", harness: fixture.harness });
+      expect(envelope.command).toBe("plan.prepare");
+      expect(envelope.code).not.toBe("plan.prepare.leaf-seat");
     } finally {
       fixture.dispose();
     }

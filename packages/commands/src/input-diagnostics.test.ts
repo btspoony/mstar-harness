@@ -55,7 +55,7 @@ describe("executeCommand input diagnostics", () => {
     expect(at(usageDiagnostics(envelope), "deliveryKind")).toMatchObject({
       code: "invalid_value", expected: "development | verification/report-only", received: "pr",
     });
-    expect(envelope.details?.helpRoute).toBe("mstar workflow register --help");
+    expect(envelope.details?.helpRoute).toBe("mstar plan run --help");
   });
 
   test("two identical violations at different object paths keep distinct safe paths in one grouped response", async () => {
@@ -165,8 +165,8 @@ describe("session selector admission", () => {
     if (envelope.status !== "usage") throw new Error("expected usage envelope");
     expect(at(usageDiagnostics(envelope), "sessionId")).toMatchObject({ expected: "non-empty string", received: '""' });
     expect(envelope.details).toMatchObject({
-      helpRoute: "mstar plan bind --help",
-      recovery: expect.stringContaining("mstar plan bind --help"),
+      helpRoute: "mstar workflow resume --help",
+      recovery: expect.stringContaining("mstar workflow resume --help"),
     });
   });
 
@@ -182,7 +182,7 @@ describe("session selector admission", () => {
     expect(envelope).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
     if (envelope.status !== "usage") throw new Error("expected usage envelope");
     expect(at(usageDiagnostics(envelope), "sessionId")).toMatchObject({ expected: "non-empty string", received: "number" });
-    expect(envelope.details).toMatchObject({ helpRoute: "mstar plan bind --help" });
+    expect(envelope.details).toMatchObject({ helpRoute: "mstar workflow resume --help" });
   });
 });
 

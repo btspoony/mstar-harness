@@ -571,7 +571,7 @@ async function bindActiveCoordinator(
     // The DB session reference is an identity, not a credential: the text
     // names the already-public workflow/session ids and the store epoch, and
     // never a token or a path.
-    const continuation = `Next step: read the plan row with \`mstar plan show --workflow ${workflowId} --plan <plan-id>\`; this receipt is the coordinator's binding, so no further bind is needed.`;
+    const continuation = `Next step: read the plan row with \`mstar plan status --workflow ${workflowId} --plan <plan-id>\`; this receipt is the coordinator's binding, so no further bind is needed.`;
     return {
       ok: true,
       isError: false,
@@ -830,7 +830,7 @@ function shellCommandWords(command: string): string[][] {
 
 /**
  * The managed coordinator bind, classified from the shell command that is
- * actually run: any `mstar plan bind` subcommand that does not carry
+ * actually run: any `mstar workflow resume` subcommand that does not carry
  * `--resume-ref` (that form is the read-only resume) and does not genuinely ask
  * for `--help` (that form prints usage and exits before any write, while a help
  * word consumed as an option's value reaches the bind).
@@ -843,14 +843,14 @@ function shellCommandWords(command: string): string[][] {
  * that only mentions these words (an `echo` argument, a commit message, a
  * generated doc line, a comment) is left untouched, which is what §3.2 requires.
  *
- * simplify: bounded to the CLI's own two program spellings and one command shape (a bind spelled through an unrecognized wrapper (`npx`, a shell alias, a program path) is not redirected — the shell route carries no authority anyway, so that is a UX gap, not a security one), upgrade: widen only if a real transport appears.
+ * simplify: bounded to the CLI's own two program spellings and the resume bind shape (a bind spelled through an unrecognized wrapper (`npx`, a shell alias, a program path) is not redirected — the shell route carries no authority anyway, so that is a UX gap, not a security one), upgrade: widen only if a real transport appears.
  */
 function isManagedCoordinatorBind(command: string): boolean {
   for (const words of shellCommandWords(command)) {
     let program = 0;
     while (program < words.length && ENV_ASSIGNMENT_RE.test(words[program]!)) program += 1;
     if (CLI_PROGRAMS[words[program] ?? ""] !== true) continue;
-    if (words[program + 1] !== "plan" || words[program + 2] !== "bind") continue;
+    if (words[program + 1] !== "workflow" || words[program + 2] !== "resume") continue;
     const rest = words.slice(program + 3);
     if (asksForUsage(rest)) continue;
     if (!rest.some((word) => word === "--resume-ref" || word.startsWith("--resume-ref="))) return true;
@@ -902,8 +902,8 @@ export function classifyCoordinatorShellCall(event: Readonly<{ toolName: string;
     reason:
       "a managed coordinator bind is not performed through the shell. Call the host-owned `mstar_coordinator` tool with " +
       '{operation:"bind", workflowId} instead \u2014 it derives the native session id and the canonical control root. A ' +
-      "`plan bind` through `bash` no longer carries an authorized identity. If this session already holds " +
+      "`workflow resume` through `bash` no longer carries an authorized identity. If this session already holds " +
       "the workflow's coordinator seat, the bind has nothing to add: continue with " +
-      "`mstar plan show --workflow <workflow-id> --plan <plan-id>`.",
+      "`mstar plan status --workflow <workflow-id> --plan <plan-id>`.",
   };
 }

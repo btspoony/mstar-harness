@@ -24,7 +24,7 @@ For the fixed `plan.*` and `workflow.*` cohort, every `ok` and `refused` envelop
 
 ### Bind and ceremony flags
 
-The active coordinator bind is `mstar plan bind --workflow <id>`. The single-value `--execution` and `--coordinator` flags are removed from schemas, help, adapters, and callers. Retired fields are refused rather than accepted as aliases. Per-host route selection remains: a managed host advertises its tool, while a local operator uses the CLI.
+The active coordinator bind is `mstar workflow resume --workflow <id>`. The single-value `--execution` and `--coordinator` flags are removed from schemas, help, adapters, and callers. Retired fields are refused rather than accepted as aliases. Per-host route selection remains: a managed host advertises its tool, while a local operator uses the CLI.
 
 ### Decision boundary
 

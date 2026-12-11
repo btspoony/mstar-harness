@@ -77,7 +77,7 @@ When a free-text direction / feedback constraint is supplied by the caller:
 
 Resolve `iteration_base_branch` and `target_branch` in order（first hit wins per field）:
 
-1. Workflow `branch.base` / `branch.target` from the ACTIVE execution authority (`mstar status validate`); absent registration goes through `mstar iteration register` against that authority, never handwritten root / snapshot writes
+1. Workflow `branch.base` / `branch.target` from the ACTIVE execution authority (`mstar status validate`); absent registration goes through `mstar iteration run` against that authority, never handwritten root / snapshot writes
 2. Existing / prior iteration compass frontmatter
 3. Current git branch **only if** it is already a documented delivery or project-policy branch（not merely “whatever HEAD is”）
 4. Still missing → **STOP** — escalate; **never** substitute `main` / `master` because those names exist

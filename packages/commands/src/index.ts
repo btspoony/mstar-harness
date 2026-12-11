@@ -33,7 +33,6 @@ export { getSddCommandDefinitions } from "./families/sdd.js";
 export { getCommandSchemas, getPayloadSchema, getSchemaCommandDefinitions } from "./families/schema.js";
 export { getValidationCommandDefinitions } from "./families/validation.js";
 export { getAuditCommandDefinitions } from "./families/audit.js";
-export { getPrReviewCommandDefinitions } from "./families/pr-review.js";
 export { getReviewCommandDefinitions } from "./families/review.js";
 export { getPrCommandDefinitions } from "./families/pr.js";
 export { getDashboardCommandDefinitions } from "./families/dashboard.js";

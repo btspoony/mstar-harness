@@ -658,12 +658,12 @@ export function captureGitProofWitness(
   const common = gitRead(repository, ["rev-parse", "--git-common-dir"]);
   const head = gitRead(repository, ["rev-parse", "HEAD"]);
   if (gitDir === undefined || common === undefined || head === undefined) {
-    throw new CoordinationError(refusal, "Cannot read the Git checkout. Inspect registered scope with mstar plan show. Pass the plan id registered in the workflow row.", { repository });
+    throw new CoordinationError(refusal, "Cannot read the Git checkout. Inspect registered scope with mstar plan status. Pass the plan id registered in the workflow row.", { repository });
   }
   const commonDir = canonicalTarget(resolve(repository, common));
   const current = currentGitHead(gitDir, commonDir);
   if (current.head !== head) {
-    throw new CoordinationError(refusal, "Git HEAD changed between reads. Inspect registered scope with mstar plan show. Pass the plan id registered in the workflow row.", { repository, expected: head, actual: current.head });
+    throw new CoordinationError(refusal, "Git HEAD changed between reads. Inspect registered scope with mstar plan status. Pass the plan id registered in the workflow row.", { repository, expected: head, actual: current.head });
   }
   return {
     repository, refusal, gitDir, commonDir,
@@ -685,7 +685,7 @@ export function revalidateGitProofWitness(witness: GitProofWitness): void {
         canonicalTarget(routing[1]!) !== witness.commonDir) {
       throw new CoordinationError(
         witness.refusal,
-        "Git checkout routing changed. Inspect source registration with mstar plan show. Pass the plan id registered in the workflow row.",
+        "Git checkout routing changed. Inspect source registration with mstar plan status. Pass the plan id registered in the workflow row.",
         { repository: witness.repository },
       );
     }
@@ -702,11 +702,11 @@ export function revalidateGitProofWitness(witness: GitProofWitness): void {
     ) return;
   } catch (error) {
     if (error instanceof CoordinationError) throw error;
-    throw new CoordinationError(witness.refusal, "Cannot re-read Git identity. Inspect source registration with mstar plan show. Pass the plan id registered in the workflow row.", { repository: witness.repository });
+    throw new CoordinationError(witness.refusal, "Cannot re-read Git identity. Inspect source registration with mstar plan status. Pass the plan id registered in the workflow row.", { repository: witness.repository });
   }
   throw new CoordinationError(
     witness.refusal,
-    "Git checkout identity, branch, HEAD, cleanliness, or operation state changed. Inspect source registration with mstar plan show. Pass the plan id registered in the workflow row.",
+    "Git checkout identity, branch, HEAD, cleanliness, or operation state changed. Inspect source registration with mstar plan status. Pass the plan id registered in the workflow row.",
     { repository: witness.repository, expected: witness.head, actual: current.head },
   );
 }
@@ -727,7 +727,7 @@ export function assertFeatureCheckout(worktreePath: string, sourceSha: string | 
   if (checkout === undefined) {
     throw new CoordinationError(
       "coordination.not-in-git",
-      "The recorded plan worktree is not a readable Git worktree. Its registered scope is available with mstar plan show. Pass the plan id registered in the workflow row.",
+      "The recorded plan worktree is not a readable Git worktree. Its registered scope is available with mstar plan status. Pass the plan id registered in the workflow row.",
       { plan_id: planId, worktree_path: worktreePath },
     );
   }
@@ -1065,7 +1065,7 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[]
 
   return mergeUnproven(
     `Workflow '${workflowId}' cannot prove its delivery merge: ${unproven.join("; ")}`,
-    `Fetch the target branch into the plan checkout and retry the close; if ${deliveryBranch} has no ref there, restore or fetch refs/heads/${deliveryBranch} first, then ${record}. A recorded commit must carry the delivery's own diff \u2014 with several recorded commits the last one must carry every path the delivery changed \u2014 and a squash that resolved conflicts differently has no local proof \u2014 record that outcome instead with 'mstar workflow lifecycle --workflow ${workflowId} --status stopped --reason <why>'.`,
+    `Fetch the target branch into the plan checkout and retry the close; if ${deliveryBranch} has no ref there, restore or fetch refs/heads/${deliveryBranch} first, then ${record}. A recorded commit must carry the delivery's own diff \u2014 with several recorded commits the last one must carry every path the delivery changed \u2014 and a squash that resolved conflicts differently has no local proof \u2014 record that outcome instead with 'mstar workflow resume --workflow ${workflowId} --status stopped --reason <why>'.`,
   );
 }
 
@@ -1139,7 +1139,7 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
   const delivery = isPlainObject(snapshot.delivery) ? snapshot.delivery : {};
   const deliveryBranch = isNonEmptyString(delivery.head_ref) ? shortBranchName(delivery.head_ref) : undefined;
   const targetBranch = isNonEmptyString(branch.target) ? shortBranchName(branch.target) : undefined;
-  const stopped = `record that outcome instead with 'mstar workflow lifecycle --workflow ${workflowId} --status stopped --reason <why>'`;
+  const stopped = `record that outcome instead with 'mstar workflow resume --workflow ${workflowId} --status stopped --reason <why>'`;
   if (deliveryBranch === undefined || targetBranch === undefined) {
     const missing = deliveryBranch === undefined ? "delivery.head_ref" : "branch.target";
     return mergeUnproven(
@@ -1157,7 +1157,7 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
     deliveryBranch,
     targetBranch,
     {
-      record: `an unprovable close is recorded with 'mstar workflow lifecycle --workflow ${workflowId} --status stopped --reason <why>'`,
+      record: `an unprovable close is recorded with 'mstar workflow resume --workflow ${workflowId} --status stopped --reason <why>'`,
       checkout: "recorded checkout",
       targetTail: `; a terminal close proves the chain top itself, so ${stopped}.`,
     },
@@ -1176,7 +1176,7 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
   if (accepted === undefined) {
     return mergeUnproven(
       `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} records no accepted delivery result (delivery.head_sha), so its landed chain cannot be measured`,
-      `An accepted layer records the result it published; if this store predates that fact, land the delivery line again through a verified advance or record the close as stopped with 'mstar workflow lifecycle --workflow ${workflowId} --status stopped --reason <why>'.`,
+      `An accepted layer records the result it published; if this store predates that fact, land the delivery line again through a verified advance or record the close as stopped with 'mstar workflow resume --workflow ${workflowId} --status stopped --reason <why>'.`,
     );
   }
   const tip = localLayerRefCommit(checkout, deliveryBranch);
@@ -1196,7 +1196,7 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
   if (!containsAccepted) {
     return mergeUnproven(
       `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} no longer contains the accepted delivery result ${accepted}, so the head ref was rewound past an accepted layer`,
-      `Advance ${deliveryBranch} to a commit that contains ${accepted}, or record the close as stopped with 'mstar workflow lifecycle --workflow ${workflowId} --status stopped --reason <why>'.`,
+      `Advance ${deliveryBranch} to a commit that contains ${accepted}, or record the close as stopped with 'mstar workflow resume --workflow ${workflowId} --status stopped --reason <why>'.`,
     );
   }
   if (gitIsAncestor(checkout, tip, target)) return [];

@@ -50,10 +50,10 @@ import { redactSessionIds } from "../session-redaction.js";
 import { refusalEnvelope } from "../envelope.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
-import type { CommandDefinition, CommandEnvelope } from "../types.js";
+import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
 const APPEND_ID = "workflow-note.append";
-const COVERAGE_ID = "workflow-note.coverage";
+const COVERAGE_ID = "workflow.status";
 
 function ok<T>(id: string, data: T): CommandEnvelope<T> {
   return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data };
@@ -210,7 +210,7 @@ export function getExecutionLedgerCommandDefinitions(): readonly CommandDefiniti
         arguments: [],
         options: [
           { key: "workflow", flags: "--workflow <id>", required: true },
-          { key: "sessionRef", flags: "--session-ref <wire>", required: true, help: "The active coordinator session reference from the `plan bind` receipt; wire format exec-session-v1:<base64url JSON>." },
+          { key: "sessionRef", flags: "--session-ref <wire>", required: true, help: "The active coordinator session reference from the `workflow resume` receipt; wire format exec-session-v1:<base64url JSON>." },
           { key: "id", flags: "--id <id>", required: true, help: "Record identity carried on the appended line for correlation; retrying the same id appends another record." },
           { key: "text", flags: "--text <text>", required: true },
           { key: "ts", flags: "--ts <rfc3339>", required: false, help: "RFC3339 timestamp; omitted timestamps default to current time." },
@@ -271,29 +271,11 @@ export function getExecutionLedgerCommandDefinitions(): readonly CommandDefiniti
         }
       },
     },
-    {
-      id: COVERAGE_ID,
-      cli: {
-        path: ["workflow-note", "coverage"],
-        aliases: [],
-        arguments: [],
-        options: [
-          { key: "workflow", flags: "--workflow <id>", required: true },
-          { key: "file", flags: "--file <absolutePath>", required: false, help: "Read this absolute ledger path instead of the workflow's canonical notes.jsonl; omitted means the canonical path." },
-          { key: "harness", flags: "--harness <path>", required: false },
-        ],
-      },
-      input: coverageInput,
-      output: commandEnvelopeSchema,
-      effects: ["read"],
-      requirements: [
-        { name: "workflow", ownership: "caller", route: "cli", required: true },
-        { name: "workflow", ownership: "caller", route: "mcp", required: true },
-        { name: "file", ownership: "caller", route: "cli", required: false, constraint: "must be absolute when supplied; defaults to the workflow's canonical notes.jsonl" },
-        { name: "file", ownership: "caller", route: "mcp", required: false, constraint: "must be absolute when supplied; defaults to the workflow's canonical notes.jsonl" },
-      ],
-      description: "Project one workflow's retained notes ledger into normalized coverage facts (canonical path, format, file hash, ordered historical and new-format records, partial tail, counts). Optional file must be absolute; omitted means workflow's canonical ledger path. Read-only; nothing is written.",
-      async execute(raw, context) {
+  ];
+}
+
+/** see packages/commands/src/families/execution-entries.ts (workflow status) -- the retained-note projection, kept internal after workflow-note.coverage retired. */
+export async function executeWorkflowNoteCoverage(raw: unknown, context: InvocationContext): Promise<CommandEnvelope> {
         const parsed = coverageInput.safeParse(raw);
         if (!parsed.success) return decodeUsage(COVERAGE_ID, parsed.error, raw);
         const input = parsed.data;
@@ -317,7 +299,4 @@ export function getExecutionLedgerCommandDefinitions(): readonly CommandDefiniti
             ? unexpectedThrowFailure(COVERAGE_ID, error, context)
             : engineRefusal(COVERAGE_ID, error);
         }
-      },
-    },
-  ];
 }

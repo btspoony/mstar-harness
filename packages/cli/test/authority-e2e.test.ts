@@ -32,7 +32,7 @@ import { runCli, type RunResult } from "./harness";
 const PROJECT_ID = "p-authority";
 const MILESTONE_NAME = "Recovered milestone";
 const ISSUE_TITLE = "Reclone finding";
-const WORKFLOW_ID = "wf-authority";
+const WORKFLOW_ID = "plan-authority"; // a plan workflow is named by its plan document id
 const PLAN_ID = "plan-authority";
 const COORDINATOR_ID = "coord-authority";
 const WORKING_BRANCH = "feature/authority-fixture";
@@ -231,7 +231,7 @@ test(
       for (const document of SEEDED_DOCUMENTS) writeText(join(seed, document.path), document.body);
       git(seed, "add", "-A");
       git(seed, "commit", "-q", "-m", "seed the tracked corpus and repository identity");
-      expect(cli(["harness", "scaffold", seed]).exitCode).toBe(0);
+      expect(cli(["harness", "init", seed]).exitCode).toBe(0);
       git(seed, "add", "-A");
       git(seed, "commit", "-q", "-m", "record the harness scaffold");
       const seededCommit = git(seed, "rev-parse", "HEAD");
@@ -322,17 +322,15 @@ test(
 
       const identity = serializeExecutionValue({ source: "local", sessionId: COORDINATOR_ID, workflowId: WORKFLOW_ID, role: "coordinator" });
       const rootToken = (await readExecutionAuthority({ harnessDir: seedHarness })).token;
-      expect(
-        cli(
+      const registered = cli(
           [
-            "workflow", "register", "--workflow", WORKFLOW_ID, "--plan-id", PLAN_ID,
-            "--plan-title", "Authority fixture plan", "--plan-file", `plans/${PLAN_ID}.md`,
+            "plan", "run", "--plan-file", join(seedHarness, "plans", `${PLAN_ID}.md`),
             "--delivery-kind", "verification/report-only", "--completion-policy", COMPLETION_POLICY,
-            "--expect", rootToken, "--operation", "authority-register", "--harness", seedHarness,
+            "--operation", "authority-register", "--harness", seedHarness,
           ],
           { identity },
-        ).exitCode,
-      ).toBe(0);
+        );
+      expect(registered.exitCode).toBe(0);
       const bound = await readExecutionAuthority({ harnessDir: seedHarness }, { workflowId: WORKFLOW_ID });
       if (!("workflows" in bound.data)) throw new Error("the workflow read did not return the register");
       const workflowToken = bound.data.workflows.find((entry) => entry.state.id === WORKFLOW_ID)?.workflowToken;
@@ -340,7 +338,7 @@ test(
       expect(
         cli(
           [
-            "plan", "bind", "--workflow", WORKFLOW_ID, "--expect", String(workflowToken), "--operation", "authority-bind", "--harness", seedHarness,
+            "workflow", "resume", "--workflow", WORKFLOW_ID, "--operation", "authority-bind", "--harness", seedHarness,
           ],
           { identity },
         ).exitCode,
@@ -387,20 +385,17 @@ test(
 
       // Discard is refused before the promotion a close proves.
       // see packages/engine/src/domains/workflow/execution-discard.ts
-      const early = cli(["workflow", "discard", "--workflow", WORKFLOW_ID, "--reason", "before promotion", "--operation", "authority-discard-early", "--harness", seedHarness], { identity });
-      expect(envelope(early)).toMatchObject({ status: "refused", code: "workflow.discard-not-terminal" });
+      const early = cli(["workflow", "cleanup", "--workflow", WORKFLOW_ID, "--reason", "before promotion", "--operation", "authority-discard-early", "--harness", seedHarness], { identity });
+      expect(envelope(early)).toMatchObject({ status: "refused", code: "workflow.cleanup-not-terminal" });
 
-      expect(cli(["plan", "complete", "--plan", PLAN_ID, "--file", join(root, "completion.json"), "--harness", seedHarness], { identity }).exitCode).toBe(0);
-      expect(cli(["status", "workflow-close", "--workflow", WORKFLOW_ID, "--harness", seedHarness, "--reason", "delivery complete"], { identity }).exitCode).toBe(0);
+      expect(cli(["plan", "done", "--plan", PLAN_ID, "--file", join(root, "completion.json"), "--harness", seedHarness], { identity }).exitCode).toBe(0);
+      expect(cli(["workflow", "close", "--workflow", WORKFLOW_ID, "--harness", seedHarness, "--reason", "delivery complete"], { identity }).exitCode).toBe(0);
       const closed = dataOf(cli(["status", "validate"], { cwd: seed }));
       expect(closed.workflows).toEqual([]);
       expect(closed.authority).toMatchObject({ terminalUnregistered: [expect.objectContaining({ id: WORKFLOW_ID, status: "completed" })] });
 
-      const discarded = dataOf(cli(["workflow", "discard", "--workflow", WORKFLOW_ID, "--reason", "post-promotion cleanup", "--operation", "authority-discard", "--harness", seedHarness], { identity }));
-      expect(discarded).toMatchObject({
-        replayed: false,
-        data: { workflowId: WORKFLOW_ID, status: "completed", discarded: { plans: 1, sessions: 1, inputs: 1 } },
-      });
+      const discarded = dataOf(cli(["workflow", "cleanup", "--workflow", WORKFLOW_ID, "--reason", "post-promotion cleanup", "--operation", "authority-discard", "--harness", seedHarness], { identity }));
+      expect(discarded).toMatchObject({ deleted: true, receipt: expect.objectContaining({ data: expect.objectContaining({ workflowId: WORKFLOW_ID, status: "completed" }) }) });
       const afterDiscard = dataOf(cli(["status", "validate"], { cwd: seed }));
       expect(afterDiscard.workflows).toEqual([]);
       expect((afterDiscard.authority as Record<string, unknown>).terminalUnregistered).toBeUndefined();
@@ -427,7 +422,7 @@ test(
       // see docs/specs/architecture/store-authority.md
       expect(longTermReads(home, clone)).toEqual(before);
 
-      expect(cli(["harness", "scaffold", clone], { cwd: clone }).exitCode).toBe(0);
+      expect(cli(["harness", "init", clone], { cwd: clone }).exitCode).toBe(0);
       const cloneInitialized = dataOf(cli(["store", "init", "--harness", cloneHarness], { cwd: clone }));
       expect(cloneInitialized).toMatchObject({ epoch: 1, authorityState: "active" });
       expect(cloneInitialized.storeId).not.toBe(seedStoreId);

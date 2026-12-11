@@ -25,7 +25,7 @@ related:
 ## Context
 
 The omp `model-handoff` extension revises every shell tool call of its session so
-a child `mstar plan bind` (plan/assignment form) inherits the host session id
+a child `mstar workflow resume` (plan/assignment form) inherits the host session id
 via `MSTAR_HOST_SESSION_ID` (see
 [host-engine-identity-association](../architecture-patterns/host-engine-identity-association.md)
 for why the channel exists), and a leaf (task/subagent) session also exports

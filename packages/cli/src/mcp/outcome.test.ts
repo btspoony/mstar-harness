@@ -12,12 +12,12 @@ describe("MCP outcome republishing", () => {
       version: 1, command: "plan.bind", status: "refused", code: "plan.stale", exitCode: 1,
       message: "stale plan", next,
       category: "state", cause: "plan.stale", commitState: "none", retryable: true, diagnosticId: "diag-1",
-      details: { helpRoute: "mstar plan bind --help", recovery: "Run mstar plan show." },
+      details: { helpRoute: "mstar workflow resume --help", recovery: "Run mstar plan status." },
     });
     expect(outcome.next).toEqual(next);
     expect(outcome).toMatchObject({ category: "state", cause: "plan.stale", commitState: "none", retryable: true, diagnosticId: "diag-1" });
     expect(outcome.details ?? {}).not.toHaveProperty("next");
-    expect(outcome.message).toContain("Next: mstar plan show --plan plan-1");
+    expect(outcome.message).toContain("Next: mstar plan status --plan plan-1");
   });
 
   test("preserves a usage refusal's top-level navigation and facts", () => {
@@ -26,7 +26,7 @@ describe("MCP outcome republishing", () => {
       version: 1, command: "plan.bind", status: "usage", code: "command.invalid-input", exitCode: 2,
       message: "invalid input", next, category: "input", cause: "plan.invalid-input", commitState: "none",
       retryable: true, diagnosticId: "diag-2",
-      details: { helpRoute: "mstar plan bind --help" },
+      details: { helpRoute: "mstar workflow resume --help" },
     });
     expect(outcome.status).toBe("usage");
     expect(outcome.next).toEqual(next);
@@ -37,7 +37,7 @@ describe("MCP outcome republishing", () => {
   test("never reads or writes details.next", () => {
     const outcome = validateCommandOutcome(definition, {
       version: 1, command: "plan.bind", status: "refused", code: "plan.stale", exitCode: 1,
-      message: "stale plan", details: { next: [["mstar", "plan", "show"]], helpRoute: "mstar plan bind --help" },
+      message: "stale plan", details: { next: [["mstar", "plan", "show"]], helpRoute: "mstar workflow resume --help" },
     });
     expect(outcome).not.toHaveProperty("next");
     expect(outcome.details ?? {}).not.toHaveProperty("next");

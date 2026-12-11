@@ -1424,7 +1424,7 @@ export function withExecutionReadGuard<T>(
 ): T {
   const probe = probeExecutionAuthority(storeDbPath(context));
   if (probe.kind === "absent") {
-    throw new StoreError("store.not-initialized", "No execution store exists. Run \"mstar harness scaffold\" then \"mstar store init\", or \"mstar store init --discard-legacy\" to retire file-era inputs first.");
+    throw new StoreError("store.not-initialized", "No execution store exists. Run \"mstar harness init\" then \"mstar store init\", or \"mstar store init --discard-legacy\" to retire file-era inputs first.");
   }
   if (probe.kind === "unreadable") refuseOpenFailure(probe.error, probe.dbPath);
   if (probe.kind !== "active") {
@@ -1496,7 +1496,7 @@ export function withDshWriteTransaction<T>(
   if (!existsSync(dbPath)) {
     throw new StoreError(
       "store.not-initialized",
-      `No execution store exists at ${dbPath}. Run "mstar harness scaffold" and "mstar store init", or ` +
+      `No execution store exists at ${dbPath}. Run "mstar harness init" and "mstar store init", or ` +
         `"mstar store init --discard-legacy --harness ${JSON.stringify(resolve(context.harnessDir))}" ` +
         "when file-era inputs must be retired; nothing was written.",
     );
@@ -1606,7 +1606,7 @@ export async function openStore(
     throw new StoreError(
       "store.not-initialized",
       `No execution store exists at ${dbPath}, and the pre-activation file route is retired. For a genuinely ` +
-        `empty workspace, run "mstar harness scaffold" then "mstar store init" to create and activate the store; ` +
+        `empty workspace, run "mstar harness init" then "mstar store init" to create and activate the store; ` +
         `for a workspace holding historical file state, run ` +
         `"mstar store init --discard-legacy --harness ${JSON.stringify(resolve(context.harnessDir))}" to ` +
         `retire those inputs and create the store. Nothing was created.`,

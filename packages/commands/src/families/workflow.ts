@@ -7,9 +7,10 @@ import { SESSION_REF_SUPPLIES, TOKEN_SUPPLIES } from "../identity-supplies.js";
 import type { CommandDefinition, CommandEnvelope, CommandRequirement, InvocationContext } from "../types.js";
 
 export const transitions = [
-  { name: "phase", effect: "write" as const }, { name: "lifecycle", effect: "write" as const },
-  { name: "execution-policy", effect: "write" as const }, { name: "delivery-worktree", effect: "write" as const },
-  { name: "checkout", effect: "write" as const },
+  { id: "iteration.next.phase", name: "phase", effect: "write" as const },
+  { id: "workflow.lifecycle.transition", name: "lifecycle", effect: "write" as const },
+  { id: "worktree.register.delivery", name: "delivery-worktree", effect: "write" as const },
+  { id: "worktree.register.checkout", name: "checkout", effect: "write" as const },
 ];
 
 /**
@@ -22,7 +23,7 @@ export const transitions = [
 // see packages/engine/src/application/execution-workflow.ts (applyWorkflowOperation): the step is the one the resulting lifecycle reaches
 
 export const IDENTITY_RECOVERY =
-  "launch `mstar session run --workflow <id> --role coordinator -- <argv>` for a minted identity, or pass an explicit acquired `--session-id`; a launch does not bind, so first establish the binding with `mstar plan bind --workflow <id>`";
+  "launch `mstar session run --workflow <id> --role coordinator -- <argv>` for a minted identity, or pass an explicit acquired `--session-id`; a launch does not bind, so first establish the binding with `mstar workflow resume --workflow <id>`";
 export const attestationRules = activationAttestationDocumentConstraints
   .map(({ path: rulePath, rule }) => `${rulePath}: ${rule}`)
   .join(" ");
@@ -68,7 +69,7 @@ export function makeDefinition(
   const optionNames = [...keys, ...contextOptions.map(({ key }) => key)];
   return {
     id,
-    ...(id === "workflow.register" ? {
+    ...(id === "plan.run.register" ? {
       requirements: [
         { name: "workflow", ownership: "caller" as const, route: "cli" as const, required: true },
         { name: "planId", ownership: "caller" as const, route: "cli" as const, required: true, constraint: "must equal the plan_id declared in the selected plan document front matter (canonical form: plan_id: <id> inside the front matter fence)" },
@@ -86,7 +87,7 @@ export function makeDefinition(
         { name: "operation", ownership: "caller" as const, route: "mcp" as const, required: false, constraint: "optional pinned replay id" },
       ],
     } : {}),
-    ...(id === "iteration.register" ? {
+    ...(id === "iteration.run.register" ? {
       requirements: (["cli", "mcp"] as const).flatMap((route) => [
         { name: "expect", ownership: "caller" as const, route, required: false, tokenKind: "root" as const, constraint: "optional checked constraint on the current root execution token" },
         { name: "operation", ownership: "caller" as const, route, required: false, constraint: "optional pinned replay id" },
@@ -106,7 +107,7 @@ export function makeDefinition(
         ]),
       ],
     } : {}),
-    ...(id === "workflow.adopt-terminal" ? {
+    ...(id === "workflow.resume.adopt" ? {
       requirements: [
         ...(["expect", "operation"] as const).flatMap((name) => [
           {
@@ -148,7 +149,7 @@ export function makeDefinition(
         },
       ],
     } : {}),
-    ...(id === "workflow.reopen" ? {
+    ...(id === "workflow.resume.reopen" ? {
       requirements: (["cli", "mcp"] as const).flatMap((route) => [
         {
           name: "expect",
@@ -177,7 +178,7 @@ export function makeDefinition(
         },
       ]),
     } : {}),
-    ...(id === "workflow.checkout" ? {
+    ...(id === "worktree.register.checkout" ? {
       requirements: (["cli", "mcp"] as const).flatMap((route) => [
         { name: "workflow", ownership: "caller" as const, route, required: true },
         {
@@ -219,7 +220,7 @@ export function makeDefinition(
         { name: "operation", ownership: "caller" as const, route, required: false, constraint: "optional pinned replay id" },
       ]),
     } : {}),
-    ...(id === "workflow.discard" ? {
+    ...(id === "workflow.cleanup.discard" ? {
       requirements: (["cli", "mcp"] as const).flatMap((route) => [
         {
           name: "expect",
@@ -244,7 +245,7 @@ export function makeDefinition(
         const variadic = key === "stopped" || field instanceof z.ZodArray || (field instanceof z.ZodOptional && field.unwrap() instanceof z.ZodArray) ||
           // Only `iteration.register` takes a repeatable `--project` (C4); the
           // plan registration keeps its single-value flag.
-          (id === "iteration.register" && key === "project");
+          (id === "iteration.run.register" && key === "project");
         return {
           key,
           flags: `--${key.replace(/[A-Z]/g, (x) => `-${x.toLowerCase()}`)} <value${variadic ? "..." : ""}>`,
@@ -335,16 +336,7 @@ function run(id: string) {
 }
 
 export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
-  const commonRegister = ["workflow", "planId", "planTitle", "planFile", "deliveryKind", "project", "branchBase", "branchWork", "branchSource", "branchTarget", "completionPolicy", "startedAt", "harness", "expect", "operation", "json"] as const;
   const defs: CommandDefinition[] = [
-    makeDefinition("workflow.register", "Register a standalone plan workflow on the ACTIVE execution authority.", "write", commonRegister, run("workflow.register"), [{ key: "sessionId", context: "sessionId" }], {
-      expect: `Optional checked CAS constraint: ${TOKEN_SUPPLIES.root}`,
-      planTitle: "Must match the selected plan document's H1; that document is the registration authority.",
-      branchWork: "The delivery branch recorded as branch.work: the branch the delivery PR comes from, normally the plan's own feature branch. `mstar plan complete` compares it with the plan row's recorded working branch, so a default/protected branch name here is normally wrong — and a wrong value is repairable on a running workflow with mstar workflow delivery-anchors.",
-      branchBase: "The branch this workflow was created from, recorded as branch.base: the protected merge anchor. It is not the delivery branch, so recording the same branch as --branch-work is advised against; a wrong value is repairable on a running workflow with mstar workflow delivery-anchors.",
-      branchSource: "Deprecated alias of --branch-work: it records the same delivery branch (branch.work).",
-      branchTarget: "The delivery target anchor recorded as branch.target: the branch the delivery merges into. A wrong value is repairable on a running workflow with mstar workflow delivery-anchors.",
-    }),
     makeDefinition("workflow.evidence", "Record delivery evidence through the ACTIVE coordinator operation. `--file` is a pathname (never inline JSON): it must be absolute and name a UTF-8 JSON file containing a non-empty object with at least one member. For `development`, members are any subset of compound {outcome: created|updated|skipped, reason?: non-empty string; reason is required for skipped} and merge, either {commit: full lowercase 40- or 64-hex provider merge/squash commit} for one landing or {commits: [same, ...]} in landing order for several (a squash, then a fix-forward squash on the same delivery branch). The merge member is OPTIONAL, but a supplied one must record its commit(s): omit it when the delivery's commits are already patch-equivalent upstream, because the close proves the merge from local Git. A `verification/report-only` workflow records no delivery evidence: its registered completion_policy is a registration-time declaration, so any member is refused. Omit untouched members; supplied members are complete blocks, not sub-field patches. The PR identity is the registered branch.work/branch.target pair and is never recorded here; a `completed` close proves the merge by local Git association in the plan worktree (delivery tip contained in the target, every delivery commit patch-equivalent upstream, the recorded commit carrying the delivery's own diff, or with several recorded commits the last one carrying every path the delivery changed) and refuses an unmerged delivery with the fetch/record recovery. The registered delivery kind selects permitted members. An iteration advances its delivery line with ONE `delivery_close: {base_sha, result_sha, layer_ref}` member instead (accepted only after every plan is Done): base_sha is the delivery line's CURRENT tip — the accepted head ref's current commit, which may sit above the last accepted floor `delivery.head_sha` by later compound commits — result_sha is a forward commit on that tip, and layer_ref is the workflow's owned local layer ref (`iteration-stack/<workflow-id>/sNN`) that already publishes result_sha. A close delta publishes on a SUCCESSOR ref: keep the accepted head ref at its current pre-close tip and name a new workflow-owned layer ref above it; never advance the accepted head ref onto the result. `--expect` and `--operation` optionally constrain this ACTIVE write.", "write", ["workflow", "file", "sessionRef", "expect", "operation", "reason", "harness"], run("workflow.evidence"), [{ key: "sessionId", context: "sessionId" }], {
       expect: `Optional CAS expectation: ${TOKEN_SUPPLIES.workflow}; on the terminal delivery repair (\`--reason\`) a positive header revision instead.`,
       sessionRef: `session transport: ${SESSION_REF_SUPPLIES}`,
@@ -376,77 +368,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
         harness: "Control harness root whose store owns the addressed workflow.",
       },
     ),
-    makeDefinition(
-      "workflow.adopt-terminal",
-      "Adopt a header that has no ACTIVE registry membership. An optional --expect is a positive header-revision CAS; if omitted, the engine derives the current revision inside the guarded transaction. An omitted --operation gets one generated id for this invocation. A header that never closed is terminalized to stopped in the same transaction as its adoption record, so the committed state never carries an adoption on a still-running header; an already-terminal header keeps its recorded status and ended_at. If the eligible header holds current-epoch ACTIVE coordinator session(s), the same transaction settles them and RECORDS the recovery-scope document it generates from those rows (one stop per settled holder). --attestation <absolute-json> is an optional 1:1 override; a supplied document must name every addressed holder stopped/reloaded. The engine refuses self-settlement (the caller may not be one of the settled holders), invalid or uncovered proof, and changed proof under a committed operation id. The stop list attests row disposal, never observed process death.",
-      "write",
-      ["workflow", "harness", "expect", "operation", "reason", "attestation"],
-      run("workflow.adopt-terminal"),
-      [{ key: "sessionId", context: "sessionId" }],
-      {
-        expect: "Optional positive header-revision CAS; when omitted the engine derives the current addressed revision inside the guarded adoption transaction.",
-        operation: "Optional idempotency/replay id; when omitted one id is generated for this invocation.",
-        attestation: `optional absolute JSON file path for an explicit operator-proof override; when omitted the engine generates the settlement document from the addressed ACTIVE holder rows and records it. A supplied document must name every addressed holder stopped/reloaded. Exact structure is payload adoptionAttestation; shared semantic constraints: ${attestationRules}`,
-      },
-      { adoptionAttestation: activationAttestationDocumentSchema },
-    ),
-    makeDefinition(
-      "workflow.reopen",
-      "Return a failed or stopped workflow to running on the SAME id. The header keeps its identity anchors, plan rows, session rows and retained operation receipts; the lifecycle simply re-enters the ACTIVE registry, and the ordinary bind/recover routes resume ownership afterwards. Reopening a terminal workflow takes an EXPLICIT operator authorization: a coordinator identity addressing this workflow and a non-empty --reason. The authorization document is GENERATED automatically from the reopen's own recorded facts (operator = the calling session, authorizationRef = the replay id, an empty stoppedSessions because a reopen revokes no session row); --attestation <absolute-json> is an optional 1:1 override of that generated recovery-scope document. A supplied document is SELF-REPORTED operator evidence: its structure is validated, the operator's authorization is never verified against host liveness. --expect is the closed header's current terminal token; `mstar status validate` publishes the header itself as an identity row (id, status, revision) in data.authority.terminalUnregistered[] (or data.authority.terminalAdoptions[] for an adopted close), never its token, and when --expect is omitted this verb derives that token from the authority and passes it explicitly, so the transition is always CAS-guarded. `completed` is never reopened and this route has no override — register a new lifecycle instead. An omitted --operation gets one generated id for this invocation.",
-      "write",
-      ["workflow", "harness", "expect", "operation", "reason", "attestation"],
-      run("workflow.reopen"),
-      [{ key: "sessionId", context: "sessionId" }],
-      {
-        expect: `Optional checked CAS on the closed header's current terminal token. \`mstar status validate\` publishes that header as an identity row (id, status, revision) and never its token, so the token is not published anywhere: when omitted the engine resolves the current terminal header revision inside the guarded transaction and checks it there. Only a token you pass explicitly enters the request fingerprint, so repeating the same --operation without --expect replays the committed reopen.`,
-        operation: "Optional idempotency/replay id; when omitted one id is generated for this invocation.",
-        reason: "Required. Why the terminal lifecycle is reopened; recorded with the transition as the operator-facing justification.",
-        attestation: "Optional explicit override: an absolute JSON path to the operator's recovery-scope document (version, attestedAt, operator.actor, operator.authorizationRef and a stoppedSessions array, possibly empty; consumers is optional and ignored). When omitted the reopen generates that document from its own recorded facts. A supplied document is SELF-REPORTED operator authorization — the structure is validated, host liveness is never verified.",
-      },
-    ),
-    makeDefinition(
-      "workflow.discard",
-      "Discard one terminal workflow's execution rows. The header must be completed, failed or stopped and must have left the ACTIVE registry; a completed lifecycle is deleted only after the promotion its kind requires is re-read from the store (the close's own delivery evidence; the four authority lanes keep the deletion inside disposable execution, so Git documents, collaboration/provider work items and the planboard queue are untouched). A failed or stopped lifecycle needs no promotion. The delete and the discard's own replay receipt commit in one transaction: an identical retry replays that receipt, and a different operation id answers workflow.discard-unknown once the header is gone. An optional --expect is a positive terminal-header revision CAS; if omitted, the engine derives the current revision inside the transaction. --operation is the replay id and --reason records the operator decision.",
-      "write",
-      ["workflow", "harness", "expect", "operation", "reason"],
-      run("workflow.discard"),
-      [{ key: "sessionId", context: "sessionId" }],
-      {
-        expect: "Optional positive terminal-header revision CAS, as `mstar status validate` lists that identity row; when omitted the engine derives the current revision inside the discard transaction.",
-        operation: "Optional idempotency/replay id; when omitted one id is generated for this invocation. An identical retry replays the recorded discard receipt.",
-        reason: "Required. Why the terminal lifecycle's execution rows are discarded; recorded with the operation as the operator-facing justification for an irreversible delete.",
-      },
-    ),
   ];
-  const defaultTransitionKeys = ["workflow", "sessionRef", "expect", "operation", "harness", "phase", "compass", "status", "reason", "file", "path"] as const;
-  const transitionKeys: Readonly<Record<string, readonly string[]>> = {
-    checkout: ["workflow", "sessionRef", "expect", "operation", "harness", "path", "purpose", "status", "reason"],
-  };
-  for (const transition of transitions) {
-    const id = `workflow.${transition.name}`;
-    const description = transition.name === "delivery-worktree"
-      ? "Record the workflow's dedicated DETACHED delivery checkout as `delivery_worktree_path` and pin `delivery.base_sha` from its HEAD. The checkout must belong to this repository, be distinct from the control/main checkout, and never be branch-attached. A first selection also requires its HEAD to be the registered `branch.base` commit; a later path-only reselection records the new path and keeps the existing pin. A delivery checkout must be clean before entry and use (`mstar worktree check --workflow <id> --entry` verifies that); this verb does not check cleanliness."
-      : transition.name === "checkout"
-        ? "Record, refresh or release ONE operation checkout this workflow uses for review, review-fix, propagation or validation. `--path` is a linked checkout of this repository, never the control checkout, this workflow's delivery checkout, a plan row's own checkout, or another workflow's active operation checkout. The observed HEAD and branch are read from that checkout, never supplied: `--status active` (the default) records or refreshes them, `--status released` records the coordinator's assertion that every user of the operation stopped and pins the ending HEAD. `--purpose` is required for a first record and defaults to the recorded purpose afterwards. Release requires an existing record; a released checkout that has since moved must be reactivated before it is released again. Releasing asserts nothing about process death, cleanliness or merge, and the record is revisable through this same verb for as long as the workflow runs."
-        : `Apply the existing active workflow ${transition.name} transition under coordinator scope.`;
-    defs.push(makeDefinition(id, description, transition.effect, transitionKeys[transition.name] ?? defaultTransitionKeys, run(id), [{ key: "sessionId", context: "sessionId" }], {
-      expect: `CAS expectation: ${TOKEN_SUPPLIES.workflow}`,
-      sessionRef: `session transport: ${SESSION_REF_SUPPLIES}`,
-      ...(transition.name === "execution-policy" ? {
-        file: "Absolute path to a UTF-8 JSON execution-policy object; read its fields with mstar schema --command workflow.execution-policy",
-      } : {}),
-      ...(transition.name === "delivery-worktree" ? {
-        path: "Absolute path to the dedicated detached delivery checkout. Create it at the commit the recorded state names — the recorded delivery line (`delivery.head_ref`) if a layer has landed, else the pinned `delivery.base_sha`, else the registered branch.base commit — as ONE argument: `git worktree add --detach <fresh-path> '<commit>'`. Never add a worktree over an existing path: detach an existing clean checkout there instead (`git -C '<path>' checkout --detach '<commit>'`). The first selection pins delivery.base_sha from this checkout's HEAD; a later selection records the new path and keeps that pin. Cleanliness is a requirement for entry and use, not something this verb validates.",
-      } : {}),
-      ...(transition.name === "checkout" ? {
-        path: "Absolute path to ONE linked checkout of this repository, created with `git worktree add --detach <fresh-path> <commit>`. Its HEAD and branch are read from the checkout; they are never supplied.",
-        purpose: `Required for a first record, derived from the recorded purpose afterwards: ${WORKFLOW_OPERATION_CHECKOUT_PURPOSES.join(" | ")}.`,
-        status: `The record's disposition: ${WORKFLOW_OPERATION_CHECKOUT_STATES.join(" | ")}; defaults to active. \`released\` requires an existing record and asserts that every user of the operation stopped — it proves no process death, cleanliness or merge.`,
-        reason: "Required. Why this checkout is being recorded, refreshed or released; recorded with the operation so the disposition is auditable.",
-      } : {}),
-    }, transition.name === "execution-policy" ? { policy: workflowExecutionPolicySchema } : {}));
-  }
-  defs.push(makeDefinition("iteration.register", "Register a create-only iteration workflow with its branch anchors and Todo rows.", "write", ["workflow", "compassRef", "branchBase", "branchTargetIteration", "row", "project", "startedAt", "harness", "expect", "operation"], run("iteration.register"), [{ key: "sessionId", context: "sessionId" }], { expect: `Optional checked CAS constraint: ${TOKEN_SUPPLIES.root}` }));
   // The object-first worktree entry composes the existing delivery-worktree and
   // checkout registration seams: one action, two declared modes, no alias for
   // either superseded id.
@@ -471,12 +393,12 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
     cli: {
       path: ["worktree", "register"], aliases: [], arguments: [],
       options: [
-        { key: "workflow", flags: "--workflow <id>", required: true },
-        { key: "path", flags: "--path <path>", required: true },
-        { key: "reason", flags: "--reason <text>", required: true },
-        { key: "delivery", flags: "--delivery", required: false },
-        { key: "purpose", flags: "--purpose <purpose>", required: false },
-        { key: "status", flags: "--status <status>", required: false },
+        { key: "workflow", flags: "--workflow <id>", required: true, help: "the workflow that owns the checkout" },
+        { key: "path", flags: "--path <path>", required: true, help: "the linked checkout of this repository" },
+        { key: "reason", flags: "--reason <text>", required: true, help: "the justification recorded with the operation" },
+        { key: "delivery", flags: "--delivery", required: false, help: "record the dedicated detached delivery checkout" },
+        { key: "purpose", flags: "--purpose <purpose>", required: false, help: "review | review-fix | propagation | validation" },
+        { key: "status", flags: "--status <status>", required: false, help: "active | released" },
         { key: "harness", flags: "--harness <path>", required: false },
         { key: "operation", flags: "--operation <id>", required: false },
         { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" },
@@ -487,14 +409,15 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
     effects: ["write"],
     requirements: [
       ...(["workflow", "path", "reason"] as const).flatMap((name) => [
-        { name, ownership: "caller" as const, route: "cli" as const, required: true },
+        { name, ownership: "caller" as const, route: "cli" as const, required: true,
+          help: name === "path" ? "the linked checkout of this repository" : name === "reason" ? "the justification recorded with the operation" : "the workflow that owns the checkout" },
         { name, ownership: "caller" as const, route: "mcp" as const, required: true },
       ]),
       modeRequirement("cli"),
       modeRequirement("mcp"),
       ...(["cli", "mcp"] as const).flatMap((route) => [
-        { name: "purpose" as const, ownership: "caller" as const, route, required: false as const, allowedValues: WORKFLOW_OPERATION_CHECKOUT_PURPOSES },
-        { name: "status" as const, ownership: "caller" as const, route, required: false as const, allowedValues: WORKFLOW_OPERATION_CHECKOUT_STATES },
+        { name: "purpose" as const, ownership: "caller" as const, route, required: false as const, allowedValues: WORKFLOW_OPERATION_CHECKOUT_PURPOSES, help: "review | review-fix | propagation | validation" },
+        { name: "status" as const, ownership: "caller" as const, route, required: false as const, allowedValues: WORKFLOW_OPERATION_CHECKOUT_STATES, help: "active | released" },
         { name: "operation" as const, ownership: "caller" as const, route, required: false as const, constraint: "optional replay identity; when omitted the transition generates one and the same path target is refreshed, never duplicated" },
       ]),
     ],

@@ -2359,7 +2359,7 @@ function readRuntime(sources: StoreReadSources, filters: DashboardFilters): Runt
       "execution.not-active",
       `the store at this harness predates the execution schema (migration ${handle.schemaVersion} applied), so there is no ` +
         "execution graph to read. A store written by another build is never upgraded: recover work items from Git and " +
-        "collaboration, then initialize a fresh execution store with `mstar harness scaffold` and `mstar store init`.",
+        "collaboration, then initialize a fresh execution store with `mstar harness init` and `mstar store init`.",
     );
   }
   const tx: ExecutionTransaction = {

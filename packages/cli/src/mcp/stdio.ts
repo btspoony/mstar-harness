@@ -16,7 +16,7 @@ import type { ResolveContext, ResolveContextCall } from "./register.js";
  * resolver admits them without one (the bootstrap channel a fresh workspace
  * uses to establish its harness over MCP).
  */
-const NULL_ROOT_BOOTSTRAP_COMMANDS = new Set(["harness.scaffold", "harness.init"]);
+const NULL_ROOT_BOOTSTRAP_COMMANDS = new Set(["harness.init"]);
 
 /**
  * Commands whose CONTRACT reads no control root: the answer they produce does
@@ -40,9 +40,9 @@ const NULL_ROOT_BOOTSTRAP_COMMANDS = new Set(["harness.scaffold", "harness.init"
  * so a member that DEFAULTS a path input to it — or takes the checkout itself as
  * its subject — would read, or worse write, the HOST's own checkout. Such a
  * member is admitted here and then refuses per call (`families/launch-workspace.ts`)
- * with the cause and the recoveries, exactly as `path.resolve` does; the same
+ * with the cause and the recoveries, exactly as `harness paths` does; the same
  * suite pins which members those are. A write never lands in a directory the
- * caller did not name: `harness.scaffold` keeps its null-root bootstrap
+ * caller did not name: `harness.init` keeps its null-root bootstrap
  * exception but requires an explicit root instead of adopting the launch
  * directory.
  *
@@ -50,11 +50,11 @@ const NULL_ROOT_BOOTSTRAP_COMMANDS = new Set(["harness.scaffold", "harness.init"
  * - every command whose `harness` input or flag is its ROOT selector (the root
  *   is its own input, and admission requires it on an unpinned connection);
  * - commands that read `invocation.controlRoot` (`persist.*`, `dashboard`,
- *   `compound.validate`'s catalog query, `worktree.check`, …) or derive an
- *   implicit harness path from the invocation workspace (`audit.scaffold`'s
- *   `{REVIEW_DIR}`, `pr-review.report-path`'s default review dir, `sdd.workspace`,
+ *   `compound.validate`'s catalog query, `worktree.verify`, …) or derive an
+ *   implicit harness path from the invocation workspace (harness.commands'
+ *   `{REVIEW_DIR}`, `review.report-path`'s default review dir, `sdd.workspace`,
  *   `status.validate`);
- * - `pr-review.worktree-setup`, which runs its Git discovery in the invocation
+ * - `review.prepare`, which runs its Git discovery in the invocation
  *   workspace and exposes no workspace field of its own: with a null root it
  *   would either fail outside a checkout or review the host's repository.
  *
@@ -62,8 +62,6 @@ const NULL_ROOT_BOOTSTRAP_COMMANDS = new Set(["harness.scaffold", "harness.init"
  */
 const ROOT_FREE_COMMANDS: ReadonlySet<string> = new Set([
   "schema",
-  "path.resolve",
-  "path.check",
   "harness.paths",
   "host.detect",
   "host.skill-root",
@@ -79,17 +77,8 @@ const ROOT_FREE_COMMANDS: ReadonlySet<string> = new Set([
   "review.seats",
   "dispatch.validate",
   "worktree.qc-alignment",
-  "iteration.push-cadence",
   "iteration.push-check",
-  "audit.secret-scan",
-  "audit.supply-chain",
   "audit.scan",
-  "pr-review.tally",
-  "pr-review.budget",
-  "pr-review.validate-report",
-  "pr-review.size",
-  "pr-review.seat-prompt",
-  "pr-review.post",
   "pr.review.post",
   "review.run",
   "review.prepare",
@@ -100,7 +89,6 @@ const ROOT_FREE_COMMANDS: ReadonlySet<string> = new Set([
   "review.tally",
   "review.verify",
   "pr.merge-gate",
-  "pr-review.worktree-cleanup",
   "store.collaboration.plan",
   "store.collaboration.apply",
   "store.collaboration.activate",
@@ -133,9 +121,9 @@ function unresolvedControlRootMessage(cwd: string, rootInputs: readonly string[]
     // The tool DOES accept a root; only its field name is withheld, so the recovery
     // points at the supported route without naming the selector.
     // see packages/commands/src/types.ts (optionalRoot)
-    ? "Recovery: retry this call with the absolute `<main worktree>/.mstar` root it accepts; `mstar path resolve` prints it. This refusal deliberately does not name a selector field."
+    ? "Recovery: retry this call with the absolute `<main worktree>/.mstar` root it accepts; `mstar harness paths` prints it. This refusal deliberately does not name a selector field."
     : rootInputs.length > 0
-      ? `Recovery: pass the call's \`${rootInputs[0]}\` selector naming the control root \u2014 the absolute \`<main worktree>/.mstar\` path; \`mstar path resolve\` prints it as \`controlHarnessDir\`.`
+      ? `Recovery: pass the call's \`${rootInputs[0]}\` selector naming the control root \u2014 the absolute \`<main worktree>/.mstar\` path; \`mstar harness paths\` prints it as \`controlHarnessDir\`.`
       : "Recovery: this command publishes no root selector on a shared connection. Run it through the CLI from the repository (`mstar <command>`), or use a command that publishes a root selector.";
   return (
     `[mcp.control-root-unresolved] This call named no control root. ` +
@@ -155,7 +143,7 @@ export interface McpStdioOptions {
    * the connection declared neither, and the invocation is then marked
    * `launchDirectory: true`: a root-free command may not default a path from it
    * (it is the HOST's checkout), so declaring this flag is also how a mounting
-   * host names the directory `harness.scaffold` may bootstrap.
+   * host names the directory `harness.init` may bootstrap.
    */
   workspace?: string;
   /**
@@ -188,7 +176,7 @@ function callRoot(selector: string, commandId: string): string {
   if (!isAbsolute(selector)) {
     throw new McpControlRootError(
       `[mcp.control-root-unresolved] ${commandId}'s "harness" selector must be an absolute path; got ${JSON.stringify(selector)}. ` +
-        "Recovery: pass `mstar path resolve`'s `controlHarnessDir` (an absolute `<main worktree>/.mstar` path).",
+        "Recovery: pass `mstar harness paths`'s `controlHarnessDir` (an absolute `<main worktree>/.mstar` path).",
       { cwd: process.cwd() },
     );
   }
@@ -196,7 +184,7 @@ function callRoot(selector: string, commandId: string): string {
   if (!existsSync(root) || basename(root) !== ".mstar") {
     throw new McpControlRootError(
       `[mcp.control-root-unresolved] ${commandId}'s "harness" selector must name the fixed existing control root .mstar; got ${JSON.stringify(root)}. ` +
-        "Recovery: run `mstar path resolve` and pass its `controlHarnessDir`.",
+        "Recovery: run `mstar harness paths` and pass its `controlHarnessDir`.",
       { cwd: process.cwd() },
     );
   }
@@ -207,7 +195,7 @@ function callRoot(selector: string, commandId: string): string {
   } catch {
     throw new McpControlRootError(
       `[mcp.control-root-unresolved] ${commandId}'s "harness" selector has an unreadable parent ${JSON.stringify(parent)}. ` +
-        "Recovery: run `mstar path resolve` and pass its `controlHarnessDir`.",
+        "Recovery: run `mstar harness paths` and pass its `controlHarnessDir`.",
       { cwd: process.cwd() },
     );
   }
@@ -216,7 +204,7 @@ function callRoot(selector: string, commandId: string): string {
     throw new McpControlRootError(
       `[mcp.control-root-unresolved] ${commandId}'s "harness" selector ${JSON.stringify(root)} is not the Git main worktree's .mstar; ` +
         (main === null ? "Git cannot name a main worktree there" : `the main worktree is ${main.root}`) +
-        ". Recovery: run `mstar path resolve` from the repository and pass its `controlHarnessDir`.",
+        ". Recovery: run `mstar harness paths` from the repository and pass its `controlHarnessDir`.",
       { cwd: process.cwd() },
     );
   }
@@ -233,7 +221,7 @@ function callRoot(selector: string, commandId: string): string {
  * 1. the root the ADMITTED CALL named (`harness` selector), which must be the
  *    fixed `<main worktree>/.mstar`;
  * 2. a null root for the commands whose contract needs none — the bootstrap
- *    exception (`harness.scaffold`, which establishes a root) and the
+ *    exception (`harness.init`, which establishes a root) and the
  *    root-free class (`ROOT_FREE_COMMANDS`);
  * 3. otherwise the call is REFUSED (`mcp.control-root-unresolved`) with the
  *    cause and recovery.

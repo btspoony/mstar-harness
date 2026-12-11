@@ -104,21 +104,10 @@ export type CommandSchemaSelection =
  * `revision` is an integer CAS from the command's read surface, not an execution token.
  */
 const EXPECT_TOKEN_KINDS: Readonly<Record<string, CommandRequirement["tokenKind"]>> = {
-  "workflow.register": "root",
-  "iteration.register": "root",
   "workflow.evidence": "workflow",
-  "workflow.phase": "workflow",
-  "workflow.lifecycle": "workflow",
-  "workflow.execution-policy": "workflow",
-  "workflow.delivery-worktree": "workflow",
-  "workflow.checkout": "workflow",
   "workflow.compass-ref": "workflow",
-  "status.workflow-close": "workflow",
-  "workflow.adopt-terminal": "revision",
   "issue.reopen": "revision",
-  "plan.bind": "workflow",
   "plan.prepare": "plan",
-  "session.recover": "workflow",
 };
 
 function commandRequirements(definition: CommandDefinition): readonly CommandRequirement[] {

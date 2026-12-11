@@ -120,7 +120,7 @@ export function discardRefusal(facts: ExecutionDiscardFacts): ExecutionDiscardRe
       code: "workflow.discard-not-terminal",
       message:
         `Workflow '${header.id}' cannot be discarded: ${reasons.join(" and ")} - finish the lifecycle through ` +
-        `\`mstar status workflow-close --workflow ${header.id}\`, then retry.`,
+        `\`mstar workflow close --workflow ${header.id}\`, then retry.`,
       details: { workflow_id: header.id, status: String(header.status), registry_present: facts.registryPresent },
     };
   }
@@ -266,7 +266,7 @@ export async function discardExecutionWorkflow(
   }
   const operationId = input.operationId;
   const requestHash = semanticRequestHash({
-    operation: "workflow.discard",
+    operation: "workflow.cleanup",
     address: { workflowId },
     caller,
     intent: { expectedRevision: expectedRevision ?? "current", reason: input.reason },
@@ -555,7 +555,7 @@ export async function repairTerminalDeliveryEvidence(
       throw terminalEvidenceRefusal(
         "not-terminal",
         `workflow ${workflowId} is not a terminal, unregistered lifecycle. Record delivery evidence through the ordinary ` +
-          "ACTIVE coordinator route (omit --reason), or finish the lifecycle with `mstar status workflow-close`.",
+          "ACTIVE coordinator route (omit --reason), or finish the lifecycle with `mstar workflow close`.",
       );
     }
     if (state.status !== "completed") {

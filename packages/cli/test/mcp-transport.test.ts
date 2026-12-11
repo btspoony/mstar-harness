@@ -221,9 +221,9 @@ generated_at: 2026-01-02
     });
   });
   test("PR seat-prompt publishes and consumes conditional accepted-value facts through MCP", async () => {
-    await withClient([definition("pr-review.seat-prompt")], async (client, cwd) => {
+    await withClient([definition("review.seat-prompt")], async (client, cwd) => {
       const { tools } = await client.listTools();
-      const tool = tools.find((entry) => entry.name === "mstar_pr_review")!;
+      const tool = tools.find((entry) => entry.name === "mstar_review")!;
       expect(tool.inputSchema.properties).toMatchObject({ action: { enum: expect.arrayContaining(["seat-prompt"]) } });
       // The family description lists each action's unconditional required
       // fields; conditional accepted-value facts live in the command contract
@@ -234,7 +234,7 @@ generated_at: 2026-01-02
       ]));
 
       const ordinary = await client.callTool({
-        name: "mstar_pr_review",
+        name: "mstar_review",
         arguments: { action: "seat-prompt", stage: "1", domain: "cli", seat: "reviewer", collectFolded: false },
       });
       expect(envelope(ordinary).status).toBe("ok");
@@ -243,7 +243,7 @@ generated_at: 2026-01-02
       // literal in source for scanners to flag.
       const secret = ["sk", "live-consumer-secret"].join("-");
       const rejected = await client.callTool({
-        name: "mstar_pr_review",
+        name: "mstar_review",
         arguments: { action: "seat-prompt", stage: secret, domain: "cli", seat: "reviewer" },
       });
       expect(rejected.isError).toBe(true);
@@ -253,7 +253,7 @@ generated_at: 2026-01-02
       }));
 
       const aggregate = await client.callTool({
-        name: "mstar_pr_review",
+        name: "mstar_review",
         arguments: { action: "seat-prompt", stage: secret, domain: { secret }, seat: "reviewer", collectFolded: true, security: true },
       });
       expect(aggregate.isError).toBe(true);
@@ -314,7 +314,7 @@ generated_at: 2026-01-02
   });
 
   test("domain payloads stay constructible while pathname and kind-keyed contracts keep their actual transport", async () => {
-    await withClient([definition("issue.add"), definition("workflow.execution-policy"), definition("persist.write"), definition("schema")], async (client) => {
+    await withClient([definition("issue.add"), definition("workflow.evidence"), definition("persist.write"), definition("schema")], async (client) => {
       const { tools } = await client.listTools();
       // The family contract is the field index: the domain payload shape is
       // one action's detail, served by `mstar_schema` instead of being
@@ -346,7 +346,7 @@ generated_at: 2026-01-02
 
       const policy = tools.find((entry) => entry.name === "mstar_workflow")!.inputSchema;
       expect(policy.properties).toMatchObject({ file: { type: "string" } });
-      const wrongTransport = envelope(await client.callTool({ name: "mstar_workflow", arguments: { action: "execution-policy", file: { policy: "fixture" } } }));
+      const wrongTransport = envelope(await client.callTool({ name: "mstar_workflow", arguments: { action: "evidence", workflow: "wf-transport", file: { policy: "fixture" } } }));
       expect(diagnostics(wrongTransport)).toContainEqual(expect.objectContaining({ path: "file", expected: "string", received: "object" }));
 
       const persist = tools.find((entry) => entry.name === "mstar_persist")!.inputSchema;

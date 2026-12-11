@@ -178,7 +178,7 @@ export function leafSeatCoordinatorRefusal(exec: Pick<ToolExecution, 'name' | 'a
   const leafCause =
     'this seat is a leaf (session header origin "subagent" or a delegationDepth > 0), and coordinator seats belong to the ' +
     'non-leaf coordinating session: run the operation from that session, or use the actions this seat may run ' +
-    '(plan.prepare / plan.progress / plan.show / plan.issue-add / plan.issue-close / issue.* / sdd.* / schema).'
+    '(plan.prepare / plan.progress / plan.status / plan.issue-add / plan.issue-close / issue.* / sdd.* / schema).'
   if (tools.length === 1) {
     return (
       `${LEAF_SEAT_COORDINATOR_CAUSE}: ${exec.name} action "${String(action)}" (${commandId}) establishes or exercises a workflow coordinator seat, ` +

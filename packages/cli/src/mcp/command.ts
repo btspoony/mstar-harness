@@ -31,7 +31,7 @@ export function registerMcpCommand(program: Command): void {
     .description("Run the Morning Star MCP server over stdio")
     .option(
       "--workspace <path>",
-      "absolute session workspace every call runs from (the invocation cwd), for a mounting host whose caller works outside the harness root's parent. Without it the workspace is the declared control root's parent directory; a connection that declares no root instead runs from its own launch directory, which a root-free command may not read or write by default, so declaring this flag is also how a mounting host names the directory harness.scaffold may bootstrap",
+      "absolute session workspace every call runs from (the invocation cwd), for a mounting host whose caller works outside the harness root's parent. Without it the workspace is the declared control root's parent directory; a connection that declares no root instead runs from its own launch directory, which a root-free command may not read or write by default, so declaring this flag is also how a mounting host names the directory harness.init may bootstrap",
       absolutePath("--workspace"),
     )
     .option(
@@ -41,7 +41,7 @@ export function registerMcpCommand(program: Command): void {
     )
     .option(
       "--trust-caller-session-id",
-      "DANGEROUS, default OFF: trust a caller-declared `sessionId` as an execution identity on this connection. An MCP server is a child process with no host-proven caller identity, so the default connection publishes no session selector and refuses a supplied one; enabling this lets any caller that knows a live coordinator session id act as it. Enable it only for a deployment whose callers are already authenticated by a channel this server owns. The host-proven routes stay available either way: the dsh native tools (plan bind, audit report validation, execution clear) and the CLI",
+      "DANGEROUS, default OFF: trust a caller-declared `sessionId` as an execution identity on this connection. An MCP server is a child process with no host-proven caller identity, so the default connection publishes no session selector and refuses a supplied one; enabling this lets any caller that knows a live coordinator session id act as it. Enable it only for a deployment whose callers are already authenticated by a channel this server owns. The host-proven routes stay available either way: the dsh native tools (workflow resume, audit report validation, execution clear) and the CLI",
     )
     .action(async (options: McpCommandOptions) => {
       // see packages/cli/src/mcp/stdio.ts (serveMcpStdioOver): the server assembly and

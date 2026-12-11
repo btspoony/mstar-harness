@@ -45,21 +45,6 @@ function rejected(id: string, result: GateResult, fallback: string, extra: Recor
   return refusal(id, first?.code ?? fallback, first?.message ?? fallback, { violations: result.violations, ...extra }, "Correct each violation listed in the details as its fix directs, then rerun this command; read this command's contract with mstar schema --command <id>.");
 }
 function gateData(result: GateResult) { return { ok: result.ok, violations: result.violations }; }
-/**
- * The engine gate fixes name `mstar worktree check`; the successor must speak its
- * own spelling while the legacy action stays byte-identical. Only the forwarded
- * text changes, never a violation code, message or the gate verdict.
- */
-export function invokedWorktreeGate(id: string, gate: GateResult): GateResult {
-  if (id !== "worktree.verify") return gate;
-  return {
-    ...gate,
-    violations: gate.violations.map((violation) => ({
-      ...violation,
-      fix: violation.fix?.replaceAll("mstar worktree check", "mstar worktree verify"),
-    })),
-  };
-}
 /** see packages/engine/src/domains/workflow/review-selection.ts `selectReview` — `none` is the declared-empty token; a list that mixes it with real names reaches the selector's unknown-name refusal. */
 function declaredSelectionNames(raw: readonly string[] | undefined): string[] | undefined {
   if (raw === undefined) return undefined;
@@ -334,7 +319,6 @@ type PathInput = Readonly<{
  */
 const pathInputs: Record<(typeof verbs)[number], readonly PathInput[]> = {
   "dispatch.validate": [{ field: "assignmentFile", subject: "the assignment file" }],
-  "worktree.check": [],
   "worktree.verify": [],
   "worktree.qc-alignment": [{ field: "files", subject: "the assignment file", each: true }],
   "review.seats": [{ field: "assignmentFile", subject: "the assignment file" }],
@@ -1050,9 +1034,8 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         const runLimits = assignmentRunLimits(fields);
         return gate.ok ? ok(id, { ...gateData(gate), runLimits }) : rejected(id, gate, "dispatch.assignment.invalid", { runLimits });
       }
-      case "worktree.verify":
-      case "worktree.check": {
-        const verbUsage = id === "worktree.verify" ? "worktree verify" : "worktree check";
+      case "worktree.verify": {
+        const verbUsage = "worktree verify";
         if (id === "worktree.verify") {
           const modes = [
             input.deliveryCheck === undefined ? undefined : "--delivery-check",
@@ -1098,7 +1081,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
               signal: context.signal,
             },
           );
-          return gate.ok ? ok(id, gateData(invokedWorktreeGate(id, gate))) : rejected(id, invokedWorktreeGate(id, gate), "worktree.delivery.failed");
+          return gate.ok ? ok(id, gateData(gate)) : rejected(id, gate, "worktree.delivery.failed");
         }
         if (input.controlClean) {
           // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — why: standalone control-clean mode decides one question, so every
@@ -1136,8 +1119,8 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — why: the literal recovery is what the refusal-quality rule can prove; each
           // violation's own fix stays in the details.
           return gate.ok
-            ? ok(id, gateData(invokedWorktreeGate(id, gate)))
-            : refusal(id, gate.violations[0]?.code ?? "worktree.main.invalid", gate.violations[0]?.message ?? "control root tracked-change check failed", gateData(invokedWorktreeGate(id, gate)), `The control root carries only gitignored process state; move the edits to the checkout that carries the target branch (the delivery or feature worktree) and commit there. Run \`mstar ${verbUsage} --control-clean\`.`);
+            ? ok(id, gateData(gate))
+            : refusal(id, gate.violations[0]?.code ?? "worktree.main.invalid", gate.violations[0]?.message ?? "control root tracked-change check failed", gateData(gate), `The control root carries only gitignored process state; move the edits to the checkout that carries the target branch (the delivery or feature worktree) and commit there. Run \`mstar ${verbUsage} --control-clean\`.`);
         }
         if (input.l2) {
           // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — `tracks` reaches here already validated: the typed input field is
@@ -1147,7 +1130,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           // remains family-owned.
           if (input.tracks === undefined) throw new SddScriptError(`usage: ${verbUsage} --l2 --tracks <json>`, 2);
           const gate = l2PreDispatchCheck({ tracks: input.tracks });
-          return gate.ok ? ok(id, gateData(invokedWorktreeGate(id, gate))) : rejected(id, invokedWorktreeGate(id, gate), "worktree.l2.invalid");
+          return gate.ok ? ok(id, gateData(gate)) : rejected(id, gate, "worktree.l2.invalid");
         }
         const plan = input.plan ?? input.planId;
         if (!input.entry && !plan) throw new SddScriptError(`usage: ${verbUsage} <plan-id> --workflow <id> [--harness <path>] [--main-branch <branch>] (or --plan <plan-id>)`, 2);
@@ -1175,7 +1158,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             lifecycleBranches: activeGraphLifecycleBranches(graph),
             integrationLease: registered.integrationLease ?? undefined,
           });
-          return gate.ok ? ok(id, invokedWorktreeGate(id, gate)) : refusal(id, gate.violations[0]?.code ?? "worktree.entry.invalid", gate.violations[0]?.message ?? "workflow-entry checks failed", { ...invokedWorktreeGate(id, gate), workflowId: workflow }, `Correct every engine-enforced workflow-entry violation listed in details, then rerun mstar ${verbUsage} --workflow <id> --entry. This does not replace the full pre-dispatch checklist.`);
+          return gate.ok ? ok(id, gate) : refusal(id, gate.violations[0]?.code ?? "worktree.entry.invalid", gate.violations[0]?.message ?? "workflow-entry checks failed", { ...gate, workflowId: workflow }, `Correct every engine-enforced workflow-entry violation listed in details, then rerun mstar ${verbUsage} --workflow <id> --entry. This does not replace the full pre-dispatch checklist.`);
         }
         const planView = plan === undefined
           ? registered.plans.length === 1 ? registered.plans[0] : undefined
@@ -1209,8 +1192,8 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           gate.violations.push(...leaseGate.violations);
           gate.ok = gate.violations.length === 0;
         }
-        const gateResult = { ...gateData(invokedWorktreeGate(id, gate)), lease };
-        return gate.ok ? ok(id, gateResult) : refusal(id, gate.violations[0]?.code ?? "worktree.l1.invalid", gate.violations[0]?.message ?? "L1 worktree check failed", gateResult, `Correct each violation listed in the details as its fix directs, then rerun your original scoped call (same mode, plan and any --main-branch override) with mstar ${verbUsage}.`);
+        const gateResult = { ...gateData(gate), lease };
+        return gate.ok ? ok(id, gateResult) : refusal(id, gate.violations[0]?.code ?? "worktree.l1.invalid", gate.violations[0]?.message ?? "L1 worktree verification failed", gateResult, `Correct each violation listed in the details as its fix directs, then rerun your original scoped call (same mode, plan and any --main-branch override) with mstar ${verbUsage}.`);
       }
       case "worktree.qc-alignment": {
         const files = input.files ?? [];

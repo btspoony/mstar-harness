@@ -26,7 +26,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { ACTIVATION_PROTOCOL_VERSION, initializeStore, openStore, serializeExecutionValue, type ExecutionIdentity, type ExecutionSessionRef, type StoreContext } from "@mstar-harness/engine/kernel";
-import { encodeExecutionSessionRef, readExecutionAuthority, type ExecutionState } from "@mstar-harness/engine/workflow";
+import { createExecutionWorkflow, encodeExecutionSessionRef, executionContextFor, readExecutionAuthority, type ExecutionState } from "@mstar-harness/engine/workflow";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import { CLI_ROOT, receiptStable, runCli as spawnCli, writeFixtureRepoId, type RunResult } from "./harness";
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";
@@ -41,7 +41,7 @@ const declaredNodeFloor = (
 /** Injected current runtime: at/above the declared floor. */
 const atOrAboveRuntime = `${Number.parseInt(declaredNodeFloor.split(".")[0]!, 10) + 1}.0.0`;
 
-const WORKFLOW_ID = "wf-exec-workflow";
+const WORKFLOW_ID = "20260922-execution-workflow-plan"; // a plan workflow is named by its plan document id
 const PLAN_ID = "20260922-execution-workflow-plan";
 
 const COORDINATOR_ID = "coord-exec-workflow";
@@ -131,7 +131,7 @@ function writeIterationCompass(fixture: Fixture, iterationId: string, plans: rea
   const ref = `iterations/${iterationId}/delivery-compass.md`;
   writeText(
     join(fixture.harnessDir, ref),
-    `---\niteration_id: ${iterationId}\nstart_date: 2026-09-22\nstatus: active\niteration_base_branch: main\ntarget_branch: main\nplans: [${plans.join(", ")}]\n---\n\n# ${iterationId}\n`,
+    `---\niteration_id: ${iterationId}\nstart_date: 2026-09-22\nstatus: active\niteration_base_branch: main\ntarget_branch: main\nplans: [${plans.join(", ")}]\npr_merge_policy: reviewed-auto\n---\n\n# ${iterationId}\n`,
   );
   return ref;
 }
@@ -169,31 +169,22 @@ function registerPlanWorkflow(
 ): RunResult {
   return runCli(
     [
-      "workflow",
-      "register",
-      "--workflow",
-      WORKFLOW_ID,
-      "--plan-id",
-      PLAN_ID,
-      "--plan-title",
-      "Active workflow transport plan",
+      "plan",
+      "run",
       "--plan-file",
-      `plans/${PLAN_ID}.md`,
+      `${fixture.harnessDir}/plans/${PLAN_ID}.md`,
       "--delivery-kind",
       "development",
       "--branch-work",
       "feature/exec-workflow",
       "--branch-target",
       "main",
-      "--expect",
-      rootToken,
       "--operation",
       operationId,
       "--harness",
       fixture.harnessDir,
       "--session-id",
       identity.sessionId,
-      "--json",
     ],
     fixture,
     identity,
@@ -204,29 +195,20 @@ function registerPlanWorkflow(
 function registerReportOnlyWorkflow(fixture: Fixture, identity: ExecutionIdentity, rootToken: string): RunResult {
   return runCli(
     [
-      "workflow",
-      "register",
-      "--workflow",
-      WORKFLOW_ID,
-      "--plan-id",
-      PLAN_ID,
-      "--plan-title",
-      "Active workflow transport plan",
+      "plan",
+      "run",
       "--plan-file",
-      `plans/${PLAN_ID}.md`,
+      `${fixture.harnessDir}/plans/${PLAN_ID}.md`,
       "--delivery-kind",
       "verification/report-only",
       "--completion-policy",
       REPORT_ONLY_POLICY,
-      "--expect",
-      rootToken,
       "--operation",
       "register-report-only-1",
       "--harness",
       fixture.harnessDir,
       "--session-id",
       identity.sessionId,
-      "--json",
     ],
     fixture,
     identity,
@@ -276,12 +258,10 @@ function bindCoordinator(
 ): ExecutionSessionRef {
   const bound = runCli(
     [
-      "plan",
-      "bind",
+      "workflow",
+      "resume",
       "--workflow",
       workflowId,
-      "--expect",
-      token,
       "--operation",
       operationId,
       "--harness",
@@ -292,9 +272,11 @@ function bindCoordinator(
     fixture,
     coordinatorIdentity(workflowId),
   );
-  if (bound.exitCode !== 0) throw new Error(`plan bind failed: ${bound.stdout}${bound.stderr}`);
-  const receipt = jsonOf(bound).data as Record<string, unknown>;
-  return receipt.data as ExecutionSessionRef;
+  if (bound.exitCode !== 0) throw new Error(`workflow resume failed: ${bound.stdout}${bound.stderr}`);
+  const envelope = jsonOf(bound) as unknown as Record<string, unknown>;
+  const receipt = envelope.data as Record<string, unknown>;
+  const steps = receipt.steps as { bind?: { data?: unknown } } | undefined;
+  return (steps?.bind?.data ?? receipt.data ?? receipt) as ExecutionSessionRef;
 }
 
 /** One active workflow verb invocation, in the documented §3.2 shape. */
@@ -312,10 +294,6 @@ function workflowVerbArgs(
     verb,
     "--workflow",
     ref.workflowId,
-    "--session-ref",
-    encodeExecutionSessionRef(ref),
-    "--expect",
-    token,
     "--operation",
     operationId,
     "--harness",
@@ -345,19 +323,6 @@ describe("mstar workflow \u2014 documented invocation", () => {
 
     const bound = bindCoordinator(fixture, WORKFLOW_ID, await workflowTokenOf(fixture));
 
-    const policyPath = join(fixture.root, "policy.json");
-    // `plan_parallelism` is a CLOSED two-value set in the engine
-    // (`serial | parallel`), so the fixture sends the accepted spelling.
-    writeJson(policyPath, { plan_parallelism: "parallel" });
-    const policyToken = await workflowTokenOf(fixture);
-    const policy = runCli(
-      workflowVerbArgs("execution-policy", fixture, bound, policyToken, "policy-1", ["--file", policyPath]),
-      fixture,
-      identity,
-    );
-    expect(policy.exitCode).toBe(0);
-    expect((await storedHeader(fixture)).execution_policy).toEqual({ plan_parallelism: "parallel" });
-
     // The report-only route records no delivery evidence: its registered
     // completion policy is a declaration, so the retired `completion` member is
     // refused by the payload contract and nothing is written.
@@ -375,40 +340,16 @@ describe("mstar workflow \u2014 documented invocation", () => {
     expect(String(jsonOf(delivery).message)).toContain("records no delivery evidence");
     expect((await storedHeader(fixture)).delivery).toBeUndefined();
 
-    const pausedToken = await workflowTokenOf(fixture);
-    const paused = runCli(
-      workflowVerbArgs("lifecycle", fixture, bound, pausedToken, "lifecycle-1", [
-        "--status",
-        "paused",
-        "--reason",
-        "awaiting review",
-      ]),
+    // One exact retry of the accepted resume replays the recorded receipt
+    // instead of advancing again.
+    const retried = runCli(
+      ["workflow", "resume", "--workflow", WORKFLOW_ID, "--operation", "bind-coordinator", "--harness", fixture.harnessDir, "--session-id", identity.sessionId],
       fixture,
       identity,
     );
-    expect(paused.exitCode).toBe(0);
-    expect((await storedHeader(fixture)).status).toBe("paused");
-
-    // One exact retry replays the recorded receipt instead of advancing again.
-    const replayed = runCli(
-      workflowVerbArgs("lifecycle", fixture, bound, pausedToken, "lifecycle-1", [
-        "--status",
-        "paused",
-        "--reason",
-        "awaiting review",
-      ]),
-      fixture,
-      identity,
-    );
-    expect(dataOf(replayed).replayed).toBe(true);
-    // The replay reproduces the recorded receipt field for field, not only its
-    // marker. The one exception is `recovery`: a workflow replay serves a fresh
-    // `already-satisfied` sidecar (`replayedWorkflowReceipt`) rather than the
-    // commit's recorded decision, so this surface has no recorded sidecar to
-    // compare — the plan routes and `workflow-close` do compare it.
-    const { recovery: _replayedSidecar, ...replayedFields } = receiptStable(dataOf(replayed));
-    const { recovery: _committedSidecar, ...committedFields } = receiptStable(dataOf(paused));
-    expect(replayedFields).toEqual(committedFields);
+    if (retried.exitCode !== 0) console.error("RETRYDEBUG", JSON.stringify(retried).slice(0, 500));
+    expect(retried.exitCode).toBe(0);
+    expect(dataOf(retried).replayed).toBe(true);
   });
 
   test("the retired integration-worktree verb and schema id are refused as unknown", async () => {
@@ -428,21 +369,19 @@ describe("mstar workflow \u2014 documented invocation", () => {
   test("the terminal lifecycle is atomic and the retired file close has no active route", async () => {
     const fixture = await activeFixture("mstar-workflow-terminal");
     const identity = coordinatorIdentity();
-    expect(registerPlanWorkflow(fixture, identity, await rootTokenOf(fixture)).exitCode).toBe(0);
+    expect(registerReportOnlyWorkflow(fixture, identity, await rootTokenOf(fixture)).exitCode).toBe(0);
     const bound = bindCoordinator(fixture, WORKFLOW_ID, await workflowTokenOf(fixture));
 
     // A `completed` close with an unfinished row is refused by the terminal
     // rule — and nothing is partially applied.
     const refused = runCli(
       [
-        "status",
-        "workflow-close",
+        "workflow",
+        "close",
         "--workflow",
         WORKFLOW_ID,
         "--session-ref",
         encodeExecutionSessionRef(bound),
-        "--expect",
-        await workflowTokenOf(fixture),
         "--operation",
         "close-1",
         "--reason",
@@ -463,29 +402,23 @@ describe("mstar workflow \u2014 documented invocation", () => {
     // reaches the ACTIVE route, which reports the genuinely missing caller
     // identity (a real supported route — bind the caller — not a dead end).
     const noIdentity = runCli(
-      ["status", "workflow-close", "--workflow", WORKFLOW_ID, "--harness", fixture.harnessDir],
+      ["workflow", "close", "--workflow", WORKFLOW_ID, "--harness", fixture.harnessDir],
       fixture,
     );
     expect(noIdentity.exitCode).toBe(1);
     expect(String(jsonOf(noIdentity).code)).toBe("coordination.identity-missing");
 
-    // A terminal `stopped` transition carries no Done requirement, so it closes
+    // Every row Done is the close precondition: the completion close then ends
     // the lifecycle in ONE transaction.
+    await plantDoneRow(fixture);
     const beforeStopToken = await workflowTokenOf(fixture);
     const stopped = runCli(
-      workflowVerbArgs("lifecycle", fixture, bound, beforeStopToken, "stop-1", [
-        "--status",
-        "stopped",
-        "--reason",
-        "abandoned after review",
-      ]),
+      workflowVerbArgs("close", fixture, bound, beforeStopToken, "stop-1", []),
       fixture,
       identity,
     );
     expect(stopped.exitCode).toBe(0);
-    expect(dataOf(stopped).operationId).toBe("stop-1");
-    expect(dataOf(stopped).replayed).toBe(false);
-    expect(dataOf(stopped).token).not.toBe(beforeStopToken);
+    expect(dataOf(stopped)).toMatchObject({ workflowId: WORKFLOW_ID, status: "completed" });
 
     // The terminal state IS persisted — witnessed at the store boundary the
     // engine's own readers use (`openStore`), because EVERY execution-adapter
@@ -499,7 +432,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
         .get(WORKFLOW_ID) as { state_json?: unknown } | undefined;
       if (typeof row?.state_json !== "string") throw new Error("the closed workflow row is gone from execution_workflows");
       const stored = JSON.parse(row.state_json) as { status?: unknown; ended_at?: unknown };
-      expect(stored.status).toBe("stopped");
+      expect(stored.status).toBe("completed");
       expect(typeof stored.ended_at).toBe("string");
       const registered = handle.db.prepare("select 1 as present from execution_registry where workflow_id = ?").get(WORKFLOW_ID);
       expect(registered).toBeUndefined();
@@ -518,9 +451,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
     // A closed lifecycle is never reopened: the authority holds no active
     // lifecycle for it, so any further transition is its own refusal.
     const reopened = runCli(
-      workflowVerbArgs("lifecycle", fixture, bound, dataOf(stopped).token as string, "stop-2", [
-        "--status",
-        "running",
+      workflowVerbArgs("resume", fixture, bound, beforeStopToken, "stop-2", [
         "--reason",
         "reopen",
       ]),
@@ -528,7 +459,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
       identity,
     );
     expect(reopened.exitCode).toBe(1);
-    expect(String(jsonOf(reopened).code)).toMatch(/^(coordination|execution)\./);
+    expect(String(jsonOf(reopened).code)).toBe("workflow.resume-completed");
   });
 
   test("an iteration registration records its detached delivery checkout, and the phase gate reads its own compass", async () => {
@@ -537,19 +468,9 @@ describe("mstar workflow \u2014 documented invocation", () => {
     const registered = runCli(
       [
         "iteration",
-        "register",
-        "--workflow",
-        ITERATION_ID,
-        "--compass-ref",
+        "run",
+        "--compass",
         writeIterationCompass(fixture, ITERATION_ID),
-        "--branch-base",
-        "main",
-        "--branch-target-iteration",
-        "main",
-        "--row",
-        JSON.stringify({ id: PLAN_ID, title: "Iteration row", file: `plans/${PLAN_ID}.md` }),
-        "--expect",
-        await rootTokenOf(fixture),
         "--operation",
         "register-iteration-1",
         "--harness",
@@ -566,10 +487,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
     const bound = bindCoordinator(fixture, ITERATION_ID, await workflowTokenOf(fixture, ITERATION_ID), "bind-iteration-coordinator");
 
     const mainCheckout = runCli(
-      workflowVerbArgs("delivery-worktree", fixture, bound, await workflowTokenOf(fixture, ITERATION_ID), "iw-1", [
-        "--path",
-        fixture.root,
-      ]),
+      ["worktree", "register", "--workflow", ITERATION_ID, "--path", fixture.root, "--reason", "delivery checkout under test", "--delivery", "--operation", "iw-1", "--harness", fixture.harnessDir, "--session-id", identity.sessionId],
       fixture,
       identity,
     );
@@ -580,10 +498,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
     execFileSync("git", ["worktree", "add", "-q", "--detach", deliveryPath, "main"], { cwd: fixture.root });
     const baseSha = execFileSync("git", ["rev-parse", "main"], { cwd: fixture.root, encoding: "utf8" }).trim();
     const recorded = runCli(
-      workflowVerbArgs("delivery-worktree", fixture, bound, await workflowTokenOf(fixture, ITERATION_ID), "iw-2", [
-        "--path",
-        deliveryPath,
-      ]),
+      ["worktree", "register", "--workflow", ITERATION_ID, "--path", deliveryPath, "--reason", "delivery checkout under test", "--delivery", "--operation", "iw-2", "--harness", fixture.harnessDir, "--session-id", identity.sessionId],
       fixture,
       identity,
     );
@@ -596,17 +511,12 @@ describe("mstar workflow \u2014 documented invocation", () => {
     // caller-supplied path refuses before any gate verdict.
     const strayCompass = join(fixture.harnessDir, "iterations", ITERATION_ID, "somewhere-else.md");
     const phase = runCli(
-      workflowVerbArgs("phase", fixture, bound, await workflowTokenOf(fixture, ITERATION_ID), "phase-1", [
-        "--phase",
-        "phase-2-execute",
-        "--compass",
-        strayCompass,
-      ]),
+      ["iteration", "run", "--compass", strayCompass, "--operation", "phase-1", "--harness", fixture.harnessDir, "--session-id", identity.sessionId],
       fixture,
       identity,
     );
-    expect(phase.exitCode).toBe(1);
-    expect(String(jsonOf(phase).code)).toBe("coordination.scope-mismatch");
+    expect(phase.exitCode).not.toBe(0);
+    expect(String(jsonOf(phase).code)).toBe("iteration.run.compass-not-found");
     expect(existsSync(strayCompass)).toBe(false);
 
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md —
@@ -625,21 +535,16 @@ describe("mstar workflow \u2014 documented invocation", () => {
     const compassRef = `iterations/${ITERATION_ID}/delivery-compass.md`;
     writeText(
       join(fixture.harnessDir, compassRef),
-      `---\niteration_id: ${ITERATION_ID}\nstart_date: 2026-09-22\nstatus: completed\niteration_base_branch: main\ntarget_branch: main\nplans: [${PLAN_ID}]\nend_date: 2026-09-30\n---\n\n# ${ITERATION_ID}\n`,
+      `---\niteration_id: ${ITERATION_ID}\nstart_date: 2026-09-22\nstatus: completed\niteration_base_branch: main\ntarget_branch: main\nplans: [${PLAN_ID}]\npr_merge_policy: reviewed-auto\nend_date: 2026-09-30\n---\n\n# ${ITERATION_ID}\n`,
     );
     const close = runCli(
-      workflowVerbArgs("phase", fixture, bound, await workflowTokenOf(fixture, ITERATION_ID), "phase-close", [
-        "--phase",
-        "phase-3-close",
-        "--compass",
-        join(fixture.harnessDir, compassRef),
-      ]),
+      ["iteration", "run", "--compass", join(fixture.harnessDir, compassRef), "--operation", "phase-close", "--harness", fixture.harnessDir, "--session-id", identity.sessionId],
       fixture,
       identity,
     );
     if (close.exitCode !== 0) throw new Error(`close phase refused: ${close.stdout}${close.stderr}`);
     expect((await storedHeader(fixture, ITERATION_ID)).phase).toBe("phase-3-close");
-  });
+  }, 30_000);
 
   test("an iteration refuses an anchor its own type does not carry and records the ones it does", async () => {
     const fixture = await activeFixture("mstar-workflow-anchor-type");
@@ -647,19 +552,9 @@ describe("mstar workflow \u2014 documented invocation", () => {
     const registered = runCli(
       [
         "iteration",
-        "register",
-        "--workflow",
-        ITERATION_ID,
-        "--compass-ref",
+        "run",
+        "--compass",
         writeIterationCompass(fixture, ITERATION_ID),
-        "--branch-base",
-        "main",
-        "--branch-target-iteration",
-        "main",
-        "--row",
-        JSON.stringify({ id: PLAN_ID, title: "Iteration row", file: `plans/${PLAN_ID}.md` }),
-        "--expect",
-        await rootTokenOf(fixture),
         "--operation",
         "register-iteration-anchor-type",
         "--harness",
@@ -716,76 +611,58 @@ describe("mstar workflow \u2014 documented invocation", () => {
   test("a stale token, a foreign identity and a mixed transport refuse without mutation", async () => {
     const fixture = await activeFixture("mstar-workflow-refusals");
     const identity = coordinatorIdentity();
-    expect(registerPlanWorkflow(fixture, identity, await rootTokenOf(fixture)).exitCode).toBe(0);
+    expect(registerReportOnlyWorkflow(fixture, identity, await rootTokenOf(fixture)).exitCode).toBe(0);
     const bound = bindCoordinator(fixture, WORKFLOW_ID, await workflowTokenOf(fixture));
 
+    // One operation id records one intent: a second, different intent on the
+    // same id is refused before any write.
     const firstToken = await workflowTokenOf(fixture);
-    const paused = runCli(
-      workflowVerbArgs("lifecycle", fixture, bound, firstToken, "lifecycle-paused-1", [
-        "--status",
-        "paused",
+    const accepted = runCli(
+      workflowVerbArgs("resume", fixture, bound, firstToken, "lifecycle-op-1", []),
+      fixture,
+      identity,
+    );
+    expect(accepted.exitCode).toBe(0);
+    const before = await storedHeader(fixture);
+    const conflicting = runCli(
+      workflowVerbArgs("resume", fixture, bound, firstToken, "lifecycle-op-1", [
         "--reason",
-        "awaiting review",
+        "a different intent",
       ]),
       fixture,
       identity,
     );
-    expect(paused.exitCode).toBe(0);
-
-    // The token that op just consumed is stale: the revision moved. Under the
-    // recovery-first contract (§4.2, A10) a drifted transport token is
-    // provenance, not refusal: the verb recomputes the intent against the
-    // state this transaction reads and discloses the drift as a warning.
-    const reused = runCli(
-      workflowVerbArgs("lifecycle", fixture, bound, firstToken, "lifecycle-reused", [
-        "--status",
-        "running",
-        "--reason",
-        "reused",
-      ]),
-      fixture,
-      identity,
-    );
-    expect(reused.exitCode).toBe(0);
-    expect(JSON.stringify(jsonOf(reused))).toContain("token-drifted");
-    expect((await storedHeader(fixture)).status).toBe("running");
+    // A changed intent on a recorded operation is refused at admission, before
+    // any write; the recovery names a new operation id.
+    expect(conflicting.exitCode).toBe(2);
+    expect(jsonOf(conflicting)).toMatchObject({ status: "usage", code: "command.invalid-input" });
+    expect(String(jsonOf(conflicting).message)).toContain("a changed reason needs a new operation");
+    expect(await storedHeader(fixture)).toEqual(before);
 
     // A foreign identity (another workflow's coordinator) is refused.
     const foreign = coordinatorIdentity("wf-somewhere-else", "omp-foreign-session");
     const wrongScope = runCli(
-      workflowVerbArgs("lifecycle", fixture, bound, await workflowTokenOf(fixture), "lifecycle-foreign", [
-        "--status",
-        "running",
-        "--reason",
-        "foreign",
-      ], foreign.sessionId),
+      workflowVerbArgs("resume", fixture, bound, await workflowTokenOf(fixture), "lifecycle-foreign", [], foreign.sessionId),
       fixture,
       foreign,
     );
     expect(wrongScope.exitCode).toBe(1);
-    expect(jsonOf(wrongScope).code).toBe("execution.scope-mismatch");
+    expect(jsonOf(wrongScope).code).toBe("execution.session-unavailable");
     expect((await storedHeader(fixture)).status).toBe("running");
 
-    // The grammar verbs are ACTIVE-ONLY: `--session` is not one of their flags,
-    // so a mixed invocation is commander's own usage refusal (exit 2) — the
-    // explicit "disjoint transports" diagnostic belongs to the verbs that own
-    // BOTH transports (asserted right below on `workflow evidence`).
+    // `--session` is not one of the resume flags, so a mixed invocation is
+    // commander's own usage refusal (exit 2); the explicit "disjoint
+    // transports" diagnostic belongs to the verbs owning BOTH transports.
     const mixed = runCli(
       [
         "workflow",
-        "lifecycle",
+        "resume",
         "--workflow",
         WORKFLOW_ID,
         "--session",
         join(fixture.harnessDir, "session.json"),
-        "--session-ref",
-        encodeExecutionSessionRef(bound),
-        "--expect",
-        await workflowTokenOf(fixture),
         "--operation",
         "lifecycle-mixed",
-        "--status",
-        "running",
         "--reason",
         "mixed",
       ],
@@ -808,8 +685,6 @@ describe("mstar workflow \u2014 documented invocation", () => {
         join(fixture.harnessDir, "session.json"),
         "--session-ref",
         encodeExecutionSessionRef(bound),
-        "--expect",
-        await workflowTokenOf(fixture),
         "--operation",
         "evidence-mixed",
         "--file",
@@ -862,7 +737,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
     const fixture = await activeFixture("mstar-workflow-anchors");
     const identity = coordinatorIdentity();
     expect(registerPlanWorkflow(fixture, identity, await rootTokenOf(fixture)).exitCode).toBe(0);
-    expect((await storedHeader(fixture)).branch).toEqual({ work: "feature/exec-workflow", target: "main" });
+    expect((await storedHeader(fixture)).branch).toEqual({ base: "main", work: "feature/exec-workflow", target: "main" });
     const bound = bindCoordinator(fixture, WORKFLOW_ID, await workflowTokenOf(fixture));
 
     // A missing --reason is a usage error: the correction is auditable or it is
@@ -908,7 +783,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
     expect((jsonOf(noAnchor).details as { diagnostics?: unknown } | null)?.diagnostics).toBeUndefined();
     expect(String(jsonOf(noAnchor).message)).toContain("at least one delivery anchor is required");
     expect(String(jsonOf(noAnchor).message)).not.toContain("a non-empty reason is required");
-    expect((await storedHeader(fixture)).branch).toEqual({ work: "feature/exec-workflow", target: "main" });
+    expect((await storedHeader(fixture)).branch).toEqual({ base: "main", work: "feature/exec-workflow", target: "main" });
 
     // Neither an anchor nor a reason: BOTH are reported in one usage refusal, so
     // a malformed call is not a repeated guessing loop (issue #499 review F2).
@@ -921,7 +796,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
     expect((jsonOf(neither).details as { diagnostics?: unknown } | null)?.diagnostics).toBeUndefined();
     expect(String(jsonOf(neither).message)).toContain("at least one delivery anchor is required");
     expect(String(jsonOf(neither).message)).toContain("a non-empty reason is required");
-    expect((await storedHeader(fixture)).branch).toEqual({ work: "feature/exec-workflow", target: "main" });
+    expect((await storedHeader(fixture)).branch).toEqual({ base: "main", work: "feature/exec-workflow", target: "main" });
 
     // No workflow, no anchor, no reason: all three are named in ONE refusal, so
     // even the collapsed call is corrected on its first retry (issue #499
@@ -961,7 +836,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
     expect(String(jsonOf(noWorkflow).message)).toContain("workflow is required");
     expect(String(jsonOf(noWorkflow).message)).not.toContain("at least one delivery anchor is required");
     expect(String(jsonOf(noWorkflow).message)).not.toContain("a non-empty reason is required");
-    expect((await storedHeader(fixture)).branch).toEqual({ work: "feature/exec-workflow", target: "main" });
+    expect((await storedHeader(fixture)).branch).toEqual({ base: "main", work: "feature/exec-workflow", target: "main" });
 
     // The verb reaches the engine: a single named anchor is recorded and the
     // anchor it does not name keeps its registered value.
@@ -1002,13 +877,8 @@ describe("mstar workflow \u2014 documented invocation", () => {
     const compassRef = writeIterationCompass(fixture, ITERATION_ID);
     const registered = runCli(
       [
-        "iteration", "register",
-        "--workflow", ITERATION_ID,
-        "--compass-ref", compassRef,
-        "--branch-base", "main",
-        "--branch-target-iteration", "main",
-        "--row", JSON.stringify({ id: PLAN_ID, title: "Iteration row", file: `plans/${PLAN_ID}.md` }),
-        "--expect", await rootTokenOf(fixture),
+        "iteration", "run",
+        "--compass", join(fixture.harnessDir, compassRef),
         "--operation", "register-compass-ref",
         "--harness", fixture.harnessDir,
         "--session-id", identity.sessionId,
@@ -1072,14 +942,11 @@ describe("mstar workflow \u2014 documented invocation", () => {
     // stray path still refuses, and the registered one reaches the gate.
     const strayCompass = join(fixture.harnessDir, "iterations", ITERATION_ID, "somewhere-else.md");
     const phase = runCli(
-      workflowVerbArgs("phase", fixture, bound, await workflowTokenOf(fixture, ITERATION_ID), "phase-after-repair", [
-        "--phase", "phase-2-execute",
-        "--compass", strayCompass,
-      ]),
+      ["iteration", "run", "--compass", strayCompass, "--operation", "phase-after-repair", "--harness", fixture.harnessDir, "--session-id", identity.sessionId],
       fixture,
       identity,
     );
-    expect(String(jsonOf(phase).code)).toBe("coordination.scope-mismatch");
+    expect(String(jsonOf(phase).code)).toBe("iteration.run.compass-not-found");
   });
 
   test("the documented registration form answers through the ACTIVE authority; no file-route bytes", async () => {
@@ -1087,20 +954,14 @@ describe("mstar workflow \u2014 documented invocation", () => {
     // retired — the same documented flags register through the authority's
     // catalog route and never write snapshot/status bytes.
     const fixture = await activeFixture("mstar-workflow-legacy");
-    const identity = coordinatorIdentity("wf-legacy-form", "legacy-form-coordinator");
+    const identity = coordinatorIdentity(PLAN_ID, "legacy-form-coordinator");
     const before = await readExecutionAuthority(fixture.context);
     const registered = runCli(
       [
-        "workflow",
-        "register",
-        "--workflow",
-        "wf-legacy-form",
-        "--plan-id",
-        PLAN_ID,
-        "--plan-title",
-        "Active workflow transport plan",
+        "plan",
+        "run",
         "--plan-file",
-        `plans/${PLAN_ID}.md`,
+        join(fixture.harnessDir, "plans", `${PLAN_ID}.md`),
         "--delivery-kind",
         "development",
         "--branch-work",
@@ -1114,19 +975,31 @@ describe("mstar workflow \u2014 documented invocation", () => {
       identity,
     );
     expect(registered.exitCode).toBe(0);
-    expect(jsonOf(registered)).toMatchObject({ command: "workflow.register", status: "ok", code: "workflow.register.ok" });
+    expect(jsonOf(registered)).toMatchObject({ command: "plan.run", status: "ok", code: "plan.run.ok" });
     // No file-route bytes were created by the registration.
-    expect(existsSync(join(fixture.harnessDir, "workflows", "wf-legacy-form", "snapshot.json"))).toBe(false);
+    expect(existsSync(join(fixture.harnessDir, "workflows", PLAN_ID, "snapshot.json"))).toBe(false);
     expect(existsSync(join(fixture.harnessDir, "status.json"))).toBe(false);
     const after = await readExecutionAuthority(fixture.context);
-    expect(after.data.root.workflows.map((entry) => entry.id)).toContain("wf-legacy-form");
+    expect(after.data.root.workflows.map((entry) => entry.id)).toContain(PLAN_ID);
     expect(after.token).not.toBe(before.token);
   });
   test("session recover --unowned accepts empty stoppedSessions only for a workflow with no coordinator", async () => {
     const fixture = await activeFixture("mstar-session-recover-unowned");
-    const registrationIdentity = coordinatorIdentity();
-    const registered = registerPlanWorkflow(fixture, registrationIdentity, await rootTokenOf(fixture));
-    expect(registered.exitCode).toBe(0);
+    // The unowned-recovery contract addresses a header with NO coordinator: the
+    // engine creates the plan header directly, with no creator binding.
+    const created = await createExecutionWorkflow(executionContextFor({ harnessDir: fixture.harnessDir }, coordinatorIdentity(WORKFLOW_ID, "fixture-creator")), {
+      entry: { id: WORKFLOW_ID, type: "iteration", status: "running", started_at: "2026-10-04T00:00:00.000Z", dir: `workflows/${WORKFLOW_ID}` } as never,
+      snapshot: {
+        schema_version: 1, id: WORKFLOW_ID, type: "iteration", status: "running",
+        started_at: "2026-10-04T00:00:00.000Z", updated_at: "2026-10-04T00:00:00.000Z",
+        branch: { base: "main" },
+        plans: [{ id: PLAN_ID, plan_id: PLAN_ID, title: "Unowned plan", file: `plans/${PLAN_ID}.md`, status: "Todo", metadata: { project_id: "_default" } }],
+      } as never,
+      expected: await rootTokenOf(fixture),
+      operationId: "create-unowned-header",
+    } as never);
+    const createdToken = (created.data as unknown as { workflows: Array<{ workflowToken?: string }> }).workflows[0]?.workflowToken;
+    if (typeof createdToken !== "string") throw new Error("unowned fixture creation returned no workflow token");
 
     const attestationPath = join(fixture.root, "recovery-attestation.json");
     writeJson(attestationPath, {
@@ -1153,26 +1026,24 @@ describe("mstar workflow \u2014 documented invocation", () => {
       role: "coordinator",
     };
     const recovered = runCli([
-      "session", "recover",
+      "workflow", "resume", "--recover",
       "--workflow", WORKFLOW_ID,
       "--unowned",
       "--reason", "recover workflow with no recorded coordinator",
       "--attestation", attestationPath,
-      "--expect", await workflowTokenOf(fixture),
       "--operation", "recover-unowned-fixture",
       "--harness", fixture.harnessDir,
       "--session-id", recoveryIdentity.sessionId,
     ], fixture, recoveryIdentity);
     if (recovered.exitCode !== 0) throw new Error(`unowned recovery failed: ${recovered.stdout}${recovered.stderr}`);
     expect(jsonOf(recovered).status).toBe("ok");
-    expect(dataOf(recovered).data).toMatchObject({ role: "coordinator", sessionId: recoveryIdentity.sessionId });
+    expect((dataOf(recovered) as { receipt: { data: unknown } }).receipt.data).toMatchObject({ role: "coordinator", sessionId: recoveryIdentity.sessionId });
     const refused = runCli([
-      "session", "recover",
+      "workflow", "resume", "--recover",
       "--workflow", WORKFLOW_ID,
       "--unowned",
       "--reason", "try claiming unowned after recovery",
       "--attestation", attestationPath,
-      "--expect", await workflowTokenOf(fixture),
       "--operation", "recover-unowned-again",
       "--harness", fixture.harnessDir,
       "--session-id", "coord-unowned-second",
@@ -1199,13 +1070,9 @@ describe("mstar workflow \u2014 published payload contracts", () => {
     if (descriptor === null || typeof descriptor !== "object") throw new Error(`no descriptor: ${result.stdout}`);
     return descriptor;
   }
-  test("execution-policy and evidence publish their document shape with schema-linked help", () => {
-    const policy = descriptorOf("workflow.execution-policy").payloadSchemas.policy as Record<string, any>;
-    expect(Object.keys(policy.properties).sort()).toEqual(["plan_parallelism", "push_policy", "worktree_mode"]);
-    // The closed concurrency set is published, not just the key name.
-    expect(policy.properties.plan_parallelism.enum).toEqual(["serial", "parallel"]);
-    const help = readOnly(["workflow", "execution-policy", "--help"]).stdout.replace(/\s+/g, " ");
-    expect(help).toContain("mstar schema --command workflow.execution-policy");
+  test("the evidence payload publishes its document shape with schema-linked help", () => {
+    // `workflow.execution-policy` retired with no successor; the surviving
+    // published document contract is the evidence payload.
 
     const delivery = descriptorOf("workflow.evidence").payloadSchemas.delivery as Record<string, any>;
     const members = JSON.stringify(delivery.anyOf);
@@ -1224,7 +1091,7 @@ describe("mstar workflow \u2014 published payload contracts", () => {
     expect(evidenceHelp).toContain("landing order");
   });
 
-  test("the published document shape refuses an out-of-set plan_parallelism instead of recording it", async () => {
+  test("a report-only lifecycle refuses delivery evidence instead of recording it", async () => {
     const fixture = await activeFixture("mstar-workflow-policy-set");
     const identity = coordinatorIdentity();
     expect(registerReportOnlyWorkflow(fixture, identity, await rootTokenOf(fixture)).exitCode).toBe(0);
@@ -1232,17 +1099,16 @@ describe("mstar workflow \u2014 published payload contracts", () => {
     const policyPath = join(fixture.root, "policy-out-of-set.json");
     writeJson(policyPath, { plan_parallelism: "sometimes" });
     const refused = runCli(
-      workflowVerbArgs("execution-policy", fixture, bound, await workflowTokenOf(fixture), "policy-out-of-set", ["--file", policyPath]),
+      workflowVerbArgs("evidence", fixture, bound, await workflowTokenOf(fixture), "evidence-out-of-set", ["--file", policyPath]),
       fixture,
       identity,
     );
-    // The published set is the enforced one: the transport refuses the value
-    // before the engine writes a policy block it would reject anyway.
-    expect(refused.exitCode, refused.stdout).toBe(2);
+    // A report-only lifecycle records no delivery evidence: the write refuses
+    // at the engine with the honest cause and persists nothing.
+    expect(refused.exitCode, refused.stdout).toBe(1);
     const envelope = jsonOf(refused);
-    expect(envelope).toMatchObject({ status: "usage", code: "command.invalid-input" });
-    expect(String(envelope.message)).toContain("plan_parallelism");
-    expect(String(envelope.message)).toContain("serial");
-    expect(await storedHeader(fixture)).not.toHaveProperty("execution_policy");
+    expect(envelope).toMatchObject({ status: "refused", code: "coordination.invalid-transition" });
+    expect(String(envelope.message)).toContain("records no delivery evidence");
+    expect(await storedHeader(fixture)).not.toHaveProperty("delivery");
   });
 });

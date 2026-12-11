@@ -373,13 +373,14 @@ describe("workflow note bounded consumers", () => {
     expect(bytesAfterSecond.startsWith(bytesAfterFirst)).toBe(true);
     expect(bytesAfterSecond.length).toBeGreaterThan(bytesAfterFirst.length);
 
-    const coverage = await countedCall(interaction, "execute", "workflow-note.coverage", {
+    // The retained-note projection is published by `workflow status` after coverage retired.
+    const coverage = await countedCall(interaction, "execute", "workflow.status", {
       workflow: fixture.workflow,
       harness: fixture.harness,
     }, fixture.context);
     expect(coverage).toMatchObject({ status: "ok" });
     if (coverage.status === "ok") {
-      expect(coverage.data).toMatchObject({
+      expect((coverage.data as { coverage: unknown }).coverage).toMatchObject({
         format: "versioned",
         records: [{ id: "note-bounded-1" }, { id: "note-bounded-1" }],
         counts: { records: 2 },
@@ -608,8 +609,9 @@ describe("status family witness", () => {
     const { context } = await issueStoreContext();
     const interaction: Interaction = { label: "retired archive", context: "warm", extraDependency: "", calls: [] };
 
+    // The verb is gone from the catalogue, so the registry itself refuses it in one call.
     const retired = await countedCall(interaction, "execute", "status.archive-residuals", {}, context);
-    expect(retired).toMatchObject({ status: "refused", code: "status.verb-retired", exitCode: 1 });
+    expect(retired).toMatchObject({ status: "error", code: "command.unknown", exitCode: 1 });
 
     expect(audit(interaction, { unvalidatedMutation: false, refusalBypassed: false, receiptsMatchStore: true, complete: true }))
       .toMatchObject({ compliant: true, countedCalls: 1 });

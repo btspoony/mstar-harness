@@ -21,14 +21,14 @@ A reference is a lookup, not bearer authorization. Copying another reference nev
 The same coordinator owns all retained plan verbs:
 
 ```text
-mstar plan bind --workflow <id> [--expect <token>] [--operation <id>] [--harness <path>] [--session-id <id>]
-mstar plan bind --resume-ref <ref> [--harness <path>] [--session-id <id>]
-mstar plan show --plan <id> [--session-ref <ref>] [--workflow <id>] [--harness <path>] [--session-id <id>]
+mstar workflow resume --workflow <id> [--expect <token>] [--operation <id>] [--harness <path>] [--session-id <id>]
+mstar workflow resume --resume-ref <ref> [--harness <path>] [--session-id <id>]
+mstar plan status --plan <id> [--session-ref <ref>] [--workflow <id>] [--harness <path>] [--session-id <id>]
 mstar plan prepare --plan <id> [--worktree-path <absolute-path>] [--working-branch <branch>] [--acceptance-gate pm-acceptance] [--findings-cleanup zero-residual|allow-residual]
 mstar plan progress --plan <id> (--progress <json> | --file <json>)
 mstar plan issue-add --plan <id> (--entries <json-array> | --file <json>)
 mstar plan issue-close --plan <id> --issue <id> --disposition resolved|waived|duplicate|superseded (--evidence <json> | --file <json>) --expect-issue <revision>
-mstar plan complete --plan <id> (--evidence <json> | --file <json>) [--delivery-base-sha <full-sha> --delivery-result-sha <full-sha> --delivery-layer-ref <ref>]
+mstar plan done --plan <id> (--evidence <json> | --file <json>) [--delivery-base-sha <full-sha> --delivery-result-sha <full-sha> --delivery-layer-ref <ref>]
 ```
 
 Mutation lines also accept their applicable transport context described above, including explicit workflow selection. `bind` is addressed either by `--workflow`, which creates or renews the workflow's coordinator seat, or by `--resume-ref` alone, which selects the read-only resume and derives the workflow from the reference. Consult current source-built verb help for the complete transport option set. No retired verbs/flags or compatibility aliases are supported.
@@ -65,7 +65,7 @@ Complete may atomically entail InProgress → InReview → Done with sufficient 
 
 ```text
 mstar session run --workflow <id> --role coordinator <argv...> [--session-id <id>] [--harness <path>]
-mstar session recover --workflow <id> (--prior-session <id> | --unowned) --reason <text> [--attestation <absolute-json>] [--expect <workflow-token>] --operation <id> [--harness <path>] [--session-id <id>]
+mstar workflow resume --recover --workflow <id> (--prior-session <id> | --unowned) --reason <text> [--attestation <absolute-json>] [--expect <workflow-token>] --operation <id> [--harness <path>] [--session-id <id>]
 ```
 
 The launcher verifies the caller's session identity (`--session-id` or the inherited identity channel) against the workflow's live coordinator binding and hands that exact identity to the child; an id that is not the running lifecycle's live coordinator is refused (`session.run-unbound`) with the recovery for the observed state. It never mints or derives an id, and it does not bind a workflow. Coordinator bootstrap remains workflow-wide and limited to one owner. Read-only resume reports current own context; it never restarts execution or replaces a stopped owner. Recovery replaces the explicitly stopped workflow coordinator, never a row identity. The stop evidence must name the real prior owner; `--unowned` explicitly means no recorded coordinator. No age/idle/TTL takeover. With no explicit attestation the recovery generates its document from its own recorded facts (operator = the caller session, authorizationRef = the replay id, stops = the named prior holder row); a supplied `--attestation <absolute-json>` overrides that generated document 1:1, and its authorizationRef records the invocation it authorizes.
@@ -84,7 +84,7 @@ Unscoped `mstar issue` remains actor-only: write verbs require `--actor`, `--ope
 |---|---|
 | Root token | `status validate`, new workflow registration only |
 | Workflow token | Authoritative workflow read, coordinator bind/workflow transitions/evidence/recovery/close |
-| Plan token | `plan show`, selected row mutations |
+| Plan token | `plan status`, selected row mutations |
 | Session reference | Stored coordinator lookup `{storeId,epoch,workflowId,role,sessionId}`; no row identity |
 | Operation id | Exact-request replay key; changed semantics under the same id refuse |
 | Issue revision | Issue read/capture receipt, passed as `--expect-issue` |
@@ -92,7 +92,7 @@ Unscoped `mstar issue` remains actor-only: write verbs require `--actor`, `--ope
 | Code | When |
 |---|---|
 | `execution.direct-write-refused` | ACTIVE root/snapshot/session file mutation is refused; use the owning public workflow/plan verb |
-| `execution.consumer-not-ready` | a file-route consumer tries to read ACTIVE execution state; use `status validate` / `plan show`, or update the consumer |
+| `execution.consumer-not-ready` | a file-route consumer tries to read ACTIVE execution state; use `status validate` / `plan status`, or update the consumer |
 | `execution.not-active` | an execution-store operation has no ACTIVE authority; create a fresh store with `mstar store init` (execution is never upgraded), not file repair |
 | `execution.token-kind` | an explicit token addresses the wrong scope/kind; read the addressed scope and use its full token |
 
@@ -102,11 +102,11 @@ Refusals cover absent/ambiguous scope, missing/mismatched independent identity, 
 
 ## Registration and outer delivery
 
-Standalone `workflow register` is create-only and declares project, plan pointer, delivery kind, anchors and report-only completion policy. `--plan-file` accepts harness-relative `plans/<id>.md` or canonical absolute path, not repository-relative `.mstar/plans/<id>.md`. ACTIVE creation uses root token + operation under independently acquired identity, no pre-existing session reference. Delivery evidence/close use workflow context and token. Source facts are corrected through ordinary prepare, never a legacy repair verb. A terminal workflow's execution rows are discarded with `mstar workflow discard --workflow <id> --reason <text>` after its close proved the required promotion; Git documents and collaboration work items are untouched.
+Standalone `plan run` is create-only and declares project, plan pointer, delivery kind, anchors and report-only completion policy. `--plan-file` accepts harness-relative `plans/<id>.md` or canonical absolute path, not repository-relative `.mstar/plans/<id>.md`. ACTIVE creation uses root token + operation under independently acquired identity, no pre-existing session reference. Delivery evidence/close use workflow context and token. Source facts are corrected through ordinary prepare, never a legacy repair verb. A terminal workflow's execution rows are discarded with `mstar workflow cleanup --workflow <id> --reason <text>` after its close proved the required promotion; Git documents and collaboration work items are untouched.
 
 Registration is one execution transaction in every collaboration mode: both verbs commit workflow rows, the sealed registration input and the receipt together. Execution state is local and disposable, so a `remote` checkout takes the same local path — no composite, split journal or provider intent exists.
 
-Iteration registration uses `mstar iteration register`, not standalone registration: compass ref, explicit base/target anchors and Todo rows; canonical absolute plan pointers and producer-derived metadata. Registration cannot silently overwrite an existing lifecycle, and it commits atomically: a refusal rolls back workflow rows, the selected input and the receipt together, so there is no partial registration to repair. An identical operation id and request replays its receipt; a different request refuses `execution.operation-conflict`.
+Iteration registration uses `mstar iteration run`, not standalone registration: compass ref, explicit base/target anchors and Todo rows; canonical absolute plan pointers and producer-derived metadata. Registration cannot silently overwrite an existing lifecycle, and it commits atomically: a refusal rolls back workflow rows, the selected input and the receipt together, so there is no partial registration to repair. An identical operation id and request replays its receipt; a different request refuses `execution.operation-conflict`.
 
 A compass ref is admitted, not merely stored. `--compass-ref` accepts the reviewed compass as an absolute path inside the harness root or as its harness-relative pointer (`iterations/<iteration-id>/delivery-compass.md`); the stored value is always that canonical harness-relative form. The document must exist as a regular file inside the harness root, be non-empty, parse as compass frontmatter, validate against the §1.3 field set, and declare `iteration_id:` equal to the registered workflow. A repository-relative `.mstar/...` pointer is refused: every reader joins a compass ref under the harness root, so that spelling can only name `.mstar/.mstar/...` (I-000863). The admission runs before the registration transaction opens, so a refused compass publishes no workflow row and no plan row.
 

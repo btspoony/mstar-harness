@@ -356,6 +356,6 @@ for (const flag of ["--execution", "--coordinator"] as const) {
     expect(envelope).toMatchObject({ command: "plan.bind", status: "usage", code: "command.invalid-input", exitCode: 2 });
     const details = envelope.details as { diagnostics?: Array<Record<string, unknown>>; helpRoute?: string } | undefined;
     expect(details?.diagnostics).toContainEqual(expect.objectContaining({ expected: "recognized option", received: flag }));
-    expect(details?.helpRoute).toBe("mstar plan bind --help");
+    expect(details?.helpRoute).toBe("mstar workflow resume --help");
   });
 }

@@ -222,7 +222,7 @@ async function initializedHarness() {
 
 const recoveryInput = (attestation: string) => ({
   workflow: "wf-missing-recovery", priorSession: "stopped-holder", reason: "restart",
-  attestation, expect: "token", operation: `recover-${randomUUID()}`,
+  attestation, recover: true, operation: `recover-${randomUUID()}`,
 });
 
 // Every case below asserts the identity the fixture supplied, not the shell's.
@@ -236,7 +236,7 @@ describe("MCP session identity", () => {
     const attestation = writeAttestation(fixture.root);
     const base = context(fixture.root);
     const result = await registeredMcpCall(
-      "session.recover",
+      "workflow.resume",
       { ...recoveryInput(attestation), harness: fixture.harness, sessionId: "main-session" },
       base,
       trustingContext(base),
@@ -250,13 +250,13 @@ describe("MCP session identity", () => {
     // unpinned-connection requirement wearing the same usage code.
     const fixture = await initializedHarness();
     const result = await registeredMcpCall(
-      "session.recover",
+      "workflow.resume",
       { ...recoveryInput(writeAttestation(fixture.root)), harness: fixture.harness },
       context(fixture.root),
       createContextResolver(),
     );
     expect(result).toMatchObject({ status: "usage", code: "command.invalid-input" });
-    expect(result.details?.helpRoute).toBe("mstar session recover --help");
+    expect(result.details?.helpRoute).toBe("mstar workflow resume --help");
     expect((result.details?.diagnostics as Array<{ path?: string }> | undefined) ?? []).not.toContainEqual(
       expect.objectContaining({ path: "harness" }),
     );
@@ -270,13 +270,13 @@ describe("MCP session identity", () => {
       // with the same code and the same help route.
       const fixture = await initializedHarness();
       const result = await registeredMcpCall(
-        "session.recover",
+        "workflow.resume",
         { ...recoveryInput(writeAttestation(fixture.root)), harness: fixture.harness },
         context(fixture.root),
         resolveContext,
       );
       expect(result).toMatchObject({ status: "usage", code: "command.invalid-input" });
-      expect(result.details?.helpRoute).toBe("mstar session recover --help");
+      expect(result.details?.helpRoute).toBe("mstar workflow resume --help");
       expect((result.details?.diagnostics as Array<{ path?: string }> | undefined) ?? []).not.toContainEqual(
         expect.objectContaining({ path: "harness" }),
       );
@@ -292,7 +292,7 @@ describe("MCP session identity", () => {
     try {
       const fixture = await initializedHarness();
       const result = await registeredMcpCall(
-        "session.recover",
+        "workflow.resume",
         { ...recoveryInput(writeAttestation(fixture.root)), harness: fixture.harness, sessionId: "main-session" },
         context(fixture.root),
         createContextResolver({ trustCallerSessionId: true }),
@@ -313,7 +313,7 @@ describe("MCP session identity", () => {
       // The shipped connection has no identity channel: the per-call selector is
       // not published and no requirement advertises it. Neither ambient variable
       // supplies an identity, and no retired launcher property is left behind.
-      const tool = await publishedMcpTool("session.recover", resolver);
+      const tool = await publishedMcpTool("workflow.resume", resolver);
       expect(tool.inputSchema.properties ?? {}).not.toHaveProperty("sessionId");
       expect((tool.inputSchema["x-mstar-requirements"] ?? []).map((entry) => entry.name)).not.toContain("sessionId");
       // No per-action selector index either: an injector reading one while the
@@ -324,7 +324,7 @@ describe("MCP session identity", () => {
       // the routes that really work; the claimed value is never echoed.
       const claimed = "ambient-session";
       const refused = await registeredMcpCall(
-        "session.recover",
+        "workflow.resume",
         { ...recoveryInput(writeAttestation(fixture.root)), harness: fixture.harness, sessionId: claimed },
         context(fixture.root),
         resolver,
@@ -332,13 +332,13 @@ describe("MCP session identity", () => {
       expect(refused).toMatchObject({ status: "refused", code: "mcp.caller-identity-unavailable" });
       expect(refused.message).toContain("--trust-caller-session-id");
       const recovery = String(refused.details?.recovery ?? (refused as { recovery?: string }).recovery ?? "");
-      expect(recovery).toContain("mstar session recover");
+      expect(recovery).toContain("mstar workflow resume");
       expect(JSON.stringify(refused)).not.toContain(claimed);
 
       // The operation a native tool DOES cover names it, with the identity
       // source a caller can rely on.
       const bindRefused = await registeredMcpCall(
-        "plan.bind",
+        "workflow.resume",
         { workflow: "wf-claimed", harness: fixture.harness, sessionId: claimed },
         context(fixture.root),
         resolver,
@@ -347,7 +347,7 @@ describe("MCP session identity", () => {
       const bindRecovery = String(bindRefused.details?.recovery ?? (bindRefused as { recovery?: string }).recovery ?? "");
       expect(bindRecovery).toContain("mstar_plan_bind");
       expect(bindRecovery).toContain("exec.agent.id");
-      expect(bindRecovery).toContain("mstar plan bind");
+      expect(bindRecovery).toContain("mstar workflow resume");
       expect(JSON.stringify(bindRefused)).not.toContain(claimed);
     } finally {
       if (previous === undefined) delete process.env.MSTAR_HOST_SESSION_ID;
@@ -359,7 +359,7 @@ describe("MCP session identity", () => {
     const fixture = await initializedHarness();
     const claimed = "live-coordinator-session";
     const refused = await registeredMcpCall(
-      "session.recover",
+      "workflow.resume",
       // Three different problems in one call: an identity claim this connection
       // cannot admit, a key no action accepts, and the action's own missing
       // required inputs. The caller must see all of them at once instead of
@@ -374,14 +374,14 @@ describe("MCP session identity", () => {
     const paths = diagnostics.map((entry) => entry.path);
     expect(paths).toContain("sessionId");
     expect(paths).toContain("unknownKey");
-    // Admission's own verdict for the fields the action requires. The
-    // attestation file is NOT among them: it is an optional override, because
-    // the engine generates the recovery document when it is omitted (I-000297).
-    expect(diagnostics).toContainEqual(expect.objectContaining({ path: "workflow" }));
+    // `workflow.resume` addresses a row by `--workflow` or `--resume-ref`, so
+    // admission reports no missing field here; the attesting document stays
+    // optional because the engine generates it when omitted.
+    expect(diagnostics).not.toContainEqual(expect.objectContaining({ path: "workflow" }));
     expect(diagnostics).not.toContainEqual(expect.objectContaining({ path: "attestation" }));
     // The identity cause and recovery still travel with the aggregated refusal.
     expect(refused.message).toContain("--trust-caller-session-id");
-    expect(String(refused.details?.recovery ?? "")).toContain("mstar session recover");
+    expect(String(refused.details?.recovery ?? "")).toContain("mstar workflow resume");
     // The claimed value is never echoed, and the identity is recorded as its
     // own group rather than being reported as a typo.
     expect(JSON.stringify(refused)).not.toContain(claimed);
@@ -401,7 +401,7 @@ describe("MCP session identity", () => {
     // The refusal names the CLI route and the known native gap honestly.
     const recovery = String(refused.details?.recovery ?? (refused as { recovery?: string }).recovery ?? "");
     expect(recovery).toContain("mstar plan progress");
-    expect(recovery).toContain("No dsh native tool covers plan prepare/progress/complete yet");
+    expect(recovery).toContain("No dsh native tool covers plan prepare/progress/done yet");
     expect(JSON.stringify(refused)).not.toContain(claimed);
     // The refusal happened before the execution ledger: no operation was committed.
     expect(await operationRowCount(fixture.harness)).toBe(0);
@@ -409,12 +409,12 @@ describe("MCP session identity", () => {
 
   test("the explicit opt-in is the only connection that publishes the selector", async () => {
     const fixture = await initializedHarness();
-    const trusted = await publishedMcpTool("session.recover", createContextResolver({ trustCallerSessionId: true }));
+    const trusted = await publishedMcpTool("workflow.resume", createContextResolver({ trustCallerSessionId: true }));
     expect(trusted.inputSchema.properties).toMatchObject({ sessionId: { type: "string" } });
     expect((trusted.inputSchema["x-mstar-requirements"] ?? []).map((entry) => entry.name)).toContain("sessionId");
     // The wire carries the per-action fact a host-side injector needs: this
     // action is the one that declares the selector.
-    expect(trusted.inputSchema["x-mstar-selectors"]).toEqual([{ key: "sessionId", actions: ["recover"] }]);
+    expect(trusted.inputSchema["x-mstar-selectors"]).toEqual([{ key: "sessionId", actions: ["resume"] }]);
     // The same launch without the opt-in publishes nothing, and the flag maps
     // to the resolver fact registration reads.
     const shipped = createContextResolver();
@@ -432,7 +432,7 @@ describe("MCP session identity", () => {
     ]) {
       const base = context(fixture.root);
       const result = await registeredMcpCall(
-        "session.recover",
+        "workflow.resume",
         { ...recoveryInput(attestation), harness: fixture.harness, sessionId },
         base,
         trustingContext(base),
@@ -465,8 +465,8 @@ describe("MCP session identity", () => {
     const token = (created.data as unknown as { workflows: Array<{ workflowToken: ExecutionToken }> }).workflows[0]!.workflowToken;
     const base = context(fixture.root);
     const trusted = trustingContext(base);
-    const bound = await registeredMcpCall("plan.bind", {
-      workflow, harness: fixture.harness, expect: token,
+    const bound = await registeredMcpCall("workflow.resume", {
+      workflow, harness: fixture.harness,
       operation: "bind-recorded-owner", sessionId: owner.sessionId,
     }, base, trusted);
     expect(bound.status).toBe("ok");
@@ -474,29 +474,29 @@ describe("MCP session identity", () => {
     // request-scoped identity survives into the CLI continuation, so a shell with
     // no ambient identity runs the receipt unchanged but for the plan placeholder.
     const receipt = bound.next?.[0] ?? [];
-    expect(receipt).toEqual(expect.arrayContaining(["--session-id", owner.sessionId, "--harness", fixture.harness]));
+    expect(receipt).toEqual(expect.arrayContaining(["mstar", "plan", "status", "--workflow", workflow, "--harness", fixture.harness]));
     const followed = await runCli(
       receipt.slice(1).map((token) => (token === "<plan-id>" ? plan : token)),
       context(fixture.root),
     );
-    expect(followed).toMatchObject({ status: "ok", command: "plan.show" });
+    expect(followed).toMatchObject({ status: "ok", command: "plan.status" });
     const sessionRef = encodeExecutionSessionRef({
       storeId: fixture.authority.storeId, epoch: fixture.authority.epoch,
       workflowId: workflow, role: "coordinator", sessionId: owner.sessionId,
     });
-    const payload = { sessionRef, plan, harness: fixture.harness };
-    const ownerRead = await registeredMcpCall("plan.show", { ...payload, sessionId: owner.sessionId }, base, trusted);
+    const payload = { resumeRef: sessionRef, harness: fixture.harness };
+    const ownerRead = await registeredMcpCall("workflow.resume", { ...payload, sessionId: owner.sessionId }, base, trusted);
     expect(ownerRead.status).toBe("ok");
-    const wrongSession = await registeredMcpCall("plan.show", { ...payload, sessionId: "different-valid-session" }, base, trusted);
-    expect(wrongSession).toMatchObject({ status: "refused", code: "coordination.identity-mismatch" });
+    const wrongSession = await registeredMcpCall("workflow.resume", { ...payload, sessionId: "different-valid-session" }, base, trusted);
+    expect(wrongSession).toMatchObject({ status: "refused", code: "execution.scope-mismatch" });
   });
 
   test("CLI parses and routes --session-id through the command adapter", async () => {
     const fixture = await initializedHarness();
     const attestation = writeAttestation(fixture.root);
     const result = await runCli([
-      "session", "recover", "--workflow", "wf-missing-recovery", "--prior-session", "stopped-holder",
-      "--reason", "restart", "--attestation", attestation, "--expect", "token",
+      "workflow", "resume", "--recover", "--workflow", "wf-missing-recovery", "--prior-session", "stopped-holder",
+      "--reason", "restart", "--attestation", attestation,
       "--operation", `cli-${randomUUID()}`, "--harness", fixture.harness, "--session-id", "cli-main-session",
     ], context(fixture.root));
     expect(result).toMatchObject({ status: "refused", code: "coordination.workflow-not-found" });

@@ -155,7 +155,7 @@ export function resolveArtifactPath(harnessRoot: string, ref: ArtifactRef): stri
       if (keyReal.includes(`${sep}.mstar${sep}`)) {
         // see docs/specs/architecture/store-authority.md - a linked worktree's process root is not selectable and its state
         // belongs to the main worktree — name the recovery that actually works.
-        throw new CrossRootRefusedError(`${key} is another worktree's process root; harness state belongs to the main worktree. Run \`mstar path resolve\` and use its controlHarnessDir.`);
+        throw new CrossRootRefusedError(`${key} is another worktree's process root; harness state belongs to the main worktree. Run \`mstar harness paths\` and use its controlHarnessDir.`);
       }
     }
     return key;
@@ -433,7 +433,7 @@ export function getArtifactStore(): ArtifactStore {
   const root = resolveHarnessDir(process.cwd());
   if (root === null) {
     throw new Error(
-      `harness dir not found from ${resolve(process.cwd())} \u2014 cannot create the default FsStore (run \`mstar harness scaffold\` from the repository, or pass opts.harnessDir)`,
+      `harness dir not found from ${resolve(process.cwd())} \u2014 cannot create the default FsStore (run \`mstar harness init\` from the repository, or pass opts.harnessDir)`,
     );
   }
   return createFsStore(root);

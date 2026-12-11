@@ -204,7 +204,7 @@ describe("verdict \u2014 unverifiable", () => {
       expect(probe.ignored).toBeNull();
       expect(probe.code).toBe("path.unverifiable");
       expect(probe.severity).toBe("medium");
-      expect(probe.fix).toContain("mstar path check");
+      expect(probe.fix).toContain("mstar harness paths --check");
     });
   });
 });

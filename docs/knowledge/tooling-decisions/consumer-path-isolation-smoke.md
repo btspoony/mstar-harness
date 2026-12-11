@@ -21,7 +21,7 @@ tags:
 
 ## Context
 
-`mstar iteration register` (plan `<plan-id>`) must register an iteration from a consumer checkout **with no engine import**: the built CLI bundle inlines its dependencies (68 modules / 1.28 MB when measured; 4.5 MB at 4.3.0), so at runtime nothing should resolve outside the single file. But bundling makes "the consumer needs no `@mstar-harness/engine`" a claim that must be **actively proven**, not asserted — a naive verification can pass while ambient resolution is silently supplying the package. The command still exists (`mstar iteration register`, `iteration.register`, write effect). Evidence recorded in `{HARNESS_DIR}/sdd/<plan-id>/task-2-consumer-smoke.md`.
+`mstar iteration run` (plan `<plan-id>`) must register an iteration from a consumer checkout **with no engine import**: the built CLI bundle inlines its dependencies (68 modules / 1.28 MB when measured; 4.5 MB at 4.3.0), so at runtime nothing should resolve outside the single file. But bundling makes "the consumer needs no `@mstar-harness/engine`" a claim that must be **actively proven**, not asserted — a naive verification can pass while ambient resolution is silently supplying the package. The command still exists (`mstar iteration run`, `iteration.register`, write effect). Evidence recorded in `{HARNESS_DIR}/sdd/<plan-id>/task-2-consumer-smoke.md`.
 
 ## Guidance
 

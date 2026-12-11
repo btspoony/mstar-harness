@@ -33,7 +33,7 @@ export function surfaceAssignmentRecovery(
   commandId: string,
   envelope: CommandEnvelope,
 ): CommandEnvelope {
-  if (commandId !== "plan.bind" || envelope.status !== "refused" ||
+  if (commandId !== "workflow.resume" || envelope.status !== "refused" ||
     envelope.code !== "coordination.assignment-stale") {
     return envelope;
   }
@@ -564,7 +564,7 @@ function decodeCliOptions(definition: CommandDefinition, input: Record<string, u
         decoded[option.key] = [value];
         continue;
       }
-      // A scalar-or-list union (workflow.register shares iteration.register's
+      // A scalar-or-list union (the registration entries share the same
       // repeatable --project schema but records ONE id) admits one bare id:
       // keep the string verbatim, never fabricate a one-element list.
       if (hasType(schema, "string")) continue;
@@ -746,24 +746,16 @@ export function resolveCliSessionIdentity(
  * workflow-only.
  */
 const COORDINATOR_SEAT_ROUTES: Record<string, true> = {
-  "workflow.register": true,
   "workflow.resume": true,
   "workflow.close": true,
   "workflow.cleanup": true,
+  "workflow.evidence": true,
+  "workflow.compass-ref": true,
+  "workflow.delivery-anchors": true,
+  "workflow-note.append": true,
   "plan.run": true,
   "plan.done": true,
-  "workflow.evidence": true,
-  "workflow.phase": true,
-  "workflow.lifecycle": true,
-  "workflow.execution-policy": true,
-  "workflow.delivery-worktree": true,
-  "workflow.checkout": true,
-  "workflow.compass-ref": true,
-  "status.workflow-close": true,
-  "workflow.adopt-terminal": true,
-  "workflow.reopen": true,
   "session.run": true,
-  "session.recover": true,
   "iteration.run": true,
   "worktree.register": true,
 };
@@ -787,7 +779,7 @@ export async function mintedIdentityScopeProblem(
 ): Promise<string | undefined> {
   if (identity === undefined) return undefined;
   const planSparseRoute = commandId.startsWith("plan.") &&
-    commandId !== "plan.bind" && commandId !== "plan.show" &&
+    commandId !== "plan.status" &&
     input.sessionRef === undefined && input.expect === undefined;
   if (planSparseRoute) {
     const workflowMismatch = typeof input.workflow === "string" && input.workflow !== identity.workflowId;
@@ -828,12 +820,11 @@ async function addressedMintedScope(
   // commands derive their session/token from the selected coordinator seat;
   // missing --expect must not bypass the minted identity's scope check.
   const sparseCoordinatorRoute = COORDINATOR_SEAT_ROUTES[commandId] === true &&
-    commandId !== "workflow.register" && commandId !== "iteration.register" &&
-    commandId !== "session.recover";
-  // `plan.bind` is the coordinator bind on its command id alone; its published
+    commandId !== "plan.run" && commandId !== "iteration.run" && commandId !== "workflow.resume";
+  // `workflow resume` is the coordinator bind on its command id alone; its published
   // shape is `--workflow`, so the scope gate reads that selector directly.
-  // see packages/commands/src/families/plan.ts (the active bind arm)
-  const bindRoute = commandId === "plan.bind";
+  // see packages/commands/src/families/execution-entries.ts (the resume bind arm)
+  const bindRoute = commandId === "workflow.resume";
   if (!bindRoute && typeof input.expect !== "string" && !sparseCoordinatorRoute) return undefined;
   const workflowId = typeof input.workflow === "string" && input.workflow.trim() !== ""
     ? input.workflow

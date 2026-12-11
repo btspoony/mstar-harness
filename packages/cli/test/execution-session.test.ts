@@ -49,7 +49,7 @@ const atOrAboveRuntime = (() => {
 /** Built entry when the suite runs against a built CLI (CI); else the source entry. */
 const CLI_ENTRY = process.env.MSTAR_CLI_ENTRY ?? SRC_ENTRY;
 
-const WORKFLOW_ID = "wf-exec-session";
+const WORKFLOW_ID = "20260921-execution-session-plan"; // a plan workflow is named by its plan document id
 const PLAN_ID = "20260921-execution-session-plan";
 
 const COORDINATOR_ID = "coord-exec-session";
@@ -199,24 +199,16 @@ async function legacyFixture(label: string): Promise<Fixture> {
 function registerThroughAuthority(fixture: Fixture, identity: ExecutionIdentity, rootToken: string, planFile = `plans/${PLAN_ID}.md`): void {
   const registered = runCli(
     [
-      "workflow",
-      "register",
-      "--workflow",
-      WORKFLOW_ID,
-      "--plan-id",
-      PLAN_ID,
-      "--plan-title",
-      "Execution session transport plan",
+      "plan",
+      "run",
       "--plan-file",
-      planFile,
+      planFile.startsWith("/") ? planFile : `${fixture.harnessDir}/${planFile}`,
       "--delivery-kind",
       "development",
-      "--branch-source",
+      "--branch-work",
       "feature/exec-session",
       "--branch-target",
       "main",
-      "--expect",
-      rootToken,
       "--operation",
       "register-1",
       "--harness",
@@ -226,7 +218,7 @@ function registerThroughAuthority(fixture: Fixture, identity: ExecutionIdentity,
     identity,
   );
   expect(registered.exitCode).toBe(0);
-  expect(jsonOf(registered).command).toBe("workflow.register");
+  expect(jsonOf(registered).command).toBe("plan.run");
   expect(dataOf(registered).workflowId).toBe(WORKFLOW_ID);
 }
 
@@ -258,12 +250,10 @@ function activeBind(
 ): { ref: ExecutionSessionRef; wire: string } {
   const result = runCli(
     [
-      "plan",
-      "bind",
+      "workflow",
+      "resume",
       "--workflow",
       WORKFLOW_ID,
-      "--expect",
-      token,
       "--operation",
       operationId,
       "--harness",
@@ -273,8 +263,9 @@ function activeBind(
     identity,
   );
   expect(result.exitCode).toBe(0);
-  expect(jsonOf(result).command).toBe("plan.bind");
-  const ref = dataOf(result).data as unknown as ExecutionSessionRef;
+  expect(jsonOf(result).command).toBe("workflow.resume");
+  const steps = dataOf(result).steps as { bind?: { data?: unknown } } | undefined;
+  const ref = steps?.bind?.data as ExecutionSessionRef;
   expect(ref.workflowId).toBe(WORKFLOW_ID);
   const wire = encodeExecutionSessionRef(ref);
   expect(wire.startsWith(WIRE_PREFIX)).toBe(true);
@@ -334,8 +325,6 @@ async function prepareRow(fixture: Fixture): Promise<{ coordinator: ExecutionSes
       "--plan",
       PLAN_ID,
       ...prepareConfig(fixture),
-      "--expect",
-      beforeBind.plan,
       "--operation",
       "prepare-1",
       "--harness",
@@ -479,26 +468,26 @@ describe("mstar session run — documented invocation", () => {
 
     // The session-authorized view of that binding, and the documented resume.
     const view = runCli(
-      ["plan", "show", "--session-ref", coordinatorWire, "--plan", PLAN_ID, "--harness", fixture.harnessDir],
+      ["plan", "status", "--workflow", WORKFLOW_ID, "--plan", PLAN_ID, "--harness", fixture.harnessDir],
       fixture,
       identity,
     );
     expect(view.exitCode, view.stdout).toBe(0);
-    expect(jsonOf(view).command).toBe("plan.show");
-    expect(stringMember(objectMember(objectMember(dataOf(view), "data"), "plan"), "id")).toBe(PLAN_ID);
+    expect(jsonOf(view).command).toBe("plan.status");
+    expect(stringMember(objectMember(dataOf(view), "plan"), "id")).toBe(PLAN_ID);
 
     // The coordinator reads its own row with no reference ceremony at all.
-    const bare = runCli(["plan", "show", "--plan", PLAN_ID, "--harness", fixture.harnessDir], fixture, identity);
+    const bare = runCli(["plan", "status", "--workflow", WORKFLOW_ID, "--plan", PLAN_ID, "--harness", fixture.harnessDir], fixture, identity);
     expect(bare.exitCode, bare.stdout).toBe(0);
-    expect(stringMember(objectMember(objectMember(dataOf(bare), "data"), "plan"), "id")).toBe(PLAN_ID);
+    expect(stringMember(objectMember(dataOf(bare), "plan"), "id")).toBe(PLAN_ID);
 
     const resumed = runCli(
-      ["plan", "bind", "--resume-ref", coordinatorWire],
+      ["workflow", "resume", "--resume-ref", coordinatorWire],
       fixture,
       identity,
     );
     expect(resumed.exitCode, resumed.stdout).toBe(0);
-    expect(jsonOf(resumed).command).toBe("plan.bind");
+    expect(jsonOf(resumed).command).toBe("workflow.resume");
     // A resume returns the same reference, without an operation receipt.
     expect(dataOf(resumed).operationId).toBeUndefined();
     expect(dataOf(resumed).replayed).toBeUndefined();
@@ -518,8 +507,6 @@ describe("mstar session run — documented invocation", () => {
       PLAN_ID,
       "--file",
       startPath,
-      "--expect",
-      beforeStart.plan,
       "--operation",
       "progress-start",
       "--harness",
@@ -542,8 +529,6 @@ describe("mstar session run — documented invocation", () => {
       PLAN_ID,
       "--file",
       progressPath,
-      "--expect",
-      beforeMutation.plan,
       "--operation",
       "progress-1",
       "--harness",
@@ -571,15 +556,11 @@ describe("mstar session run — documented invocation", () => {
 /** The full public `workflow register` argv the active route requires. */
 function registerArgs(fixture: Fixture, rootToken: string, operationId: string, extra: string[] = []): string[] {
   return [
-    "workflow", "register",
-    "--workflow", WORKFLOW_ID,
-    "--plan-id", PLAN_ID,
-    "--plan-title", "Execution session transport plan",
-    "--plan-file", `plans/${PLAN_ID}.md`,
+    "plan", "run",
+    "--plan-file", `${fixture.harnessDir}/plans/${PLAN_ID}.md`,
     "--delivery-kind", "development",
-    "--branch-source", "feature/exec-session",
+    "--branch-work", "feature/exec-session",
     "--branch-target", "main",
-    "--expect", rootToken,
     "--operation", operationId,
     "--harness", fixture.harnessDir,
     ...extra,
@@ -612,7 +593,7 @@ describe("mstar session run — inherited identity transport", () => {
     // MSTAR_HOST_SESSION_ID; the child CLI runs a real coordinator read with it.
     const launched = runCli(
       ["session", "run", "--workflow", WORKFLOW_ID, "--role", "coordinator", "--harness", fixture.harnessDir,
-        "--", process.execPath, "run", CLI_ENTRY, "plan", "show", "--plan", PLAN_ID, "--harness", fixture.harnessDir],
+        "--", process.execPath, "run", CLI_ENTRY, "plan", "status", "--workflow", WORKFLOW_ID, "--plan", PLAN_ID, "--harness", fixture.harnessDir],
       fixture,
       identity,
     );
@@ -622,9 +603,9 @@ describe("mstar session run — inherited identity transport", () => {
       source: "local", sessionId: COORDINATOR_ID, workflowId: WORKFLOW_ID, role: "coordinator",
     });
 
-    // The child's own stdout is the plan.show success of that inherited identity.
+    // The child's own stdout is the plan.status success of that inherited identity.
     const childStdout = JSON.parse(String(dataOf(launched).stdout).trim()) as Record<string, unknown>;
-    expect(childStdout).toMatchObject({ command: "plan.show", status: "ok" });
+    expect(childStdout).toMatchObject({ command: "plan.status", status: "ok" });
 
     // The authority itself holds the coordinator row the launch verified.
     const workflow = await workflowStateOf(fixture);
@@ -712,7 +693,7 @@ describe("mstar session run — inherited identity transport", () => {
     // The explicit identity is the creator, so only it binds first.
     const workflowToken = (await tokensOf(fixture)).workflow;
     const byFlag = runCli(
-      ["plan", "bind", "--workflow", WORKFLOW_ID, "--expect", workflowToken,
+      ["workflow", "resume", "--workflow", WORKFLOW_ID, "--expect", workflowToken,
         "--operation", "bind-flag", "--harness", fixture.harnessDir, "--session-id", "explicit-wins"],
       fixture,
     );
@@ -720,7 +701,7 @@ describe("mstar session run — inherited identity transport", () => {
     // …and the overridden minted identity cannot take the held scope: the same
     // bind through the minted channel alone is refused by the creator fence.
     const byMinted = spawnCli(
-      ["plan", "bind", "--workflow", WORKFLOW_ID, "--expect", (await tokensOf(fixture)).workflow, "--operation", "bind-minted-loses", "--harness", fixture.harnessDir],
+      ["workflow", "resume", "--workflow", WORKFLOW_ID, "--expect", (await tokensOf(fixture)).workflow, "--operation", "bind-minted-loses", "--harness", fixture.harnessDir],
       fixture,
       cliEnv(fixture, minted),
     );
@@ -741,8 +722,6 @@ describe("mstar plan — identity channel", () => {
       "bind",
       "--workflow",
       WORKFLOW_ID,
-      "--expect",
-      tokens.workflow,
       "--operation",
       "bind-no-identity",
       "--harness",
@@ -774,8 +753,6 @@ describe("mstar plan — transport disjointness", () => {
         join(fixture.sddDir, "session.json"),
         "--session-ref",
         `${WIRE_PREFIX}AAAA`,
-        "--expect",
-        tokens.plan,
         "--operation",
         "progress-mixed",
         "--file",
@@ -798,8 +775,6 @@ describe("mstar plan — transport disjointness", () => {
         `${WIRE_PREFIX}AAAA`,
         "--plan",
         PLAN_ID,
-        "--expect",
-        "3",
         "--operation",
         "progress-numeric",
         "--file",
@@ -813,7 +788,7 @@ describe("mstar plan — transport disjointness", () => {
 
     const stated = runCli(
       [
-        "plan", "bind", "--workflow", WORKFLOW_ID, "--session-id", "unrelated-session", "--expect", tokens.workflow, "--operation", "bind-unacquired",
+        "workflow", "resume", "--workflow", WORKFLOW_ID, "--session-id", "unrelated-session", "--expect", tokens.workflow, "--operation", "bind-unacquired",
         "--harness", fixture.harnessDir,
       ],
       fixture,
@@ -823,7 +798,7 @@ describe("mstar plan — transport disjointness", () => {
     expect(String(jsonOf(stated).code)).toMatch(/^execution\./);
 
     const resumeMix = runCli(
-      ["plan", "bind", "--resume-ref", `${WIRE_PREFIX}AAAA`, "--resume", "/tmp/x.json"],
+      ["workflow", "resume", "--resume-ref", `${WIRE_PREFIX}AAAA`, "--resume", "/tmp/x.json"],
       fixture,
       identity,
     );
@@ -852,8 +827,6 @@ describe("mstar plan — transport disjointness", () => {
         PLAN_ID,
         "--file",
         progressPath,
-        "--expect",
-        beforeToken,
         "--operation",
         "progress-copied",
         "--harness",
@@ -869,7 +842,7 @@ describe("mstar plan — transport disjointness", () => {
     // plan selector is present.
     const staleWire = encodeExecutionSessionRef({ ...coordinator, sessionId: "coord-exec-session-unheld" });
     const stale = runCli(
-      ["plan", "show", "--session-ref", staleWire, "--plan", PLAN_ID, "--harness", fixture.harnessDir],
+      ["plan", "status", "--workflow", WORKFLOW_ID, "--plan", PLAN_ID, "--harness", fixture.harnessDir],
       fixture,
       { ...coordinatorIdentity(), sessionId: "coord-exec-session-unheld" },
     );
@@ -907,8 +880,6 @@ describe("mstar session recover — documented invocation", () => {
         "the recorded coordinator stopped",
         "--attestation",
         attestationPath,
-        "--expect",
-        afterBind.workflow,
         "--operation",
         "recover-1",
         "--harness",
@@ -937,8 +908,6 @@ describe("mstar session recover — documented invocation", () => {
         "guessing",
         "--attestation",
         attestationPath,
-        "--expect",
-        afterBind.workflow,
         "--operation",
         "recover-2",
         "--harness",
@@ -952,9 +921,8 @@ describe("mstar session recover — documented invocation", () => {
     // The removed plan-recovery selector is absent from the command surface.
     const planSelector = runCli(
       [
-        "session", "recover", "--workflow", WORKFLOW_ID, "--plan", PLAN_ID, "--prior-session", SUCCESSOR_ID,
-        "--reason", "removed selector", "--attestation", attestationPath,
-        "--expect", afterBind.workflow, "--operation", "recover-plan", "--harness", fixture.harnessDir,
+        "workflow", "resume", "--recover", "--workflow", WORKFLOW_ID, "--plan", PLAN_ID, "--prior-session", SUCCESSOR_ID,
+        "--reason", "removed selector", "--attestation", attestationPath, "--operation", "recover-plan", "--harness", fixture.harnessDir,
       ],
       fixture,
       successor,
@@ -1065,8 +1033,6 @@ describe("mstar session recover — a terminal workflow's held lease", () => {
         "stopped",
         "--reason",
         "the operator cancelled the lifecycle",
-        "--expect",
-        (await tokensOf(fixture)).workflow,
         "--operation",
         "stop-terminal",
         "--harness",
@@ -1155,8 +1121,6 @@ describe("mstar session recover — a terminal workflow's held lease", () => {
         "stopped",
         "--reason",
         "the operator cancelled the lifecycle",
-        "--expect",
-        (await tokensOf(fixture)).workflow,
         "--operation",
         "stop-adopted-terminal",
         "--harness",
@@ -1214,8 +1178,6 @@ describe("mstar session recover — a terminal workflow's held lease", () => {
         "release the adopted terminal lifecycle's held lease",
         "--attestation",
         releaseAttestationPath,
-        "--expect",
-        await terminalAdoptionTokenOf(fixture),
         "--operation",
         "release-adopted-terminal",
         "--harness",
@@ -1412,8 +1374,7 @@ describe("workflow.register — state-aware transport refusals", () => {
       "workflow", "register", "--workflow", "legacy-refusal",
       "--plan-id", PLAN_ID, "--plan-title", "Execution session transport plan",
       "--plan-file", `plans/${PLAN_ID}.md`, "--delivery-kind", "development",
-      "--branch-source", "feature/refusal", "--branch-target", "main",
-      "--expect", activeAuthority.token, "--operation", "legacy-refusal",
+      "--branch-source", "feature/refusal", "--branch-target", "main", "--operation", "legacy-refusal",
       "--harness", legacy.harnessDir,
     ], legacy, { ...coordinatorIdentity(), workflowId: "legacy-refusal" });
     expect(legacyResult.exitCode).toBe(1);
@@ -1596,8 +1557,7 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
     const prepared = runCli(
       [
         "plan", "prepare", "--session-ref", coordinator.wire, "--plan", PLAN_ID,
-        ...prepareConfig(fixture, { worktreePath: fixture.featurePath, workingBranch: "feature/exec-session" }),
-        "--expect", beforeBind.plan, "--operation", "prepare-direct", "--harness", fixture.harnessDir,
+        ...prepareConfig(fixture, { worktreePath: fixture.featurePath, workingBranch: "feature/exec-session" }), "--operation", "prepare-direct", "--harness", fixture.harnessDir,
       ],
       fixture,
       identity,
@@ -1629,7 +1589,7 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
       identity,
     );
     expect(reprepped.exitCode, reprepped.stdout).toBe(0);
-    const shownAfterCorrection = runCli(["plan", "show", "--plan", PLAN_ID, "--harness", fixture.harnessDir], fixture, identity);
+    const shownAfterCorrection = runCli(["plan", "status", "--workflow", WORKFLOW_ID, "--plan", PLAN_ID, "--harness", fixture.harnessDir], fixture, identity);
     expect(objectMember(objectMember(objectMember(dataOf(shownAfterCorrection), "data"), "plan"), "metadata")).toMatchObject({
       worktree_path: correctedPath,
       working_branch: "feature/corrected",
@@ -1703,7 +1663,7 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
     });
 
     const closed = runCli(
-      ["status", "workflow-close", "--workflow", WORKFLOW_ID, "--reason", "delivery complete", "--harness", fixture.harnessDir],
+      ["workflow", "close", "--workflow", WORKFLOW_ID, "--reason", "delivery complete", "--harness", fixture.harnessDir],
       fixture,
       identity,
     );
@@ -1908,8 +1868,7 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
     const coordinator = activeBind(fixture, identity, beforeBind.workflow, "bind-coordinator");
     const prepared = runCli(
       ["plan", "prepare", "--session-ref", coordinator.wire, "--plan", PLAN_ID,
-        ...prepareConfig(fixture, { worktreePath: fixture.featurePath, workingBranch: "feature/exec-session" }),
-        "--expect", beforeBind.plan, "--operation", "prepare-contamination", "--harness", fixture.harnessDir],
+        ...prepareConfig(fixture, { worktreePath: fixture.featurePath, workingBranch: "feature/exec-session" }), "--operation", "prepare-contamination", "--harness", fixture.harnessDir],
       fixture,
       identity,
     );
@@ -2184,7 +2143,6 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
         "--branch-target-iteration", "main",
         "--row", JSON.stringify({ id: CONTINUATION_PLAN_A, title: "Continuation plan 1", file: `plans/${CONTINUATION_PLAN_A}.md` }),
         "--row", JSON.stringify({ id: CONTINUATION_PLAN_B, title: "Continuation plan 2", file: `plans/${CONTINUATION_PLAN_B}.md` }),
-        "--expect", (await readExecutionAuthority(fixture.context)).token,
         "--operation", "register-continuation",
         ...harnessArg,
       ],
@@ -2196,13 +2154,12 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
     // an ordinary operation of this very session, never a second seat.
     const bound = step(
       [
-        "plan", "bind", "--workflow", CONTINUATION_WORKFLOW,
-        "--expect", await continuationWorkflowToken(fixture),
+        "workflow", "resume", "--workflow", CONTINUATION_WORKFLOW,
         "--operation", "bind-continuation",
         ...sessionArg,
         ...harnessArg,
       ],
-      "plan bind",
+      "workflow resume",
     );
     const reference = dataOf(bound).data as unknown as ExecutionSessionRef;
     expect(reference.sessionId).toBe(COORDINATOR_ID);
@@ -2212,7 +2169,6 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
       [
         "workflow", "delivery-worktree",
         "--workflow", CONTINUATION_WORKFLOW,
-        "--expect", await continuationWorkflowToken(fixture),
         "--operation", "iw-continuation",
         "--path", fixture.integrationPath,
         ...sessionArg,
@@ -2235,7 +2191,6 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
           "--working-branch", plan.branch,
           "--acceptance-gate", "pm-acceptance",
           "--findings-cleanup", "allow-residual",
-          "--expect", await continuationPlanToken(fixture, plan.id),
           "--operation", `prepare-${plan.id}`,
           ...sessionArg,
           ...workflowArg,
@@ -2425,7 +2380,7 @@ describe("status validate — public authority reads", () => {
     const workflowToken = (await tokensOf(fixture)).workflow;
     const bound = spawnCli(
       [
-        "plan", "bind", "--workflow", WORKFLOW_ID, "--expect", workflowToken, "--operation", "bind-redaction", "--harness", fixture.harnessDir,
+        "workflow", "resume", "--workflow", WORKFLOW_ID, "--expect", workflowToken, "--operation", "bind-redaction", "--harness", fixture.harnessDir,
       ],
       fixture,
       cliEnv(fixture, identity),
