@@ -886,7 +886,9 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "plan.bind": "root", "plan.complete": "root", "plan.issue-add": "root",
   "plan.issue-close": "root", "plan.prepare": "root", "plan.progress": "root",
   "plan.show": "root", "planboard.check": "root", "plugin.validate": "none", "pr.merge-gate": "none", "pr-review.budget": "none",
-  "pr-review.post": "none", "pr-review.report-path": "root", "pr-review.seat-prompt": "none",
+  "pr-review.post": "none", "pr.review.post": "none", "pr-review.report-path": "root", "pr-review.seat-prompt": "none",
+  "review.run": "none", "review.prepare": "none", "review.size": "none", "review.seat-prompt": "none",
+  "review.budget": "none", "review.tally": "none", "review.report-path": "none", "review.verify": "none",
   "pr-review.size": "none", "pr-review.tally": "none", "pr-review.validate-report": "none",
   "pr-review.worktree-cleanup": "none", "pr-review.worktree-setup": "root", "qc.validate-report": "none",
   "report": "none", "review.seats": "none",
@@ -969,7 +971,24 @@ const LAUNCH_CWD_DEFAULT: Readonly<Record<string, null | { readonly args: Record
     },
     subject: "the review diff file",
   },
+  "pr.review.post": { args: { pr: "1", bodyFile: path.join(os.tmpdir(), "mstar-mcp-root-unread-review.md") }, subject: "the repository this review is posted to" },
   "pr-review.size": { args: { base: "HEAD", head: "HEAD" }, subject: "the repository this size classifies" },
+  "review.run": { args: { target: "branch:main" }, subject: "the review run" },
+  "review.prepare": { args: { workingTree: true }, subject: "the review worktree this preparation reads" },
+  "review.report-path": { args: { target: "pr:1" }, subject: "the review root this path resolves from" },
+  "review.size": { args: { base: "HEAD", head: "HEAD" }, subject: "the repository this size classifies" },
+  "review.seat-prompt": {
+    args: {
+      stage: "1", domain: "cli", seat: "seat-1",
+      worktree: path.join(os.tmpdir(), "mstar-mcp-root-unread-worktree"),
+      skillRoot: path.join(os.tmpdir(), "mstar-mcp-root-unread-skills"),
+      diffFile: "diff.patch",
+    },
+    subject: "the review diff file",
+  },
+  "review.budget": null,
+  "review.tally": { args: { findings: "findings.json" }, subject: "the findings file" },
+  "review.verify": { args: { reportFile: "review.md" }, subject: "the report file" },
   "pr-review.tally": { args: { findings: "findings.json" }, subject: "the findings file" },
   "pr-review.validate-report": { args: { reportFile: "review.md" }, subject: "the report file" },
   "pr-review.worktree-cleanup": { args: { worktreePath: "worktrees/review", branch: "review/x" }, subject: "the review worktree to remove" },
@@ -1049,6 +1068,36 @@ async function launchDirectoryCheckout(): Promise<{ launch: string; workspace: s
     git(["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "commit", "--quiet", "-m", "fixture checkout"]);
   }
   return { launch, workspace };
+}
+
+/**
+ * see packages/commands/src/families/process.ts (setupReviewWorktree) — a
+ * workspace with an origin, a base branch and a pushed feature branch, so a
+ * branch preparation can run from a process directory outside it.
+ */
+async function branchWorkspace(): Promise<{ launch: string; workspace: string }> {
+  const root = mkdtempSync(path.join(os.tmpdir(), "mcp-review-branch-"));
+  roots.push(root);
+  const remote = path.join(root, "remote.git");
+  const workspace = path.join(root, "workspace");
+  const git = (cwd: string, args: string[]): void => {
+    execFileSync("git", args, { cwd, stdio: ["ignore", "ignore", "ignore"] });
+  };
+  mkdirSync(workspace, { recursive: true });
+  git(root, ["init", "--bare", "-q", remote]);
+  git(workspace, ["init", "-q", "-b", "main"]);
+  writeFileSync(path.join(workspace, "base.txt"), "base\n", "utf8");
+  git(workspace, ["add", "-A"]);
+  git(workspace, ["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "commit", "--quiet", "-m", "base"]);
+  git(workspace, ["remote", "add", "origin", remote]);
+  git(workspace, ["push", "-q", "-u", "origin", "main"]);
+  git(workspace, ["checkout", "-q", "-b", "feature/topic"]);
+  writeFileSync(path.join(workspace, "topic.txt"), "topic\n", "utf8");
+  git(workspace, ["add", "-A"]);
+  git(workspace, ["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "commit", "--quiet", "-m", "topic"]);
+  git(workspace, ["push", "-q", "origin", "HEAD:refs/heads/feature/topic"]);
+  git(workspace, ["checkout", "-q", "main"]);
+  return { launch: root, workspace };
 }
 
 /**
@@ -1139,6 +1188,49 @@ describe("MCP control-root admission class", () => {
       .map(([id]) => id)
       .sort();
     expect(Object.keys(LAUNCH_CWD_DEFAULT).sort()).toEqual(rootFree);
+  });
+
+  test("review run, prepare and report-path execute on a declared workspace", async () => {
+    // see packages/cli/src/mcp/stdio.ts (ROOT_FREE_COMMANDS) — an advertised
+    // action must reach its handler: a null root with a declared workspace is the
+    // lawful stdio route, and each action answers from that workspace.
+    const fixture = await launchDirectoryCheckout();
+    const resolver = createContextResolver({ workspace: fixture.workspace });
+    const reviewsDir = path.join(fixture.workspace, ".review-runs");
+    const diffFile = path.join(fixture.workspace, "changes.diff");
+    writeFileSync(diffFile, "diff --git a/x b/x\n", "utf8");
+
+    const run = rawEnvelope(await callRawTool(resolver, "review.run", { target: "diff:HEAD..HEAD", reviewsDir, diffFile }));
+    expect(run).toMatchObject({ status: "ok", command: "review.run" });
+    expect(String((run as { data?: { runDir?: string } }).data?.runDir)).toContain(reviewsDir);
+
+    writeFileSync(path.join(fixture.workspace, "dirty.txt"), "dirty\n", "utf8");
+    const prepared = rawEnvelope(await callRawTool(resolver, "review.prepare", { workingTree: true }));
+    expect(prepared).toMatchObject({ status: "ok", command: "review.prepare" });
+
+    const reportPath = rawEnvelope(await callRawTool(resolver, "review.report-path", { target: "pr:1", reviewsDir }));
+    expect(reportPath).toMatchObject({ status: "ok", command: "review.report-path" });
+    expect(String((reportPath as { data?: { path?: string } }).data?.path)).toContain(reviewsDir);
+  });
+
+  test("a relative prepare destination is anchored to the declared workspace, not the launch directory", async () => {
+    // see packages/commands/src/families/process.ts (setupReviewWorktree) — the
+    // server process runs outside the workspace; only the admitted cwd may anchor
+    // a relative --path, and its sidecars must land there too.
+    const fixture = await branchWorkspace();
+    const previousCwd = process.cwd();
+    process.chdir(fixture.launch);
+    try {
+      const prepared = rawEnvelope(await callRawTool(createContextResolver({ workspace: fixture.workspace }), "review.prepare", {
+        branch: "feature/topic", targetPath: "review-topic",
+      }));
+      expect(prepared).toMatchObject({ status: "ok", command: "review.prepare" });
+      expect(String((prepared as { data?: { worktreePath?: string } }).data?.worktreePath)).toBe(path.join(fixture.workspace, "review-topic"));
+      expect(existsSync(path.join(fixture.workspace, "review-topic"))).toBe(true);
+      expect(existsSync(path.join(fixture.launch, "review-topic"))).toBe(false);
+    } finally {
+      process.chdir(previousCwd);
+    }
   });
 
   test("a root-free command that reads a path from the invocation directory refuses on an unpinned connection", async () => {

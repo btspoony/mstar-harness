@@ -467,7 +467,7 @@ export type ReviewRunRequest =
 const REVIEW_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const REVIEW_SHORT_SHA_WIDTH = 7;
 
-function reviewToday(): string {
+export function reviewToday(): string {
   const now = new Date();
   const month = String(now.getMonth() + 1).padStart(2, "0");
   const day = String(now.getDate()).padStart(2, "0");

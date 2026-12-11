@@ -47,7 +47,7 @@ Run-side writes must resolve strictly inside `<repoRoot>/.tmp/skill-eval/`. Inva
 
 `closureBytes` sums the UTF-8 lengths of a variant's pinned closure entries under `skills/`, the repository-root `AGENTS.md`, and `commands/`. The ambient-only `minimal` variant has an empty closure.
 
-`toolSchemaBytes` uses the `mcp-folded-family-tools` basis: each published folded family tool is serialized as `{toolName, description, descriptorView}` under the default stdio connection. It measures the same publication projection used by registration, not raw descriptor inputs. CLI-only commands and family internals are excluded.
+`toolSchemaBytes` uses the `mcp-folded-family-tools` basis: each published folded family tool is serialized as `{toolName, description, descriptorView}` under the default stdio connection. It measures the same publication projection used by registration, not raw descriptor inputs. A CLI-only command publishes its action with no fields (the action refuses with the command's own shell route), so it is measured that way; family internals are excluded.
 
 Both values are static model-facing surface indicators. Neither proves how many bytes or tokens a model loaded. Prepare records the measurement source commit and dirty state and refuses an unestablished or dirty measured tree; authored-corpus validation is the explicit exception because it does not prepare a run.
 
