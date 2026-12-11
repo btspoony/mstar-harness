@@ -1236,6 +1236,16 @@ function visibleMarkdown(line: string, inComment: boolean): { text: string; inCo
   }
 }
 
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A closing fence repeats the opening marker
+ * character at least as many times as the opening run and carries no info string; a shorter run or the other marker is
+ * literal text inside the fence, so a nested example cannot close the fence that contains it. */
+function closesFence(line: string, fence: { marker: string; length: number }): boolean {
+  const text = line.trim();
+  let run = 0;
+  while (text[run] === fence.marker) run++;
+  return run >= fence.length && text.slice(run).trim() === "";
+}
+
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One `## Goal Contract` section carrying the six parts,
  * visible in source order: a fence delimiter counts only outside a comment and outside the opposing fence, a fence hides
  * its lines, and a comment delimiter inside a real fence is literal. One pass keeps the two states from bleeding into
@@ -1244,18 +1254,18 @@ function visibleMarkdown(line: string, inComment: boolean): { text: string; inCo
 function goalContractSectionViolations(body: ReadonlyArray<{ line: number; text: string }>): ValidationResult[] {
   const visible: string[] = [];
   let inComment = false;
-  let fence: string | null = null;
+  let fence: { marker: string; length: number } | null = null;
   for (const item of body) {
     if (fence !== null) {
-      if (item.text.trim().startsWith(fence)) fence = null;
+      if (closesFence(item.text, fence)) fence = null;
       visible.push("");
       continue;
     }
     const scanned = visibleMarkdown(item.text, inComment);
     const text = scanned.text.trim();
-    const delimiter = /^(```|~~~)/.exec(text)?.[1] ?? null;
-    if (delimiter !== null) {
-      fence = delimiter;
+    const opening = /^(`{3,}|~{3,})/.exec(text)?.[0] ?? null;
+    if (opening !== null) {
+      fence = { marker: opening[0]!, length: opening.length };
       inComment = false;
       visible.push("");
       continue;

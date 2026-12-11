@@ -1677,6 +1677,39 @@ describe("planQualityBar Goal Contract", () => {
     expect(planQualityBar(contractPlan(section)).violations).toEqual([]);
   });
 
+  test("an unmatched comment opener inside a fenced example leaves the later visible contract admitting", () => {
+    const section = `\`\`\`markdown\n<!-- a note that opens no comment\n${GOAL_CONTRACT_SECTION}\`\`\`\n${GOAL_CONTRACT_SECTION}`;
+    expect(planQualityBar(contractPlan(section)).violations).toEqual([]);
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A fence keeps the full opening run, so a nested
+  // example can only close a fence whose marker matches it at least as long.
+  test("a shorter nested fence inside a four-backtick example satisfies nothing", () => {
+    const section = `\`\`\`\`markdown\n\`\`\`markdown\n${GOAL_CONTRACT_SECTION}\`\`\`\n\`\`\`\`\n`;
+    expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
+  });
+
+  test.each([
+    ["a shorter backtick run", "```"],
+    ["the other marker type", "~~~"],
+  ])("%s inside a four-backtick example satisfies nothing", (_label, inner) => {
+    const section = `\`\`\`\`markdown\n${inner}\n${GOAL_CONTRACT_SECTION}\`\`\`\`\n`;
+    expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
+  });
+
+  test("a marker run followed by text does not close the fence", () => {
+    const section = `\`\`\`\`markdown\n\`\`\`\`\`more\n${GOAL_CONTRACT_SECTION}\`\`\`\`\n`;
+    expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
+  });
+
+  test.each([
+    ["a backtick", "`"],
+    ["a tilde", "~"],
+  ])("%s fence closes on a longer matching run and the later visible contract admits", (_label, marker) => {
+    const section = `${marker.repeat(4)}markdown\nhidden example\n${marker.repeat(6)}\n${GOAL_CONTRACT_SECTION}`;
+    expect(planQualityBar(contractPlan(section)).violations).toEqual([]);
+  });
+
   test("a visible Goal Contract between multiline HTML comments admits", () => {
     const section = `<!-- owner note:\nthe contract below is confirmed\n-->\n${GOAL_CONTRACT_SECTION}<!-- review trail\nno further change\n-->\n`;
     expect(planQualityBar(contractPlan(section)).violations).toEqual([]);
