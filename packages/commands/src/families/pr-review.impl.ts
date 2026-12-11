@@ -237,7 +237,7 @@ function rangeFitsHunk(hunks: Map<string, Array<{ start: number; end: number }>>
  */
 type PublicationReceiptState = "pending" | "completed";
 
-function publicationReceipt(context: InvocationContext, ownerRepo: string, pr: number, commitId: string, marker: string): Readonly<{
+function publicationReceipt(context: InvocationContext, target: Readonly<{ provider: string; host: string; ownerRepo: string; pr: number; commitId: string; marker: string }>): Readonly<{
   path: string;
   /**
    * see packages/commands/src/families/pr-review.impl.ts (resolvePublicationState) —
@@ -259,13 +259,17 @@ function publicationReceipt(context: InvocationContext, ownerRepo: string, pr: n
   const harnessRoot = (() => {
     try { return resolveReviewDir(context.cwd); } catch { return undefined; }
   })();
-  const scope = harnessRoot === undefined
-    ? createHash("sha256").update(context.cwd).digest("hex").slice(0, 16)
-    : createHash("sha256").update(`${ownerRepo}#${pr}@${commitId}`).digest("hex").slice(0, 16);
+  // see skills/mstar-audit/references/pr-review.md (Replay) — the identity includes
+  // the provider AND its host: the same owner/repo/PR number at two forges is two
+  // publications, and one must never answer the other's replay.
+  const identity = createHash("sha256")
+    .update(`${target.provider}\u0000${target.host}\u0000${target.ownerRepo}\u0000${target.pr}\u0000${target.commitId}\u0000${target.marker}`)
+    .digest("hex").slice(0, 16);
+  const scope = harnessRoot === undefined ? createHash("sha256").update(context.cwd).digest("hex").slice(0, 16) : "harness";
   const dir = harnessRoot === undefined
     ? path.join(os.tmpdir(), "mstar-review-publications", scope)
     : path.join(harnessRoot, ".publications");
-  const file = path.join(dir, `${ownerRepo.replace(/[^A-Za-z0-9._-]+/g, "-")}-${pr}-${commitId.slice(0, 12)}-${createHash("sha256").update(marker).digest("hex").slice(0, 16)}.json`);
+  const file = path.join(dir, `${target.ownerRepo.replace(/[^A-Za-z0-9._-]+/g, "-")}-${target.pr}-${target.commitId.slice(0, 12)}-${identity}.json`);
   return {
     path: file,
     authoritative: harnessRoot !== undefined,
@@ -615,7 +619,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext, com
       // second review could be sent.
       const marker = `<!-- mstar-review:${plan.commitId}:${createHash("sha256").update(JSON.stringify({ body: plan.body, comments: plan.inlineComments })).digest("hex").slice(0, 32)} -->`;
       const publishedBody = `${plan.body.trimEnd()}\n\n${marker}`;
-      const receipt = publicationReceipt(context, plan.ownerRepo, plan.pr, plan.commitId, marker);
+      const receipt = publicationReceipt(context, { provider: providerId, host: plan.host, ownerRepo: plan.ownerRepo, pr: plan.pr, commitId: plan.commitId, marker });
       const publication = await resolvePublicationState({
         recorded: receipt.read(), replay: input.replay, publisher, command, plan, owner, repo, marker, context, receipt,
         provider: providerId, findings: input.findings,

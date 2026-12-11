@@ -1235,6 +1235,11 @@ describe("mstar pr-review post — 422 fallback (fix round)", () => {
       '  printf \'{"url":"https://github.com/own/repo/pull/9","headRefOid":"%s"}\' "$GH_MOCK_HEAD_SHA"',
       "  exit 0",
       "fi",
+      "# The publication replay check reads the review list (GET); it must not be",
+      "# mistaken for the POST, recorded as a call, or consume a payload slot.",
+      'case "$2" in',
+      '  *"/reviews?per_page="*) printf \'[]\'; exit 0 ;;',
+      "esac",
       "# POST path: FIRST POST records argv/captures payload then fails as scripted;",
       "# the single allowed RETRY captures payload-2 and SUCCEEDS.",
       'echo "$@" >> "$GH_MOCK_CALLS_FILE"',
@@ -1277,6 +1282,10 @@ describe("mstar pr-review post — 422 fallback (fix round)", () => {
       expect(result.exitCode).toBe(0); // fallback saved it
       const calls = readFileSync(callsFile, "utf8").trim().split("\n");
       expect(calls.length).toBe(2); // at-most-once retry: initial + exactly one fallback
+      // see packages/commands/src/families/pr-providers.ts (findReview) — the replay
+      // scan is a GET: it never reaches the POST ledger, so the recorded calls are
+      // the only review writes.
+      expect(calls.every((line) => !line.includes("/reviews?per_page="))).toBe(true);
       const firstPayload = JSON.parse(readFileSync(`${callsFile}.payload-1`, "utf8")) as { comments?: unknown[]; body?: string };
       const retryPayload = JSON.parse(readFileSync(`${callsFile}.payload-2`, "utf8")) as { comments?: unknown[]; body?: string };
       expect(firstPayload.comments).toHaveLength(1); // inline comment sent initially
@@ -1303,6 +1312,7 @@ describe("mstar pr-review post — 422 fallback (fix round)", () => {
       expect(message(result)).toContain("gh: HTTP 500: kaboom");
       const calls = readFileSync(callsFile, "utf8").trim().split("\n");
       expect(calls.length).toBe(1); // no retry on non-422
+      expect(calls.every((line) => !line.includes("/reviews?per_page="))).toBe(true);
     });
   });
 });
