@@ -8,7 +8,7 @@ import { RUN_ORIGIN_ENV, ResumeRefusal, SddScriptError, cancelResumeBoundary, ch
 import type { CleanupDecision, CleanupFacts, CleanupOperationClaims, CleanupTarget, RunOrigin, RunResourceContext, RunResumeHandle, RunSupervision, ResumeRefusalCode, SddExecutionContext } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
-import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
+import type { CommandDefinition, CommandEnvelope, CommandRequirement, InvocationContext } from "../types.js";
 import { refusalEnvelope } from "../envelope.js";
 import type { ProcessResult } from "../effects/process.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
@@ -28,15 +28,14 @@ const execInput = z.object({
   task: execTaskSchema.optional(),
   operation: z.string().refine((value) => value.trim() !== "", "must be a non-empty string").optional(),
   taskReview: z.enum(["selected", "none"]).optional(),
-}).superRefine((value, ctx) => {
-  if ((value.task === undefined) === (value.operation === undefined)) return;
-  // see skills/mstar-sdd/references/file-handoffs.md (Bound child launch) - a recorded attempt needs both halves or resume can reconcile neither.
-  ctx.addIssue({
-    code: "custom",
-    path: [value.task === undefined ? "operation" : "task"],
-    message: "a resumable launch pairs --task <n> with --operation <id>; pass both, or neither for a launch that records no unit attempt",
-  });
-}) as z.ZodType<Input>;
+}).strict() as z.ZodType<Input>;
+// see skills/mstar-sdd/references/file-handoffs.md (Bound child launch) - a recorded attempt needs both halves or resume can reconcile neither; stating them as requirements reports them with any independent missing field in one envelope.
+const execRequirements: readonly CommandRequirement[] = (["cli", "mcp"] as const).flatMap((route) => [
+  { name: "task", ownership: "caller" as const, route, required: true, condition: { field: "operation", present: true } },
+  { name: "operation", ownership: "caller" as const, route, required: true, condition: { field: "task", present: true } },
+  { name: "task", ownership: "caller" as const, route, required: true, condition: { field: "taskReview", present: true } },
+  { name: "operation", ownership: "caller" as const, route, required: true, condition: { field: "taskReview", present: true } },
+]);
 const cleanupInput = z.object({ workflow: z.string(), harness: z.string().optional(), apply: z.boolean().optional(), remote: z.boolean().optional(), worktree: cleanupWorktreeSchema.optional(), allWorkflows: z.boolean().optional(), verbose: z.boolean().optional() }) as z.ZodType<Input>;
 const prepareObject = z.object({ pr: z.string().optional(), branch: z.string().optional(), diff: z.boolean().optional(), workingTree: z.boolean().optional(), commit: z.string().optional(), targetPath: z.string().optional() });
 const setupInput = prepareObject as unknown as z.ZodType<Input>;
@@ -157,7 +156,7 @@ function resumeRefusalRecovery(code: ResumeRefusalCode): string {
 }
 
 function definitions(): readonly CommandDefinition[] {
-  const make = (id: string, input: z.ZodType<Input>, args: CommandDefinition["cli"]["arguments"], options: CommandDefinition["cli"]["options"], effects: CommandDefinition["effects"], description: string, execute: (input: Input, context: InvocationContext) => Promise<CommandEnvelope>): CommandDefinition<Input, unknown> => ({
+  const make = (id: string, input: z.ZodType<Input>, args: CommandDefinition["cli"]["arguments"], options: CommandDefinition["cli"]["options"], effects: CommandDefinition["effects"], description: string, execute: (input: Input, context: InvocationContext) => Promise<CommandEnvelope>, requirements?: readonly CommandRequirement[]): CommandDefinition<Input, unknown> => ({
     id,
     cli: { path: id === "pr-review.worktree-setup" ? ["pr-review", "worktree-setup"] : id.split(".").map((part) => part.replace("-", " ")).flatMap((part) => part.split(" ")), aliases: [], arguments: args, options },
     input,
@@ -166,6 +165,7 @@ function definitions(): readonly CommandDefinition[] {
       : id === "worktree.cleanup"
         ? { payloads: { worktree: { schema: cleanupWorktreeSchema } } }
         : {}),
+    ...(requirements === undefined ? {} : { requirements }),
     output: commandEnvelopeSchema,
     effects,
     description,
@@ -261,7 +261,7 @@ function definitions(): readonly CommandDefinition[] {
         }
         return failure("sdd.exec", error, invocation);
       }
-    }),
+    }, execRequirements),
     make("worktree.cleanup", cleanupInput, [], [{ key: "workflow", flags: "--workflow <id>", required: false }, { key: "harness", flags: "--harness <path>", required: false }, { key: "apply", flags: "--apply", required: false }, { key: "remote", flags: "--remote", required: false }, { key: "worktree", flags: "--worktree <path...>", required: false, variadic: true }, { key: "allWorkflows", flags: "--all-workflows", required: false }, { key: "verbose", flags: "--verbose", required: false }], ["read", "write", "process"], "Plan and optionally execute guarded worktree/branch cleanup. Dry-run by default; apply uses ownership, merge-evidence, active-lease, checked-out, foreign, dirty, locked, and non-terminal protections.", async (input, invocation) => {
       try {
         if (!input.workflow) throw new SddScriptError("usage: worktree cleanup --workflow <id>", 2);

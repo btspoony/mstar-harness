@@ -595,6 +595,50 @@ describe("mstar sdd check-context — gate one action seam (spec A3)", () => {
   });
 });
 
+describe("mstar sdd checkpoint — foreign flag aggregation", () => {
+  test("a sibling flag and the missing fields share one usage envelope", () => {
+    const result = runCli(["sdd", "checkpoint", "--reset"]);
+    expect(result.exitCode).toBe(2);
+    const envelope = expectUsageDiagnostic(result, "reset");
+    const paths = (envelope.details?.diagnostics ?? []).map((diagnostic) => diagnostic.path);
+    expect(paths).toEqual(expect.arrayContaining(["context", "phase"]));
+  });
+
+  test("every foreign flag and the missing fields share one usage envelope", () => {
+    const result = runCli(["sdd", "checkpoint", "--reset", "--reconciled"]);
+    expect(result.exitCode).toBe(2);
+    const envelope = expectUsageDiagnostic(result, "reset");
+    const paths = (envelope.details?.diagnostics ?? []).map((diagnostic) => diagnostic.path);
+    expect(paths).toEqual(expect.arrayContaining(["reset", "reconciled", "context", "phase"]));
+  });
+
+  test("a short foreign flag keeps its spelling", () => {
+    const result = runCli(["sdd", "checkpoint", "-n"]);
+    expect(result.exitCode).toBe(2);
+    const envelope = expectUsageDiagnostic(result, "-n");
+    const diagnostic = (envelope.details?.diagnostics ?? []).find((entry) => entry.path === "-n");
+    expect(diagnostic).toMatchObject({ code: "commander.unknownOption", received: "-n" });
+  });
+
+  test("a sibling option's operand is not the selected action's positional", () => {
+    const result = runCli(["sdd", "task-brief", "--kind", "artifact"]);
+    expect(result.exitCode).toBe(2);
+    const envelope = expectUsageDiagnostic(result, "kind");
+    const paths = (envelope.details?.diagnostics ?? []).map((diagnostic) => diagnostic.path);
+    expect(paths).toEqual(expect.arrayContaining(["kind", "planFile", "taskNumber"]));
+  });
+
+  test("an inline sibling value does not consume the following positionals", () => {
+    const result = runCli(["sdd", "task-brief", "--kind=artifact", join(tmpdir(), "plan.md"), "1"]);
+    expect(result.exitCode).toBe(2);
+    const envelope = JSON.parse(result.stdout) as {
+      details?: { diagnostics?: Array<{ code: string; path?: string }> };
+    };
+    expect(envelope.details?.diagnostics).toHaveLength(1);
+    expect(envelope.details?.diagnostics?.[0]?.code).toBe("commander.unknownOption");
+  });
+});
+
 describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
   test("help advertises --context and the literal argv placement after --", () => {
     const result = runExec(["sdd", "exec", "--help"]);

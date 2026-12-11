@@ -15,7 +15,7 @@ The CLI publishes each command's owning skill itself: a refusal envelope carries
 | Update progress; capture findings on this plan as linked issues; close one with its disposition | `mstar plan progress`, `mstar plan issue-add`, `mstar plan issue-close` |
 | Record Done directly from QC/PM Acceptance and declared-route proof | `mstar plan complete` |
 | Register a standalone plan workflow; record delivery evidence | `mstar workflow register`, `mstar workflow evidence` |
-| Register an iteration workflow | `mstar iteration register` |
+| Run/register an iteration one-shot; read its authored and execution status; query the phase gate; check push cadence | `mstar iteration run`, `mstar iteration status`, `mstar iteration next`, `mstar iteration push-check` |
 | Close one finished lifecycle (terminal workflow state + root unregister in the current authority) | `mstar status workflow-close` |
 | Return a `failed`/`stopped` lifecycle to `running` on the same id under explicit operator authorization (`completed` is never reopened) | `mstar workflow reopen` |
 | Validate a coordination document before trusting or replacing it | `mstar status validate` |
@@ -30,9 +30,9 @@ The CLI publishes each command's owning skill itself: a refusal envelope carries
 | Select a round's QC seats from its mode, declared risks/handoffs or a tri override; check a reviewer list against the selection | `mstar review seats` |
 | Check workflow-entry facts (branch anchors, main residency, delivery checkout cleanliness, delivery merge lease) or the L1 / L2 pre-dispatch worktree topology | `mstar worktree check` (L1 per-plan gains the lease fact; `--entry` is the workflow-level form) |
 | Assert QC / PM Acceptance checkout alignment across seat files | `mstar worktree qc-alignment` |
+| Register the workflow's dedicated delivery checkout or an operation checkout (never creates one) | `mstar worktree register` |
 | Post-merge worktree and branch cleanup (dry-run first) | `mstar worktree cleanup` |
 | SDD helpers: workspace, brief, branch diff package, bound launch | `mstar sdd workspace`, `mstar sdd task-brief`, `mstar sdd review-package`, `mstar sdd check-context`, `mstar sdd exec` |
-| Evaluate a phase-transition gate; probe push cadence | `mstar iteration gate`, `mstar iteration push-cadence` |
 | Resolve the harness / plan / SDD / workflow / project / specs / knowledge / adr dirs; check that resolved result paths are committable and process state stays in the control root | `mstar path resolve`, `mstar path check` |
 | Read/export or mutate issues in `{HARNESS_DIR}/store.db` (`add` / `list` / `show` / `occurrence` / `triage` / `close` / `move` / `waive` / `duplicate` / `supersede` / `link` / `export`) | `mstar issue …` |
 | Serve the read-only local dashboard (issues, execution views, issue-flow chart) on `127.0.0.1` | `mstar dashboard` |

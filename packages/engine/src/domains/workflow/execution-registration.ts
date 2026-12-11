@@ -15,6 +15,7 @@ import {
   assertActiveExecutionAuthority,
   assertExecutionToken,
   executionRootTokenOf,
+  readCommittedOperationRow,
   readOperationReplay,
   resolveCreateWorkflow,
   semanticRequestHash,
@@ -27,6 +28,7 @@ import {
   type ExecutionTransaction,
 } from "./execution-store.js";
 import { selectSemanticFields, type SemanticSelection } from "../../kernel/recovery-intent.js";
+import { readExecution as withExecutionReadTransaction } from "../../kernel/uow.js";
 import { createHash } from "node:crypto";
 import { derivePlanRegistration, stableJson } from "./workflow.js";
 
@@ -115,6 +117,43 @@ function registrationReplayForms(
     forms.push({ hash: candidate.hash, request: candidate.request });
   }
   return forms;
+}
+
+/** see docs/specs/architecture/store-authority.md - a registration retry is a lookup of the committed receipt under the
+ * CURRENT intent's own fingerprint: only the same intent (policy, anchors, rows, plans and cursor) replays; a changed
+ * intent or another workflow behind the same id is a conflict. Nothing is submitted and nothing is written.
+ */
+export type RegistrationRetryLookup =
+  | { kind: "absent" }
+  | { kind: "conflict" }
+  | { kind: "match"; receipt: RegistrationReceipt };
+
+export async function lookupRegistrationRetry(
+  context: ExecutionContext,
+  request: Omit<RegistrationRequest, "operationId"> & { operationId?: string },
+): Promise<RegistrationRetryLookup> {
+  const identity = canonicalRegistrationIdentity({
+    ...request,
+    operationId: request.operationId ?? derivedOperationId({ actor: request.actor, workflow: request.workflow }),
+  });
+  const hashes = registrationReplayForms(context.caller, identity).map((form) => form.hash);
+  return withExecutionReadTransaction(context, (tx) => {
+    const recorded = readCommittedOperationRow(tx, identity.operationId);
+    if (recorded === null) return { kind: "absent" };
+    let stored: unknown;
+    try { stored = JSON.parse(recorded.resultJson); } catch { return { kind: "absent" }; }
+    const data = isPlainObject(stored) && isPlainObject(stored.data) ? stored.data : null;
+    const registrationShaped = data !== null && Object.keys(data).sort().join(",") === "operationId,workflowId";
+    // see docs/specs/architecture/store-authority.md — an id committed by a phase receipt is not this lookup's conflict: the phase route replays it.
+    if (!registrationShaped) return { kind: "absent" };
+    if (recorded.workflowId !== identity.workflow.workflowId || !hashes.includes(recorded.requestHash)) {
+      return { kind: "conflict" };
+    }
+    if (data.operationId !== identity.operationId || data.workflowId !== identity.workflow.workflowId) {
+      return { kind: "conflict" };
+    }
+    return { kind: "match", receipt: { operationId: identity.operationId, workflowId: identity.workflow.workflowId } };
+  });
 }
 
 /** see docs/specs/architecture/store-authority.md - The operation id a registration derives from its intent: the intent's stable form, hashed. */

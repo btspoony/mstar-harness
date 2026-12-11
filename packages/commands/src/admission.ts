@@ -192,6 +192,14 @@ type AdmittedBindings = Readonly<{
   stdinText?: string;
 }>;
 
+// see packages/commands/src/admission.ts (admitCommandInput) - one predicate for the requirements that carry a conditional or alternative fact, so an admission refusal and a handler-returned usage/refused envelope publish the same conditional contract list.
+function carriesConditionalRequirement(entry: CommandRequirement): boolean {
+  return entry.condition !== undefined
+    || entry.forbiddenWhen !== undefined
+    || entry.alternatives !== undefined
+    || entry.allowedValues !== undefined;
+}
+
 /** see docs/specs/architecture/agent-navigation.md — Execute one admission-produced capability, retaining the definition's own execution outcome. */
 async function runAdmitted(bindings: AdmittedBindings, context: InvocationContext): Promise<CommandEnvelope> {
   const { definition, contract, data, required, sessionId } = bindings;
@@ -212,9 +220,7 @@ async function runAdmitted(bindings: AdmittedBindings, context: InvocationContex
           required,
           defaults: contract.defaults,
           requirements: contract.requirements,
-          conditionalRequirements: contract.requirements.filter((entry) =>
-            entry.condition !== undefined || entry.alternatives !== undefined || entry.allowedValues !== undefined
-          ),
+          conditionalRequirements: contract.requirements.filter(carriesConditionalRequirement),
         },
       };
     }
@@ -353,6 +359,23 @@ export function admitCommandInput(
     const expected = entry.allowedValues.map((allowed) => JSON.stringify(allowed)).join(" | ");
     return [{ path: entry.name, code: "not_allowed", message: `${entry.name} must be one of ${expected}`, expected, received: safeReceivedValue(value) }];
   });
+  const forbiddenFacts = new Set<string>();
+  const forbiddenDiagnostics = contract.requirements.flatMap((entry) => {
+    if (entry.forbiddenWhen === undefined || !inputConditionMatches(entry.forbiddenWhen, effectiveRecord)) return [];
+    const value = effectiveRecord[entry.name];
+    if (value === undefined) return [];
+    const fact = JSON.stringify([entry.name, entry.forbiddenWhen]);
+    if (forbiddenFacts.has(fact)) return [];
+    forbiddenFacts.add(fact);
+    const when = `${entry.forbiddenWhen.field}${entry.forbiddenWhen.equals !== undefined ? `=${JSON.stringify(entry.forbiddenWhen.equals)}` : entry.forbiddenWhen.present === false ? " is absent" : " is present"}`;
+    return [{
+      path: entry.name,
+      code: "not_allowed",
+      message: `${entry.name} must not be supplied when ${when}`,
+      expected: "absent",
+      received: safeReceivedValue(value),
+    }];
+  });
   const alternativeGroups = new Set<string>();
   const alternativeDiagnostics = contract.requirements.flatMap((entry) => {
     const alternatives = entry.alternatives;
@@ -363,7 +386,11 @@ export function admitCommandInput(
     alternativeGroups.add(signature);
     const selected = alternatives.members.filter((member) => {
       const value = effectiveRecord[member.name];
-      return member.whenTrue === true ? value === true : value !== undefined;
+      if (member.whenTrue === true) return value === true;
+      // see packages/commands/src/families/validation.ts (rolesDirectRequirements) - an empty list is absent for selection, but present for exclusivity.
+      return alternatives.cardinality === "at-most-one"
+        ? value !== undefined
+        : value !== undefined && !(Array.isArray(value) && value.length === 0);
     });
     const invalid = alternatives.cardinality === "exactly-one" ? selected.length !== 1
       : alternatives.cardinality === "at-least-one" ? selected.length === 0 : selected.length > 1;
@@ -374,11 +401,9 @@ export function admitCommandInput(
     const received = selected.map((member) => `${member.name}${member.whenTrue === true ? "=true" : ""}`).join(" | ") || "none";
     return [{ path: members.join("|"), code: alternatives.cardinality === "at-most-one" ? "exclusive" : "alternative-required", message: `${expected}; received ${received}`, expected, received }];
   });
-  const allDiagnostics = [...diagnostics, ...requiredDiagnostics, ...allowedValueDiagnostics, ...alternativeDiagnostics, ...selectorDiagnostic];
-  const conditionalRequirementFacts = contract.requirements.filter((entry) =>
-    entry.condition !== undefined || entry.alternatives !== undefined || entry.allowedValues !== undefined
-  );
-  if (!parsed.success || missing.length > 0 || allowedValueDiagnostics.length > 0 || alternativeDiagnostics.length > 0 || selectorInvalid) {
+  const allDiagnostics = [...diagnostics, ...requiredDiagnostics, ...forbiddenDiagnostics, ...allowedValueDiagnostics, ...alternativeDiagnostics, ...selectorDiagnostic];
+  const conditionalRequirementFacts = contract.requirements.filter(carriesConditionalRequirement);
+  if (!parsed.success || missing.length > 0 || forbiddenDiagnostics.length > 0 || allowedValueDiagnostics.length > 0 || alternativeDiagnostics.length > 0 || selectorInvalid) {
     const first = allDiagnostics[0];
     const facts = first?.path === undefined || first.expected === undefined || first.received === undefined
       ? undefined

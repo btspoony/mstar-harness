@@ -52,6 +52,8 @@ export type CommandRequirement = Readonly<{
   constraint?: string;
   required?: boolean;
   condition?: Readonly<{ field: string; present?: boolean; equals?: string | boolean | number }>;
+  // see packages/commands/src/admission.ts (forbiddenDiagnostics) — the field must be absent when this condition holds; the check reads the same record as `required`, so a mode contradiction refuses in the one usage envelope even when the field's own type is malformed.
+  forbiddenWhen?: Readonly<{ field: string; present?: boolean; equals?: string | boolean | number }>;
   allowedValues?: readonly CommandRequirementPrimitive[];
   alternatives?: Readonly<{
     cardinality: CommandRequirementCardinality;
