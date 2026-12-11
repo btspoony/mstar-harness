@@ -751,7 +751,19 @@ describe("the independent-review regressions", () => {
     }
     const status = await executeCommand("plan.status", { plan: PLAN, harness: world.harness }, { ...context(), cwd: world.base });
     expect(status).toMatchObject({ status: "refused", code: "store.corrupt" });
-    if (status.status === "refused") expect(String(status.recovery ?? "")).not.toContain("retry mstar plan status");
+    if (status.status === "refused") {
+      const recovery = String((status.details as { recovery?: unknown } | undefined)?.recovery ?? "");
+      expect(recovery).toContain("Preserve the store.db exactly where it is");
+      expect(recovery).not.toContain("retry mstar plan status");
+    }
+    const empty = join(world.base, "uninitialized");
+    mkdirSync(join(empty, ".mstar"), { recursive: true });
+    const inactive = await executeCommand("plan.status", { plan: PLAN, harness: join(empty, ".mstar") }, { ...context(), cwd: empty });
+    expect(inactive).toMatchObject({ status: "refused" });
+    if (inactive.status === "refused") {
+      expect(inactive.code).toBe("store.not-initialized");
+      expect(String((inactive.details as { recovery?: unknown } | undefined)?.recovery ?? "")).toContain("Restore the store file");
+    }
   });
 
   test("plan.prepare and plan.progress publish only their consumed fields", async () => {

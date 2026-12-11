@@ -9,7 +9,7 @@ import { decodeExecutionSessionRef, derivePlanRegistration, readExecutionAuthori
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import { getExecutionLedgerCommandDefinitions } from "./execution-ledgers.js";
 import { getSessionCommandDefinitions } from "./session.js";
-import { getStatusCommandDefinitions } from "./status.js";
+import { authorityRecoveryHint, getStatusCommandDefinitions } from "./status.js";
 import { executePlan, completionEvidenceSchema } from "./plan.js";
 import { executeWorkflow } from "./workflow.impl.js";
 import type { WorkflowInput } from "./workflow.js";
@@ -18,7 +18,7 @@ import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../t
 
 function statusReadRecovery(code: string): string {
   if (code === "coordination.workflow-not-found") return "Read the registered workflows with mstar status validate, then pass the owning --workflow and --plan.";
-  if (code.startsWith("store.") || code === "execution.not-active") return "Repair the execution store with mstar status validate before reading plan status; retrying an unchanged corrupt store cannot succeed.";
+  if (code.startsWith("store.") || code === "execution.not-active") return authorityRecoveryHint(code);
   return "Correct the store or runtime condition with mstar status validate, then retry mstar plan status --plan <plan-id>.";
 }
 
