@@ -3,11 +3,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import { lintIterationCompass } from "@mstar-harness/engine/lint";
-import { evaluatePhaseGate, evaluatePostMergeCloseFromExecutionAuthority, parseCompassFrontmatterText, pushCadenceProbe, readExecutionState, readRegisteredWorkflowFromExecutionAuthority } from "@mstar-harness/engine/workflow";
+import { evaluatePhaseGate, parseCompassFrontmatterText, pushCadenceProbe, readExecutionState, readRegisteredWorkflowFromExecutionAuthority } from "@mstar-harness/engine/workflow";
 import type { PhaseGateResult, WorkflowSnapshot } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import { refusalEnvelope } from "../envelope.js";
-import { resolveCliPath } from "../host-health.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 
 /**
