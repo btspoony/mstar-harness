@@ -83,7 +83,7 @@ describe("lazy family registry agrees with the canonical catalogue", () => {
     // family must surface its ids as `unrouted`, not as a silent remainder.
     const withoutPlan = Object.fromEntries(Object.entries(commandFamilyLoaders).filter(([family]) => family !== "plan"));
     const gaps = await routingGaps(withoutPlan);
-    expect(gaps.unrouted).toEqual(expect.arrayContaining(["plan.bind", "plan.progress"]));
+    expect(gaps.unrouted).toEqual(expect.arrayContaining(["plan.prepare", "plan.progress"]));
     expect(gaps.phantom).toEqual([]);
 
     // see packages/commands/src/definitions.ts (getCommandDefinitions): a route

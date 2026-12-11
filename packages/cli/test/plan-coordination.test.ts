@@ -16,7 +16,7 @@ import { readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { receiptStable, runCli, writeFixtureRepoId } from "./harness";
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";
 
-const WF = "wf-plan-coordination", PLAN = "plan-coordination", SESSION = "coord-plan-coordination";
+const PLAN = "plan-coordination", WF = PLAN, SESSION = "coord-plan-coordination";
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 interface Fixture { root: string; harness: string; context: StoreContext; worktree: string }
@@ -44,21 +44,17 @@ function cli(args: string[], f: Fixture, caller?: ExecutionIdentity): Result {
   return { code: exitCode, stdout, stderr, json };
 }
 async function register(f: Fixture, wf = WF, id = PLAN, title = "Plan coordination", branch = "feature/plan-coordination"): Promise<void> {
-  const file = `plans/${id}.md`; write(join(f.harness, file), planFrontMatter(id, `# ${title}
+  const file = join(f.harness, "plans", `${id}.md`); write(file, planFrontMatter(id, `# ${title}
 `));
-  const before = await readExecutionAuthority(f.context); const session = wf === WF ? SESSION : "peer-coordinator";
-  const result = cli(["workflow", "register", "--workflow", wf, "--plan-id", id, "--plan-title", title, "--plan-file", file,
-    "--delivery-kind", "development", "--branch-source", branch, "--branch-target", "main", "--expect", before.token,
+  const session = wf === WF ? SESSION : "peer-coordinator";
+  const result = cli(["plan", "run", "--plan-file", file,
+    "--delivery-kind", "development", "--branch-base", "main", "--branch-work", branch, "--branch-target", "main",
     "--operation", `register-${wf}`, "--harness", f.harness], f, identity(session, wf));
   expect(result.code, result.stdout).toBe(0);
 }
 async function token(f: Fixture, wf = WF, id = PLAN): Promise<string> { return (await readExecutionAuthority(f.context, { workflowId: wf, planId: id })).token; }
 async function bind(f: Fixture, who = identity()): Promise<Result> {
-  const state = await readExecutionAuthority(f.context);
-  if (!("workflows" in state.data)) throw new Error("workflow authority missing");
-  const row = state.data.workflows.find((item) => item.state.id === who.workflowId);
-  if (!row) throw new Error("workflow row missing");
-  return cli(["plan", "bind", "--workflow", who.workflowId, "--expect", row.workflowToken,
+  return cli(["workflow", "resume", "--workflow", who.workflowId,
     "--operation", `bind-${who.sessionId}`, "--harness", f.harness], f, who);
 }
 function prepareArgs(f: Fixture, id: string, path: string, branch: string, expectToken: string, op: string): string[] {
@@ -164,7 +160,7 @@ describe("mstar plan — ACTIVE coordinator operations", () => {
       "--disposition", "resolved", "--file", evidence, "--expect-issue", String(revision), "--expect", await token(f, wf, id), "--operation", op, "--harness", f.harness];
     const stale = cli(await close(PLAN, WF, Number(issue.revision) + 1, "stale-close"), f, identity());
     expect(stale.code).toBe(1); expect(stale.json.code).toBe("issue.revision-conflict"); expect((await issues(f))[0]!.disposition).toBe("open");
-    const peerWorkflow = "wf-plan-coordination-peer", peerPlan = "plan-coordination-peer", peerPath = join(f.root, "peer-feature");
+    const peerPlan = "plan-coordination-peer", peerWorkflow = peerPlan, peerPath = join(f.root, "peer-feature");
     execFileSync("git", ["worktree", "add", "-q", "-b", "feature/plan-coordination-peer", peerPath], { cwd: f.root });
     await register(f, peerWorkflow, peerPlan, "Peer plan", "feature/plan-coordination-peer");
     const peer = identity("peer-coordinator", peerWorkflow); expect((await bind(f, peer)).code).toBe(0);
@@ -174,7 +170,7 @@ describe("mstar plan — ACTIVE coordinator operations", () => {
   test("ACTIVE authority binds with the acquired identity and refuses retired verbs", async () => {
     const f = await fixture(); await register(f);
     // see packages/commands/src/families/plan.ts (bind takes the acquired identity; no ceremony flag is part of the shape)
-    const acquired = cli(["plan", "bind", "--workflow", WF, "--session-id", "legacy"], f); expect(acquired.json.status).not.toBe("usage");
+    const acquired = cli(["workflow", "resume", "--workflow", WF, "--session-id", "legacy"], f); expect(acquired.json.status).not.toBe("usage");
     const retired = cli(["plan", "handoff"], f, identity()); expect(retired.code).not.toBe(0); expect(retired.stdout + retired.stderr).toMatch(/unknown|retired|usage/i);
   });
   test("retired workflow verbs are absent from CLI help", () => {

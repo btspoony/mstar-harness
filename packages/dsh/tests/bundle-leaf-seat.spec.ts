@@ -117,10 +117,10 @@ describe('packed dsh artifact — leaf-seat refusal without the private commands
       // (d) Both leaf-seat shapes are refused with the seat cause, and the
       // refusal names the command that belongs to the coordinating session.
       for (const header of [{ origin: 'subagent' }, { delegationDepth: 1 }]) {
-        const decision = await ctx.waterfall('tools/pre-execute', foldedCall('complete', header), defaultAllow)
+        const decision = await ctx.waterfall('tools/pre-execute', foldedCall('done', header), defaultAllow)
         if (decision.kind !== 'deny') throw new Error(`expected a leaf-seat denial, got ${decision.kind}`)
         expect(decision.reason).toContain('leaf-seat.coordinator-action')
-        expect(decision.reason).toContain('plan.complete')
+        expect(decision.reason).toContain('plan.done')
       }
 
       // (e) The same packed gate allows the coordinating session on the same

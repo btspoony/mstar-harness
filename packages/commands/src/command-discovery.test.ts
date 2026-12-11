@@ -223,7 +223,7 @@ describe("command discovery", () => {
         alternatives: expect.objectContaining({ cardinality: "at-most-one" }),
       }),
     ]));
-    const seatEnvelope = await executeCommand("schema", { command: "pr-review.seat-prompt" }, context());
+    const seatEnvelope = await executeCommand("schema", { command: "review.seat-prompt" }, context());
     if (seatEnvelope.status !== "ok") throw new Error(`expected schema result, got ${seatEnvelope.status}`);
     const seatData = seatEnvelope.data as { kind: "command"; descriptor: { input: Record<string, unknown> } };
     expect(seatData.descriptor.input["x-mstar-requirements"]).toEqual(expect.arrayContaining([
@@ -232,20 +232,20 @@ describe("command discovery", () => {
     ]));
   });
 
-  test("plan.complete publishes the delivery group as JSON Schema dependentRequired", async () => {
-    const envelope = await executeCommand("schema", { command: "plan.complete" }, context());
+  test("plan.done requires its evidence file and still publishes the optional delivery group", async () => {
+    const envelope = await executeCommand("schema", { command: "plan.done" }, context());
     if (envelope.status !== "ok") throw new Error(`expected schema result, got ${envelope.status}`);
     const { descriptor } = (envelope.data as { kind: "command"; descriptor: {
       input: Record<string, unknown>;
       cli: { options: readonly { key: string; help?: string }[] };
     } });
-    expect(descriptor.input.dependentRequired).toEqual({
-      deliveryBaseSha: ["deliveryResultSha", "deliveryLayerRef"],
-      deliveryResultSha: ["deliveryBaseSha", "deliveryLayerRef"],
-      deliveryLayerRef: ["deliveryBaseSha", "deliveryResultSha"],
-    });
-    const help = descriptor.cli.options.find((option) => option.key === "deliveryBaseSha")?.help ?? "";
-    expect(help).toContain("omitting all three is valid only on a non-iteration route");
+    // The successor evidence contract makes the file mandatory and leaves the
+    // delivery triple optional, so no dependency group is published any more.
+    expect(descriptor.input.required).toEqual(expect.arrayContaining(["file"]));
+    expect(descriptor.input.dependentRequired).toBeUndefined();
+    for (const key of ["deliveryBaseSha", "deliveryResultSha", "deliveryLayerRef"]) {
+      expect(descriptor.cli.options.some((option) => option.key === key)).toBe(true);
+    }
   });
 
   test("payload selector stays a distinct supported selector", async () => {

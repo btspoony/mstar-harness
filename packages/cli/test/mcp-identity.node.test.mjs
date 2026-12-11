@@ -45,7 +45,7 @@ const CLI_ENTRY = join(CLI_ROOT, "dist", "mstar-harness.js");
 
 assert.ok(existsSync(CLI_ENTRY), `built CLI bundle missing: ${CLI_ENTRY} (run the package build first)`);
 
-const WORKFLOW_ID = "wf-t4-omp-identity";
+const WORKFLOW_ID = "20261004-t4-omp-plan"; // a plan workflow is named by its plan document id
 const PLAN_ID = "20261004-t4-omp-plan";
 
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";
@@ -217,11 +217,12 @@ test("T4: stdio MCP chain - identity-free shared connection, per-call injected i
     // The published surface is one tool per command family, selected by
     // `action`; the family's enum lists the actions the injector relies on.
     const actionsOf = (name) => byName.get(name)?.inputSchema.properties?.action?.enum ?? [];
-    assert.ok(actionsOf("mstar_workflow").includes("register"), "mstar_workflow advertises register");
-    for (const action of ["bind", "prepare", "progress"]) {
+    assert.ok(actionsOf("mstar_workflow").includes("resume"), "mstar_workflow advertises resume");
+    assert.equal(actionsOf("mstar_workflow").includes("register"), false, "the retired register action is not advertised");
+    for (const action of ["run", "prepare", "progress"]) {
       assert.ok(actionsOf("mstar_plan").includes(action), `mstar_plan advertises ${action}`);
     }
-    assert.ok(actionsOf("mstar_worktree").includes("check"), "mstar_worktree advertises check");
+    assert.ok(actionsOf("mstar_worktree").includes("verify"), "mstar_worktree advertises verify");
     // sessionId-capable schemas declare the parameter.
     for (const name of ["mstar_workflow", "mstar_plan"]) {
       assert.ok(
@@ -231,38 +232,32 @@ test("T4: stdio MCP chain - identity-free shared connection, per-call injected i
     }
     assert.equal(byName.has("mstar_lease"), false, "retired lease family is not exposed; use worktree check");
 
-    // --- register: NO sessionId anywhere on this call ------------------------
-    const rootToken = await tokenOf(fixture.harness, {});
-    const registered = await callTool(server, "mstar_workflow", {
-      action: "register",
-      workflow: WORKFLOW_ID,
-      planId: PLAN_ID,
-      planTitle: PLAN_TITLE,
-      planFile: `plans/${PLAN_ID}.md`,
+    // --- register: the plan document is the identity authority ---------------
+    const registered = await callTool(server, "mstar_plan", {
+      action: "run",
+      planFile: `${fixture.harness}/plans/${PLAN_ID}.md`,
       deliveryKind: "development",
-      branchSource: BRANCH,
+      branchWork: BRANCH,
       branchTarget: "main",
-      expect: rootToken,
       operation: "register-1",
       harness: fixture.harness,
-    }, "workflow register");
-    assert.equal(registered.data.workflowId, WORKFLOW_ID);
-    // The authority's own creator column: NULL, not synthesized.
-    assert.equal(creatorOf(fixture.harness, WORKFLOW_ID), null, "register without id writes a NULL creator");
+      sessionId: NATIVE_ID,
+    }, "plan run registration");
+    assert.equal(registered.data.workflowId, PLAN_ID);
+    // The creator binds at registration; the authority records that session.
+    assert.equal(creatorOf(fixture.harness, PLAN_ID), NATIVE_ID, "registration records its creator");
 
-    // --- coordinator bind: sessionId=A adopts the unowned workflow -----------
-    const coordinatorToken = await tokenOf(fixture.harness, { workflowId: WORKFLOW_ID });
-    const bound = await callTool(server, "mstar_plan", {
-      action: "bind",
-      workflow: WORKFLOW_ID,
-      expect: coordinatorToken,
+    // --- coordinator bind: the same session id resumes its own binding -------
+    const bound = await callTool(server, "mstar_workflow", {
+      action: "resume",
+      workflow: PLAN_ID,
       operation: "bind-coordinator",
       harness: fixture.harness,
       sessionId: NATIVE_ID,
-    }, "plan bind coordinator");
-    assert.equal(bound.data.data.role, "coordinator");
-    assert.equal(bound.data.data.sessionId, NATIVE_ID, "the bind receipt reports the presenting native id");
-    assert.equal(creatorOf(fixture.harness, WORKFLOW_ID), NATIVE_ID, "adoption records the binder as creator");
+    }, "workflow resume coordinator");
+    const bindReceipt = bound.data.steps.bind.data;
+    assert.equal(bindReceipt.role, "coordinator");
+    assert.equal(bindReceipt.sessionId, NATIVE_ID, "the bind receipt reports the presenting native id");
 
     // --- prepare: the coordinator states the plan it addresses ---------------
     const prePrepareToken = await tokenOf(fixture.harness, { workflowId: WORKFLOW_ID, planId: PLAN_ID });
@@ -370,8 +365,8 @@ test("default connection: a real child publishes no identity and refuses a calle
     // opt-in that would admit it, and the claimed value is never echoed.
     const claimed = "live-coordinator-session";
     const refused = await server.request("tools/call", {
-      name: "mstar_session",
-      arguments: { action: "recover", workflow: "wf-default-identity", sessionId: claimed },
+      name: "mstar_workflow",
+      arguments: { action: "resume", workflow: "wf-default-identity", operation: "identity-probe", sessionId: claimed },
     });
     const text = (refused.result?.content ?? []).map((block) => block.text ?? "").join("\n");
     assert.equal(refused.result?.isError, true, `the call is refused:\n${text}`);

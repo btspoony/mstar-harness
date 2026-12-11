@@ -679,7 +679,7 @@ describe("prerequisite identity — coordinator recovery under an ACTIVE executi
     // The engine's recovery travels with the refusal (the adapter needs no change
     // to surface it): the fact in the message, the exact CLI route in details.
     expect(result.text).toContain("a different --session-id");
-    expect(result.details.recovery).toContain("mstar workflow resume --recover");
+    expect(result.details.recovery).toContain("mstar workflow resume --workflow");
     expect(result.details.recovery).toContain("--session-id");
   });
 

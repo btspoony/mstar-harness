@@ -308,7 +308,7 @@ describe('the shipped mstar-mcp row, launched', () => {
       const text = (refused.result?.content ?? []).map((block) => block.text ?? '').join('\n')
       expect(text).toContain('mcp.control-root-unresolved')
       expect(text).toContain('retry this call with the absolute')
-      expect(text).toContain('mstar path resolve')
+      expect(text).toContain('mstar harness paths')
       expect(text).not.toContain('pinned')
       expect(text).not.toContain('`harness`')
     } finally {
