@@ -440,13 +440,7 @@ task_budget: S
     expect(validateDocumentFrontmatter("assignment", parallel, "assignment").violations).toEqual([]);
   });
 
-  test("sdd-brief and pm-acceptance schemas", () => {
-    expect(documentSchema("sdd-brief").required.map((f) => f.name)).toEqual([
-      "plan_id",
-      "task",
-      "goal_contract_revision",
-      "satisfies",
-    ]);
+  test("pm-acceptance schema", () => {
     const acceptance = documentSchema("pm-acceptance");
     expect(acceptance.required.map((f) => f.name)).toEqual(["plan_id", "gate", "verdict", "generated_at"]);
     const verdict = acceptance.required.find((f) => f.name === "verdict");

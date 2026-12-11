@@ -53,6 +53,7 @@ import {
 import { HarnessRootRetiredError } from "../src/kernel/path.js";
 import { DocumentFrontmatterError, extractFrontmatterAndBody, parseDocumentFrontmatterEntries } from "../src/kernel/document-frontmatter.js";
 import { validateDocumentFrontmatter } from "../src/kernel/document-schema.js";
+import { planQualityBar } from "../src/kernel/plan-quality.js";
 import { planFrontMatter } from "../src/plan-frontmatter.test-support.js";
 
 const MSTAR_CONTROL_ROOT = "MSTAR_CONTROL_ROOT";
@@ -952,6 +953,106 @@ describe("taskBrief — brief front matter (plan_id / task / files)", () => {
       expect(err.message).toContain("task 1");
       expect(err.message).toContain("Satisfies:");
       expect(existsSync(file)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // see packages/engine/src/kernel/plan-quality.ts - the brief reads the same visible trace as plan admission.
+  test("an indented Satisfies line declares the ids admission reads", () => {
+    const body = ["### Task 1: indented", "", "  Satisfies: GC-1, GC-2", "", "- [ ] step", ""].join("\n");
+    const { dir, plan } = writePlan(planFrontMatter("plan-brief-fixture", body));
+    try {
+      const file = join(dir, "task-1-brief.md");
+      taskBrief(plan, 1, file);
+      const { header } = splitBrief(readFileSync(file, "utf8"));
+      expect(header.get("satisfies")).toEqual(["GC-1", "GC-2"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("an HTML comment after the ids is not part of an id", () => {
+    const body = ["### Task 1: annotated", "", "Satisfies: GC-1 <!-- the criterion this task serves -->", "", "- [ ] step", ""].join("\n");
+    const { dir, plan } = writePlan(planFrontMatter("plan-brief-fixture", body));
+    try {
+      const file = join(dir, "task-1-brief.md");
+      taskBrief(plan, 1, file);
+      const { header } = splitBrief(readFileSync(file, "utf8"));
+      expect(header.get("satisfies")).toEqual(["GC-1"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a commented-out earlier Satisfies line declares nothing", () => {
+    const body = [
+      "### Task 1: commented out",
+      "",
+      "<!--",
+      "Satisfies: GC-9",
+      "-->",
+      "Satisfies: GC-1",
+      "",
+      "- [ ] step",
+      "",
+    ].join("\n");
+    const { dir, plan } = writePlan(planFrontMatter("plan-brief-fixture", body));
+    try {
+      const file = join(dir, "task-1-brief.md");
+      taskBrief(plan, 1, file);
+      const { header } = splitBrief(readFileSync(file, "utf8"));
+      expect(header.get("satisfies")).toEqual(["GC-1"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - the brief's ids are exactly the admitted ones.
+  test("an admitted plan's brief carries the criteria admission read", () => {
+    const contract = [
+      "## Goal Contract",
+      "",
+      "### Goal",
+      "",
+      "One brief trace.",
+      "",
+      "### Target users",
+      "",
+      "Plan authors.",
+      "",
+      "### Expected behavior change",
+      "",
+      "- G1: an inline comment never joins a criterion id.",
+      "",
+      "### Non-goals",
+      "",
+      "Nothing past the trace.",
+      "",
+      "### Success signals",
+      "",
+      "- G1: admission and the brief name the same id.",
+      "",
+      "### Assumptions",
+      "",
+      "The trace parser stays shared.",
+      "",
+      "## Acceptance Criteria",
+      "",
+      "| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |",
+      "|---|---|---|---|---|---|",
+      "| AC-1 | r1 | G1 | test | N/A | The brief carries the admitted id. |",
+      "",
+    ].join("\n");
+    const body = `${contract}\n### Task 1: annotated\n\nSatisfies: AC-1 <!-- the criterion this task serves -->\n\n- [ ] step\n`;
+    const admitted = planFrontMatter("plan-brief-fixture", body, { goal_contract: "" });
+    const { dir, plan } = writePlan(admitted);
+    try {
+      expect(planQualityBar(admitted).violations).toEqual([]);
+      const file = join(dir, "task-1-brief.md");
+      taskBrief(plan, 1, file);
+      const { header } = splitBrief(readFileSync(file, "utf8"));
+      expect(header.get("satisfies")).toEqual(["AC-1"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

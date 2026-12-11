@@ -154,10 +154,10 @@ function visibleMarkdown(line: string, inComment: boolean): { text: string; inCo
  * character at least as many times as the opening run and carries no info string; a shorter run or the other marker is
  * literal text inside the fence, so a nested example cannot close the fence that contains it. */
 function closesFence(line: string, fence: { marker: string; length: number }): boolean {
-  const text = line.trim();
-  let run = 0;
-  while (text[run] === fence.marker) run++;
-  return run >= fence.length && text.slice(run).trim() === "";
+  // see docs/knowledge/conventions/plan-frontmatter-declarations.md - A closing fence is indented at most three
+  // spaces: four make an indented code block, whose marker is content.
+  const run = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
+  return run !== undefined && run[0] === fence.marker && run.length >= fence.length;
 }
 
 /** see skills/mstar-coding-behavior/references/comments.md - The heading one visible Markdown line states: its ATX level and text,
@@ -178,23 +178,45 @@ function visibleBodyLines(body: ReadonlyArray<{ line: number; text: string }>): 
   const visible: string[] = [];
   let inComment = false;
   let fence: { marker: string; length: number } | null = null;
+  let inIndentedCode = false;
   for (const item of body) {
     if (fence !== null) {
       if (closesFence(item.text, fence)) fence = null;
       visible.push("");
       continue;
     }
+    const blank = item.text.trim() === "";
+    const indented = /^(?: {4}|\t)/.test(item.text);
+    if (!inComment) {
+      // see docs/knowledge/conventions/plan-frontmatter-declarations.md - Four columns of indent open an indented
+      // code block: its lines are content and it ends at the first line indented less, so its `## Task N` is no heading.
+      if (inIndentedCode && (blank || indented)) {
+        visible.push("");
+        continue;
+      }
+      inIndentedCode = false;
+      if (!blank && indented) {
+        inIndentedCode = true;
+        visible.push("");
+        continue;
+      }
+      if (blank) {
+        visible.push("");
+        continue;
+      }
+    }
     const scanned = visibleMarkdown(item.text, inComment);
-    const text = scanned.text.trim();
-    const opening = /^(`{3,}|~{3,})/.exec(text)?.[0] ?? null;
-    if (opening !== null) {
-      fence = { marker: opening[0]!, length: opening.length };
+    // see docs/knowledge/conventions/plan-frontmatter-declarations.md - An opener is indented at most three spaces;
+    // four are an indented code block, so its marker neither opens nor closes a fence.
+    const opener = /^ {0,3}(`{3,}|~{3,})/.exec(scanned.text)?.[1];
+    if (opener !== undefined) {
+      fence = { marker: opener[0]!, length: opener.length };
       inComment = false;
       visible.push("");
       continue;
     }
     inComment = scanned.inComment;
-    visible.push(text);
+    visible.push(scanned.text.trim());
   }
   return visible;
 }
@@ -344,19 +366,42 @@ function contractGoalItems(visible: readonly string[]): string[] | null {
 
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One task block's declared criteria, read from the
  * visible `Satisfies:` line inside the block. A fenced or commented line is not a declaration. */
-type TraceTask = { name: string; satisfies: string[] | null };
+export type PlanTaskBlock = { number: number; name: string; satisfies: string[] | null; start: number; end: number };
 
-function traceTasks(visible: readonly string[]): TraceTask[] {
-  const tasks: TraceTask[] = [];
+/** The one visible trace of a plan's body: source lines numbered as the document's own, their visible Markdown text,
+ * and every task block in source order. Admission and every consumer that slices a task out of the same plan read this
+ * single parse, so an indented, commented or fenced declaration means the same thing to all of them.
+ * see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md */
+export type PlanTaskTrace = {
+  body: ReadonlyArray<{ line: number; text: string }>;
+  visible: readonly string[];
+  tasks: readonly PlanTaskBlock[];
+};
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Criterion trace over one plan text: the visible
+ * body it admits and the task blocks it traces. */
+export function planTaskTrace(planText: string): PlanTaskTrace {
+  const extraction = extractFrontmatterAndBody(planText);
+  // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md - The body opens after the front
+  // matter's closing fence, so the newline count before it is its 0-based line index.
+  const start = (planText.slice(0, planText.length - extraction.body.length).match(/\n/g) ?? []).length;
+  const texts = extraction.body.split(/\r?\n/);
+  // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md - The final record belongs to the
+  // closing newline, never to a line of its own.
+  if (texts.at(-1) === "") texts.pop();
+  const body = texts.map((text, index) => ({ line: start + index + 1, text }));
+  const visible = visibleBodyLines(body);
+  const tasks: PlanTaskBlock[] = [];
   for (let index = 0; index < visible.length; index++) {
     const line = visible[index]!;
     if (!TRACE_TASK_HEADING_RE.test(line)) continue;
     const name = atxHeading(line)?.name ?? line.replace(/^#+[ \t]+/, "").trim();
+    // see docs/knowledge/conventions/plan-frontmatter-declarations.md - A block ends where the next task begins, at
+    // whatever level that task heading is: SDD slices a brief the same way, so a nested heading opens no new task.
+    let end = index + 1;
+    while (end < visible.length && !TRACE_TASK_HEADING_RE.test(visible[end]!)) end++;
     let satisfies: string[] | null = null;
-    // see packages/engine/src/domains/workflow/sdd.ts - A block ends where the next task begins, at whatever level that
-    // task heading is: SDD slices a brief the same way, so a nested heading neither closes the task nor opens another.
-    for (let inner = index + 1; inner < visible.length; inner++) {
-      if (TRACE_TASK_HEADING_RE.test(visible[inner]!)) break;
+    for (let inner = index + 1; inner < end; inner++) {
       const match = TRACE_SATISFIES_RE.exec(visible[inner]!);
       if (match === null) continue;
       satisfies = match[1]!
@@ -365,9 +410,9 @@ function traceTasks(visible: readonly string[]): TraceTask[] {
         .filter((id) => id !== "");
       break;
     }
-    tasks.push({ name, satisfies });
+    tasks.push({ number: Number(/[0-9]+/.exec(line)![0]), name, satisfies, start: index, end });
   }
-  return tasks;
+  return { body, visible, tasks };
 }
 
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Criterion and task trace: every criterion row names
@@ -376,13 +421,13 @@ function traceTasks(visible: readonly string[]): TraceTask[] {
  * universe and a criterion table, so neither prose-only contract locks an untraced plan; only a plan with no contract
  * section keeps the trace check inert, because that contract refusal owns the fix. */
 function goalTraceViolations(
-  visible: readonly string[],
+  trace: PlanTaskTrace,
   frontmatter: string,
 ): ValidationResult[] {
-  const goals = contractGoalItems(visible);
+  const goals = contractGoalItems(trace.visible);
   if (goals === null) return [];
-  const table = compassTable(visible, "Acceptance Criteria");
-  const tasks = traceTasks(visible);
+  const table = compassTable(trace.visible, "Acceptance Criteria");
+  const tasks = trace.tasks;
   const violations: ValidationResult[] = [];
   let declaredRevision = "";
   try {
@@ -645,27 +690,20 @@ export function planQualityBar(planText: string): PlanQualityResult {
       code: schemaViolation.code.replace(/^document\.frontmatter\./, "lint.plan.frontmatter."),
     });
   }
-  const lines = planText.split(/\r?\n/);
-  let start = 0;
-  if (extraction.fenced) {
-    const prefix = planText.slice(0, planText.length - extraction.body.length);
-    start = (prefix.match(/\n/g) ?? []).length;
-  }
+  const trace = planTaskTrace(planText);
   let inFence = false;
   // see skills/mstar-coding-behavior/references/comments.md - Body lines outside fences and frontmatter: the verification-set pass reads
   // only these, so a fenced example can neither add a surface nor supply a check.
   const bodyLines: string[] = [];
-  const bodySource: Array<{ line: number; text: string }> = [];
-  for (let i = start; i < lines.length; i++) {
-    const trimmed = lines[i].trim();
-    bodySource.push({ line: i + 1, text: lines[i] });
+  for (const { line, text } of trace.body) {
+    const trimmed = text.trim();
     if (/^```/.test(trimmed) || /^~~~/.test(trimmed)) {
       inFence = !inFence;
       continue;
     }
     if (inFence) continue;
-    bodyLines.push(lines[i]);
-    const stripped = stripInlineCode(lines[i]);
+    bodyLines.push(text);
+    const stripped = stripInlineCode(text);
  // see skills/mstar-coding-behavior/references/comments.md - Negation guard: "no TBD/placeholder/TODO" asserts absence (a mention
  // of the rule), not a placeholder. A negation word earlier in the same
  // segment (split at `(`/`[`/`{`/`.`/`;`/`,`/line start) suppresses the
@@ -698,13 +736,13 @@ export function planQualityBar(planText: string): PlanQualityResult {
       token = "...";
     }
     if (token !== null) {
-      const text = trimmed.length > 80 ? `${trimmed.slice(0, 77)}...` : trimmed;
-      findings.push({ token, line: i + 1, text });
+      const excerpt = trimmed.length > 80 ? `${trimmed.slice(0, 77)}...` : trimmed;
+      findings.push({ token, line, text: excerpt });
       violations.push(
         violation(
           "medium",
           "lint.plan-quality.placeholder",
-          `placeholder token "${token}" at line ${i + 1}: "${text}"`,
+          `placeholder token "${token}" at line ${line}: "${excerpt}"`,
           "replace the placeholder with concrete content before locking the plan (mstar-artifacts/references/plan-quality-bar.md; templates/plan.main.md placeholder scan)",
         ),
       );
@@ -716,11 +754,10 @@ export function planQualityBar(planText: string): PlanQualityResult {
   if (extraction.fenced) {
     // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Contract completeness and criterion trace read one
     // visible-body scan, so a fenced example or hidden declaration can satisfy neither check.
-    const visible = visibleBodyLines(bodySource);
     violations.push(
       ...goalContractRevisionViolations(extraction.frontmatter),
-      ...goalContractSectionViolations(bodySource, visible),
-      ...goalTraceViolations(visible, extraction.frontmatter),
+      ...goalContractSectionViolations(trace.body, trace.visible),
+      ...goalTraceViolations(trace, extraction.frontmatter),
     );
   }
   // see skills/mstar-coding-behavior/references/comments.md - Verification set: a Files entry on a mapped code surface must be paired

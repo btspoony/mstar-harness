@@ -61,6 +61,7 @@ import {
 import { planDeclaredHeaders, planDeclaredHeadersFromContent } from "./plan-path.js";
 import { extractFrontmatterAndBody, fencedCodeTracker, parseDocumentFrontmatter, quoteFrontmatterScalar } from "../../kernel/document-frontmatter.js";
 import { validateDocumentFrontmatter } from "../../kernel/document-schema.js";
+import { planTaskTrace } from "../../kernel/plan-quality.js";
 import { type GateResult, type Severity, type ValidationResult } from "../../kernel/core.js";
 import { WORKFLOW_DELIVERY_KINDS } from "./workflow.js";
 import { readExecutionPlanAdmission, type ExecutionState } from "./execution-store.js";
@@ -329,12 +330,12 @@ export function sddWorkspace(planId: string, opts: SddWorkspaceOptions = {}): st
  * way the plan's trace admission reads it); a missing revision or
  * `Satisfies:` line is refused with exit 1, naming the field or task number,
  * before any write.
- * Line state machine: ``` fences toggle
- * `infence`; headings inside fences are ignored; printing starts at the
- * heading for `taskN` and continues until the NEXT `## Task` heading (or
- * EOF for the last task) — a later Task heading resets the section. A
- * Missing task fails with exit-3 (`SddScriptError.exitCode === 3`) without
- * writing an output file or creating the default SDD directory.
+ * The slice is the `taskN` block of the shared visible plan trace:
+ * `planTaskTrace` hides fenced and HTML-commented lines and reads indented
+ * headings, so the block starts at the `Task N` heading and ends where the
+ * next task heading begins. A missing task fails with exit-3
+ * (`SddScriptError.exitCode === 3`) without writing an output file or
+ * creating the default SDD directory.
  *
  * Bound mode (`opts.context`, spec A3): the artifact destination is gated
  * with `checkSddAction` BEFORE any mkdir/write — a refused destination
@@ -398,28 +399,16 @@ export function taskBrief(planFile: string, taskN: number, outFile?: string, opt
     if (!gate.ok) throwGateFail(gate.violations);
   }
 
- // awk records: every newline-terminated line plus a final unterminated
- // line; each printed record is emitted with a trailing newline. The scan
- // reads the BODY of the one snapshot read above: a task-shaped line inside
- // the front matter declares nothing.
- // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
-  const { body, frontmatter } = extractFrontmatterAndBody(content);
-  const records = body.endsWith("\n") ? body.split("\n").slice(0, -1) : body.split("\n");
-  const headingRe = /^#+[ \t]+Task[ \t]+[0-9]+/;
-  const targetRe = new RegExp(`^#+[ \t]+Task[ \t]+${taskN}([^0-9]|$)`);
-  let intask = false;
-  const printed: string[] = [];
-  // Both fence kinds hide a heading: a `~~~`-fenced `## Task 2` example
-  // inside Task 1 must not open a new task slice.
-  // see docs/knowledge/conventions/plan-frontmatter-declarations.md
-  const inFence = fencedCodeTracker();
-  for (const line of records) {
-    if (!inFence(line) && headingRe.test(line)) intask = targetRe.test(line);
-    if (intask) printed.push(line);
-  }
-  if (printed.length === 0) {
+ // The slice and the trace come from the same parse plan admission reads: an indented heading or `Satisfies:` line
+ // counts, and a fenced or HTML-commented line declares nothing, so the brief's ids are exactly the admitted ones.
+ // see packages/engine/src/kernel/plan-quality.ts
+  const { frontmatter } = extractFrontmatterAndBody(content);
+  const trace = planTaskTrace(content);
+  const task = trace.tasks.find((candidate) => candidate.number === taskN);
+  if (task === undefined) {
     throw new SddScriptError(`task ${taskN} not found in ${planFile} (no heading matching Task ${taskN})`, 3);
   }
+  const printed = trace.body.slice(task.start, task.end).map((entry) => entry.text);
 // The brief's declaration header: `plan_id` from the SAME snapshot's front
 // matter (shared reader, never a body label, never a second file read), the
 // task number, and the task's own file entries in order without duplicates.
@@ -456,20 +445,7 @@ export function taskBrief(planFile: string, taskN: number, outFile?: string, opt
       1,
     );
   }
-  const satisfies: string[] = [];
-  // The same fence tracker: a quoted `Satisfies:` example declares nothing.
-  // see packages/engine/src/kernel/plan-quality.ts
-  const inSatisfiesFence = fencedCodeTracker();
-  for (const line of printed) {
-    if (inSatisfiesFence(line)) continue;
-    const declared = /^Satisfies:\s*(.*)$/.exec(line);
-    if (declared === null) continue;
-    for (const id of declared[1]!.split(",")) {
-      const criterion = id.trim();
-      if (criterion !== "") satisfies.push(criterion);
-    }
-    break;
-  }
+  const satisfies = task.satisfies ?? [];
   if (satisfies.length === 0) {
     throw new SddScriptError(
       `task ${taskN} in ${planFile} declares no Satisfies line \u2014 a brief carries the criteria its task satisfies; add "Satisfies: <criterion ids>" to task ${taskN} and rerun mstar sdd task-brief`,
