@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { mutateExecutionWorkflow, reopenExecutionWorkflow } from "@mstar-harness/engine/application";
@@ -1261,8 +1261,12 @@ function compassWriteTarget(compassPath: string, root: string): { target: string
 /** see docs/specs/architecture/store-authority.md — replace one document through a same-directory temporary and a rename. */
 function writeCompassBytes(compassPath: string, text: string): void {
   const temporary = `${compassPath}.${process.pid}.mstar-author.tmp`;
-  writeFileSync(temporary, text);
-  renameSync(temporary, compassPath);
+  try {
+    writeFileSync(temporary, text);
+    renameSync(temporary, compassPath);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
 }
 
 /** see packages/commands/src/families/iteration.ts — author explicit facts into the compass frontmatter atomically, then
@@ -1533,10 +1537,13 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
     const registrationIntent = () => iterationRegistrationWorkflow({
       iteration, root, compassPath: compass.path, branch: { base: branchBase, target: branchTarget }, rows: iterationRowsOf(doc, root), mergePolicy,
     });
-    const retry = await lookupRegistrationRetry(
-      executionContextFor({ harnessDir: root }, identity, { allowUnsetSessionId: true }),
-      { actor: "mcp:iteration-run", workflow: registrationIntent(), ...(input.operation === undefined ? {} : { operationId: input.operation }) },
-    );
+    // see skills/mstar-iteration/SKILL.md — an omitted id is a retry read only while the iteration is still in Prepare.
+    const retry = input.operation === undefined && held.state.phase !== PREPARE_PHASE
+      ? { kind: "absent" as const }
+      : await lookupRegistrationRetry(
+        executionContextFor({ harnessDir: root }, identity, { allowUnsetSessionId: true }),
+        { actor: "mcp:iteration-run", workflow: registrationIntent(), ...(input.operation === undefined ? {} : { operationId: input.operation }) },
+      );
     if (retry.kind === "match") {
       return ok(id, { ...retry.receipt, iteration, phase: held.state.phase, created: false, replayed: true }, iterationNextRead(root, iteration));
     }

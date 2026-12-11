@@ -505,10 +505,14 @@ describe("iteration.run", () => {
   test("surfaces a genuine registration proof error on an omitted-ID retry", async () => {
     const fixture = await iterationFixture();
     const ctx = context(fixture.root, "iteration-session");
-    await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
+    const first = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
+    if (first.status !== "ok") throw new Error("unreachable");
+    const registrationId = (first.data as { operationId: string }).operationId;
     rmSync(join(fixture.harness, "plans", `${fixture.planA}.md`));
     const refused = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
     expect(refused).toMatchObject({ status: "refused", code: "plan-path.not-a-file" });
+    const explicit = await executeCommand("iteration.run", { compass: "iter-object-first", operation: registrationId, harness: fixture.harness }, ctx);
+    expect(explicit).toMatchObject({ status: "refused", code: "plan-path.not-a-file" });
   });
 
   test("surfaces a registration-retry conflict instead of falling into the phase arm", async () => {
@@ -630,6 +634,8 @@ describe("iteration.status / iteration.next / iteration.push-check", () => {
     expect(secondOperation).not.toBe(operation);
     const applied = await executeCommand("iteration.run", { compass: "iter-object-first", operation, harness: fixture.harness }, ctx);
     expect(applied).toMatchObject({ status: "ok", data: { transition: "phase-2-execute", applied: true } });
+    const omittedAfter = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
+    expect(omittedAfter).toMatchObject({ status: "usage", code: "iteration.run.operation-required" });
   });
 
   test("surfaces a broken registered compass instead of reporting an absent one", async () => {
