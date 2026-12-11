@@ -740,3 +740,31 @@ describe("mstar dispatch validate — pointer resolution (compass D14)", () => {
     });
   });
 });
+
+describe("dispatch validate — foreign option diagnostics", () => {
+  test("a foreign flag before the assignment file does not invent a required fact", () => {
+    const root = mkdtempSync(join(tmpdir(), "mstar-dispatch-foreign-"));
+    try {
+      const result = runCli(["dispatch", "validate", "--bogus", join(root, "assignment.md")], { cwd: root });
+      expect(result.exitCode).toBe(2);
+      const envelope = JSON.parse(result.stdout) as { details?: { diagnostics?: Array<{ path?: string; code: string }> } };
+      expect(envelope.details?.diagnostics).toEqual([expect.objectContaining({ code: "commander.unknownOption" })]);
+      expect(JSON.stringify(envelope.details)).not.toContain("assignmentFile");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a fully supplied positional keeps a foreign flag from swallowing the next token", () => {
+    const root = mkdtempSync(join(tmpdir(), "mstar-dispatch-foreign-"));
+    try {
+      const result = runCli(["dispatch", "validate", join(root, "assignment.md"), "--bogus"], { cwd: root });
+      expect(result.exitCode).toBe(2);
+      const envelope = JSON.parse(result.stdout) as { details?: { diagnostics?: Array<{ path?: string; code: string }> } };
+      expect(envelope.details?.diagnostics).toEqual([expect.objectContaining({ code: "commander.unknownOption" })]);
+      expect(JSON.stringify(envelope.details)).not.toContain("assignmentFile");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

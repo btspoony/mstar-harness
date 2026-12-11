@@ -611,6 +611,14 @@ describe("mstar sdd checkpoint — foreign flag aggregation", () => {
     const paths = (envelope.details?.diagnostics ?? []).map((diagnostic) => diagnostic.path);
     expect(paths).toEqual(expect.arrayContaining(["reset", "reconciled", "context", "phase"]));
   });
+
+  test("a short foreign flag keeps its spelling", () => {
+    const result = runCli(["sdd", "checkpoint", "-n"]);
+    expect(result.exitCode).toBe(2);
+    const envelope = expectUsageDiagnostic(result, "-n");
+    const diagnostic = (envelope.details?.diagnostics ?? []).find((entry) => entry.path === "-n");
+    expect(diagnostic).toMatchObject({ code: "commander.unknownOption", received: "-n" });
+  });
 });
 
 describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
