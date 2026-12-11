@@ -4,7 +4,7 @@ import { CoordinationError, isPlainObject } from "../../kernel/coordination-prim
 import { assertSafePathComponent, canonicalizeNearestExisting } from "../../kernel/path.js";
 import { parseCompassFrontmatter, validateCompassFrontmatter } from "./iteration.js";
 import { canonicalRegisteredPlanPath, resolveRegisteredPlanFile } from "./plan-path.js";
-import { planQualityBar } from "../lint/lint.js";
+import { planQualityBar } from "../../kernel/plan-quality.js";
 import type { StoreContext } from "../../kernel/store-db.js";
 import { validateWorkflowEntry, type WorkflowEntry } from "./status.js";
 import {

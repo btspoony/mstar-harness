@@ -15,6 +15,7 @@ export * from "./session-identity.js";
 export * from "./store-roots.js";
 export * from "./host.js";
 export * from "./document-schema.js";
+export * from "./plan-quality.js";
 export type {
   DocumentDetail,
   DocumentErrorCode,
