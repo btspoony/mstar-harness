@@ -97,6 +97,37 @@ function countSpawns(ctx: InvocationContext, match: (argv: readonly string[]) =>
   return { count: () => total };
 }
 
+/** see packages/commands/src/families/review.impl.ts (nextFor) — the command one recorded continuation names, resolved from its own CLI spelling. */
+function definitionForArgv(argv: readonly string[]): CommandDefinition {
+  const path = argv[0] === "mstar" ? argv.slice(1) : argv;
+  const definition = getCommandDefinitions().find((entry) => entry.cli.path.every((segment, index) => path[index] === segment));
+  if (definition === undefined) throw new Error(`no command for ${argv.join(" ")}`);
+  return definition;
+}
+
+/** see packages/commands/src/families/review.impl.ts (nextFor) — the input object one continuation spells, read through that command's declared flags. */
+function inputFromArgv(argv: readonly string[], target: CommandDefinition): Record<string, unknown> {
+  const rest = argv.slice(1 + target.cli.path.length);
+  const keys = new Map(target.cli.options.map((option) => [option.flags.split(" ")[0]!, option.key]));
+  const input: Record<string, unknown> = {};
+  for (let index = 0; index < rest.length; index += 2) {
+    const key = keys.get(rest[index]!);
+    if (key === undefined) throw new Error(`${target.id} declares no option ${rest[index]}`);
+    input[key] = rest[index + 1];
+  }
+  return input;
+}
+
+/** see packages/commands/src/families/review.impl.ts (nextFor) — run each continuation through the definition it names: a next entry that cannot execute is a defect, not a hint. */
+async function expectExecutableNext(argv: readonly string[][], ctx: InvocationContext): Promise<void> {
+  expect(argv.length).toBeGreaterThan(0);
+  for (const entry of argv) {
+    const target = definitionForArgv(entry);
+    const result = await target.execute(inputFromArgv(entry, target), ctx);
+    expect([entry.join(" "), result.status, JSON.stringify(result).slice(0, 200)]).toEqual([entry.join(" "), "ok", JSON.stringify(result).slice(0, 200)]);
+  }
+}
+
 describe("review command family", () => {
   test("publishes every process action with exactly its sibling's consumed fields", () => {
     const renames: ReadonlyArray<readonly [string, string]> = [
@@ -153,7 +184,10 @@ describe("review command family", () => {
     expect(existsSync(prepared.worktreePath)).toBe(true);
     expect(prepared.diffFile === null || existsSync(prepared.diffFile)).toBe(true);
     expect(worktreeAdds.count()).toBe(1);
-    expect(first.next?.map((argv) => argv.slice(0, 2).join(" "))).toEqual(["review size", "review report-path", "review budget"]);
+    expect(first.next?.map((argv) => argv.slice(0, 3).join(" "))).toEqual(["mstar review size", "mstar review report-path", "mstar review budget"]);
+    // see packages/commands/src/families/review.impl.ts (nextFor) — the report path entry carries this run's own root and date.
+    expect(first.next?.[1]).toContain(reviewsDir);
+    expect(first.next?.[1]).toContain(String(dataOf(first).date));
 
     const second = await definition("review.run").execute({ target: "branch:feature/topic", reviewsDir }, ctx);
     expect(worktreeAdds.count()).toBe(1);
@@ -163,6 +197,20 @@ describe("review command family", () => {
     // publication and no merge happens inside the run.
     expect(JSON.stringify(second)).not.toContain("posted");
     expect(second.next?.some((argv) => argv.includes("merge-gate") || argv.includes("post"))).toBe(false);
+  });
+
+  test("every recorded continuation executes on the checkout it was recorded for", async () => {
+    const { repo, ctx } = setupRepo();
+    const reviewsDir = path.join(ctx.cwd, ".review-runs");
+    const branchRun = await definition("review.run").execute({ target: "branch:feature/topic", reviewsDir }, ctx);
+    if (branchRun.status !== "ok") throw new Error(JSON.stringify(branchRun));
+    await expectExecutableNext(branchRun.next ?? [], ctx);
+
+    const diffFile = path.join(repo, "changes.diff");
+    writeFileSync(diffFile, git(["diff", "main...feature/topic"], repo));
+    const diffRun = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir, diffFile }, ctx);
+    if (diffRun.status !== "ok") throw new Error(JSON.stringify(diffRun));
+    await expectExecutableNext(diffRun.next ?? [], ctx);
   });
 
   test("prepare reruns independently and creates no run record", async () => {
@@ -185,7 +233,13 @@ describe("review command family", () => {
     const created = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir, diffFile }, ctx);
     expect(created.status, JSON.stringify(created)).toBe("ok");
     expect(dataOf(created)).toMatchObject({ target: "diff:main..feature/topic", status: "ready", diffFile });
-    expect(recordOf(reviewsDir)).toMatchObject({ base: "main", head: "feature/topic", diffFile });
+    // see packages/commands/src/families/review.impl.ts (diffFacts) — a diff target
+    // records the RESOLVED head commit, so a later ref move cannot retarget the
+    // run's materials or its continuations.
+    const headSha = git(["rev-parse", "feature/topic"], repo).trim();
+    expect(recordOf(reviewsDir)).toMatchObject({ base: "main", head: headSha, diffFile });
+    expect(created.next?.[0]).toEqual(expect.arrayContaining(["--head", headSha]));
+    expect(created.next?.[1]).toEqual(expect.arrayContaining(["--target", `diff:${headSha}`]));
 
     rmSync(diffFile);
     const missing = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir }, ctx);

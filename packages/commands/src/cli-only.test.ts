@@ -41,6 +41,7 @@ describe("CLI-only declaration", () => {
     "store.collaboration.restore": ["--harness", "--backup", "--operator", "--attestation"],
     "store.collaboration.remote.bind": ["--harness", "--input"],
     "store.collaboration.remote.observe": ["--harness", "--input"],
+    "store.collaboration.remote.migrate-dispatch": ["--harness", "--operation", "--batch", "--next"],
   };
 
   test("every recovery names the flags the command's execution requires", () => {

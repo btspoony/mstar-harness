@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
-import { resolveReviewDir, resolveReviewRunDir } from "@mstar-harness/engine/kernel";
+import { resolveReviewDir, resolveReviewRunDir, reviewToday } from "@mstar-harness/engine/kernel";
 import { refusalEnvelope, type RefusalDiagnostic } from "../envelope.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
 import { resolveCliPath } from "../host-health.js";
@@ -45,6 +45,8 @@ type RunRecord = Readonly<{
   version: 1;
   target: string;
   runDir: string;
+  reviewsDir: string;
+  date: string;
   tier: "quick" | "default" | "deep" | null;
   createdAt: string;
   diffFile: string | null;
@@ -116,6 +118,9 @@ function reportTargetFor(record: RunRecord): string {
   const target = parseRunTarget(record.target, RUN);
   if (target.kind === "pr") return `pr:${target.n}`;
   if (target.kind === "branch") return `branch:${target.slug}`;
+  // see packages/commands/src/families/review.impl.ts (diffFacts) — the recorded
+  // head is already the resolved commit, so the path names the same object even
+  // after the source ref moves.
   return `diff:${record.head ?? target.head}`;
 }
 
@@ -138,6 +143,8 @@ function readRecord(recordPath: string, command: ReviewCommand): RunRecord {
     && "version" in parsed && parsed.version === 1
     && "target" in parsed && typeof parsed.target === "string"
     && "runDir" in parsed && typeof parsed.runDir === "string"
+    && "reviewsDir" in parsed && typeof parsed.reviewsDir === "string"
+    && "date" in parsed && typeof parsed.date === "string"
     && "prepared" in parsed
     && "diffFile" in parsed
     && "base" in parsed
@@ -153,6 +160,8 @@ function handle(record: RunRecord, recordPath: string): Record<string, unknown> 
     runDir: record.runDir,
     record: recordPath,
     target: record.target,
+    reviewsDir: record.reviewsDir,
+    date: record.date,
     tier: record.tier,
     diffFile: record.diffFile,
     prepared: record.prepared,
@@ -162,10 +171,13 @@ function handle(record: RunRecord, recordPath: string): Record<string, unknown> 
 
 /** see docs/specs/architecture/agent-navigation.md — the lawful continuations of a recorded run, most-direct first. */
 function nextFor(record: RunRecord): string[][] {
+  // see docs/specs/architecture/agent-navigation.md — every entry is a runnable
+  // command line: the CLI prefix is spelled out, and the report path carries the
+  // root and date that select THIS run's directory.
   const next: string[][] = [];
-  if (record.base !== null && record.head !== null) next.push(["review", "size", "--base", record.base, "--head", record.head]);
-  next.push(["review", "report-path", "--target", reportTargetFor(record)]);
-  next.push(["review", "budget"]);
+  if (record.base !== null && record.head !== null) next.push(["mstar", "review", "size", "--base", record.base, "--head", record.head]);
+  next.push(["mstar", "review", "report-path", "--target", reportTargetFor(record), "--reviews-dir", record.reviewsDir, "--date", record.date]);
+  next.push(["mstar", "review", "budget"]);
   return next;
 }
 
@@ -208,9 +220,9 @@ function composed(envelope: CommandEnvelope, command: ReviewCommand): CommandEnv
   return envelope.status === "ok" ? envelope : { ...envelope, command: command.id };
 }
 
-/** see skills/mstar-audit/references/pr-review.md — facts derived from a diff target when no preparation runs. */
+/** see skills/mstar-audit/references/pr-review.md — a diff target records the resolved head commit, so a later ref move cannot retarget its materials. */
 function diffFacts(target: Extract<RunTarget, { kind: "diff" }>, headSha: string): Pick<RunRecord, "base" | "head"> {
-  return { base: target.base, head: target.head.length > 0 ? target.head : headSha };
+  return { base: target.base, head: headSha };
 }
 
 async function executeRun(raw: unknown, context: InvocationContext, command: ReviewCommand): Promise<CommandEnvelope> {
@@ -237,7 +249,11 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
       : target.kind === "branch"
         ? { kind: "branch" as const, slug: target.slug }
         : { kind: "diff" as const, headSha };
-    const runDir = resolveReviewRunDir({ reviewsDir, ...(date === undefined ? {} : { date }), spec });
+    // see packages/engine/src/kernel/path.ts (reviewToday) — the effective date is
+    // fixed at creation so the recorded continuations select this run's directory
+    // on any later day.
+    const effectiveDate = date ?? reviewToday();
+    const runDir = resolveReviewRunDir({ reviewsDir, date: effectiveDate, spec });
     const recordPath = path.join(runDir, "run.json");
     const existing = existsSync(recordPath) ? readRecord(recordPath, command) : undefined;
     // see skills/mstar-audit/references/pr-review.md — the tier is fixed at creation, so a later call states a different run.
@@ -313,6 +329,8 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
       version: 1,
       target: input.target,
       runDir,
+      reviewsDir,
+      date: effectiveDate,
       tier: input.tier ?? null,
       createdAt: new Date().toISOString(),
       diffFile,
