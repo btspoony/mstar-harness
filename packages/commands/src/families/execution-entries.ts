@@ -5,12 +5,13 @@ import { findingsCleanupGate } from "@mstar-harness/engine/collaboration";
 import { WORKFLOW_DELIVERY_KINDS, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { WorkflowSnapshot } from "@mstar-harness/engine/kernel";
 import { assertPlanAdmission, decodeExecutionSessionRef, derivePlanRegistration, readExecutionAuthority, readExecutionCleanupState, readExecutionPlanAdmission, readExecutionState, readLatestTransitionReceipt, readOperationReceipt } from "@mstar-harness/engine/workflow";
+import type { DerivedPlanRegistration } from "@mstar-harness/engine/workflow";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import { executeWorkflowNoteCoverage } from "./execution-ledgers.js";
 import { executeSessionRecover } from "./session.js";
 import { authorityRecoveryHint, executeStatusWorkflowClose } from "./status.js";
 import { executePlan, completionEvidenceSchema } from "./plan.js";
-import { executeWorkflow, workflowRefusalNext } from "./workflow.impl.js";
+import { committedRegistrationReceipt, executeWorkflow, workflowRefusalNext } from "./workflow.impl.js";
 import type { WorkflowInput } from "./workflow.js";
 import { scopedNext, statusRead, type NavigationScope } from "./navigation.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
@@ -318,12 +319,84 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         }
         const resolved = await root(context, input.harness, id);
         if ("status" in resolved) return resolved;
-        let registration;
+        // Composed steps reuse the registration's replay identity, so a retry
+        // without --operation replays the same bind/prepare receipts instead of
+        // minting new ones for one target.
+        // see packages/engine/src/domains/workflow/execution-registration.ts
+        const composeRun = async (planId: string, registration: unknown): Promise<CommandEnvelope> => {
+          const operation = input.operation
+            ?? (registration !== null && typeof registration === "object" && "operationId" in registration && typeof registration.operationId === "string" ? registration.operationId : randomUUID());
+          // The registration records the creator; the coordinator binding is what
+          // the same-invocation preparation acts through, and repeating it is a replay.
+          // see packages/commands/src/families/plan.ts
+          const binding = await executePlan("workflow.resume.bind", {
+            workflow: planId,
+            operation: `${operation}.bind`,
+            ...(input.harness === undefined ? {} : { harness: input.harness }),
+          }, context);
+          if (binding.status !== "ok") return publicEnvelope(id, binding);
+          let preparation: unknown;
+          // The preparation payload is part of the operation identity: an identical
+          // retry replays it, a changed payload gets a new id instead of colliding
+          // with the registration-derived one.
+          // see packages/engine/src/application/execution-coordination.ts
+          const preparationDigest = createHash("sha256").update(JSON.stringify({
+            worktreePath: input.worktreePath ?? null,
+            workingBranch: input.workingBranch ?? null,
+            acceptanceGate: input.acceptanceGate ?? null,
+            findingsCleanup: input.findingsCleanup ?? null,
+          }), "utf8").digest("hex").slice(0, 16);
+          const preparationOperation = input.operation === undefined ? `${operation}.prepare.${preparationDigest}` : `${operation}.prepare`;
+          const hasPreparation = input.worktreePath !== undefined || input.workingBranch !== undefined
+            || input.acceptanceGate !== undefined || input.findingsCleanup !== undefined;
+          if (hasPreparation) {
+            const prepared = await executePlan("plan.prepare", {
+              workflow: planId,
+              plan: planId,
+              ...(input.worktreePath === undefined ? {} : { worktreePath: input.worktreePath }),
+              ...(input.workingBranch === undefined ? {} : { workingBranch: input.workingBranch }),
+              ...(input.acceptanceGate === undefined ? {} : { acceptanceGate: input.acceptanceGate }),
+              ...(input.findingsCleanup === undefined ? {} : { findingsCleanup: input.findingsCleanup }),
+              ...(input.harness === undefined ? {} : { harness: input.harness }),
+              operation: preparationOperation,
+            }, context);
+            if (prepared.status !== "ok") return publicEnvelope(id, prepared);
+            preparation = withoutTokens(prepared.data);
+          }
+          const next = scopedNext([
+            ["mstar", "plan", "status", "--workflow", planId, "--plan", planId],
+            ...(preparation === undefined
+              ? [["mstar", "plan", "prepare", "--workflow", planId, "--plan", planId, "--worktree-path", "<absolute-path>", "--working-branch", "<branch>"]]
+              : []),
+          ], scopeOf(context, input.harness));
+          return ok(id, {
+            workflowId: planId,
+            planId,
+            registration: withoutTokens(registration),
+            binding: withoutTokens("data" in binding ? binding.data : undefined),
+            ...(preparation === undefined ? {} : { preparation }),
+          }, next);
+        };
+        let registration: DerivedPlanRegistration;
         try {
           registration = derivePlanRegistration({ harnessDir: resolved.root, plan: { ...(input.plan === undefined ? {} : { id: input.plan }), file: input.planFile } });
         } catch (error) {
-          const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "workflow.register.title-constraint";
-          return refused(id, code, error instanceof Error ? error.message : String(error), "Correct the selected plan document or its declared id/title, then retry mstar plan run --plan-file <absolute-plan.md>.");
+          // The plan document is the intent's own input. A committed receipt for the
+          // caller's explicit operation answers for the exact operation once that
+          // document is deleted: one operation id is authoritative for one intent,
+          // and the fingerprint it was committed under cannot be recomputed. A
+          // changed intent whose document is still readable is fingerprinted and
+          // conflicts, and a new operation id has no receipt and still refuses.
+          // see packages/engine/src/domains/workflow/execution-registration.ts
+          const stored = input.operation === undefined ? undefined : await committedRegistrationReceipt(resolved.root, input.operation);
+          if (stored === undefined) {
+            const code = errorCodeOf(error) ?? "workflow.register.title-constraint";
+            return refused(id, code, error instanceof Error ? error.message : String(error), "Correct the selected plan document or its declared id/title, then retry mstar plan run --plan-file <absolute-plan.md>.");
+          }
+          if (input.plan !== undefined && input.plan !== stored.workflowId) {
+            return refused(id, "execution.operation-conflict", `operation '${input.operation}' is committed for workflow '${stored.workflowId}', not the selected plan '${input.plan}'`, "Rerun mstar plan run --plan-file <absolute-plan.md> --operation <committed-operation-id>, or pass a new --operation id for a new intent.");
+          }
+          return await composeRun(stored.workflowId, stored);
         }
         const planId = registration.plan.id;
         const declared = declaredScalars(registration.plan.file);
@@ -412,65 +485,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         };
         const registrationResult = await executeWorkflow("plan.run.register", registerInput, context);
         if (registrationResult.status !== "ok") return publicEnvelope(id, registrationResult);
-        const registrationData = "data" in registrationResult && typeof registrationResult.data === "object" && registrationResult.data !== null
-          ? registrationResult.data as Record<string, unknown>
-          : undefined;
-        // Composed steps reuse the registration's replay identity, so a retry
-        // without --operation replays the same bind/prepare receipts instead of
-        // minting new ones for one target.
-        // see packages/engine/src/domains/workflow/execution-registration.ts
-        const operation = input.operation
-          ?? (registrationData !== undefined && "operationId" in registrationData && typeof registrationData.operationId === "string" ? registrationData.operationId : randomUUID());
-        // The registration records the creator; the coordinator binding is what
-        // the same-invocation preparation acts through, and repeating it is a replay.
-        // see packages/commands/src/families/plan.ts
-        const binding = await executePlan("workflow.resume.bind", {
-          workflow: workflowId,
-          operation: `${operation}.bind`,
-          ...(input.harness === undefined ? {} : { harness: input.harness }),
-        }, context);
-        if (binding.status !== "ok") return publicEnvelope(id, binding);
-        let preparation: unknown;
-        // The preparation payload is part of the operation identity: an identical
-        // retry replays it, a changed payload gets a new id instead of colliding
-        // with the registration-derived one.
-        // see packages/engine/src/application/execution-coordination.ts
-        const preparationDigest = createHash("sha256").update(JSON.stringify({
-          worktreePath: input.worktreePath ?? null,
-          workingBranch: input.workingBranch ?? null,
-          acceptanceGate: input.acceptanceGate ?? null,
-          findingsCleanup: input.findingsCleanup ?? null,
-        }), "utf8").digest("hex").slice(0, 16);
-        const preparationOperation = input.operation === undefined ? `${operation}.prepare.${preparationDigest}` : `${operation}.prepare`;
-        const hasPreparation = input.worktreePath !== undefined || input.workingBranch !== undefined
-          || input.acceptanceGate !== undefined || input.findingsCleanup !== undefined;
-        if (hasPreparation) {
-          const prepared = await executePlan("plan.prepare", {
-            workflow: workflowId,
-            plan: planId,
-            ...(input.worktreePath === undefined ? {} : { worktreePath: input.worktreePath }),
-            ...(input.workingBranch === undefined ? {} : { workingBranch: input.workingBranch }),
-            ...(input.acceptanceGate === undefined ? {} : { acceptanceGate: input.acceptanceGate }),
-            ...(input.findingsCleanup === undefined ? {} : { findingsCleanup: input.findingsCleanup }),
-            ...(input.harness === undefined ? {} : { harness: input.harness }),
-            operation: preparationOperation,
-          }, context);
-          if (prepared.status !== "ok") return publicEnvelope(id, prepared);
-          preparation = withoutTokens(prepared.data);
-        }
-        const next = scopedNext([
-          ["mstar", "plan", "status", "--workflow", workflowId, "--plan", planId],
-          ...(preparation === undefined
-            ? [["mstar", "plan", "prepare", "--workflow", workflowId, "--plan", planId, "--worktree-path", "<absolute-path>", "--working-branch", "<branch>"]]
-            : []),
-        ], scopeOf(context, input.harness));
-        return ok(id, {
-          workflowId,
-          planId,
-          registration: withoutTokens("data" in registrationResult ? registrationResult.data : undefined),
-          binding: withoutTokens("data" in binding ? binding.data : undefined),
-          ...(preparation === undefined ? {} : { preparation }),
-        }, next);
+        return await composeRun(planId, registrationResult.data);
       },
     },
     {

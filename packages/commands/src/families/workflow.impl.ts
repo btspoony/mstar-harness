@@ -4,8 +4,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { mutateExecutionWorkflow, reopenExecutionWorkflow } from "@mstar-harness/engine/application";
 import { WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES, WORKFLOW_OPERATION_CHECKOUT_STATES, canonicalTarget, resolveIterationDir, resolvePlanDir, resolveProcessHarnessDir, redactSecrets } from "@mstar-harness/engine/kernel";
 import type { ActivationAttestation, ExecutionIdentity, ExecutionToken, WorkflowDeliveryEvidence, WorkflowExecutionOperation, WorkflowExecutionPolicy, WorkflowOperationCheckoutState } from "@mstar-harness/engine/kernel";
-import { PREPARE_PHASE, adoptTerminalWorkflow, createFsStore, decodeExecutionSessionRef, derivePlanRegistration, discardExecutionWorkflow, executionContextFor, holdsLiveCoordinatorSession, parseCompassFrontmatterText, readExecutionAuthority, readExecutionState, readInactiveCoordinatorSessions, lookupRegistrationRetry, promotionGapDisposition, registerShippedExecution, repairTerminalDeliveryEvidence, setArtifactStore, stableJson, validateCompassFrontmatter } from "@mstar-harness/engine/workflow";
-import type { RegistrationWorkflow } from "@mstar-harness/engine/workflow";
+import { PREPARE_PHASE, adoptTerminalWorkflow, assertPlanAdmission, createFsStore, decodeExecutionSessionRef, derivePlanRegistration, discardExecutionWorkflow, executionContextFor, holdsLiveCoordinatorSession, parseCompassFrontmatterText, readExecutionAuthority, readExecutionState, readInactiveCoordinatorSessions, readOperationReceipt, lookupRegistrationRetry, promotionGapDisposition, registerShippedExecution, repairTerminalDeliveryEvidence, setArtifactStore, stableJson, validateCompassFrontmatter } from "@mstar-harness/engine/workflow";
+import type { RegistrationReceipt, RegistrationWorkflow } from "@mstar-harness/engine/workflow";
 import { activationAttestationDocumentConstraints, activationAttestationDocumentSchema } from "../activation-attestation.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
 import { refusalEnvelope } from "../envelope.js";
@@ -1203,6 +1203,31 @@ function iterationCompassRefOf(root: string, compassPath: string): string {
   return path.relative(root, compassPath).split(path.sep).join("/");
 }
 
+/**
+ * The registration receipt an explicit operation id already committed, or
+ * `undefined` when the id is absent or belongs to another operation kind.
+ *
+ * A registration receipt names exactly its operation and workflow, and one
+ * committed operation id is authoritative for one intent. That makes it the
+ * answer for the exact operation after the documents its intent was derived
+ * from are deleted: the fingerprint cannot be recomputed, so the public entry
+ * serves the receipt instead of refusing the missing document. A different
+ * operation id has no receipt and still refuses, and a readable document whose
+ * intent changed still reaches the receipt lookup and conflicts.
+ * see packages/engine/src/domains/workflow/execution-registration.ts (lookupRegistrationRetry)
+ */
+export async function committedRegistrationReceipt(harnessDir: string, operationId: string): Promise<RegistrationReceipt | undefined> {
+  const recorded = await readOperationReceipt({ harnessDir }, operationId).catch(() => null);
+  const result: unknown = recorded?.result;
+  const data = result !== null && typeof result === "object" && "data" in result ? result.data : undefined;
+  if (data === null || typeof data !== "object") return undefined;
+  // see packages/engine/src/domains/workflow/execution-registration.ts — a registration receipt carries exactly its operation and workflow; a phase receipt carries more.
+  if (Object.keys(data).sort().join(",") !== "operationId,workflowId") return undefined;
+  const { operationId: committed, workflowId } = data as { operationId?: unknown; workflowId?: unknown };
+  if (committed !== operationId || typeof workflowId !== "string" || workflowId === "") return undefined;
+  return { operationId, workflowId };
+}
+
 /** see packages/engine/src/domains/workflow/execution-registration-request.ts — the Todo plan rows a compass `plans` list declares, resolved through each plan document. */
 function iterationRowsOf(doc: Record<string, unknown>, root: string): Array<{ id: string; title: string; file: string }> {
   const plans = doc.plans;
@@ -1326,8 +1351,19 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
   try {
     const root = resolveProcessHarnessDir(context.cwd, input.harness);
     if (root === null) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "no control harness resolved; supply an absolute harness" });
+    // see packages/engine/src/domains/workflow/execution-registration.ts — an explicit operation whose registration is already committed answers for that exact operation, so the compass and rows that produced its intent are not demanded again. A readable compass whose facts changed still reaches the receipt lookup below and conflicts.
+    const committed = input.operation === undefined ? undefined : await committedRegistrationReceipt(root, input.operation);
+    const replayedRegistration = async (forIteration?: string): Promise<CommandEnvelope | undefined> => {
+      if (committed === undefined || (forIteration !== undefined && forIteration !== committed.workflowId)) return undefined;
+      const state = await readExecutionState({ harnessDir: root });
+      const view = state.data.workflows.find((entry) => entry.state.id === committed.workflowId);
+      if (view === undefined) return undefined;
+      return ok(id, { ...committed, iteration: committed.workflowId, phase: view.state.phase, created: false, replayed: true }, iterationNextRead(root, committed.workflowId));
+    };
     const compass = resolveIterationCompass(input.compass, root);
     if ("failure" in compass) {
+      const replay = await replayedRegistration();
+      if (replay !== undefined) return replay;
       return refusalEnvelope({
         command: id, status: "usage", code: "iteration.run.compass-not-found", exitCode: 2, message: compass.failure,
         recovery: "Pass the reviewed compass as an absolute path, a harness-relative pointer such as iterations/<id>/delivery-compass.md, or the bare iteration id. Run `mstar harness paths` to print the control root.",
@@ -1488,6 +1524,14 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       // see packages/commands/src/families/iteration.ts — every authorization and proof gates the document edit: the
       // rows are resolved and validated before the compass gains the explicit facts, and a refused request leaves it byte-identical.
       const rows = iterationRowsOf(doc, root);
+      // The shared admission is the write authority's own proof, taken here before the compass gains the
+      // explicit facts: a refused contract leaves the document byte-identical and never renames it.
+      // see packages/engine/src/domains/workflow/execution-registration-request.ts (assertRegisteredPlanDocuments)
+      try {
+        for (const row of rows) assertPlanAdmission(readFileSync(row.file, "utf8"), `plan row ${JSON.stringify(row.id)}`);
+      } catch (error) {
+        return await engineRefusal(id, error, { context, harness: input.harness }, iteration);
+      }
       const needsAuthoring = Object.keys(compassUpdates).length > 0;
       const writeTarget = needsAuthoring ? compassWriteTarget(compass.path, root) : undefined;
       if (writeTarget !== undefined && "failure" in writeTarget) {
@@ -1531,15 +1575,24 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
     }
     // see packages/engine/src/domains/workflow/execution-registration.ts — a registration retry only LOOKS UP the receipt
     // under the current intent's own fingerprint: a changed intent behind the same id is a conflict, not a replay.
-    const registrationIntent = () => iterationRegistrationWorkflow({
-      iteration, root, compassPath: compass.path, branch: { base: branchBase, target: branchTarget }, rows: iterationRowsOf(doc, root), mergePolicy,
-    });
+    let registrationIntent: RegistrationWorkflow;
+    try {
+      registrationIntent = iterationRegistrationWorkflow({
+        iteration, root, compassPath: compass.path, branch: { base: branchBase, target: branchTarget }, rows: iterationRowsOf(doc, root), mergePolicy,
+      });
+    } catch (error) {
+      // see packages/engine/src/domains/workflow/execution-registration.ts — the row documents are the intent's own inputs,
+      // so the committed receipt answers for the exact operation once they are gone; a new operation id has none and refuses.
+      const replay = await replayedRegistration(iteration);
+      if (replay !== undefined) return replay;
+      throw error;
+    }
     // see skills/mstar-iteration/references/phase-1-prepare.md §1.5 (注册重试与 phase 写入) — an omitted id is a retry read only in Prepare.
     const retry = input.operation === undefined && held.state.phase !== PREPARE_PHASE
       ? { kind: "absent" as const }
       : await lookupRegistrationRetry(
         executionContextFor({ harnessDir: root }, identity, { allowUnsetSessionId: true }),
-        { actor: "mcp:iteration-run", workflow: registrationIntent(), ...(input.operation === undefined ? {} : { operationId: input.operation }) },
+        { actor: "mcp:iteration-run", workflow: registrationIntent, ...(input.operation === undefined ? {} : { operationId: input.operation }) },
       );
     if (retry.kind === "match") {
       return ok(id, { ...retry.receipt, iteration, phase: held.state.phase, created: false, replayed: true }, iterationNextRead(root, iteration));

@@ -22,7 +22,7 @@ import { ensureCollaborationAuthority } from "@mstar-harness/engine/application"
 import { initializeStore } from "@mstar-harness/engine/kernel";
 import { readExecutionState, type ExecutionState } from "@mstar-harness/engine/workflow";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { CLI_ROOT, receiptStable, runCli as spawnCli, writeFixtureRepoId, type RunResult } from "./harness";
@@ -92,9 +92,16 @@ const CONTRACT_DECLARATIONS = [
 ];
 
 function planDocument(id: string, declarations: readonly string[] = CONTRACT_DECLARATIONS): string {
-  const declared = planFrontMatter(id, `# Plan ${id}\n\n${GOAL_CONTRACT}\n`);
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The shared renderer may declare the contract itself; keep a single copy.
-  return /^goal_contract_revision:/m.test(declared) ? declared : declared.replace(/^status:/m, `${declarations.join("\n")}\nstatus:`);
+  // The requested declaration set is the fixture's state, never the renderer's
+  // default: whatever the shared renderer supplies is replaced.
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md
+  const declared = planFrontMatter(id, `# Plan ${id}\n\n${GOAL_CONTRACT}\n`).replace(/^goal_contract_.*$\n?/gm, "");
+  return declarations.length === 0 ? declared : declared.replace(/^status:/m, `${declarations.join("\n")}\nstatus:`);
+}
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md — a row document stating no Goal Contract, whatever the shared renderer supplies by default. */
+function contractlessDocument(id: string): string {
+  return planFrontMatter(id, `# Plan ${id}\n`).replace(/^goal_contract_.*$\n?/gm, "");
 }
 
 function registerArgs(harness: string, extra: string[] = [], compass = compassPath(harness)): string[] {
@@ -189,7 +196,7 @@ describe("mstar iteration run", () => {
   test("a row document with no confirmed Goal Contract refuses the new registration", async () => {
     await setupHarness(async (harness) => {
       // see packages/engine/src/domains/workflow/execution-registration-request.ts - Iteration registration runs the same admission as standalone, so a row the standalone route would refuse cannot register through an iteration.
-      writeFileSync(join(harness, "plans", `${PLAN_A}.md`), planFrontMatter(PLAN_A, `# Plan ${PLAN_A}\n`));
+      writeFileSync(join(harness, "plans", `${PLAN_A}.md`), contractlessDocument(PLAN_A));
       const refused = runCli(registerArgs(harness, ["--operation", "op-iteration-admission-missing"]));
       expect(refused.exitCode, refused.stdout).toBe(1);
       expect(envelope(refused).code).toBe("coordination.invalid-input");
@@ -213,7 +220,7 @@ describe("mstar iteration run", () => {
     });
   });
 
-  test("confirming the row contracts admits and a committed registration replays", async () => {
+  test("confirming the row contracts admits and a committed registration replays after its documents are deleted", async () => {
     await setupHarness(async (harness) => {
       const operation = "op-iteration-register-contract";
       writeFileSync(join(harness, "plans", `${PLAN_A}.md`), planDocument(
@@ -228,19 +235,61 @@ describe("mstar iteration run", () => {
       const before = await registeredState(harness);
       expect(before.data.workflows.map((view) => view.state.id)).toEqual([WORKFLOW_ID]);
 
-      // see packages/engine/src/domains/workflow/execution-registration-request.ts - The committed operation id replays, so removing the row contracts afterwards cannot re-open admission for the same intent.
-      for (const id of [PLAN_A, PLAN_B]) {
-        writeFileSync(join(harness, "plans", `${id}.md`), planFrontMatter(id, `# Plan ${id}\n`));
-      }
-      const retry = runCli(registerArgs(harness, ["--operation", operation]));
-      expect(retry.exitCode, retry.stdout).toBe(0);
       const withoutCreated = (data: unknown) => receiptStable({ ...(data as Record<string, unknown>), created: undefined });
-      expect(withoutCreated(envelope(retry).data)).toEqual(withoutCreated(envelope(first).data));
-      expect(await registeredState(harness)).toEqual(before);
 
+      // see packages/engine/src/domains/workflow/execution-registration-request.ts - The committed operation id replays, so deleting a row document afterwards cannot re-open admission for the same intent.
+      for (const id of [PLAN_A, PLAN_B]) rmSync(join(harness, "plans", `${id}.md`));
+      const rowless = runCli(registerArgs(harness, ["--operation", operation]));
+      expect(rowless.exitCode, rowless.stdout).toBe(0);
+      expect(withoutCreated(envelope(rowless).data)).toEqual(withoutCreated(envelope(first).data));
+
+      // see packages/commands/src/families/workflow.impl.ts — a new operation id has no receipt, so the deleted rows refuse it again.
       const refusedNew = runCli(registerArgs(harness, ["--operation", "op-iteration-register-contract-new"]));
-      expect(refusedNew.exitCode).toBe(1);
+      expect(refusedNew.exitCode, refusedNew.stdout).toBe(1);
+      expect(envelope(refusedNew).code).toBe("plan-path.not-a-file");
+
+      // see packages/commands/src/families/workflow.impl.ts - The compass is the other intent input: the same committed operation replays without it.
+      rmSync(compassPath(harness));
+      const compassless = runCli(registerArgs(harness, ["--operation", operation]));
+      expect(compassless.exitCode, compassless.stdout).toBe(0);
+      expect(withoutCreated(envelope(compassless).data)).toEqual(withoutCreated(envelope(first).data));
       expect(await registeredState(harness)).toEqual(before);
+    });
+  });
+
+  test("a changed compass intent under the same operation conflicts instead of replaying", async () => {
+    await setupHarness(async (harness) => {
+      const args = ["iteration", "run", "--compass", compassPath(harness), "--operation", "op-iteration-run-changed-intent", "--harness", harness];
+      expect(runCli(args).exitCode).toBe(0);
+      const before = await registeredState(harness);
+
+      // see packages/engine/src/domains/workflow/execution-registration.ts - The merge policy is part of the registration intent: a changed intent behind the same operation id conflicts and writes nothing.
+      writeFileSync(compassPath(harness), compassFrontmatter(WORKFLOW_ID).replace("pr_merge_policy: reviewed-auto", "pr_merge_policy: owner-gated"));
+      const changed = runCli(args);
+      expect(changed.exitCode, changed.stdout).toBe(1);
+      expect(envelope(changed).code).toBe("execution.operation-conflict");
+      expect(await registeredState(harness)).toEqual(before);
+    });
+  });
+
+  test("an invalid row refuses before an explicit compass fact is authored", async () => {
+    await setupHarness(async (harness) => {
+      // see packages/commands/src/families/workflow.impl.ts — the compass omits pr_merge_policy and the caller supplies it, so without a pre-authoring admission the document is written and renamed before the row is refused.
+      const original = compassFrontmatter(WORKFLOW_ID).replace("pr_merge_policy: reviewed-auto\n", "");
+      writeFileSync(compassPath(harness), original);
+      writeFileSync(join(harness, "plans", `${PLAN_A}.md`), contractlessDocument(PLAN_A));
+      const compassIdentity = statSync(compassPath(harness));
+
+      const refused = runCli([...registerArgs(harness), "--merge-policy", "reviewed-auto"]);
+      expect(refused.exitCode, refused.stdout).toBe(1);
+      expect(envelope(refused).code).toBe("coordination.invalid-input");
+      expect(message(refused)).toContain("lint.plan.goal-contract.missing");
+
+      // see packages/commands/src/families/workflow.impl.ts — the file's bytes and its own inode/mtime are the proof that no write or rename happened.
+      const unchanged = statSync(compassPath(harness));
+      expect({ ino: unchanged.ino, mtimeMs: unchanged.mtimeMs }).toEqual({ ino: compassIdentity.ino, mtimeMs: compassIdentity.mtimeMs });
+      expect(readFileSync(compassPath(harness), "utf8")).toBe(original);
+      expect((await registeredState(harness)).data.workflows).toEqual([]);
     });
   });
 

@@ -61,9 +61,16 @@ const CONTRACT_DECLARATIONS = [
 ];
 
 function planDocument(body: string, declarations: readonly string[] = CONTRACT_DECLARATIONS): string {
-  const declared = planFrontMatter(PLAN, body, { delivery_kind: "development" });
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The shared renderer may declare the contract itself; keep a single copy.
-  return /^goal_contract_revision:/m.test(declared) ? declared : declared.replace(/^status:/m, `${declarations.join("\n")}\nstatus:`);
+  // The requested declaration set is the fixture's state, never the renderer's
+  // default: whatever the shared renderer supplies is replaced.
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md
+  const declared = planFrontMatter(PLAN, body, { delivery_kind: "development" }).replace(/^goal_contract_.*$\n?/gm, "");
+  return declarations.length === 0 ? declared : declared.replace(/^status:/m, `${declarations.join("\n")}\nstatus:`);
+}
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md — a plan stating no Goal Contract, whatever the shared renderer supplies by default. */
+function contractlessPlan(planId: string, title: string): string {
+  return planFrontMatter(planId, `# ${title}\n\nTBD\n`, { delivery_kind: "development" }).replace(/^goal_contract_.*$\n?/gm, "");
 }
 
 async function fixture(planId = PLAN, title = "Entry plan", fields: Record<string, string> = {}): Promise<Fixture> {
@@ -76,13 +83,14 @@ async function fixture(planId = PLAN, title = "Entry plan", fields: Record<strin
   mkdirSync(join(harness, "plans"), { recursive: true });
   const declared = planFrontMatter(planId, `# ${title}\n\n${CONTRACT}\n`, { delivery_kind: "development", ...fields });
   // planFrontMatter carries the plan schema's own declarations; completion_policy
-  // and the Goal Contract declarations are added as further frontmatter lines.
+  // and the Goal Contract declarations are added as further frontmatter lines,
+  // replacing any contract declarations the shared renderer supplies by default.
   // see packages/engine/src/plan-frontmatter.test-support.ts
   const extra = [
     ...(fields.completion_policy === undefined ? [] : [`completion_policy: ${fields.completion_policy}`]),
-    ...(/^goal_contract_revision:/m.test(declared) ? [] : CONTRACT_DECLARATIONS),
+    ...CONTRACT_DECLARATIONS,
   ];
-  const content = declared.replace(/^status:/m, `${extra.join("\n")}\nstatus:`);
+  const content = declared.replace(/^goal_contract_.*$\n?/gm, "").replace(/^status:/m, `${extra.join("\n")}\nstatus:`);
   writeFileSync(join(harness, "plans", `${planId}.md`), content);
   (await initializeStore({ harnessDir: harness })).close();
   await ensureCollaborationAuthority({ harnessDir: harness });
@@ -158,6 +166,35 @@ describe("plan.run admits a derived plan without duplicating state", () => {
     const worktree = featureWorktree(world, "feature/entry", "entry-checkout");
     const retried = await runPlan(world, { worktreePath: worktree, workingBranch: "feature/entry" });
     expect(okData(retried)).toMatchObject({ workflowId: PLAN });
+    expect(await workflowIds(world.harness)).toEqual([PLAN]);
+  });
+
+  test("an exact operation replays after the plan document is deleted, and a new operation refuses", async () => {
+    const world = await fixture();
+    const operation = "op-plan-run-deleted";
+    const first = okData(await runPlan(world, { operation }));
+    expect(first).toMatchObject({ workflowId: PLAN, planId: PLAN });
+
+    // see packages/engine/src/domains/workflow/execution-registration.ts - The committed receipt answers for the exact operation once the document its intent was derived from is gone; a new operation id has no receipt.
+    rmSync(join(world.harness, "plans", `${PLAN}.md`));
+    const retry = await runPlan(world, { operation });
+    expect(retry.status).toBe("ok");
+    expect(okData(retry).registration).toEqual(first.registration);
+
+    const fresh = await runPlan(world, { operation: "op-plan-run-deleted-new" });
+    expect(fresh).toMatchObject({ status: "refused", code: "plan-path.not-a-file" });
+    expect(await workflowIds(world.harness)).toEqual([PLAN]);
+  });
+
+  test("a changed plan intent under the same operation conflicts instead of replaying", async () => {
+    const world = await fixture();
+    const operation = "op-plan-run-changed";
+    expect((await runPlan(world, { operation })).status).toBe("ok");
+
+    // see packages/engine/src/domains/workflow/execution-registration.ts - The document's heading is part of the registration intent, so a retry under the same operation id is compared and conflicts.
+    writeFileSync(join(world.harness, "plans", `${PLAN}.md`), planDocument(`# A rewritten heading\n\n${CONTRACT}`));
+    const changed = await runPlan(world, { operation });
+    expect(changed).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
     expect(await workflowIds(world.harness)).toEqual([PLAN]);
   });
 });
@@ -931,7 +968,7 @@ describe("the independent-review regressions", () => {
 
   test("plan.run proves the plan quality bar for a new registration and skips it on replay", async () => {
     const invalid = await fixture("plan-invalid", "Invalid plan", {});
-    writeFileSync(join(invalid.harness, "plans", "plan-invalid.md"), planFrontMatter("plan-invalid", "# Invalid plan\n\nTBD\n", { delivery_kind: "development" }));
+    writeFileSync(join(invalid.harness, "plans", "plan-invalid.md"), contractlessPlan("plan-invalid", "Invalid plan"));
     const refusedRun = await executeCommand("plan.run", {
       planFile: "plans/plan-invalid.md", plan: "plan-invalid", branchWork: "feature/invalid", branchTarget: "main", harness: invalid.harness,
     }, { ...context(), cwd: invalid.base });
@@ -940,7 +977,7 @@ describe("the independent-review regressions", () => {
 
     const world = await fixture();
     expect((await runPlan(world)).status).toBe("ok");
-    writeFileSync(join(world.harness, "plans", `${PLAN}.md`), planFrontMatter(PLAN, "# Entry plan\n\nTBD\n", { delivery_kind: "development" }));
+    writeFileSync(join(world.harness, "plans", `${PLAN}.md`), contractlessPlan(PLAN, "Entry plan"));
     const retry = await runPlan(world);
     expect(retry.status).toBe("ok");
   });
@@ -982,7 +1019,7 @@ describe("the independent-review regressions", () => {
     const first = recovered.registration;
 
     // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The committed intent is the replay authority: a later edit to the plan bytes cannot re-open admission for the same registration.
-    writeFileSync(planPath, planFrontMatter(PLAN, "# Entry plan\n\nTBD\n", { delivery_kind: "development" }));
+    writeFileSync(planPath, contractlessPlan(PLAN, "Entry plan"));
     expect(okData(await runPlan(world)).registration).toEqual(first);
     expect(await workflowIds(world.harness)).toEqual([PLAN]);
   });
