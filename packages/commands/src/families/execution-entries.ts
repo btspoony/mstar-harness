@@ -623,7 +623,14 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
                   historicalRead: !authorizedReplay,
                   terminal: true,
                   completion: {
-                    implementation: { complete: true, recorded: true, evidence: recorded !== null && typeof recorded === "object" && "qc" in recorded ? recorded.qc : null },
+                    implementation: {
+                      complete: true,
+                      recorded: true,
+                      evidence: recorded !== null && typeof recorded === "object" && "qc" in recorded
+                        && typeof recorded.qc === "object" && recorded.qc !== null && "reports" in recorded.qc
+                        && Array.isArray(recorded.qc.reports) && typeof recorded.qc.reports[0]?.path === "string"
+                        ? recorded.qc.reports[0].path : null,
+                    },
                     delivery: { complete: true, terminal: true, unknown: false, recorded: recorded !== null, source: "terminal close receipt" },
                   },
                   recorded: { completion: recorded, findings, progress: replay.coordination.progress ?? null },

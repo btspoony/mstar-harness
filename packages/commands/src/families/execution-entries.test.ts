@@ -55,6 +55,12 @@ async function fixture(planId = PLAN, title = "Entry plan", fields: Record<strin
   return { base, harness };
 }
 
+function tokenFree(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(tokenFree);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).filter(([key]) => key !== "token" && key !== "workflowToken" && key !== "planTokens").map(([key, entry]) => [key, tokenFree(entry)]));
+}
+
 function okData(envelope: CommandEnvelope): Record<string, unknown> {
   if (envelope.status !== "ok") throw new Error(`expected ok, got ${envelope.status}: ${envelope.message}`);
   return envelope.data as Record<string, unknown>;
@@ -671,7 +677,7 @@ describe("the independent-review regressions", () => {
     const retry = await executeCommand("workflow.resume", { workflow: PLAN, reason: "fixture recovery", operation: "resume-replay", harness: world.harness }, { ...context(), cwd: world.base });
     expect(retry.status).toBe("ok");
     const transition = (okData(retry).steps as { replayedTransition?: { receipt?: unknown } }).replayedTransition;
-    expect(transition?.receipt).toBeDefined();
+    expect(transition?.receipt).toEqual(tokenFree(reopenReceipt!.result));
     const serialized = JSON.stringify(transition);
     expect(serialized).not.toContain('"token"');
     expect(serialized).not.toContain("workflowToken");

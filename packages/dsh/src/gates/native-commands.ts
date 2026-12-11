@@ -500,7 +500,7 @@ function adoptionRefusal(
   recovery: string,
   facts?: AdoptionRefusalFacts,
 ): CommandEnvelope<never> {
-  const refusal = refusalEnvelope({ command: 'plan.bind', status: 'refused', code, exitCode: 1, message, recovery })
+  const refusal = refusalEnvelope({ command: resolvedNativeCommandId, status: 'refused', code, exitCode: 1, message, recovery })
   if (facts === undefined) return refusal
   const data = {
     ...(facts.ref === undefined ? {} : { resumeRef: encodeExecutionSessionRef(facts.ref) }),

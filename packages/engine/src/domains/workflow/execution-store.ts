@@ -898,11 +898,17 @@ export async function readOperationReceipt(
   return withExecutionReadTransaction(context, (tx) => {
     const row = readCommittedOperation(tx.db, tx.epoch, operationId);
     if (row === null) return null;
+    if (row.storeId !== tx.storeId) {
+      throw new ExecutionError(
+        "store.corrupt",
+        `operation ${JSON.stringify(operationId)} carries store ${JSON.stringify(row.storeId)} but this authority is ${JSON.stringify(tx.storeId)}; the row is not served.`,
+      );
+    }
     let result: unknown;
     try {
       result = JSON.parse(row.resultJson);
     } catch {
-      result = undefined;
+      throw new ExecutionError("store.corrupt", `operation ${JSON.stringify(operationId)} has an unreadable recorded result; restore the store before replaying.`);
     }
     return { operationId, workflowId: row.workflowId, requestHash: row.requestHash, result };
   });
