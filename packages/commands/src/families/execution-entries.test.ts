@@ -133,7 +133,7 @@ describe("plan.status reads one row and never picks the most recent workflow", (
     expect(JSON.stringify(data)).not.toContain("workflowToken");
   });
 
-  test("an ambiguous plan id refuses instead of selecting a workflow", async () => {
+  test("a second workflow for one plan target is refused instead of creating ambiguity", async () => {
     const world = await fixture();
     await runPlan(world);
     const second = await executeCommand("workflow.register", {
@@ -146,9 +146,9 @@ describe("plan.status reads one row and never picks the most recent workflow", (
       branchTarget: "main",
       harness: world.harness,
     }, { ...context(), cwd: world.base });
-    expect(second.status).toBe("ok");
+    expect(second).toMatchObject({ status: "refused", code: "execution.plan-target-conflict" });
     const status = await executeCommand("plan.status", { plan: PLAN, harness: world.harness }, { ...context(false), cwd: world.base });
-    expect(status).toMatchObject({ status: "refused", code: "plan.status-ambiguous" });
+    expect(okData(status)).toMatchObject({ workflowId: PLAN, plan: { id: PLAN } });
   });
 });
 
@@ -169,6 +169,34 @@ async function completedWorld(): Promise<Fixture> {
     writeFileSync(join(world.harness, "plans", file), "# fixture evidence\n");
   }
   return world;
+}
+
+/** A completed report-only workflow that has left the ACTIVE registry. see packages/commands/src/families/execution-entries.ts */
+async function reportOnlyClosedWorld(): Promise<{ world: Fixture; evidence: string }> {
+  const world = await fixture(PLAN, "Entry plan", {
+    delivery_kind: "verification/report-only",
+    completion_policy: "evidence-backed report",
+    working_branch: "feature/report",
+    main_worktree_branch: "main",
+  });
+  await runPlan(world);
+  for (const status of ["InProgress", "InReview"]) {
+    const stepped = await executeCommand("plan.progress", {
+      workflow: PLAN, plan: PLAN, progress: { status, summary: "fixture step", evidence_paths: [] }, harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    if (stepped.status !== "ok") throw new Error(`fixture: progress failed: ${JSON.stringify(stepped)}`);
+  }
+  for (const file of ["qc.md", "qc-consolidated.md", "acceptance.md"]) writeFileSync(join(world.harness, "plans", file), "# fixture evidence\n");
+  const evidence = join(world.harness, "plans", "completion.json");
+  writeFileSync(evidence, JSON.stringify({
+    qc: { decision: "Approve", reports: [join(world.harness, "plans", "qc.md")], consolidated: join(world.harness, "plans", "qc-consolidated.md") },
+    acceptance: { gate: "pm-acceptance", decision: "pass", report: join(world.harness, "plans", "acceptance.md") },
+  }));
+  const done = await executeCommand("plan.done", { workflow: PLAN, plan: PLAN, file: evidence, operation: "report-done", harness: world.harness }, { ...context(), cwd: world.base });
+  if (done.status !== "ok") throw new Error(`fixture: plan.done failed: ${JSON.stringify(done)}`);
+  const closed = await executeCommand("workflow.close", { workflow: PLAN, reason: "fixture close", harness: world.harness }, { ...context(), cwd: world.base });
+  if (closed.status !== "ok") throw new Error(`fixture: close failed: ${JSON.stringify(closed)}`);
+  return { world, evidence };
 }
 
 describe("plan.done reports implementation and delivery completion separately", () => {
@@ -413,6 +441,111 @@ describe("terminal receipts are read through the terminal-aware contract", () =>
     expect(okData(status)).toMatchObject({ workflow: { status: "completed" }, terminal: true });
     const replay = await executeCommand("plan.done", { workflow: PLAN, plan: PLAN, file: evidence, operation: "done-report", harness: world.harness }, { ...context(), cwd: world.base });
     expect(okData(replay).completion).toMatchObject({ delivery: { complete: true, terminal: true } });
+  });
+});
+
+describe("the independent-review regressions", () => {
+  test("the old registration path refuses a second ACTIVE workflow for one plan target", async () => {
+    const world = await fixture();
+    await runPlan(world);
+    const second = await executeCommand("workflow.register", {
+      workflow: "wf-second", planId: PLAN, planTitle: "Entry plan", planFile: `plans/${PLAN}.md`,
+      deliveryKind: "development", branchWork: "feature/second", branchTarget: "main", harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    expect(second).toMatchObject({ status: "refused", code: "execution.plan-target-conflict" });
+    expect(await workflowIds(world.harness)).toEqual([PLAN]);
+  });
+
+  test("plan.done success publishes the lawful workflow-close next", async () => {
+    const world = await completedWorld();
+    const evidence = join(world.harness, "plans", "completion.json");
+    writeFileSync(evidence, JSON.stringify({
+      qc: { decision: "Approve", reports: [join(world.harness, "plans", "qc.md")], consolidated: join(world.harness, "plans", "qc-consolidated.md") },
+      acceptance: { gate: "pm-acceptance", decision: "pass", report: join(world.harness, "plans", "acceptance.md") },
+    }));
+    const done = await executeCommand("plan.done", { workflow: PLAN, plan: PLAN, file: evidence, harness: world.harness }, { ...context(), cwd: world.base });
+    expect(done.status).toBe("ok");
+    expect(done.next?.some((argv) => argv.slice(1, 3).join(" ") === "workflow close")).toBe(true);
+  });
+
+  test("plan.status preserves coordination.workflow-not-found for a mistyped workflow", async () => {
+    const world = await fixture();
+    await runPlan(world);
+    const status = await executeCommand("plan.status", { workflow: "wf-typo", plan: PLAN, harness: world.harness }, { ...context(false), cwd: world.base });
+    expect(status).toMatchObject({ status: "refused", code: "coordination.workflow-not-found" });
+  });
+
+  test("plan.run preparation accepts configuration without a worktree pair", async () => {
+    const world = await fixture();
+    const ran = await executeCommand("plan.run", {
+      planFile: `plans/${PLAN}.md`, plan: PLAN, branchWork: "feature/entry", branchTarget: "main",
+      acceptanceGate: "pm-acceptance", findingsCleanup: "allow-residual", harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    const data = okData(ran);
+    expect(data.preparation).toBeDefined();
+    const status = await executeCommand("plan.status", { workflow: PLAN, plan: PLAN, harness: world.harness }, { ...context(false), cwd: world.base });
+    expect(okData(status).findings).toMatchObject({ ok: true });
+  });
+
+  test("a retry without --operation reuses the registration-derived bind and prepare receipts", async () => {
+    const world = await fixture();
+    const worktree = featureWorktree(world, "feature/stable", "stable-checkout");
+    const first = okData(await runPlan(world, { worktreePath: worktree, workingBranch: "feature/stable", branchWork: "feature/stable" }));
+    const retry = okData(await runPlan(world, { worktreePath: worktree, workingBranch: "feature/stable", branchWork: "feature/stable" }));
+    expect((retry.binding as { operationId?: unknown }).operationId).toBe((first.binding as { operationId?: unknown }).operationId);
+    expect((retry.preparation as { operationId?: unknown }).operationId).toBe((first.preparation as { operationId?: unknown }).operationId);
+  });
+
+  test("workflow.resume does not publish the sessionRef field it cannot consume", async () => {
+    const { getExecutionEntryCommandDefinitions } = await import("./execution-entries.js");
+    const definition = getExecutionEntryCommandDefinitions().find((entry) => entry.id === "workflow.resume");
+    expect(definition?.input instanceof Object && "shape" in definition.input && Object.keys(definition.input.shape as object).includes("sessionRef")).toBe(false);
+  });
+
+  test("terminal workflow status filters its plan rows and names the terminal next steps", async () => {
+    const world = await completedWorld();
+    const evidence = join(world.harness, "plans", "completion.json");
+    writeFileSync(evidence, JSON.stringify({
+      qc: { decision: "Approve", reports: [join(world.harness, "plans", "qc.md")], consolidated: join(world.harness, "plans", "qc-consolidated.md") },
+      acceptance: { gate: "pm-acceptance", decision: "pass", report: join(world.harness, "plans", "acceptance.md") },
+    }));
+    await executeCommand("plan.done", { workflow: PLAN, plan: PLAN, file: evidence, harness: world.harness }, { ...context(), cwd: world.base });
+    const closed = await executeCommand("workflow.close", { workflow: PLAN, reason: "fixture close", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(closed.status).toBe("refused");
+    // The development close still needs compound evidence; fail it instead so a
+    // terminal failed row is readable with its retained plan rows.
+    // see packages/engine/src/domains/workflow/execution-store.ts
+    await executeCommand("workflow.close", { workflow: PLAN, outcome: "failed", reason: "fixture failure", harness: world.harness }, { ...context(), cwd: world.base });
+    const rows = await executeCommand("workflow.status", { workflow: PLAN, plan: PLAN, harness: world.harness }, { ...context(false), cwd: world.base });
+    expect(okData(rows)).toMatchObject({ terminal: true, plans: [{ id: PLAN, status: "Done" }] });
+    expect(rows.next?.some((argv) => argv.slice(1, 3).join(" ") === "workflow resume")).toBe(true);
+    const missing = await executeCommand("workflow.status", { workflow: PLAN, plan: "absent", harness: world.harness }, { ...context(false), cwd: world.base });
+    expect(missing).toMatchObject({ status: "refused", code: "coordination.plan-not-found" });
+  });
+
+  test("plan.done resolves its workflow id from the completion receipt when --workflow is omitted", async () => {
+    const world = await completedWorld();
+    const evidence = join(world.harness, "plans", "completion.json");
+    writeFileSync(evidence, JSON.stringify({
+      qc: { decision: "Approve", reports: [join(world.harness, "plans", "qc.md")], consolidated: join(world.harness, "plans", "qc-consolidated.md") },
+      acceptance: { gate: "pm-acceptance", decision: "pass", report: join(world.harness, "plans", "acceptance.md") },
+    }));
+    const done = await executeCommand("plan.done", { plan: PLAN, file: evidence, harness: world.harness }, { ...context(), cwd: world.base });
+    expect(okData(done)).toMatchObject({ completion: { delivery: { terminal: false, unknown: false } } });
+  });
+
+  test("an adopted completed header still replays plan.done from its retained plan rows", async () => {
+    const { world, evidence } = await reportOnlyClosedWorld();
+    const adopted = await executeCommand("workflow.adopt-terminal", { workflow: PLAN, reason: "fixture adoption", harness: world.harness }, { ...context(), sessionId: "adopter-session", cwd: world.base });
+    expect(adopted.status).toBe("ok");
+    const replay = await executeCommand("plan.done", { workflow: PLAN, plan: PLAN, file: evidence, operation: "report-done", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(okData(replay).completion).toMatchObject({ delivery: { complete: true, terminal: true } });
+  });
+
+  test("plan.done refuses a leaf before any replay or read", async () => {
+    const world = await fixture();
+    const done = await executeCommand("plan.done", { workflow: PLAN, plan: PLAN, file: join(world.harness, "plans", "absent.json"), harness: world.harness }, { ...context(), cwd: world.base, leafSeat: true });
+    expect(done).toMatchObject({ status: "refused", code: "coordination.leaf-seat" });
   });
 });
 

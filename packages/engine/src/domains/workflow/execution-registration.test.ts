@@ -69,6 +69,7 @@ const TS = "2026-09-21T00:00:00.000Z";
 const WORKFLOW_ID = "wf-registration-1";
 const WORKFLOW_ID_ALT = "wf-registration-2";
 const PLAN_ID = "20260920-registration-plan";
+const PLAN_ID_ALT = "20260920-registration-plan-alt";
 const PLAN_TITLE = "Registration plan";
 const COORDINATOR_ID = "host-registration-coordinator";
 
@@ -398,6 +399,42 @@ describe("execution-registration", () => {
     expect(refusal.code).toBe("execution.not-empty");
     expect(refusal.message).toContain("create-only");
     expect(await footprint(fixture.context)).toEqual(published);
+  });
+
+  test("registration-refuses-a-second-ACTIVE-workflow-for-one-plan-target", async () => {
+    const fixture = await activeFixture("plan-target-conflict");
+    await registerPlanWorkflow(fixture, "op-target-first");
+    const published = await footprint(fixture.context);
+    const current = await readExecutionState(fixture.context);
+
+    const refusal = await refusalOf(() =>
+      commitExecutionRegistration(
+        { ...fixture.context, caller: { ...fixture.caller, workflowId: WORKFLOW_ID_ALT } },
+        { ...planRequest({ context: fixture.context, operationId: "op-target-second", workflowId: WORKFLOW_ID_ALT }), expected: current.token },
+      ),
+    );
+    expect(refusal.code).toBe("execution.plan-target-conflict");
+    expect(refusal.details).toMatchObject({ plan_id: PLAN_ID, workflow_id: WORKFLOW_ID });
+    expect(await footprint(fixture.context)).toEqual(published);
+  });
+
+  test("concurrent registrations for one plan target converge on one workflow", async () => {
+    const fixture = await activeFixture("plan-target-concurrent");
+    const first = planRequest({ context: fixture.context, operationId: "op-concurrent-a", workflowId: WORKFLOW_ID });
+    const second = planRequest({ context: fixture.context, operationId: "op-concurrent-b", workflowId: WORKFLOW_ID_ALT });
+    const current = await readExecutionState(fixture.context);
+    const settled = await Promise.allSettled([
+      commitExecutionRegistration({ ...fixture.context, caller: { ...fixture.caller, workflowId: WORKFLOW_ID } }, { ...first, expected: current.token }),
+      commitExecutionRegistration({ ...fixture.context, caller: { ...fixture.caller, workflowId: WORKFLOW_ID_ALT } }, { ...second, expected: current.token }),
+    ]);
+    expect(settled.filter((entry) => entry.status === "fulfilled")).toHaveLength(1);
+    // The loser is refused by the CAS it re-presented or by the plan-target
+    // uniqueness the winner's committed row now proves; either way one target
+    // owns one workflow.
+    // see packages/engine/src/domains/workflow/execution-registration.ts
+    const refused = settled.find((entry) => entry.status === "rejected") as PromiseRejectedResult;
+    expect(["execution.stale-token", "execution.plan-target-conflict"]).toContain((refused.reason as { code?: string }).code ?? "");
+    expect(await footprint(fixture.context)).toMatchObject({ workflows: 1, registry: 1, plans: 1 });
   });
 
   test("registration-refuses-a-compass-that-names-another-iteration", async () => {
@@ -913,7 +950,7 @@ describe("execution-registration \u2014 recovery-first registration", () => {
     const context: ExecutionContext = { ...fixture.context, caller: fixture.caller };
     await registerShippedExecution(context, { actor: "project-manager", workflow: first.workflow });
 
-    const second = planRequest({ context: fixture.context, operationId: "op-shipped-second", workflowId: WORKFLOW_ID_ALT });
+    const second = planRequest({ context: fixture.context, operationId: "op-shipped-second", workflowId: WORKFLOW_ID_ALT, planId: PLAN_ID_ALT });
     const secondContext: ExecutionContext = { ...fixture.context, caller: { ...fixture.caller, workflowId: WORKFLOW_ID_ALT } };
     const staleRoot = await refusalOf(() =>
       registerShippedExecution(secondContext, {

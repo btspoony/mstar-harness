@@ -207,6 +207,30 @@ export async function commitExecutionRegistration(
       revision: tx.execution.revision,
     });
 
+    // Plan-target uniqueness is a REGISTRATION rule, not a command rule: the
+    // explicit and composed paths share this transaction, so a second ACTIVE
+    // workflow can never take a plan target another one already executes.
+    // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
+    const planIds = plan.snapshot.plans
+      .map((row) => (typeof row.id === "string" ? row.id : typeof row.plan_id === "string" ? row.plan_id : undefined))
+      .filter((id): id is string => id !== undefined && id !== "");
+    const planOwner = tx.db.prepare(
+      "select p.workflow_id as workflow_id, p.plan_id as plan_id from execution_plans p " +
+        "join execution_registry r on r.workflow_id = p.workflow_id " +
+        "where p.plan_id = ? and p.workflow_id != ? limit 1",
+    );
+    for (const planId of planIds) {
+      const holder = planOwner.get(planId, plan.workflowId) as { workflow_id?: unknown } | undefined;
+      if (holder !== undefined && typeof holder.workflow_id === "string") {
+        throw new ExecutionError(
+          "execution.plan-target-conflict",
+          `plan ${JSON.stringify(planId)} is already executed by ACTIVE workflow ${JSON.stringify(holder.workflow_id)}. ` +
+            "One plan target has one executing workflow; register a workflow for a different plan id, or continue the existing workflow. Nothing was created.",
+          { plan_id: planId, workflow_id: holder.workflow_id },
+        );
+      }
+    }
+
     // Create-only admission: a workflow identity another lifecycle already
     // holds is a deterministic conflict, so it is refused BEFORE any write.
     // `writeExecutionCreation` remains the authoritative check at finalization;

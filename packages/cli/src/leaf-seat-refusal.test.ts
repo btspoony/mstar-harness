@@ -192,6 +192,24 @@ describe("the leaf marker covers the new execution entries before any store writ
     }
   });
 
+  test("plan done refuses a leaf before its terminal replay or file read", async () => {
+    const fixtureRoot = await fixture();
+    try {
+      resetIdentityChannels();
+      process.env.DSH_MSTAR_LEAF_SEAT = "1";
+      process.env.MSTAR_HOST_SESSION_ID = "leaf-session";
+      const envelope = await runRegisteredCli([
+        "plan", "done",
+        "--plan", PLAN_ID,
+        "--file", join(fixtureRoot.root, "plans", "absent.json"),
+        "--harness", fixtureRoot.root,
+      ], invocation(fixtureRoot));
+      expect({ status: envelope.status, code: envelope.code }).toEqual({ status: "refused", code: "coordination.leaf-seat" });
+    } finally {
+      rmSync(fixtureRoot.base, { recursive: true, force: true });
+    }
+  });
+
   test("workflow status stays readable for a leaf connection", async () => {
     const fixtureRoot = await fixture();
     try {

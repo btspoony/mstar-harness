@@ -184,6 +184,7 @@ export type ExecutionErrorCode =
   | "execution.migration-conflict"
   | "execution.adoption-refused"
   | "execution.header-revision-conflict"
+  | "execution.plan-target-conflict"
   | "execution.adoption-invalid"
   | "execution.delivery-declaration-required"
   | "execution.workflow-skip-unmatched"
