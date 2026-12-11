@@ -16,14 +16,23 @@ import type { WorkflowInput } from "./workflow.js";
 import { scopedNext, statusRead, type NavigationScope } from "./navigation.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
-function statusReadRecovery(code: string): string {
+function statusReadRecovery(code: string, error: unknown): string {
+  const facts = error !== null && typeof error === "object" ? error as { recovery?: unknown; details?: { recovery?: unknown } } : null;
+  const engineRecovery = typeof facts?.details?.recovery === "string" ? facts.details.recovery : typeof facts?.recovery === "string" ? facts.recovery : undefined;
+  if (engineRecovery !== undefined && engineRecovery !== "") return engineRecovery;
   if (code === "coordination.workflow-not-found") return "Read the registered workflows with mstar status validate, then pass the owning --workflow and --plan.";
   if (code === "store.corrupt") return authorityRecoveryHint(code);
   if (code === "store.busy") return "Wait for the competing store writer to finish, then retry mstar plan status --plan <plan-id>.";
-  if (code === "store.not-initialized" || code === "execution.not-active") return "Create the ACTIVE execution authority with mstar harness scaffold then mstar store init, then retry mstar plan status --plan <plan-id>.";
+  if (code === "store.not-initialized") return "Create the ACTIVE execution authority with mstar harness scaffold then mstar store init, then retry mstar plan status --plan <plan-id>.";
   if (code === "store.not-active") return "Finish the reviewed activation with mstar store activate --manifest <migration.json> --operator <name>; resume an interrupted discard with mstar store init --discard-legacy, then retry mstar plan status --plan <plan-id>.";
+  if (code === "execution.not-active") {
+    const message = error instanceof Error ? error.message : "";
+    return /staged|discard/i.test(message)
+      ? "Finish the reviewed activation with mstar store activate --manifest <migration.json> --operator <name>, or resume the interrupted discard with mstar store init --discard-legacy, then retry mstar plan status --plan <plan-id>."
+      : "Create the ACTIVE execution authority with mstar harness scaffold then mstar store init, then retry mstar plan status --plan <plan-id>.";
+  }
   if (code === "store.runtime-unsupported") return "Run mstar plan status with a runtime that provides native node:sqlite (Node.js >=24.18.0 on PATH); a retry that changes nothing reproduces this refusal.";
-  if (code === "store.schema-unsupported") return "Upgrade to the harness build that supports this store's schema (store authority owns the upgrade), preserve the store file, then retry mstar plan status --plan <plan-id> with that build.";
+  if (code === "store.schema-unsupported") return "Preserve the store file and its sidecars, publish any collaboration rows through the release that wrote the store and verify the handoff, then initialize a fresh execution store and retry mstar plan status --plan <plan-id>.";
   if (code === "store.schema-drift") return "Use the harness build that owns the applied schema, then retry mstar plan status --plan <plan-id>.";
   return "Correct the store or runtime condition, then retry mstar plan status --plan <plan-id>.";
 }
@@ -449,7 +458,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
             admission = await readExecutionPlanAdmission({ harnessDir: resolved.root }, input.plan);
           } catch (error) {
             const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "plan.status-authority-unreadable";
-            return refused(id, code, error instanceof Error ? error.message : String(error), statusReadRecovery(code));
+            return refused(id, code, error instanceof Error ? error.message : String(error), statusReadRecovery(code, error));
           }
           if (admission.kind === "absent") {
             return refused(id, "coordination.plan-not-found", `plan ${input.plan} is not an ACTIVE plan row`, "Read the registered workflows with mstar status validate, then pass the owning --workflow and --plan.", { plan_id: input.plan });
@@ -465,7 +474,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           workflows = "workflows" in data ? (data.workflows as Workflows) : [];
         } catch (error) {
           const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "plan.status-authority-unreadable";
-          return refused(id, code, error instanceof Error ? error.message : String(error), statusReadRecovery(code));
+          return refused(id, code, error instanceof Error ? error.message : String(error), statusReadRecovery(code, error));
         }
         const matches = workflows.filter((workflow) => planRowOf(workflow, input.plan) !== undefined);
         if (matches.length === 0) {

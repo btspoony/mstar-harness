@@ -126,7 +126,7 @@
     "expectedCount": 1
   },
   {
-    "signature": "missing-recovery:packages/commands/src/families/execution-entries.ts:e93e668dd0b5",
+    "signature": "missing-recovery:packages/commands/src/families/execution-entries.ts:378de3600f9e",
     "justification": "The plan.status admission and authority catches pass the same shared statusReadRecovery(code) that reuses authorityRecoveryHint's per-code map (store.busy, store.corrupt, execution.not-active); strict static proof cannot evaluate the call \u2014 see I-000872.",
     "trackingIssue": "I-000872",
     "expectedCount": 2

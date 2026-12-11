@@ -769,6 +769,40 @@ describe("the independent-review regressions", () => {
     }
   });
 
+  test("a staged authority directs activation, not a fresh init", async () => {
+    const world = await fixture();
+    await runPlan(world);
+    const store = await openStore({ harnessDir: world.harness }, "write");
+    try {
+      store.db.prepare("update execution_meta set authority_state = 'staged' where id = 1").run();
+    } finally {
+      store.close();
+    }
+    const staged = await executeCommand("plan.status", { plan: PLAN, harness: world.harness }, { ...context(), cwd: world.base });
+    expect(staged).toMatchObject({ status: "refused", code: "execution.not-active" });
+    if (staged.status === "refused") {
+      expect(String((staged.details as { recovery?: unknown } | undefined)?.recovery ?? "")).toContain("mstar store activate");
+    }
+  });
+
+  test("another schema generation keeps the preserve-and-handoff recovery", async () => {
+    const world = await fixture();
+    await runPlan(world);
+    const store = await openStore({ harnessDir: world.harness }, "write");
+    try {
+      store.db.prepare("update schema_version set name = ? where version = 1").run("other-generation");
+    } finally {
+      store.close();
+    }
+    const unsupported = await executeCommand("plan.status", { plan: PLAN, harness: world.harness }, { ...context(), cwd: world.base });
+    expect(unsupported).toMatchObject({ status: "refused", code: "store.schema-unsupported" });
+    if (unsupported.status === "refused") {
+      const recovery = String((unsupported.details as { recovery?: unknown } | undefined)?.recovery ?? "");
+      expect(recovery).toContain("bridge");
+      expect(recovery).toContain("move this store.db");
+    }
+  });
+
   test("plan.prepare and plan.progress publish only their consumed fields", async () => {
     const { getPlanCommandDefinitions } = await import("./plan.js");
     const definitions = getPlanCommandDefinitions();
