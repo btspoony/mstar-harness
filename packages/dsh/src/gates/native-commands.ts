@@ -97,6 +97,8 @@ import { clearExecutionBindingRoot, executionBindingRootOf, recordExecutionBindi
  * other six writable commands are MCP `action`s and stay there.
  */
 const NATIVE_COMMAND_ID = 'plan.bind'
+const NATIVE_COMMAND_SUCCESSOR = 'workflow.resume'
+let resolvedNativeCommandId = NATIVE_COMMAND_ID
 
 /** The tool name for one command id — the same mapping the MCP route uses. */
 export function nativeCommandToolName(commandId: string): string {
@@ -407,8 +409,12 @@ function toCanonicalValue(envelope: CommandEnvelope): JsonValue {
 function bindReceiptRefOf(envelope: CommandEnvelope): ExecutionSessionRef | undefined {
   if (envelope.status !== 'ok') return undefined
   const receipt = (envelope as { data?: unknown }).data
+  const record = typeof receipt === 'object' && receipt !== null ? (receipt as Record<string, unknown>) : undefined
+  const nested = record !== undefined && typeof record.steps === 'object' && record.steps !== null
+    ? (record.steps as Record<string, unknown>).bind
+    : undefined
   const candidate = (
-    typeof receipt === 'object' && receipt !== null ? (receipt as Record<string, unknown>).data : undefined
+    typeof nested === 'object' && nested !== null ? (nested as Record<string, unknown>).data : record?.data
   ) as ExecutionSessionRef | undefined
   if (typeof candidate !== 'object' || candidate === null) return undefined
   // The engine's own canonical-value validation (the same acceptance the wire
@@ -494,7 +500,7 @@ function adoptionRefusal(
   recovery: string,
   facts?: AdoptionRefusalFacts,
 ): CommandEnvelope<never> {
-  const refusal = refusalEnvelope({ command: 'plan.bind', status: 'refused', code, exitCode: 1, message, recovery })
+  const refusal = refusalEnvelope({ command: resolvedNativeCommandId, status: 'refused', code, exitCode: 1, message, recovery })
   if (facts === undefined) return refusal
   const data = {
     ...(facts.ref === undefined ? {} : { resumeRef: encodeExecutionSessionRef(facts.ref) }),
@@ -651,7 +657,12 @@ async function adoptNativeExecutionBinding(
   // echoes the caller's reference. The bind is identified by its own command
   // id, never by an input flag, so every lawful spelling adopts.
   // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md
-  if (envelope.command !== NATIVE_COMMAND_ID) return envelope
+  if (envelope.command !== resolvedNativeCommandId) return envelope
+  const mode = envelope.data !== null && typeof envelope.data === "object" ? (envelope.data as Record<string, unknown>).mode : undefined
+  // recover/adopt are workflow.resume outcomes, not bind receipts: no slot is
+  // adopted and the token-free envelope surfaces unchanged.
+  // see packages/commands/src/families/execution-entries.ts
+  if (mode === "recover" || mode === "adopt") return envelope
   // `exec.agent.id` is guaranteed by `invocationContextOf` (it throws before
   // any admission without one); every refusal below names the holder it is
   // actually leaving bound.
@@ -750,7 +761,7 @@ function nativeCommandTool(
   const commandId = definition.id
   const required = descriptor.required.length === 0 ? '' : ` Required inputs: ${descriptor.required.join(', ')}.`
   return defineTool({
-    name: nativeCommandToolName(commandId),
+    name: commandId === resolvedNativeCommandId && (commandId === NATIVE_COMMAND_ID || commandId === NATIVE_COMMAND_SUCCESSOR) ? 'mstar_plan_bind' : nativeCommandToolName(commandId),
     description:
       `${definition.description} Command id: ${commandId}.${required} ` +
       'The sessionId is injected from the calling agent identity (exec.agent.id) and a session id argument is ignored; ' +
@@ -1034,12 +1045,53 @@ function auditValidateTool() {
  * @param resolver - the per-workspace `{HARNESS_DIR}` resolver (the control
  * root resolves per the calling session's workspace — never the process cwd).
  */
+/** The slot prefers its successor; a missing definition publishes this named refusal. see packages/commands/src/families/execution-entries.ts */
+export function nativeMissingDefinitionRefusal(): CommandEnvelope<never> {
+  return refusalEnvelope({
+    command: 'mstar_plan_bind',
+    status: 'refused',
+    code: 'native.definition-missing',
+    exitCode: 1,
+    message: `the native mstar_plan_bind slot found neither ${NATIVE_COMMAND_ID} nor its successor ${NATIVE_COMMAND_SUCCESSOR} in this build`,
+    recovery: 'Upgrade the dsh plugin with its CLI so the published native command definition is present, then retry the bind.',
+  })
+}
+
+export function resolveNativeCommandDefinition(definitions: readonly CommandDefinition[]): CommandDefinition {
+  for (const id of [NATIVE_COMMAND_ID, NATIVE_COMMAND_SUCCESSOR]) {
+    const definition = definitions.find((candidate: CommandDefinition) => candidate.id === id)
+    if (definition !== undefined) return definition
+  }
+  throw new Error(
+    `no shared command definition for the native mstar_plan_bind slot: expected ${NATIVE_COMMAND_ID} or its successor ${NATIVE_COMMAND_SUCCESSOR}; ` +
+      'restore the published definition or upgrade the dsh plugin with its CLI.',
+  )
+}
+
 export function registerNativeCommandTools(ctx: Context, resolver: { forAgent(agent: unknown): string | null }): void {
   ctx.inject(['tools'], (toolsCtx) => {
-    const definition = getCommandDefinitions().find((candidate: CommandDefinition) => candidate.id === NATIVE_COMMAND_ID)
-    if (definition === undefined) throw new Error(`no shared command definition for the native tool: ${NATIVE_COMMAND_ID}`)
+    let definition: CommandDefinition | undefined
+    try {
+      definition = resolveNativeCommandDefinition(getCommandDefinitions())
+      resolvedNativeCommandId = definition.id
+    } catch {
+      // A missing native definition keeps the tool present as a NAMED refusal;
+      // the other native tools still register.
+      // see packages/commands/src/coordinator-seat.ts
+      definition = undefined
+    }
     const disposers: Array<() => void> = [
-      toolsCtx.tools.register(nativeCommandTool(definition, resolver)),
+      ...(definition === undefined
+        ? [toolsCtx.tools.register(defineTool({
+            name: 'mstar_plan_bind',
+            description: 'The native mstar_plan_bind slot has no published command definition in this build; every call returns the named native.definition-missing refusal.',
+            parameters: {},
+            output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: envelopeSummary('mstar_plan_bind', value as CommandEnvelope) }] },
+            presentCall: () => ({ card: 'generic', title: 'Command mstar_plan_bind', kind: 'other', rawInput: '{}' }),
+            isConcurrencySafe: () => false,
+            async execute() { return toCanonicalValue(nativeMissingDefinitionRefusal()) },
+          }))]
+        : [toolsCtx.tools.register(nativeCommandTool(definition, resolver))]),
       toolsCtx.tools.register(auditValidateTool()),
       toolsCtx.tools.register(executionClearTool(resolver)),
     ]

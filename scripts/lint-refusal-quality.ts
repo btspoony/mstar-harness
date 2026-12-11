@@ -476,7 +476,16 @@ export function recoveryFailure(recovery: string, grammar: CliGrammar): string |
     const actionStart = action.index ?? 0;
     const continuesCommandPath = references.some((match) => {
       const captureEnd = (match.index ?? 0) + match[0].length;
-      return captureEnd <= actionStart && recovery.slice(captureEnd, actionStart).trim() === "";
+      if (captureEnd > actionStart) return false;
+      const between = recovery.slice(captureEnd, actionStart).trim();
+      if (between === "") return true;
+      // see scripts/lint-refusal-quality.test.ts ("does not read an action word
+      // inside a multi-token verb path as a second command") — a declared verb
+      // may span several tokens (`store collaboration restore`): the word is part
+      // of the referenced command when everything between the capture and the
+      // word still spells one, so it never starts a second command the text does
+      // not advertise.
+      return grammar.verbs.has([match[1]!, ...between.split(/\s+/), action[0].trim()].join(" "));
     });
     if (continuesCommandPath) continue;
     const start = (action.index ?? 0) + action[0].length;
@@ -560,7 +569,16 @@ export function findRefusalWrappers(source: ts.SourceFile): Map<string, RefusalW
  * `holderList` (packages/commands/src/families/workflow.ts). Adding a name is a decision,
  * not a convenience: an interpolated identifier outside this set fails closed.
  */
-const DECLARED_SAFE_INTERPOLATIONS: Readonly<Record<string, true>> = { workflow: true, holderList: true, controlRoot: true, quotedControlRoot: true, statusValidateCommand: true };
+export const DECLARED_SAFE_INTERPOLATIONS: Readonly<Record<string, true>> = { workflow: true, holderList: true, controlRoot: true, quotedControlRoot: true, statusValidateCommand: true };
+/**
+ * Interpolation identifiers whose closed value set this repository declares: every value is
+ * substituted and the resulting recovery must stay reachable for each. Unlike a safe
+ * placeholder, the identifier never reaches the grammar as its own name; a name not listed
+ * here or in `DECLARED_SAFE_INTERPOLATIONS` still fails closed.
+ */
+export const DECLARED_INTERPOLATION_VALUES: Readonly<Record<string, readonly string[]>> = {
+  verbUsage: ["worktree verify", "worktree check"],
+};
 // The builders that return the continuation they were handed: `scopedNext` scopes each
 // emitted argv and `statusRead` prefixes its own read. Any other call is its own value.
 // see packages/commands/src/families/navigation.ts (scopedNext, statusRead)
@@ -576,7 +594,7 @@ const STATUS_READ_EMPTY = "next[] statusRead output can be empty";
 // factors before the rows are allocated: a long chain of independent arms must not build a
 // product the gate then discards.
 // see scripts/lint-refusal-quality.next.test.ts ("bounds an oversized next[] expansion before allocating it")
-const ALTERNATIVE_LIMIT = 32;
+export const ALTERNATIVE_LIMIT = 32;
 export interface Scope { parent?: Scope; kind: "source" | "function" | "block" | "class"; declarations: Map<string, ts.VariableDeclaration[]>; functions: Map<string, ts.FunctionDeclaration>; shadowNames: Set<string>; }
 /**
  * The nearest declaration that textually precedes the use wins; a scope that binds the name
@@ -634,6 +652,7 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const scopeByNode = new WeakMap<ts.Node, Scope>();
   const sourceScope: Scope = { kind: "source", declarations: new Map(), functions: new Map(), shadowNames: new Set() };
+  const functionByScope = new Map<Scope, ts.SignatureDeclaration>();
   // Every binding form the parser sees names a shadowing binding, initializer or not:
   // `let f: () => string;`, `const { f } = …`, `catch (f)`, class and import names.
   const collectBindingNames = (name: ts.BindingName, into: Set<string>): void => {
@@ -650,6 +669,7 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
       && (node.initializer.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let)) !== 0;
     const kind: Scope["kind"] | undefined = ts.isFunctionLike(node) ? "function" : ts.isClassLike(node) ? "class" : ts.isBlock(node) || ts.isCatchClause(node) || loopScope ? "block" : undefined;
     const scope: Scope = kind ? { parent: inherited, kind, declarations: new Map(), functions: new Map(), shadowNames: new Set() } : inherited;
+    if (kind === "function") functionByScope.set(scope, node as ts.SignatureDeclaration);
     scopeByNode.set(node, scope);
     // A named function or class expression binds its own name inside its own body only.
     if ((ts.isFunctionExpression(node) || ts.isClassExpression(node)) && node.name) scope.shadowNames.add(node.name.text);
@@ -672,6 +692,23 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
     ts.forEachChild(node, (child) => buildScopes(child, scope));
   };
   buildScopes(sf, sourceScope);
+  type NearestRefusalBinding = { kind: "parameter" } | { kind: "variable"; declaration: ts.VariableDeclaration; owner: Scope };
+  const bindingNameMatches = (name: ts.BindingName, expected: string): boolean => ts.isIdentifier(name)
+    ? name.text === expected
+    : name.elements.some((element) => !ts.isOmittedExpression(element) && bindingNameMatches(element.name, expected));
+  const nearestBinding = (node: ts.Node, name: string): NearestRefusalBinding | undefined => {
+    for (let scope = scopeByNode.get(node); scope; scope = scope.parent) {
+      if (scope.kind === "function") {
+        const parameter = functionByScope.get(scope)?.parameters.find((candidate) => bindingNameMatches(candidate.name, name));
+        if (parameter !== undefined) return { kind: "parameter" };
+      }
+      if (scope.declarations.has(name) || scope.shadowNames.has(name)) {
+        const resolved = resolveDeclaration(scope, name, node.getStart());
+        return resolved === undefined ? undefined : { kind: "variable", ...resolved };
+      }
+    }
+    return undefined;
+  };
   const findings: RefusalFinding[] = [];
   const wrappers = findRefusalWrappers(sf);
   const calledWrappers = new Set<string>();
@@ -844,8 +881,31 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
       return { outcomes: new Set<RecoveryOutcome>([node.text.trim() === "" ? "blank" : "text"]), text: node.text, texts: [node.text] };
     }
     if (ts.isTemplateExpression(node)) {
-      if (!node.templateSpans.every((span) => ts.isIdentifier(span.expression) && DECLARED_SAFE_INTERPOLATIONS[span.expression.text] === true)) return undefined;
-      return recoveryText(node.head.text + node.templateSpans.map((span) => `${span.expression.getText(sf)}${span.literal.text}`).join(""));
+      let texts = [node.head.text];
+      for (const span of node.templateSpans) {
+        let values: readonly string[] | undefined;
+        if (ts.isIdentifier(span.expression)) {
+          if (DECLARED_SAFE_INTERPOLATIONS[span.expression.text] === true) {
+            values = [`${span.expression.getText(sf)}`];
+          } else if (DECLARED_INTERPOLATION_VALUES[span.expression.text] !== undefined) {
+            const binding = nearestBinding(span.expression, span.expression.text);
+            if (binding?.kind !== "variable") return undefined;
+            const declaration = binding.declaration;
+            if ((declaration.parent.flags & ts.NodeFlags.Const) === 0 || !declaration.initializer) return undefined;
+            const actual = recoveryTextOf(declaration.initializer, {
+              ...context,
+              scope: scopeByNode.get(declaration),
+              seen: new Set(context.seen).add(declaration),
+            });
+            if (!actual || !hasOnlyText(actual) || actual.texts.length === 0) return undefined;
+            values = actual.texts;
+          }
+        }
+        if (values === undefined) return undefined;
+        texts = texts.flatMap((prefix) => values.map((value) => `${prefix}${value}${span.literal.text}`));
+        if (texts.length > ALTERNATIVE_LIMIT) return undefined;
+      }
+      return { outcomes: new Set<RecoveryOutcome>(["text"]), text: texts[0]!, texts };
     }
     // Every arm of a conditional chain is analysed: the value can be any arm's outcome, and
     // an arm that cannot be proven fails the whole chain.
@@ -904,11 +964,18 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
     if (ts.isIdentifier(node)) {
       const scope = context.scope ?? scopeByNode.get(node);
       if (node.text === "undefined") return hasNearerBinding(scope, node.text) ? undefined : RECOVERY_NULLISH;
-      // Resolution is position-aware, so a hoisted `var` read and a `let`/`const` temporal
-      // dead zone both fail closed before any initializer is considered.
-      const resolved = resolveDeclaration(scope, node.text, node.getStart());
-      if (resolved) {
-        const { declaration, owner } = resolved;
+      const binding = nearestBinding(node, node.text);
+      if (binding?.kind === "parameter") {
+        const boundValue = context.bindings.get(node.text);
+        if (boundValue && !context.bound.has(node.text) && enclosingFunctionScope(scope) === context.bindingScope) {
+          return recoveryTextOf(boundValue, {
+            ...context, seen: new Set(context.seen), bound: new Set(context.bound).add(node.text),
+          });
+        }
+        return undefined;
+      }
+      if (binding?.kind === "variable") {
+        const { declaration, owner } = binding;
         if (!declaration.initializer || context.seen.has(declaration)) return undefined;
         // A `const` binding cannot change; a `let`/`var` proves from its initializer only when
         // no write to this binding falls between that declaration and this use. A read inside
@@ -921,14 +988,6 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
         }
         return recoveryTextOf(declaration.initializer, {
           ...context, scope: scopeByNode.get(declaration), seen: new Set(context.seen).add(declaration),
-        });
-      }
-      // A wrapper parameter takes the argument its call site passes, but only from that
-      // wrapper's own scope: a same-named parameter of another function is a different value.
-      const boundValue = context.bindings.get(node.text);
-      if (boundValue && !context.bound.has(node.text) && enclosingFunctionScope(scope) === context.bindingScope) {
-        return recoveryTextOf(boundValue, {
-          ...context, seen: new Set(context.seen), bound: new Set(context.bound).add(node.text),
         });
       }
       return undefined;

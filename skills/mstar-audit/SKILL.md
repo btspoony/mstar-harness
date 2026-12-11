@@ -9,7 +9,7 @@ A read-only advisory skill that discovers what is worth doing in a codebase and 
 
 ## Load Order
 
-Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit takes Mode/Authority/Evidence from `drt` § Direct protocol and resolves `{REVIEW_DIR}` through `mstar-conventions` / `mstar path resolve`.
+Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit takes Mode/Authority/Evidence from `drt` § Direct protocol and resolves `{REVIEW_DIR}` through `mstar-conventions` / `mstar harness paths`.
 
 ## Hard Rules (Read-Only)
 
@@ -96,7 +96,7 @@ Do not pad the report with speculative findings: a short list of high-confidence
 
 The output contract is common; per-variant output shapes live in the variant reference.
 
-- **Full codebase audit**: this run's report directory under `{REVIEW_DIR}` — `<YYYY-MM-DD>-codebase-<level>-<round>/` with its `README.md` index (findings table, direction, Coverage table, considered-and-rejected, red-team dispositions, plus the Needs verification and Hardening & checked notes disposition sections) and the `mstar audit scaffold` Engine-check callout → **`references/codebase-audit.md`** § Output format and § Phase 4.
+- **Full codebase audit**: this run's report directory under `{REVIEW_DIR}` — `<YYYY-MM-DD>-codebase-<level>-<round>/` with its `README.md` index (findings table, direction, Coverage table, considered-and-rejected, red-team dispositions, plus the Needs verification and Hardening & checked notes disposition sections) and the `mstar audit report` Engine-check callout → **`references/codebase-audit.md`** § Output format and § Phase 4.
 - **PR review**: run directory `<YYYY-MM-DD>-pr<N>/` under `{REVIEW_DIR}` (branch/diff variants per **`references/pr-review.md`** § Local report archive) holding `report.md` plus `stage1-<slug>.md` / `stage2-<slug>.md` evidence; report fields `findings` / `verdict` / `score_pct` / `tally` / `evidence` / `next` / `notes` / `comments` → **`references/pr-review.md`** § Output shape.
 - **Prompt / harness model-fit audit**: the normal `{REVIEW_DIR}/<YYYY-MM-DD>-codebase-<level>-<round>/README.md` scaffold report plus Assumptions, Coverage, Proposed change list and Verification handoff from **`references/model-fit-audit.md`**; each actionable finding carries its model-fit fields in `fixSketch` and optional `proposedDiff`.
 - Every finding follows **`references/finding-format.md`** — read it before the first finding.
@@ -114,7 +114,7 @@ Workflow, audit playbook, finding format, and the security deep-dive method are 
 
 - `references/audit-playbook.md` — open when auditing one category or briefing a per-category pass; nine-category audit checklist with finding format and prioritization rubric
 - `references/finding-format.md` — open when writing, prioritizing or vetting a finding; structured finding shape and evidence requirements
-- `references/codebase-audit.md` — open when the target is a full codebase audit rather than the `pr` variant; full codebase audit variant: Phase 2 categories + subagent-prompt requirements, effort table, scope variants, Phase 4 excerpt & reconcile rules, audit index output templates, `mstar audit scaffold` callout (report writing → § Phase 4)
+- `references/codebase-audit.md` — open when the target is a full codebase audit rather than the `pr` variant; full codebase audit variant: Phase 2 categories + subagent-prompt requirements, effort table, scope variants, Phase 4 excerpt & reconcile rules, audit index output templates, `mstar audit report` callout (report writing → § Phase 4)
 - When running `amazing-audit`, `amazing-test-audit` or `amazing-pr-review`, open the matching `references/command-entries/amazing-audit.md`, `references/command-entries/amazing-test-audit.md` or `references/command-entries/amazing-pr-review.md` for input, delegation and report contracts.
 - `references/pr-review.md` — open when the target is a pull request, branch or diff; deep PR-review process: worktree isolation, concern lenses, evidence rules, verdict synthesis, linked-issue hygiene, three-stage pipeline, same-target re-review (§ Re-review: revalidate prior findings, review only the increment), batch session policy
 - `references/security-review.md` — open when the category focus is `security` or a checklist hit needs the exploitability bar; security deep-dive: exploitability bar, input-source triage, FP discipline, hunting angles, LLM/supply-chain/CI-CD surfaces; its sibling `references/agent-artifact-review.md` covers untrusted skill/MCP/repo/URL artifacts (install-time red flags, social-engineering leads, supply-chain gaps)

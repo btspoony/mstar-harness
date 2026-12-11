@@ -39,7 +39,7 @@ const evidencePayloadSchema = z.record(z.string(), z.unknown());
 const EVIDENCE_PATH_DESCRIPTION =
   "Absolute path to an existing evidence file inside the plan area ({PLAN_DIR} or {SDD_DIR}/<plan-id>); " +
   "a relative path, a missing file or a path outside the plan area is refused with the offending field. Inspect the plan scope with mstar plan show.";
-const completionEvidenceSchema = z.object({
+export const completionEvidenceSchema = z.object({
   source_sha: z.string().min(1).optional(),
   review_base: z.string().min(1).optional(),
   review_head: z.string().min(1).optional(),
@@ -84,7 +84,7 @@ const bindInputSchema = inputSchema.omit({ plan: true }).strict();
 type PlanInput = z.infer<typeof inputSchema>;
 
 const optionKeys = Object.keys(inputSchema.shape);
-const bindOptionKeys = optionKeys.filter((key) => key !== "plan");
+
 // see packages/commands/src/families/plan.ts (executePrepareOnlyOptionRefusal) — the keep-claim pair is published on every verb
 // because the CLI syntax and the input schema must agree, and every verb but `prepare` refuses it in its own refusal.
 const PREPARE_ONLY_HELP: Readonly<Record<string, string>> = {
@@ -577,17 +577,23 @@ function deliveryArgs(input: PlanInput): string[] {
     ? []
     : ["--delivery-base-sha", input.deliveryBaseSha, "--delivery-result-sha", input.deliveryResultSha, "--delivery-layer-ref", input.deliveryLayerRef];
 }
-function completeOperation(input: PlanInput): PlanCoordinationOperation {
-  const evidence = jsonObject(input.evidence ?? payloadFromFile(input.file, "file"), "evidence");
+export function completeOperation(input: PlanInput): PlanCoordinationOperation {
+  if (input.evidence !== undefined && input.file !== undefined) {
+    throw new PlanInputError("--evidence and --file are two completion sources: supply exactly one");
+  }
+  const inline = input.evidence !== undefined;
+  const evidence = jsonObject(inline ? input.evidence : payloadFromFile(input.file, "file"), "evidence");
   const supplied = [input.deliveryBaseSha, input.deliveryResultSha, input.deliveryLayerRef].filter((value) => value !== undefined);
   if (supplied.length !== 0 && supplied.length !== 3) {
     throw new PlanInputError("--delivery-base-sha, --delivery-result-sha and --delivery-layer-ref are one group: supply all three, or none");
   }
+  const evidenceFile = inline || input.file === undefined ? {} : { evidence_file: input.file };
   return supplied.length === 0
-    ? { kind: "complete", evidence: evidence as never }
+    ? { kind: "complete", evidence: evidence as never, ...evidenceFile }
     : {
         kind: "complete",
         evidence: evidence as never,
+        ...evidenceFile,
         delivery: { base_sha: input.deliveryBaseSha!, result_sha: input.deliveryResultSha!, layer_ref: input.deliveryLayerRef! },
       };
 }
@@ -619,7 +625,7 @@ function fileOperation(id: string, input: PlanInput): PlanCoordinationOperation 
       throw new PlanInputError(`unsupported plan operation ${id}`);
   }
 }
-async function execute(id: string, input: PlanInput, context: InvocationContext): Promise<CommandEnvelope<unknown>> {
+export async function executePlan(id: string, input: PlanInput, context: InvocationContext): Promise<CommandEnvelope<unknown>> {
   const call: Call = { context, input };
   try {
     // see packages/engine/src/application/execution-coordination.ts (protectionEdit) — the keep-claim edit belongs to
@@ -870,9 +876,23 @@ function optionHelpFor(verb: (typeof commandNames)[number]): Partial<Record<stri
   return { expect: PLAN_EXPECT_HELP, sessionRef: `optional session transport: ${SESSION_REF_SUPPLIES}` };
 }
 export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
+  // P1 input narrowing: each verb publishes exactly the fields its handler
+  // consumes. A sibling's field is refused by admission, never stripped.
+  // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
+  const prepareSchema = inputSchema.pick({
+    workflow: true, plan: true, worktreePath: true, workingBranch: true, acceptanceGate: true,
+    findingsCleanup: true, protectWorktreePath: true, unprotectWorktreePath: true,
+    expect: true, operation: true, harness: true, sessionRef: true,
+  });
+  const bindSchema = inputSchema.pick({ resumeRef: true, workflow: true, harness: true, expect: true, operation: true, sessionRef: true }).strict();
+  const progressSchema = inputSchema.pick({
+    workflow: true, plan: true, progress: true, file: true, expect: true, operation: true, harness: true, sessionRef: true,
+  });
   return commandNames.map((verb) => {
     const id = `plan.${verb}`;
     const help = optionHelpFor(verb);
+    const verbSchema = verb === "prepare" ? prepareSchema : verb === "progress" ? progressSchema : verb === "bind" ? bindSchema : undefined;
+    const verbKeys = verbSchema === undefined ? undefined : Object.keys(verbSchema.shape);
     return command<PlanInput, unknown>({
       id,
       cli: {
@@ -880,7 +900,7 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
         aliases: [],
         arguments: [],
         options: [
-          ...(verb === "bind" ? bindOptionKeys : optionKeys).map((key) => {
+          ...(verbKeys ?? optionKeys).map((key) => {
             const optionHelp = help[key] ?? (verb === "prepare" ? undefined : PREPARE_ONLY_HELP[key]);
             return {
               key,
@@ -892,8 +912,8 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
           { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const },
         ],
       },
-      input: verb === "bind"
-        ? bindInputSchema
+      input: verbSchema !== undefined
+        ? verbSchema
         : verb === "complete"
           ? inputSchema.extend({ evidence: completionEvidenceSchema.optional() })
           : inputSchema,
@@ -920,7 +940,7 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
         : verb === "prepare"
           ? "Prepare ordinary revisable plan execution configuration: source worktree/branch, acceptance gate and findings cleanup for one plan row; --protect-worktree-path and --unprotect-worktree-path edit that row's cleanup keep-claim in a call of their own."
           : `Coordinator plan ${verb} operation; the engine enforces workflow/plan addressing, state and concurrency guards.`,
-      execute: (input, context) => execute(id, input, context),
+      execute: (input, context) => executePlan(id, input, context),
     });
   });
 }

@@ -5,12 +5,12 @@ import { join } from "node:path";
 import { Client, InMemoryTransport, type CallToolResult } from "@modelcontextprotocol/client";
 import { McpServer } from "@modelcontextprotocol/server";
 import { getCommandDefinitions, getCommandSchemas, isCliOnlyCommand, type CommandDefinition, type CommandEnvelope, type InvocationContext } from "@mstar-harness/commands";
-import { publishedFoldMember, registerMcpCommands, type McpConnectionBasis, type ResolveContext } from "../src/mcp/register";
+import { cliOnlyFoldMember, publishedFoldMember, registerMcpCommands, type McpConnectionBasis, type ResolveContext } from "../src/mcp/register";
 import { inputFields } from "../src/schema-branches";
 import { FAMILY_PURPOSE, actionOf, familyOf, familyToolName, foldFamilyTools, publishedTriple } from "../src/mcp/fold";
 
-// shortcut: 37000 chars, upgrade: re-measure when the folded MCP surface changes; combined issue.batch and #945 worktree.check growth measured 36744.
-const PUBLISHED_SURFACE_CEILING_CHARS = 37_000;
+// shortcut: 41969 chars, upgrade: re-measure when the folded MCP surface changes; the merged execution, iteration/worktree, review, scaffolds/audit and mstar_store groups measured 41969 together here.
+const PUBLISHED_SURFACE_CEILING_CHARS = 41_969;
 
 type PublishedTool = Readonly<{
   name: string;
@@ -112,8 +112,9 @@ describe("folded MCP command families", () => {
   test("one published tool per family, carrying the family's real action list", async () => {
     const families = new Map<string, string[]>();
     for (const definition of definitions) {
-      // Store-level commands are CLI-only and are not published here.
-      if (isCliOnlyCommand(definition.id)) continue;
+      // see packages/commands/src/cli-only.ts — a CLI-only command publishes its
+      // action with no fields; it is still a member of its family tool, so the
+      // action list below covers it.
       const family = familyOf(definition);
       families.set(family, [...(families.get(family) ?? []), actionOf(definition.id)]);
     }
@@ -169,6 +170,40 @@ describe("folded MCP command families", () => {
     }
   });
 
+  // see packages/cli/src/mcp/fold.ts (acceptedFields) — the support-family
+  // actions narrowed by the object-first input plan publish one MCP field set
+  // per action; it must equal the CLI syntax exactly, because a field only one
+  // transport publishes would be refused (or silently dropped) on the other,
+  // and a field neither handler consumes would be invented.
+  test("owned support actions publish exactly their CLI fields to MCP", () => {
+    const owned = [
+      "sdd.workspace",
+      "sdd.task-brief",
+      "sdd.review-package",
+      "sdd.check-context",
+      "sdd.checkpoint",
+      "sdd.resume",
+      "sdd.exec",
+      "run.origin",
+      "dispatch.validate",
+      "roles.direct",
+    ];
+    const folded = foldFamilyTools(publishedMembers().map((entry) => entry.member));
+    for (const id of owned) {
+      const definition = definitions.find((candidate) => candidate.id === id);
+      if (definition === undefined) throw new Error(`missing command: ${id}`);
+      const family = folded.find((candidate) => candidate.definitions.some((member) => member.id === id));
+      if (family === undefined) throw new Error(`unfolded command: ${id}`);
+      const accepted = family.acceptedFields.get(actionOf(id));
+      if (accepted === undefined) throw new Error(`unpublished action: ${id}`);
+      const syntax = [
+        ...definition.cli.arguments.map(({ key }) => key),
+        ...definition.cli.options.filter(({ context }) => context === undefined).map(({ key }) => key),
+      ].sort();
+      expect({ id, accepted: [...accepted].sort() }).toEqual({ id, accepted: syntax });
+    }
+  });
+
   /**
    * The projection registration publishes: composed properties, descriptor
    * defaults and overrides, plus the connection facts. `SHARED_CONNECTION` is
@@ -179,9 +214,9 @@ describe("folded MCP command families", () => {
   const SHARED_CONNECTION: McpConnectionBasis = { unpinnedRootRequired: true, publishSelector: false };
 
   function publishedMembers(basis: McpConnectionBasis = SHARED_CONNECTION) {
-    return definitions
-      .filter((definition) => !isCliOnlyCommand(definition.id))
-      .map((definition) => publishedFoldMember(definition, getCommandSchemas([definition])[0]!, basis));
+    return definitions.map((definition) => ({ member: isCliOnlyCommand(definition.id)
+      ? cliOnlyFoldMember(definition)
+      : publishedFoldMember(definition, getCommandSchemas([definition])[0]!, basis).member }));
   }
 
   /**
@@ -288,6 +323,28 @@ describe("folded MCP command families", () => {
     // The action's own accepted set carries them too: the transport refuses a
     // supplied key outside it, so a missing branch would refuse a real field.
     expect([...folded!.acceptedFields.get("one-of")!].sort()).toEqual(["mode", "target"]);
+  });
+
+  test("object-first iteration and worktree actions publish and refuse only their own fields", async () => {
+    const newIds = ["iteration.run", "iteration.status", "iteration.next", "iteration.push-check", "worktree.register"];
+    const members = newIds.map((id) => {
+      const definition = definitions.find((entry) => entry.id === id);
+      if (definition === undefined) throw new Error(`missing definition ${id}`);
+      return { definition, input: getCommandSchemas([definition])[0]!.input as Record<string, unknown> };
+    });
+    const fields = new Map(foldFamilyTools(members).flatMap((family) => [...family.acceptedFields]));
+    expect([...fields.get("run")!].sort()).toEqual(["branchBase", "branchTargetIteration", "compass", "deliveryHead", "harness", "mergePolicy", "operation"]);
+    expect([...fields.get("push-check")!].sort()).toEqual(["ciRunning", "iteration", "reviewWave"]);
+    expect([...fields.get("register")!].sort()).toEqual(["delivery", "harness", "operation", "path", "purpose", "reason", "status", "workflow"]);
+
+    await withClient(async (client) => {
+      const refused = envelope(await call(client, "mstar_iteration", {
+        action: "push-check", iteration: "iter-a", compass: "iterations/iter-a/delivery-compass.md",
+      }));
+      expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input" });
+      expect([...(refused.details?.acceptedFields as string[] ?? [])].sort()).toEqual(["ciRunning", "iteration", "reviewWave"]);
+      expect(refused.message).toContain("compass");
+    }, members.map(({ definition }) => definition));
   });
 
   /**
@@ -408,6 +465,46 @@ describe("folded MCP command families", () => {
   test("every family states its purpose, so the tool list stays readable", () => {
     const missing = [...new Set(definitions.map((definition) => familyOf(definition)))].filter((family) => FAMILY_PURPOSE[family] === undefined);
     expect(missing).toEqual([]);
+  });
+
+  test("store publishes one CLI-only action per command, refusing with its own shell route", async () => {
+    const storeIds = definitions.map((definition) => definition.id).filter((id) => id.startsWith("store."));
+    expect(storeIds.length).toBeGreaterThan(0);
+    await withClient(async (client, tools) => {
+      const store = tools.find((tool) => tool.name === familyToolName("store"));
+      expect(store).toBeDefined();
+      // see packages/commands/src/cli-only.ts — every command is discoverable as
+      // an action of this one tool.
+      expect(actionEnum(store!)).toEqual(storeIds.map((id) => actionOf(id)));
+      // see packages/commands/src/cli-only.ts — no store field is published: the
+      // refusal happens before admission, so a field would advertise an input no
+      // call can carry.
+      const fields = Object.keys((store!.inputSchema.properties ?? {}) as Record<string, unknown>).filter((name) => name !== "action");
+      expect(fields).toEqual([]);
+      const refused = envelope(await call(client, "mstar_store", { action: "init", harness: "/tmp/harness" }));
+      expect(refused).toMatchObject({ status: "refused", code: "store.init.cli-only", exitCode: 1 });
+      expect(refused.details?.cli).toBe("mstar store init");
+      expect(String(refused.details?.recovery)).toContain("mstar store init");
+    });
+  });
+
+  test("review and PR effects publish as actions on their existing tools, refusing a sibling's field", async () => {
+    await withClient(async (client, tools) => {
+      const reviewTool = tools.find((tool) => tool.name === "mstar_review");
+      const prTool = tools.find((tool) => tool.name === "mstar_pr");
+      expect(reviewTool).toBeDefined();
+      expect(prTool).toBeDefined();
+      expect(actionEnum(reviewTool!)).toEqual(expect.arrayContaining(["seats", "run", "prepare", "size", "seat-prompt", "budget", "tally", "report-path", "verify"]));
+      expect(actionEnum(prTool!)).toEqual(expect.arrayContaining(["merge-gate", "review.post"]));
+      // see packages/cli/src/mcp/fold.ts (familyToolName) — one tool per family:
+      // an action never becomes a tool of its own.
+      expect(tools.map((tool) => tool.name)).not.toContain("mstar_review_size");
+      const refused = envelope(await call(client, "mstar_review", { action: "size", base: "main", head: "HEAD", findings: "findings.json" }));
+      expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input" });
+      expect(JSON.stringify(refused.details)).toContain("findings");
+      const schema = envelope(await call(client, "mstar_schema", { action: "schema", command: "review.verify" }));
+      expect(schema).toMatchObject({ status: "ok", command: "schema" });
+    });
   });
 
   test("two actions on one tool reach two different command ids with their own required fields", async () => {
@@ -585,7 +682,7 @@ describe("folded MCP command families", () => {
   test("a session selector the selected action does not read refuses before admission", async () => {
     const cases = [
       { tool: "mstar_status", id: "status.tech-debt", action: "tech-debt", accepting: ["validate", "workflow-close"] },
-      { tool: "mstar_iteration", id: "iteration.gate", action: "gate", accepting: ["register"] },
+      { tool: "mstar_iteration", id: "iteration.gate", action: "gate", accepting: ["run", "register"] },
       { tool: "mstar_workflow_note", id: "workflow-note.coverage", action: "coverage", accepting: ["append"] },
     ] as const;
     await withClient(async (client, tools) => {
@@ -662,7 +759,7 @@ describe("folded MCP command families", () => {
       // The refused selector, the rejected key, then the action's own admission
       // problem — the refused selector is never re-offered to admission.
       expect(paths).toEqual(["sessionId", "bogus", "workflow"]);
-      expect(refused.details?.selectors).toEqual([{ key: "sessionId", acceptingActions: ["register"] }]);
+      expect(refused.details?.selectors).toEqual([{ key: "sessionId", acceptingActions: ["run", "register"] }]);
       expect(refused.details?.fields).toEqual(["bogus"]);
       for (const text of [refused.message, String(refused.details?.recovery)]) {
         expect(text).toContain("bogus");

@@ -118,8 +118,9 @@ the affected unit or report total `null`, with coverage counts and a reason in
   comes from the same `publishedFoldMember` projection used by registration,
   including composed properties, descriptor defaults, `mcpInputOverrides`,
   published required fields and unpinned root requirements. Raw descriptor
-  inputs are not the measured surface. CLI-only commands and family internals
-  are excluded. The measurement is taken from the command definitions loaded by
+  inputs are not the measured surface. A CLI-only command publishes its action
+  with no fields (the action refuses with the command's own shell route), so its
+  action name is measured and its fields are not; family internals are excluded. The measurement is taken from the command definitions loaded by
   the running evaluator. The default production path derives the source root
   from the loaded `scripts/skill-eval` module — never the prepare `repoRoot`
   used for write containment. There is no production root override;

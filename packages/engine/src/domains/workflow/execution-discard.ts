@@ -218,7 +218,7 @@ function hasCompletionRecord(row: PlanRow): boolean {
   const completion = rowCoordinationOf(row)?.completion;
   // The ONE stored-completion reader recognises both the current `acceptance`
   // spelling and the legacy `qa` one, so discard never rewrites a valid history.
-  // see packages/engine/src/coordination-write.ts (storedAcceptanceOf)
+  // see packages/engine/src/kernel/coordination-primitives.ts (storedAcceptanceOf)
   return isPlainObject(completion) && isPlainObject(completion.qc) && storedAcceptanceOf(completion) !== undefined;
 }
 

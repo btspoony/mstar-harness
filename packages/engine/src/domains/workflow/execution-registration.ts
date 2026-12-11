@@ -10,11 +10,13 @@ import {
   type RegistrationWorkflow,
 } from "./execution-registration-request.js";
 import { isPlainObject } from "../../kernel/coordination-primitives.js";
+import { rowPlanIds } from "../../kernel/contracts.js";
 import {
   ExecutionError,
   assertActiveExecutionAuthority,
   assertExecutionToken,
   executionRootTokenOf,
+  readCommittedOperationRow,
   readOperationReplay,
   resolveCreateWorkflow,
   semanticRequestHash,
@@ -27,6 +29,7 @@ import {
   type ExecutionTransaction,
 } from "./execution-store.js";
 import { selectSemanticFields, type SemanticSelection } from "../../kernel/recovery-intent.js";
+import { readExecution as withExecutionReadTransaction } from "../../kernel/uow.js";
 import { createHash } from "node:crypto";
 import { derivePlanRegistration, stableJson } from "./workflow.js";
 
@@ -115,6 +118,43 @@ function registrationReplayForms(
     forms.push({ hash: candidate.hash, request: candidate.request });
   }
   return forms;
+}
+
+/** see docs/specs/architecture/store-authority.md - a registration retry is a lookup of the committed receipt under the
+ * CURRENT intent's own fingerprint: only the same intent (policy, anchors, rows, plans and cursor) replays; a changed
+ * intent or another workflow behind the same id is a conflict. Nothing is submitted and nothing is written.
+ */
+export type RegistrationRetryLookup =
+  | { kind: "absent" }
+  | { kind: "conflict" }
+  | { kind: "match"; receipt: RegistrationReceipt };
+
+export async function lookupRegistrationRetry(
+  context: ExecutionContext,
+  request: Omit<RegistrationRequest, "operationId"> & { operationId?: string },
+): Promise<RegistrationRetryLookup> {
+  const identity = canonicalRegistrationIdentity({
+    ...request,
+    operationId: request.operationId ?? derivedOperationId({ actor: request.actor, workflow: request.workflow }),
+  });
+  const hashes = registrationReplayForms(context.caller, identity).map((form) => form.hash);
+  return withExecutionReadTransaction(context, (tx) => {
+    const recorded = readCommittedOperationRow(tx, identity.operationId);
+    if (recorded === null) return { kind: "absent" };
+    let stored: unknown;
+    try { stored = JSON.parse(recorded.resultJson); } catch { return { kind: "absent" }; }
+    const data = isPlainObject(stored) && isPlainObject(stored.data) ? stored.data : null;
+    const registrationShaped = data !== null && Object.keys(data).sort().join(",") === "operationId,workflowId";
+    // see docs/specs/architecture/store-authority.md — an id committed by a phase receipt is not this lookup's conflict: the phase route replays it.
+    if (!registrationShaped) return { kind: "absent" };
+    if (recorded.workflowId !== identity.workflow.workflowId || !hashes.includes(recorded.requestHash)) {
+      return { kind: "conflict" };
+    }
+    if (data.operationId !== identity.operationId || data.workflowId !== identity.workflow.workflowId) {
+      return { kind: "conflict" };
+    }
+    return { kind: "match", receipt: { operationId: identity.operationId, workflowId: identity.workflow.workflowId } };
+  });
 }
 
 /** see docs/specs/architecture/store-authority.md - The operation id a registration derives from its intent: the intent's stable form, hashed. */
@@ -206,6 +246,31 @@ export async function commitExecutionRegistration(
       key: [],
       revision: tx.execution.revision,
     });
+
+    // Plan-target ownership is one rule read from the HOLDER side for every
+    // requester: only a PLAN lifecycle owns an executable plan target. An
+    // iteration row never counts as an owner, so it neither blocks a plan
+    // lifecycle from taking the target nor makes the registration ambiguous;
+    // it is refused only when a plan lifecycle already owns that target. Two
+    // iterations may carry the same reviewed plan row.
+    // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
+    const planIds = plan.snapshot.plans.flatMap(rowPlanIds);
+    const planOwner = tx.db.prepare(
+      "select p.workflow_id as workflow_id, p.plan_id as plan_id from execution_plans p " +
+        "join execution_registry r on r.workflow_id = p.workflow_id " +
+        "where p.plan_id = ? and p.workflow_id != ? and json_extract(r.entry_json, '$.type') = 'plan' limit 1",
+    );
+    for (const planId of planIds) {
+      const holder = planOwner.get(planId, plan.workflowId) as { workflow_id?: unknown } | undefined;
+      if (holder !== undefined && typeof holder.workflow_id === "string") {
+        throw new ExecutionError(
+          "execution.plan-target-conflict",
+          `plan ${JSON.stringify(planId)} is already executed by ACTIVE workflow ${JSON.stringify(holder.workflow_id)}. ` +
+            "One plan target has one executing workflow; register a workflow for a different plan id, or continue the existing workflow. Nothing was created.",
+          { plan_id: planId, workflow_id: holder.workflow_id },
+        );
+      }
+    }
 
     // Create-only admission: a workflow identity another lifecycle already
     // holds is a deterministic conflict, so it is refused BEFORE any write.

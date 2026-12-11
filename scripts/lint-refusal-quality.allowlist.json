@@ -60,20 +60,20 @@
     "expectedCount": 1
   },
   {
-    "signature": "missing-recovery:packages/commands/src/families/audit.impl.ts:be6c3ec7ad16",
+    "signature": "missing-recovery:packages/commands/src/families/audit.impl.ts:553780eec0f6",
     "justification": "Engine-supplied recovery text forwarded through a local refusal adapter whose caller passes engine facts (family-refusal.ts type-checks the string but proves no reachable command); strict static proof cannot cover it \u2014 see I-000872.",
     "trackingIssue": "I-000872",
     "expectedCount": 1
   },
   {
     "signature": "missing-recovery:packages/commands/src/families/issue-sync.ts:724b8d003678",
-    "justification": "The family's engine-error forward prints engine-supplied recovery text when the error carries one (family-refusal.ts type-checks the string but proves no reachable command) and otherwise a documented per-code map's literal; strict static proof cannot evaluate the `facts.recovery ?? RECOVERY[code] ?? literal` chain, the same class as the other engine-fact forwards — see I-000872.",
+    "justification": "The family's engine-error forward prints engine-supplied recovery text when the error carries one (family-refusal.ts type-checks the string but proves no reachable command) and otherwise a documented per-code map's literal; strict static proof cannot evaluate the `facts.recovery ?? RECOVERY[code] ?? literal` chain, the same class as the other engine-fact forwards \u2014 see I-000872.",
     "trackingIssue": "I-000872",
     "expectedCount": 1
   },
   {
     "signature": "missing-recovery:packages/commands/src/families/issue-sync.ts:a5acad9ffee5",
-    "justification": "The family's refusal wrapper `refusalFor` chooses its recovery text inside the wrapper from a documented per-code RECOVERY map plus a literal fallback, so a wrapper call site has no recovery argument to prove and an element access is outside the prover's evaluable forms; same class as project.ts — see I-000872.",
+    "justification": "The family's refusal wrapper `refusalFor` chooses its recovery text inside the wrapper from a documented per-code RECOVERY map plus a literal fallback, so a wrapper call site has no recovery argument to prove and an element access is outside the prover's evaluable forms; same class as project.ts \u2014 see I-000872.",
     "trackingIssue": "I-000872",
     "expectedCount": 1
   },
@@ -97,7 +97,7 @@
   },
   {
     "signature": "missing-recovery:packages/commands/src/families/pr.impl.ts:4678d5fb22d1",
-    "justification": "Engine-supplied recovery text forwarded through this family's refusal adapter after family-refusal.ts type-checks it; strict static proof cannot evaluate the `recovery ?? literal` expression, the same class as pr-review.ts — see I-000872.",
+    "justification": "Engine-supplied recovery text forwarded through this family's refusal adapter after family-refusal.ts type-checks it; strict static proof cannot evaluate the `recovery ?? literal` expression, the same class as pr-review.ts \u2014 see I-000872.",
     "trackingIssue": "I-000872",
     "expectedCount": 1
   },
@@ -109,20 +109,26 @@
   },
   {
     "signature": "missing-recovery:packages/commands/src/families/pr.impl.ts:daec344fc54e",
-    "justification": "The refusal interpolates the missing provider executable's own name into the recovery template, so strict static proof cannot evaluate the `${install}` substitution; the site carries a `reachability: manual` note — see I-000872.",
+    "justification": "The refusal interpolates the missing provider executable's own name into the recovery template, so strict static proof cannot evaluate the `${install}` substitution; the site carries a `reachability: manual` note \u2014 see I-000872.",
     "trackingIssue": "I-000872",
     "expectedCount": 1
   },
   {
     "signature": "missing-recovery:packages/commands/src/families/pr.impl.ts:52c2e29a0db1",
-    "justification": "The refusal interpolates the registered provider-id list (`[...mergeGateProviders.keys()]`) into the recovery template, so strict static proof cannot evaluate the substitution; the site carries a `reachability: manual` note — see I-000872.",
+    "justification": "The refusal interpolates the registered provider-id list (`[...mergeGateProviders.keys()]`) into the recovery template, so strict static proof cannot evaluate the substitution; the site carries a `reachability: manual` note \u2014 see I-000872.",
     "trackingIssue": "I-000872",
     "expectedCount": 1
   },
   {
     "signature": "missing-recovery:packages/commands/src/families/pr-review.impl.ts:f721232b636e",
-    "justification": "The refusal interpolates the registered provider-id list (`registered.join(\", \")`) and the retained `--findings` placeholder into the recovery template, so strict static proof cannot evaluate the substitution; the site carries a `reachability: manual` note — see I-000872.",
+    "justification": "The refusal interpolates the registered provider-id list (`registered.join(\", \")`) and the retained `--findings` placeholder into the recovery template, so strict static proof cannot evaluate the substitution; the site carries a `reachability: manual` note \u2014 see I-000872.",
     "trackingIssue": "I-000872",
     "expectedCount": 1
+  },
+  {
+    "signature": "missing-recovery:packages/commands/src/families/execution-entries.ts:378de3600f9e",
+    "justification": "The plan.status admission and authority catches pass the same shared statusReadRecovery(code) that reuses authorityRecoveryHint's per-code map (store.busy, store.corrupt, execution.not-active); strict static proof cannot evaluate the call \u2014 see I-000872.",
+    "trackingIssue": "I-000872",
+    "expectedCount": 2
   }
 ]

@@ -328,6 +328,8 @@ describe("MCP harness root", () => {
       // why: The refusal echoes the authority it actually read, which is the
       // outside-cwd harness the call named.
       expect(envelope).toMatchObject({ status: "refused", code: "worktree.l1.workflow-not-found" });
+      expect(envelope.message).toContain("keeping your original --harness <path> and any --main-branch override");
+      expect(envelope.message).toContain("mstar worktree check");
       expect((envelope.details as { authorityGraph?: string } | undefined)?.authorityGraph).toBe(fixture.harness);
 
       // why: A call that names no root is refused with the named cause instead of
@@ -642,6 +644,32 @@ describe("MCP harness root", () => {
     }
   });
 
+  test("audit.report runs through the production stdio resolver with a named harness", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "mcp-audit-report-"));
+    roots.push(root);
+    const checkout = gitMainWorktree(root, "repo");
+    const harness = path.join(checkout, ".mstar");
+    await initializeHarness(harness);
+    const findings = path.join(root, "findings.json");
+    writeFileSync(findings, JSON.stringify([{ title: "T", priority: "P2", effort: "S", risk: "LOW", category: "tech-debt", description: "D" }]));
+    const outDir = path.join(root, "report-run");
+    const definition = getCommandDefinitions().find((entry) => entry.id === "audit.report");
+    if (definition === undefined) throw new Error("missing command: audit.report");
+    const server = createMcpServer(createContextResolver(), [definition]);
+    const client = new Client({ name: "audit-report-client", version: "1.0.0" });
+    const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
+    try {
+      await server.connect(serverEnd);
+      await client.connect(clientEnd);
+      const envelope = await toolEnvelope(client, "mstar_audit", withAction("audit.report", { harness, findings, dir: outDir }));
+      expect(envelope).toMatchObject({ status: "ok", command: "audit.report" });
+      expect(existsSync(path.join(outDir, "README.md"))).toBe(true);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   test("the retired `mstar mcp --harness` flag is refused by name as an unknown option", async () => {
     const program = new Command();
     program.name("mstar").exitOverride();
@@ -655,9 +683,6 @@ describe("MCP harness root", () => {
     }
     const envelope = mapParserError(caught, argv, []);
     expect(envelope).toMatchObject({ command: "mcp", status: "usage", exitCode: 2 });
-    // why: The launch pin is gone, not merely restricted: the flag is refused as
-    // unrecognized, and only `mstar mcp --workspace` survives as a launcher
-    // declaration.
     expect(String(envelope?.message)).toContain("unknown option '--harness'");
   });
 
@@ -869,9 +894,10 @@ async function relativeRootWorkspace(): Promise<{ base: string; harness: string;
  */
 const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "audit.scaffold": "root", "audit.secret-scan": "none", "audit.supply-chain": "none",
+  "audit.report": "root", "audit.scan": "none",
   "compound.validate": "root", "dashboard": "root",
   "design-md.validate": "none", "dispatch.validate": "none", "doctor": "none",
-  "harness.scaffold": "none", "host.detect": "none", "host.skill-root": "none",
+  "harness.scaffold": "none", "harness.init": "none", "harness.paths": "none", "host.detect": "none", "host.skill-root": "none",
   "issue.add": "root", "issue.batch": "root", "issue.close": "root", "issue.duplicate": "root",
   "issue.export": "root", "issue.link": "root", "issue.list": "root",
   "issue.move": "root",
@@ -880,15 +906,18 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "issue-sync.apply": "root", "issue-sync.ingest": "root",
   "issue-sync.pending": "root",
   "iteration.gate": "root", "iteration.push-cadence": "none", "iteration.register": "root",
+  "iteration.run": "root", "iteration.status": "root", "iteration.next": "root", "iteration.push-check": "none",
   "lint": "none", "migrate": "root", "milestone.add": "root",
   "milestone.assign": "root", "milestone.list": "root", "milestone.status": "root",
   "milestone.update": "root", "path.resolve": "none", "path.check": "none", "persist.delete": "root",
   "project.bind": "root", "project.register": "root", "project.show": "root", "project.update": "root",
   "persist.get": "root", "persist.list": "root", "persist.write": "root",
-  "plan.bind": "root", "plan.complete": "root", "plan.issue-add": "root",
+  "plan.bind": "root", "plan.complete": "root", "plan.done": "root", "plan.issue-add": "root",
   "plan.issue-close": "root", "plan.prepare": "root", "plan.progress": "root",
-  "plan.show": "root", "planboard.check": "root", "plugin.validate": "none", "pr.merge-gate": "none", "pr-review.budget": "none",
-  "pr-review.post": "none", "pr-review.report-path": "root", "pr-review.seat-prompt": "none",
+  "plan.run": "root", "plan.show": "root", "plan.status": "root", "planboard.check": "root", "plugin.validate": "none", "pr.merge-gate": "none", "pr-review.budget": "none",
+  "pr-review.post": "none", "pr.review.post": "none", "pr-review.report-path": "root", "pr-review.seat-prompt": "none",
+  "review.run": "none", "review.prepare": "none", "review.size": "none", "review.seat-prompt": "none",
+  "review.budget": "none", "review.tally": "none", "review.report-path": "none", "review.verify": "none",
   "pr-review.size": "none", "pr-review.tally": "none", "pr-review.validate-report": "none",
   "pr-review.worktree-cleanup": "none", "pr-review.worktree-setup": "root", "qc.validate-report": "none",
   "report": "none", "review.seats": "none",
@@ -916,8 +945,9 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "store.upgrade": "root", "workflow-note.append": "root", "workflow-note.coverage": "root",
   "workflow.adopt-terminal": "root", "workflow.checkout": "root", "workflow.compass-ref": "root", "workflow.delivery-anchors": "root", "workflow.evidence": "root",
   "workflow.execution-policy": "root", "workflow.delivery-worktree": "root", "workflow.lifecycle": "root",
-  "workflow.phase": "root", "workflow.register": "root", "workflow.reopen": "root", "workflow.discard": "root", "worktree.check": "root",
-  "worktree.cleanup": "root", "worktree.qc-alignment": "none",
+  "workflow.phase": "root", "workflow.register": "root", "workflow.reopen": "root", "workflow.discard": "root",
+  "workflow.status": "root", "workflow.resume": "root", "workflow.close": "root", "workflow.cleanup": "root", "worktree.check": "root",
+  "worktree.verify": "root", "worktree.cleanup": "root", "worktree.qc-alignment": "none", "worktree.register": "root",
 };
 
 /**
@@ -944,13 +974,17 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
 const LAUNCH_CWD_DEFAULT: Readonly<Record<string, null | { readonly args: Record<string, unknown>; readonly subject: string }>> = {
   "audit.secret-scan": { args: {}, subject: "the repository to scan" },
   "audit.supply-chain": { args: {}, subject: "the repository to check" },
+  "audit.scan": { args: { kind: "secret-scan" }, subject: "the repository to scan" },
   "design-md.validate": { args: { dir: "design" }, subject: "the design directory" },
   "dispatch.validate": { args: { assignmentFile: "assignment.md" }, subject: "the assignment file" },
   "doctor": { args: { target: "omp" }, subject: "the project root this diagnosis reads" },
   "harness.scaffold": { args: {}, subject: "the scaffold root" },
+  "harness.init": { args: {}, subject: "the scaffold root" },
+  "harness.paths": { args: {}, subject: "the start directory" },
   "host.detect": null,
   "host.skill-root": null,
   "iteration.push-cadence": null,
+  "iteration.push-check": null,
   "lint": { args: { target: "app.ts" }, subject: "the lint target" },
   "path.resolve": { args: {}, subject: "the start directory" },
   "path.check": { args: {}, subject: "the path to check" },
@@ -970,7 +1004,24 @@ const LAUNCH_CWD_DEFAULT: Readonly<Record<string, null | { readonly args: Record
     },
     subject: "the review diff file",
   },
+  "pr.review.post": { args: { pr: "1", bodyFile: path.join(os.tmpdir(), "mstar-mcp-root-unread-review.md") }, subject: "the repository this review is posted to" },
   "pr-review.size": { args: { base: "HEAD", head: "HEAD" }, subject: "the repository this size classifies" },
+  "review.run": { args: { target: "branch:main" }, subject: "the review run" },
+  "review.prepare": { args: { workingTree: true }, subject: "the review worktree this preparation reads" },
+  "review.report-path": { args: { target: "pr:1" }, subject: "the review root this path resolves from" },
+  "review.size": { args: { base: "HEAD", head: "HEAD" }, subject: "the repository this size classifies" },
+  "review.seat-prompt": {
+    args: {
+      stage: "1", domain: "cli", seat: "seat-1",
+      worktree: path.join(os.tmpdir(), "mstar-mcp-root-unread-worktree"),
+      skillRoot: path.join(os.tmpdir(), "mstar-mcp-root-unread-skills"),
+      diffFile: "diff.patch",
+    },
+    subject: "the review diff file",
+  },
+  "review.budget": null,
+  "review.tally": { args: { findings: "findings.json" }, subject: "the findings file" },
+  "review.verify": { args: { reportFile: "review.md" }, subject: "the report file" },
   "pr-review.tally": { args: { findings: "findings.json" }, subject: "the findings file" },
   "pr-review.validate-report": { args: { reportFile: "review.md" }, subject: "the report file" },
   "pr-review.worktree-cleanup": { args: { worktreePath: "worktrees/review", branch: "review/x" }, subject: "the review worktree to remove" },
@@ -978,7 +1029,7 @@ const LAUNCH_CWD_DEFAULT: Readonly<Record<string, null | { readonly args: Record
   "report": null,
   "review.seats": { args: { assignmentFile: "assignment.md" }, subject: "the assignment file" },
   "roles.validate": { args: {}, subject: "the role corpus directory" },
-  "roles.direct": { args: {}, subject: "the role corpus directory" },
+  "roles.direct": { args: { role: "code-reviewer" }, subject: "the role corpus directory" },
   "run.origin": null,
   "schema": null,
   "sdd.checkpoint": null,
@@ -1050,6 +1101,36 @@ async function launchDirectoryCheckout(): Promise<{ launch: string; workspace: s
     git(["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "commit", "--quiet", "-m", "fixture checkout"]);
   }
   return { launch, workspace };
+}
+
+/**
+ * see packages/commands/src/families/process.ts (setupReviewWorktree) — a
+ * workspace with an origin, a base branch and a pushed feature branch, so a
+ * branch preparation can run from a process directory outside it.
+ */
+async function branchWorkspace(): Promise<{ launch: string; workspace: string }> {
+  const root = mkdtempSync(path.join(os.tmpdir(), "mcp-review-branch-"));
+  roots.push(root);
+  const remote = path.join(root, "remote.git");
+  const workspace = path.join(root, "workspace");
+  const git = (cwd: string, args: string[]): void => {
+    execFileSync("git", args, { cwd, stdio: ["ignore", "ignore", "ignore"] });
+  };
+  mkdirSync(workspace, { recursive: true });
+  git(root, ["init", "--bare", "-q", remote]);
+  git(workspace, ["init", "-q", "-b", "main"]);
+  writeFileSync(path.join(workspace, "base.txt"), "base\n", "utf8");
+  git(workspace, ["add", "-A"]);
+  git(workspace, ["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "commit", "--quiet", "-m", "base"]);
+  git(workspace, ["remote", "add", "origin", remote]);
+  git(workspace, ["push", "-q", "-u", "origin", "main"]);
+  git(workspace, ["checkout", "-q", "-b", "feature/topic"]);
+  writeFileSync(path.join(workspace, "topic.txt"), "topic\n", "utf8");
+  git(workspace, ["add", "-A"]);
+  git(workspace, ["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "commit", "--quiet", "-m", "topic"]);
+  git(workspace, ["push", "-q", "origin", "HEAD:refs/heads/feature/topic"]);
+  git(workspace, ["checkout", "-q", "main"]);
+  return { launch: root, workspace };
 }
 
 /**
@@ -1140,6 +1221,49 @@ describe("MCP control-root admission class", () => {
       .map(([id]) => id)
       .sort();
     expect(Object.keys(LAUNCH_CWD_DEFAULT).sort()).toEqual(rootFree);
+  });
+
+  test("review run, prepare and report-path execute on a declared workspace", async () => {
+    // see packages/cli/src/mcp/stdio.ts (ROOT_FREE_COMMANDS) — an advertised
+    // action must reach its handler: a null root with a declared workspace is the
+    // lawful stdio route, and each action answers from that workspace.
+    const fixture = await launchDirectoryCheckout();
+    const resolver = createContextResolver({ workspace: fixture.workspace });
+    const reviewsDir = path.join(fixture.workspace, ".review-runs");
+    const diffFile = path.join(fixture.workspace, "changes.diff");
+    writeFileSync(diffFile, "diff --git a/x b/x\n", "utf8");
+
+    const run = rawEnvelope(await callRawTool(resolver, "review.run", { target: "diff:HEAD..HEAD", reviewsDir, diffFile }));
+    expect(run).toMatchObject({ status: "ok", command: "review.run" });
+    expect(String((run as { data?: { runDir?: string } }).data?.runDir)).toContain(reviewsDir);
+
+    writeFileSync(path.join(fixture.workspace, "dirty.txt"), "dirty\n", "utf8");
+    const prepared = rawEnvelope(await callRawTool(resolver, "review.prepare", { workingTree: true }));
+    expect(prepared).toMatchObject({ status: "ok", command: "review.prepare" });
+
+    const reportPath = rawEnvelope(await callRawTool(resolver, "review.report-path", { target: "pr:1", reviewsDir }));
+    expect(reportPath).toMatchObject({ status: "ok", command: "review.report-path" });
+    expect(String((reportPath as { data?: { path?: string } }).data?.path)).toContain(reviewsDir);
+  });
+
+  test("a relative prepare destination is anchored to the declared workspace, not the launch directory", async () => {
+    // see packages/commands/src/families/process.ts (setupReviewWorktree) — the
+    // server process runs outside the workspace; only the admitted cwd may anchor
+    // a relative --path, and its sidecars must land there too.
+    const fixture = await branchWorkspace();
+    const previousCwd = process.cwd();
+    process.chdir(fixture.launch);
+    try {
+      const prepared = rawEnvelope(await callRawTool(createContextResolver({ workspace: fixture.workspace }), "review.prepare", {
+        branch: "feature/topic", targetPath: "review-topic",
+      }));
+      expect(prepared).toMatchObject({ status: "ok", command: "review.prepare" });
+      expect(String((prepared as { data?: { worktreePath?: string } }).data?.worktreePath)).toBe(path.join(fixture.workspace, "review-topic"));
+      expect(existsSync(path.join(fixture.workspace, "review-topic"))).toBe(true);
+      expect(existsSync(path.join(fixture.launch, "review-topic"))).toBe(false);
+    } finally {
+      process.chdir(previousCwd);
+    }
   });
 
   test("a root-free command that reads a path from the invocation directory refuses on an unpinned connection", async () => {
@@ -1513,20 +1637,19 @@ describe("MCP control-root admission class", () => {
       expect(facts.structuredContent).toMatchObject({ status: "ok", code: "roles.direct.ok" });
       expect(rawText(facts)).not.toContain(fixture.launch);
 
-      // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — no corpus named means
-      // discovery would read this launch directory.
+      // see packages/commands/src/families/validation.ts (rolesDirectRequirements) - a call with
+      // no selector is refused at admission, before any corpus path is read.
       const refused = await callRawTool(createContextResolver(), "roles.direct", {});
       expect(refused.isError).toBe(true);
-      const refusedEnvelope = refused.structuredContent as CommandEnvelope;
+      const refusedEnvelope = rawEnvelope(refused);
       expect(refusedEnvelope).toMatchObject({ status: "usage", code: "command.invalid-input" });
-      expect(refusedEnvelope.details?.diagnostics).toContainEqual(expect.objectContaining({ path: "rolesDir", code: "required" }));
+      expect(refusedEnvelope.details?.diagnostics).toContainEqual(expect.objectContaining({ path: "facts=true|assignment|role|requestKind", code: "alternative-required" }));
       expect(refusedEnvelope.data).toBeUndefined();
       const refusedText = rawText(refused);
-      expect(refusedText).toContain("the role corpus directory");
-      expect(refusedText).toContain("--workspace");
+      expect(refusedText).toContain("facts=true|assignment|role|requestKind");
       expect(refusedText).not.toContain(fixture.launch);
 
-      const relative = await callRawTool(createContextResolver(), "roles.direct", { skillsDir: "skills" });
+      const relative = await callRawTool(createContextResolver(), "roles.direct", { skillsDir: "skills", role: "code-reviewer" });
       expect(relative.isError).toBe(true);
       expect((relative.structuredContent as CommandEnvelope).details?.diagnostics).toEqual([
         expect.objectContaining({ path: "skillsDir", code: "invalid_type", expected: "absolute path", received: "relative path" }),

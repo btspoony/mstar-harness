@@ -80,6 +80,22 @@ describe("recovery executability", () => {
     expect(recoveryFailure("Run mstar session recover --workflow <workflow-id> --reason <text> --operation <id>, then bind.", recoverGrammar)).toBeUndefined();
   });
 
+  test("does not read an action word inside a multi-token verb path as a second command", () => {
+    const restoreGrammar: CliGrammar = {
+      ...grammar,
+      verbs: new Set([...grammar.verbs, "store collaboration restore"]),
+      flagsByVerb: new Map([...grammar.flagsByVerb, ["store collaboration restore", new Set(["--harness", "--backup"])]]),
+      optionsByVerb: new Map([...grammar.optionsByVerb, ["store collaboration restore", [
+        { flags: ["--harness"], required: true, takesValue: true },
+        { flags: ["--backup"], required: true, takesValue: true },
+      ]]]),
+    };
+    expect(recoveryFailure("Run mstar store collaboration restore --harness <path> --backup <path> from a shell.", restoreGrammar)).toBeUndefined();
+    // see scripts/lint-refusal-quality.ts (recoveryFailure) — the same word
+    // outside a declared verb path still has to parse as one.
+    expect(recoveryFailure("Run mstar store collaboration restore-raised --harness <path> from a shell.", restoreGrammar)).toMatch(/absent from the help grammar/);
+  });
+
   test("does not end a candidate at the dot inside a path value", () => {
     const surface = extractCliGrammar();
     expect(recoveryFailure("Run mstar plan complete --workflow wf --plan p --file /tmp/evidence.json --bogus", surface)).toMatch(/unsupported option --bogus/);
@@ -659,6 +675,60 @@ describe("refusal quality scanner", () => {
         recovery: recovery ?? (flag ? "Run mstar status validate." : "Register a new lifecycle through mstar workflow register.") });
     `, "packages/commands/src/fixture.ts");
     expect(findings).toEqual([]);
+  });
+
+  test("expands a declared closed-value interpolation over every value", () => {
+    const proven = scanSource(`
+      const verbUsage = flag ? "worktree verify" : "worktree check";
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
+        recovery: \`Rerun mstar \${verbUsage} --plan <plan-id>.\` });
+    `, "packages/commands/src/fixture.ts");
+    expect(proven).toEqual([]);
+    const broken = scanSource(`
+      const verbUsage = flag ? "worktree verify" : "worktree check";
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
+        recovery: \`Rerun mstar \${verbUsage} --bogus.\` });
+    `, "packages/commands/src/fixture.ts");
+    expect(broken.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+  });
+
+  test("resolves a nearer verbUsage const beside a parameter", () => {
+    const source = `
+      function scoped(verbUsage: string) {
+        {
+          const verbUsage = "workflow";
+          refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: \`Rerun mstar \${verbUsage} --resume\` });
+        }
+      }
+    `;
+    expect(scanSource(source, "packages/commands/src/fixture.ts")).toEqual([]);
+  });
+
+  test("fails closed when a destructured parameter shadows a declared value", () => {
+    const source = `
+      const verbUsage = flag ? "worktree verify" : "worktree check";
+      function scoped({ verbUsage }: { verbUsage: string }) {
+        refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked",
+          recovery: \`Rerun mstar \${verbUsage} --plan <plan-id>.\` });
+      }
+    `;
+    expect(scanSource(source, "packages/commands/src/fixture.ts").map(({ classification }) => classification)).toEqual(["missing-recovery"]);
+  });
+
+  test("resolves a declared interpolation through its lexical immutable binding", () => {
+    const mutable = scanSource(`
+      let verbUsage = "worktree check";
+      verbUsage = "worktree bogus";
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
+        recovery: \`Rerun mstar \${verbUsage} --plan <plan-id>.\` });
+    `, "packages/commands/src/fixture.ts");
+    expect(mutable.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
+    const shadowed = scanSource(`
+      const verbUsage = "worktree check --bogus";
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
+        recovery: \`Rerun mstar \${verbUsage} --plan <plan-id>.\` });
+    `, "packages/commands/src/fixture.ts");
+    expect(shadowed.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
   });
 
   test("keeps failing recovery text whose interpolation is not a declared-safe placeholder", () => {

@@ -811,7 +811,7 @@ describe("mstar workflow reopen — the explicit operator route back from a term
  * stored promotion facts, deletes the execution rows in one transaction and
  * keeps its own receipt as the replay anchor. The cases below drive the real
  * CLI against the same ACTIVE fixture; the pure per-kind promotion table is
- * pinned separately in `packages/engine/src/execution-discard.test.ts`.
+ * pinned separately in `packages/engine/src/domains/workflow/execution-discard.test.ts`.
  * ------------------------------------------------------------------------ */
 
 /** The discard argv with the harness every case names; see packages/engine/src/domains/workflow/execution-discard.ts. */
@@ -1327,7 +1327,7 @@ async function storedDelivery(fixture: Fixture): Promise<Record<string, unknown>
   }
 }
 
-/** Replace the stored completion's `acceptance` with the legacy `qa` spelling; see packages/engine/src/coordination-write.ts. */
+/** Replace the stored completion's `acceptance` with the legacy `qa` spelling; see packages/engine/src/kernel/coordination-primitives.ts. */
 async function rewriteCompletionAcceptanceToQa(fixture: Fixture): Promise<void> {
   const handle = await openStore(fixture.context, "write");
   try {

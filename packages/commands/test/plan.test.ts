@@ -10,7 +10,7 @@ import { getIssue, listIssues } from "@mstar-harness/engine/application/issue";
 import { initializeCollaborationStore, initializeStore, openStore, readCollaborationAuthority, resolveCollaborationLocation, storeDbPath, writeCollaborationBinding } from "@mstar-harness/engine/kernel";
 import { createExecutionWorkflow, encodeExecutionSessionRef, executionContextFor, readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { executeCommand, getCommandDefinitions, getCommandSchemas } from "../src/index.js";
-import { getPlanCommandDefinitions } from "../src/families/plan.js";
+import { completeOperation, getPlanCommandDefinitions } from "../src/families/plan.js";
 import { IDENTITY_SUPPLIES } from "../src/identity-supplies.js";
 import type { CommandEnvelope } from "../src/types.js";
 import { planFrontMatter } from "../../engine/src/plan-frontmatter.test-support.js";
@@ -212,18 +212,15 @@ type NavigationRow = {
 };
 
 describe("plan command family", () => {
-  test("only plan.prepare consumes the keep-claim flag pair, and every other verb says so", () => {
-    // see packages/commands/src/families/plan.ts (PREPARE_ONLY_HELP) — the CLI syntax and the input schema must agree, so the
-    // pair stays published on every verb; only prepare consumes it, and every other verb's help states that it refuses it.
+  test("only plan.prepare publishes the keep-claim flag pair", () => {
+    // see packages/commands/src/families/plan.ts (P1 input narrowing) — each
+    // verb publishes exactly the fields its handler consumes.
     const pair = ["--protect-worktree-path <value>", "--unprotect-worktree-path <value>"];
     for (const planDefinition of getPlanCommandDefinitions()) {
       const verb = planDefinition.cli.path[1];
+      if (verb !== "prepare" && verb !== "progress") continue;
       const options = planDefinition.cli.options.filter((option) => pair.includes(option.flags));
-      expect(options, verb).toHaveLength(2);
-      for (const option of options) {
-        if (verb === "prepare") expect(option.help ?? "").not.toContain("refuses it");
-        else expect(option.help ?? "").toContain("this verb refuses it");
-      }
+      expect(options, verb).toHaveLength(verb === "prepare" ? 2 : 0);
     }
   });
 
@@ -1967,5 +1964,17 @@ describe("plan residual-add / residual-close composite commands", () => {
     expect(recovery).toContain("--delivery-layer-ref");
     expect(recovery).toContain("same --operation id");
     expect(recovery).not.toContain("Delivery-route evidence");
+  });
+});
+
+describe("completion evidence source", () => {
+  test("file-only persists the consumed file path and inline-only persists none", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "completion-source-"));
+    roots.push(dir);
+    const file = path.join(dir, "evidence.json");
+    writeFileSync(file, JSON.stringify({ acceptance: { gate: "pm-acceptance" } }));
+    expect((completeOperation({ file } as never) as { evidence_file?: string }).evidence_file).toBe(file);
+    expect((completeOperation({ evidence: { ok: true } } as never) as { evidence_file?: string }).evidence_file).toBeUndefined();
+    expect(() => completeOperation({ evidence: { ok: true }, file } as never)).toThrow(/exactly one/);
   });
 });

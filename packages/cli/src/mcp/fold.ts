@@ -59,11 +59,11 @@ export const FAMILY_PURPOSE: Readonly<Record<string, string>> = {
   status: "Lifecycle, findings and tech-debt status reads, closes and retirements.",
   persist: "Read and replace persisted review or JSON documents.",
   migrate: "Retired legacy-plan migration; refuses without mutating.",
-  iteration: "Iteration phase gates, push cadence and registration.",
-  plan: "Coordinator plan rows: bind, progress, complete and issue links. bind writes the engine row only; a host that keeps its own ledger uses that host's own binding entry point for ledger attribution.",
+  iteration: "Iteration one-shot run, status, phase-gate query, push-cadence check and registration.",
+  plan: "Plan execution: admit a linted plan, read its row, record progress and completion, and bind the coordinator. bind writes the engine row only; a host that keeps its own ledger uses that host's own binding entry point for ledger attribution.",
   session: "Launch or recover a coordinator session identity.",
   linear: "Linear authorization: run the OAuth flow, report the stored credential, or remove it. The credential is host state, not project state.",
-  workflow: "Workflow lifecycle: register, evidence, phase, policy and branch anchors.",
+  workflow: "Workflow lifecycle: register, read status, resume, close, clean up, evidence, phase, policy and branch anchors.",
   issue: "Issue store: capture, triage, closure and links.",
   milestone: "Project milestones: add, update, assign issues and read rollups.",
   planboard: "Planboard drift: report stale, missing, overdue, malformed and unverified pointer lines without writing.",
@@ -73,19 +73,19 @@ export const FAMILY_PURPOSE: Readonly<Record<string, string>> = {
   "workflow-note": "Workflow note ledger: append notes and read coverage facts.",
   sdd: "SDD task evidence: workspace, task briefs, review packages, context and exec.",
   run: "Generate the origin of a NEW run for a standalone launcher.",
-  audit: "Codebase audit: scaffold a review report, secret-scan and supply-chain checks.",
+  audit: "Codebase audit: report a codebase audit run, or scan a repository by kind (secret-scan | supply-chain).",
   dispatch: "Validate an Assignment's fields and branch protection.",
-  worktree: "Worktree isolation: entry/plan checks, QC alignment and guarded cleanup.",
-  review: "Map an execution mode to QC seats and assert tri identity.",
+  worktree: "Worktree isolation: registration, entry/plan checks, QC alignment and guarded cleanup.",
+  review: "Review process: create or consume a run record, prepare materials, size, seat prompt, budget, tally, report path and head verification; map an execution mode to QC seats and assert tri identity.",
   lint: "Lint harness artifacts by content type.",
   "design-md": "Validate DESIGN.md tokens, light/dark parity and completeness.",
   compound: "Validate a knowledge document and its index scope.",
   skill: "Lint a skill directory.",
   roles: "Validate the role mapping and load-order corpus.",
   qc: "Validate a saved QC seat report.",
-  pr: "Review-thread half of the merge gate: enumerate its threads and refuse while any stays unresolved, or verify a recorded waiver.",
+  pr: "PR state and effects: the read-only merge-gate thread check, and explicit publication of an already prepared review at the resolved head.",
   "pr-review": "PR review: size, seat prompt, tally, report path, worktree and post.",
-  harness: "Scaffold harness directories and the default project.",
+  harness: "Initialize harness directories and the default project, or resolve and check its paths.",
   doctor: "Validate the host setup for one supported target.",
   plugin: "Validate a plugin package against Agent Plugins v1.0.0.",
   path: "Resolve harness, specs, knowledge, adr, workflow, project and review directories; check that Git-ignored harness files live in the control checkout and committable results in the caller's checkout.",
@@ -98,6 +98,13 @@ export const FAMILY_PURPOSE: Readonly<Record<string, string>> = {
 /** One family member as the MCP route publishes it. */
 export type FoldMember = Readonly<{
   definition: CommandDefinition;
+  /**
+   * see packages/cli/src/mcp/register.ts (cliOnlyFoldMember) — a CLI-only
+   * member: the action is listed so a caller learns it exists, and its
+   * execution refuses with the named CLI-only envelope. Its fields are not
+   * published, because no call could ever accept one.
+   */
+  cliOnly?: true;
   /**
    * The member's published input JSON schema: the command descriptor's own
    * input. Merging the descriptor (rather than a hand-written list, or the
@@ -242,7 +249,15 @@ function familyDescription(
   perAction: readonly string[],
 ): string {
   const lines = [FAMILY_PURPOSE[family] ?? `${family} commands.`];
+  const cliOnlyActions: string[] = [];
   members.forEach((member, index) => {
+    // see packages/cli/src/mcp/register.ts (cliOnlyFoldMember) — one line for
+    // the whole CLI-only group: each action refuses with its own verbatim CLI
+    // command, so per-action field lines would advertise inputs no call can carry.
+    if (member.cliOnly === true) {
+      cliOnlyActions.push(actions[index]!);
+      return;
+    }
     const required = requiredFields(member.input);
     const alternatives = selectorAlternatives(member.input);
     // A payload contract is member detail, not a field requirement: naming it
@@ -256,6 +271,10 @@ function familyDescription(
     const groupNote = group === undefined ? "" : `; ${group.when}`;
     lines.push(`- ${actions[index]}: ${requirement}${payload}${groupNote}`);
   });
+  // see packages/cli/src/mcp/register.ts (cliOnlyFoldMember) — a CLI-only action
+  // has no fields here: it refuses with the command's own verbatim CLI spelling,
+  // which is the only route that runs it.
+  if (cliOnlyActions.length > 0) lines.push(`CLI only, refused here: ${cliOnlyActions.join(", ")}; each names its shell route.`);
   // A field the family cannot publish without contradicting one of its actions
   // is named here instead: the caller still learns it exists, and the per-action
   // contract stays the `mstar_schema` call the next line points at.

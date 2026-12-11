@@ -5,8 +5,10 @@ import { getStatusCommandDefinitions } from "./families/status.js";
 import { getCoordinationChecksCommandDefinitions } from "./families/coordination-checks.js";
 import { getPersistCommandDefinitions } from "./families/persist.js";
 import { getPlanCommandDefinitions } from "./families/plan.js";
+import { getExecutionEntryCommandDefinitions } from "./families/execution-entries.js";
 import { SESSION_SELECTOR_VERBS } from "./families/navigation.js";
 import { getSessionCommandDefinitions } from "./families/session.js";
+import { getIterationCommandDefinitions } from "./families/iteration.js";
 import { getWorkflowCommandDefinitions } from "./families/workflow.js";
 import { getStoreCommandDefinitions } from "./families/store.js";
 import { getIssueCommandDefinitions } from "./families/issue.js";
@@ -18,6 +20,7 @@ import { getSddCommandDefinitions } from "./families/sdd.js";
 import { getValidationCommandDefinitions } from "./families/validation.js";
 import { getAuditCommandDefinitions } from "./families/audit.js";
 import { getPrReviewCommandDefinitions } from "./families/pr-review.js";
+import { getReviewCommandDefinitions } from "./families/review.js";
 import { getPrCommandDefinitions } from "./families/pr.js";
 import { getProcessCommandDefinitions } from "./families/process.js";
 import { getRunCommandDefinitions } from "./families/run.js";
@@ -48,7 +51,9 @@ const catalogWithoutSchema: CommandDefinition[] = [
   ...getPersistCommandDefinitions(),
   ...getCoordinationChecksCommandDefinitions(),
   ...getPlanCommandDefinitions(),
+  ...getExecutionEntryCommandDefinitions(),
   ...getSessionCommandDefinitions(),
+  ...getIterationCommandDefinitions(),
   ...getWorkflowCommandDefinitions(),
   ...getIssueCommandDefinitions(),
   ...getMilestoneCommandDefinitions(),
@@ -61,6 +66,7 @@ const catalogWithoutSchema: CommandDefinition[] = [
   ...getAuditCommandDefinitions(),
   ...getValidationCommandDefinitions(),
   ...getPrReviewCommandDefinitions(),
+  ...getReviewCommandDefinitions(),
   ...getPrCommandDefinitions(),
   ...getProcessCommandDefinitions(),
   ...getRunCommandDefinitions(),

@@ -29,8 +29,9 @@ import type { CommandDefinition } from "./types.js";
  *   state: every action of the `workflow` family (`evidence`,
  *   `delivery-anchors`, `adopt-terminal`, `phase`, `lifecycle`,
  *   `execution-policy`, `delivery-worktree`, and the create-only
- *   `register`), `status.workflow-close`, `workflow-note.append`, and the
- *   create-only `iteration.register`.
+ *   `register`), `status.workflow-close`, `workflow-note.append`, the
+ *   create-only `iteration.register`, the combined `iteration.run`, and the
+ *   mode-selected `worktree.register`.
  *
  * Naming a whole family is deliberate: a workflow action added later is
  * refused for a leaf the moment it is published, instead of waiting for someone
@@ -40,8 +41,10 @@ import type { CommandDefinition } from "./types.js";
  *
  * A command that merely acts THROUGH an existing binding mints no seat and
  * keeps the leaf's route: `plan.prepare` / `plan.progress` / `plan.show` /
- * `plan.issue-add` / `plan.issue-close` (the plan-row work a leaf does) and
- * `workflow-note.coverage` (a read).
+ * `plan.status` / `plan.issue-add` / `plan.issue-close` (the plan-row work a
+ * leaf does), `workflow-note.coverage` (a read) and `workflow.status`, the one
+ * declared leaf-readable action of the otherwise coordinator-only workflow
+ * family.
  *
  * A new command that needs a seat is added HERE, once; both guards follow. The
  * colocated suite asserts every covered id resolves back through its published
@@ -52,11 +55,12 @@ const SEAT_FAMILIES: readonly string[] = ["workflow"];
 
 /** Family → the coordinator-seat actions of an otherwise leaf-reachable family. */
 const SEAT_ACTIONS: Readonly<Record<string, readonly string[]>> = {
-  plan: ["bind", "complete"],
+  plan: ["bind", "complete", "run", "done"],
   session: ["recover", "run"],
   status: ["workflow-close"],
   "workflow-note": ["append"],
-  iteration: ["register"],
+  iteration: ["register", "run"],
+  worktree: ["register"],
 };
 
 /**
@@ -82,6 +86,9 @@ export function actionOf(commandId: string): string {
 }
 
 export function isSeatDefinition(definition: CommandDefinition): boolean {
+  // The workflow family is coordinator-only as a whole; `workflow status` is its
+  // ONE declared leaf-readable action. see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
+  if (definition.id === "workflow.status") return false;
   const family = familyOf(definition);
   return SEAT_FAMILIES.includes(family) || (SEAT_ACTIONS[family] ?? []).includes(actionOf(definition.id));
 }

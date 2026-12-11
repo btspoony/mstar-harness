@@ -64,6 +64,9 @@ export function getPersistCommandDefinitions(): readonly CommandDefinition[] {
       cli: { path: ["persist", "get"], aliases: [], arguments: [{ key: "kind", required: true, variadic: false, choices: kinds }], options: [{ key: "key", flags: "--key <key>", required: true }, { key: "validate", flags: "--validate", required: false }, { key: "versioned", flags: "--versioned", required: false }, { key: "store", flags: "--store <module>", required: false }, { key: "harness", flags: "--harness <path>", required: false }] },
       input: z.object({ kind: z.string(), key: z.string().min(1), validate: z.boolean().optional(), versioned: z.boolean().optional(), store: z.string().optional(), harness: z.string().optional() }),
       output, effects: ["read"], description: "Read one persisted document.",
+      requirements: (["cli", "mcp"] as const).flatMap((route) => [
+        { name: "validate", ownership: "caller" as const, route, required: false, alternatives: { cardinality: "at-most-one" as const, members: [{ name: "validate", whenTrue: true }, { name: "versioned", whenTrue: true }] }, constraint: "--validate and --versioned cannot be combined" },
+      ]),
       execute: (input, context) => executePersist("persist.get", input, context),
     }),
     command({

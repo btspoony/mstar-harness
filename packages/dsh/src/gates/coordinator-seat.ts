@@ -17,7 +17,7 @@
  * `session.recover`, `session.run`) or writes workflow-scope delivery,
  * lifecycle, adoption or coordinator-ledger state — every action of the
  * `workflow` family, plus `status.workflow-close`, `workflow-note.append` and
- * `iteration.register`. Naming the whole family is deliberate: a workflow
+ * `iteration.register`, `iteration.run` and `worktree.register`. Naming the whole family is deliberate: a workflow
  * action added later is refused for a leaf the moment it publishes, instead of
  * waiting for someone to remember this file.
  *
@@ -31,11 +31,12 @@ const SEAT_FAMILIES: readonly string[] = ['workflow']
 
 /** Family → the coordinator-seat actions of an otherwise leaf-reachable family. */
 const SEAT_ACTIONS: Readonly<Record<string, readonly string[]>> = {
-  plan: ['bind', 'complete'],
+  plan: ['bind', 'complete', 'run', 'done'],
   session: ['recover', 'run'],
   status: ['workflow-close'],
   'workflow-note': ['append'],
-  iteration: ['register'],
+  iteration: ['register', 'run'],
+  worktree: ['register'],
 }
 
 /** The family a definition publishes under — its authored CLI path segment. */
@@ -50,6 +51,9 @@ function actionOf(commandId: string): string {
 }
 
 function isSeatDefinition(definition: CommandDefinition): boolean {
+  // The workflow family is coordinator-only except its one declared leaf read;
+  // the commands rule carries the same exception. see packages/commands/src/coordinator-seat.ts
+  if (definition.id === 'workflow.status') return false
   const family = familyOf(definition)
   return SEAT_FAMILIES.includes(family) || (SEAT_ACTIONS[family] ?? []).includes(actionOf(definition.id))
 }
