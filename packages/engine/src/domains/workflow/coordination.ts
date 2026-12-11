@@ -1091,6 +1091,16 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[]
  * land.
  */
 
+/** see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the commit a registered branch anchor names in this checkout. */
+function registeredBaseCommit(checkout: string, base: string): string | undefined {
+  const short = base.replace(/^refs\/heads\//, "").replace(/^refs\/remotes\/origin\//, "");
+  for (const ref of [`refs/heads/${short}`, `refs/remotes/origin/${short}`, base]) {
+    const commit = gitRead(checkout, ["rev-parse", "--verify", `${ref}^{commit}`]);
+    if (commit !== undefined && commit !== "") return commit;
+  }
+  return undefined;
+}
+
 /** see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — one path the accepted range changed, as Git named it (no rename detection). */
 function acceptedRangeEntries(
   checkout: string,
@@ -1111,7 +1121,8 @@ function acceptedRangeEntries(
 
 /** see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the tree entry one commit carries at a path: its mode and object id. */
 function treeEntryAt(checkout: string, commit: string, path: string): { mode: string; object: string } | undefined {
-  const out = gitRead(checkout, ["ls-tree", "-z", commit, "--", path]);
+  // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — literal pathspecs: a delivered path such as `app/[id]/page.tsx` is a file name, not a glob.
+  const out = gitRead(checkout, ["--literal-pathspecs", "ls-tree", "-z", commit, "--", path]);
   if (out === undefined || out === "") return undefined;
   const tab = out.indexOf("\t");
   if (tab < 0) return undefined;
@@ -1197,15 +1208,26 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
   // first parent. Every changed path must be carried at the target tip; a deleted path is
   // absent. This closes a merge that later deleted a delivered path.
   const acceptedContentOnTarget = (): boolean => {
-    const acceptedFork = gitRead(checkout, ["merge-base", target, accepted]);
-    if (acceptedFork === undefined) return false;
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the
+    // delivered range is everything the delivery line added since its REGISTERED base, so
+    // every layer is checked; a target/accepted merge-base collapses once it landed.
+    const registeredBase = isNonEmptyString(branch.base) ? registeredBaseCommit(checkout, branch.base) : undefined;
     let entries: Array<{ status: string; path: string }> | undefined;
-    if (acceptedFork !== accepted) {
-      entries = acceptedRangeEntries(checkout, acceptedFork, accepted);
+    if (registeredBase !== undefined) {
+      const baseFork = gitRead(checkout, ["merge-base", registeredBase, accepted]);
+      if (baseFork === undefined) return false;
+      entries = acceptedRangeEntries(checkout, baseFork, accepted);
+      if (entries === undefined) return false;
     } else {
-      const parents = gitRead(checkout, ["rev-list", "--parents", "-n", "1", accepted])?.trim().split(/\s+/);
-      if (parents === undefined) return false;
-      entries = parents.length < 2 ? [] : acceptedRangeEntries(checkout, parents[1]!, accepted);
+      const acceptedFork = gitRead(checkout, ["merge-base", target, accepted]);
+      if (acceptedFork === undefined) return false;
+      if (acceptedFork !== accepted) {
+        entries = acceptedRangeEntries(checkout, acceptedFork, accepted);
+      } else {
+        const parents = gitRead(checkout, ["rev-list", "--parents", "-n", "1", accepted])?.trim().split(/\s+/);
+        if (parents === undefined) return false;
+        entries = parents.length < 2 ? [] : acceptedRangeEntries(checkout, parents[1]!, accepted);
+      }
     }
     if (entries === undefined) return false;
     for (const entry of entries) {

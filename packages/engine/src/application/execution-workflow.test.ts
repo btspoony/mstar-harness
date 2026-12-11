@@ -1857,11 +1857,18 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
   test("a merge landing that later deleted a delivered path does not close", async () => {
     const fixture = await workflowFixture("iteration-merge-deleted", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
+    const baseCommit = headOf(fixture.repoRoot);
     writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
     runGit(["add", "-A"], fixture.integrationPath);
     runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
     const accepted = publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
+    withRaw(fixture.context, (db) => {
+      const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string };
+      const state = parsedJson(row.state_json);
+      state.branch = { ...(state.branch as Record<string, unknown>), base: baseCommit };
+      db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
+    });
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the target
     // lands the delivery normally, then deletes a delivered path.
     runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
@@ -1912,11 +1919,18 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
   test("a reconciliation after a deleted delivered path does not close", async () => {
     const fixture = await workflowFixture("iteration-reconcile-deleted", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
+    const baseCommit = headOf(fixture.repoRoot);
     writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
     runGit(["add", "-A"], fixture.integrationPath);
     runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
     const accepted = publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
+    withRaw(fixture.context, (db) => {
+      const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string };
+      const state = parsedJson(row.state_json);
+      state.branch = { ...(state.branch as Record<string, unknown>), base: baseCommit };
+      db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
+    });
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the target
     // lands normally, then deletes the delivered path.
     runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
@@ -1942,6 +1956,110 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
     expect(JSON.stringify(refused.details)).toContain("the accepted delivery content is not carried by main");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
+  test("an iteration close proves every layer of a multi-layer delivery", async () => {
+    const fixture = await workflowFixture("iteration-multi-layer", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    const baseCommit = headOf(fixture.repoRoot);
+    writeText(join(fixture.integrationPath, "layer-1.txt"), "layer one\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    writeText(join(fixture.integrationPath, "layer-2.txt"), "layer two\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer two"], fixture.integrationPath);
+    const accepted = publishDeliveryRef(fixture);
+    seedDeliveryHeadRef(fixture);
+    withRaw(fixture.context, (db) => {
+      const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string };
+      const state = parsedJson(row.state_json);
+      state.branch = { ...(state.branch as Record<string, unknown>), base: baseCommit };
+      db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
+    });
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the range
+    // starts at the registered base, so every layer is measured.
+    writeText(join(fixture.repoRoot, "target.txt"), "target work\n");
+    runGit(["add", "-A"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target work"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
+    publishDeliveryRef(fixture);
+    expect(gitStatus(["diff", "--quiet", accepted, "main"], fixture.repoRoot)).toBe(1);
+
+    const closed = await workflowMutation(fixture, "op-iteration-multi-layer-close", {
+      kind: "lifecycle",
+      status: "completed",
+      reason: "every layer landed",
+    });
+    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+  });
+
+  test("a multi-layer landing that later deleted an earlier layer path does not close", async () => {
+    const fixture = await workflowFixture("iteration-multi-layer-deleted", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    const baseCommit = headOf(fixture.repoRoot);
+    writeText(join(fixture.integrationPath, "layer-1.txt"), "layer one\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    writeText(join(fixture.integrationPath, "layer-2.txt"), "layer two\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer two"], fixture.integrationPath);
+    publishDeliveryRef(fixture);
+    seedDeliveryHeadRef(fixture);
+    withRaw(fixture.context, (db) => {
+      const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string };
+      const state = parsedJson(row.state_json);
+      state.branch = { ...(state.branch as Record<string, unknown>), base: baseCommit };
+      db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
+    });
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the target
+    // lands the whole stack, then deletes the FIRST layer's path.
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
+    runGit(["rm", "-q", "layer-1.txt"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "delete the first layer path"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
+    publishDeliveryRef(fixture);
+
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-iteration-multi-layer-deleted-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
+  test("literal delivered paths such as app/[id]/page.tsx are proven", async () => {
+    const fixture = await workflowFixture("iteration-literal-paths", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    const baseCommit = headOf(fixture.repoRoot);
+    writeText(join(fixture.integrationPath, "app/[id]/page.tsx"), "the dynamic page\n");
+    writeText(join(fixture.integrationPath, "notes/*.txt"), "the literal wildcard name\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "deliver literal paths"], fixture.integrationPath);
+    const accepted = publishDeliveryRef(fixture);
+    seedDeliveryHeadRef(fixture);
+    withRaw(fixture.context, (db) => {
+      const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string };
+      const state = parsedJson(row.state_json);
+      state.branch = { ...(state.branch as Record<string, unknown>), base: baseCommit };
+      db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
+    });
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the paths are
+    // literal file names, so the proof reads them as pathspecs with globbing off.
+    writeText(join(fixture.repoRoot, "target.txt"), "target work\n");
+    runGit(["add", "-A"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target work"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
+    publishDeliveryRef(fixture);
+    expect(gitStatus(["diff", "--quiet", accepted, "main"], fixture.repoRoot)).toBe(1);
+
+    const closed = await workflowMutation(fixture, "op-iteration-literal-close", {
+      kind: "lifecycle",
+      status: "completed",
+      reason: "the literal delivered paths are on the target",
+    });
+    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
   });
 
   test("an iteration close accepts a landing that sits exactly on the delivery/target fork", async () => {
