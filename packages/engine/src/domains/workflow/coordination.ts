@@ -1191,32 +1191,6 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
   if (gitIsAncestor(checkout, tip, target)) return [];
   const targetTree = gitRead(checkout, ["rev-parse", `${target}^{tree}`]);
   const tipTree = gitRead(checkout, ["rev-parse", `${tip}^{tree}`]);
-  // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a
-  // content route is complete when the ACCEPTED snapshot's CONTENT is on the target:
-  // every path the accepted range changed carries the same blob/mode at the target
-  // tip, and a deleted path is absent there. Unrelated target changes are allowed;
-  // the identical-tree and unchanged-range answers are cheap positives.
-  const acceptedLanded = (): boolean => {
-    const acceptedTree = gitRead(checkout, ["rev-parse", `${accepted}^{tree}`]);
-    if (acceptedTree === undefined) return false;
-    if (acceptedTree === targetTree) return true;
-    const acceptedFork = gitRead(checkout, ["merge-base", target, accepted]);
-    if (acceptedFork === undefined) return false;
-    if (gitRead(checkout, ["rev-parse", `${acceptedFork}^{tree}`]) === acceptedTree) return true;
-    const entries = acceptedRangeEntries(checkout, acceptedFork, accepted);
-    if (entries === undefined) return false;
-    for (const entry of entries) {
-      const carried = treeEntryAt(checkout, target, entry.path);
-      if (entry.status === "D") {
-        if (carried !== undefined) return false;
-        continue;
-      }
-      const delivered = treeEntryAt(checkout, accepted, entry.path);
-      if (delivered === undefined || carried === undefined) return false;
-      if (carried.mode !== delivered.mode || carried.object !== delivered.object) return false;
-    }
-    return true;
-  };
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — route (d)
   // needs the delivered content itself, not an ancestry cheap positive: when the accepted
   // snapshot is already an ancestor of the target, its delivered range is taken from its
@@ -1252,7 +1226,7 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
   // is not this delivery's landing.
   const targetAncestorOfTip = gitIsAncestor(checkout, target, tip);
   if (targetTree !== undefined && tipTree !== undefined && targetTree === tipTree && targetAncestorOfTip) {
-    if (acceptedLanded()) return [];
+    if (acceptedContentOnTarget()) return [];
     return mergeUnproven(
       `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} carries ${targetBranch} (${target})'s exact tree, but the accepted delivery content is not carried by ${targetBranch}, so the delivered paths were dropped`,
       `Restore the accepted delivery content on ${targetBranch} and land it again through the provider, then retry; if the chain genuinely cannot land, ${stopped}.`,
@@ -1287,16 +1261,16 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
     const forkOnFirstParent = firstParentChain?.split("\n").includes(fork) ?? false;
     const forkCarries = forkParents !== undefined && forkParents.length <= 2 && forkTree === tipTree && forkOnFirstParent;
     const carried = forkCarries || candidates.split("\n").some((line) => line.split(" ")[1] === tipTree);
-    if (carried && acceptedLanded()) return [];
+    if (carried && acceptedContentOnTarget()) return [];
     if (carried) {
       return mergeUnproven(
-        `Workflow '${workflowId}' cannot prove its delivery merge: a first-parent commit on ${targetBranch} (${target}) carries the delivery tip ${tip}'s exact tree, but the accepted delivery result ${accepted} did not land on ${targetBranch}'s first-parent history at or after the accepted/target fork, so the delivery content was dropped before or in that commit`,
+        `Workflow '${workflowId}' cannot prove its delivery merge: a first-parent commit on ${targetBranch} (${target}) carries the delivery tip ${tip}'s exact tree, but the accepted delivery content is not carried at the ${targetBranch} tip, so the delivered paths were dropped`,
         `Restore the accepted delivery content on ${targetBranch} and land it again through the provider, then retry; if the chain genuinely cannot land, ${stopped}.`,
       );
     }
     return mergeUnproven(
       `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} is not on ${targetBranch} (${target}), and no non-merge commit on ${targetBranch}'s first-parent line after the fork carries the same tree, so the iteration's landed chain is unproven`,
-      `Land ${deliveryBranch} on ${targetBranch} through the provider and fetch the target into the recorded checkout (a merge/fast-forward ancestor, a squash commit with the delivery tip's exact tree, or a delivery tip whose tree equals the target once the accepted snapshot landed at or after the accepted/target fork proves the close), then retry; if the chain genuinely cannot land, ${stopped}.`,
+      `Land ${deliveryBranch} on ${targetBranch} through the provider and fetch the target into the recorded checkout (a merge/fast-forward ancestor, a squash commit with the delivery tip's exact tree, or a delivery tip whose tree equals the target and whose accepted content is carried at the target tip proves the close), then retry; if the chain genuinely cannot land, ${stopped}.`,
     );
   }
   return mergeUnproven(
