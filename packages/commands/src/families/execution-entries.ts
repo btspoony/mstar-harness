@@ -515,7 +515,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           // fallback; a terminal replay must never shadow it.
           // see packages/engine/src/domains/workflow/execution-store.ts
           const activeOwners = preRoot === null ? [] : await workflowsHoldingPlan(preRoot, input.plan).then((holders) => holders.filter((holder) => holder.state.type === "plan")).catch(() => []);
-          if (activeOwners.length === 0 && preRoot !== null) {
+          if ((activeOwners.length === 0 || input.workflow !== undefined) && preRoot !== null) {
             const state = await readExecutionState({ harnessDir: preRoot }).then((read) => read.data).catch(() => undefined);
             if (state !== undefined) {
               const terminal = [...(state.terminalUnregistered ?? []), ...(state.terminalAdoptions ?? [])]
@@ -556,18 +556,20 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
                 }
                 if (input.sessionRef !== undefined) {
                   const ref = decodeExecutionSessionRef(input.sessionRef);
-                  if (ref.workflowId !== replay.workflowId) {
-                    return usage(id, "sessionRef addresses a different workflow than the recorded completion");
+                  const authority = await readExecutionState({ harnessDir: preRoot });
+                  const recordedSession = (replay.coordination.coordinator as { session_id?: unknown } | undefined)?.session_id;
+                  if (ref.workflowId !== replay.workflowId || ref.storeId !== authority.storeId || ref.epoch !== authority.epoch
+                    || (typeof recordedSession === "string" && ref.sessionId !== recordedSession)) {
+                    return usage(id, "sessionRef does not address this store/epoch and the recorded coordinator of the terminal completion");
                   }
                 }
                 if (input.operation !== undefined) {
-                  // A receipt that survived must belong to this workflow; a
-                  // close/adoption prunes the receipt while the recorded
-                  // completion remains the authority.
+                  // Only the exact recorded completion operation may be called
+                  // a replay; an unknown or foreign receipt is never labeled one.
                   // see packages/engine/src/domains/workflow/execution-store.ts
                   const recordedOperation = await readOperationReceipt({ harnessDir: preRoot }, input.operation);
-                  if (recordedOperation !== null && recordedOperation.workflowId !== replay.workflowId) {
-                    return usage(id, "operation belongs to a different workflow than the recorded completion");
+                  if (recordedOperation === null || recordedOperation.workflowId !== replay.workflowId) {
+                    return usage(id, "operation is not a recorded completion of this terminal workflow; omit it or pass the completed operation id");
                   }
                 }
                 const recorded = replay.coordination.completion ?? null;
@@ -845,7 +847,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           if (recorded === null || recorded.workflowId !== workflow) {
             return usage(id, "--reason is recorded by a reopen or a paused-lifecycle resume; a running lifecycle binds without it");
           }
-          steps.replayedTransition = { kind: lifecycleReceipt !== null ? "lifecycle" : "reopen", replayed: true, receipt: recorded.result };
+          steps.replayedTransition = { kind: lifecycleReceipt !== null ? "lifecycle" : "reopen", replayed: true, receipt: withoutTokens(recorded.result) };
         }
         if (lifecycle === "paused") {
           if (input.reason === undefined) return usage(id, "a paused lifecycle needs --reason to return to running");

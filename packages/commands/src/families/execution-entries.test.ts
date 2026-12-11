@@ -444,11 +444,18 @@ describe("terminal receipts are read through the terminal-aware contract", () =>
     // the plan owner without --workflow.
     // see packages/engine/src/domains/workflow/execution-read.ts
     rmSync(evidence);
-    const replay = await executeCommand("plan.done", { plan: PLAN, file: evidence, operation: "done-report", harness: world.harness }, { ...context(), cwd: world.base });
+    const replay = await executeCommand("plan.done", { plan: PLAN, file: evidence, harness: world.harness }, { ...context(), cwd: world.base });
     const replayData = okData(replay);
     expect(replayData).toMatchObject({ workflowId: PLAN, replayed: true, terminal: true });
     expect(replayData.completion).toMatchObject({ delivery: { complete: true, terminal: true, recorded: true } });
     expect(replayData.recorded).toMatchObject({ completion: expect.any(Object) });
+    const unknown = await executeCommand("plan.done", { plan: PLAN, file: evidence, operation: "unknown-completion", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(unknown).toMatchObject({ status: "usage" });
+    const authority = await readExecutionState({ harnessDir: world.harness });
+    const fullRef = encodeExecutionSessionRef({ storeId: authority.storeId, epoch: authority.epoch, workflowId: PLAN, role: "coordinator", sessionId: SESSION });
+    expect((await executeCommand("plan.done", { plan: PLAN, sessionRef: fullRef, file: evidence, harness: world.harness }, { ...context(), cwd: world.base })).status).toBe("ok");
+    const wrongRef = encodeExecutionSessionRef({ storeId: authority.storeId, epoch: authority.epoch + 1, workflowId: PLAN, role: "coordinator", sessionId: SESSION });
+    expect(await executeCommand("plan.done", { plan: PLAN, sessionRef: wrongRef, file: evidence, harness: world.harness }, { ...context(), cwd: world.base })).toMatchObject({ status: "usage" });
 
   });
 });
@@ -626,7 +633,7 @@ describe("the independent-review regressions", () => {
     expect(adopted).toMatchObject({ status: "ok", command: "workflow.resume" });
     expect(okData(adopted)).toMatchObject({ mode: "adopt", workflowId: PLAN });
     expect(JSON.stringify(adopted)).not.toContain("workflowToken");
-    const replay = await executeCommand("plan.done", { workflow: PLAN, plan: PLAN, file: evidence, operation: "report-done", harness: world.harness }, { ...context(), cwd: world.base });
+    const replay = await executeCommand("plan.done", { workflow: PLAN, plan: PLAN, file: evidence, harness: world.harness }, { ...context(), cwd: world.base });
     expect(okData(replay).completion).toMatchObject({ delivery: { complete: true, terminal: true } });
   });
 
@@ -642,7 +649,11 @@ describe("the independent-review regressions", () => {
     const retry = await executeCommand("workflow.resume", { workflow: PLAN, reason: "fixture recovery", operation: "resume-replay", harness: world.harness }, { ...context(), cwd: world.base });
     expect(retry.status).toBe("ok");
     const transition = (okData(retry).steps as { replayedTransition?: { receipt?: unknown } }).replayedTransition;
-    expect(transition?.receipt).toEqual(reopenReceipt!.result);
+    expect(transition?.receipt).toBeDefined();
+    const serialized = JSON.stringify(transition);
+    expect(serialized).not.toContain('"token"');
+    expect(serialized).not.toContain("workflowToken");
+    expect(serialized).not.toContain("planTokens");
     // No new lifecycle receipt and no state write on the exact retry.
     // see packages/engine/src/domains/workflow/execution-store.ts
     expect(await readOperationReceipt({ harnessDir: world.harness }, "resume-replay.running")).toBeNull();

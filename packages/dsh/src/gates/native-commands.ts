@@ -1045,7 +1045,18 @@ function auditValidateTool() {
  * @param resolver - the per-workspace `{HARNESS_DIR}` resolver (the control
  * root resolves per the calling session's workspace — never the process cwd).
  */
-/** The native slot follows the predecessor until the cutover publishes its successor. */
+/** The slot prefers its successor; a missing definition publishes this named refusal. see packages/commands/src/families/execution-entries.ts */
+export function nativeMissingDefinitionRefusal(): CommandEnvelope<never> {
+  return refusalEnvelope({
+    command: 'mstar_plan_bind',
+    status: 'refused',
+    code: 'native.definition-missing',
+    exitCode: 1,
+    message: `the native mstar_plan_bind slot found neither ${NATIVE_COMMAND_ID} nor its successor ${NATIVE_COMMAND_SUCCESSOR} in this build`,
+    recovery: 'Upgrade the dsh plugin with its CLI so the published native command definition is present, then retry the bind.',
+  })
+}
+
 export function resolveNativeCommandDefinition(definitions: readonly CommandDefinition[]): CommandDefinition {
   for (const id of [NATIVE_COMMAND_SUCCESSOR, NATIVE_COMMAND_ID]) {
     const definition = definitions.find((candidate: CommandDefinition) => candidate.id === id)
@@ -1063,14 +1074,24 @@ export function registerNativeCommandTools(ctx: Context, resolver: { forAgent(ag
     try {
       definition = resolveNativeCommandDefinition(getCommandDefinitions())
       resolvedNativeCommandId = definition.id
-    } catch (error) {
-      // A missing native definition never blocks the other native tools: the
-      // refusal is named once and the remaining registrations still bind.
+    } catch {
+      // A missing native definition keeps the tool present as a NAMED refusal;
+      // the other native tools still register.
       // see packages/commands/src/coordinator-seat.ts
-      console.error(error instanceof Error ? error.message : String(error))
+      definition = undefined
     }
     const disposers: Array<() => void> = [
-      ...(definition === undefined ? [] : [toolsCtx.tools.register(nativeCommandTool(definition, resolver))]),
+      ...(definition === undefined
+        ? [toolsCtx.tools.register(defineTool({
+            name: 'mstar_plan_bind',
+            description: 'The native mstar_plan_bind slot has no published command definition in this build; every call returns the named native.definition-missing refusal.',
+            parameters: {},
+            output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: envelopeSummary('mstar_plan_bind', value as CommandEnvelope) }] },
+            presentCall: () => ({ card: 'generic', title: 'Command mstar_plan_bind', kind: 'other', rawInput: '{}' }),
+            isConcurrencySafe: () => false,
+            async execute() { return toCanonicalValue(nativeMissingDefinitionRefusal()) },
+          }))]
+        : [toolsCtx.tools.register(nativeCommandTool(definition, resolver))]),
       toolsCtx.tools.register(auditValidateTool()),
       toolsCtx.tools.register(executionClearTool(resolver)),
     ]

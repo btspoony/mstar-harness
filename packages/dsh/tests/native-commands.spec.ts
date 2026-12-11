@@ -60,7 +60,7 @@ import {
   installExecutionBindingRootStore,
   type ExecutionBindingRootStore,
 } from '../src/gates/execution-binding-roots-domain.ts'
-import { adoptionRecoveryText, postCommitAdoptionRefusal, resolveNativeCommandDefinition } from '../src/gates/native-commands.ts'
+import { adoptionRecoveryText, nativeMissingDefinitionRefusal, postCommitAdoptionRefusal, resolveNativeCommandDefinition } from '../src/gates/native-commands.ts'
 import { getCommandDefinitions } from '@mstar-harness/commands'
 import { readWorkflowSessionBinding, updateWorkflowSessionBinding } from '../src/engine-status-store.ts'
 import type { WorkflowSessionBinding } from '../src/engine-status-store.ts'
@@ -79,6 +79,7 @@ describe('the native mstar_plan_bind slot routes the workflow.resume successor',
   it('names both the predecessor and its successor when neither definition is published', () => {
     const none = getCommandDefinitions().filter((definition) => definition.id !== 'plan.bind' && definition.id !== 'workflow.resume')
     expect(() => resolveNativeCommandDefinition(none)).toThrow(/plan\.bind.*workflow\.resume/)
+    expect(nativeMissingDefinitionRefusal()).toMatchObject({ command: 'mstar_plan_bind', status: 'refused', code: 'native.definition-missing' })
   })
 })
 const WORKFLOW_ID = 'wf-native-surface'
