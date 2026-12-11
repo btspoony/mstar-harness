@@ -21,8 +21,9 @@ function statusReadRecovery(code: string): string {
   if (code === "store.corrupt") return authorityRecoveryHint(code);
   if (code === "store.busy") return "Wait for the competing store writer to finish, then retry mstar plan status --plan <plan-id>.";
   if (code === "store.not-initialized" || code === "execution.not-active") return "Create the ACTIVE execution authority with mstar harness scaffold then mstar store init, then retry mstar plan status --plan <plan-id>.";
+  if (code === "store.not-active") return "Finish the reviewed activation with mstar store activate --manifest <migration.json> --operator <name>; resume an interrupted discard with mstar store init --discard-legacy, then retry mstar plan status --plan <plan-id>.";
   if (code === "store.runtime-unsupported") return "Run mstar plan status with a runtime that provides native node:sqlite (Node.js >=24.18.0 on PATH); a retry that changes nothing reproduces this refusal.";
-  if (code === "store.schema-unsupported") return "Preserve the store file, publish any collaboration rows with the release that wrote the store, then initialize a fresh execution store and retry mstar plan status --plan <plan-id>.";
+  if (code === "store.schema-unsupported") return "Upgrade to the harness build that supports this store's schema (store authority owns the upgrade), preserve the store file, then retry mstar plan status --plan <plan-id> with that build.";
   if (code === "store.schema-drift") return "Use the harness build that owns the applied schema, then retry mstar plan status --plan <plan-id>.";
   return "Correct the store or runtime condition, then retry mstar plan status --plan <plan-id>.";
 }

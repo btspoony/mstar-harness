@@ -577,13 +577,17 @@ function deliveryArgs(input: PlanInput): string[] {
     ? []
     : ["--delivery-base-sha", input.deliveryBaseSha, "--delivery-result-sha", input.deliveryResultSha, "--delivery-layer-ref", input.deliveryLayerRef];
 }
-function completeOperation(input: PlanInput): PlanCoordinationOperation {
-  const evidence = jsonObject(input.evidence ?? payloadFromFile(input.file, "file"), "evidence");
+export function completeOperation(input: PlanInput): PlanCoordinationOperation {
+  if (input.evidence !== undefined && input.file !== undefined) {
+    throw new PlanInputError("--evidence and --file are two completion sources: supply exactly one");
+  }
+  const inline = input.evidence !== undefined;
+  const evidence = jsonObject(inline ? input.evidence : payloadFromFile(input.file, "file"), "evidence");
   const supplied = [input.deliveryBaseSha, input.deliveryResultSha, input.deliveryLayerRef].filter((value) => value !== undefined);
   if (supplied.length !== 0 && supplied.length !== 3) {
     throw new PlanInputError("--delivery-base-sha, --delivery-result-sha and --delivery-layer-ref are one group: supply all three, or none");
   }
-  const evidenceFile = input.file === undefined ? {} : { evidence_file: input.file };
+  const evidenceFile = inline || input.file === undefined ? {} : { evidence_file: input.file };
   return supplied.length === 0
     ? { kind: "complete", evidence: evidence as never, ...evidenceFile }
     : {
