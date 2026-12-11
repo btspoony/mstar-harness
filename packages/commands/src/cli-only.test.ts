@@ -29,10 +29,10 @@ describe("CLI-only declaration", () => {
       expect(refusal).toMatchObject({ command: id, status: "refused", code: `${id}.cli-only`, exitCode: 1 });
       if (refusal?.status !== "refused") throw new Error(`${id} publishes no refusal`);
       expect(refusal.details).toMatchObject({ transport: "cli", cli });
-      // The refusal names the command's own spelling and recovers through a
-      // runnable CLI route (the linter proves each one; one deep path recovers
-      // through `mstar schema --command` because its last token is an action
-      // word the static reader cannot parse inside prose).
+      // see packages/commands/src/cli-only.ts — the refusal names the command's own spelling
+      // and recovers through a runnable CLI route (the linter proves each one; one deep path
+      // recovers through `mstar schema --command` because its last token is an action word
+      // the static reader cannot parse inside prose).
       expect(refusal.message).toContain(cli);
       expect(String(refusal.details?.recovery)).toContain("mstar ");
     }

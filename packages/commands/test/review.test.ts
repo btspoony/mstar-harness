@@ -33,7 +33,6 @@ function git(args: string[], cwd: string): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-/** One repository with an origin, a base branch and a pushed feature branch. */
 function setupRepo() {
   const root = mkdtempSync(path.join(os.tmpdir(), "review-family-repo-"));
   roots.push(root);
@@ -79,7 +78,6 @@ function runRecordPath(reviewsDir: string): string {
   return records[0]!;
 }
 
-/** The declared field names of one input schema. */
 function schemaKeys(input: unknown): string[] {
   return input instanceof z.ZodObject ? Object.keys(input.shape).sort() : [];
 }
@@ -123,7 +121,8 @@ describe("review command family", () => {
     expect(definition("review.verify").cli.path).toEqual(["review", "verify"]);
     expect(definition("pr.review.post").cli.path).toEqual(["pr", "review", "post"]);
     expect(schemaKeys(definition("review.run").input)).toEqual(["date", "diffFile", "reviewsDir", "target", "tier"]);
-    // The ten named entries stay callable beside their current ids.
+    // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — the ten
+    // named entries stay callable beside their current ids.
     for (const id of ["pr-review.post", "pr-review.worktree-setup", "pr-review.validate-report", "pr.merge-gate"]) {
       expect(definition(id), id).toBeDefined();
     }
@@ -160,7 +159,8 @@ describe("review command family", () => {
     expect(worktreeAdds.count()).toBe(1);
     expect(dataOf(second)).toEqual(handle);
     expect(recordOf(reviewsDir)).toMatchObject({ target: "branch:feature/topic", prepared: { worktreePath: prepared.worktreePath } });
-    // No publication and no merge happens inside the run.
+    // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — no
+    // publication and no merge happens inside the run.
     expect(JSON.stringify(second)).not.toContain("posted");
     expect(second.next?.some((argv) => argv.includes("merge-gate") || argv.includes("post"))).toBe(false);
   });
@@ -232,12 +232,14 @@ describe("review command family", () => {
     expect(created.status, JSON.stringify(created)).toBe("ok");
     const tierChanged = await definition("review.run").execute({ target: "branch:feature/topic", reviewsDir, tier: "quick" }, ctx);
     expect(tierChanged).toMatchObject({ status: "refused", code: "review.run.tier-mismatch", exitCode: 1 });
-    // Two refs that slug to one directory can never share it: the record names its target.
+    // see packages/commands/src/families/review.impl.ts (branchSlug) — two refs that slug to
+    // one directory can never share it: the record names its target.
     const collided = await definition("review.run").execute({ target: "branch:feature-topic", reviewsDir }, ctx);
     expect(collided).toMatchObject({ status: "refused", code: "review.run.target-mismatch", exitCode: 1 });
     expect(collided.details?.recordedTarget).toBe("branch:feature/topic");
     expect(collided.details?.recovery).toContain("mstar review run --target <recorded-target>");
-    // A different target kind resolves a different run directory, so no mismatch fires there.
+    // see packages/commands/src/families/review.impl.ts (resolveReviewRunDir) — a different
+    // target kind resolves a different run directory, so no mismatch fires there.
     const diffTarget = path.join(ctx.cwd, "changes.diff");
     writeFileSync(diffTarget, "diff --git a/x b/x\n");
     const otherTarget = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir, diffFile: diffTarget }, ctx);
@@ -256,7 +258,8 @@ describe("review command family", () => {
       async diff() { throw new Error("fixture has no diff"); },
       async postReview(input) {
         posted.push({ commitId: input.commitId, comments: input.comments, body: input.body });
-        // Only the FIRST inline attempt is rejected: the retry folds them into the body.
+        // see packages/commands/src/families/pr-review.impl.ts (post) — only the FIRST inline
+        // attempt is rejected: the retry folds them into the body.
         if (fail === "422" && posted.length === 1) return { ok: false, failure: { cause: "rejected", status: 422, detail: "inline comments rejected" } };
         if (fail === "unknown") return { ok: false, failure: { cause: "unknown-outcome", detail: "connection reset", commitId: input.commitId } };
         return { ok: true, value: { reviewUrl: "https://forge.example/acme/proj/pull/42#review-1" } };

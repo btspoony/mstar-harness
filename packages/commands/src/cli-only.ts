@@ -13,8 +13,11 @@
  * The declaration is one explicit entry per command, not a prefix rule, so a
  * rename or a new `store.*` command cannot silently change transport
  * eligibility. `src/cli-only.test.ts` holds the declaration and the catalogue
- * together. Each entry's recovery is its own verbatim CLI command, which is why
- * the recovery is a literal here rather than a string built from the id.
+ * together. Each entry's recovery is its own verbatim CLI command, written as a
+ * literal because the refusal linter cannot prove a string assembled from the
+ * id. `store.collaboration.restore` is the one exception: its three-token path
+ * ends in an action word the linter reads as prose, so its recovery names the
+ * `mstar schema --command` route that prints the command's CLI inputs instead.
  */
 import { refusalEnvelope } from "./envelope.js";
 import type { CommandEnvelope } from "./types.js";

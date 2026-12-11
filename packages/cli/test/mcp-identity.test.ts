@@ -543,7 +543,11 @@ describe("MCP surface — store actions publish CLI-only refusals", () => {
     const tools = await allPublishedTools();
     const store = tools.find((tool) => tool.name === familyToolName("store"));
     expect(store).toBeDefined();
-    for (const id of storeIds) expect([id, (store!.description ?? "").includes(actionOf(id))]).toEqual([id, true]);
+    // see packages/cli/src/mcp/fold.ts (foldFamilyTools) — the published action
+    // enum is the authority: the family purpose line names some store verbs as
+    // prose, so a description substring would pass for the wrong reason.
+    const actions = ((store!.inputSchema?.properties ?? {}) as { action?: { enum?: readonly string[] } }).action?.enum ?? [];
+    for (const id of storeIds) expect([id, actions.includes(actionOf(id))]).toEqual([id, true]);
 
     // A runtime family still publishes, so the assertion above is not vacuous.
     expect(tools.map((tool) => tool.name)).toContain(familyToolName("plan"));

@@ -143,7 +143,8 @@ function readRecord(recordPath: string, command: ReviewCommand): RunRecord {
     && "base" in parsed
     && "head" in parsed;
   if (!valid) throw new UsageRefusal(command, `the review run record ${recordPath} is not a version 1 review run record; inspect it, then rerun the same review run target`);
-  // The shape was checked above field by field; the record holds no caller input beyond the target.
+  // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — the shape
+  // was checked above field by field; the record holds no caller input beyond the target.
   return parsed as RunRecord;
 }
 
