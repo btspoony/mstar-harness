@@ -9,8 +9,8 @@ import { cliOnlyFoldMember, publishedFoldMember, registerMcpCommands, type McpCo
 import { inputFields } from "../src/schema-branches";
 import { FAMILY_PURPOSE, actionOf, familyOf, familyToolName, foldFamilyTools, publishedTriple } from "../src/mcp/fold";
 
-// shortcut: 41200 chars, upgrade: re-measure when the folded MCP surface changes; the merged object-first surface (iteration/worktree entries, review group, mstar_store CLI-only actions and the scaffolds/audit entries) measured 41144 here, all groups intended.
-const PUBLISHED_SURFACE_CEILING_CHARS = 41_200;
+// shortcut: 41969 chars, upgrade: re-measure when the folded MCP surface changes; the merged execution, iteration/worktree, review, scaffolds/audit and mstar_store groups measured 41969 together here.
+const PUBLISHED_SURFACE_CEILING_CHARS = 41_969;
 
 type PublishedTool = Readonly<{
   name: string;

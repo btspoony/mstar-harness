@@ -29,10 +29,16 @@ export const commandFamilyLoaders = {
   status: async () => (await import("./families/status.js")).getStatusCommandDefinitions(),
   persist: async () => (await import("./families/persist.js")).getPersistCommandDefinitions(),
   "coordination-checks": async () => (await import("./families/coordination-checks.js")).getCoordinationChecksCommandDefinitions(),
-  plan: async () => (await import("./families/plan.js")).getPlanCommandDefinitions(),
+  plan: async () => {
+    const [plan, entries] = await Promise.all([import("./families/plan.js"), import("./families/execution-entries.js")]);
+    return [...plan.getPlanCommandDefinitions(), ...entries.getExecutionEntryCommandDefinitions().filter((definition) => definition.cli.path[0] === "plan")];
+  },
   session: async () => (await import("./families/session.js")).getSessionCommandDefinitions(),
   iteration: async () => (await import("./families/iteration.js")).getIterationCommandDefinitions(),
-  workflow: async () => (await import("./families/workflow.js")).getWorkflowCommandDefinitions(),
+  workflow: async () => {
+    const [workflow, entries] = await Promise.all([import("./families/workflow.js"), import("./families/execution-entries.js")]);
+    return [...workflow.getWorkflowCommandDefinitions(), ...entries.getExecutionEntryCommandDefinitions().filter((definition) => definition.cli.path[0] === "workflow")];
+  },
   issue: async () => (await import("./families/issue.js")).getIssueCommandDefinitions(),
   milestone: async () => (await import("./families/milestone.js")).getMilestoneCommandDefinitions(),
   planboard: async () => (await import("./families/planboard.js")).getPlanboardCommandDefinitions(),

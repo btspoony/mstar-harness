@@ -80,6 +80,7 @@ export type StoreErrorCode =
   | "execution.workflow-identity-mismatch"
   | "store.stale-epoch"
   | "store.not-active"
+  | "store.corrupt"
   | "store.publication-failed"
   | "store.publication-barrier-failed"
   | "store.created-handle-failed"
@@ -184,6 +185,7 @@ export type ExecutionErrorCode =
   | "execution.migration-conflict"
   | "execution.adoption-refused"
   | "execution.header-revision-conflict"
+  | "execution.plan-target-conflict"
   | "execution.adoption-invalid"
   | "execution.delivery-declaration-required"
   | "execution.workflow-skip-unmatched"
@@ -201,6 +203,7 @@ export type ExecutionErrorCode =
   | "workflow.evidence-terminal-refused"
   | "collaboration.operation-partial"
   | "store.not-active"
+  | "store.corrupt"
   | "store.stale-epoch"
   | "store.upgrade-active-integration-workflow";
 
@@ -912,6 +915,7 @@ export type IssueErrorCode =
   | "milestone.revision-conflict"
   | "milestone.terminal"
   | "store.not-active"
+  | "store.corrupt"
   | "store.operation-conflict";
 
 /** Typed issue-domain refusal. */
@@ -2585,7 +2589,8 @@ export type BindingErrorCode =
   | "linear.revision-conflict"
   | "linear.binding-conflict"
   | "store.operation-conflict"
-  | "store.not-active";
+  | "store.not-active"
+  | "store.corrupt";
 
 export class BindingError extends Error {
   readonly code: BindingErrorCode;
@@ -2665,6 +2670,7 @@ export type ProjectErrorCode =
   | "project.not-found"
   | "project.revision-conflict"
   | "store.not-active"
+  | "store.corrupt"
   | "store.operation-conflict";
 
 export class ProjectError extends Error {
@@ -2711,6 +2717,7 @@ export type MilestoneNamesRead = { milestones: Array<{ projectId: string; name: 
 export type MilestoneErrorCode =
   | "milestone.schema-outdated"
   | "store.not-active"
+  | "store.corrupt"
   | "milestone.project-not-found"
   | "milestone.not-found"
   | "milestone.project-mismatch"
@@ -2774,7 +2781,7 @@ export type PlanCoordinationOperation =
   | { kind: "progress"; progress: PlanProgress }
   | { kind: "residual-add"; entries: ResidualInput[] }
   | { kind: "residual-close"; issueId: string; disposition: TerminalDisposition; evidence: ClosureEvidence; expectedIssueRevision: number }
-  | { kind: "complete"; evidence: CompletionEvidence; delivery?: DeliveryResultInput };
+  | { kind: "complete"; evidence: CompletionEvidence; delivery?: DeliveryResultInput; evidence_file?: string };
 
 export type DeliveryRoute = "report-only" | "development" | "integration";
 

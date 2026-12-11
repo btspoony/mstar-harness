@@ -46,7 +46,7 @@ function planSchema(): DocumentSchema {
       },
       { name: "status", enum: ["Todo", "InProgress", "InReview", "Done", "Blocked"] },
     ],
-    optional: [{ name: "title" }],
+    optional: [{ name: "title" }, { name: "completion_policy" }],
   };
 }
 

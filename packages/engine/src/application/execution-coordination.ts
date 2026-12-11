@@ -2369,7 +2369,7 @@ export async function completeExecutionPlan(
 ): Promise<ExecutionReceipt<ExecutionPlanView>> {
   const resolved = resolvePlanOperationRequest(context.caller, request, "complete");
   const operation = resolved.call.operation;
-  assertExactKeys(operation as unknown as Record<string, unknown>, ["kind", "evidence", "delivery"], "complete operation");
+  assertExactKeys(operation as unknown as Record<string, unknown>, ["kind", "evidence", "delivery", "evidence_file"], "complete operation");
   const requestHash = planOperationRequestHash(context.caller, resolved.read, operation);
   // see docs/specs/architecture/store-authority.md - §4.1/§4.2 (R6/A09/A12) RECEIPT-FIRST: a committed receipt for this exact
   // semantic request is served on the READ route, before any Git command or
@@ -2394,7 +2394,7 @@ export async function completeExecutionPlan(
       // proof.
       for (const captured of witnesses.git) revalidateGitProofWitness(captured);
     },
-    (witness, tx, at) => completeInTransaction(witness, tx, at, resolved.read, operation, witnesses),
+    (witness, tx, at) => completeInTransaction(witness, tx, at, resolved.read, operation, witnesses, resolved.call.operationId),
   );
 }
 
@@ -2484,6 +2484,7 @@ function completeInTransaction(
   read: ResolvedPlanRead,
   operation: CompleteOperation,
   witnesses: CompletionWitnesses,
+  operationId: string,
 ): ExecutionRead<ExecutionPlanView> {
   const planId = witness.planId;
   // see docs/specs/architecture/store-authority.md - §E admission: the reviewed state is already recorded (`InReview`) or the one
@@ -2518,6 +2519,8 @@ function completeInTransaction(
     acceptance: refs.acceptance,
     completed_by: witness.session.sessionId,
     completed_at: at,
+    operation_id: operationId,
+    evidence_file: typeof operation.evidence_file === "string" ? operation.evidence_file : null,
   };
   if (route === "development") {
     const anchors = standaloneDeliveryAnchors(snapshot, planId);

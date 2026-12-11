@@ -25,9 +25,11 @@ export type NavigationScope = Readonly<{
 export const SESSION_SELECTOR_VERBS: Readonly<Record<string, true>> = {
   "status validate": true, "status workflow-close": true,
   "plan bind": true, "plan show": true, "plan prepare": true, "plan progress": true,
+  "plan run": true, "plan done": true,
   "plan issue-add": true, "plan issue-close": true, "plan complete": true,
   "session run": true, "session recover": true,
   "workflow register": true, "workflow evidence": true, "workflow delivery-anchors": true,
+  "workflow resume": true, "workflow close": true, "workflow cleanup": true,
   "workflow compass-ref": true, "workflow adopt-terminal": true, "workflow reopen": true, "workflow discard": true,
   "workflow phase": true, "workflow lifecycle": true, "workflow execution-policy": true,
   "workflow delivery-worktree": true, "workflow checkout": true,

@@ -43,6 +43,7 @@ import {
   type RegistrationRequest,
 } from "./execution-registration-request.js";
 import {
+  readExecutionPlanAdmission,
   readExecutionState,
   type ExecutionCaller,
   type ExecutionContext,
@@ -69,6 +70,7 @@ const TS = "2026-09-21T00:00:00.000Z";
 const WORKFLOW_ID = "wf-registration-1";
 const WORKFLOW_ID_ALT = "wf-registration-2";
 const PLAN_ID = "20260920-registration-plan";
+const PLAN_ID_ALT = "20260920-registration-plan-alt";
 const PLAN_TITLE = "Registration plan";
 const COORDINATOR_ID = "host-registration-coordinator";
 
@@ -398,6 +400,133 @@ describe("execution-registration", () => {
     expect(refusal.code).toBe("execution.not-empty");
     expect(refusal.message).toContain("create-only");
     expect(await footprint(fixture.context)).toEqual(published);
+  });
+
+  test("registration-refuses-a-second-ACTIVE-workflow-for-one-plan-target", async () => {
+    const fixture = await activeFixture("plan-target-conflict");
+    await registerPlanWorkflow(fixture, "op-target-first");
+    const published = await footprint(fixture.context);
+    const current = await readExecutionState(fixture.context);
+
+    const refusal = await refusalOf(() =>
+      commitExecutionRegistration(
+        { ...fixture.context, caller: { ...fixture.caller, workflowId: WORKFLOW_ID_ALT } },
+        { ...planRequest({ context: fixture.context, operationId: "op-target-second", workflowId: WORKFLOW_ID_ALT }), expected: current.token },
+      ),
+    );
+    expect(refusal.code).toBe("execution.plan-target-conflict");
+    expect(refusal.details).toMatchObject({ plan_id: PLAN_ID, workflow_id: WORKFLOW_ID });
+    expect(await footprint(fixture.context)).toEqual(published);
+  });
+
+  test("concurrent registrations for one plan target converge on one workflow", async () => {
+    const fixture = await activeFixture("plan-target-concurrent");
+    const first = planRequest({ context: fixture.context, operationId: "op-concurrent-a", workflowId: WORKFLOW_ID });
+    const second = planRequest({ context: fixture.context, operationId: "op-concurrent-b", workflowId: WORKFLOW_ID_ALT });
+    const current = await readExecutionState(fixture.context);
+    const settled = await Promise.allSettled([
+      commitExecutionRegistration({ ...fixture.context, caller: { ...fixture.caller, workflowId: WORKFLOW_ID } }, { ...first, expected: current.token }),
+      commitExecutionRegistration({ ...fixture.context, caller: { ...fixture.caller, workflowId: WORKFLOW_ID_ALT } }, { ...second, expected: current.token }),
+    ]);
+    expect(settled.filter((entry) => entry.status === "fulfilled")).toHaveLength(1);
+    // The loser is refused by the CAS it re-presented or by the plan-target
+    // uniqueness the winner's committed row now proves; either way one target
+    // owns one workflow.
+    // see packages/engine/src/domains/workflow/execution-registration.ts
+    const refused = settled.find((entry) => entry.status === "rejected") as PromiseRejectedResult;
+    expect(["execution.stale-token", "execution.plan-target-conflict"]).toContain((refused.reason as { code?: string }).code ?? "");
+    expect(await footprint(fixture.context)).toMatchObject({ workflows: 1, registry: 1, plans: 1 });
+  });
+
+  function iterationCarrying(fixture: Fixture, iterationId: string, operationId: string, planId: string) {
+    const compassRef = `iterations/${iterationId}/delivery-compass.md`;
+    writeReviewedCompass(fixture.context.harnessDir, iterationId, compassRef);
+    writePlanDocument(fixture.context.harnessDir, planId, `Plan ${planId}`);
+    return {
+      operationId,
+      actor: "project-manager",
+      workflow: {
+        kind: "iteration" as const,
+        workflowId: iterationId,
+        options: {
+          harnessDir: fixture.context.harnessDir,
+          compassRef,
+          branch: { base: "main", target: "main" },
+          rows: [{ id: planId, title: `Plan ${planId}`, file: `plans/${planId}.md` }],
+        },
+      },
+    };
+  }
+
+  test("an iteration carrying a plan target is refused once a plan lifecycle owns it", async () => {
+    const fixture = await activeFixture("plan-owner-blocks-iteration");
+    await registerPlanWorkflow(fixture, "op-plan-owner");
+    const current = await readExecutionState(fixture.context);
+    const iterationId = "iter-20260921-blocked";
+    const request = iterationCarrying(fixture, iterationId, "op-iteration-blocked", PLAN_ID);
+    const refusal = await refusalOf(() =>
+      commitExecutionRegistration(
+        { ...fixture.context, caller: { ...fixture.caller, workflowId: iterationId } },
+        { ...request, expected: current.token },
+      ),
+    );
+    expect(refusal.code).toBe("execution.plan-target-conflict");
+    expect(refusal.details).toMatchObject({ plan_id: PLAN_ID, workflow_id: WORKFLOW_ID });
+  });
+
+  test("an iteration row does not block a plan lifecycle from owning the target", async () => {
+    const fixture = await activeFixture("iteration-before-plan-owner");
+    const iterationId = "iter-20260921-first";
+    const iteration = iterationCarrying(fixture, iterationId, "op-iteration-first", PLAN_ID);
+    await commitExecutionRegistration(
+      { ...fixture.context, caller: { ...fixture.caller, workflowId: iterationId } },
+      { ...iteration, expected: fixture.rootToken },
+    );
+    const current = await readExecutionState(fixture.context);
+    const plan = planRequest({ context: fixture.context, operationId: "op-plan-after-iteration" });
+    const receipt = await commitExecutionRegistration(
+      { ...fixture.context, caller: fixture.caller },
+      { ...plan, expected: current.token },
+    );
+    expect(receipt.workflowId).toBe(WORKFLOW_ID);
+  });
+
+  test("admission selects the plan owner beside a lawful iteration row", async () => {
+    const fixture = await activeFixture("admission-plan-owner");
+    const iterationId = "iter-20260921-admission";
+    const iteration = iterationCarrying(fixture, iterationId, "op-iteration-admission", PLAN_ID);
+    await commitExecutionRegistration(
+      { ...fixture.context, caller: { ...fixture.caller, workflowId: iterationId } },
+      { ...iteration, expected: fixture.rootToken },
+    );
+    const current = await readExecutionState(fixture.context);
+    const plan = planRequest({ context: fixture.context, operationId: "op-plan-admission" });
+    await commitExecutionRegistration(
+      { ...fixture.context, caller: fixture.caller },
+      { ...plan, expected: current.token },
+    );
+    const admission = await readExecutionPlanAdmission(fixture.context, PLAN_ID);
+    expect(admission.kind).toBe("row");
+    if (admission.kind !== "row") throw new Error("expected a governing row");
+    expect(admission.workflowId).toBe(WORKFLOW_ID);
+  });
+
+  test("two iterations may carry the same reviewed plan row", async () => {
+    const fixture = await activeFixture("iterations-share-plan");
+    const firstId = "iter-20260921-a";
+    const secondId = "iter-20260921-b";
+    const first = iterationCarrying(fixture, firstId, "op-iterations-a", PLAN_ID);
+    await commitExecutionRegistration(
+      { ...fixture.context, caller: { ...fixture.caller, workflowId: firstId } },
+      { ...first, expected: fixture.rootToken },
+    );
+    const current = await readExecutionState(fixture.context);
+    const second = iterationCarrying(fixture, secondId, "op-iterations-b", PLAN_ID);
+    const receipt = await commitExecutionRegistration(
+      { ...fixture.context, caller: { ...fixture.caller, workflowId: secondId } },
+      { ...second, expected: current.token },
+    );
+    expect(receipt.workflowId).toBe(secondId);
   });
 
   test("registration-refuses-a-compass-that-names-another-iteration", async () => {
@@ -913,7 +1042,7 @@ describe("execution-registration \u2014 recovery-first registration", () => {
     const context: ExecutionContext = { ...fixture.context, caller: fixture.caller };
     await registerShippedExecution(context, { actor: "project-manager", workflow: first.workflow });
 
-    const second = planRequest({ context: fixture.context, operationId: "op-shipped-second", workflowId: WORKFLOW_ID_ALT });
+    const second = planRequest({ context: fixture.context, operationId: "op-shipped-second", workflowId: WORKFLOW_ID_ALT, planId: PLAN_ID_ALT });
     const secondContext: ExecutionContext = { ...fixture.context, caller: { ...fixture.caller, workflowId: WORKFLOW_ID_ALT } };
     const staleRoot = await refusalOf(() =>
       registerShippedExecution(secondContext, {

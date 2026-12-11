@@ -912,9 +912,9 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "milestone.update": "root", "path.resolve": "none", "path.check": "none", "persist.delete": "root",
   "project.bind": "root", "project.register": "root", "project.show": "root", "project.update": "root",
   "persist.get": "root", "persist.list": "root", "persist.write": "root",
-  "plan.bind": "root", "plan.complete": "root", "plan.issue-add": "root",
+  "plan.bind": "root", "plan.complete": "root", "plan.done": "root", "plan.issue-add": "root",
   "plan.issue-close": "root", "plan.prepare": "root", "plan.progress": "root",
-  "plan.show": "root", "planboard.check": "root", "plugin.validate": "none", "pr.merge-gate": "none", "pr-review.budget": "none",
+  "plan.run": "root", "plan.show": "root", "plan.status": "root", "planboard.check": "root", "plugin.validate": "none", "pr.merge-gate": "none", "pr-review.budget": "none",
   "pr-review.post": "none", "pr.review.post": "none", "pr-review.report-path": "root", "pr-review.seat-prompt": "none",
   "review.run": "none", "review.prepare": "none", "review.size": "none", "review.seat-prompt": "none",
   "review.budget": "none", "review.tally": "none", "review.report-path": "none", "review.verify": "none",
@@ -945,7 +945,8 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "store.upgrade": "root", "workflow-note.append": "root", "workflow-note.coverage": "root",
   "workflow.adopt-terminal": "root", "workflow.checkout": "root", "workflow.compass-ref": "root", "workflow.delivery-anchors": "root", "workflow.evidence": "root",
   "workflow.execution-policy": "root", "workflow.delivery-worktree": "root", "workflow.lifecycle": "root",
-  "workflow.phase": "root", "workflow.register": "root", "workflow.reopen": "root", "workflow.discard": "root", "worktree.check": "root",
+  "workflow.phase": "root", "workflow.register": "root", "workflow.reopen": "root", "workflow.discard": "root",
+  "workflow.status": "root", "workflow.resume": "root", "workflow.close": "root", "workflow.cleanup": "root", "worktree.check": "root",
   "worktree.verify": "root", "worktree.cleanup": "root", "worktree.qc-alignment": "none", "worktree.register": "root",
 };
 

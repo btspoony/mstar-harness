@@ -19,6 +19,7 @@ import { Command } from "commander";
 import { getCommandDefinitions, type InvocationContext } from "@mstar-harness/commands";
 import { initializeStore } from "@mstar-harness/engine/kernel";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { readExecutionState } from "@mstar-harness/engine/workflow";
 import { registerCliCommands } from "./command-adapter";
 import { writeFixtureRepoId } from "../test/harness";
 import { planFrontMatter } from "../test/support/plan-frontmatter.mjs";
@@ -130,6 +131,13 @@ async function runRegisteredCli(argv: readonly string[], context: InvocationCont
   return JSON.parse(lines.join("")) as Record<string, unknown>;
 }
 
+async function registerCoordinator(fixtureRoot: { base: string; root: string }): Promise<void> {
+  resetIdentityChannels();
+  process.env.MSTAR_HOST_SESSION_ID = "coordinator-session";
+  const envelope = await runRegisteredCli(registerArgv(fixtureRoot), invocation(fixtureRoot));
+  expect(envelope.status).toBe("ok");
+}
+
 describe("the shell leaf marker refuses a coordinator registration through the registered CLI", () => {
   test("workflow.register with DSH_MSTAR_LEAF_SEAT=1 ends in the engine's coordination.leaf-seat refusal", async () => {
     const fixtureRoot = await fixture();
@@ -154,6 +162,66 @@ describe("the shell leaf marker refuses a coordinator registration through the r
       const envelope = await runRegisteredCli(registerArgv(fixtureRoot), invocation(fixtureRoot));
       expect(envelope.status).toBe("ok");
       expect(envelope.data).toMatchObject({ workflowId: "wf-leaf" });
+    } finally {
+      rmSync(fixtureRoot.base, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the leaf marker covers the new execution entries before any store write", () => {
+  test("plan run with DSH_MSTAR_LEAF_SEAT=1 refuses and registers no workflow", async () => {
+    const fixtureRoot = await fixture();
+    try {
+      resetIdentityChannels();
+      process.env.DSH_MSTAR_LEAF_SEAT = "1";
+      process.env.MSTAR_HOST_SESSION_ID = "leaf-session";
+      const planFile = join(fixtureRoot.root, "plans", `${PLAN_ID}.md`);
+      const envelope = await runRegisteredCli([
+        "plan", "run",
+        "--plan-file", planFile,
+        "--plan", PLAN_ID,
+        "--branch-work", "feature/leaf",
+        "--branch-target", "main",
+        "--harness", fixtureRoot.root,
+      ], invocation(fixtureRoot));
+      expect({ status: envelope.status, code: envelope.code }).toEqual({ status: "refused", code: "coordination.leaf-seat" });
+      const state = await readExecutionState({ harnessDir: fixtureRoot.root });
+      expect(state.data.workflows).toEqual([]);
+    } finally {
+      rmSync(fixtureRoot.base, { recursive: true, force: true });
+    }
+  });
+
+  test("plan done refuses a leaf before its terminal replay or file read", async () => {
+    const fixtureRoot = await fixture();
+    try {
+      resetIdentityChannels();
+      process.env.DSH_MSTAR_LEAF_SEAT = "1";
+      process.env.MSTAR_HOST_SESSION_ID = "leaf-session";
+      const envelope = await runRegisteredCli([
+        "plan", "done",
+        "--plan", PLAN_ID,
+        "--file", join(fixtureRoot.root, "plans", "absent.json"),
+        "--harness", fixtureRoot.root,
+      ], invocation(fixtureRoot));
+      expect({ status: envelope.status, code: envelope.code }).toEqual({ status: "refused", code: "coordination.leaf-seat" });
+    } finally {
+      rmSync(fixtureRoot.base, { recursive: true, force: true });
+    }
+  });
+
+  test("workflow status stays readable for a leaf connection", async () => {
+    const fixtureRoot = await fixture();
+    try {
+      await registerCoordinator(fixtureRoot);
+      resetIdentityChannels();
+      process.env.DSH_MSTAR_LEAF_SEAT = "1";
+      process.env.MSTAR_HOST_SESSION_ID = "leaf-session";
+      const envelope = await runRegisteredCli([
+        "workflow", "status", "--workflow", "wf-leaf", "--harness", fixtureRoot.root,
+      ], invocation(fixtureRoot));
+      expect(envelope.status).toBe("ok");
+      expect(envelope.data).toMatchObject({ workflow: { id: "wf-leaf", status: "running" } });
     } finally {
       rmSync(fixtureRoot.base, { recursive: true, force: true });
     }

@@ -10,6 +10,7 @@ import {
   type RegistrationWorkflow,
 } from "./execution-registration-request.js";
 import { isPlainObject } from "../../kernel/coordination-primitives.js";
+import { rowPlanIds } from "../../kernel/contracts.js";
 import {
   ExecutionError,
   assertActiveExecutionAuthority,
@@ -245,6 +246,31 @@ export async function commitExecutionRegistration(
       key: [],
       revision: tx.execution.revision,
     });
+
+    // Plan-target ownership is one rule read from the HOLDER side for every
+    // requester: only a PLAN lifecycle owns an executable plan target. An
+    // iteration row never counts as an owner, so it neither blocks a plan
+    // lifecycle from taking the target nor makes the registration ambiguous;
+    // it is refused only when a plan lifecycle already owns that target. Two
+    // iterations may carry the same reviewed plan row.
+    // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
+    const planIds = plan.snapshot.plans.flatMap(rowPlanIds);
+    const planOwner = tx.db.prepare(
+      "select p.workflow_id as workflow_id, p.plan_id as plan_id from execution_plans p " +
+        "join execution_registry r on r.workflow_id = p.workflow_id " +
+        "where p.plan_id = ? and p.workflow_id != ? and json_extract(r.entry_json, '$.type') = 'plan' limit 1",
+    );
+    for (const planId of planIds) {
+      const holder = planOwner.get(planId, plan.workflowId) as { workflow_id?: unknown } | undefined;
+      if (holder !== undefined && typeof holder.workflow_id === "string") {
+        throw new ExecutionError(
+          "execution.plan-target-conflict",
+          `plan ${JSON.stringify(planId)} is already executed by ACTIVE workflow ${JSON.stringify(holder.workflow_id)}. ` +
+            "One plan target has one executing workflow; register a workflow for a different plan id, or continue the existing workflow. Nothing was created.",
+          { plan_id: planId, workflow_id: holder.workflow_id },
+        );
+      }
+    }
 
     // Create-only admission: a workflow identity another lifecycle already
     // holds is a deterministic conflict, so it is refused BEFORE any write.

@@ -18,14 +18,16 @@ describe("coordinator-seat derivation", () => {
     }
   });
 
-  test("covers the workflow family and every seat-establishing command", () => {
+  test("covers the workflow family except its one declared leaf read, and every seat-establishing command", () => {
     const ids = seatIds();
-    for (const definition of getCommandDefinitions().filter((entry) => entry.cli.path[0] === "workflow")) {
+    for (const definition of getCommandDefinitions().filter((entry) => entry.cli.path[0] === "workflow" && entry.id !== "workflow.status")) {
       expect(ids).toContain(definition.id);
     }
     for (const id of [
       "plan.bind",
       "plan.complete",
+      "plan.run",
+      "plan.done",
       "session.recover",
       "session.run",
       "status.workflow-close",
@@ -43,9 +45,11 @@ describe("coordinator-seat derivation", () => {
       "plan.prepare",
       "plan.progress",
       "plan.show",
+      "plan.status",
       "plan.issue-add",
       "plan.issue-close",
       "workflow-note.coverage",
+      "workflow.status",
       "issue.add",
       "iteration.status",
       "iteration.next",

@@ -5,6 +5,7 @@ import { getStatusCommandDefinitions } from "./families/status.js";
 import { getCoordinationChecksCommandDefinitions } from "./families/coordination-checks.js";
 import { getPersistCommandDefinitions } from "./families/persist.js";
 import { getPlanCommandDefinitions } from "./families/plan.js";
+import { getExecutionEntryCommandDefinitions } from "./families/execution-entries.js";
 import { SESSION_SELECTOR_VERBS } from "./families/navigation.js";
 import { getSessionCommandDefinitions } from "./families/session.js";
 import { getIterationCommandDefinitions } from "./families/iteration.js";
@@ -50,6 +51,7 @@ const catalogWithoutSchema: CommandDefinition[] = [
   ...getPersistCommandDefinitions(),
   ...getCoordinationChecksCommandDefinitions(),
   ...getPlanCommandDefinitions(),
+  ...getExecutionEntryCommandDefinitions(),
   ...getSessionCommandDefinitions(),
   ...getIterationCommandDefinitions(),
   ...getWorkflowCommandDefinitions(),

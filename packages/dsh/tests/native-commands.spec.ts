@@ -60,12 +60,28 @@ import {
   installExecutionBindingRootStore,
   type ExecutionBindingRootStore,
 } from '../src/gates/execution-binding-roots-domain.ts'
-import { adoptionRecoveryText, postCommitAdoptionRefusal } from '../src/gates/native-commands.ts'
+import { adoptionRecoveryText, nativeMissingDefinitionRefusal, postCommitAdoptionRefusal, resolveNativeCommandDefinition } from '../src/gates/native-commands.ts'
+import { getCommandDefinitions } from '@mstar-harness/commands'
 import { readWorkflowSessionBinding, updateWorkflowSessionBinding } from '../src/engine-status-store.ts'
 import type { WorkflowSessionBinding } from '../src/engine-status-store.ts'
 import { bootApp, executeToolCall, restartSeam, rootTableOf, seamDisposers, type BootResult } from './harness.ts'
 
 const TS = '2026-09-21T00:00:00.000Z'
+
+describe('the native mstar_plan_bind slot stays on its predecessor until cutover', () => {
+  it('prefers plan.bind while both are published and falls back after its removal', () => {
+    const all = getCommandDefinitions()
+    expect(resolveNativeCommandDefinition(all).id).toBe('plan.bind')
+    const afterCutover = all.filter((definition) => definition.id !== 'plan.bind')
+    expect(resolveNativeCommandDefinition(afterCutover).id).toBe('workflow.resume')
+  })
+
+  it('names both the predecessor and its successor when neither definition is published', () => {
+    const none = getCommandDefinitions().filter((definition) => definition.id !== 'plan.bind' && definition.id !== 'workflow.resume')
+    expect(() => resolveNativeCommandDefinition(none)).toThrow(/plan\.bind.*workflow\.resume/)
+    expect(nativeMissingDefinitionRefusal()).toMatchObject({ command: 'mstar_plan_bind', status: 'refused', code: 'native.definition-missing' })
+  })
+})
 const WORKFLOW_ID = 'wf-native-surface'
 const PLAN_ID = 'plan-native-surface'
 const PARENT_ID = 'session-native-parent'
