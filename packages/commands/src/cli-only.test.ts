@@ -23,6 +23,41 @@ describe("CLI-only declaration", () => {
     }
   });
 
+  /**
+   * see packages/commands/src/families/store.ts (requireInputs) — inputs the
+   * executor refuses without even though the definition leaves them optional.
+   * Derived by reading every `requireInputs`/`required` call in store.ts,
+   * store-remote-outbox.ts and `executeCollaboration`/`executeRemote`; a
+   * command whose execution gains a required input belongs in this table
+   * beside its recovery.
+   */
+  const EXECUTOR_REQUIRED: Readonly<Record<string, readonly string[]>> = {
+    "store.upgrade": ["--operator"],
+    "store.activate": ["--manifest", "--operator"],
+    "store.retire": ["--manifest"],
+    "store.composite-abandon": ["--operation", "--operator", "--reason"],
+    "store.collaboration.apply": ["--harness", "--manifest"],
+    "store.collaboration.activate": ["--harness", "--manifest", "--operator", "--attestation"],
+    "store.collaboration.restore": ["--harness", "--backup", "--operator", "--attestation"],
+    "store.collaboration.remote.bind": ["--harness", "--input"],
+    "store.collaboration.remote.observe": ["--harness", "--input"],
+  };
+
+  test("every recovery names the flags the command's execution requires", () => {
+    // see packages/commands/src/families/store.ts (requireInputs) — the recovery
+    // must be runnable as written: a declared-required option and an
+    // execution-required input both have to appear, or the caller discovers the
+    // omission only after running the command.
+    const byId = new Map(getCommandDefinitions().map((definition) => [definition.id, definition]));
+    for (const id of Object.keys(CLI_ONLY_COMMANDS)) {
+      const refusal = cliOnlyRefusalFor(id);
+      if (refusal?.status !== "refused") throw new Error(`${id} publishes no refusal`);
+      const recovery = String(refusal.details?.recovery);
+      const declared = byId.get(id)!.cli.options.filter((option) => option.required).map((option) => option.flags.split(" ")[0]!);
+      for (const flag of [...declared, ...(EXECUTOR_REQUIRED[id] ?? [])]) expect([id, flag, recovery.includes(flag)]).toEqual([id, flag, true]);
+    }
+  });
+
   test("refuses by name with the command's own CLI route", () => {
     for (const [id, { cli }] of Object.entries(CLI_ONLY_COMMANDS)) {
       const refusal = cliOnlyRefusalFor(id);

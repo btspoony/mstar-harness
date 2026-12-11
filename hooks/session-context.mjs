@@ -10402,7 +10402,7 @@ var init_index_f0apa6ct = __esm(() => {
   init_index_7978n3y3();
 });
 
-// packages/engine/dist/chunks/index-ck17bw7p.js
+// packages/engine/dist/chunks/index-jw0fdnwg.js
 import { basename as basename6, isAbsolute as isAbsolute2, join as join33, relative as relative3, resolve as resolve23, sep as sep3 } from "node:path";
 function violation2(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
@@ -10487,7 +10487,7 @@ function deliveryEvidenceViolations2(value, what) {
     invalid("must be an object");
     return violations;
   }
-  const members = ["compound", "merge", "head_ref", "base_sha", "head_sha", "delivery_close"];
+  const members = ["compound", "merge", "head_ref", "base_sha", "head_sha", "accepted_floor", "delivery_close"];
   const unknownMembers = Object.keys(value).filter((key) => !members.includes(key));
   if (unknownMembers.length > 0)
     invalid(`unknown member(s) ${unknownMembers.join(", ")} — expected ${members.join(" | ")}`);
@@ -10499,6 +10499,20 @@ function deliveryEvidenceViolations2(value, what) {
     const commit = value[member];
     if (commit !== undefined && (typeof commit !== "string" || !DELIVERY_COMMIT_RE.test(commit))) {
       invalid(`${member} must be a full lowercase 40- or 64-hex Git object id`);
+    }
+  }
+  const floor = value.accepted_floor;
+  if (floor !== undefined) {
+    if (!isPlainObject2(floor))
+      invalid("accepted_floor must be an object");
+    else {
+      const unknown = Object.keys(floor).filter((key) => key !== "head_ref" && key !== "head_sha");
+      if (unknown.length > 0)
+        invalid(`accepted_floor has unknown key(s) ${unknown.join(", ")} — expected head_ref | head_sha`);
+      if (typeof floor.head_ref !== "string" || floor.head_ref.trim() === "")
+        invalid("accepted_floor.head_ref must be a non-empty string naming the preserved accepted head ref");
+      if (floor.head_sha !== undefined && (typeof floor.head_sha !== "string" || floor.head_sha.trim() === ""))
+        invalid("accepted_floor.head_sha must be a non-empty string naming the preserved accepted result");
     }
   }
   const close = value.delivery_close;
@@ -11056,7 +11070,7 @@ async function readExecutionAuthority2(context, selection = {}) {
   return { data: view, token, storeId: state.storeId, epoch: state.epoch };
 }
 var OPERATION_CHECKOUT_KEYS, DELIVERY_COMMIT_RE, GitInputPinError2, COMMIT_PATTERN, SHA256_PATTERN, SESSION_DECODER, GIT_CAPTURE_MAX_BYTES2;
-var init_index_ck17bw7p = __esm(() => {
+var init_index_jw0fdnwg = __esm(() => {
   init_index_7978n3y3();
   init_index_s66y6rj5();
   init_index_zkpws1ge();
@@ -11095,7 +11109,7 @@ var init_workflow = __esm(() => {
   init_index_7978n3y3();
   init_index_s66y6rj5();
   init_index_zkpws1ge();
-  init_index_ck17bw7p();
+  init_index_jw0fdnwg();
   init_index_1cc7nt0h();
   init_index_ap4j1zdw();
   init_index_f0apa6ct();
