@@ -11,5 +11,16 @@ describe('planFrontMatter fixture', () => {
       goal_contract_confirmed_revision: 'r2',
     })
     expect(planQualityBar(plan).violations).toEqual([])
+    expect(plan).not.toContain('prototype_revision')
+  })
+
+  test('a visual fixture emits the confirmed prototype baseline it owes', () => {
+    const plan = planFrontMatter('visual-plan', '# Plan\n', {
+      ui_verification_mode: 'unit-lint',
+      ui_verification_confirmation: 'owner-confirmed',
+    })
+    expect(plan).toContain('prototype_revision: p1')
+    expect(plan).toContain('prototype_confirmation: owner-confirmed')
+    expect(planQualityBar(plan).violations).toEqual([])
   })
 })
