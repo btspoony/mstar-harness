@@ -128,8 +128,9 @@ function goalContractRevisionViolations(frontmatter: string): ValidationResult[]
 }
 
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The revisions a capture record is compared with, read from the plan's
- * front matter — the one declaration surface; `null` means that block is unreadable, so no baseline exists to compare. */
-export type PlanEvidenceBaselines = { contractRevision: string; prototypeRevision: string };
+ * front matter — the one declaration surface; `null` means that block is unreadable, so no baseline exists to compare.
+ * A revision is a baseline only once the owner confirmed it, so the state travels with it. */
+export type PlanEvidenceBaselines = { contractRevision: string; prototypeRevision: string; prototypeConfirmed: boolean };
 
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Report lint compares a scenario record with these values; without them the
  * same check proves structure only and cannot tell current evidence from stale. */
@@ -139,6 +140,7 @@ export function planEvidenceBaselines(planText: string): PlanEvidenceBaselines |
     return {
       contractRevision: typeof doc.goal_contract_revision === "string" ? doc.goal_contract_revision : "",
       prototypeRevision: typeof doc.prototype_revision === "string" ? doc.prototype_revision : "",
+      prototypeConfirmed: doc.prototype_confirmation === "owner-confirmed",
     };
   } catch {
     return null;
@@ -668,29 +670,28 @@ function goalTraceViolations(
       }
     }
   }
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Prototype admission: a plan that judges a
-  // capture owes a confirmed prototype revision in its own front matter, whatever frontend mode it declares. The
-  // refusal names the declaration to add, never a revision to invent.
-  if (headerValid && visualRows > 0) {
-    if (declaredPrototype === "") {
-      violations.push(
-        violation(
-          "high",
-          "lint.plan.prototype.declaration",
-          `${visualRows === 1 ? "a criterion declares" : `${visualRows} criteria declare`} evidence type screenshot/video but the plan declares no prototype_revision \u2014 every capture is judged against a confirmed prototype revision`,
-          "confirm the prototype revision with the owner, then add prototype_revision: <revision> and prototype_confirmation: owner-confirmed to the plan front matter",
-        ),
-      );
-    } else if (!prototypeConfirmed) {
-      violations.push(
-        violation(
-          "high",
-          "lint.plan.prototype.confirmation",
-          `prototype_revision "${declaredPrototype}" is not owner-confirmed \u2014 a capture is judged only against a revision the owner confirmed`,
-          `confirm "${declaredPrototype}" with the owner, then set prototype_confirmation: owner-confirmed`,
-        ),
-      );
-    }
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Prototype admission: a declared revision is the
+  // baseline a capture is judged against, whatever frontend mode the plan declares, so an unconfirmed declaration is
+  // refused on its own; a plan that judges a capture likewise owes a declared revision. The refusal names the
+  // declaration to add, never a revision to invent.
+  if (declaredPrototype !== "" && !prototypeConfirmed) {
+    violations.push(
+      violation(
+        "high",
+        "lint.plan.prototype.confirmation",
+        `prototype_revision "${declaredPrototype}" is not owner-confirmed \u2014 a capture is judged only against a revision the owner confirmed`,
+        `confirm "${declaredPrototype}" with the owner, then set prototype_confirmation: owner-confirmed`,
+      ),
+    );
+  } else if (headerValid && visualRows > 0 && declaredPrototype === "") {
+    violations.push(
+      violation(
+        "high",
+        "lint.plan.prototype.declaration",
+        `${visualRows === 1 ? "a criterion declares" : `${visualRows} criteria declare`} evidence type screenshot/video but the plan declares no prototype_revision \u2014 every capture is judged against a confirmed prototype revision`,
+        "confirm the prototype revision with the owner, then add prototype_revision: <revision> and prototype_confirmation: owner-confirmed to the plan front matter",
+      ),
+    );
   }
   // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Coverage is judged only from a parsed table: a
   // missing or malformed header is one table violation, not one uncovered goal per row.

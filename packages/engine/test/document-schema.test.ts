@@ -526,6 +526,24 @@ describe("validateDocumentFrontmatter — plan prototype declarations", () => {
   test("N/A keeps both prototype declarations optional", () => {
     expect(validateDocumentFrontmatter("plan", doc(prototypeFm("N/A")), "plan")).toEqual({ ok: true, violations: [] });
   });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A declared revision is a baseline under any mode,
+  // so `N/A` still owes the owner's confirmation for it.
+  test("N/A with a declared prototype revision requires its owner confirmation", () => {
+    const v = onlyViolation(validateDocumentFrontmatter("plan", doc(prototypeFm("N/A", "p1")), "plan"));
+    expect(v.code).toBe("document.frontmatter.missing");
+    expect(v.message).toContain("prototype_confirmation");
+  });
+
+  test("N/A with an unconfirmed prototype revision refuses the confirmation value", () => {
+    const v = onlyViolation(validateDocumentFrontmatter("plan", doc(prototypeFm("N/A", "p1", "draft")), "plan"));
+    expect(v.code).toBe("document.frontmatter.invalid");
+    expect(v.message).toContain("prototype_confirmation");
+  });
+
+  test("N/A with a confirmed prototype revision validates", () => {
+    expect(validateDocumentFrontmatter("plan", doc(prototypeFm("N/A", "p1", "owner-confirmed")), "plan")).toEqual({ ok: true, violations: [] });
+  });
 });
 
 describe("validateDocumentFrontmatter — Goal Contract declarations", () => {

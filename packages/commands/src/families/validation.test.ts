@@ -620,7 +620,7 @@ describe("lint --type report --plan", () => {
 
   test("a scenario naming the plan's declared revisions passes", async () => {
     const result = await withTree(
-      { "task-1-report.md": REPORT, "plan.md": `${HEADER}goal_contract_revision: r1\nprototype_revision: p1\n---\n` },
+      { "task-1-report.md": REPORT, "plan.md": `${HEADER}goal_contract_revision: r1\nprototype_revision: p1\nprototype_confirmation: owner-confirmed\n---\n` },
       (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
     );
     expect(result.status).toBe("ok");
@@ -629,7 +629,7 @@ describe("lint --type report --plan", () => {
 
   test("a stale revision refuses with the actual and the declared value", async () => {
     const result = await withTree(
-      { "task-1-report.md": REPORT, "plan.md": `${HEADER}goal_contract_revision: r2\nprototype_revision: p1\n---\n` },
+      { "task-1-report.md": REPORT, "plan.md": `${HEADER}goal_contract_revision: r2\nprototype_revision: p1\nprototype_confirmation: owner-confirmed\n---\n` },
       (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
     );
     expect(result.status).toBe("refused");
@@ -641,7 +641,7 @@ describe("lint --type report --plan", () => {
 
   test("the recovery keeps the plan so the rerun compares the same baselines", async () => {
     const result = await withTree(
-      { "task-1-report.md": REPORT, "plan.md": `${HEADER}goal_contract_revision: r2\nprototype_revision: p1\n---\n` },
+      { "task-1-report.md": REPORT, "plan.md": `${HEADER}goal_contract_revision: r2\nprototype_revision: p1\nprototype_confirmation: owner-confirmed\n---\n` },
       (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
     );
     expect(result.status).toBe("refused");
@@ -701,6 +701,19 @@ describe("lint --type report --plan", () => {
     const details = JSON.stringify(result.details);
     expect(details).toContain("lint.sdd-evidence.scenario-prototype-revision-undeclared");
     expect(details).toContain("prototype_revision");
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Only a confirmed revision is a baseline, so a
+  // report compared with an unconfirmed declaration is refused rather than certified.
+  test("a plan declaring an unconfirmed prototype baseline refuses the scenario instead of certifying it", async () => {
+    const result = await withTree(
+      { "task-1-report.md": REPORT, "plan.md": `${HEADER}goal_contract_revision: r1\nprototype_revision: p1\n---\n` },
+      (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
+    );
+    expect(result.status).toBe("refused");
+    const details = JSON.stringify(result.details);
+    expect(details).toContain("lint.sdd-evidence.scenario-prototype-revision-unconfirmed");
+    expect(details).toContain("prototype_confirmation: owner-confirmed");
   });
 });
 

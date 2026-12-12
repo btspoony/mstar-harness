@@ -125,7 +125,7 @@ plans: []
 ## Prototype baseline
 - Retained prototype: <`prototypes/` path and revision>
 - Disposition: <current-revision user confirmation or autonomous rationale; evidence link>
-- Acceptance baseline: <the confirmed revision every visual/behavioral criterion declares and its capture compares against>
+- Acceptance baseline: <the confirmed revision every visual criterion (evidence type `screenshot/video`) declares and its capture compares against; a nonvisual criterion keeps `N/A` there>
 
 ## Plans
 

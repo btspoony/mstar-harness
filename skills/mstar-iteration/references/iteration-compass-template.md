@@ -46,7 +46,7 @@ Record product-manager and architect **include/omit rationale** here: complexity
 
 - Retained prototype: <package-relative `prototypes/` path and revision>
 - Disposition: <explicit user confirmation of this revision, or autonomous disposition with rationale; link the retained evidence>
-- Acceptance baseline: <the confirmed revision plans declare as `prototype_revision` and each visual or behavioral criterion names>
+- Acceptance baseline: <the confirmed revision plans declare as `prototype_revision`, which each visual criterion (evidence type `screenshot/video`) names in its `Prototype revision` cell; a nonvisual criterion keeps `N/A` there>
 - Feedback/decisions and contributor inputs: <retained record or summary>
 - Formal compass/plans/specs reflect this baseline; material design changes reopen §1.2.5 before authoring/lock continues.
 
