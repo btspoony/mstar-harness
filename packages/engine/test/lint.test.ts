@@ -1609,6 +1609,48 @@ Check result: exit 0; the changed rule and referenced boundary are present.
     expect(assertSddTddTriple(fenced).violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-criterion"]);
   });
 
+  // see https://spec.commonmark.org/0.31.2/#html-blocks - An HTML comment is not rendered, so it neither supplies,
+  // completes nor duplicates a record; a marker inside a fenced example stays literal text.
+  test("a fully commented scenario block records nothing, even when it is not a valid record", () => {
+    const incomplete = scenarioBlock.split("\n").filter((line) => !line.startsWith("Contract result:")).join("\n");
+    expect(assertSddTddTriple(`## Task 1 report\n\n<!--\n${incomplete}\n-->\n`)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a commented field neither completes nor duplicates a live scenario", () => {
+    const incomplete = scenarioBlock.split("\n").filter((line) => !line.startsWith("Prototype result:")).join("\n");
+    expect(assertSddTddTriple(`${incomplete}\n<!--\nPrototype result: match\n-->\n`).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-prototype-result",
+    ]);
+    expect(assertSddTddTriple(`${scenarioBlock}\n<!--\nCriterion: PB-9\n-->\n`)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a commented Scenario opens no block for following live fields", () => {
+    const report = `## Task 1 report\n\n<!--\nScenario: retired capture\nCriterion: PB-9\n-->\n\n${scenarioBlock}\n`;
+    expect(assertSddTddTriple(report)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("an inline comment after a field value leaves the value it follows", () => {
+    const report = scenarioBlock
+      .replace("Contract result: match", "Contract result: match <!-- judged before the prototype changed -->")
+      .replace("Artifact: ", "Artifact: <!-- moved from evidence/task-9 -->");
+    expect(assertSddTddTriple(report)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a comment opened after a field covers the following lines", () => {
+    const report = scenarioBlock.replace("Criterion: PB-1", "Criterion: PB-1 <!--\nPrototype revision: p2\nPrototype result: mismatch\n-->");
+    expect(assertSddTddTriple(report, { contractRevision: "r1", prototypeRevision: "p1", prototypeConfirmed: true })).toEqual({ ok: true, violations: [] });
+  });
+
+  test("comment markers inside a fenced example stay literal", () => {
+    const fenced = scenarioBlock.replace("Artifact:", "```html\n<!--\n<!-- still example text\n```\nArtifact:");
+    expect(assertSddTddTriple(fenced)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a fence marker inside a comment opens no fence", () => {
+    const commented = scenarioBlock.replace("Artifact:", "<!--\n```text\n-->\nArtifact:");
+    expect(assertSddTddTriple(commented)).toEqual({ ok: true, violations: [] });
+  });
+
   // see docs/knowledge/conventions/plan-frontmatter-declarations.md - A four-space or tab indented sample is code, so
   // neither its Scenario line nor its fields create, complete or duplicate a record.
   test("an indented scenario sample satisfies nothing", () => {
