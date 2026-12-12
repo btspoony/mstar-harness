@@ -2292,6 +2292,15 @@ The frontmatter reader stays the admission seam.
       });
       expect(invalidConfirmation).toContain("prototype_confirmation: draft");
       expect(planQualityBar(invalidConfirmation).violations.map((v) => v.code)).toContain("lint.plan.frontmatter.invalid");
+
+      const emptyConfirmation = planFrontMatter("20991231-example-plan", "# Plan\n", {
+        ui_verification_mode: mode,
+        ui_verification_confirmation: "owner-confirmed",
+        prototype_revision: "p2",
+        prototype_confirmation: "",
+      });
+      expect(emptyConfirmation).toMatch(/^prototype_confirmation: *$/m);
+      expect(planQualityBar(emptyConfirmation).violations.map((v) => v.code)).toContain("lint.plan.frontmatter.missing");
     }
   });
 

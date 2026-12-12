@@ -47,6 +47,17 @@ describe('planFrontMatter fixture', () => {
       expect(planQualityBar(invalidConfirmation).violations.map((violation) => violation.code)).toContain(
         'lint.plan.frontmatter.invalid',
       )
+
+      const emptyConfirmation = planFrontMatter('empty-confirmation-plan', '# Plan\n', {
+        ui_verification_mode: mode,
+        ui_verification_confirmation: 'owner-confirmed',
+        prototype_revision: 'p2',
+        prototype_confirmation: '',
+      })
+      expect(emptyConfirmation).toMatch(/^prototype_confirmation: *$/m)
+      expect(planQualityBar(emptyConfirmation).violations.map((violation) => violation.code)).toContain(
+        'lint.plan.frontmatter.missing',
+      )
     }
   })
 

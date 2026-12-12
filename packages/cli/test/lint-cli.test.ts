@@ -79,16 +79,25 @@ describe("mstar lint — content-type lints", () => {
         prototype_revision: "p2",
         prototype_confirmation: "draft",
       });
+      const emptyConfirmation = planFrontMatter("20260808-empty-confirmation-plan", "# Plan\n\n## Goal\nShip the module.\n", {
+        ui_verification_mode: "visual-e2e",
+        ui_verification_confirmation: "owner-confirmed",
+        prototype_revision: "p2",
+        prototype_confirmation: "",
+      });
       expect(emptyRevision).toMatch(/^prototype_revision: *$/m);
       expect(invalidConfirmation).toContain("prototype_confirmation: draft");
+      expect(emptyConfirmation).toMatch(/^prototype_confirmation: *$/m);
       writeFileSync(join(dir, "20260808-empty-prototype-plan.md"), emptyRevision);
       writeFileSync(join(dir, "20260808-invalid-prototype-plan.md"), invalidConfirmation);
+      writeFileSync(join(dir, "20260808-empty-confirmation-plan.md"), emptyConfirmation);
       const result = runCli(["lint", dir, "--profile", "mstar"]);
       expect(result.exitCode).toBe(1);
       const codesOf = (name: string): string[] =>
         lintResults(result).find(({ file }) => file.endsWith(name))?.violations.map(({ code }) => code) ?? [];
       expect(codesOf("20260808-empty-prototype-plan.md")).toContain("lint.plan.frontmatter.missing");
       expect(codesOf("20260808-invalid-prototype-plan.md")).toContain("lint.plan.frontmatter.invalid");
+      expect(codesOf("20260808-empty-confirmation-plan.md")).toContain("lint.plan.frontmatter.missing");
     });
   });
 
