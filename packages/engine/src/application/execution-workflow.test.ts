@@ -398,6 +398,12 @@ function publishDeliveryRef(fixture: Fixture, ref = DELIVERY_REF): string {
   return tip;
 }
 
+/** see docs/specs/architecture/store-authority.md - publish one commit as this workflow's layer ref, so a refusal test proves the rule it names, not the ref pair. */
+function publishLayerAt(fixture: Fixture, ref: string, commit: string): string {
+  runGit(["update-ref", `refs/heads/${ref}`, commit], fixture.repoRoot);
+  return ref;
+}
+
 function seedDeliveryHeadRef(fixture: Fixture, ref = DELIVERY_REF): void {
   const accepted = execFileSync("git", ["rev-parse", `refs/heads/${ref}`], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
   withRaw(fixture.context, (db) => {
@@ -5820,19 +5826,26 @@ describe("execution-workflow: \u00A73 the accepted-snapshot repair", () => {
     expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
   });
 
-  test("a same, older, non-descendant or foreign replacement refuses with the footprint unchanged", async () => {
+  test("a same, older, non-descendant, foreign or unpublished replacement refuses with the footprint unchanged", async () => {
     const { fixture, base, accepted, reviewed } = await snapshotWorld("delivery-snapshot-refusals");
     const before = await workflowFootprint(fixture.context);
     const side = commitFrom(fixture, accepted, base, "a side commit sharing the pre-acceptance tree");
-    const cases: ReadonlyArray<readonly [string, WorkflowExecutionOperation, string]> = [
+    const olderRef = publishLayerAt(fixture, `iteration-stack/${WORKFLOW_ID}/s0`, base);
+    const sideRef = publishLayerAt(fixture, `iteration-stack/${WORKFLOW_ID}/s7`, side);
+    const cases: ReadonlyArray<readonly [string, WorkflowExecutionOperation, string, string?]> = [
       ["the recorded snapshot itself", { kind: "delivery-snapshot", head_ref: DELIVERY_REF, head_sha: accepted, reason: "no advance" }, "coordination.invalid-transition"],
-      ["a commit older than the snapshot", { kind: "delivery-snapshot", head_ref: DELIVERY_REF, head_sha: base, reason: "a rewind" }, "coordination.invalid-transition"],
-      ["a side commit outside the line", { kind: "delivery-snapshot", head_ref: REVIEWED_REF, head_sha: side, reason: "a foreign history" }, "coordination.invalid-transition"],
+      ["a commit older than the snapshot", { kind: "delivery-snapshot", head_ref: olderRef, head_sha: base, reason: "a rewind" }, "coordination.invalid-transition"],
+      ["a side commit outside the line", { kind: "delivery-snapshot", head_ref: sideRef, head_sha: side, reason: "a foreign history" }, "coordination.invalid-transition"],
       ["a foreign workflow layer ref", { kind: "delivery-snapshot", head_ref: "iteration-stack/wf-foreign/s2", head_sha: reviewed, reason: "another workflow's layer" }, "coordination.delivery-diverged"],
+      // see docs/specs/architecture/store-authority.md - the ref and the submitted sha are one pair: a
+      // ref the checkout does not carry publishes nothing, and a ref at another commit is a different layer.
+      ["a head ref the checkout does not carry", { kind: "delivery-snapshot", head_ref: `iteration-stack/${WORKFLOW_ID}/s9`, head_sha: reviewed, reason: "a ref nobody created" }, "coordination.delivery-diverged", "does not exist in"],
+      ["a head ref that publishes another commit", { kind: "delivery-snapshot", head_ref: DELIVERY_REF, head_sha: reviewed, reason: "a ref/commit pair that never existed" }, "coordination.delivery-diverged", "resolves to"],
     ];
-    for (const [index, [label, operation, code]] of cases.entries()) {
+    for (const [index, [label, operation, code, fragment]] of cases.entries()) {
       const refusal = await refusalOf(() => workflowMutation(fixture, `op-snapshot-refuse-${index}`, operation));
       expect(`${label} -> ${refusal.code}`).toBe(`${label} -> ${code}`);
+      if (fragment !== undefined) expect(`${label} -> ${refusal.message}`).toContain(fragment);
     }
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
@@ -5840,11 +5853,12 @@ describe("execution-workflow: \u00A73 the accepted-snapshot repair", () => {
   test("a replacement off the delivery line or not yet on the target refuses", async () => {
     const onLine = await snapshotWorld("delivery-snapshot-off-line");
     const offLine = commitFrom(onLine.fixture, onLine.reviewed, onLine.reviewed, "a sibling of the delivery tip");
+    const offLineRef = publishLayerAt(onLine.fixture, `iteration-stack/${WORKFLOW_ID}/s8`, offLine);
     const beforeOff = await workflowFootprint(onLine.fixture.context);
     const offLineRefusal = await refusalOf(() =>
       workflowMutation(onLine.fixture, "op-snapshot-off-line", {
         kind: "delivery-snapshot",
-        head_ref: REVIEWED_REF,
+        head_ref: offLineRef,
         head_sha: offLine,
         reason: "a layer the recorded delivery line does not contain",
       }),

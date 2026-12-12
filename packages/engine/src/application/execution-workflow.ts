@@ -1246,6 +1246,27 @@ function assertDeliverySnapshotProof(facts: DeliverySnapshotFacts): void {
       { head_ref: previousHeadRef, head_sha: previousHeadSha, path: worktreePath },
     );
   }
+  // see docs/specs/architecture/store-authority.md - the ref and the commit are ONE submitted pair: the
+  // ref must publish the sha the repair records, or the accepted floor would name a ref that never did.
+  const refCommit = resolveRefCommit(worktreePath, headRef);
+  if (refCommit === undefined) {
+    // reachability: manual — the message interpolates the submitted layer ref and commit and the recorded checkout; the operator creates that ref at the verified commit and retries mstar workflow delivery-snapshot
+    throw new CoordinationError(
+      "coordination.delivery-diverged",
+      `the submitted head_ref ${headRef} does not exist in ${shellQuote(worktreePath)}, so it does not publish head_sha ${headSha}; create it at that commit ` +
+        `(\`git -C ${shellQuote(worktreePath)} branch ${headRef} ${headSha}\`), then retry ${record}`,
+      { head_ref: headRef, head_sha: headSha, path: worktreePath },
+    );
+  }
+  if (refCommit !== headSha) {
+    // reachability: manual — the message interpolates the submitted layer ref, its observed commit and the submitted sha; the operator names the ref that publishes the sha or advances this one with its expected old OID, then retries mstar workflow delivery-snapshot
+    throw new CoordinationError(
+      "coordination.delivery-diverged",
+      `the submitted head_ref ${headRef} resolves to ${refCommit}, not the submitted head_sha ${headSha}; name the ref that already publishes ${headSha}, or advance it only with its observed ` +
+        `commit as the expected old OID (\`git -C ${shellQuote(worktreePath)} update-ref refs/heads/${headRef} ${headSha} ${refCommit}\`), then retry ${record}`,
+      { head_ref: headRef, head_sha: headSha, ref_commit: refCommit, path: worktreePath },
+    );
+  }
   if (previousHeadSha === headSha) {
     // reachability: manual — the message interpolates the runtime snapshot commits; the operator names an advancing layer ref and retries mstar workflow delivery-snapshot
     throw invalidWorkflowTransition(
