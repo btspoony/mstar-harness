@@ -785,6 +785,7 @@ export function sessionReadonlyView(session: { header: unknown; log: readonly un
     // rc1's projection registry reads registered state cells through this
     // face (`view.getState(key)`); the structural fake holds no cells, so every
     // read is unregistered and the registry skips it.
+    // See docs/knowledge/architecture-patterns/dsh-corridor-upgrade-adaptation-seams.md.
     getState: (_key: string): undefined => undefined,
     getStates: () => ({ asOfSeq: session.log.length - 1, states: {}, meta: {} }),
   }
