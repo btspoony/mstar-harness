@@ -1064,6 +1064,49 @@ const SCENARIO_BASELINE_DECLARATIONS: Readonly<Record<string, "contractRevision"
   "Prototype revision": "prototypeRevision",
 };
 
+/** see https://spec.commonmark.org/0.31.2/#html-blocks - An HTML comment is not rendered, so a commented-out
+ * Scenario, field or Artifact is not a record: its content is removed in source order with the line count preserved.
+ * The fence state is tracked here too — a fence line is never masked, and a fence marker inside a comment opens
+ * nothing, because the two hide each other in both directions. */
+function maskHtmlComments(lines: readonly string[]): string[] {
+  const masked: string[] = [];
+  let fence: { char: string; length: number } | undefined;
+  let inComment = false;
+  for (const line of lines) {
+    if (fence !== undefined) {
+      masked.push(line);
+      const close = /^(`{3,}|~{3,})(.*)$/.exec(line.trim());
+      if (close !== null && close[1]![0] === fence.char && close[1]!.length >= fence.length && close[2]!.trim() === "") fence = undefined;
+      continue;
+    }
+    let visible = "";
+    let cursor = 0;
+    for (;;) {
+      if (inComment) {
+        const end = line.indexOf("-->", cursor);
+        if (end === -1) break;
+        cursor = end + 3;
+        inComment = false;
+        continue;
+      }
+      const start = line.indexOf("<!--", cursor);
+      if (start === -1) {
+        visible += line.slice(cursor);
+        break;
+      }
+      visible += line.slice(cursor, start);
+      inComment = true;
+      cursor = start + 4;
+    }
+    if (!inComment) {
+      const open = /^(`{3,}|~{3,})(.*)$/.exec(visible.trim());
+      if (open !== null) fence = { char: open[1]![0]!, length: open[1]!.length };
+    }
+    masked.push(visible);
+  }
+  return masked;
+}
+
 /**
  * Validate the dual-baseline record of every `Scenario:` block in the active round
  * (mstar-sdd/references/file-handoffs.md § Visual evidence): one concrete Criterion, Contract revision,
@@ -1084,7 +1127,7 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
   let openingFence: { char: string; length: number } | undefined;
   let inIndentedCode = false;
   let paragraphOpen = false;
-  const lines = activeText.split(/\r?\n/);
+  const lines = maskHtmlComments(activeText.split(/\r?\n/));
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     const trimmed = line.trim();
