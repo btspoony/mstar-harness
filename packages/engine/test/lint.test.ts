@@ -1413,6 +1413,11 @@ Check result: exit 0; the changed rule and referenced boundary are present.
     expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.invalid-mode", "lint.sdd-evidence.scenario-contract-result"]);
   });
 
+  test("an invalid Verification round label still reports an invalid scenario in the same round", () => {
+    const result = assertSddTddTriple(`## Verification round: \n${invalidScenario}\n`);
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.invalid-round", "lint.sdd-evidence.scenario-contract-result"]);
+  });
+
   for (const field of ["Criterion", "Contract revision", "Prototype revision", "Contract result", "Prototype result"]) {
     const code = `lint.sdd-evidence.scenario-${field.toLowerCase().replaceAll(" ", "-")}`;
     test(`rejects a scenario block missing ${field}`, () => {
@@ -1432,6 +1437,21 @@ Check result: exit 0; the changed rule and referenced boundary are present.
       expect(assertSddTddTriple(`${scenarioBlock}\n${field}: again`).ok).toBe(false);
     });
   }
+
+  test("rejects a scenario block whose Artifact field is absent, blank, placeholder or duplicated", () => {
+    const absent = scenarioBlock.split("\n").filter((line) => !line.startsWith("Artifact:")).join("\n");
+    const reports = [
+      absent,
+      scenarioBlock.replace("Artifact: .mstar/sdd/example/evidence/task-9/home.png", "Artifact:"),
+      scenarioBlock.replace("Artifact: .mstar/sdd/example/evidence/task-9/home.png", "Artifact: TBD"),
+      `${scenarioBlock}\nArtifact: another.png`,
+    ];
+    for (const report of reports) {
+      const result = assertSddTddTriple(report);
+      expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-artifact"]);
+      expect(result.violations[0]!.message).not.toContain("missing");
+    }
+  });
 
   test("rejects an off-enum scenario result naming the accepted values", () => {
     for (const field of ["Contract result", "Prototype result"]) {
@@ -1453,6 +1473,31 @@ Check result: exit 0; the changed rule and referenced boundary are present.
     const result = assertSddTddTriple(missing);
     expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-contract-result", "lint.sdd-evidence.scenario-prototype-result"]);
     expect(assertSddTddTriple(missing.replaceAll(": match", ": missing"))).toEqual({ ok: true, violations: [] });
+  });
+
+  const missingArtifact = (report: string): string =>
+    report
+      .replace("Prototype result: match", "Prototype result: missing")
+      .replace("Artifact: .mstar/sdd/example/evidence/task-9/home.png", "Artifact: missing");
+
+  test("an off-enum result beside Artifact: missing reports the invalid value once", () => {
+    const report = missingArtifact(scenarioBlock.replace("Contract result: match", "Contract result: passed"));
+    const result = assertSddTddTriple(report);
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-contract-result"]);
+    expect(result.violations[0]!.message).toContain("match | mismatch | missing");
+    expect(result.violations[0]!.message).not.toContain("Artifact: missing");
+  });
+
+  test("a duplicate result beside Artifact: missing reports the duplicate once", () => {
+    const report = `${missingArtifact(scenarioBlock)}\nContract result: match`;
+    const result = assertSddTddTriple(report);
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-contract-result"]);
+  });
+
+  test("a missing result beside Artifact: missing reports the absent field once", () => {
+    const report = missingArtifact(scenarioBlock.split("\n").filter((line) => !line.startsWith("Contract result:")).join("\n"));
+    const result = assertSddTddTriple(report);
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-contract-result"]);
   });
 
   test("a completed earlier round cannot satisfy an incomplete active round", () => {

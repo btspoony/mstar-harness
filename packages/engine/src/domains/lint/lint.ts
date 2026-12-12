@@ -1196,9 +1196,11 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
         ),
       );
     }
+    const invalidResults = new Set<string>();
     for (const name of SCENARIO_RESULT_FIELDS) {
       const values = record.fields.get(name) ?? [];
       if (values.length === 1 && (SCENARIO_RESULTS as readonly string[]).includes(inlineCodeValue(values[0]!))) continue;
+      invalidResults.add(name);
       violations.push(
         violation(
           "medium",
@@ -1207,10 +1209,22 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
         ),
       );
     }
-    if (inlineCodeValue(record.fields.get("Artifact")?.[0] ?? "") !== "missing") continue;
+    const artifacts = record.fields.get("Artifact") ?? [];
+    const artifactValid = artifacts.length === 1 && hasEvidenceDetail(artifacts[0]!);
+    if (!artifactValid) {
+      violations.push(
+        violation(
+          "medium",
+          "lint.sdd-evidence.scenario-artifact",
+          `${label} requires exactly one concrete Artifact field; an absent, blank, placeholder or duplicate value records no artifact.`,
+        ),
+      );
+    }
+    if (!artifactValid || inlineCodeValue(artifacts[0]!) !== "missing") continue;
     // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A prototype change resets both results to
     // missing; a capture whose artifact is absent matched neither baseline, so a remaining match is stale.
     for (const name of SCENARIO_RESULT_FIELDS) {
+      if (invalidResults.has(name)) continue;
       const value = record.fields.get(name)?.[0];
       if (value === undefined || inlineCodeValue(value) === "missing") continue;
       violations.push(
@@ -1250,14 +1264,17 @@ export function assertSddTddTriple(reportText: string, baselines?: PlanEvidenceB
   // see skills/mstar-coding-behavior/references/comments.md - Fix evidence is append-only. Validate the last explicitly delimited round
   // in isolation; earlier fields cannot satisfy an incomplete active report.
   const activeRound = [...reportText.matchAll(/^## Verification round:[ \t]*(.*)$/gm)].at(-1);
+  const activeText = activeRound ? reportText.slice(activeRound.index! + activeRound[0].length) : reportText;
+  const scenarioViolations = scenarioEvidenceViolations(activeText, baselines);
   if (activeRound && !hasEvidenceDetail(activeRound[1])) {
     return {
       ok: false,
-      violations: [violation("medium", "lint.sdd-evidence.invalid-round", "Verification round requires a concrete label.")],
+      violations: [
+        violation("medium", "lint.sdd-evidence.invalid-round", "Verification round requires a concrete label."),
+        ...scenarioViolations,
+      ],
     };
   }
-  const activeText = activeRound ? reportText.slice(activeRound.index! + activeRound[0].length) : reportText;
-  const scenarioViolations = scenarioEvidenceViolations(activeText, baselines);
   const lines = activeText.split(/\r?\n/);
   const fields = new Map<string, string[]>();
   for (const line of lines) {
