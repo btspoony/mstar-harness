@@ -7,6 +7,10 @@ main_worktree_branch: <recorded residency of the primary checkout (main worktree
 delivery_kind: development
 ui_verification_mode: <visual-e2e | unit-lint | N/A — owner-confirmed in Prepare; visual-e2e or unit-lint for a frontend deliverable, N/A otherwise>
 ui_verification_confirmation: <owner-confirmed — required for visual-e2e and unit-lint; omit for N/A>
+goal_contract_revision: <revision id of this plan's Goal Contract — advances only when a confirmed part changes>
+goal_contract_confirmed_revision: <revision id the owner confirmed — must equal goal_contract_revision to lock>
+goal_contract_confirmation: <owner-confirmed — the owner confirmed goal_contract_confirmed_revision>
+goal_contract_confirmed_at: <YYYY-MM-DD the owner confirmed that revision>
 status: Todo
 ---
 
@@ -14,9 +18,29 @@ status: Todo
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `mstar-sdd` (recommended) or inline execution. Steps use checkbox (`- [ ]`) syntax.
 
-**Goal:** [One sentence]
+## Goal Contract
 
-**Architecture:** [2–3 sentences]
+### Goal
+[TODO: the outcome the owner asked for, in the owner's words]
+
+### Target users
+[TODO: who the change is for; whose workflow changes and whose does not]
+
+### Expected behavior change
+[TODO: what a user observes before and after; enumerate at least one goal item here as `- G1: <observable change>`, even for a single-goal plan, and use those ids in ## Acceptance Criteria]
+
+### Non-goals
+[TODO: what the owner excluded or did not ask for]
+
+### Success signals
+[TODO: how the owner will know it worked, in the owner's terms — one per goal item]
+
+### Assumptions
+[TODO: what the author inferred and the owner did not say; a change here alone needs no renewed confirmation]
+
+## Architecture
+
+[2–3 sentences on how the change is built]
 
 **Tech Stack:** [Key technologies]
 
@@ -27,6 +51,14 @@ status: Todo
 Development AC boundary: [For every task, replace any requirement for live API/provider receipts, a named/authenticated host/account, installed plugin/artifact, a device, or deployed-environment proof with isolated fixtures, unit/component/integration checks, locally built CLI/MCP evidence, or the plan's declared local capture. Record real-environment behavior as unverified when applicable; only a separately authorized operational/E2E workflow owns real scenarios.]
 
 Edit attribution example (synthetic only): [local ignored record: `2026-01-01T00:00:00Z | editor-seat | unknown | example-iteration | docs/example.md`; use actual local edit time and observable model-or-`unknown` for real work. Plan QC checks the local record, never copies its real entries into this tracked template.]
+
+## Acceptance Criteria
+
+One row per criterion: `ID` (stable, e.g. `AC-1`), `Contract revision` (the `goal_contract_revision` declared above), `Goal items` (the `G<N>` ids it serves, comma-separated), exactly one `Evidence type` — `test`, `trace`, `screenshot/video` or `manual checklist` — `Prototype revision` (the confirmed revision for a visual criterion, else `N/A`), and the Definition. An untraced row, an uncovered goal item, a missing or ambiguous evidence type, or a task with no `Satisfies:` line refuses lock.
+
+| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |
+|---|---|---|---|---|---|
+| AC-1 | r1 | G1 | test | N/A | The example surface renders and its scoped test passes. |
 
 ## Engine lifecycle
 
@@ -56,6 +88,8 @@ Semantics, routes, and failure behavior → `mstar-artifacts/references/plan-wor
 - Modify: `exact/path/existing.py`
 - Test: `tests/path/test.py` + exact affected case (executable changes only)
 - Out of scope: [excluded files/behavior]
+
+Satisfies: [criterion ids from ## Acceptance Criteria, e.g. AC-1]
 
 **Interfaces:**
 - Consumes: [signatures from earlier tasks]

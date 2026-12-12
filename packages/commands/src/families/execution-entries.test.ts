@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, mock, test } from "bun:test";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import { initializeStore, openStore } from "@mstar-harness/engine/kernel";
 import { encodeExecutionSessionRef, readExecutionAuthority, readExecutionState, readOperationReceipt } from "@mstar-harness/engine/workflow";
@@ -36,6 +36,59 @@ afterAll(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: t
 
 type Fixture = Readonly<{ base: string; harness: string }>;
 
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - An owner-confirmed Goal Contract: every fixture plan carries a complete one. */
+const CONTRACT = [
+  "## Goal Contract",
+  "### Goal",
+  "Admit the fixture plan.",
+  "### Target users",
+  "The registration producers.",
+  "### Expected behavior change",
+  "A complete contract registers.",
+  "### Non-goals",
+  "New commands and store rows.",
+  "### Success signals",
+  "- G1: The fixture registers and replays.",
+  "### Assumptions",
+  "The frontmatter reader stays the admission seam.",
+  "## Acceptance Criteria",
+  "",
+  "| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |",
+  "|---|---|---|---|---|---|",
+  "| AC-1 | r1 | G1 | test | N/A | The fixture registers. |",
+].join("\n");
+
+const CONTRACT_DECLARATIONS = [
+  "goal_contract_revision: r1",
+  "goal_contract_confirmed_revision: r1",
+  "goal_contract_confirmation: owner-confirmed",
+  "goal_contract_confirmed_at: 2026-12-11",
+];
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The criterion row repeats the plan revision, so a renewed case states it in the contract it writes. */
+function contractWithRevision(revision: string): string {
+  return CONTRACT.replace("| AC-1 | r1 |", `| AC-1 | ${revision} |`);
+}
+
+function planDocument(body: string, declarations: readonly string[] = CONTRACT_DECLARATIONS): string {
+  // The requested declaration set and body section are the fixture's state,
+  // never the renderer's default: whatever the shared renderer supplies is
+  // replaced.
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md
+  const declared = planFrontMatter(PLAN, body, { delivery_kind: "development", goal_contract: "" }).replace(/^goal_contract_.*$\n?/gm, "");
+  return declarations.length === 0 ? declared : declared.replace(/^status:/m, `${declarations.join("\n")}\nstatus:`);
+}
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The renderer's `## Goal Contract` body through the next level-1/2 heading, so the fixture states no contract whatever the default renderer supplies. */
+function withoutGoalContract(text: string): string {
+  return text.replace(/^## Goal Contract[^\n]*\n[\s\S]*?(?=^#{1,2} |(?![\s\S]))/m, "");
+}
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md — a plan stating no Goal Contract, whatever the shared renderer supplies by default. */
+function contractlessPlan(planId: string, title: string): string {
+  return withoutGoalContract(planFrontMatter(planId, `# ${title}\n\nTBD\n`, { delivery_kind: "development" })).replace(/^goal_contract_.*$\n?/gm, "");
+}
+
 async function fixture(planId = PLAN, title = "Entry plan", fields: Record<string, string> = {}): Promise<Fixture> {
   const base = mkdtempSync(join(tmpdir(), "execution-entries-"));
   roots.push(base);
@@ -44,13 +97,16 @@ async function fixture(planId = PLAN, title = "Entry plan", fields: Record<strin
   writeFileSync(join(base, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=fixture-${base.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`);
   const harness = join(base, ".mstar");
   mkdirSync(join(harness, "plans"), { recursive: true });
-  const declared = planFrontMatter(planId, `# ${title}\n`, { delivery_kind: "development", ...fields });
+  const declared = planFrontMatter(planId, `# ${title}\n\n${CONTRACT}\n`, { delivery_kind: "development", goal_contract: "", ...fields });
   // planFrontMatter carries the plan schema's own declarations; completion_policy
-  // is an extra plan declaration, so it is inserted as one more frontmatter line.
+  // and the Goal Contract declarations are added as further frontmatter lines,
+  // replacing any contract declarations the shared renderer supplies by default.
   // see packages/engine/src/plan-frontmatter.test-support.ts
-  const content = fields.completion_policy === undefined
-    ? declared
-    : declared.replace(/^status:/m, `completion_policy: ${fields.completion_policy}\nstatus:`);
+  const extra = [
+    ...(fields.completion_policy === undefined ? [] : [`completion_policy: ${fields.completion_policy}`]),
+    ...CONTRACT_DECLARATIONS,
+  ];
+  const content = declared.replace(/^goal_contract_.*$\n?/gm, "").replace(/^status:/m, `${extra.join("\n")}\nstatus:`);
   writeFileSync(join(harness, "plans", `${planId}.md`), content);
   (await initializeStore({ harnessDir: harness })).close();
   await ensureCollaborationAuthority({ harnessDir: harness });
@@ -128,7 +184,206 @@ describe("plan.run admits a derived plan without duplicating state", () => {
     expect(okData(retried)).toMatchObject({ workflowId: PLAN });
     expect(await workflowIds(world.harness)).toEqual([PLAN]);
   });
+
+  test("an exact operation replays after the plan document is deleted, and a new operation refuses", async () => {
+    const world = await fixture();
+    const operation = "op-plan-run-deleted";
+    const first = okData(await runPlan(world, { operation }));
+    expect(first).toMatchObject({ workflowId: PLAN, planId: PLAN });
+
+    // see packages/engine/src/domains/workflow/execution-registration.ts - The committed receipt answers for the exact operation once the document its intent was derived from is gone; a new operation id has no receipt.
+    rmSync(join(world.harness, "plans", `${PLAN}.md`));
+    const retry = await runPlan(world, { operation });
+    expect(retry.status).toBe("ok");
+    expect(okData(retry).registration).toEqual(first.registration);
+
+    const fresh = await runPlan(world, { operation: "op-plan-run-deleted-new" });
+    expect(fresh).toMatchObject({ status: "refused", code: "plan-path.not-a-file" });
+    expect(await workflowIds(world.harness)).toEqual([PLAN]);
+  });
+
+  test("a deleted plan replays only the caller the registration committed to", async () => {
+    const world = await fixture();
+    const operation = "op-plan-run-caller";
+    expect((await runPlan(world, { operation })).status).toBe("ok");
+    rmSync(join(world.harness, "plans", `${PLAN}.md`));
+
+    // see packages/engine/src/domains/workflow/execution-registration.ts - The registration fingerprint binds the
+    // trusted caller, so a foreign session presents a different intent and conflicts instead of receiving the receipt.
+    const otherSession = await executeCommand("plan.run", {
+      planFile: `plans/${PLAN}.md`, plan: PLAN, branchWork: "feature/entry", branchTarget: "main", operation, harness: world.harness,
+    }, { ...context(), sessionId: "other-session", cwd: world.base });
+    expect(otherSession).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+
+    const replay = await runPlan(world, { operation });
+    expect(replay.status).toBe("ok");
+  });
+
+  test("a repaired delivery anchor does not claim a plan registration's receipt", async () => {
+    const world = await fixture();
+    const operation = "op-plan-run-anchor-repair";
+    expect((await runPlan(world, { operation })).status).toBe("ok");
+    await bind(world, PLAN);
+    const repaired = await executeCommand("workflow.delivery-anchors", {
+      workflow: PLAN, branchTarget: "main-repaired", reason: "the recorded target was the wrong branch", harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    expect(repaired).toMatchObject({ status: "ok" });
+    rmSync(join(world.harness, "plans", `${PLAN}.md`));
+
+    // see packages/engine/src/domains/workflow/execution-registration.ts - The committed fingerprint keeps the
+    // registration-time anchors: the repaired live target cannot claim the receipt, the original one still replays.
+    const substituted = await runPlan(world, { operation, branchTarget: "main-repaired" });
+    expect(substituted).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+
+    const replay = await runPlan(world, { operation });
+    expect(replay.status).toBe("ok");
+  });
+
+  test("a repaired delivery base never stands in for a plan registration's committed base", async () => {
+    const world = await fixture();
+    const operation = "op-plan-run-base-repair";
+    expect((await runPlan(world, { operation })).status).toBe("ok");
+    await bind(world, PLAN);
+    const repaired = await executeCommand("workflow.delivery-anchors", {
+      workflow: PLAN, branchBase: "release-base", reason: "the recorded base was the wrong branch", harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    expect(repaired).toMatchObject({ status: "ok" });
+    rmSync(join(world.harness, "plans", `${PLAN}.md`));
+
+    // see packages/engine/src/domains/workflow/execution-registration.ts - The receipt records the intent it was
+    // committed under, so its omitted base replays the registration's own value, not the repaired live header.
+    const replay = await runPlan(world, { operation });
+    expect(replay.status).toBe("ok");
+  });
+
+  test("a changed plan intent under the same operation conflicts instead of replaying", async () => {
+    const world = await fixture();
+    const operation = "op-plan-run-changed";
+    expect((await runPlan(world, { operation })).status).toBe("ok");
+
+    // see packages/engine/src/domains/workflow/execution-registration.ts - The document's heading is part of the registration intent, so a retry under the same operation id is compared and conflicts.
+    writeFileSync(join(world.harness, "plans", `${PLAN}.md`), planDocument(`# A rewritten heading\n\n${CONTRACT}`));
+    const changed = await runPlan(world, { operation });
+    expect(changed).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+    expect(await workflowIds(world.harness)).toEqual([PLAN]);
+  });
+  test("a readable plan whose identity changed refuses instead of replaying a committed operation", async () => {
+    const world = await fixture();
+    const operation = "op-plan-run-identity";
+    expect((await runPlan(world, { operation })).status).toBe("ok");
+
+    // see packages/commands/src/families/execution-entries.ts - Only a deleted document falls back to the committed receipt: a readable document that fails its own derivation refuses.
+    writeFileSync(join(world.harness, "plans", `${PLAN}.md`), planDocument(`# Entry plan\n\n${CONTRACT}`).replace(`plan_id: ${PLAN}`, "plan_id: another-plan"));
+    const changed = await runPlan(world, { operation });
+    expect(changed).toMatchObject({ status: "refused", code: "plan-path.identity-mismatch" });
+    expect(await workflowIds(world.harness)).toEqual([PLAN]);
+  });
+
+  test("a plan document replaced by a directory refuses instead of replaying", async () => {
+    const world = await fixture();
+    const operation = "op-plan-run-directory";
+    expect((await runPlan(world, { operation })).status).toBe("ok");
+
+    // see packages/engine/src/domains/workflow/plan-path.ts - Only an absent document is deletion: a directory at the canonical path is not a missing file, so the committed receipt does not answer.
+    const document = join(world.harness, "plans", `${PLAN}.md`);
+    rmSync(document);
+    mkdirSync(document);
+    const refused = await runPlan(world, { operation });
+    expect(refused).toMatchObject({ status: "refused", code: "plan-path.not-a-file" });
+    expect(await workflowIds(world.harness)).toEqual([PLAN]);
+  });
+
+  test("a deleted plan replays only the target and explicit inputs it was committed for", async () => {
+    const world = await fixture();
+    const operation = "op-plan-run-bound";
+    expect((await runPlan(world, { operation })).status).toBe("ok");
+    rmSync(join(world.harness, "plans", `${PLAN}.md`));
+
+    // see packages/commands/src/families/execution-entries.ts - The receipt is bound to the selected plan identity, so another missing document never presents it as its own success.
+    const otherTarget = await executeCommand("plan.run", {
+      planFile: "plans/plan-other.md", plan: "plan-other", branchWork: "feature/entry", branchTarget: "main", operation, harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    expect(otherTarget.status).toBe("refused");
+    expect(otherTarget).toMatchObject({ code: "execution.operation-conflict" });
+
+    const changedInput = await runPlan(world, { operation, branchWork: "feature/other" });
+    expect(changedInput.status).toBe("refused");
+    expect(changedInput).toMatchObject({ code: "execution.operation-conflict" });
+    expect(await workflowIds(world.harness)).toEqual([PLAN]);
+  });
+
+  test("a deleted plan reports an invalid explicit retry fact instead of the missing document", async () => {
+    // see packages/commands/src/families/execution-entries.ts - The replay lookup's own validation refusal answers a
+    // retry that presents an invalid explicit fact; it is never folded into "absent" and reported as the document its
+    // intent came from, and never surfaces as the untyped command.internal fallback.
+    const cases = [
+      ["branchWork", { branchWork: "   " }, "delivery branch"],
+      ["branchTarget", { branchTarget: "   " }, "--branch-work/--branch-target"],
+      ["completionPolicy", { completionPolicy: "   " }, "completionPolicy must be a non-empty string"],
+      ["deliveryKind", { deliveryKind: "verification/report-only" }, "requires the completion policy"],
+    ] as const;
+    for (const [, invalid, fragment] of cases) {
+      const world = await fixture();
+      const operation = "op-plan-run-invalid-fact";
+      expect((await runPlan(world, { operation })).status).toBe("ok");
+      rmSync(join(world.harness, "plans", `${PLAN}.md`));
+
+      const invalidFact = await runPlan(world, { operation, ...invalid });
+      expect(invalidFact).toMatchObject({ status: "refused", code: "coordination.invalid-input" });
+      if (invalidFact.status !== "refused") throw new Error(`expected refused, got ${invalidFact.status}`);
+      expect(invalidFact.message).toContain("request.workflow.options");
+      expect(invalidFact.message).toContain(fragment);
+      expect(invalidFact.details?.recovery).toContain("--operation");
+      expect(await workflowIds(world.harness)).toEqual([PLAN]);
+
+      expect((await runPlan(world, { operation })).status).toBe("ok");
+    }
+  });
+
+  test("a coded engine failure from the replay lookup keeps its own code and message", async () => {
+    const world = await fixture();
+    const operation = "op-plan-run-coded-failure";
+    expect((await runPlan(world, { operation })).status).toBe("ok");
+    rmSync(join(world.harness, "plans", `${PLAN}.md`));
+    await installCodedLookupProbe();
+    codedLookupThrow = { code: "store.busy", message: "the collaboration store is locked" };
+    let coded;
+    try {
+      coded = await runPlan(world, { operation });
+    } finally {
+      codedLookupThrow = undefined;
+    }
+    // see packages/commands/src/families/execution-entries.ts - Only the request contract's rejection earns the flag
+    // correction; a competing writer's code and message reach the caller as themselves.
+    expect(coded).toMatchObject({ status: "refused", code: "store.busy" });
+    if (coded.status !== "refused") throw new Error(`expected refused, got ${coded.status}`);
+    expect(coded.message).toContain("the collaboration store is locked");
+    expect(coded.details?.recovery).not.toContain("--delivery-kind");
+    expect(coded.details?.recovery).toContain("Wait for the reported condition to clear");
+    expect(await workflowIds(world.harness)).toEqual([PLAN]);
+
+    expect((await runPlan(world, { operation })).status).toBe("ok");
+  });
 });
+
+type CodedLookupThrow = Readonly<{ code: string; message: string }>;
+let codedLookupThrow: CodedLookupThrow | undefined;
+let codedLookupProbe = false;
+/** see packages/commands/src/families/workflow.test.ts (installUncodedThrowProbe) - one coded engine failure into the replay lookup, so the family catch sees an error other than the request contract's own rejection. */
+async function installCodedLookupProbe(): Promise<void> {
+  if (codedLookupProbe) return;
+  // A static import binds before the patch, so the probe replaces the module after import; see packages/commands/src/families/workflow.test.ts (installUncodedThrowProbe).
+  const engine = await import("@mstar-harness/engine/workflow");
+  const real = engine.lookupRegistrationRetry;
+  mock.module("@mstar-harness/engine/workflow", () => ({
+    ...engine,
+    lookupRegistrationRetry: (...args: Parameters<typeof real>) => {
+      if (codedLookupThrow !== undefined) throw Object.assign(new Error(codedLookupThrow.message), { code: codedLookupThrow.code });
+      return real(...args);
+    },
+  }));
+  codedLookupProbe = true;
+}
 
 describe("plan.status reads one row and never picks the most recent workflow", () => {
   test("reads the plan row and its findings verdict", async () => {
@@ -899,7 +1154,7 @@ describe("the independent-review regressions", () => {
 
   test("plan.run proves the plan quality bar for a new registration and skips it on replay", async () => {
     const invalid = await fixture("plan-invalid", "Invalid plan", {});
-    writeFileSync(join(invalid.harness, "plans", "plan-invalid.md"), planFrontMatter("plan-invalid", "# Invalid plan\n\nTBD\n", { delivery_kind: "development" }));
+    writeFileSync(join(invalid.harness, "plans", "plan-invalid.md"), contractlessPlan("plan-invalid", "Invalid plan"));
     const refusedRun = await executeCommand("plan.run", {
       planFile: "plans/plan-invalid.md", plan: "plan-invalid", branchWork: "feature/invalid", branchTarget: "main", harness: invalid.harness,
     }, { ...context(), cwd: invalid.base });
@@ -908,9 +1163,51 @@ describe("the independent-review regressions", () => {
 
     const world = await fixture();
     expect((await runPlan(world)).status).toBe("ok");
-    writeFileSync(join(world.harness, "plans", `${PLAN}.md`), planFrontMatter(PLAN, "# Entry plan\n\nTBD\n", { delivery_kind: "development" }));
+    writeFileSync(join(world.harness, "plans", `${PLAN}.md`), contractlessPlan(PLAN, "Entry plan"));
     const retry = await runPlan(world);
     expect(retry.status).toBe("ok");
+  });
+
+  test("plan.run refuses an incomplete, unconfirmed or stale Goal Contract before any write", async () => {
+    const world = await fixture();
+    const planPath = join(world.harness, "plans", `${PLAN}.md`);
+    const admissionDetails = (envelope: CommandEnvelope): string =>
+      envelope.status === "refused" && "details" in envelope ? JSON.stringify(envelope.details) : "";
+
+    writeFileSync(planPath, planDocument(`# Entry plan\n\n${CONTRACT.replace("### Non-goals\n", "")}`));
+    const incomplete = await runPlan(world);
+    expect(incomplete).toMatchObject({ status: "refused", code: "plan.run-quality" });
+    expect(admissionDetails(incomplete)).toContain("lint.plan.goal-contract.part");
+
+    writeFileSync(planPath, planDocument(`# Entry plan\n\n${CONTRACT}`, CONTRACT_DECLARATIONS.filter((line) => !line.startsWith("goal_contract_confirmation:"))));
+    const unconfirmed = await runPlan(world);
+    expect(unconfirmed).toMatchObject({ status: "refused", code: "plan.run-quality" });
+    expect(admissionDetails(unconfirmed)).toContain("goal_contract_confirmation");
+
+    writeFileSync(planPath, planDocument(`# Entry plan\n\n${contractWithRevision("r2")}`, CONTRACT_DECLARATIONS.map((line) => line.replace("goal_contract_revision: r1", "goal_contract_revision: r2"))));
+    const stale = await runPlan(world);
+    expect(stale).toMatchObject({ status: "refused", code: "plan.run-quality" });
+    expect(admissionDetails(stale)).toContain("lint.plan.goal-contract.stale");
+    expect(admissionDetails(stale)).toContain("goal_contract_confirmed_revision: r2");
+    expect(await workflowIds(world.harness)).toEqual([]);
+  });
+
+  test("renewing the contract admits and an exact replay stays receipt-based", async () => {
+    const world = await fixture();
+    const planPath = join(world.harness, "plans", `${PLAN}.md`);
+    const renewed = CONTRACT_DECLARATIONS.map((line) => line.replace(": r1", ": r2"));
+    writeFileSync(planPath, planDocument(`# Entry plan\n\n${contractWithRevision("r2")}`, CONTRACT_DECLARATIONS.map((line) => line.replace("goal_contract_revision: r1", "goal_contract_revision: r2"))));
+    expect((await runPlan(world)).status).toBe("refused");
+
+    writeFileSync(planPath, planDocument(`# Entry plan\n\n${contractWithRevision("r2")}`, renewed));
+    const recovered = okData(await runPlan(world));
+    expect(recovered).toMatchObject({ workflowId: PLAN });
+    const first = recovered.registration;
+
+    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The committed intent is the replay authority: a later edit to the plan bytes cannot re-open admission for the same registration.
+    writeFileSync(planPath, contractlessPlan(PLAN, "Entry plan"));
+    expect(okData(await runPlan(world)).registration).toEqual(first);
+    expect(await workflowIds(world.harness)).toEqual([PLAN]);
   });
 
   test("a recovery session that only closed the header is not an adopter", async () => {

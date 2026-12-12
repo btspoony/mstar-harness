@@ -59,8 +59,9 @@ import {
   resolveSddDir,
 } from "../../kernel/path.js";
 import { planDeclaredHeaders, planDeclaredHeadersFromContent } from "./plan-path.js";
-import { extractFrontmatterAndBody, fencedCodeTracker, quoteFrontmatterScalar } from "../../kernel/document-frontmatter.js";
+import { extractFrontmatterAndBody, fencedCodeTracker, parseDocumentFrontmatter, quoteFrontmatterScalar } from "../../kernel/document-frontmatter.js";
 import { validateDocumentFrontmatter } from "../../kernel/document-schema.js";
+import { planTaskTrace } from "../../kernel/plan-quality.js";
 import { type GateResult, type Severity, type ValidationResult } from "../../kernel/core.js";
 import { WORKFLOW_DELIVERY_KINDS } from "./workflow.js";
 import { readExecutionPlanAdmission, type ExecutionState } from "./execution-store.js";
@@ -324,13 +325,19 @@ export function sddWorkspace(planId: string, opts: SddWorkspaceOptions = {}): st
  * nothing. Every written value is quoted when the shared reader would decode
  * it as another shape (`plan_id: "null"`, a `[`-leading path), and the
  * assembled header must pass the `sdd-brief` schema before anything is
- * written.
- * Line state machine: ``` fences toggle
- * `infence`; headings inside fences are ignored; printing starts at the
- * heading for `taskN` and continues until the NEXT `## Task` heading (or
- * EOF for the last task) — a later Task heading resets the section. A
- * Missing task fails with exit-3 (`SddScriptError.exitCode === 3`) without
- * writing an output file or creating the default SDD directory.
+ * written. The header also carries the plan's `goal_contract_revision` and the
+ * task's `satisfies` criterion ids (its visible `Satisfies:` line, read the
+ * way the plan's trace admission reads it); a missing revision or
+ * `Satisfies:` line is refused with exit 1, naming the field or task number,
+ * before any write.
+ * The slice is the `taskN` block of the shared visible plan trace:
+ * `planTaskTrace` hides fenced and HTML-commented lines and reads indented
+ * headings, so the block starts at the `Task N` heading and ends where the
+ * next task heading begins. A missing task fails with exit-3
+ * (`SddScriptError.exitCode === 3`) without writing an output file or
+ * creating the default SDD directory; a number two blocks declare is
+ * refused (exit 1) naming both headings and the renumbering correction, so a
+ * brief never silently selects the first block.
  *
  * Bound mode (`opts.context`, spec A3): the artifact destination is gated
  * with `checkSddAction` BEFORE any mkdir/write — a refused destination
@@ -394,28 +401,26 @@ export function taskBrief(planFile: string, taskN: number, outFile?: string, opt
     if (!gate.ok) throwGateFail(gate.violations);
   }
 
- // awk records: every newline-terminated line plus a final unterminated
- // line; each printed record is emitted with a trailing newline. The scan
- // reads the BODY of the one snapshot read above: a task-shaped line inside
- // the front matter declares nothing.
- // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
-  const { body } = extractFrontmatterAndBody(content);
-  const records = body.endsWith("\n") ? body.split("\n").slice(0, -1) : body.split("\n");
-  const headingRe = /^#+[ \t]+Task[ \t]+[0-9]+/;
-  const targetRe = new RegExp(`^#+[ \t]+Task[ \t]+${taskN}([^0-9]|$)`);
-  let intask = false;
-  const printed: string[] = [];
-  // Both fence kinds hide a heading: a `~~~`-fenced `## Task 2` example
-  // inside Task 1 must not open a new task slice.
-  // see docs/knowledge/conventions/plan-frontmatter-declarations.md
-  const inFence = fencedCodeTracker();
-  for (const line of records) {
-    if (!inFence(line) && headingRe.test(line)) intask = targetRe.test(line);
-    if (intask) printed.push(line);
-  }
-  if (printed.length === 0) {
+ // The slice and the trace come from the same parse plan admission reads: an indented heading or `Satisfies:` line
+ // counts, and a fenced or HTML-commented line declares nothing, so the brief's ids are exactly the admitted ones.
+ // see packages/engine/src/kernel/plan-quality.ts
+  const { frontmatter } = extractFrontmatterAndBody(content);
+  const trace = planTaskTrace(content);
+  const matches = trace.tasks.filter((candidate) => candidate.number === taskN);
+  const task = matches[0];
+  if (task === undefined) {
     throw new SddScriptError(`task ${taskN} not found in ${planFile} (no heading matching Task ${taskN})`, 3);
   }
+  // see skills/mstar-sdd/references/file-handoffs.md - A brief addresses exactly one task, so a duplicate number is
+  // refused with both headings instead of handing off the first block while the second stays untracked.
+  if (matches.length > 1) {
+    const headings = matches.map((candidate) => `"${candidate.name}" at line ${trace.body[candidate.start]!.line}`).join(", ");
+    throw new SddScriptError(
+      `task ${taskN} is declared ${matches.length} times in ${planFile} (${headings}) \u2014 a brief addresses exactly one task; renumber the duplicate Task ${taskN} headings so every task number is unique, then rerun mstar sdd task-brief`,
+      1,
+    );
+  }
+  const printed = trace.body.slice(task.start, task.end).map((entry) => entry.text);
 // The brief's declaration header: `plan_id` from the SAME snapshot's front
 // matter (shared reader, never a body label, never a second file read), the
 // task number, and the task's own file entries in order without duplicates.
@@ -440,10 +445,32 @@ export function taskBrief(planFile: string, taskN: number, outFile?: string, opt
     const entry = /^- (?:Create|Modify|Test|Delete|Rename): `([^`]+)`/.exec(line);
     if (entry !== null) files.add(entry[1]!);
   }
+  // The trace header: the plan's own contract revision and the task's visible
+  // `Satisfies:` ids. The plan-lock trace admission owns id validity; a brief
+  // that cannot read either declaration is refused rather than emitted without
+  // its trace identity.
+  // see skills/mstar-sdd/references/file-handoffs.md
+  const revision = parseDocumentFrontmatter(frontmatter, planFile).goal_contract_revision;
+  if (typeof revision !== "string" || revision.trim() === "") {
+    throw new SddScriptError(
+      `plan ${planFile} declares no usable goal_contract_revision in its front matter \u2014 an sdd brief inherits the plan's confirmed contract revision; add "goal_contract_revision: <revision>" to the plan's front matter`,
+      1,
+    );
+  }
+  const satisfies = task.satisfies ?? [];
+  if (satisfies.length === 0) {
+    throw new SddScriptError(
+      `task ${taskN} in ${planFile} declares no Satisfies line \u2014 a brief carries the criteria its task satisfies; add "Satisfies: <criterion ids>" to task ${taskN} and rerun mstar sdd task-brief`,
+      1,
+    );
+  }
   const brief = [
     "---",
     `plan_id: ${quoteFrontmatterScalar(planId)}`,
     `task: ${taskN}`,
+    `goal_contract_revision: ${quoteFrontmatterScalar(revision)}`,
+    "satisfies:",
+    ...satisfies.map((criterion) => `- ${quoteFrontmatterScalar(criterion)}`),
     ...(files.size === 0 ? [] : ["files:", ...[...files].map((file) => `- ${quoteFrontmatterScalar(file)}`)]),
     "---",
   ].join("\n");
@@ -453,7 +480,7 @@ export function taskBrief(planFile: string, taskN: number, outFile?: string, opt
   const gate = validateDocumentFrontmatter("sdd-brief", `${brief}\n`, out);
   if (!gate.ok) {
     throw new SddScriptError(
-      `plan ${planFile} cannot produce a schema-valid sdd brief header: ${gate.violations[0]?.message ?? "invalid declaration"} \u2014 correct the plan's plan_id / task / file entry paths and rerun mstar sdd task-brief`,
+      `plan ${planFile} cannot produce a schema-valid sdd brief header: ${gate.violations[0]?.message ?? "invalid declaration"} \u2014 correct the plan's plan_id / goal_contract_revision, the task's Satisfies line and file entry paths, then rerun mstar sdd task-brief`,
       1,
     );
   }
@@ -705,8 +732,9 @@ export function readProgressCompletions(sddDir: string, options: { taskReview?: 
 }
 
 /**
- * Task numbers a plan declares, in source order: `## Task N` headings outside
- * fenced code, using the same scan `taskBrief` slices by.
+ * Task numbers a plan declares, in source order: the same visible task blocks
+ * `taskBrief` slices and admission traces, so a fenced, HTML-commented or
+ * indented heading means the same thing to every SDD consumer.
  *
  * see skills/mstar-sdd/references/file-handoffs.md § Progress ledger
  */
@@ -717,16 +745,7 @@ export function planTaskNumbers(planFile: string): number[] {
   } catch {
     throw new SddScriptError(`no such plan file: ${planFile}`, 2);
   }
-  const { body } = extractFrontmatterAndBody(content);
-  const records = body.endsWith("\n") ? body.split("\n").slice(0, -1) : body.split("\n");
-  const headingRe = /^#+[ \t]+Task[ \t]+([0-9]+)/;
-  const inFence = fencedCodeTracker();
-  const tasks = new Set<number>();
-  for (const line of records) {
-    if (inFence(line)) continue;
-    const heading = headingRe.exec(line);
-    if (heading !== null) tasks.add(Number(heading[1]));
-  }
+  const tasks = new Set(planTaskTrace(content).tasks.map((task) => task.number));
   return [...tasks].sort((left, right) => left - right);
 }
 

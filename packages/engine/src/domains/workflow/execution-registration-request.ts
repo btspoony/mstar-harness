@@ -4,6 +4,7 @@ import { CoordinationError, isPlainObject } from "../../kernel/coordination-prim
 import { assertSafePathComponent, canonicalizeNearestExisting } from "../../kernel/path.js";
 import { parseCompassFrontmatter, validateCompassFrontmatter } from "./iteration.js";
 import { canonicalRegisteredPlanPath, resolveRegisteredPlanFile } from "./plan-path.js";
+import { planQualityBar } from "../../kernel/plan-quality.js";
 import type { StoreContext } from "../../kernel/store-db.js";
 import { validateWorkflowEntry, type WorkflowEntry } from "./status.js";
 import {
@@ -104,6 +105,7 @@ export function validateRegistrationRequest(request: unknown): RegistrationReque
         const value = (options.plan as Record<string, unknown>)[field];
         if (value !== undefined) requireText(value, `request.workflow.options.plan.${field}`);
       }
+      assertDeliveryRegistrationFor(options, "request.workflow");
       validated = { kind: "plan", workflowId: requireText(workflow.workflowId, "request.workflow.workflowId"), options: options as unknown as RegisterPlanWorkflowOptions };
       break;
     }
@@ -275,17 +277,42 @@ export function assertRegisteredCompassDocument(workflow: RegistrationWorkflow):
 }
 
 /**
- * The plan documents of one canonical iteration registration, proven readable
- * and self-declaring. Run by the producers INSIDE their transaction after the
- * operation replay, next to `assertRegisteredCompassDocument`: a committed
- * operation id returns its recorded receipt even when its documents have since
- * been removed or edited (I-000868).
+ * The plan documents of one canonical iteration registration, proven readable,
+ * self-declaring and admitted by the shared Goal Contract proof. Run by the
+ * producers INSIDE their transaction after the operation replay, next to
+ * `assertRegisteredCompassDocument`: a committed operation id returns its
+ * recorded receipt even when its documents have since been removed or edited
+ * (I-000868), while a NEW registration cannot carry a row the standalone route
+ * would refuse.
  */
 export function assertRegisteredPlanDocuments(workflow: RegistrationWorkflow): void {
   if (workflow.kind !== "iteration") return;
   for (const row of workflow.options.rows) {
-    resolveRegisteredPlanFile({ harnessRoot: resolve(workflow.options.harnessDir), planId: row.id, file: row.file });
+    const registered = resolveRegisteredPlanFile({ harnessRoot: resolve(workflow.options.harnessDir), planId: row.id, file: row.file });
+    assertPlanAdmission(readFileSync(registered.planPath, "utf8"), `plan row ${JSON.stringify(row.id)}`);
   }
+}
+
+/**
+ * The one plan-admission proof both producers run for a genuinely new
+ * registration, after the operation replay and before any write
+ * (docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md): the plan schema, the quality bar and the Goal
+ * Contract verdict in one result. A refusal names every violation's stable
+ * code, the affected declaration and the supported correction under
+ * `details.violations`, so the caller only maps the throw to its own refusal
+ * surface.
+ */
+export function assertPlanAdmission(planText: string, source: string): void {
+  const verdict = planQualityBar(planText);
+  if (verdict.ok) return;
+  throw new CoordinationError(
+    "coordination.invalid-input",
+    `plan admission refused at ${source}: ` +
+      verdict.violations
+        .map((entry) => `[${entry.code}] ${entry.message}${entry.fix === undefined ? "" : ` (fix: ${entry.fix})`}`)
+        .join("; "),
+    { violations: verdict.violations },
+  );
 }
 
 /** The pure derivation of one registration: its identity, snapshot and harness root. */
@@ -319,9 +346,6 @@ export function resolveRegistrationPlan(context: StoreContext, request: unknown)
     workflow.kind === "plan"
       ? planWorkflowSnapshot(workflowId, workflow.options, startedAt)
       : iterationWorkflowSnapshot(workflowId, workflow.options, startedAt);
-  if (workflow.kind === "plan") {
-    assertDeliveryRegistrationFor(workflow.options as unknown as Record<string, unknown>, "request.workflow");
-  }
   return { kind: workflow.kind, workflowId, harnessDir, snapshot, request: validated };
 }
 

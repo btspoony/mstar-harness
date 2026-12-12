@@ -2920,6 +2920,9 @@ function reservationLedgerState(db: StoreDb): "present" | "pre-intent" | "drift"
   return recorded >= ledgerVersion ? "drift" : "pre-intent";
 }
 
+/** The stored form of one committed receipt: the read frame it was written from, plus the registration intent a degraded retry rebuilds its request from. No read populates the intent field; `readRegistrationIntent` reads it from the raw receipt. */
+export type StoredOperationReceipt = ExecutionRead<unknown> & { registration_intent?: unknown };
+
 /**
  * §3.1 the one receipt writer: the committed receipt of an accepted operation
  * (`planId: null` for a workflow-level operation), recorded inside the same
@@ -2941,7 +2944,7 @@ export function writeOperationReceipt(
     requestHash: string;
     workflowId: string;
     planId: string | null;
-    receipt: ExecutionRead<unknown>;
+    receipt: StoredOperationReceipt;
     now: string;
     slim?: true;
     allowReservedIntent?: true;

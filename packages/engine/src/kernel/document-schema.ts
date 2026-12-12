@@ -10,7 +10,7 @@ import {
 
 export type DocumentKind = "plan" | "assignment" | "sdd-brief" | "pm-acceptance";
 
-export type DocumentFieldType = "string" | "integer" | "list" | "iso-datetime";
+export type DocumentFieldType = "string" | "integer" | "list" | "iso-datetime" | "iso-date";
 
 /** One schema field row. */
 export type DocumentField = {
@@ -45,6 +45,14 @@ function planSchema(): DocumentSchema {
           values.ui_verification_mode === "visual-e2e" || values.ui_verification_mode === "unit-lint",
       },
       { name: "status", enum: ["Todo", "InProgress", "InReview", "Done", "Blocked"] },
+      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - the plan's
+      // own contract revision, the revision the owner confirmed, and that confirmation.
+      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A revision id is TEXT: an
+      // unquoted numeric-looking id would decode as a number and could collapse with another id.
+      { name: "goal_contract_revision", type: "string" },
+      { name: "goal_contract_confirmed_revision", type: "string" },
+      { name: "goal_contract_confirmation", enum: ["owner-confirmed"] },
+      { name: "goal_contract_confirmed_at", type: "iso-date" },
     ],
     optional: [{ name: "title" }, { name: "completion_policy" }],
   };
@@ -127,7 +135,13 @@ const ASSIGNMENT_SCHEMA: DocumentSchema = {
 
 const BRIEF_SCHEMA: DocumentSchema = {
   kind: "sdd-brief",
-  required: [{ name: "plan_id" }, { name: "task", type: "integer" }],
+  required: [
+    { name: "plan_id" },
+    { name: "task", type: "integer" },
+    // see skills/mstar-sdd/references/file-handoffs.md - a brief inherits the plan's confirmed contract revision and the criterion ids its task satisfies, so the trace survives the handoff.
+    { name: "goal_contract_revision", type: "string" },
+    { name: "satisfies", type: "list" },
+  ],
   optional: [{ name: "files", type: "list" }],
 };
 
@@ -160,20 +174,27 @@ function violation(severity: ValidationResult["severity"], code: string, message
 }
 
 const ISO_DATETIME_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function isCalendarDay(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12) return false;
+  const monthLength = [31, year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]!;
+  return day >= 1 && day <= monthLength;
+}
+
+function isIsoDate(value: string): boolean {
+  const match = value.match(ISO_DATE_RE);
+  return match !== null && isCalendarDay(Number(match[1]), Number(match[2]), Number(match[3]));
+}
 
 function isIsoDateTime(value: string): boolean {
   const match = value.match(ISO_DATETIME_RE);
   if (match === null) return false;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
+  if (!isCalendarDay(Number(match[1]), Number(match[2]), Number(match[3]))) return false;
   const hour = Number(match[4]);
   const minute = Number(match[5]);
   const second = Number(match[6]);
   const zone = match[7]!;
-  if (month < 1 || month > 12) return false;
-  const monthLength = [31, year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]!;
-  if (day < 1 || day > monthLength) return false;
   if (hour > 23 || minute > 59 || second > 59) return false;
   if (zone !== "Z") {
     const offsetHour = Number(zone.slice(1, 3));
@@ -274,7 +295,7 @@ export function validateDocumentFrontmatterExtraction(
     const requiredEntry = entries.get(field.name)!;
     const value = requiredEntry.value;
     // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
-    if (field.enum === undefined && Array.isArray(value) && value.length > 0) {
+    if (field.enum === undefined && field.type !== "list" && Array.isArray(value) && value.length > 0) {
       violations.push(
         violation(
           "high",
@@ -374,7 +395,7 @@ export function validateDocumentFrontmatterExtraction(
         violation(
           "high",
           "document.frontmatter.invalid",
-          `${source}:${entry.line}: invalid ${field.name} \u2014 accepted values: a list of paths`,
+          `${source}:${entry.line}: invalid ${field.name} \u2014 accepted values: a list of items`,
           `write ${field.name} as a "- item" block list or a [a, b] flow array`,
         ),
       );
@@ -390,6 +411,27 @@ export function validateDocumentFrontmatterExtraction(
           ),
         );
       }
+    } else if (field.type === "iso-date") {
+      const valid = typeof entry.value === "string" && (isIsoDate(entry.value) || isIsoDateTime(entry.value));
+      if (!valid) {
+        violations.push(
+          violation(
+            "high",
+            "document.frontmatter.invalid",
+            `${source}:${entry.line}: invalid ${field.name} ${JSON.stringify(entry.value)} \u2014 accepted values: an ISO-8601 date YYYY-MM-DD, optionally with a time part`,
+            `set ${field.name} to a calendar date such as 2026-11-26`,
+          ),
+        );
+      }
+    } else if (field.type === "string" && typeof entry.value !== "string") {
+      violations.push(
+        violation(
+          "high",
+          "document.frontmatter.invalid",
+          `${source}:${entry.line}: invalid ${field.name} ${JSON.stringify(entry.value)} \u2014 accepted values: a string; quote a numeric-looking id so it stays text`,
+          `quote the ${field.name} value \u2014 write ${field.name}: "1.10" so a numeric-looking id is never decoded as a number`,
+        ),
+      );
     }
   }
 

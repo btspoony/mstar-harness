@@ -7,7 +7,7 @@
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import { initializeStore } from "@mstar-harness/engine/kernel";
 import { readExecutionAuthority } from "@mstar-harness/engine/workflow";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -44,6 +44,44 @@ function commandWarnings(result: RunResult): string[] | undefined {
     if (typeof warning !== "string") throw new Error(`envelope data.warnings carries a non-string entry: ${result.stdout}`);
     return warning;
   });
+}
+
+/**
+ * A plan document carrying a complete, owner-confirmed Goal Contract, built
+ * here rather than read from the shared renderer: the deletion replay below
+ * must keep proving an admitted document whatever that renderer declares.
+ * see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md
+ */
+function admittedPlan(planId: string, title: string): string {
+  const contract = [
+    "## Goal Contract",
+    "### Goal",
+    "Register the CLI fixture plan.",
+    "### Target users",
+    "The standalone registration producer.",
+    "### Expected behavior change",
+    "An admitted document registers and replays.",
+    "### Non-goals",
+    "New commands and store rows.",
+    "### Success signals",
+    "- G1: The fixture registers and replays.",
+    "### Assumptions",
+    "The frontmatter reader stays the admission seam.",
+    "## Acceptance Criteria",
+    "",
+    "| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |",
+    "|---|---|---|---|---|---|",
+    "| AC-1 | r1 | G1 | test | N/A | The fixture plan registers. |",
+  ].join("\n");
+  const declarations = [
+    "goal_contract_revision: r1",
+    "goal_contract_confirmed_revision: r1",
+    "goal_contract_confirmation: owner-confirmed",
+    "goal_contract_confirmed_at: 2026-12-11",
+  ];
+  return planFrontMatter(planId, `# ${title}\n\n${contract}\n`, { goal_contract: "" })
+    .replace(/^goal_contract_.*$\n?/gm, "")
+    .replace(/^status:/m, `${declarations.join("\n")}\nstatus:`);
 }
 
 function registerArgs(harness: string, extra: string[] = []): string[] {
@@ -178,6 +216,31 @@ describe("mstar workflow register", () => {
       expect(retryData.binding.replayed).toBe(true);
       expect(retryData.registration.operationId).toBe(firstData.registration.operationId);
       await expectDevelopmentRegistration(harness);
+    });
+  });
+
+  test("an exact operation replays after the plan document is deleted, and a new operation refuses", async () => {
+    await setupHarness(async (harness) => {
+      const planFile = join(harness, "plans", "20260916-plan-cli-example.md");
+      writeFileSync(planFile, admittedPlan("20260916-plan-cli-example", "CLI example plan"));
+      const operation = "cli-plan-document-deleted";
+      const first = runCli(registerArgs(harness, ["--operation", operation]));
+      expect(first.exitCode, first.stdout).toBe(0);
+      const before = await readExecutionAuthority({ harnessDir: harness });
+
+      // see packages/engine/src/domains/workflow/execution-registration.ts - The committed receipt answers for the exact operation once the document its intent was derived from is gone.
+      unlinkSync(planFile);
+      const retry = runCli(registerArgs(harness, ["--operation", operation]));
+      expect(retry.exitCode, retry.stdout).toBe(0);
+      expect(commandOutput(retry)).toMatchObject({ status: "ok", code: "plan.run.ok" });
+      const retryData = commandOutput(retry).data as { registration: unknown };
+      expect(retryData.registration).toEqual((commandOutput(first).data as { registration: unknown }).registration);
+      expect(await readExecutionAuthority({ harnessDir: harness })).toEqual(before);
+
+      const fresh = runCli(registerArgs(harness, ["--operation", "cli-plan-document-deleted-new"]));
+      expect(fresh.exitCode, fresh.stdout).toBe(1);
+      expect(commandOutput(fresh)).toMatchObject({ status: "refused", code: "plan-path.not-a-file" });
+      expect(await readExecutionAuthority({ harnessDir: harness })).toEqual(before);
     });
   });
 

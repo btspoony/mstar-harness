@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import { REMOTE_PROJECT, RemoteCollaborationFixture, type RemoteSandbox } from "./support/remote-collaboration-fixture";
+import { planFrontMatter } from "./support/plan-frontmatter.mjs";
 
 const WORKFLOW_ID = "wf-remote-registration";
 const COORDINATOR_ID = "coord-remote-registration";
@@ -20,23 +21,7 @@ function writePlan(sandbox: RemoteSandbox): string {
   const relative = `plans/${PLAN_ID}.md`;
   const file = join(sandbox.harness, relative);
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(
-    file,
-    [
-      "---",
-      `plan_id: ${PLAN_ID}`,
-      "execution: sdd",
-      `working_branch: feature/${WORKFLOW_ID}`,
-      "main_worktree_branch: main",
-      "delivery_kind: development",
-      "ui_verification_mode: N/A",
-      "status: InProgress",
-      "---",
-      "",
-      `# ${PLAN_TITLE}`,
-      "",
-    ].join("\n"),
-  );
+  writeFileSync(file, planFrontMatter(PLAN_ID, `# ${PLAN_TITLE}\n`, { working_branch: `feature/${WORKFLOW_ID}` }));
   return relative;
 }
 

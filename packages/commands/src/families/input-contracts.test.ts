@@ -300,7 +300,7 @@ describe("owned support-family input contracts", () => {
       git("commit", "-q", "-m", "two");
 
       const planFile = join(root, "plan.md");
-      writeFileSync(planFile, "---\nplan_id: input-contract\n---\n\n# Contract plan\n\n## Task 1: one\n\n- item\n");
+      writeFileSync(planFile, "---\nplan_id: input-contract\ngoal_contract_revision: r1\n---\n\n# Contract plan\n\n## Task 1: one\n\nSatisfies: AC-1\n\n- item\n");
       const control = join(root, "control");
       mkdirSync(control);
       const missingContext = join(root, "missing-context.json");

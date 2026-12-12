@@ -20,6 +20,9 @@
  * - `registration-replays-*`: an exact retry is stable and writes nothing, also
  *   after the reviewed documents change or disappear (E06b/A05 — a committed
  *   operation id returns its recorded receipt instead of re-proving documents).
+ * - Shared plan admission: `assertPlanAdmission` refuses a missing contract
+ *   part, a missing declaration and a stale revision, and renewal advances both
+ *   revisions.
  * - Recovery-first registration (A02/A04/A26/A28): the sparse intent derives the
  *   plan row from the selected document, an iteration registered without a phase
  *   carries the derived Prepare, an authority epoch change is re-resolved
@@ -36,6 +39,7 @@ import {
   registerShippedExecution,
 } from "./execution-registration.js";
 import {
+  assertPlanAdmission,
   canonicalRegistrationIdentity,
   normalizeIterationPlanPaths,
   resolveRegistrationPlan,
@@ -1065,5 +1069,95 @@ describe("execution-registration \u2014 recovery-first registration", () => {
       WORKFLOW_ID,
       WORKFLOW_ID_ALT,
     ]);
+  });
+});
+
+/* ------------------------------------------------------------------------ *
+ * Shared plan admission (docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md)
+ * ------------------------------------------------------------------------ */
+
+describe("assertPlanAdmission", () => {
+  const CONTRACT = [
+    "## Goal Contract",
+    "### Goal",
+    "Bind the plan to the owner-confirmed contract.",
+    "### Target users",
+    "Owners, plan authors and the registration producers.",
+    "### Expected behavior change",
+    "An incomplete or stale contract refuses registration.",
+    "### Non-goals",
+    "Trace fields, prototype evidence and review scoring.",
+    "### Success signals",
+    "- G1: Admission refuses a missing part and a stale revision.",
+    "### Assumptions",
+    "The frontmatter reader stays the admission seam.",
+    "## Acceptance Criteria",
+    "",
+    "| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |",
+    "|---|---|---|---|---|---|",
+    "| AC-1 | r1 | G1 | test | N/A | Admission judges the contract and trace. |",
+  ].join("\n");
+
+  const DECLARATIONS = [
+    "goal_contract_revision: r1",
+    "goal_contract_confirmed_revision: r1",
+    "goal_contract_confirmation: owner-confirmed",
+    "goal_contract_confirmed_at: 2026-12-11",
+  ].join("\n");
+
+  /** see packages/engine/src/plan-frontmatter.test-support.ts - The requested declaration set is the fixture's state: whatever contract the renderer supplies by default is replaced, and each case states its own body. */
+  function planOf(body: string, declarations = DECLARATIONS): string {
+    return planFrontMatter(PLAN_ID, body, { goal_contract: "" })
+      .replace(/^goal_contract_.*$\n?/gm, "")
+      .replace("status: InProgress", `status: InProgress\n${declarations}`);
+  }
+
+  function admissionRefusal(planText: string): { code: string; message: string } {
+    try {
+      assertPlanAdmission(planText, "plan");
+    } catch (error) {
+      const candidate = error as { code?: unknown; message?: unknown };
+      if (typeof candidate?.code === "string" && typeof candidate.message === "string") {
+        return { code: candidate.code, message: candidate.message };
+      }
+      throw error;
+    }
+    throw new Error("expected a refusal");
+  }
+
+  test("a complete, owner-confirmed contract admits", () => {
+    expect(() => assertPlanAdmission(planOf(CONTRACT), "plan")).not.toThrow();
+  });
+
+  test("a missing contract part refuses with its stable code and the correction", () => {
+    const refusal = admissionRefusal(planOf(CONTRACT.replace("### Non-goals\n", "")));
+    expect(refusal.code).toBe("coordination.invalid-input");
+    expect(refusal.message).toContain("lint.plan.goal-contract.part");
+    expect(refusal.message).toContain("### Non-goals");
+    expect(refusal.message).toContain("fix:");
+  });
+
+  test("a missing declaration refuses through the same result", () => {
+    const declarations = DECLARATIONS.split("\n")
+      .filter((line) => !line.startsWith("goal_contract_confirmation:"))
+      .join("\n");
+    const refusal = admissionRefusal(planOf(CONTRACT, declarations));
+    expect(refusal.message).toContain("lint.plan.frontmatter.missing");
+    expect(refusal.message).toContain("goal_contract_confirmation");
+  });
+
+  test("a revision the owner has not confirmed refuses naming the renewal", () => {
+    const declarations = DECLARATIONS.replace("goal_contract_revision: r1", "goal_contract_revision: r2");
+    const refusal = admissionRefusal(planOf(CONTRACT, declarations));
+    expect(refusal.message).toContain("lint.plan.goal-contract.stale");
+    expect(refusal.message).toContain("goal_contract_confirmed_revision: r2");
+  });
+
+  test("renewal advances both revisions and admits", () => {
+    const declarations = DECLARATIONS.replace("goal_contract_revision: r1", "goal_contract_revision: r2").replace(
+      "goal_contract_confirmed_revision: r1",
+      "goal_contract_confirmed_revision: r2",
+    );
+    expect(() => assertPlanAdmission(planOf(CONTRACT.replace("| AC-1 | r1 |", "| AC-1 | r2 |"), declarations), "plan")).not.toThrow();
   });
 });

@@ -27,7 +27,7 @@ The primary coordinator runs context-dependent workspace/task-brief/review-packa
    ```
 
    All paths absolute; `planFile`/`sddDir` must resolve inside the control harness; `featureCwd` must be the assigned feature worktree on `workingBranch`. The declared control root is authoritative — never re-inferred from the feature cwd, and it must canonicalize to the Git-derived main worktree root (a delivery or foreign checkout is refused, not redirected).
-3. `mstar sdd task-brief <plan-file> <N> --context "$SDD_DIR/context.json"` — bound producer: validates the artifact destination **before** mkdir/write and prints the absolute brief path (`{SDD_DIR}/task-N-brief.md`); the brief opens with its own front matter (`plan_id`, `task`, and the task's `files`), then the verbatim task slice.
+3. `mstar sdd task-brief <plan-file> <N> --context "$SDD_DIR/context.json"` — bound producer: validates the artifact destination **before** mkdir/write and prints the absolute brief path (`{SDD_DIR}/task-N-brief.md`); the brief opens with its own front matter (`plan_id`, `task`, `goal_contract_revision` and `satisfies` — the revision the plan front matter declares, whose confirmation the admission checks against `goal_contract_confirmed_revision`, and the criterion ids the task's `Satisfies:` line names — and the task's `files`), then the verbatim task slice. A task block with no visible `Satisfies:` line, or a plan declaring no `goal_contract_revision`, is refused before any write, naming the task number or the missing declaration.
 4. Record `BASE_SHA` (`BASE_SHA=$(git -C "$FEATURE_CWD" rev-parse HEAD)` before dispatch). For dependent tasks, first satisfy `mstar-sdd` § Ready-task scheduling: PM serially integrates reviewed prerequisite commits and records their ancestry in this base. Include those commit/base IDs and the check result in the handoff; review approval alone is insufficient.
 5. Dispatch implementer with:
    - One line scene-setting (where task fits)
@@ -50,7 +50,7 @@ Implementer writes full report to `task-N-report.md` — its own output, and an 
 
 ## Verification evidence
 
-Choose evidence from the actual diff, not the file extension. Scope limits → `mstar-harness-core` § 定向执行与验证边界.
+Choose evidence from the actual diff, not the file extension. Scope limits → `mstar-harness-core` § 定向执行与验证边界. Every round names the criterion id(s) it evidences and each criterion's declared evidence type (from the task's `Satisfies:` ids and the plan's criterion rows), so acceptance maps AC → goal item → evidence type without inference.
 
 - **Executable logic**: report the affected test file(s), exact command/selector and actual output; bug fixes include the reproduction red/green evidence. No `Verification mode` is needed for this test triple.
 - **Non-executable documentation or prompt/skill policy**: use `Verification mode: scoped-check` with real scoped static or before/after observable evidence. This mode cannot exempt executable code, configuration logic or executable snippets from corresponding tests. Mixed changes retain executable test evidence and do not claim a scoped-check exemption for the task.
