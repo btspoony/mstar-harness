@@ -27,7 +27,6 @@ export type Tone = (typeof TONES)[number];
 
 /** Issue severity, most severe first — also the residual panel's row order. */
 export const SEVERITIES = ["critical", "high", "medium", "low", "nit"] as const;
-export type SeverityLiteral = (typeof SEVERITIES)[number];
 
 /**
  * Issue disposition vocabulary; everything but `open` is terminal.
@@ -38,11 +37,9 @@ export type SeverityLiteral = (typeof SEVERITIES)[number];
  * import the engine by value (it would pull SQLite into both bundles).
  */
 export const DISPOSITIONS = ISSUE_DISPOSITION_VALUES;
-export type DispositionLiteral = (typeof DISPOSITIONS)[number];
 
 /** Issue kinds, in the order the filter offers them. */
 export const ISSUE_KINDS = ["bug", "risk", "improvement", "request", "decision", "review-obligation"] as const;
-export type IssueKindLiteral = (typeof ISSUE_KINDS)[number];
 
 /**
  * Plan status buckets, in board order. `Blocked` is its own bucket, never folded
@@ -121,7 +118,6 @@ export function lifecycleTone(lifecycle: string): Tone {
   }
 }
 
-/** Milestone status → tone: delivered is success, dropped is terminal. */
 /**
  * The prototype's own three: `active -> active` (accent dot), `planned -> todo` (neutral
  * dot), `delivered -> done` (success dot). The tone words are the CSS classes, not a
