@@ -1347,7 +1347,12 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         // the revisions they are compared with - under another type the file would
         // be read for nothing and the run would answer for no comparison at all.
         // see skills/mstar-sdd/references/file-handoffs.md § Visual evidence
-        const planArg = input.plan?.trim() === "" ? undefined : input.plan;
+        // why: an explicitly empty --plan would otherwise fall back to the
+        // structural-only check, so the run would answer for no comparison the
+        // caller asked for.
+        // see skills/mstar-sdd/references/file-handoffs.md § Visual evidence
+        if (input.plan !== undefined && input.plan.trim() === "") throw new SddScriptError("usage: lint --plan <plan-file> --type report - --plan was supplied with no path; pass a non-empty plan path with --type report, or omit --plan for the structural check alone", 2);
+        const planArg = input.plan;
         if (planArg !== undefined && forced !== "report") throw new SddScriptError(`usage: lint --plan <plan-file> pairs with --type report, got ${forced === undefined ? "no --type" : `--type ${forced}`}; pass --type report with the task report target, or drop --plan`, 2);
         const profile = (input.profile ?? "generic").trim().toLowerCase();
         if (profile !== "generic" && profile !== "mstar") throw new SddScriptError(`usage: lint --profile must be generic | mstar, got ${JSON.stringify(input.profile)}`, 2);

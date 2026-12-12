@@ -667,6 +667,20 @@ describe("lint --type report --plan", () => {
     expect(result.message).toContain("--type report");
   });
 
+  test("an explicitly empty --plan is a usage error rather than a structural run", async () => {
+    for (const plan of ["", "   "]) {
+      const result = await withTree(
+        { "task-1-report.md": REPORT },
+        (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan }),
+      );
+      expect(result.status).toBe("usage");
+      if (result.status !== "usage") throw new Error(`expected a usage envelope for ${JSON.stringify(plan)}, got ${result.status}`);
+      expect(result.exitCode).toBe(2);
+      expect(result.message).toContain("--plan");
+      expect(result.message).toContain("--type report");
+    }
+  });
+
   test("a plan declaring no contract revision is refused instead of comparing nothing", async () => {
     const result = await withTree(
       { "task-1-report.md": REPORT, "plan.md": `${HEADER}prototype_revision: p1\n---\n` },

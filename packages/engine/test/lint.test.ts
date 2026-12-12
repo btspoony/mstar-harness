@@ -1591,6 +1591,40 @@ Check result: exit 0; the changed rule and referenced boundary are present.
       "lint.sdd-evidence.scenario-contract-revision-stale",
     ]);
   });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The labels are presentation, so a lowercased
+  // record is read as the same record rather than ignored as prose.
+  const lowercaseLabels = (report: string): string =>
+    report.split("\n").map((line) => {
+      const label = /^(Scenario|Criterion|Contract revision|Prototype revision|Contract result|Prototype result|Artifact):/.exec(line);
+      return label === null ? line : `${label[1]!.toLowerCase()}:${line.slice(label[1]!.length + 1)}`;
+    }).join("\n");
+
+  test("a scenario block whose labels are all lowercase is validated, not ignored", () => {
+    const lower = lowercaseLabels(scenarioBlock);
+    expect(assertSddTddTriple(lower)).toEqual({ ok: true, violations: [] });
+    const absent = lower.replace("artifact: .mstar/sdd/example/evidence/task-9/home.png", "artifact: missing");
+    expect(assertSddTddTriple(absent).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-result",
+      "lint.sdd-evidence.scenario-prototype-result",
+    ]);
+  });
+
+  test("a lowercase scenario block missing a field refuses under the canonical code", () => {
+    const report = lowercaseLabels(scenarioBlock).split("\n").filter((line) => !line.startsWith("contract result:")).join("\n");
+    const result = assertSddTddTriple(report);
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-contract-result"]);
+    expect(result.violations[0]!.message).toContain("first paint");
+  });
+
+  test("a duplicate field written in another case still refuses", () => {
+    for (const [spelling, code] of [
+      ["CONTRACT RESULT: mismatch", "lint.sdd-evidence.scenario-contract-result"],
+      ["prototype REVISION: p2", "lint.sdd-evidence.scenario-prototype-revision"],
+    ] as const) {
+      expect(assertSddTddTriple(`${scenarioBlock}\n${spelling}`).violations.map((v) => v.code)).toEqual([code]);
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------
