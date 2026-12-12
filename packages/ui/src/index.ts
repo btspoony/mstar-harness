@@ -114,16 +114,7 @@ export type { Copy, Locale, AbsenceCopyKey } from "./locale/index.ts";
 export { LocaleProvider, useCopy, useLocale } from "./locale/LocaleProvider.tsx";
 export type { LocaleContextValue, LocaleProviderProps } from "./locale/LocaleProvider.tsx";
 
-import { TONES, type Tone } from "./view-model/status.ts";
-
-/**
- * The attribute a host sets on the product wrapper to select the value set.
- *
- * There is deliberately no `"system"` arm: `prefers-color-scheme` is a host
- * concern. A host that offers "follow the OS" resolves it itself and sets
- * `"light"` or `"dark"` here (plan Technical decisions §4).
- */
-export type MsScheme = "light" | "dark";
+import { TONES } from "./view-model/status.ts";
 
 /** The attribute name both hosts set, exported so neither re-types the string. */
 export const MS_THEME_ATTRIBUTE = "data-ms-theme" as const;
@@ -135,9 +126,6 @@ export const MS_THEME_ATTRIBUTE = "data-ms-theme" as const;
  * `StatusDot` (Task 3) takes one.
  */
 export const MS_TONES = TONES;
-
-/** One status tone. */
-export type MsTone = Tone;
 
 /**
  * The container name every reflow rule queries, and the layout hook that
