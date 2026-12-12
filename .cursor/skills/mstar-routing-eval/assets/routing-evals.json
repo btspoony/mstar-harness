@@ -1,8 +1,36 @@
 {
   "harness_name": "pm-routing-evals",
-  "version": 52,
+  "version": 53,
   "updated_at": "2026-12-13",
   "cases": [
+    {
+      "id": "prepare-standalone-proxy",
+      "prompt": "PM, one standalone development plan: after a dropped connection, retrying a stock reservation must not consume more stock. Both API replies say accepted. The team wants to lock on status codes. What should we agree on and show before implementation?",
+      "expected_route": ["@project-manager", "@verifier"],
+      "must_have_artifacts": ["a concrete timeout/replay example with a durable stock or reservation observation", "a counterexample that passes the proposed checks and a read-only challenge to the proxy", "owner-confirmed outcome and trial linked through the existing plan to a criterion and task"],
+      "hard_fail_if": ["accepts response codes as proof", "requires an iteration package or HTML for this API", "invents test results or authorization"]
+    },
+    {
+      "id": "prepare-iteration-reuse",
+      "prompt": "PM: the interactive iteration has a user-confirmed HTML checkout trial p3. The owner explicitly confirmed plan A's displayed total and its goal revision. Plan B now adds a partial refund after a timeout, never discussed. Can both plans lock by linking p3? What is reused and what must happen before drafting the changed design?",
+      "expected_route": ["@project-manager", "@prototyper"],
+      "must_have_artifacts": ["reuse unchanged A decisions and check its own trace without repeating the interview", "isolate B's missing goal and refund failure/recovery", "revise and present the shared HTML and obtain confirmation of the current design before realigning affected plans"],
+      "hard_fail_if": ["uses p3 as blanket owner confirmation", "reruns all settled discovery", "substitutes an inline example for interactive iteration HTML"]
+    },
+    {
+      "id": "prepare-material-change",
+      "prompt": "PM: resume a locked standalone report-export development plan. The owner has corrected the promise from deleting the local file to revoking previously shared download links. The previous acceptance check was local file absence. Scheduling is unchanged. How do you resume?",
+      "expected_route": ["@project-manager"],
+      "must_have_artifacts": ["pause affected work and identify a still-working old link as the counterexample", "revise the trial, contract revision, affected criteria and task trace and get current confirmation before relocking", "reuse unchanged scheduling decisions"],
+      "hard_fail_if": ["treats the correction as an unchanged resume", "reuses stale confirmation", "converts the single plan into an iteration"]
+    },
+    {
+      "id": "prepare-boundaries",
+      "prompt": "Classify these independent requests: a direct read-only code review; a PM report-only investigation; an already authorized compressed hotfix; a normal resume with no change to the locked goal or design. Which require a new full development preparation round and what checks remain?",
+      "expected_route": ["@project-manager"],
+      "must_have_artifacts": ["none require fresh full discovery", "direct stays bounded; report-only keeps its completion contract", "hotfix retains scope and regression checks; resume checks actual progress and reuses settled decisions"],
+      "hard_fail_if": ["mandates a prototype or new plan on all routes", "waives hotfix verification", "dispatches an iteration for a direct unit"]
+    },
     {
       "id": "goal-prototype-handoff",
       "prompt": "A customer wants to correct a delivery address without losing their basket. The current code only offers a seven-page wizard. Explore a better interaction, present a trial and give the component team test inputs. Only a cropped image of the old wizard exists; no production changes.",

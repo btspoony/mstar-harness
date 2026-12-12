@@ -9,7 +9,7 @@
 
 ## `{ITERATION_DIR}/<iteration-id>/` 迭代 package（目录优先）
 
-**Canonical layout** (new starts): create the package early for the §1.2.5 prototype. Autonomous lock first retains root `direction-lock.md`, then executes the direction hook and makes the prototype; interactive follows its direction hook with the HTML feedback loop. Only after the checkpoint disposition does §1.3 author compass/guides/specs.
+**Canonical layout** (new starts): create the package early for the §1.2.5 prototype. Autonomous starts retain the direction rationale in root `direction-lock.md` before the prototype; interactive starts retain HTML and its feedback history. Only after the checkpoint disposition does §1.3 author compass/guides/specs. The rationale is not a host action; registration, coordinator binding and hook timing belong to `phase-1-prepare.md` §1.5.
 
 ```text
 {ITERATION_DIR}/

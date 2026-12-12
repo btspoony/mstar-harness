@@ -64,6 +64,7 @@ Explore 替代、只读辅助与转包 → **`references/routing-and-long-task.m
 |-------|------|
 | `mstar-harness-core` | 入口、状态机、护栏 |
 | `mstar-use-cli` | CLI 契约 |
+| `mstar-prepare` | PM 准备单计划或迭代开发：从用户目标、原型到可证伪的验收判据 |
 | `mstar-phase-gates` | Prepare/Execute 门禁 |
 | `mstar-solution-options` | owner-choice 方案 |
 | `mstar-iteration` | 迭代生命周期 |

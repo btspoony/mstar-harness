@@ -45,6 +45,9 @@
     ],
     "dispatch": [
       "route"
+    ],
+    "prepare": [
+      "phase-gate"
     ]
   },
   "directExclusions": [
@@ -130,6 +133,7 @@
     "deep-lens": "QC deep-review lenses are requested",
     "paths": "path symbols are needed for the assignment",
     "route": "PM route selection or first dispatch",
+    "prepare": "PM prepares or materially revises a standalone or iteration development outcome, excluding compressed hotfixes",
     "dispatch": "PM first implement dispatch",
     "qc": "PM QC dispatch or findings work",
     "acceptance": "PM Acceptance",
@@ -305,6 +309,8 @@
     {"role_id":"project-manager","load_class":"task-selected","target":"references/project-manager/operating-contract.md","chapter":"Host Dispatch Rule","trigger":"route","delegation":"forbidden"},
     {"role_id":"project-manager","load_class":"task-selected","target":"references/project-manager/operating-contract.md","chapter":"PM Task Board Contract","trigger":"route","delegation":"forbidden"},
     {"role_id":"project-manager","load_class":"task-selected","target":"mstar-phase-gates","trigger":"phase-gate","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"task-selected","target":"mstar-prepare","trigger":"prepare","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"task-selected","target":"references/project-manager/routing-and-dev-allocation.md","chapter":"Goal checkpoints","trigger":"prepare","delegation":"forbidden"},
     {"role_id":"project-manager","load_class":"task-selected","target":"references/project-manager/operating-contract.md","chapter":"Phase Gates","trigger":"phase-gate","delegation":"forbidden"},
     {"role_id":"project-manager","load_class":"task-selected","target":"references/project-manager/operating-contract.md","chapter":"Phase Routing Pre-Flight","trigger":"phase-gate","delegation":"forbidden"},
     {"role_id":"project-manager","load_class":"task-selected","target":"mstar-artifacts","trigger":"dispatch","delegation":"forbidden"},

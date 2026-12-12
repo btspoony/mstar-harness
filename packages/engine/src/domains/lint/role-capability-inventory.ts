@@ -60,6 +60,7 @@ export const CAPABILITY_TRIGGER_FACTS: Readonly<Record<string, string>> = {
   "deep-lens": "QC deep-review lenses are requested",
   paths: "path symbols are needed for the assignment",
   route: "PM route selection or first dispatch",
+  prepare: "PM prepares or materially revises a standalone or iteration development outcome, excluding compressed hotfixes",
   dispatch: "PM first implement dispatch",
   qc: "PM QC dispatch or findings work",
   acceptance: "PM Acceptance",
@@ -133,6 +134,8 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
     { target: "references/project-manager/operating-contract.md", chapter: "Host Dispatch Rule", trigger: "route" },
     { target: "references/project-manager/operating-contract.md", chapter: "PM Task Board Contract", trigger: "route" },
     { target: "mstar-phase-gates", trigger: "phase-gate" },
+    { target: "mstar-prepare", trigger: "prepare" },
+    { target: "references/project-manager/routing-and-dev-allocation.md", chapter: "Goal checkpoints", trigger: "prepare" },
     { target: "references/project-manager/operating-contract.md", chapter: "Phase Gates", trigger: "phase-gate" },
     {
       target: "references/project-manager/operating-contract.md",

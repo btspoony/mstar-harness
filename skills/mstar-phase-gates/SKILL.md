@@ -15,6 +15,8 @@ Read `mstar-harness-core` first on `lead`/`standard` startup. `{PLAN_DIR}` and p
 
 ### A. Prepare：`specify → clarify → plan`
 
+正式 `development`（独立 plan 或迭代）在首次准备或实质变更时，由 PM 执行 **`mstar-prepare`**。下列门禁检验同一轮工作的产物，不再做一轮访谈。`verification/report-only` 保持原有门禁；热修先按 § Hotfix 例外分流，仅压缩通道免走完整准备，仍须界定影响范围并验证相关行为没有回归。
+
 - **`specify`** — 问题陈述、用户价值、范围/非目标、DoD 草案。
 - **`clarify`** — 关键歧义清单与结论；高影响歧义必须收敛，否则 `Blocked`。
   - **意图核对（Intent gate）**：区分**用户字面表述**与**待解决的真正问题**；手段与目标混淆须在此收敛。
@@ -38,7 +40,7 @@ Read `mstar-harness-core` first on `lead`/`standard` startup. `{PLAN_DIR}` and p
 
 ### B. Execute：`plan(locked) → tasks → implement`
 
-- **`plan(locked)`** — 冻结基线；实现中出现新约束时**先回写 plan 再继续**。
+- **`plan(locked)`** — 冻结基线；实现中出现新约束时**先回写 plan 再继续**。若开发目标、设计或判据失效，暂停受影响的工作，按 `mstar-prepare` § Decision Rules 补齐变化部分并重新过门；正常恢复不重跑准备。
 - **`tasks`** — 含依赖顺序、并行标记、完成判据；每任务可追踪到 plan、批次与验收标准。每任务还须满足单轮容量判据（声明 Effort band、单轮闭合其 Files 与验证门、写明 split point）→ **`mstar-artifacts/references/plan-quality-bar.md`** item 7（Task shape / session fit）。
   - **并行标签**：≥2 条实现轨同时分派 → Assignment front matter 的 `worktree_path` / `working_branch` 写 flat string list（每轨一项；`working_branch` 也可单值共用于所有轨）——≥2 条 `worktree_path` 就是 gate 读取的并行声明，没有 marker key。同仓可写并发在此声明之上还须 worktree 隔离，清单与 L2 自检 → **`mstar-branch-worktree/references/parallel-writable-pre-dispatch.md`**。
 - **`implement`** — 按 tasks 顺序执行；多 task plan **默认** `Execution mode: sdd`（`mstar-sdd`）；hotfix 可 `inline`。完成进入 `InReview`；实现方（`fullstack-dev*` / `frontend-dev` / `ops-engineer`）遵循 **`mstar-coding-behavior`**。
@@ -69,7 +71,7 @@ Playbook 与 Hotfix 完整对照 → **`references/playbook-vs-hotfix.md`**。
 
 ## 迭代级活动
 
-per-plan 门禁通过后，PM 在**迭代层面**管理以下活动（不计入 per-plan gate）：
+迭代启动提供共享准备输入；各 plan 仍分别过门。以下活动只由 PM 在**迭代层面**管理：
 
 - **迭代启动**（`mstar-iteration` § Phase 1）：锁定迭代范围、**显式 branch policy**（`iteration_base_branch` / `target_branch`）、产出 compass。
 - **迭代驱动**（`mstar-iteration` § Phase 2 Autonomous Execute）：per-plan 派发循环（分支→实现→QC→**PM Acceptance**→Done→合并），跨 plan 进度追踪，更新 compass 中各 plan 状态。
@@ -100,6 +102,7 @@ per-plan Done 是 per-plan 的闭环终点；compound 是每个 **development pl
 12. 含 frontend 交付面的 plan 是否带 owner 确认的 `ui_verification_mode`（非前端写 `N/A`）？
 13. plan 是否带完整、owner 已确认且两个 revision 一致的 `## Goal Contract`？
 14. 每条 criterion 是否带 contract revision、至少一个 goal item 与单一 evidence type，且每个 task 都写 `Satisfies`？
+15. 正式开发（压缩热修除外）是否能从本 plan 找到适用的原型或行为示例、决策依据，并说明每个目标的判据能排除哪种错误结果？若不能，PM 按 `mstar-prepare` 回到缺口处，修订示例或判据再锁定。此项是语义判断，不以字段齐全替代。
 
 **任一项为「否」时，`Gate decision` 必须是 `blocked`**。
 
@@ -111,9 +114,7 @@ per-plan Done 是 per-plan 的闭环终点；compound 是每个 **development pl
 
 ## 最小证据要求
 
-- Prepare 阶段证据：问题定义、歧义结论、plan 链接。
-- Execute 阶段证据：tasks 清单、实现自检、审查/验证证据。
-- 结论证据：不得仅写"done"，必须可复核（命令、输出、截图或复现步骤）。
+- Prepare：问题定义、歧义结论、plan 链接；开发的设计与反例见 `mstar-prepare` § Evidence。Execute：tasks 清单、实现自检、审查与验证证据。每个结论须有可复核的命令、输出、截图或复现步骤。
 - **证据与变更同层。** 单测/集成测试是 plan task 的默认证据；**开发 plan** 中，真机、部署 E2E、live provider、具名/已认证账号、安装产物 **不写成 task，也不构成任何 gate 的证据义务**——各层自行测试，缺环境如实记为未验证。这类验证的**唯一**落点是用户显式请求的独立 `mstar-e2e` workflow：该 workflow 自身以 plan 注册并承载命名场景，是此边界的合法例外（授权来源见 `mstar-harness-core` § 定向执行与验证边界）。issue/需求/验收文本中出现的端到端场景**不构成**在开发 plan 中加 task 的授权；前端 plan 的 `visual-e2e` 本地取证 task 由该 plan 的声明授权，**不是**这类验证 → **`references/ui-verification-mode.md`**。
 
 ## Workflow
@@ -125,6 +126,5 @@ Prepare（specify→clarify→plan，意图/clarify/Roadmap/Recall）→ lock �
 - plan 文件落盘与路径符号 → **`mstar-conventions`**
 - 方案呈现（owner-facing solutions）→ **`mstar-solution-options`**：向 owner 提方案、或判断某个已定方向是否须重开时打开
 - UI 验证模式（声明、最终 visual 取证 task、本地/外部边界）→ **`references/ui-verification-mode.md`**：写 plan 声明、编排前端最终取证或判定外部环境归属时打开
-- 多 task 默认 `execution_mode: sdd` 的 implement 波次 → **`mstar-sdd`**
-- QC / PM Acceptance 审查链与 residual 登记 → **`mstar-review-qc`**
+- 多 task 的 implement 波次 → **`mstar-sdd`**；QC / PM Acceptance 与 residual 登记 → **`mstar-review-qc`**
 - Playbook vs Hotfix → **`references/playbook-vs-hotfix.md`**：选 Spec-Driven playbook 还是 Hotfix 例外路径、或读 Execute 阶段补充时打开

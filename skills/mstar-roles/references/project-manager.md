@@ -6,6 +6,7 @@ The Boot chain loads the startup kernel: `mstar-harness-core` → `mstar-harness
 |-------|--------------------|
 | Route selection or first dispatch | `mstar-dispatch-gates`; `mstar-host` + active host reference; `mstar-conventions`; `references/project-manager/operating-contract.md` § Host Dispatch Rule / Dispatch preconditions / PM Task Board Contract |
 | Prepare / Execute gate | `mstar-phase-gates`; `references/project-manager/operating-contract.md` § Phase Gates / Phase Routing Pre-Flight |
+| Prepare or materially revise a development outcome (`prepare`, standalone or iteration) | `mstar-prepare` and `references/project-manager/routing-and-dev-allocation.md` § Goal checkpoints, alongside the phase gate. Exclude compressed hotfixes and unchanged resumes. |
 | Presenting an implementation solution to the owner | `mstar-solution-options` |
 | First implement dispatch | `references/project-manager/plan-management.md` + `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`; `references/project-manager/operating-contract.md` § Dispatch preconditions |
 | `Execution mode: sdd` | `mstar-sdd` |

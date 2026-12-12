@@ -13,7 +13,7 @@
 | **知识 README（散文）** | `.agents/knowledge/README.md`（或 `{KNOWLEDGE_DIR}` 下同名文件；可选导览散文；**不是**登记索引 — 见下） | `mstar-knowledge`（散文指向；**不再**维护索引行） |
 | **主 plan** | `.mstar/plans/<plan-id>-<name>.md`（gitignored；authored artifact，非执行状态权威） | PM / `mstar-artifacts` |
 | **Review bundle (QC / PM Acceptance raw reports)** | `{HARNESS_DIR}/sdd/<plan-id>/review/` (gitignored) | `mstar-sdd`, `mstar-review-qc`, primary `project-manager` |
-| **SDD scratch** | `{HARNESS_DIR}/sdd/<plan-id>/`（gitignored；含 per-task handoff 与 `review/` bundle） | `mstar-sdd` |
+| **Plan workspace** | `{SDD_DIR}/`（gitignored；per-task handoff、`review/` bundle；独立开发 plan 的外置原型放 `prototypes/`，短示例可直接写入主 plan） | `mstar-sdd`, `mstar-prepare` |
 | **status.json (legacy root)** | `{HARNESS_DIR}/status.json` (gitignored; read-only history; no live writer) | No live writer |
 | **workflow snapshot (legacy)** | `{WORKFLOW_DIR}/<id>/snapshot.json` (gitignored; read-only history; no live writer) | No live writer |
 | **workflow notes log** | `{WORKFLOW_DIR}/<id>/notes.jsonl` (gitignored; plain append-only notes, repeated IDs allowed, not accepted-operation authority) | `mstar-artifacts`, `mstar-iteration` |
