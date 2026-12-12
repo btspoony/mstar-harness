@@ -1137,8 +1137,8 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
         );
         continue;
       }
-      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The record's inline-code formatting is presentation,
-      // so the named revision is compared with the declared one as the same value.
+      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Inline-code formatting is presentation, so every
+      // value a record carries is compared as written: revisions against the plan, the artifact and results against the enum.
       if (expected === "" || inlineCodeValue(expected) === inlineCodeValue(value)) continue;
       violations.push(
         violation(
@@ -1150,7 +1150,7 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
     }
     for (const name of SCENARIO_RESULT_FIELDS) {
       const values = record.fields.get(name) ?? [];
-      if (values.length === 1 && (SCENARIO_RESULTS as readonly string[]).includes(values[0]!)) continue;
+      if (values.length === 1 && (SCENARIO_RESULTS as readonly string[]).includes(inlineCodeValue(values[0]!))) continue;
       violations.push(
         violation(
           "medium",
@@ -1159,12 +1159,12 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
         ),
       );
     }
-    if (record.fields.get("Artifact")?.[0] !== "missing") continue;
+    if (inlineCodeValue(record.fields.get("Artifact")?.[0] ?? "") !== "missing") continue;
     // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A prototype change resets both results to
     // missing; a capture whose artifact is absent matched neither baseline, so a remaining match is stale.
     for (const name of SCENARIO_RESULT_FIELDS) {
       const value = record.fields.get(name)?.[0];
-      if (value === undefined || value === "missing") continue;
+      if (value === undefined || inlineCodeValue(value) === "missing") continue;
       violations.push(
         violation(
           "medium",

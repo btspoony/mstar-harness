@@ -1555,6 +1555,24 @@ Check result: exit 0; the changed rule and referenced boundary are present.
     }
   });
 
+  test("an inline-code Artifact: missing refuses a remaining match", () => {
+    const missing = scenarioBlock.replace("Artifact: .mstar/sdd/example/evidence/task-9/home.png", "Artifact: `missing`");
+    expect(assertSddTddTriple(missing).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-result",
+      "lint.sdd-evidence.scenario-prototype-result",
+    ]);
+    expect(assertSddTddTriple(missing.replaceAll(": match", ": `missing`"))).toEqual({ ok: true, violations: [] });
+  });
+
+  test("inline-code results name the same accepted values as bare ones", () => {
+    for (const field of ["Contract result", "Prototype result"] as const) {
+      for (const value of ["match", "mismatch", "missing"]) {
+        const report = scenarioBlock.split("\n").map((line) => (line.startsWith(`${field}:`) ? `${field}: \`${value}\`` : line)).join("\n");
+        expect(assertSddTddTriple(report)).toEqual({ ok: true, violations: [] });
+      }
+    }
+  });
+
   test("marking the results missing does not resolve a stale revision", () => {
     const missing = scenarioBlock.replaceAll(": match", ": missing");
     expect(assertSddTddTriple(missing, { contractRevision: "r2", prototypeRevision: "p1" }).violations.map((v) => v.code)).toEqual([
