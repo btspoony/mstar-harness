@@ -20,8 +20,7 @@
         "mstar-roles",
         "mstar-host",
         "mstar-dispatch-gates",
-        "mstar-phase-gates",
-        "mstar-prepare"
+        "mstar-phase-gates"
       ],
       "standardTag": "implicit",
       "roleOwnedOnly": false
@@ -56,8 +55,7 @@
     "mstar-roles",
     "mstar-host",
     "mstar-dispatch-gates",
-    "mstar-phase-gates",
-    "mstar-prepare"
+    "mstar-phase-gates"
   ],
   "leadRoleId": "project-manager",
   "sharedFamilies": [

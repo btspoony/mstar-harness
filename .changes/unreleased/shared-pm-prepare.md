@@ -1,6 +1,6 @@
 ---
 category: Changed
-packages: root, engine
+packages: root, engine, opencode, opencode-v2, dsh, omp
 ---
 
 - **Shared development preparation.** PMs now use `mstar-prepare` for both standalone plans and iterations. Before implementation, show the user a trial and check what would expose a wrong result. One plan can use a behavior example; iteration plans inherit the agreed prototype and revisit only affected decisions.
