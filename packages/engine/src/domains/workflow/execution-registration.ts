@@ -288,7 +288,7 @@ export async function commitExecutionRegistration(
     // lifecycle from taking the target nor makes the registration ambiguous;
     // it is refused only when a plan lifecycle already owns that target. Two
     // iterations may carry the same reviewed plan row.
-    // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
+    // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md
     const planIds = plan.snapshot.plans.flatMap(rowPlanIds);
     const planOwner = tx.db.prepare(
       "select p.workflow_id as workflow_id, p.plan_id as plan_id from execution_plans p " +

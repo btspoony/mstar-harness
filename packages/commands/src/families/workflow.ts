@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { PLAN_PARALLELISM_VALUES, WORKFLOW_COMPOUND_OUTCOMES, WORKFLOW_DELIVERY_KINDS, WORKFLOW_OPERATION_CHECKOUT_PURPOSES, WORKFLOW_OPERATION_CHECKOUT_STATES } from "@mstar-harness/engine/kernel";
 import type { WorkflowCompoundOutcome, WorkflowDeliveryEvidence } from "@mstar-harness/engine/kernel";
-import { activationAttestationDocumentConstraints, activationAttestationDocumentSchema } from "../activation-attestation.js";
+import { activationAttestationDocumentConstraints } from "../activation-attestation.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { SESSION_REF_SUPPLIES, TOKEN_SUPPLIES } from "../identity-supplies.js";
 import type { CommandDefinition, CommandEnvelope, CommandRequirement, InvocationContext } from "../types.js";
@@ -372,7 +372,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
   // The object-first worktree entry composes the existing delivery-worktree and
   // checkout registration seams: one action, two declared modes, no alias for
   // either superseded id.
-  // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
+  // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md
   const worktreeRegisterInput = z.object({
     workflow: z.string().min(1),
     path: z.string().min(1),

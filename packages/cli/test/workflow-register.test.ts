@@ -14,7 +14,7 @@ import { execFileSync } from "node:child_process";
 import { receiptStable, runCli, writeFixtureRepoId, type RunResult } from "./harness";
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";
 
-const WORKFLOW_ID = "20260916-plan-cli-example"; // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — a plan workflow is named by its plan document id
+const WORKFLOW_ID = "20260916-plan-cli-example"; // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — a plan workflow is named by its plan document id
 const SESSION_ID = "registration-cli-session";
 
 function commandOutput(result: RunResult): Record<string, unknown> {
@@ -181,7 +181,7 @@ describe("mstar workflow register", () => {
         code: "plan.run.ok",
         exitCode: 0,
       });
-      // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The advisory surface retired with the register route; the suspicious
+      // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — The advisory surface retired with the register route; the suspicious
       // pair is still recorded and never blocks, which is the durable intent.
       expect(commandWarnings(result)).toBeUndefined();
       const workflows = await readWorkflows(harness);
@@ -195,7 +195,7 @@ describe("mstar workflow register", () => {
       const args = registerArgs(harness);
       args[args.indexOf("--branch-work")] = "--branch-source";
       const result = runCli(args);
-      // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The deprecated alias is gone: the parser refuses it and nothing is
+      // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — The deprecated alias is gone: the parser refuses it and nothing is
       // registered in its place.
       expect(result.exitCode).toBe(2);
       expect(commandOutput(result)).toMatchObject({ status: "usage", code: "command.invalid-input" });
@@ -210,7 +210,7 @@ describe("mstar workflow register", () => {
       const retry = runCli(registerArgs(harness));
       expect(retry.exitCode).toBe(0);
       expect(commandOutput(retry)).toMatchObject({ status: "ok", code: "plan.run.ok" });
-      // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The served replay is the same recorded operation, marked as a replay.
+      // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — The served replay is the same recorded operation, marked as a replay.
       const retryData = commandOutput(retry).data as { registration: { operationId: string }; binding: { replayed: boolean } };
       const firstData = commandOutput(first).data as { registration: { operationId: string } };
       expect(retryData.binding.replayed).toBe(true);
@@ -307,7 +307,7 @@ describe("mstar workflow register", () => {
       const args = registerArgs(harness);
       args.splice(2, 0, "--plan-title", "Contradictory title");
       const result = runCli(args);
-      // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The plan document is the only title authority now: no flag can override it.
+      // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — The plan document is the only title authority now: no flag can override it.
       expect(result.exitCode).toBe(2);
       expect(commandOutput(result)).toMatchObject({ status: "usage", code: "command.invalid-input" });
     });
@@ -322,7 +322,7 @@ describe("mstar workflow register", () => {
         else noBranches.push(args[i]!);
       }
       const result = runCli(noBranches);
-      // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The successor derives the branch anchors from the checkout instead of
+      // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — The successor derives the branch anchors from the checkout instead of
       // demanding them: the registration still lands, with recorded anchors.
       expect(result.exitCode).toBe(0);
       const workflows = await readWorkflows(harness);
@@ -358,7 +358,7 @@ describe("mstar workflow register", () => {
         delivery_kind: "verification/report-only",
         completion_policy: "acceptance report at plans/20260916-plan-verify/report.md",
       });
-      // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The successor derives the delivery anchors from the checkout even for
+      // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — The successor derives the delivery anchors from the checkout even for
       // report-only registration.
       expect(workflow.state.branch).toEqual({ base: "main", work: "main", target: "main" });
     });
@@ -377,7 +377,7 @@ describe("mstar workflow register", () => {
 
   test("hostile workflow id is rejected by the shared id guard", async () => {
     await setupHarness((harness) => {
-      // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The plan document names the workflow: a hostile declared id must be
+      // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — The plan document names the workflow: a hostile declared id must be
       // refused by the shared guard before any path is derived from it.
       writeFileSync(join(harness, "plans", "hostile.md"), planFrontMatter("../escape", "# Hostile plan\n"));
       const result = runCli([

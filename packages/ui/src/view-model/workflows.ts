@@ -128,10 +128,6 @@ export type WorkflowFilters = {
 
 export const DEFAULT_WORKFLOW_FILTERS: WorkflowFilters = { status: "", type: "", q: "" };
 
-export function isDefaultWorkflowFilters(filters: WorkflowFilters): boolean {
-  return filters.status === "" && filters.type === "" && filters.q.trim() === "";
-}
-
 export type WorkflowListModel = {
   rows: Resolved<readonly WorkflowRow[]>;
   /** The store's unpaged count — never the page length. */

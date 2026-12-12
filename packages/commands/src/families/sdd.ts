@@ -54,7 +54,7 @@ type SddInput = {
   taskReview?: TaskReviewPolicy;
 };
 const verbs = ["workspace", "task-brief", "review-package", "check-context", "checkpoint", "resume"] as const;
-// see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md §1 — a verb publishes only the fields it consumes; a sibling verb's field is refused by admission instead of being stripped silently.
+// see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md §1 — a verb publishes only the fields it consumes; a sibling verb's field is refused by admission instead of being stripped silently.
 const inputSchemas: Record<(typeof verbs)[number], z.ZodType<SddInput>> = {
   workspace: z.object({ planId: nonBlank, controlRoot: z.string().optional() }).strict() as z.ZodType<SddInput>,
   "task-brief": z.object({ planFile: nonBlank, taskNumber, outfile: z.string().optional(), context: absolutePath.optional() }).strict() as z.ZodType<SddInput>,

@@ -2003,7 +2003,7 @@ export async function executeWorktreeRegister(input: WorktreeRegisterInput, cont
       operationId: applied.operationId,
       replayed: applied.replayed,
     };
-    // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — A delivery checkout continues with its verify read; an operation checkout record completes the request.
+    // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — A delivery checkout continues with its verify read; an operation checkout record completes the request.
     const next = deliverySelected
       ? [["mstar", "worktree", "verify", "--workflow", input.workflow, "--entry", "--harness", root]]
       : undefined;

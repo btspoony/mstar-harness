@@ -1,4 +1,4 @@
-/** see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md —
+/** see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md —
  * CLI `mstar harness paths` — {HARNESS_DIR} + {SPECS_DIR} + {WORKFLOW_DIR} +
  * {PROJECT_DIR} resolution wrapper.
  *
