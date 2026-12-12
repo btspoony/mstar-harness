@@ -6,8 +6,9 @@ import { findingsCleanupGate } from "@mstar-harness/engine/collaboration";
 import { WORKFLOW_DELIVERY_KINDS, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { ExecutionIdentity, WorkflowSnapshot } from "@mstar-harness/engine/kernel";
 import { assertPlanAdmission, canonicalRegisteredPlanPath, decodeExecutionSessionRef, derivePlanRegistration, executionContextFor, isMissingPlanDocumentError, lookupRegistrationRetry, readRegistrationIntent, readExecutionAuthority, readExecutionCleanupState, readExecutionPlanAdmission, readExecutionState, readLatestTransitionReceipt, readOperationReceipt } from "@mstar-harness/engine/workflow";
-import type { DerivedPlanRegistration } from "@mstar-harness/engine/workflow";
+import type { DerivedPlanRegistration, RegistrationRetryLookup } from "@mstar-harness/engine/workflow";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
+import { engineErrorFacts } from "./family-refusal.js";
 import { executeWorkflowNoteCoverage } from "./execution-ledgers.js";
 import { executeSessionRecover } from "./session.js";
 import { authorityRecoveryHint, executeStatusWorkflowClose } from "./status.js";
@@ -425,25 +426,39 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
             }) satisfies ExecutionIdentity,
             context,
           );
-          const retry = await lookupRegistrationRetry(
-            executionContextFor({ harnessDir: resolved.root }, identity, { allowUnsetSessionId: true }),
-            {
-              actor: intent.actor,
-              operationId: input.operation,
-              workflow: {
-                kind: "plan",
-                workflowId: stored.workflowId,
-                options: {
-                  ...recorded,
-                  ...(input.deliveryKind === undefined ? {} : { deliveryKind: input.deliveryKind }),
-                  ...(input.branchBase === undefined ? {} : { branchBase: input.branchBase }),
-                  ...(input.branchWork === undefined ? {} : { branchWork: input.branchWork }),
-                  ...(input.branchTarget === undefined ? {} : { branchTarget: input.branchTarget }),
-                  ...(input.completionPolicy === undefined ? {} : { completionPolicy: input.completionPolicy }),
+          let retry: RegistrationRetryLookup;
+          try {
+            retry = await lookupRegistrationRetry(
+              executionContextFor({ harnessDir: resolved.root }, identity, { allowUnsetSessionId: true }),
+              {
+                actor: intent.actor,
+                operationId: input.operation,
+                workflow: {
+                  kind: "plan",
+                  workflowId: stored.workflowId,
+                  options: {
+                    ...recorded,
+                    ...(input.deliveryKind === undefined ? {} : { deliveryKind: input.deliveryKind }),
+                    ...(input.branchBase === undefined ? {} : { branchBase: input.branchBase }),
+                    ...(input.branchWork === undefined ? {} : { branchWork: input.branchWork }),
+                    ...(input.branchTarget === undefined ? {} : { branchTarget: input.branchTarget }),
+                    ...(input.completionPolicy === undefined ? {} : { completionPolicy: input.completionPolicy }),
+                  },
                 },
               },
-            },
-          );
+            );
+          } catch (error) {
+            const facts = engineErrorFacts(error);
+            if (facts.code === undefined) throw error;
+            const message = error instanceof Error ? error.message : String(error);
+            // Only the request contract's own rejection is the caller's bad flag; any other coded engine error keeps its code and message.
+            // see packages/engine/src/domains/workflow/execution-registration-request.ts (validateRegistrationRequest)
+            if (facts.code !== "coordination.invalid-input") {
+              return refused(id, facts.code, message, "Wait for the reported condition to clear, then retry mstar plan run --plan-file <absolute-plan.md> --operation <committed-operation-id>.", facts.details);
+            }
+            return refused(id, facts.code, message,
+              "Correct or omit the invalid explicit delivery flag (--delivery-kind, --branch-base, --branch-work, --branch-target, --completion-policy), then retry mstar plan run --plan-file <absolute-plan.md> --operation <committed-operation-id>.");
+          }
           if (retry.kind === "conflict") return conflict("its caller, delivery facts or plan row changed");
           if (retry.kind === "absent") {
             const code = errorCodeOf(error) ?? "workflow.register.title-constraint";
