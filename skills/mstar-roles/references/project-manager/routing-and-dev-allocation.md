@@ -1,7 +1,6 @@
 # Project Manager Routing & Dev Allocation Reference
 
-This reference is an extension of `references/project-manager.md`.
-Use it when PM needs detailed routing/developer allocation decisions beyond the minimal gate checks.
+Use this extension of `references/project-manager.md` for detailed routing and developer allocation.
 
 ## Route Conflict Priority (Primary Route)
 
@@ -23,6 +22,15 @@ When multiple routes apply, set one `Primary` route in Assignment and treat othe
 - Medium: 1-2 modules, adds API/page/major workflow
 - Small: limited file set, micro UI/config update
 - Hotfix: urgent production issue requiring fastest safe path
+
+## Goal checkpoints
+
+At framing, prototype revision, criterion selection and delivery ask: **what could pass here while the user's task still fails?** Use the following specialists when the question is live, not a standing pair of extra gates.
+
+- For an open experience decision, default to `prototyper` before coding. Supply the user situation, intended change, non-goals, constraints, current design and feedback, permitted medium and write scope. Request a trial; give its revision and test inputs to the implementer. Product-manager owns requirements, architect the normative document. Iteration drafting and host restrictions → `mstar-iteration/references/phase-1-prepare.md` §1.2.5.
+- Use `verifier` when the promise is ambiguous, a proposal changes the journey, automation may prove a proxy, evidence conflicts, or independent judgment is requested. For an advisory round send the original request and confirmed corrections, current goal/criterion IDs, the candidate and relevant observations. Ask for one concrete counterexample or the evidence excluding it. Reuse sufficient automatic checks; skip discretionary review when no material doubt remains.
+- Use `design-system` for prototype handoff or visual judgment and `ui` for tokens. For an authorized single prototype write, assign `prototyper` with `execution_mode: inline` and exact targets. For ignored iteration-package files only, use `write_domain: control` and `control_write_paths` per `mstar-branch-worktree`. Never bypass Plan limits.
+- Assign `verifier` read-only (`task_category: logic`, `task_budget`, omit `execution_mode` and review outputs). Send a design mismatch to the prototype owner, an evidence gap to the producer and a product failure to the implementer. Reopen a changed goal with the owner; recheck only affected claims. Blind requests → `references/project-manager/acceptance.md` § Independent product evidence.
 
 ## Dev Allocation Rules
 
@@ -50,7 +58,7 @@ When **>=2 independent** backend/fullstack units exist (on the task board or acr
 
 ### When `frontend-dev` is required
 
-- Task category is `visual`, or acceptance depends on page/component/interaction/a11y/frontend performance.
+- Production implementation is `visual` or depends on page/component/interaction/a11y/frontend performance. A prototype trial or read-only goal check is not a production assignment.
 - UI-bearing fullstack work defaults to split ownership (`frontend-dev` for UI, `fullstack-dev` for API/domain).
 
 ### When `fullstack-dev-2` is required (concurrent dual-track)
@@ -63,17 +71,11 @@ Use a second implementation track when **any** applies:
 
 ### `single-stream` clarification
 
-`Dev routing: single-stream` means no concurrent multi-write dev tracks **in this round**.
-It does **not** force all future batches to one fixed developer ID.
+`Dev routing: single-stream` excludes concurrent writers this round, not rotation across future batches.
 
 ### Allowed override to single backend-capable dev id
 
-- User explicitly locks owner
-- Module ownership / continuity on one track
-- Hotfix stop-bleeding
-- Only one active write track in this round (true dependency, not preference)
-
-Document override as `Dev owner tie-break: single id — <reason>`.
+Document `Dev owner tie-break: single id — <reason>` for an explicit owner lock, module continuity, hotfix containment or a single active write track due to a real dependency, never preference.
 
 ## Parallel Execution Rules
 
@@ -91,9 +93,6 @@ Document override as `Dev owner tie-break: single id — <reason>`.
 
 ## Quick Checklist Before Dev Dispatch
 
-- `Primary` route chosen and written
-- `Task category` matches route
-- `Dev routing` matches task board ownership
-- Parallel intent and branch/worktree policy align
+- Record the `Primary` route and matching `Task category`. Align `Dev routing` with board ownership and parallel intent with branch/worktree policy.
 - Acceptance is PM-owned for every scope → `references/project-manager/acceptance.md`; `Acceptance gate: pm-acceptance` is the fixed gate value.
 - UI-visible changes require relevant unit/component evidence mapped to ACs plus the plan's declared `ui_verification_mode` capture when set; disclose unverified real-environment behavior separately, never dispatch another acceptance role or add an automatic E2E gate.

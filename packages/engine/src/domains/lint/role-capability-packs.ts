@@ -22,7 +22,7 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, normalize, resolve } from "node:path";
 import type { GateResult, Severity, ValidationResult } from "../../kernel/core.js";
-import { isAuditTaskCategory } from "../../kernel/contracts.js";
+import { isAuditTaskCategory, isReadOnlyAssignmentRole } from "../../kernel/contracts.js";
 import { CANONICAL_ROLE_IDS, DEV_TRACK_PARAMS, LEAD_ROLE_ID, QC_REVIEWER_PARAMS, ROLE_MAPPING, SHARED_FAMILIES } from "./role-inventory.js";
 import {
   CAPABILITY_TRIGGER_FACTS,
@@ -241,6 +241,8 @@ export const DIRECT_REQUEST_KINDS: Readonly<
   Record<string, { roleId: string; triggers: readonly string[] }>
 > = {
   ui: { roleId: "frontend-dev", triggers: ["ui"] },
+  prototype: { roleId: "prototyper", triggers: ["design-system"] },
+  "goal-verification": { roleId: "verifier", triggers: [] },
   implementation: { roleId: "fullstack-dev", triggers: ["repo-write"] },
   architecture: { roleId: "architect", triggers: ["plan-documentation"] },
   "decision-record": { roleId: "architect", triggers: ["plan-documentation"] },
@@ -1050,6 +1052,13 @@ export function resolveAssignmentDispatch(
       "use sdd, inline, or N/A",
     );
   }
+  if (executionMode !== undefined && isReadOnlyAssignmentRole(binding.roleId)) {
+    return refuse(
+      "roles.assignment.verifier.write",
+      `execution_mode "${executionMode}" assigns implementation to the read-only verifier`,
+      "omit execution_mode for goal verification, or assign the work to an implementer",
+    );
+  }
   const qcMode = text(fields.qcMode)?.toLowerCase();
   if (qcMode !== undefined && qcMode !== "full tri-review" && qcMode !== "single") {
     return refuse(
@@ -1720,6 +1729,13 @@ export function runBoundedUnit(
   // fact; the caller's request is copied, never mutated.
   // see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md
   const suppliedTriggers = request.taskFacts.triggers ?? [];
+  if (isReadOnlyAssignmentRole(roleId) && (request.mode !== "read-only" || suppliedTriggers.includes("repo-write"))) {
+    return refuse(
+      "roles.direct.verifier.read-only",
+      "the verifier judges supplied evidence and cannot write or execute verification",
+      "use --mode read-only without the repo-write trigger; request an implementer for changes or ops-engineer for authorized environment checks",
+    );
+  }
   const taskFacts: TaskFacts =
     request.mode === "writable" && !suppliedTriggers.includes("repo-write")
       ? { ...request.taskFacts, triggers: [...suppliedTriggers, "repo-write"] }

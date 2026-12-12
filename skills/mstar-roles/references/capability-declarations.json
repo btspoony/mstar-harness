@@ -113,7 +113,7 @@
     "repo-write": "the unit writes tracked repository files",
     "phase-gate": "the Assignment carries Prepare or Execute gate fields",
     "ui": "the task involves UI work: planning, implementation, design tokens or UI review",
-    "design-system": "the round converges an implementation onto an existing baseline",
+    "design-system": "the round derives prototype test inputs, judges visual evidence or compares an implementation to a design baseline",
     "cli": "the round runs or interprets CLI commands",
     "sdd": "`Execution mode: sdd`",
     "review-audit": "the assignment runs the audit-executor or PR-review variant (`Task category: audit`, or the `pr` review variant)",
@@ -143,6 +143,16 @@
       "triggers": [
         "ui"
       ]
+    },
+    "prototype": {
+      "roleId": "prototyper",
+      "triggers": [
+        "design-system"
+      ]
+    },
+    "goal-verification": {
+      "roleId": "verifier",
+      "triggers": []
     },
     "implementation": {
       "roleId": "fullstack-dev",
@@ -224,6 +234,8 @@
   "declarations": [
     {"role_id":"project-manager","load_class":"identity-owned","target":"references/project-manager.md","delegation":"forbidden"},
     {"role_id":"product-manager","load_class":"identity-owned","target":"references/product-manager.md","delegation":"forbidden"},
+    {"role_id":"prototyper","load_class":"identity-owned","target":"references/prototyper.md","delegation":"forbidden"},
+    {"role_id":"verifier","load_class":"identity-owned","target":"references/verifier.md","delegation":"forbidden"},
     {"role_id":"architect","load_class":"identity-owned","target":"references/architect.md","delegation":"forbidden"},
     {"role_id":"code-reviewer","load_class":"identity-owned","target":"references/code-reviewer.md","delegation":"forbidden"},
     {"role_id":"fullstack-dev","load_class":"identity-owned","target":"references/fullstack-dev-shared.md","delegation":"forbidden"},
@@ -236,6 +248,8 @@
     {"role_id":"writing-specialist","load_class":"identity-owned","target":"references/writing-specialist.md","delegation":"forbidden"},
     {"role_id":"prompt-engineer","load_class":"identity-owned","target":"references/prompt-engineer.md","delegation":"forbidden"},
     {"role_id":"product-manager","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
+    {"role_id":"prototyper","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
+    {"role_id":"verifier","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
     {"role_id":"architect","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
     {"role_id":"code-reviewer","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
     {"role_id":"fullstack-dev","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
@@ -259,6 +273,10 @@
     {"role_id":"qc-specialist-3","load_class":"identity-owned","target":"references/qc-specialist/report-template.md","delegation":"forbidden"},
     {"role_id":"product-manager","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Plan and documentation","trigger":"plan-documentation","delegation":"forbidden"},
     {"role_id":"product-manager","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Audit mode","trigger":"audit-mode","delegation":"forbidden"},
+    {"role_id":"prototyper","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Plan and documentation","trigger":"plan-documentation","delegation":"forbidden"},
+    {"role_id":"prototyper","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Audit mode","trigger":"audit-mode","delegation":"forbidden"},
+    {"role_id":"verifier","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Plan and documentation","trigger":"plan-documentation","delegation":"forbidden"},
+    {"role_id":"verifier","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Audit mode","trigger":"audit-mode","delegation":"forbidden"},
     {"role_id":"architect","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Plan and documentation","trigger":"plan-documentation","delegation":"forbidden"},
     {"role_id":"architect","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Audit mode","trigger":"audit-mode","delegation":"forbidden"},
     {"role_id":"code-reviewer","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Plan and documentation","trigger":"plan-documentation","delegation":"forbidden"},
@@ -312,6 +330,21 @@
     {"role_id":"product-manager","load_class":"task-selected","target":"mstar-branch-worktree","trigger":"repo-write","delegation":"forbidden"},
     {"role_id":"product-manager","load_class":"task-selected","target":"mstar-design-md","trigger":"ui","delegation":"forbidden"},
     {"role_id":"product-manager","load_class":"task-selected","target":"mstar-solution-options","trigger":"owner-choice","delegation":"forbidden"},
+    {"role_id":"prototyper","load_class":"task-selected","target":"mstar-harness-core","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"prototyper","load_class":"task-selected","target":"mstar-dispatch-gates","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"prototyper","load_class":"task-selected","target":"mstar-host","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"prototyper","load_class":"task-selected","target":"mstar-branch-worktree","trigger":"repo-write","delegation":"forbidden"},
+    {"role_id":"prototyper","load_class":"task-selected","target":"mstar-conventions","trigger":"paths","delegation":"forbidden"},
+    {"role_id":"prototyper","load_class":"task-selected","target":"mstar-design-md","trigger":"ui","delegation":"forbidden"},
+    {"role_id":"prototyper","load_class":"task-selected","target":"mstar-design-system","trigger":"design-system","delegation":"forbidden"},
+    {"role_id":"prototyper","load_class":"task-selected","target":"mstar-solution-options","trigger":"owner-choice","delegation":"forbidden"},
+    {"role_id":"prototyper","load_class":"task-selected","target":"mstar-use-cli","trigger":"cli","delegation":"forbidden"},
+    {"role_id":"verifier","load_class":"task-selected","target":"mstar-harness-core","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"verifier","load_class":"task-selected","target":"mstar-dispatch-gates","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"verifier","load_class":"task-selected","target":"mstar-host","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"verifier","load_class":"task-selected","target":"mstar-design-md","trigger":"ui","delegation":"forbidden"},
+    {"role_id":"verifier","load_class":"task-selected","target":"mstar-design-system","trigger":"design-system","delegation":"forbidden"},
+    {"role_id":"verifier","load_class":"task-selected","target":"mstar-use-cli","trigger":"cli","delegation":"forbidden"},
     {"role_id":"architect","load_class":"task-selected","target":"mstar-harness-core","trigger":"standard","delegation":"forbidden"},
     {"role_id":"architect","load_class":"task-selected","target":"mstar-dispatch-gates","trigger":"standard","delegation":"forbidden"},
     {"role_id":"architect","load_class":"task-selected","target":"mstar-host","trigger":"standard","delegation":"forbidden"},
@@ -429,6 +462,8 @@
     {"role_id":"prompt-engineer","load_class":"task-selected","target":"mstar-skill-authoring","trigger":"skill-authoring","delegation":"forbidden"},
     {"role_id":"prompt-engineer","load_class":"task-selected","target":"mstar-use-cli","trigger":"cli","delegation":"forbidden"},
     {"role_id":"product-manager","load_class":"escalation-only","target":"role:project-manager","delegation":"forbidden"},
+    {"role_id":"prototyper","load_class":"escalation-only","target":"role:project-manager","delegation":"forbidden"},
+    {"role_id":"verifier","load_class":"escalation-only","target":"role:project-manager","delegation":"forbidden"},
     {"role_id":"architect","load_class":"escalation-only","target":"role:project-manager","delegation":"forbidden"},
     {"role_id":"code-reviewer","load_class":"escalation-only","target":"role:project-manager","delegation":"forbidden"},
     {"role_id":"fullstack-dev","load_class":"escalation-only","target":"role:project-manager","delegation":"forbidden"},

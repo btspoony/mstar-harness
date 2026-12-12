@@ -711,6 +711,14 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
 // category token is read case-insensitively, tolerating a suffix (`audit`,
 // `audit (secondary)`, `audit_secondary`) but not a longer word (`auditing`).
   const { role, reviewSeat, roundBounded } = classifyReviewOrAuditRound(fields.executeAs ?? "", fields.taskCategory ?? "");
+  if (role === "verifier" && fields.executionMode && fields.executionMode.toLowerCase() !== "n/a") {
+    violations.push(violation(
+      "high",
+      "assignment.field.verifier-execution",
+      `execution_mode "${fields.executionMode}" assigns implementation to the read-only verifier`,
+      "omit execution_mode for goal verification, or assign the work to an implementer",
+    ));
+  }
   const category = (fields.taskCategory ?? "").replace(/^[*_`"'\s]+/, "").toLowerCase();
   if (roundBounded) {
     const subject = reviewSeat ? `review seat "${role}"` : `audit round (Task category: ${category})`;

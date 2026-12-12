@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { extractFrontmatterAndBody, parseDocumentFrontmatter } from "@mstar-harness/engine/kernel";
+import { extractFrontmatterAndBody, isReadOnlyAssignmentRole, parseDocumentFrontmatter } from "@mstar-harness/engine/kernel";
 import { validateAgyAgentFile } from "../src/adapters/agy-agent-files";
 
 const adapterUrl = new URL("../src/adapters/agy.ts", import.meta.url).href;
@@ -107,7 +107,7 @@ describe("agy/agents shell corpus", () => {
       expect(parsed.subagent).toBe(true);
       expect(parsed.mainAgent).toBe(false);
       expect(parsed.model).toBe("inherit");
-      expect(parsed.tools).toEqual(["read_file", "write_file", "edit_file", "run_command"]);
+      expect(parsed.tools).toEqual(isReadOnlyAssignmentRole(roleName) ? ["read_file"] : ["read_file", "write_file", "edit_file", "run_command"]);
       expect(parsed.inheritMcp).toBeUndefined();
       expect(parsed.commandExecutionPolicy).toBeUndefined();
       expect(Array.isArray(parsed.tools) && parsed.tools.includes("send_message")).toBe(false);

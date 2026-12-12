@@ -851,10 +851,9 @@ export function classifyReviewOrAuditRound(rawRole: string, rawCategory: string)
   };
 }
 
-/** True when `roleId` is a read-only orientation role (`scout` / `explore`). */
 export function isReadOnlyAssignmentRole(roleId: string): boolean {
   const role = roleId.trim().toLowerCase();
-  return role === "scout" || role === "explore";
+  return role === "scout" || role === "explore" || role === "verifier";
 }
 
 /** Where the `enforcement` flag was declared. */

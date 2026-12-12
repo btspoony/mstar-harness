@@ -212,6 +212,8 @@ jobs:
 |----------|------|
 | `project-manager` | 路由、分派、阶段推进、证据驱动的 PM Acceptance 与唯一 Done 签署 |
 | `product-manager` | 需求、产品规划、研究 |
+| `prototyper` | 探索用户路径，制作原型，提取组件测试输入 |
+| `verifier` | 只读核对用户目标、原型还原度与证据充分性，不做 QC、不签署验收 |
 | `architect` | 架构与技术契约 |
 | `fullstack-dev` / `fullstack-dev-2` | 后端主导实现 / 第二并行轨 |
 | `frontend-dev` | UI、交互、前端性能 |

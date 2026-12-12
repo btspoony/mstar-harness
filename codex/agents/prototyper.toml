@@ -1,0 +1,3 @@
+name = "prototyper"
+description = "Morning Star Prototyper: explore alternative user journeys, build prototypes and derive design-system and test inputs, not production code."
+developer_instructions = "Use the drt skill and act as prototyper."

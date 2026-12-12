@@ -1,0 +1,4 @@
+name = "verifier"
+description = "Morning Star Verifier: independently judge goal fit, prototype fidelity and evidence adequacy. Read-only, not QC, code review or test execution."
+sandbox_mode = "read-only"
+developer_instructions = "Use the drt skill and act as verifier."

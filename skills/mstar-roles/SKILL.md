@@ -16,9 +16,7 @@ Entry / Mode / View / Boot resolution happens upstream in **`mstar-harness-core/
 5. Resume: retain loaded identity/contract only when the source hashes are unchanged; read changed / phase-required material; never reinterpret `none` as permission.
 6. Expand placeholders from role parameters before execution.
 
-The table below summarizes each role's preset menu; when a role file's preset section differs, follow the role file for that session.
-
-Exception: `project-manager` is the core orchestrator and keeps **required reading** (not a preset, never preset-gated) — see `references/project-manager.md`.
+Role files own their preset menus. The `project-manager` orchestrator has **required reading**, never preset-gated → `references/project-manager.md`.
 
 ## Role Reference Mapping
 
@@ -26,6 +24,8 @@ Exception: `project-manager` is the core orchestrator and keeps **required readi
 | --- | --- | --- |
 | `project-manager` | `references/project-manager.md` | — |
 | `product-manager` | `references/product-manager.md` | — |
+| `prototyper` | `references/prototyper.md` | — |
+| `verifier` | `references/verifier.md` | — |
 | `architect` | `references/architect.md` | — |
 | `code-reviewer` | `references/code-reviewer.md` | — |
 | `fullstack-dev` | `references/fullstack-dev-shared.md` | `role_id`, `track` |
@@ -49,6 +49,8 @@ PM-owned activation; the omission / `none` / named-preset / resume / unknown-pre
 | `qc-specialist*` | Presets: `mstar-branch-worktree`, `mstar-artifacts` (review bundle paths), `mstar-coding-behavior` (its § Evidence keep/delete rule and comment-necessity discipline); `mstar-design-md` when reviewing UI; `mstar-design-system` when judging implementation-vs-baseline differences; `mstar-use-cli` when the round runs or interprets CLI commands. Role-owned (never gated): `references/qc-specialist/` workflow/checklist/template (+ lenses on demand) |
 | `architect` | `mstar-phase-gates` (Prepare), `mstar-doc-corpus` (knowledge/specs shape), `mstar-artifacts` (plan artifacts); `mstar-solution-options` on the owner-choice action; `mstar-design-md` (creator + design intent); `mstar-knowledge` (STRATEGY.md creation/maintenance via bootstrap); `mstar-use-cli` when the round runs or interprets CLI commands |
 | `product-manager` | `mstar-phase-gates` (Prepare), `mstar-doc-corpus` (knowledge/specs); `mstar-solution-options` on the owner-choice action; `mstar-design-md` (creator + design intent); `mstar-knowledge` (STRATEGY.md creation/maintenance via bootstrap) |
+| `prototyper` | `mstar-design-system` (prototype handoff), `mstar-design-md` (UI), `mstar-branch-worktree` (writes), `mstar-conventions` (paths), `mstar-solution-options` (owner choice), `mstar-use-cli` (CLI) |
+| `verifier` | Role-owned goal and functional checks; `mstar-design-system` (visual evidence), `mstar-design-md` (UI), `mstar-use-cli` (CLI evidence). Read-only, outside L2/L3 and PM sign-off |
 | `code-reviewer` | `mstar-sdd` (task-review mode); `mstar-audit` (audit mode: full workflow); `mstar-coding-behavior` (its § Evidence keep/delete rule and comment-necessity discipline); `mstar-conventions` (paths); `mstar-use-cli` when the round runs or interprets CLI commands |
 | `ops-engineer` | `mstar-coding-behavior`, `mstar-branch-worktree`; `mstar-solution-options` on the owner-choice action; `mstar-use-cli` when the round runs or interprets CLI commands |
 | `writing-specialist` | `mstar-prose` when the deliverable's prose is judged against HEAD (on demand, never a default load); `mstar-conventions` (deliverable paths); `mstar-doc-corpus` (knowledge / specs shape), `mstar-artifacts` (plan trees); `mstar-skill-authoring` when the deliverable is a skill body; `mstar-use-cli` when the round runs or interprets CLI commands |
@@ -87,11 +89,10 @@ PM consolidated (every selection): `{SDD_DIR}/review/qc-consolidated.md` (same f
 
 ## Maintenance Rules
 
-- Edit behavior in `references/*.md`.
-- Edit role family parameters in this file.
+- Edit behavior in `references/*.md` and family parameters here.
 - Keep shared-family roles (`fullstack-dev*`, `qc-specialist*`) on one shared reference file.
 - Role references stay **identity-first**: mission / responsibilities / NEVER rules before any skill list; topic-skill loads live only in the **Skill Preset (PM-Activated)** section.
-- Add new roles by updating mapping, parameters (if needed), and adding corresponding `agents/*.md` shell.
+- Keep role mappings, engine capabilities, generated declarations and host shells in sync.
 
 ## Workflow
 
@@ -105,5 +106,4 @@ Correct structural evidence = `mstar roles validate` reports zero mapping and lo
 
 - Role bodies → `references/<role>.md`: open when this session resolves to a Morning Star role; QC methods → `references/qc-specialist/`; PM Acceptance → `references/project-manager/acceptance.md`
 - 全局角色 → `mstar-harness-core` 加载矩阵与专题 skill 索引
-
 - Explicit independent E2E/browser/device requests → `mstar-e2e` (PM orchestrates; `ops-engineer` executes; development acceptance does not trigger it).

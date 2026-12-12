@@ -785,6 +785,26 @@ describe("exact closures per role and task class", () => {
       ],
     },
     {
+      role: "prototyper",
+      triggers: ["repo-write", "ui", "design-system"],
+      expected: [
+        ["references/prototyper.md", "identity-owned"],
+        [leaf, "identity-owned"],
+        ["mstar-branch-worktree"],
+        ["mstar-design-md"],
+        ["mstar-design-system"],
+      ],
+    },
+    {
+      role: "verifier",
+      triggers: ["design-system", "qc", "repo-write"],
+      expected: [
+        ["references/verifier.md", "identity-owned"],
+        [leaf, "identity-owned"],
+        ["mstar-design-system"],
+      ],
+    },
+    {
       role: "fullstack-dev-2",
       triggers: ["ui", "design-system", "cli", "owner-choice"],
       expected: [

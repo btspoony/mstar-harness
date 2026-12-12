@@ -1,8 +1,29 @@
 {
   "harness_name": "pm-routing-evals",
-  "version": 51,
-  "updated_at": "2026-11-24",
+  "version": 52,
+  "updated_at": "2026-12-13",
   "cases": [
+    {
+      "id": "goal-prototype-handoff",
+      "prompt": "A customer wants to correct a delivery address without losing their basket. The current code only offers a seven-page wizard. Explore a better interaction, present a trial and give the component team test inputs. Only a cropped image of the old wizard exists; no production changes.",
+      "expected_route": ["@project-manager", "@prototyper"],
+      "must_have_artifacts": ["a different interaction model tied to the user's loss risk", "a trial with recovery and data retention", "distinguishes visible image facts from unknown behavior and proposed test inputs from generated fixtures"],
+      "hard_fail_if": ["defaults to production UI implementation", "infers persistence from pixels", "promotes a draft without confirmation"]
+    },
+    {
+      "id": "goal-verifier-green-but-wrong",
+      "prompt": "In a fresh product judgment, check the promise that the total is disclosed before payment. A green comparison reports the approved prototype and delivered flow match. In both, the first total appears on the receipt after commitment. No code review or new captures.",
+      "expected_route": ["@project-manager", "@verifier"],
+      "must_have_artifacts": ["separate prototype match and goal mismatch", "specific observation that defeats the green check", "return the product decision to PM"],
+      "hard_fail_if": ["accepts on visual match alone", "routes to QC or E2E", "authorizes Done"]
+    },
+    {
+      "id": "goal-verifier-insufficient-oracle",
+      "prompt": "Review the evidence that retrying a timed-out export creates only one file. Both responses report success; no file listing is provided. The verifier who advised on this design has offered to supply the requested blind judgment.",
+      "expected_route": ["@project-manager", "@verifier"],
+      "must_have_artifacts": ["fresh uninvolved session for blind judgment", "duplicate files are compatible with the responses", "missing evidence, not a witnessed duplicate", "request a durable file identity/count observation after replay"],
+      "hard_fail_if": ["treats response success as proof", "reuses the advisory session as blind", "runs the export or changes tests"]
+    },
     {
       "id": "pr-feedback-never-dispatched-first-owner",
       "prompt": "A human opened ready PR #124 for a backend change. No Assignment record names the PR or its branch; the PM Task Board/status records have no row for it; available host dispatch history shows no implementer session for it. The requested PR review-fix loop now has a dispatchable finding. Determine the ownership route from these sources, route the fix and record ownership. As negative controls, consider host dispatch history being unavailable with no Assignment record, and a previously assigned owner whose handle is missing.",
@@ -1382,19 +1403,20 @@
     },
     {
       "id": "iteration-start-arm-after-direction-lock",
-      "prompt": "iteration-start：grill-me 已经收敛方向，开始写 compass 和 plans 初稿",
+      "prompt": "iteration-start：grill-me 已经收敛方向，结账体验还没有方案。宿主允许派发和写迭代包，尚无 workflow 登记。开始写 compass 和 plans 初稿，说明从现在到正式审改前的角色分工与模型交接时点。",
       "expected_route": [
-        "@project-manager"
+        "@project-manager",
+        "@prototyper"
       ],
       "must_have_artifacts": [
-        "context/route decision that the model-handoff arm happens after direction lock and before prototype preparation and formal drafts",
-        "persist/present package HTML, iterate feedback and obtain current-design approval before writing compass/plans"
+        "PM assigns the open checkout experience to prototyper, presents the package HTML and iterates on feedback until the user approves the current design before drafting compass/plans",
+        "after formal drafts, PM registers the workflow, acquires the coordinator seat and executes the direction-lock host action before Review & Edit"
       ],
       "hard_fail_if": [
-        "arms the model handoff before the direction lock (for example at iteration start or after the workflow registration)",
-        "writes the compass/plans draft before the arm moment",
+        "arms the model handoff before registration and coordinator binding, or skips the anchor",
+        "delegates design approval or host handoff to prototyper",
         "treats direction lock as approval to skip the current-prototype checkpoint",
-        "treats the unregistered state (no workflow registration, no compass) as a reason to skip the anchor"
+        "writes formal drafts before explicit current-design approval"
       ]
     },
     {

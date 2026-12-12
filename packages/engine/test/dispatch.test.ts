@@ -1198,7 +1198,18 @@ branch_policy: direct on main — hotfix
   });
 });
 
-describe("isReadOnlyAssignmentRole — scout/explore read-only roles", () => {
+describe("isReadOnlyAssignmentRole", () => {
+  test("goal verification needs no branch or QC seat but cannot take an implementation round", () => {
+    const fields = { execute_as: "verifier", working_branch: undefined, task_budget: "S — check one user journey" };
+    const opts = { writable: !isReadOnlyAssignmentRole(fields.execute_as) };
+    expect(composeDispatchGate(assignment(fields), opts).ok).toBe(true);
+    for (const execution_mode of ["inline", "sdd"]) {
+      const result = composeDispatchGate(assignment({ ...fields, execution_mode }), opts);
+      expect(result.violations.map((v) => v.code)).toContain("assignment.field.verifier-execution");
+    }
+    expect(isReadOnlyAssignmentRole("prototyper")).toBe(false);
+  });
+
   test("scout and explore are read-only (case-insensitive)", () => {
     expect(isReadOnlyAssignmentRole("scout")).toBe(true);
     expect(isReadOnlyAssignmentRole("explore")).toBe(true);

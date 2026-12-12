@@ -181,6 +181,34 @@ describe("mstar roles direct — thin direct startup closure", () => {
   const SKILLS_ROOT = join(REPO_ROOT, "skills");
   const roots = ["--roles-dir", ROLES_ROOT, "--skills-dir", SKILLS_ROOT];
 
+  test("prototype handoff and read-only goal judgment do not select implementation or QC", () => {
+    const start = (...args: string[]) => runCli(["roles", "direct", ...args, ...roots], { cwd: REPO_ROOT });
+    const prototype = start("--request-kind", "prototype", "--mode", "writable");
+    expect(cliEnvelope(prototype, "ok", "roles.direct.ok").data).toMatchObject({
+      roleId: "prototyper", mode: "writable",
+      closure: expect.arrayContaining([expect.objectContaining({ target: "mstar-design-system" })]),
+    });
+    const verification = start("--request-kind", "goal-verification");
+    const data = cliEnvelope(verification, "ok", "roles.direct.ok").data as { closure: Array<{ target: string }> };
+    expect(data).toMatchObject({ roleId: "verifier", mode: "read-only" });
+    expect(data.closure.map(({ target }) => target)).not.toContain("mstar-design-system");
+    for (const args of [["--mode", "writable"], ["--mode", "verification"], ["--trigger", "repo-write"]]) {
+      cliEnvelope(start("--role", "verifier", ...args), "refused", "roles.direct.verifier.read-only");
+    }
+    withTempDir("mstar-goal-check-", (dir) => {
+      const file = join(dir, "assignment.md");
+      for (const mode of ["inline", "sdd"]) {
+        writeFileSync(file, `---\nexecute_as: verifier\nexecution_mode: ${mode}\n---\n`);
+        cliEnvelope(start("--assignment", file), "refused", "roles.assignment.verifier.write");
+      }
+      writeFileSync(file, "---\nexecute_as: verifier\ntask_category: logic\n---\n");
+      expect(cliEnvelope(start("--assignment", file, "--trigger", "design-system"), "ok", "roles.direct.ok").data).toMatchObject({
+        assignment: { method: "bounded-unit", writable: false },
+        closure: expect.arrayContaining([expect.objectContaining({ target: "mstar-design-system" })]),
+      });
+    });
+  });
+
   test("unbound request-kind inference returns the direct closure with chapters and escalations", () => {
     const result = runCli(["roles", "direct", "--request-kind", "pr-review", ...roots], { cwd: REPO_ROOT });
     expect(result.exitCode).toBe(0);
