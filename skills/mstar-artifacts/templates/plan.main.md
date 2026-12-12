@@ -21,13 +21,13 @@ status: Todo
 ## Goal Contract
 
 ### Goal
-[TODO: the outcome the owner asked for, in the owner's words; enumerate `G1…Gn` when the plan carries several]
+[TODO: the outcome the owner asked for, in the owner's words]
 
 ### Target users
 [TODO: who the change is for; whose workflow changes and whose does not]
 
 ### Expected behavior change
-[TODO: what a user observes before and after]
+[TODO: what a user observes before and after; enumerate at least one goal item here as `- G1: <observable change>`, even for a single-goal plan, and use those ids in ## Acceptance Criteria]
 
 ### Non-goals
 [TODO: what the owner excluded or did not ask for]
