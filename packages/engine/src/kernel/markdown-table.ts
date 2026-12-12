@@ -1,10 +1,16 @@
-/**
 /** see skills/mstar-artifacts/references/plan-quality-bar.md - The compass-table reader (`## Plans`, `## PR stack`, `## Acceptance Criteria`) is shared by the lint family and plan quality bar; it lives in kernel because both consumers sit below domain code. */
 
-/** One compass table: its header cells and data rows, in document order. A
- * separator row (`|---|---|`) is formatting, not a row.
+/** The dash row right after a table's header: `valid` is a real Markdown
+ * delimiter row of the header's width, `missing` is no such row at all,
+ * `malformed` is a dash row whose cells are not `---` runs, and
+ * `width-mismatch` has a different cell count than the header.
  * see https://spec.commonmark.org/0.31.2/#tables */
-export type CompassTable = { header: string[]; rows: string[][] };
+export type TableSeparator = "valid" | "missing" | "malformed" | "width-mismatch";
+
+/** One compass table: its header cells, its data rows and its separator row,
+ * in document order. A separator row (`|---|---|`) is formatting, not a row.
+ * see https://spec.commonmark.org/0.31.2/#tables */
+export type CompassTable = { header: string[]; rows: string[][]; separator: TableSeparator };
 
 /** A required or banned section name matches at the start of a heading and ends
  * at a word boundary: `## Vision ##` and `## Vision` match, `## Vision (short)`
@@ -21,7 +27,7 @@ export function hasSectionName(headings: readonly string[], name: string): boole
 export function compassTable(lines: readonly string[], name: string): CompassTable | null {
   const start = lines.findIndex((line) => line.trim().startsWith("## ") && hasSectionName([line.trim().slice(3).trim()], name));
   if (start < 0) return null;
-  const rows: string[][] = [];
+  const table: string[][] = [];
   let started = false;
   for (let index = start + 1; index < lines.length; index++) {
     const line = lines[index]!.trim();
@@ -31,12 +37,30 @@ export function compassTable(lines: readonly string[], name: string): CompassTab
       continue;
     }
     started = true;
-    const cells = rowCells(line);
-    if (cells.every((cell) => /^:?-{3,}:?$/.test(cell))) continue;
-    rows.push(cells);
+    table.push(rowCells(line));
   }
-  const [header, ...data] = rows;
-  return { header: header ?? [], rows: data };
+  // see https://spec.commonmark.org/0.31.2/#tables - A dash row is formatting wherever it sits, so the header is the
+  // first row that is not one.
+  const head = table.findIndex((row) => !isSeparatorRow(row));
+  const [header = [], ...rest] = head < 0 ? [] : table.slice(head);
+  const second = rest[0];
+  // see https://spec.commonmark.org/0.31.2/#tables - A delimiter row is dash
+  // runs with optional alignment colons; three dashes are the readable form.
+  const dashRow = second !== undefined && second.length > 0 && second.every((cell) => /^:?-+:?$/.test(cell));
+  const separator: TableSeparator = !dashRow
+    ? "missing"
+    : second!.length !== header.length
+      ? "width-mismatch"
+      : second!.every((cell) => /^:?-{3,}:?$/.test(cell))
+        ? "valid"
+        : "malformed";
+  return { header, rows: rest.filter((row) => !isSeparatorRow(row)), separator };
+}
+
+/** see https://spec.commonmark.org/0.31.2/#tables - A separator row is
+ * formatting, never data, so it is skipped wherever it sits in the table. */
+function isSeparatorRow(cells: readonly string[]): boolean {
+  return cells.every((cell) => /^:?-{3,}:?$/.test(cell));
 }
 
 /** One table row's cells. `\|` is cell CONTENT — a display pipe in a name — not

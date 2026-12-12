@@ -2013,6 +2013,39 @@ The frontmatter reader stays the admission seam.
     expect(result.violations[0]!.message).toContain("Goal items");
   });
 
+  // see https://spec.commonmark.org/0.31.2/#tables - The delimiter row is what makes pipe-delimited rows a table; a
+  // header alone is a paragraph.
+  test.each([
+    ["no separator row", "| AC-1 | r1 | G1 | test | N/A | Fine. |", "no separator row"],
+    ["a two-dash separator row", "|--|--|--|--|--|--|\n| AC-1 | r1 | G1 | test | N/A | Fine. |", "malformed"],
+    ["a five-cell separator row", "|---|---|---|---|---|\n| AC-1 | r1 | G1 | test | N/A | Fine. |", "different cell count"],
+  ])("a criterion table with %s refuses", (_label, block, detail) => {
+    const body = `${TWO_GOALS}\n## Acceptance Criteria\n\n${TRACE_HEADER.split("\n")[0]}\n${block}\n`;
+    const result = planQualityBar(tracePlan(body));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.table"]);
+    expect(result.violations[0]!.message).toContain(detail);
+  });
+
+  // see packages/engine/src/domains/workflow/sdd.ts (taskBrief) - Every admitted task is addressable by its number.
+  test("two task blocks declaring one number refuse naming both headings", () => {
+    const blocks = `### Task 1: first\n\nSatisfies: AC-1\n\n### Task 2: second\n\nSatisfies: AC-2\n\n### Task 1: again\n\nSatisfies: AC-3\n`;
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${blocks}`));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.task"]);
+    expect(result.violations[0]!.message).toContain('"Task 1: first"');
+    expect(result.violations[0]!.message).toContain('"Task 1: again"');
+    expect(result.violations[0]!.fix).toContain("renumber");
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The fixture's default criterion row repeats the
+  // declared revision, so a renewed fixture admits without overriding the contract body.
+  test("the default fixture row follows a renewed contract revision", () => {
+    const plan = planFrontMatter("20991231-example-plan", "# Plan\n", {
+      goal_contract_revision: "r2",
+      goal_contract_confirmed_revision: "r2",
+    });
+    expect(planQualityBar(plan).violations).toEqual([]);
+  });
+
   test("a duplicate criterion id refuses naming it", () => {
     const rows = VALID_ROWS.slice(0, 3).concat("| AC-1 | r1 | G2 | test | N/A | Repeated. |");
     const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));

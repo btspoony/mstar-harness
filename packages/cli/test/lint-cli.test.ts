@@ -45,6 +45,24 @@ describe("mstar lint — content-type lints", () => {
     });
   });
 
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The fixture's default criterion row repeats the
+  // declared revision, so a renewed fixture lints clean without overriding the contract body.
+  test("a renewed fixture lints clean because its default criterion row follows the revision", () => {
+    withTempDir("mstar-slice4-cli-", (dir) => {
+      const file = join(dir, "20260808-renewed-plan.md");
+      writeFileSync(
+        file,
+        planFrontMatter("20260808-renewed-plan", "# Plan\n\n## Goal\nShip the module.\n", {
+          goal_contract_revision: "r2",
+          goal_contract_confirmed_revision: "r2",
+        }),
+      );
+      const result = runCli(["lint", file, "--profile", "mstar"]);
+      expect(result.exitCode).toBe(0);
+      expect(lintViolationCodes(result)).toEqual([]);
+    });
+  });
+
   test("STRATEGY.md missing sections → lint.strategy.missing-section, exit 1", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       const file = join(dir, "STRATEGY.md");

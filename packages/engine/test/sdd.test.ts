@@ -617,6 +617,31 @@ describe("taskBrief — task brief extraction (SKILL.md § Per-task loop + § CL
     }
   });
 
+  // see skills/mstar-sdd/references/file-handoffs.md - A brief addresses exactly one task, so a duplicated number is
+  // refused with both headings and the renumbering correction instead of silently handing off the first block.
+  test("a number two task blocks declare is refused naming both headings without writing", () => {
+    const out = tmpRoot("sdd-brief-");
+    try {
+      const plan = join(out, "duplicate-plan.md");
+      writeFileSync(
+        plan,
+        planFrontMatter(
+          "duplicate-plan",
+          "### Task 1: first\n\nSatisfies: AC-1\n\n### Task 1: second\n\nSatisfies: AC-2\n",
+        ),
+      );
+      const file = join(out, "task-1-brief.md");
+      const err = errOf(() => taskBrief(plan, 1, file));
+      expect(err.exitCode).toBe(1);
+      expect(err.message).toContain('"Task 1: first"');
+      expect(err.message).toContain('"Task 1: second"');
+      expect(err.message).toContain("renumber");
+      expect(existsSync(file)).toBe(false);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+
   test("default out path uses SDD_DIR/task-N-brief.md and creates SDD_DIR", () => {
     const out = tmpRoot("sdd-brief-");
     try {

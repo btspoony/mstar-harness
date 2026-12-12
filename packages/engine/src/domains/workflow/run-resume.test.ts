@@ -157,6 +157,21 @@ describe("deriveResumeState \u2014 the ledger entry is the verification marker",
     mkdirSync(sddDir, { recursive: true });
     expect(deriveResumeState({ planFile, sddDir }).tasks).toEqual([1, 2]);
   });
+
+  // see packages/engine/src/domains/workflow/sdd.ts (planTaskNumbers) - Resume enumerates the same visible task set
+  // admission and taskBrief slice, so a commented heading is not a unit and an indented one is.
+  test.each([
+    ["a commented task heading", "## Task 1\n\n- one\n\n<!--\n## Task 2: deferred\n-->\n", [1]],
+    ["an indented task heading", "## Task 1\n\n- one\n\n  ## Task 2: visible\n\n- two\n", [1, 2]],
+  ])("counts the visible task set for %s", (_label, body, expected) => {
+    const root = mkdtempSync(join(tmpdir(), "run-resume-visible-"));
+    roots.push(root);
+    const planFile = join(root, `${PLAN_ID}.md`);
+    writeFileSync(planFile, `# Plan\n\n${body}`);
+    const sddDir = join(root, "sdd");
+    mkdirSync(sddDir, { recursive: true });
+    expect(deriveResumeState({ planFile, sddDir }).tasks).toEqual(expected);
+  });
 });
 
 describe("readResumeCheckpoint", () => {

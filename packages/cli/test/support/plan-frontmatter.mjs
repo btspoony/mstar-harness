@@ -6,28 +6,31 @@
  */
 
 /** A complete Goal Contract section plus the criterion row tracing its one goal item; `fields.goal_contract`
- * replaces it (an empty value states none) so an invalid-contract fixture stays explicit.
+ * replaces it (an empty value states none) so an invalid-contract fixture stays explicit. The criterion row
+ * repeats the declared revision, so a renewed fixture states it in the same section.
  * see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md */
-const GOAL_CONTRACT = [
-  "## Goal Contract",
-  "### Goal",
-  "One fixture deliverable the suite registers.",
-  "### Target users",
-  "The tests that render this plan.",
-  "### Expected behavior change",
-  "A rendered plan admits and advances.",
-  "### Non-goals",
-  "Anything past the fixture.",
-  "### Success signals",
-  "- G1: The rendered plan admits.",
-  "### Assumptions",
-  "The declarations stay in step with the plan schema.",
-  "## Acceptance Criteria",
-  "",
-  "| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |",
-  "|---|---|---|---|---|---|",
-  "| AC-1 | r1 | G1 | test | N/A | The rendered plan registers. |",
-].join("\n");
+function goalContract(revision) {
+  return [
+    "## Goal Contract",
+    "### Goal",
+    "One fixture deliverable the suite registers.",
+    "### Target users",
+    "The tests that render this plan.",
+    "### Expected behavior change",
+    "A rendered plan admits and advances.",
+    "### Non-goals",
+    "Anything past the fixture.",
+    "### Success signals",
+    "- G1: The rendered plan admits.",
+    "### Assumptions",
+    "The declarations stay in step with the plan schema.",
+    "## Acceptance Criteria",
+    "",
+    "| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |",
+    "|---|---|---|---|---|---|",
+    `| AC-1 | ${revision} | G1 | test | N/A | The rendered plan registers. |`,
+  ].join("\n");
+}
 
 /** Render a plan markdown whose declarations live in the front matter fence. */
 export function planFrontMatter(planId, body, fields = {}) {
@@ -48,7 +51,7 @@ export function planFrontMatter(planId, body, fields = {}) {
     `status: ${fields.status ?? "InProgress"}`,
     "---",
     "",
-    ...(fields.goal_contract === "" ? [] : [fields.goal_contract ?? GOAL_CONTRACT]),
+    ...(fields.goal_contract === "" ? [] : [fields.goal_contract ?? goalContract(fields.goal_contract_revision ?? "r1")]),
     body,
   ].join("\n");
 }

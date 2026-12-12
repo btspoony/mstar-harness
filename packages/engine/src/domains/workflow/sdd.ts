@@ -335,7 +335,9 @@ export function sddWorkspace(planId: string, opts: SddWorkspaceOptions = {}): st
  * headings, so the block starts at the `Task N` heading and ends where the
  * next task heading begins. A missing task fails with exit-3
  * (`SddScriptError.exitCode === 3`) without writing an output file or
- * creating the default SDD directory.
+ * creating the default SDD directory; a number two blocks declare is
+ * refused (exit 1) naming both headings and the renumbering correction, so a
+ * brief never silently selects the first block.
  *
  * Bound mode (`opts.context`, spec A3): the artifact destination is gated
  * with `checkSddAction` BEFORE any mkdir/write — a refused destination
@@ -404,9 +406,19 @@ export function taskBrief(planFile: string, taskN: number, outFile?: string, opt
  // see packages/engine/src/kernel/plan-quality.ts
   const { frontmatter } = extractFrontmatterAndBody(content);
   const trace = planTaskTrace(content);
-  const task = trace.tasks.find((candidate) => candidate.number === taskN);
+  const matches = trace.tasks.filter((candidate) => candidate.number === taskN);
+  const task = matches[0];
   if (task === undefined) {
     throw new SddScriptError(`task ${taskN} not found in ${planFile} (no heading matching Task ${taskN})`, 3);
+  }
+  // see skills/mstar-sdd/references/file-handoffs.md - A brief addresses exactly one task, so a duplicate number is
+  // refused with both headings instead of handing off the first block while the second stays untracked.
+  if (matches.length > 1) {
+    const headings = matches.map((candidate) => `"${candidate.name}" at line ${trace.body[candidate.start]!.line}`).join(", ");
+    throw new SddScriptError(
+      `task ${taskN} is declared ${matches.length} times in ${planFile} (${headings}) \u2014 a brief addresses exactly one task; renumber the duplicate Task ${taskN} headings so every task number is unique, then rerun mstar sdd task-brief`,
+      1,
+    );
   }
   const printed = trace.body.slice(task.start, task.end).map((entry) => entry.text);
 // The brief's declaration header: `plan_id` from the SAME snapshot's front
@@ -720,8 +732,9 @@ export function readProgressCompletions(sddDir: string, options: { taskReview?: 
 }
 
 /**
- * Task numbers a plan declares, in source order: `## Task N` headings outside
- * fenced code, using the same scan `taskBrief` slices by.
+ * Task numbers a plan declares, in source order: the same visible task blocks
+ * `taskBrief` slices and admission traces, so a fenced, HTML-commented or
+ * indented heading means the same thing to every SDD consumer.
  *
  * see skills/mstar-sdd/references/file-handoffs.md § Progress ledger
  */
@@ -732,16 +745,7 @@ export function planTaskNumbers(planFile: string): number[] {
   } catch {
     throw new SddScriptError(`no such plan file: ${planFile}`, 2);
   }
-  const { body } = extractFrontmatterAndBody(content);
-  const records = body.endsWith("\n") ? body.split("\n").slice(0, -1) : body.split("\n");
-  const headingRe = /^#+[ \t]+Task[ \t]+([0-9]+)/;
-  const inFence = fencedCodeTracker();
-  const tasks = new Set<number>();
-  for (const line of records) {
-    if (inFence(line)) continue;
-    const heading = headingRe.exec(line);
-    if (heading !== null) tasks.add(Number(heading[1]));
-  }
+  const tasks = new Set(planTaskTrace(content).tasks.map((task) => task.number));
   return [...tasks].sort((left, right) => left - right);
 }
 

@@ -12,7 +12,7 @@ import {
   type JsonObject,
 } from "./document-frontmatter.js";
 import { validateDocumentFrontmatterExtraction } from "./document-schema.js";
-import { cellText, compassTable } from "./markdown-table.js";
+import { cellText, compassTable, type TableSeparator } from "./markdown-table.js";
 
 function violation(severity: Severity, code: string, message: string, fix?: string): ValidationResult {
   return { ok: false, severity, code, message, fix };
@@ -334,6 +334,23 @@ function goalContractSectionViolations(
  * identified by name so a reworded or reordered column is a malformed table, never a silent column shift. */
 const TRACE_COLUMNS = ["ID", "Contract revision", "Goal items", "Evidence type", "Prototype revision", "Definition"] as const;
 const TRACE_COLUMN_LIST = TRACE_COLUMNS.join(", ");
+const TRACE_SEPARATOR_ROW = `| ${TRACE_COLUMNS.map(() => "---").join(" | ")} |`;
+/** see https://spec.commonmark.org/0.31.2/#tables - A header alone is a
+ * paragraph of pipe-delimited text; the delimiter row is what makes it a table. */
+const TRACE_SEPARATOR_REFUSAL: Readonly<Record<Exclude<TableSeparator, "valid">, { message: string; fix: string }>> = {
+  missing: {
+    message: "## Acceptance Criteria header is followed by no separator row \u2014 a Markdown table needs a delimiter row directly below its header",
+    fix: `add the separator row ${TRACE_SEPARATOR_ROW} directly below the header`,
+  },
+  malformed: {
+    message: "## Acceptance Criteria separator row is malformed \u2014 every cell needs at least three dashes, like | --- |",
+    fix: `rewrite the separator row as ${TRACE_SEPARATOR_ROW}`,
+  },
+  "width-mismatch": {
+    message: `## Acceptance Criteria separator row has a different cell count than the header \u2014 a delimiter row carries one cell per column (${TRACE_COLUMNS.length})`,
+    fix: `rewrite the separator row as ${TRACE_SEPARATOR_ROW}`,
+  },
+};
 const TRACE_EVIDENCE_TYPES: Readonly<Record<string, true>> = {
   test: true,
   trace: true,
@@ -483,6 +500,11 @@ function goalTraceViolations(
         `rewrite the header as | ${TRACE_COLUMNS.join(" | ")} |`,
       ),
     );
+  } else if (table.separator !== "valid") {
+    // see https://spec.commonmark.org/0.31.2/#tables - The delimiter row is what makes the header a table; without it
+    // every reader sees a paragraph of pipe-delimited text.
+    const refusal = TRACE_SEPARATOR_REFUSAL[table.separator];
+    violations.push(violation("high", "lint.plan.trace.table", refusal.message, refusal.fix));
   } else {
     headerValid = true;
     for (const [offset, cells] of table.rows.entries()) {
@@ -605,6 +627,24 @@ function goalTraceViolations(
         ),
       );
     }
+  }
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A task number addresses exactly one block: a
+  // duplicate can be neither dispatched nor tracked as its own unit, so admission refuses it with both headings.
+  const seenTasks = new Map<number, PlanTaskBlock>();
+  for (const task of tasks) {
+    const first = seenTasks.get(task.number);
+    if (first === undefined) {
+      seenTasks.set(task.number, task);
+      continue;
+    }
+    violations.push(
+      violation(
+        "high",
+        "lint.plan.trace.task",
+        `Task ${task.number} is declared twice \u2014 "${first.name}" at line ${trace.body[first.start]!.line} and "${task.name}" at line ${trace.body[task.start]!.line}; one number cannot address both blocks`,
+        `renumber one of the two Task ${task.number} headings so every task number is unique`,
+      ),
+    );
   }
   for (const task of tasks) {
     if (task.satisfies === null) {
