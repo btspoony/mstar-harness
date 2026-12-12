@@ -1268,7 +1268,9 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
         ),
       );
     }
-    if (!artifactValid || inlineCodeValue(artifacts[0]!) !== "missing") continue;
+    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The absent-artifact sentinel is a value, so its case names
+    // the same absence a baseline placeholder does; only the exact word is the sentinel, so a path keeps its own casing.
+    if (!artifactValid || !/^missing$/i.test(inlineCodeValue(artifacts[0]!))) continue;
     // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A prototype change resets both results to
     // missing; a capture whose artifact is absent matched neither baseline, so a remaining match is stale.
     for (const name of SCENARIO_RESULT_FIELDS) {
