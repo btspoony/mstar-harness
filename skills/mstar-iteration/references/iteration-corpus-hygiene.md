@@ -1,7 +1,7 @@
 # Iteration corpus hygiene（writing-specialist · §1.6）
 
 > **When**: Phase 1 §1.6 — mandatory **writing-specialist**, after PM drafts and any selected product/architect edits have landed. If a specialist round reopens, writer closes the revised corpus again.
-> **Boundaries**: `iteration-artifact-boundaries.md` — no new knowledge at start; prototypes remain design context under `prototypes/`, formal iteration drafts under `guides/` or `specs/`.
+> **Boundaries**: `iteration-artifact-boundaries.md` — no new knowledge at start; prototypes remain under `prototypes/`, their confirmed revision the acceptance baseline for visual and behavioral criteria, formal iteration drafts under `guides/` or `specs/`.
 
 ## Scope
 
@@ -17,20 +17,20 @@
 | Found in | Misplaced as | Move to |
 |----------|--------------|---------|
 | `{SPECS_DIR}/` | 迭代期草案等历史误入文件 | 登记到 package `README.md`（`Promotion candidate:`），Phase 3 提升流程统一处置 |
-| Package `specs/` or `{KNOWLEDGE_DIR}/` | Prototype/feedback mislabeled as a spec or implementation knowledge | `<iteration-id>/prototypes/`; restore design-context links |
+| Package `specs/` or `{KNOWLEDGE_DIR}/` | Prototype/feedback mislabeled as a spec or implementation knowledge | `<iteration-id>/prototypes/`; restore the acceptance-baseline links |
 | `{KNOWLEDGE_DIR}/` | New exploration from start chain → `<iteration-id>/guides/` or archive |
 | Flat `{ITERATION_DIR}/*-working-guide.md`（legacy） | → `<iteration-id>/guides/` |
 | Flat `{ITERATION_DIR}/*-delivery-compass.md`（legacy） | Prefer migrate to `<iteration-id>/delivery-compass.md` when touching that iteration |
 
 ## Cross-links after edits
 
-1. Check that compass and affected plans point to the retained prototype revision and genuine confirmation/autonomous disposition, and that formal criteria/constraints do not contradict it. Material design changes return to `phase-1-prepare.md` §1.2.5; stale approval cannot close the corpus.
+1. Check that compass and affected plans point to the retained prototype path and revision with genuine confirmation/autonomous disposition, and that formal criteria/constraints translate it rather than contradict it. A visual or behavioral criterion declares the confirmed revision as its acceptance baseline (the plan's `prototype_revision` / `prototype_confirmation`), which a capture record compares against where the criterion's declared evidence route produces one — `unit-lint`, `N/A`, `test`, `trace` and `manual checklist` records declare the baseline and owe no capture; a prototype change after a comparison invalidates that comparison, not the criterion. Material design changes return to `phase-1-prepare.md` §1.2.5; stale approval cannot close the corpus.
 2. Apply the existing metadata rules; README files are optional prose, not required registration tables (`mstar-artifacts` field authority; `mstar-conventions` § Markdown 索引退役). Prototype traceability uses existing `iteration_refs`; never `primary_spec`/`spec_refs`.
 3. Check all §1.3 markers and Open Questions, not only writing-owned ones. An omitted specialist's product/technical gap returns to PM for re-selection, never silent deletion or reassignment to evade a round. §1.6 owns reporting and lock criteria.
 
 ## Done signals
 
-- Package prototype retained separately from specs, with current revision/disposition and aligned compass/plan links
+- Package prototype retained separately from specs, with current revision/disposition as the acceptance baseline and aligned compass/plan links naming it
 - Package specs hygiene complete (`<iteration-id>/specs/` draft vs locked clear); no specialist markers or blocking questions at lock
 - Misplaced material corrected under the existing package/knowledge boundaries
 - No new `{KNOWLEDGE_DIR}/` documents from this chain

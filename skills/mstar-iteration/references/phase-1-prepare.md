@@ -88,11 +88,11 @@ PM may involve **product-manager** and/or **architect** to clarify product flows
 
 **Semantic re-lock is not a new host start**: within the same iteration/workflow, retain the already-executed `direction-lock` action and current binding. Do not repeat a host's one-shot start/arm or rebind merely because feedback changed the direction; follow the active host's recorded action/result and lifecycle rules. This changes neither the initial hook's position/obligation nor model-selection semantics, and never waives prototype confirmation or Prepare gates. If a genuinely new iteration/workflow is needed, resolve the current binding/ownership through the active host's documented lifecycle/recovery route before a new identity's initial hook is permitted. Do not invent manual state repair, preference changes or implicit authorization to clear/re-arm a binding.
 
-The prototype is **design context**, not a frozen spec, code/API implementation, runnable acceptance evidence or a Prepare-gate waiver. Formal documents must translate the baseline into real acceptance criteria, constraints and interfaces; per-plan `specify → clarify → plan` and host execution authorization remain required.
+The confirmed prototype revision is the **acceptance baseline** for every visual or behavioral criterion, while remaining design context rather than a frozen spec, code/API implementation, runnable acceptance evidence or a Prepare-gate waiver. Formal documents must translate the baseline into real acceptance criteria, constraints and interfaces, and a visual or behavioral plan records that revision in its `prototype_revision` / `prototype_confirmation` so each visual criterion names it; only a `visual-e2e` plan's capture record is compared against it, while `unit-lint`/`N/A` plans and `test`, `trace` or `manual checklist` records declare the baseline and owe no capture; per-plan `specify → clarify → plan` and host execution authorization remain required.
 
 ## 1.3 Author the iteration package + compass
 
-After §1.2.5, write **`delivery-compass.md`** into the existing `{ITERATION_DIR}/<iteration-id>/` package (canonical; never a new flat `<id>-delivery-compass.md`). Use the full `references/iteration-compass-template.md` structure (YAML frontmatter, `## Roadmap Position`, close sections). Fill `end_date` only at iteration-close; prose completion does not replace frontmatter `status`. Create `guides/`, `specs/` and an optional package `README.md` as needed (shape it per `references/iteration-workspace-readme-template.md`). Link the retained prototype baseline from compass and affected plans; use existing `metadata.iteration_refs` through the normal producer path, not a new field or `primary_spec`/`spec_refs` for a prototype.
+After §1.2.5, write **`delivery-compass.md`** into the existing `{ITERATION_DIR}/<iteration-id>/` package (canonical; never a new flat `<id>-delivery-compass.md`). Use the full `references/iteration-compass-template.md` structure (YAML frontmatter, `## Roadmap Position`, close sections). Fill `end_date` only at iteration-close; prose completion does not replace frontmatter `status`. Create `guides/`, `specs/` and an optional package `README.md` as needed (shape it per `references/iteration-workspace-readme-template.md`). Link the retained prototype baseline from compass and affected plans; the confirmed revision is the one those plans declare as `prototype_revision`, naming it in their visual criteria and in any capture record their declared evidence route owes. Use existing `metadata.iteration_refs` through the normal producer path, not a new field or `primary_spec`/`spec_refs` for a prototype.
 
 ```markdown
 ---
@@ -125,6 +125,7 @@ plans: []
 ## Prototype baseline
 - Retained prototype: <`prototypes/` path and revision>
 - Disposition: <current-revision user confirmation or autonomous rationale; evidence link>
+- Acceptance baseline: <the confirmed revision every visual/behavioral criterion declares and its capture compares against>
 
 ## Plans
 
@@ -242,7 +243,7 @@ Before compass lock, review the **local ignored per-edit attribution record** ag
 Pre-delivery-worktree gate — every `[x]` before walking §2.3:
 
 - [ ] Direction lock recorded in compass — interactive grill or the host plan-mode feedback loop plus its deferred grill; `autonomous` only with an explicit opt-in
-- [ ] Prototype at its approved current revision: package path/revision plus the genuine confirmation (or reasoned autonomous disposition) recorded, with feedback revisions retained
+- [ ] Prototype at its approved current revision: package path/revision plus the genuine confirmation (or reasoned autonomous disposition) recorded, with feedback revisions retained and that revision declared as the acceptance baseline
 - [ ] Running ACTIVE workflow registered from the ready compass and authored plans, branch anchors present; this session holds the coordinator seat and executed the `direction-lock` host action
 - [ ] product-manager / architect include/skip reasons recorded; every selected role returned, writing-specialist last; no fake skip receipts, omitted-role markers or unresolved blocking questions; no `{KNOWLEDGE_DIR}/` additions
 - [ ] PM final lock: compass `status: locked` and each plan's Prepare gate passes (blocked plans documented)

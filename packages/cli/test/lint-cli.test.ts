@@ -63,6 +63,44 @@ describe("mstar lint — content-type lints", () => {
     });
   });
 
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The fixture declares an override verbatim, so an
+  // empty or invalid prototype declaration reaches the CLI gate as the invalid variant instead of defaulting to confirmed.
+  test("invalid prototype overrides stay declared and the lint refuses them", () => {
+    withTempDir("mstar-slice4-cli-", (dir) => {
+      const emptyRevision = planFrontMatter("20260808-empty-prototype-plan", "# Plan\n\n## Goal\nShip the module.\n", {
+        ui_verification_mode: "visual-e2e",
+        ui_verification_confirmation: "owner-confirmed",
+        prototype_revision: "",
+        prototype_confirmation: "owner-confirmed",
+      });
+      const invalidConfirmation = planFrontMatter("20260808-invalid-prototype-plan", "# Plan\n\n## Goal\nShip the module.\n", {
+        ui_verification_mode: "unit-lint",
+        ui_verification_confirmation: "owner-confirmed",
+        prototype_revision: "p2",
+        prototype_confirmation: "draft",
+      });
+      const emptyConfirmation = planFrontMatter("20260808-empty-confirmation-plan", "# Plan\n\n## Goal\nShip the module.\n", {
+        ui_verification_mode: "visual-e2e",
+        ui_verification_confirmation: "owner-confirmed",
+        prototype_revision: "p2",
+        prototype_confirmation: "",
+      });
+      expect(emptyRevision).toMatch(/^prototype_revision: *$/m);
+      expect(invalidConfirmation).toContain("prototype_confirmation: draft");
+      expect(emptyConfirmation).toMatch(/^prototype_confirmation: *$/m);
+      writeFileSync(join(dir, "20260808-empty-prototype-plan.md"), emptyRevision);
+      writeFileSync(join(dir, "20260808-invalid-prototype-plan.md"), invalidConfirmation);
+      writeFileSync(join(dir, "20260808-empty-confirmation-plan.md"), emptyConfirmation);
+      const result = runCli(["lint", dir, "--profile", "mstar"]);
+      expect(result.exitCode).toBe(1);
+      const codesOf = (name: string): string[] =>
+        lintResults(result).find(({ file }) => file.endsWith(name))?.violations.map(({ code }) => code) ?? [];
+      expect(codesOf("20260808-empty-prototype-plan.md")).toContain("lint.plan.frontmatter.missing");
+      expect(codesOf("20260808-invalid-prototype-plan.md")).toContain("lint.plan.frontmatter.invalid");
+      expect(codesOf("20260808-empty-confirmation-plan.md")).toContain("lint.plan.frontmatter.missing");
+    });
+  });
+
   test("STRATEGY.md missing sections → lint.strategy.missing-section, exit 1", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       const file = join(dir, "STRATEGY.md");

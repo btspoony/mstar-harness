@@ -503,12 +503,10 @@ describe("MCP session identity", () => {
 
 /**
  * see packages/commands/src/cli-only.ts — store-level operations belong to the
- * local CLI: their payload is the whole execution store, including
- * `execution_sessions` rows, so publishing them on a shared connection would
- * hand out bearer ids that no redaction can remove without making a backup
- * unrestorable. The tool still names every action — silence would leave a
- * caller guessing whether it exists — and each action refuses with its own
- * verbatim CLI route.
+ * local CLI: they are operator-only maintenance declared CLI-only one command
+ * at a time, independent of what an individual command reads or writes. The
+ * tool still names every action — silence would leave a caller guessing
+ * whether it exists — and each action refuses with its own verbatim CLI route.
  */
 describe("MCP surface — store actions publish CLI-only refusals", () => {
   /** Every tool the production assembly publishes, with its description. */

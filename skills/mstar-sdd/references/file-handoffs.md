@@ -27,7 +27,7 @@ The primary coordinator runs context-dependent workspace/task-brief/review-packa
    ```
 
    All paths absolute; `planFile`/`sddDir` must resolve inside the control harness; `featureCwd` must be the assigned feature worktree on `workingBranch`. The declared control root is authoritative — never re-inferred from the feature cwd, and it must canonicalize to the Git-derived main worktree root (a delivery or foreign checkout is refused, not redirected).
-3. `mstar sdd task-brief <plan-file> <N> --context "$SDD_DIR/context.json"` — bound producer: validates the artifact destination **before** mkdir/write and prints the absolute brief path (`{SDD_DIR}/task-N-brief.md`); the brief opens with its own front matter (`plan_id`, `task`, `goal_contract_revision` and `satisfies` — the plan's confirmed contract revision and the criterion ids the task's `Satisfies:` line names — and the task's `files`), then the verbatim task slice. A task block with no visible `Satisfies:` line, or a plan declaring no `goal_contract_revision`, is refused before any write, naming the task number or the missing declaration.
+3. `mstar sdd task-brief <plan-file> <N> --context "$SDD_DIR/context.json"` — bound producer: validates the artifact destination **before** mkdir/write and prints the absolute brief path (`{SDD_DIR}/task-N-brief.md`); the brief opens with its own front matter (`plan_id`, `task`, `goal_contract_revision` and `satisfies` — the revision the plan front matter declares, whose confirmation the admission checks against `goal_contract_confirmed_revision`, and the criterion ids the task's `Satisfies:` line names — and the task's `files`), then the verbatim task slice. A task block with no visible `Satisfies:` line, or a plan declaring no `goal_contract_revision`, is refused before any write, naming the task number or the missing declaration.
 4. Record `BASE_SHA` (`BASE_SHA=$(git -C "$FEATURE_CWD" rev-parse HEAD)` before dispatch). For dependent tasks, first satisfy `mstar-sdd` § Ready-task scheduling: PM serially integrates reviewed prerequisite commits and records their ancestry in this base. Include those commit/base IDs and the check result in the handoff; review approval alone is insufficient.
 5. Dispatch implementer with:
    - One line scene-setting (where task fits)
@@ -72,6 +72,11 @@ The plan's final task reports one block per plan-named scenario. The round keeps
 
 ```markdown
 Scenario: <scenario name from the plan's final task>
+Criterion: <criterion id this scenario evidences>
+Contract revision: <goal_contract_revision compared against>
+Prototype revision: <prototype_revision compared against>
+Contract result: match | mismatch | missing
+Prototype result: match | mismatch | missing
 Capture head: <HEAD sha>; build: <build command>; serve: <serve command + local URL>
 Tool / environment: <capture tool + version>, <OS/browser>, <width×height>, <light|dark>
 Steps: <the interaction driven>
@@ -82,12 +87,11 @@ Outcome: passed | failed | blocked
 Coverage: <what this capture proves and what it leaves unverified>
 Artifact: {SDD_DIR}/evidence/<task-id>/<name>.png|mp4
 ```
-
-Record only what you actually observed on that head: a missing, failed, blocked or unretained block is incomplete evidence — repair it or Blocked, never downgrade the plan to `unit-lint`. Keep every artifact at its recorded path until the publisher verifies publication; attaching it to the PR, reading links back, verifying their reachability and deleting the local artifacts are the publisher's phase (→ **`mstar-phase-gates`** (frontend verification mode) § Phase 2), and a later push that changes the captured surface invalidates the affected blocks, which are recaptured before merge-ready, keeping each block's `Capture head` as captured rather than rewriting it to the later head.
+Record only what you actually observed on that head: a missing, failed, blocked or unretained block is incomplete evidence — repair it or Blocked, never downgrade the plan to `unit-lint`. The five record fields name both baselines and report a result against each separately: a result that matches one baseline but not the other is a finding for PM Acceptance, a human rating never substitutes for a missing named result, a prototype change after the comparison resets both result fields to `missing` and recaptures or re-judges the scenario rather than the criterion, and `Artifact: missing` carries two `missing` results — never a stale match. Keep every artifact at its recorded path until the publisher verifies publication; attaching it to the PR, reading links back, verifying their reachability and deleting the local artifacts are the publisher's phase (→ **`mstar-phase-gates`** (frontend verification mode) § Phase 2), and a later push that changes the captured surface invalidates the affected blocks, which are recaptured before merge-ready, keeping each block's `Capture head` as captured rather than rewriting it to the later head.
 
 For appended fixes, begin each new block with `## Verification round: <concrete label>` (for example `fix 1`). Only the last such round is active; earlier rounds remain history and cannot fill missing fields. A report without round headings is one active block. The active round supplies its complete applicable evidence, including `Verification mode` for scoped checks; executable rounds retain their own test triple without a mode. A blank/placeholder round label is invalid.
 
-Replace every placeholder with actual evidence. Unknown or duplicate modes within the active round, missing/empty/placeholder fields, and bare `Tests: N/A` fail; do not copy the template as a report. `assertSddTddTriple` / `mstar lint <task-report> --profile mstar` validate structure only. PM/QC check the actual changed range, applicability and evidence honesty; the checker cannot establish that commands ran or intercept arbitrary shell execution. For policy changes, record the before/after expectation and triggering scenario alongside the concrete check; no broad model-eval matrix is implied.
+Replace every placeholder with actual evidence. Unknown or duplicate modes within the active round, missing/empty/placeholder fields, and bare `Tests: N/A` fail; do not copy the template as a report. `assertSddTddTriple` / `mstar lint <task-report> --type report --profile mstar` validate structure only; `mstar lint <task-report> --type report --plan <plan-file> --profile mstar` also compares each block's `Contract revision` and `Prototype revision` with the plan's `goal_contract_revision` and `prototype_revision`, refusing a stale record with both values, so report lint without `--plan` cannot tell current evidence from stale. PM/QC check the actual changed range, applicability and evidence honesty; the checker cannot establish that commands ran or intercept arbitrary shell execution. For policy changes, record the before/after expectation and triggering scenario alongside the concrete check; no broad model-eval matrix is implied.
 
 ### Optional retained output
 

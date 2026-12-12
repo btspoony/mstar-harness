@@ -127,6 +127,24 @@ function goalContractRevisionViolations(frontmatter: string): ValidationResult[]
   ];
 }
 
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The revisions a capture record is compared with, read from the plan's
+ * front matter — the one declaration surface; `null` means that block is unreadable, so no baseline exists to compare. */
+export type PlanEvidenceBaselines = { contractRevision: string; prototypeRevision: string };
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Report lint compares a scenario record with these values; without them the
+ * same check proves structure only and cannot tell current evidence from stale. */
+export function planEvidenceBaselines(planText: string): PlanEvidenceBaselines | null {
+  try {
+    const doc = parseDocumentFrontmatter(extractFrontmatterAndBody(planText).frontmatter, "plan");
+    return {
+      contractRevision: typeof doc.goal_contract_revision === "string" ? doc.goal_contract_revision : "",
+      prototypeRevision: typeof doc.prototype_revision === "string" ? doc.prototype_revision : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A contract part is filled by visible Markdown only: an HTML comment
  * (single- or multi-line) and a nested heading are structure, not content.
  * Returns the line's visible text and whether a comment stays open. */
@@ -459,11 +477,17 @@ function goalTraceViolations(
   const tasks = trace.tasks;
   const violations: ValidationResult[] = [];
   let declaredRevision = "";
+  let declaredPrototype = "";
+  let prototypeConfirmed = false;
   try {
     const doc = parseDocumentFrontmatter(frontmatter, "plan");
     if (typeof doc.goal_contract_revision === "string" && doc.goal_contract_revision.trim() !== "") {
       declaredRevision = doc.goal_contract_revision;
     }
+    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - the prototype revision is TEXT and is
+    // compared as text; a non-string declaration is the schema's refusal, never a coerced value.
+    declaredPrototype = typeof doc.prototype_revision === "string" ? doc.prototype_revision.trim() : "";
+    prototypeConfirmed = doc.prototype_confirmation === "owner-confirmed";
   } catch {
     // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md - The schema refusal owns an unreadable fence.
   }
@@ -482,6 +506,7 @@ function goalTraceViolations(
   const declaredIds = new Set<string>();
   const covered = new Set<string>();
   let headerValid = false;
+  let visualRows = 0;
   if (table === null) {
     violations.push(
       violation(
@@ -602,6 +627,33 @@ function goalTraceViolations(
             `replace "${evidence}" with one of ${TRACE_EVIDENCE_LIST}`,
           ),
         );
+      } else {
+        // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A visual criterion names the confirmed
+        // prototype revision it is judged against, so a capture is never judged against plan prose; every other
+        // criterion records N/A in the same column.
+        const prototype = cellText(cells[4]!);
+        if (evidence === "screenshot/video") {
+          visualRows += 1;
+          if (declaredPrototype !== "" && prototype !== declaredPrototype) {
+            violations.push(
+              violation(
+                "high",
+                "lint.plan.prototype.criterion",
+                `${label} names prototype revision ${prototype === "" ? "(none)" : `"${prototype}"`} but the plan declares "${declaredPrototype}"`,
+                `set the ${label} Prototype revision cell to "${declaredPrototype}"`,
+              ),
+            );
+          }
+        } else if (prototype !== "N/A") {
+          violations.push(
+            violation(
+              "high",
+              "lint.plan.prototype.nonvisual",
+              `${label} declares evidence type "${evidence}" so it names no prototype revision \u2014 a nonvisual criterion keeps N/A`,
+              `set the ${label} Prototype revision cell to N/A`,
+            ),
+          );
+        }
       }
       // see https://spec.commonmark.org/0.31.2/#code-spans - a code span keeps its contents verbatim, so a backtick-delimited space is a blank Definition too.
       if (cellText(cells[5]!).trim() === "") {
@@ -614,6 +666,30 @@ function goalTraceViolations(
           ),
         );
       }
+    }
+  }
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Prototype admission: a plan that judges a
+  // capture owes a confirmed prototype revision in its own front matter, whatever frontend mode it declares. The
+  // refusal names the declaration to add, never a revision to invent.
+  if (headerValid && visualRows > 0) {
+    if (declaredPrototype === "") {
+      violations.push(
+        violation(
+          "high",
+          "lint.plan.prototype.declaration",
+          `${visualRows === 1 ? "a criterion declares" : `${visualRows} criteria declare`} evidence type screenshot/video but the plan declares no prototype_revision \u2014 every capture is judged against a confirmed prototype revision`,
+          "confirm the prototype revision with the owner, then add prototype_revision: <revision> and prototype_confirmation: owner-confirmed to the plan front matter",
+        ),
+      );
+    } else if (!prototypeConfirmed) {
+      violations.push(
+        violation(
+          "high",
+          "lint.plan.prototype.confirmation",
+          `prototype_revision "${declaredPrototype}" is not owner-confirmed \u2014 a capture is judged only against a revision the owner confirmed`,
+          `confirm "${declaredPrototype}" with the owner, then set prototype_confirmation: owner-confirmed`,
+        ),
+      );
     }
   }
   // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Coverage is judged only from a parsed table: a

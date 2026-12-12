@@ -83,7 +83,7 @@ export function actionOf(commandId: string): string {
 
 export function isSeatDefinition(definition: CommandDefinition): boolean {
   // The workflow family is coordinator-only as a whole; `workflow status` is its
-  // ONE declared leaf-readable action. see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
+  // ONE declared leaf-readable action. see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md
   if (definition.id === "workflow.status") return false;
   const family = familyOf(definition);
   return SEAT_FAMILIES.includes(family) || (SEAT_ACTIONS[family] ?? []).includes(actionOf(definition.id));

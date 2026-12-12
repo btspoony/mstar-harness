@@ -1197,10 +1197,10 @@ function compassTargetState(target: string): "file" | "missing" | "not-a-file" {
   }
   try {
     return statSync(target).isFile() ? "file" : "not-a-file";
-  } catch (error) {
+  } catch {
     // see packages/engine/src/domains/workflow/plan-path.ts (planDocumentAbsent) - a dangling alias has a
-    // directory entry but no target, so the document it named was deleted rather than replaced.
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "not-a-file";
+    // directory entry, so it is present-but-unreadable rather than deleted.
+    return "not-a-file";
   }
 }
 
@@ -2003,7 +2003,7 @@ export async function executeWorktreeRegister(input: WorktreeRegisterInput, cont
       operationId: applied.operationId,
       replayed: applied.replayed,
     };
-    // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — A delivery checkout continues with its verify read; an operation checkout record completes the request.
+    // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — A delivery checkout continues with its verify read; an operation checkout record completes the request.
     const next = deliverySelected
       ? [["mstar", "worktree", "verify", "--workflow", input.workflow, "--entry", "--harness", root]]
       : undefined;

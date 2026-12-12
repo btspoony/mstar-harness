@@ -126,7 +126,7 @@ function reportTargetFor(record: RunRecord): string {
   return `diff:${record.head ?? target.head}`;
 }
 
-/** see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — a reader sees the previous or the next record, never a partial one. */
+/** see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — a reader sees the previous or the next record, never a partial one. */
 function writeRecord(recordPath: string, record: RunRecord): void {
   mkdirSync(path.dirname(recordPath), { recursive: true });
   const tmp = `${recordPath}.${process.pid}.${randomUUID()}.tmp`;
@@ -135,7 +135,7 @@ function writeRecord(recordPath: string, record: RunRecord): void {
 }
 
 /**
- * see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md —
+ * see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md —
  * a run record this command cannot consume. The recovery names the one
  * operation that repairs it (remove the record and rerun), because rerunning
  * the same target alone would read the same file again.
@@ -160,7 +160,7 @@ function readRecord(recordPath: string): RunRecord {
     && "base" in parsed
     && "head" in parsed;
   if (!valid) throw new RecordRefusal("review.run.record-invalid", `the review run record ${recordPath} is not a version 1 review run record`, recordPath);
-  // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — the shape
+  // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — the shape
   // was checked above field by field; the record holds no caller input beyond the target.
   const record = parsed as RunRecord & { reviewsDir?: unknown; date?: unknown };
   // see packages/engine/src/kernel/path.ts (resolveReviewRunDir) — the run
@@ -169,7 +169,7 @@ function readRecord(recordPath: string): RunRecord {
   const date = typeof record.date === "string" ? record.date : /^(\d{4}-\d{2}-\d{2})-/.exec(path.basename(record.runDir))?.[1];
   if (date === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new RecordRefusal("review.run.record-invalid", `the review run record ${recordPath} names no usable review date`, recordPath);
   const resolved: RunRecord = { ...record, reviewsDir: typeof record.reviewsDir === "string" ? record.reviewsDir : path.dirname(record.runDir), date };
-  // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — the
+  // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — the
   // reader trusts only coordinates that select THIS run: the record's directory, its
   // parent root and the date its own name carries.
   // see packages/commands/src/families/review.impl.ts (executeRun) — the refused
@@ -255,7 +255,7 @@ class ComposedRefusal extends Error {
   constructor(readonly envelope: CommandEnvelope, readonly command: ReviewCommand) { super("composed review preparation refused"); }
 }
 
-/** see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — the record destination is proven before material is created. */
+/** see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — the record destination is proven before material is created. */
 class StorageRefusal extends Error {
   constructor(message: string, readonly reviewsDir: string, readonly runDir: string) { super(message); }
 }
@@ -265,7 +265,7 @@ function ensureRunStorage(reviewsDir: string, runDir: string): void {
     mkdirSync(reviewsDir, { recursive: true });
     mkdirSync(runDir, { recursive: true });
     if (!statSync(reviewsDir).isDirectory() || !statSync(runDir).isDirectory()) throw new Error(`${reviewsDir} is not a directory`);
-    // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md —
+    // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md —
     // an existing directory is not a writable one: reserve a record-sized write in
     // the run directory BEFORE any material exists, so a read-only archive fails here.
     const probe = path.join(runDir, `.record-probe-${process.pid}-${randomUUID()}`);
@@ -464,7 +464,7 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
   if (launch !== undefined) return launch;
   try {
     const target = parseRunTarget(input.target, command);
-    // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — a field of an unselected mode is foreign: refusing it here keeps the run from spending a preparation on input it never reads.
+    // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — a field of an unselected mode is foreign: refusing it here keeps the run from spending a preparation on input it never reads.
     if (input.diffFile !== undefined && target.kind !== "diff") {
       return usage(command, "diffFile belongs to a diff target", [{ path: "diffFile", code: "inactive-mode", message: "--diff-file is only valid with --target diff:<base>..<head>", expected: "absent", received: "present" }]);
     }
@@ -528,7 +528,7 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
           return materialRefusal(command, "review.run.record-unwritable", `the review run record ${recordPath} could not be written: ${error instanceof Error ? error.message : String(error)}`, { runDir, record: recordPath, reviewsDir, date: effectiveDate, diffFile: pinned.diffFile }, [], pinned.diffFile !== null);
         }
       }
-      // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — consume: the record owns the handle, so a rerun prepares nothing.
+      // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — consume: the record owns the handle, so a rerun prepares nothing.
       if (pinned.prepared !== null) {
         const missingWorktree = !existsSync(pinned.prepared.worktreePath);
         const missingDiff = pinned.prepared.diffFile !== null && !existsSync(pinned.prepared.diffFile);
@@ -552,7 +552,7 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
           }
           return ok(command, pinned, recordPath);
         }
-        // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — recreate missing materials exactly once.
+        // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — recreate missing materials exactly once.
         if (target.kind === "diff") throw new UsageRefusal(command, "a diff target prepares no materials; pass --diff-file");
         ensureRunStorage(reviewsDir, runDir);
         // see packages/commands/src/families/process.ts (setupReviewWorktree) — a fresh path keeps the recovery non-destructive, since preparation never overwrites an existing checkout.
@@ -612,7 +612,7 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
         recovery: "The prepared changeset must be supplied again: mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date> --diff-file <existing-diff-path>.",
       });
     }
-    // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — a pr/branch target prepares once, a diff target records the caller's file.
+    // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — a pr/branch target prepares once, a diff target records the caller's file.
     let diffFile: string | null = null;
     if (target.kind === "diff") {
       if (input.diffFile === undefined) {
@@ -639,7 +639,7 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
         recovery: "Choose a range whose two ends share history: mstar review run --target <recorded-target>.",
       });
     }
-    // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — the destination is proven before anything is created beneath it.
+    // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — the destination is proven before anything is created beneath it.
     ensureRunStorage(reviewsDir, runDir);
     const prepared = target.kind === "diff" ? null : await prepareOnce(target, context, command);
     // see packages/commands/src/families/review.impl.ts (unwindPrepared) — once
@@ -734,7 +734,7 @@ async function executePrepare(raw: unknown, context: InvocationContext, command:
   if (!parsed.success) return usage(command, "Invalid input.", decodeInputDiagnostics(parsed.error, raw));
   const launch = launchDirectoryRefusal(command.id, context, { subject: "the review worktree this preparation reads" });
   if (launch !== undefined) return launch;
-  // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — the diff and working-tree modes patch the invocation checkout itself, so a destination chosen for a worktree mode is a foreign field there.
+  // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — the diff and working-tree modes patch the invocation checkout itself, so a destination chosen for a worktree mode is a foreign field there.
   if ((parsed.data.diff === true || parsed.data.workingTree === true) && parsed.data.targetPath !== undefined) {
     return usage(command, "targetPath belongs to a worktree-creating mode", [{ path: "targetPath", code: "inactive-mode", message: "--path is not used by --diff or --working-tree", expected: "absent", received: "present" }]);
   }

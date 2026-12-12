@@ -55,7 +55,6 @@ import {
   planQualityBar,
   sourceDialect,
 } from "../src/domains/lint/lint.js";
-import type { PlanQualityResult } from "../src/domains/lint/lint.js";
 import { DocumentFrontmatterError } from "../src/kernel/document-frontmatter.js";
 import { planFrontMatter } from "../src/plan-frontmatter.test-support.js";
 
@@ -234,10 +233,10 @@ src/{core,path,status,...}.ts
 Inline: \`...\` stays exempt.
 `;
 
-/** A complete Goal Contract section: one `## Goal Contract` with the six parts
- * (docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md). Every admitted-plan fixture below carries it, so
- * the cases stay about the check under test. */
-const GOAL_CONTRACT_SECTION = `## Goal Contract
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A complete admitted plan body: one `## Goal
+ * Contract` with the six parts, one enumerated goal item, and the six-column criterion row tracing it. Every
+ * admitted-plan fixture below carries it, so the cases stay about the check under test. */
+const GOAL_CONTRACT_COMPLETE = `## Goal Contract
 
 ### Goal
 
@@ -257,11 +256,17 @@ Trace fields, prototype evidence and review scoring.
 
 ### Success signals
 
-Admission refuses a missing part and a stale revision.
+- G1: admission refuses a missing part and a stale revision.
 
 ### Assumptions
 
 The frontmatter reader stays the admission seam.
+
+## Acceptance Criteria
+
+| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |
+|---|---|---|---|---|---|
+| AC-1 | r1 | G1 | test | N/A | Contract and trace refusals name the affected part or criterion. |
 `;
 
 const GOAL_CONTRACT_DECLARATIONS = [
@@ -271,19 +276,6 @@ const GOAL_CONTRACT_DECLARATIONS = [
   "goal_contract_confirmed_at: 2026-12-11",
 ].join("\n");
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The contract with its goal item enumerated plus
- * the criterion row tracing it: the shape every admitted plan carries, so a fixture built on it fails only the check its case is about. */
-const TRACE_COMPLETE_SECTION = `${GOAL_CONTRACT_SECTION.replace(
-  "Admission refuses a missing part and a stale revision.",
-  "- G1: admission refuses a missing part and a stale revision.",
-)}
-## Acceptance Criteria
-
-| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |
-|---|---|---|---|---|---|
-| AC-1 | r1 | G1 | test | N/A | Contract and trace refusals name the affected part or criterion. |
-`;
-
 /** Valid plan-schema frontmatter fence plus an admitted Goal Contract —
  * rendered by the one shared fixture renderer, and prepended to inputs whose
  * assertions expect zero violations or violation-only shape so the schema check
@@ -291,7 +283,7 @@ const TRACE_COMPLETE_SECTION = `${GOAL_CONTRACT_SECTION.replace(
  * contract section and declaration set replace the renderer's defaults.
  * see docs/knowledge/conventions/plan-frontmatter-declarations.md
  */
-const VALID_PLAN_FENCE = planFrontMatter("20991231-example-plan", TRACE_COMPLETE_SECTION, { execution: "inline", goal_contract: "" })
+const VALID_PLAN_FENCE = planFrontMatter("20991231-example-plan", GOAL_CONTRACT_COMPLETE, { execution: "inline", goal_contract: "" })
   .replace(/^goal_contract_.*$\n?/gm, "")
   .replace("status: InProgress", `status: InProgress\n${GOAL_CONTRACT_DECLARATIONS}`);
 
@@ -1391,6 +1383,184 @@ Check result: exit 0; the changed rule and referenced boundary are present.
     expect(result.ok).toBe(false);
     expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.bare-tests-na"]);
   });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A capture is compared with the contract and
+  // the prototype separately, so each scenario names both revisions and reports a result against each.
+  const scenarioBlock = [
+    "Scenario: first paint",
+    "Criterion: PB-1",
+    "Contract revision: r1",
+    "Prototype revision: p1",
+    "Contract result: match",
+    "Prototype result: match",
+    "Capture head: 0f0f0f0f; build: bun run build; serve: http://127.0.0.1:3000",
+    "Artifact: .mstar/sdd/example/evidence/task-9/home.png",
+  ].join("\n");
+
+  test("accepts a complete dual-baseline scenario block", () => {
+    expect(assertSddTddTriple(scenarioBlock)).toEqual({ ok: true, violations: [] });
+  });
+
+  for (const field of ["Criterion", "Contract revision", "Prototype revision", "Contract result", "Prototype result"]) {
+    const code = `lint.sdd-evidence.scenario-${field.toLowerCase().replaceAll(" ", "-")}`;
+    test(`rejects a scenario block missing ${field}`, () => {
+      const report = scenarioBlock.split("\n").filter((line) => !line.startsWith(`${field}:`)).join("\n");
+      const result = assertSddTddTriple(report);
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((v) => v.code)).toEqual([code]);
+      expect(result.violations[0]!.message).toContain("first paint");
+    });
+    for (const value of ["", "TBD", "..."]) {
+      test(`rejects scenario ${field} with placeholder ${JSON.stringify(value)}`, () => {
+        const report = scenarioBlock.split("\n").map((line) => (line.startsWith(`${field}:`) ? `${field}: ${value}` : line)).join("\n");
+        expect(assertSddTddTriple(report).violations.map((v) => v.code)).toEqual([code]);
+      });
+    }
+    test(`rejects duplicate scenario ${field} fields`, () => {
+      expect(assertSddTddTriple(`${scenarioBlock}\n${field}: again`).ok).toBe(false);
+    });
+  }
+
+  test("rejects an off-enum scenario result naming the accepted values", () => {
+    for (const field of ["Contract result", "Prototype result"]) {
+      const report = scenarioBlock.split("\n").map((line) => (line.startsWith(`${field}:`) ? `${field}: passed` : line)).join("\n");
+      const result = assertSddTddTriple(report);
+      expect(result.violations.map((v) => v.code)).toEqual([`lint.sdd-evidence.scenario-${field.toLowerCase().replaceAll(" ", "-")}`]);
+      expect(result.violations[0]!.message).toContain("match | mismatch | missing");
+    }
+  });
+
+  test("a one-sided match is a finding for acceptance, not a record defect", () => {
+    expect(assertSddTddTriple(scenarioBlock.replace("Prototype result: match", "Prototype result: mismatch")).ok).toBe(true);
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A prototype change resets both results to
+  // missing rather than leaving a stale match, so an absent artifact refuses a remaining result.
+  test("a stale match beside Artifact: missing refuses, and both missing results pass", () => {
+    const missing = scenarioBlock.replace("Artifact: .mstar/sdd/example/evidence/task-9/home.png", "Artifact: missing");
+    const result = assertSddTddTriple(missing);
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-contract-result", "lint.sdd-evidence.scenario-prototype-result"]);
+    expect(assertSddTddTriple(missing.replaceAll(": match", ": missing"))).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a completed earlier round cannot satisfy an incomplete active round", () => {
+    expect(assertSddTddTriple(`${scenarioBlock}\n## Verification round: fix 1\n`)).toEqual({ ok: true, violations: [] });
+    const active = scenarioBlock.split("\n").filter((line) => !line.startsWith("Contract result:")).join("\n");
+    expect(assertSddTddTriple(`${scenarioBlock}\n## Verification round: fix 1\n${active}`).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-result",
+    ]);
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The plan declares the baselines, so a record naming
+  // another revision is stale evidence rather than a current comparison.
+  test("a scenario naming the plan's declared baselines passes", () => {
+    expect(assertSddTddTriple(scenarioBlock, { contractRevision: "r1", prototypeRevision: "p1" })).toEqual({ ok: true, violations: [] });
+  });
+
+  for (const [field, baselines, code, actual, declared] of [
+    ["Contract revision", { contractRevision: "r2", prototypeRevision: "p1" }, "lint.sdd-evidence.scenario-contract-revision-stale", "r1", "r2"],
+    ["Prototype revision", { contractRevision: "r1", prototypeRevision: "p2" }, "lint.sdd-evidence.scenario-prototype-revision-stale", "p1", "p2"],
+  ] as const) {
+    test(`a stale ${field} refuses with the actual and the declared value`, () => {
+      const result = assertSddTddTriple(scenarioBlock, baselines);
+      expect(result.violations.map((v) => v.code)).toEqual([code]);
+      expect(result.violations[0]!.message).toContain(`"${actual}"`);
+      expect(result.violations[0]!.message).toContain(`"${declared}"`);
+      expect(result.violations[0]!.message).toContain("first paint");
+      expect(result.violations[0]!.message).toContain('both results "missing"');
+      expect(result.violations[0]!.message).toContain("recapture");
+    });
+  }
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A plan-bound record is compared with the plan's declared
+  // baselines; a plan that omits the prototype baseline cannot certify the prototype arm by comparing nothing.
+  test("a plan declaring no prototype revision refuses the scenario instead of skipping the comparison", () => {
+    const result = assertSddTddTriple(scenarioBlock, { contractRevision: "r1", prototypeRevision: "" });
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-prototype-revision-undeclared"]);
+    expect(result.violations[0]!.message).toContain("first paint");
+    expect(result.violations[0]!.message).toContain("prototype_revision");
+  });
+
+  test("no plan supplied stays a structural check over the same complete scenario", () => {
+    expect(assertSddTddTriple(scenarioBlock)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("`missing` is not a named baseline in any of the three baseline fields", () => {
+    for (const field of ["Criterion", "Contract revision", "Prototype revision"]) {
+      const report = scenarioBlock.split("\n").map((line) => (line.startsWith(`${field}:`) ? `${field}: missing` : line)).join("\n");
+      expect(assertSddTddTriple(report).violations.map((v) => v.code)).toEqual([`lint.sdd-evidence.scenario-${field.toLowerCase().replaceAll(" ", "-")}`]);
+    }
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A scenario record ends at the next Markdown section,
+  // so a field under another heading neither completes nor duplicates it.
+  test("a field under another section cannot complete a scenario record", () => {
+    const record = scenarioBlock.split("\n").filter((line) => !line.startsWith("Contract result:")).join("\n");
+    expect(assertSddTddTriple(`${record}\n## Capture notes\nContract result: match\n`).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-result",
+    ]);
+  });
+
+  test("a field under another section cannot duplicate a complete scenario record", () => {
+    expect(assertSddTddTriple(`${scenarioBlock}\n## Capture notes\nCriterion: PB-9\nContract result: mismatch\n`)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a heading inside a fenced block does not end the scenario record", () => {
+    const fenced = scenarioBlock.replace("Artifact:", "```text\n# not a section\n```\nArtifact:");
+    expect(assertSddTddTriple(fenced)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a field under a Setext heading cannot complete a scenario record", () => {
+    const record = scenarioBlock.split("\n").filter((line) => !line.startsWith("Contract result:")).join("\n");
+    expect(assertSddTddTriple(`${record}\nCapture notes\n---\nContract result: match\n`).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-result",
+    ]);
+  });
+
+  test("a field under a Setext heading cannot duplicate a complete scenario record", () => {
+    expect(assertSddTddTriple(`${scenarioBlock}\nCapture notes\n===\nCriterion: PB-9\nContract result: mismatch\n`)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("field-shaped Setext heading text cannot supply a missing scenario field", () => {
+    const record = scenarioBlock.split("\n").filter((line) => !line.startsWith("Contract result:")).join("\n");
+    expect(assertSddTddTriple(`${record}\n\nContract result: match\n---\n`).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-result",
+    ]);
+  });
+
+  test("field-shaped Setext heading text cannot duplicate a complete scenario record", () => {
+    expect(assertSddTddTriple(`${scenarioBlock}\n\nContract result: match\n---\n`)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a shorter or differently marked fence line inside a fence is content, not a close", () => {
+    const content = ["````text", "# not a section", "```", "Contract result: mismatch", "~~~", "````"];
+    const fenced = scenarioBlock.replace("Artifact:", `${content.join("\n")}\nArtifact:`);
+    expect(assertSddTddTriple(fenced)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a fence at least as long with a whitespace-only suffix closes the block", () => {
+    const fenced = scenarioBlock.replace("Artifact:", "```text\n# not a section\n```` \nCriterion: PB-9\nArtifact:");
+    expect(assertSddTddTriple(fenced).violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-criterion"]);
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Markdown formatting is presentation, so an inline-code
+  // revision names the same baseline the plan declares.
+  test("an inline-code revision names the declared baseline rather than a stale one", () => {
+    for (const field of ["Contract revision", "Prototype revision"] as const) {
+      const report = scenarioBlock
+        .split("\n")
+        .map((line) => (line.startsWith(`${field}:`) ? `${field}: \`${line.slice(field.length + 2)}\`` : line))
+        .join("\n");
+      expect(assertSddTddTriple(report, { contractRevision: "r1", prototypeRevision: "p1" })).toEqual({ ok: true, violations: [] });
+    }
+  });
+
+  test("marking the results missing does not resolve a stale revision", () => {
+    const missing = scenarioBlock.replaceAll(": match", ": missing");
+    expect(assertSddTddTriple(missing, { contractRevision: "r2", prototypeRevision: "p1" }).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-revision-stale",
+    ]);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1596,7 +1766,11 @@ describe("planQualityBar plan front-matter schema", () => {
 describe("planQualityBar Goal Contract", () => {
   /** see packages/engine/src/plan-frontmatter.test-support.ts - Each case's own contract section and declaration set replace the renderer's defaults. */
   function contractPlan(section: string, declarations = GOAL_CONTRACT_DECLARATIONS): string {
-    return planFrontMatter("20991231-example-plan", section, { execution: "inline", goal_contract: "" })
+    const body = section.replace(
+      /(\| AC-1 \| )[^|]*(\|)/,
+      (_match: string, lead: string, trail: string) => `${lead}${revisionCell(declarations)}${trail}`,
+    );
+    return planFrontMatter("20991231-example-plan", body, { execution: "inline", goal_contract: "" })
       .replace(/^goal_contract_.*$\n?/gm, "")
       .replace("status: InProgress", `status: InProgress\n${declarations}`);
   }
@@ -1608,57 +1782,78 @@ describe("planQualityBar Goal Contract", () => {
     );
   }
 
-  /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The contract dimension alone: a plan built here
-   * still owes its trace, and the criterion-trace describe below owns that gate. */
-  function contractViolations(result: PlanQualityResult) {
-    return result.violations.filter((v) => !v.code.startsWith("lint.plan.trace."));
+  /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The criterion row states the plan's own
+   * declared revision, so a case varying the declaration keeps the trace gate honest instead of tripping it. A value
+   * trimming would change rides in a code span, which the reader returns verbatim. */
+  function revisionCell(declarations: string): string {
+    const token = /^goal_contract_revision:[ \t]*(.*)$/m.exec(declarations)?.[1] ?? "r1";
+    const quoted = /^"(.*)"$/s.exec(token) ?? /^'(.*)'$/s.exec(token);
+    const value = (quoted?.[1] ?? token).replace(/\\(["\\])/g, "$1");
+    return value.trim() === value ? value : `\`${value}\``;
   }
 
   test("a plan with the six parts and a matching revision admits", () => {
-    const result = planQualityBar(contractPlan(GOAL_CONTRACT_SECTION));
-    expect(contractViolations(result)).toEqual([]);
+    const result = planQualityBar(contractPlan(GOAL_CONTRACT_COMPLETE));
+    expect(result.violations).toEqual([]);
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The six parts alone are not admission: the
+  // same contract without a goal enumeration and criterion row refuses on the trace gate.
+  test("the six parts without an enumerated goal item and a criterion row refuse on the trace gate", () => {
+    const section = GOAL_CONTRACT_COMPLETE.slice(0, GOAL_CONTRACT_COMPLETE.indexOf("\n## Acceptance Criteria")).replace(
+      "- G1: admission refuses a missing part and a stale revision.",
+      "Admission refuses a missing part and a stale revision.",
+    );
+    const result = planQualityBar(contractPlan(section));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.enumeration", "lint.plan.trace.table"]);
   });
 
   test("a plan without the Goal Contract section refuses naming the six parts", () => {
     const result = planQualityBar(contractPlan("# Plan\n\n- [ ] Implement the gate.\n"));
-    expect(contractViolations(result).map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
     expect(result.violations[0]!.message).toContain("## Goal Contract");
     expect(result.violations[0]!.message).toContain("### Non-goals");
     expect(result.violations[0]!.fix).toContain("## Goal Contract section");
   });
 
-  test.each(["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"])(
-    "a contract without the %s part refuses naming it",
-    (part) => {
-      const section = GOAL_CONTRACT_SECTION.split("\n")
-        .filter((line) => line !== `### ${part}`)
-        .join("\n");
-      const result = planQualityBar(contractPlan(section));
-      expect(contractViolations(result).map((v) => v.code)).toEqual(["lint.plan.goal-contract.part"]);
-      expect(result.violations[0]!.message).toContain(`### ${part}`);
-      expect(result.violations[0]!.fix).toContain(`### ${part}`);
-    },
-  );
+  /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Removing the part that carries the goal
+   * enumeration leaves the trace no goal universe, so that case reports both refusals. */
+  test.each([
+    ["Goal", ["lint.plan.goal-contract.part"]],
+    ["Target users", ["lint.plan.goal-contract.part"]],
+    ["Expected behavior change", ["lint.plan.goal-contract.part"]],
+    ["Non-goals", ["lint.plan.goal-contract.part"]],
+    ["Success signals", ["lint.plan.goal-contract.part", "lint.plan.trace.enumeration"]],
+    ["Assumptions", ["lint.plan.goal-contract.part"]],
+  ] satisfies Array<[string, string[]]>)("a contract without the %s part refuses naming it", (part, codes) => {
+    const section = GOAL_CONTRACT_COMPLETE.split("\n")
+      .filter((line) => line !== `### ${part}`)
+      .join("\n");
+    const result = planQualityBar(contractPlan(section));
+    expect(result.violations.map((v) => v.code)).toEqual(codes);
+    expect(result.violations[0]!.message).toContain(`### ${part}`);
+    expect(result.violations[0]!.fix).toContain(`### ${part}`);
+  });
 
   test("a part with no content refuses as empty", () => {
-    const section = GOAL_CONTRACT_SECTION.replace("Keep the plan's confirmed intent binding at admission.\n", "");
+    const section = GOAL_CONTRACT_COMPLETE.replace("Keep the plan's confirmed intent binding at admission.\n", "");
     const result = planQualityBar(contractPlan(section));
-    expect(contractViolations(result).map((v) => v.code)).toEqual(["lint.plan.goal-contract.part"]);
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.part"]);
     expect(result.violations[0]!.message).toContain('"### Goal" is empty');
   });
 
   // see skills/mstar-artifacts/templates/plan.main.md - Architecture and Tech Stack sit under their own level-2
   // heading, so a plan that makes no inference leaves Assumptions empty rather than filling it with that prose.
   test("a template-shaped contract with an empty Assumptions part refuses naming Assumptions", () => {
-    const section = `${GOAL_CONTRACT_SECTION.replace("The frontmatter reader stays the admission seam.\n", "")}## Architecture\n\nAdmission reads one contract section and refuses an incomplete part.\n\n**Tech Stack:** TypeScript and Bun.\n`;
+    const section = `${GOAL_CONTRACT_COMPLETE.replace("The frontmatter reader stays the admission seam.\n", "")}## Architecture\n\nAdmission reads one contract section and refuses an incomplete part.\n\n**Tech Stack:** TypeScript and Bun.\n`;
     const result = planQualityBar(contractPlan(section));
-    expect(contractViolations(result).map((v) => v.code)).toEqual(["lint.plan.goal-contract.part"]);
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.part"]);
     expect(result.violations[0]!.message).toContain('"### Assumptions" is empty');
   });
 
   test("the same template shape admits once Assumptions carries its inference", () => {
-    const section = `${GOAL_CONTRACT_SECTION}## Architecture\n\nAdmission reads one contract section and refuses an incomplete part.\n\n**Tech Stack:** TypeScript and Bun.\n`;
-    expect(contractViolations(planQualityBar(contractPlan(section))).map((v) => v.code)).toEqual([]);
+    const section = `${GOAL_CONTRACT_COMPLETE}## Architecture\n\nAdmission reads one contract section and refuses an incomplete part.\n\n**Tech Stack:** TypeScript and Bun.\n`;
+    expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual([]);
   });
 
   test.each([
@@ -1667,9 +1862,9 @@ describe("planQualityBar Goal Contract", () => {
     ["a nested heading", "#### Details"],
     ["nested headings only", "#### Details\n\n##### More details"],
   ])("a Goal part carrying only %s refuses as empty", (_label, content) => {
-    const section = GOAL_CONTRACT_SECTION.replace("Keep the plan's confirmed intent binding at admission.", content);
+    const section = GOAL_CONTRACT_COMPLETE.replace("Keep the plan's confirmed intent binding at admission.", content);
     const result = planQualityBar(contractPlan(section));
-    expect(contractViolations(result).map((v) => v.code)).toEqual(["lint.plan.goal-contract.part"]);
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.part"]);
     expect(result.violations[0]!.message).toContain('"### Goal" is empty');
   });
 
@@ -1677,18 +1872,18 @@ describe("planQualityBar Goal Contract", () => {
     ["a nested heading followed by prose", "#### Why\n\nKeep the plan's confirmed intent binding at admission."],
     ["an inline HTML comment followed by prose", "<!-- rationale --> Keep the plan's confirmed intent binding at admission."],
   ])("a Goal part with %s admits", (_label, content) => {
-    const section = GOAL_CONTRACT_SECTION.replace("Keep the plan's confirmed intent binding at admission.", content);
-    expect(contractViolations(planQualityBar(contractPlan(section))).map((v) => v.code)).toEqual([]);
+    const section = GOAL_CONTRACT_COMPLETE.replace("Keep the plan's confirmed intent binding at admission.", content);
+    expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual([]);
   });
 
   test("a fenced Goal Contract example satisfies nothing", () => {
-    const section = `\`\`\`markdown\n${GOAL_CONTRACT_SECTION}\`\`\`\n`;
-    expect(contractViolations(planQualityBar(contractPlan(section))).map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
+    const section = `\`\`\`markdown\n${GOAL_CONTRACT_COMPLETE}\`\`\`\n`;
+    expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
   });
 
   test("a Goal Contract wholly inside an HTML comment satisfies nothing", () => {
-    const section = `<!-- hidden contract\n${GOAL_CONTRACT_SECTION}-->\n`;
-    expect(contractViolations(planQualityBar(contractPlan(section))).map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
+    const section = `<!-- hidden contract\n${GOAL_CONTRACT_COMPLETE}-->\n`;
+    expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
   });
 
   /** see skills/mstar-coding-behavior/references/comments.md - Four-space indentation is a Markdown code block, so a
@@ -1696,30 +1891,30 @@ describe("planQualityBar Goal Contract", () => {
   const indented = (text: string): string => text.replace(/^(?=.)/gm, "    ");
 
   test("an indented Goal Contract example satisfies nothing", () => {
-    const section = indented(GOAL_CONTRACT_SECTION);
+    const section = indented(GOAL_CONTRACT_COMPLETE);
     expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
   });
 
   test("an indented code copy of the contract leaves the visible one admitting", () => {
-    expect(contractViolations(planQualityBar(contractPlan(`${GOAL_CONTRACT_SECTION}\n${indented(GOAL_CONTRACT_SECTION)}`)))).toEqual([]);
+    expect(planQualityBar(contractPlan(`${GOAL_CONTRACT_COMPLETE}\n${indented(GOAL_CONTRACT_COMPLETE)}`)).violations).toEqual([]);
   });
 
   test("an indented nested list stays prose and fills its part", () => {
-    const section = GOAL_CONTRACT_SECTION.replace(
+    const section = GOAL_CONTRACT_COMPLETE.replace(
       "Keep the plan's confirmed intent binding at admission.",
       "    - Keep the plan's confirmed intent binding at admission.",
     );
-    expect(contractViolations(planQualityBar(contractPlan(section)))).toEqual([]);
+    expect(planQualityBar(contractPlan(section)).violations).toEqual([]);
   });
 
   test("an indented line inside an HTML comment opens no code block", () => {
-    const section = `<!-- author note\n    indented note continuation\n-->\n${GOAL_CONTRACT_SECTION}`;
-    expect(contractViolations(planQualityBar(contractPlan(section)))).toEqual([]);
+    const section = `<!-- author note\n    indented note continuation\n-->\n${GOAL_CONTRACT_COMPLETE}`;
+    expect(planQualityBar(contractPlan(section)).violations).toEqual([]);
   });
 
   test("a visible Goal Contract surrounded by HTML comments admits", () => {
-    const section = `<!-- author note: the owner confirmed this contract -->\n${GOAL_CONTRACT_SECTION}<!-- end of contract -->\n`;
-    expect(contractViolations(planQualityBar(contractPlan(section))).map((v) => v.code)).toEqual([]);
+    const section = `<!-- author note: the owner confirmed this contract -->\n${GOAL_CONTRACT_COMPLETE}<!-- end of contract -->\n`;
+    expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual([]);
   });
 
   // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Fence and comment visibility resolve in one
@@ -1728,56 +1923,56 @@ describe("planQualityBar Goal Contract", () => {
     ["a backtick fence marker", "```"],
     ["a tilde fence marker", "~~~"],
   ])("%s inside a preceding HTML comment leaves the visible contract admitting", (_label, marker) => {
-    const section = `<!-- author note\n${marker}\n-->\n${GOAL_CONTRACT_SECTION}`;
-    expect(contractViolations(planQualityBar(contractPlan(section))).map((v) => v.code)).toEqual([]);
+    const section = `<!-- author note\n${marker}\n-->\n${GOAL_CONTRACT_COMPLETE}`;
+    expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual([]);
   });
 
   test("comment delimiters inside a fenced example leave the later visible contract admitting", () => {
-    const section = `\`\`\`markdown\n<!-- a note that opens no comment -->\n${GOAL_CONTRACT_SECTION}\`\`\`\n${GOAL_CONTRACT_SECTION}`;
-    expect(contractViolations(planQualityBar(contractPlan(section))).map((v) => v.code)).toEqual([]);
+    const section = `\`\`\`markdown\n<!-- a note that opens no comment -->\n${GOAL_CONTRACT_COMPLETE}\`\`\`\n${GOAL_CONTRACT_COMPLETE}`;
+    expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual([]);
   });
 
   test("an unmatched comment opener inside a fenced example leaves the later visible contract admitting", () => {
-    const section = `\`\`\`markdown\n<!-- a note that opens no comment\n${GOAL_CONTRACT_SECTION}\`\`\`\n${GOAL_CONTRACT_SECTION}`;
-    expect(contractViolations(planQualityBar(contractPlan(section))).map((v) => v.code)).toEqual([]);
+    const section = `\`\`\`markdown\n<!-- a note that opens no comment\n${GOAL_CONTRACT_COMPLETE}\`\`\`\n${GOAL_CONTRACT_COMPLETE}`;
+    expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual([]);
   });
 
   // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A fence keeps the full opening run, so a nested
   // example can only close a fence whose marker matches it at least as long.
   test("a shorter nested fence inside a four-backtick example satisfies nothing", () => {
-    const section = `\`\`\`\`markdown\n\`\`\`markdown\n${GOAL_CONTRACT_SECTION}\`\`\`\n\`\`\`\`\n`;
-    expect(contractViolations(planQualityBar(contractPlan(section))).map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
+    const section = `\`\`\`\`markdown\n\`\`\`markdown\n${GOAL_CONTRACT_COMPLETE}\`\`\`\n\`\`\`\`\n`;
+    expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
   });
 
   test.each([
     ["a shorter backtick run", "```"],
     ["the other marker type", "~~~"],
   ])("%s inside a four-backtick example satisfies nothing", (_label, inner) => {
-    const section = `\`\`\`\`markdown\n${inner}\n${GOAL_CONTRACT_SECTION}\`\`\`\`\n`;
-    expect(contractViolations(planQualityBar(contractPlan(section))).map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
+    const section = `\`\`\`\`markdown\n${inner}\n${GOAL_CONTRACT_COMPLETE}\`\`\`\`\n`;
+    expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
   });
 
   test("a marker run followed by text does not close the fence", () => {
-    const section = `\`\`\`\`markdown\n\`\`\`\`\`more\n${GOAL_CONTRACT_SECTION}\`\`\`\`\n`;
-    expect(contractViolations(planQualityBar(contractPlan(section))).map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
+    const section = `\`\`\`\`markdown\n\`\`\`\`\`more\n${GOAL_CONTRACT_COMPLETE}\`\`\`\`\n`;
+    expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
   });
 
   test.each([
     ["a backtick", "`"],
     ["a tilde", "~"],
   ])("%s fence closes on a longer matching run and the later visible contract admits", (_label, marker) => {
-    const section = `${marker.repeat(4)}markdown\nhidden example\n${marker.repeat(6)}\n${GOAL_CONTRACT_SECTION}`;
-    expect(contractViolations(planQualityBar(contractPlan(section))).map((v) => v.code)).toEqual([]);
+    const section = `${marker.repeat(4)}markdown\nhidden example\n${marker.repeat(6)}\n${GOAL_CONTRACT_COMPLETE}`;
+    expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual([]);
   });
 
   test("a visible Goal Contract between multiline HTML comments admits", () => {
-    const section = `<!-- owner note:\nthe contract below is confirmed\n-->\n${GOAL_CONTRACT_SECTION}<!-- review trail\nno further change\n-->\n`;
-    expect(contractViolations(planQualityBar(contractPlan(section))).map((v) => v.code)).toEqual([]);
+    const section = `<!-- owner note:\nthe contract below is confirmed\n-->\n${GOAL_CONTRACT_COMPLETE}<!-- review trail\nno further change\n-->\n`;
+    expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual([]);
   });
 
   test("a revision the owner has not confirmed refuses and names the renewal", () => {
-    const result = planQualityBar(contractPlan(GOAL_CONTRACT_SECTION, declarationsWith("r2", "r1")));
-    expect(contractViolations(result).map((v) => v.code)).toEqual(["lint.plan.goal-contract.stale"]);
+    const result = planQualityBar(contractPlan(GOAL_CONTRACT_COMPLETE, declarationsWith("r2", "r1")));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.stale"]);
     expect(result.violations[0]!.message).toContain("r2");
     expect(result.violations[0]!.message).toContain("r1");
     expect(result.violations[0]!.fix).toContain("goal_contract_confirmed_revision: r2");
@@ -1785,37 +1980,37 @@ describe("planQualityBar Goal Contract", () => {
   });
 
   test("renewal writes both revisions and admits", () => {
-    expect(contractViolations(planQualityBar(contractPlan(GOAL_CONTRACT_SECTION, declarationsWith("r2", "r2")))).map((v) => v.code)).toEqual([]);
+    expect(planQualityBar(contractPlan(GOAL_CONTRACT_COMPLETE, declarationsWith("r2", "r2"))).violations.map((v) => v.code)).toEqual([]);
   });
 
   // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Revision ids are TEXT. An unquoted
   // numeric-looking id decodes as a number, so `1.10` and `1.1` would collapse into one value and admit a
   // revision the owner never confirmed.
   test("differing numeric-looking revisions refuse with quote guidance", () => {
-    const result = planQualityBar(contractPlan(GOAL_CONTRACT_SECTION, declarationsWith("1.10", "1.1")));
-    expect(contractViolations(result).map((v) => v.code)).toEqual(["lint.plan.frontmatter.invalid", "lint.plan.frontmatter.invalid"]);
-    expect(contractViolations(result).every((v) => v.message.includes("quote"))).toBe(true);
-    expect(contractViolations(result).map((v) => v.code)).not.toContain("lint.plan.goal-contract.stale");
+    const result = planQualityBar(contractPlan(GOAL_CONTRACT_COMPLETE, declarationsWith("1.10", "1.1")));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.frontmatter.invalid", "lint.plan.frontmatter.invalid"]);
+    expect(result.violations.every((v) => v.message.includes("quote"))).toBe(true);
+    expect(result.violations.map((v) => v.code)).not.toContain("lint.plan.goal-contract.stale");
   });
 
   test("matching quoted numeric-looking revisions admit", () => {
-    expect(contractViolations(planQualityBar(contractPlan(GOAL_CONTRACT_SECTION, declarationsWith('"1.10"', '"1.10"')))).map((v) => v.code)).toEqual([]);
+    expect(planQualityBar(contractPlan(GOAL_CONTRACT_COMPLETE, declarationsWith('"1.10"', '"1.10"'))).violations.map((v) => v.code)).toEqual([]);
   });
 
   // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A quoted revision keeps its text
   // exactly, so trimming before the comparison would admit a revision the owner never confirmed.
   test("a quoted revision differing only by trailing whitespace refuses", () => {
-    const result = planQualityBar(contractPlan(GOAL_CONTRACT_SECTION, declarationsWith('"r2 "', '"r2"')));
-    expect(contractViolations(result).map((v) => v.code)).toEqual(["lint.plan.goal-contract.stale"]);
+    const result = planQualityBar(contractPlan(GOAL_CONTRACT_COMPLETE, declarationsWith('"r2 "', '"r2"')));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.stale"]);
   });
 
   test("a quoted revision with trailing whitespace matched verbatim admits", () => {
-    expect(contractViolations(planQualityBar(contractPlan(GOAL_CONTRACT_SECTION, declarationsWith('"r2 "', '"r2 "')))).map((v) => v.code)).toEqual([]);
+    expect(planQualityBar(contractPlan(GOAL_CONTRACT_COMPLETE, declarationsWith('"r2 "', '"r2 "'))).violations.map((v) => v.code)).toEqual([]);
   });
 
   test("a stale revision renders the confirmed id as a scalar that decodes back to it", () => {
-    const result = planQualityBar(contractPlan(GOAL_CONTRACT_SECTION, declarationsWith('"1.10 "', '"1.1"')));
-    expect(contractViolations(result).map((v) => v.code)).toEqual(["lint.plan.goal-contract.stale"]);
+    const result = planQualityBar(contractPlan(GOAL_CONTRACT_COMPLETE, declarationsWith('"1.10 "', '"1.1"')));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.stale"]);
     expect(result.violations[0]!.fix).toContain('goal_contract_confirmed_revision: "1.10 "');
   });
 
@@ -1828,12 +2023,12 @@ describe("planQualityBar Goal Contract", () => {
     ["a null-looking id", '"null"'],
     ["a backslash-bearing id", "'rev\\2'"],
   ])("the stale recovery's suggested declaration parses back to the admitted id for %s", (_label, declaration) => {
-    const stale = planQualityBar(contractPlan(GOAL_CONTRACT_SECTION, declarationsWith(declaration, "r1")));
-    expect(contractViolations(stale).map((v) => v.code)).toEqual(["lint.plan.goal-contract.stale"]);
+    const stale = planQualityBar(contractPlan(GOAL_CONTRACT_COMPLETE, declarationsWith(declaration, "r1")));
+    expect(stale.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.stale"]);
     const rendered = /goal_contract_confirmed_revision: (.*?) and goal_contract_confirmed_at/.exec(stale.violations[0]!.fix ?? "")?.[1];
     expect(rendered).toBeTruthy();
-    const repaired = planQualityBar(contractPlan(GOAL_CONTRACT_SECTION, declarationsWith(declaration, rendered!)));
-    expect(contractViolations(repaired)).toEqual([]);
+    const repaired = planQualityBar(contractPlan(GOAL_CONTRACT_COMPLETE, declarationsWith(declaration, rendered!)));
+    expect(repaired.violations).toEqual([]);
   });
 
   // see skills/mstar-artifacts/templates/plan.main.md - Each Goal Contract slot is an author prompt carrying
@@ -1856,28 +2051,40 @@ describe("planQualityBar Goal Contract", () => {
       expect(placeholder.length, part).toBe(1);
       expect(placeholder[0]!.message, part).toContain('placeholder token "TODO"');
     }
-    expect(contractViolations(planQualityBar(contractPlan(filled("")))).map((v) => v.code)).toEqual([]);
+    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The filled template still owes the trace
+    // every admitted plan carries: one enumerated goal item and the criterion row tracing it.
+    const admitted = `${filled("").replace(
+      "Stated success signals content.",
+      "Stated success signals content.\n\n- G1: the filled template admits.",
+    )}
+## Acceptance Criteria
+
+| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |
+|---|---|---|---|---|---|
+| AC-1 | r1 | G1 | test | N/A | The filled template admits. |
+`;
+    expect(planQualityBar(contractPlan(admitted)).violations.map((v) => v.code)).toEqual([]);
   });
 
   test("a second visible Goal Contract section refuses naming the duplicate", () => {
-    const result = planQualityBar(contractPlan(`${GOAL_CONTRACT_SECTION}\n${GOAL_CONTRACT_SECTION}`));
-    expect(contractViolations(result).map((v) => v.code)).toEqual(["lint.plan.goal-contract.duplicate"]);
+    const result = planQualityBar(contractPlan(`${GOAL_CONTRACT_COMPLETE}\n${GOAL_CONTRACT_COMPLETE}`));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.duplicate"]);
     expect(result.violations[0]!.message).toContain("duplicate ## Goal Contract section");
     expect(result.violations[0]!.fix).toContain("remove the second ## Goal Contract section");
   });
 
   test("a duplicate Goal Contract part refuses naming the part", () => {
-    const section = GOAL_CONTRACT_SECTION.replace("### Target users", "### Goal\n\nA second, conflicting goal statement.\n\n### Target users");
+    const section = GOAL_CONTRACT_COMPLETE.replace("### Target users", "### Goal\n\nA second, conflicting goal statement.\n\n### Target users");
     const result = planQualityBar(contractPlan(section));
-    expect(contractViolations(result).map((v) => v.code)).toEqual(["lint.plan.goal-contract.duplicate"]);
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.duplicate"]);
     expect(result.violations[0]!.message).toContain('duplicate Goal Contract part "### Goal"');
     expect(result.violations[0]!.fix).toContain("consolidate");
   });
 
   test("an unexpected level-three heading inside the section refuses naming it", () => {
-    const section = GOAL_CONTRACT_SECTION.replace("### Non-goals", "### Priorities\n\nShip the gate.\n\n### Non-goals");
+    const section = GOAL_CONTRACT_COMPLETE.replace("### Non-goals", "### Priorities\n\nShip the gate.\n\n### Non-goals");
     const result = planQualityBar(contractPlan(section));
-    expect(contractViolations(result).map((v) => v.code)).toEqual(["lint.plan.goal-contract.heading"]);
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.heading"]);
     expect(result.violations[0]!.message).toContain('unexpected heading "### Priorities"');
     expect(result.violations[0]!.fix).toContain("remove");
   });
@@ -1885,21 +2092,21 @@ describe("planQualityBar Goal Contract", () => {
   // see skills/mstar-coding-behavior/references/comments.md - A Markdown ATX closing sequence is syntax,
   // not heading text, so a closed spelling names the same section and part.
   test("a duplicate Goal Contract section written with closing markers refuses naming the duplicate", () => {
-    const result = planQualityBar(contractPlan(`${GOAL_CONTRACT_SECTION}\n## Goal Contract ##\n`));
-    expect(contractViolations(result).map((v) => v.code)).toEqual(["lint.plan.goal-contract.duplicate"]);
+    const result = planQualityBar(contractPlan(`${GOAL_CONTRACT_COMPLETE}\n## Goal Contract ##\n`));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.duplicate"]);
     expect(result.violations[0]!.message).toContain("duplicate ## Goal Contract section");
   });
 
   test("a part heading written with closing markers fills the same part", () => {
-    const section = GOAL_CONTRACT_SECTION.replace("### Non-goals", "### Non-goals ##");
-    expect(contractViolations(planQualityBar(contractPlan(section))).map((v) => v.code)).toEqual([]);
+    const section = GOAL_CONTRACT_COMPLETE.replace("### Non-goals", "### Non-goals ##");
+    expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual([]);
   });
 
   test.each([
     ["a fenced copy", "```markdown\n## Goal Contract\n\n### Goal\n\nA competing goal.\n```"],
     ["a commented copy", "<!--\n## Goal Contract\n\n### Goal\n\nA competing goal.\n-->"],
   ])("%s leaves the one visible contract admitting", (_label, copy) => {
-    expect(contractViolations(planQualityBar(contractPlan(`${GOAL_CONTRACT_SECTION}\n${copy}\n`))).map((v) => v.code)).toEqual([]);
+    expect(planQualityBar(contractPlan(`${GOAL_CONTRACT_COMPLETE}\n${copy}\n`)).violations.map((v) => v.code)).toEqual([]);
   });
 });
 
@@ -1944,7 +2151,7 @@ The frontmatter reader stays the admission seam.
   const TWO_GOALS = contract("G1 changes the outcome and G2 carries the handoff.", "- G1: it works.\n- G2: it hands off.");
   const ONE_GOAL = contract("G1 changes the outcome.", "- G1: it works.");
 
-  function tracePlan(body: string, declarations = GOAL_CONTRACT_DECLARATIONS): string {
+  function tracePlan(body: string, declarations = TRACE_DECLARATIONS): string {
     return planFrontMatter("20991231-example-plan", body, { execution: "inline", goal_contract: "" })
       .replace(/^goal_contract_.*$\n?/gm, "")
       .replace("status: InProgress", `status: InProgress\n${declarations}`);
@@ -1961,9 +2168,13 @@ The frontmatter reader stays the admission seam.
   const VALID_ROWS = [
     "| AC-1 | r1 | G1 | test | N/A | Parses the table. |",
     "| AC-2 | r1 | G1 | trace | N/A | Refuses a gap. |",
-    "| AC-3 | r1 | G2 | screenshot/video | N/A | Shows the handoff. |",
+    "| AC-3 | r1 | G2 | screenshot/video | p1 | Shows the handoff. |",
     "| AC-4 | r1 | G2 | manual checklist | N/A | Checks the trace. |",
   ];
+
+  /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A plan whose criterion declares
+   * `screenshot/video` declares the confirmed prototype revision that criterion names. */
+  const TRACE_DECLARATIONS = [GOAL_CONTRACT_DECLARATIONS, "prototype_revision: p1", "prototype_confirmation: owner-confirmed"].join("\n");
 
   test("a six-column table with all four evidence types and traced tasks admits", () => {
     const body = `${TWO_GOALS}\n${table(VALID_ROWS)}\n## Tasks\n\n${task(1, "AC-1, AC-2")}\n${task(2, "AC-3, AC-4")}`;
@@ -2067,6 +2278,57 @@ The frontmatter reader stays the admission seam.
       goal_contract_confirmed_revision: "r2",
     });
     expect(planQualityBar(plan).violations).toEqual([]);
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A fixture override is declared verbatim, so an
+  // empty or invalid prototype declaration reaches the gate as the invalid variant instead of defaulting to confirmed.
+  test("an explicit empty or invalid prototype declaration stays declared and is refused", () => {
+    for (const mode of ["visual-e2e", "unit-lint"]) {
+      const emptyRevision = planFrontMatter("20991231-example-plan", "# Plan\n", {
+        ui_verification_mode: mode,
+        ui_verification_confirmation: "owner-confirmed",
+        prototype_revision: "",
+        prototype_confirmation: "owner-confirmed",
+      });
+      expect(emptyRevision).toMatch(/^prototype_revision: *$/m);
+      expect(planQualityBar(emptyRevision).violations.map((v) => v.code)).toContain("lint.plan.frontmatter.missing");
+
+      const invalidConfirmation = planFrontMatter("20991231-example-plan", "# Plan\n", {
+        ui_verification_mode: mode,
+        ui_verification_confirmation: "owner-confirmed",
+        prototype_revision: "p2",
+        prototype_confirmation: "draft",
+      });
+      expect(invalidConfirmation).toContain("prototype_confirmation: draft");
+      expect(planQualityBar(invalidConfirmation).violations.map((v) => v.code)).toContain("lint.plan.frontmatter.invalid");
+
+      const emptyConfirmation = planFrontMatter("20991231-example-plan", "# Plan\n", {
+        ui_verification_mode: mode,
+        ui_verification_confirmation: "owner-confirmed",
+        prototype_revision: "p2",
+        prototype_confirmation: "",
+      });
+      expect(emptyConfirmation).toMatch(/^prototype_confirmation: *$/m);
+      expect(planQualityBar(emptyConfirmation).violations.map((v) => v.code)).toContain("lint.plan.frontmatter.missing");
+    }
+  });
+
+  test("a nonvisual fixture emits the prototype overrides it is given and the gate judges them", () => {
+    const declared = planFrontMatter("20991231-example-plan", "# Plan\n", {
+      ui_verification_mode: "N/A",
+      prototype_revision: "p7",
+      prototype_confirmation: "owner-confirmed",
+    });
+    expect(declared).toContain("prototype_revision: p7");
+    expect(planQualityBar(declared).violations).toEqual([]);
+
+    const emptyRevision = planFrontMatter("20991231-example-plan", "# Plan\n", {
+      ui_verification_mode: "N/A",
+      prototype_revision: "",
+      prototype_confirmation: "owner-confirmed",
+    });
+    expect(emptyRevision).toMatch(/^prototype_revision: *$/m);
+    expect(planQualityBar(emptyRevision).violations.map((v) => v.code)).toContain("lint.plan.frontmatter.invalid");
   });
 
   test("a duplicate criterion id refuses naming it", () => {
@@ -2223,6 +2485,44 @@ The frontmatter reader stays the admission seam.
     const body = `\`\`\`markdown\n${TWO_GOALS}${table(VALID_ROWS)}\`\`\`\n`;
     const result = planQualityBar(tracePlan(body));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Prototype admission: a capture is judged
+  // against the confirmed prototype revision, so a plan that declares `N/A` for its frontend mode still owes it
+  // once a criterion declares `screenshot/video`, and every nonvisual criterion stays N/A.
+  test("a visual criterion without a declared prototype revision refuses naming the declaration", () => {
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, GOAL_CONTRACT_DECLARATIONS));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.prototype.declaration"]);
+    expect(result.violations[0]!.message).toContain("prototype_revision");
+    expect(result.violations[0]!.fix).toContain("prototype_confirmation: owner-confirmed");
+  });
+
+  test("a declared prototype revision without owner confirmation refuses naming it", () => {
+    const declarations = TRACE_DECLARATIONS.replace("\nprototype_confirmation: owner-confirmed", "");
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, declarations));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.prototype.confirmation"]);
+    expect(result.violations[0]!.message).toContain("p1");
+    expect(result.violations[0]!.fix).toContain("prototype_confirmation: owner-confirmed");
+  });
+
+  test.each([
+    ["another revision", "p2", "p2"],
+    ["no revision", " ", "(none)"],
+  ])("a visual criterion naming %s refuses naming the criterion", (_label, cell, detail) => {
+    const rows = VALID_ROWS.map((row) => (row === VALID_ROWS[2] ? `| AC-3 | r1 | G2 | screenshot/video | ${cell} | Shows the handoff. |` : row));
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.prototype.criterion"]);
+    expect(result.violations[0]!.message).toContain("AC-3");
+    expect(result.violations[0]!.message).toContain(detail);
+    expect(result.violations[0]!.fix).toContain('"p1"');
+  });
+
+  test.each(["test", "trace", "manual checklist"])("a %s criterion naming a prototype revision refuses", (evidence) => {
+    const rows = VALID_ROWS.map((row) => (row === VALID_ROWS[0] ? `| AC-1 | r1 | G1 | ${evidence} | p1 | Parses the table. |` : row));
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.prototype.nonvisual"]);
+    expect(result.violations[0]!.message).toContain("AC-1");
+    expect(result.violations[0]!.fix).toContain("N/A");
   });
 });
 

@@ -602,6 +602,94 @@ describe("lint --type acceptance", () => {
   });
 });
 
+describe("lint --type report --plan", () => {
+  const HEADER = "---\nplan_id: 20261125-demo\n";
+  const REPORT = [
+    "## Task 1 report",
+    "",
+    "Scenario: first paint",
+    "Criterion: PB-1",
+    "Contract revision: r1",
+    "Prototype revision: p1",
+    "Contract result: match",
+    "Prototype result: match",
+    "Capture head: 0f0f0f0f; build: bun run build; serve: http://127.0.0.1:3000",
+    "Artifact: .mstar/sdd/example/evidence/task-9/home.png",
+    "",
+  ].join("\n");
+
+  test("a scenario naming the plan's declared revisions passes", async () => {
+    const result = await withTree(
+      { "task-1-report.md": REPORT, "plan.md": `${HEADER}goal_contract_revision: r1\nprototype_revision: p1\n---\n` },
+      (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
+    );
+    expect(result.status).toBe("ok");
+    expect(result.exitCode).toBe(0);
+  });
+
+  test("a stale revision refuses with the actual and the declared value", async () => {
+    const result = await withTree(
+      { "task-1-report.md": REPORT, "plan.md": `${HEADER}goal_contract_revision: r2\nprototype_revision: p1\n---\n` },
+      (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
+    );
+    expect(result.status).toBe("refused");
+    const details = JSON.stringify(result.details);
+    expect(details).toContain("lint.sdd-evidence.scenario-contract-revision-stale");
+    expect(details).toContain("r1");
+    expect(details).toContain("r2");
+  });
+
+  test("the recovery keeps the plan so the rerun compares the same baselines", async () => {
+    const result = await withTree(
+      { "task-1-report.md": REPORT, "plan.md": `${HEADER}goal_contract_revision: r2\nprototype_revision: p1\n---\n` },
+      (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
+    );
+    expect(result.status).toBe("refused");
+    expect(result.details?.recovery).toContain("--plan");
+  });
+
+  test("report lint without a plan stays a structure check", async () => {
+    const result = await withTree(
+      { "task-1-report.md": REPORT },
+      (dir) => runLint(dir, { target: "task-1-report.md", type: "report" }),
+    );
+    expect(result.status).toBe("ok");
+  });
+
+  test("--plan under another type is a usage error naming --type report", async () => {
+    const result = await withTree(
+      { "task-1-report.md": REPORT, "plan.md": `${HEADER}goal_contract_revision: r1\n---\n` },
+      (dir) => runLint(dir, { target: "task-1-report.md", plan: "plan.md" }),
+    );
+    expect(result.status).toBe("usage");
+    if (result.status !== "usage") throw new Error(`expected a usage envelope, got ${result.status}`);
+    expect(result.exitCode).toBe(2);
+    expect(result.message).toContain("--type report");
+  });
+
+  test("a plan declaring no contract revision is refused instead of comparing nothing", async () => {
+    const result = await withTree(
+      { "task-1-report.md": REPORT, "plan.md": `${HEADER}prototype_revision: p1\n---\n` },
+      (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
+    );
+    expect(result.status).toBe("usage");
+    if (result.status !== "usage") throw new Error(`expected a usage envelope, got ${result.status}`);
+    expect(result.exitCode).toBe(2);
+    expect(result.message).toContain("goal_contract_revision");
+  });
+
+  test("a plan declaring no prototype revision refuses the scenario instead of skipping the comparison", async () => {
+    const result = await withTree(
+      { "task-1-report.md": REPORT, "plan.md": `${HEADER}goal_contract_revision: r1\n---\n` },
+      (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
+    );
+    expect(result.status).toBe("refused");
+    const details = JSON.stringify(result.details);
+    expect(details).toContain("lint.sdd-evidence.scenario-prototype-revision-undeclared");
+    expect(details).toContain("prototype_revision");
+  });
+});
+
 describe("lint --type adr", () => {
   test("a directory target runs the tree check and passes on a valid tree", async () => {
     const result = await withTree(

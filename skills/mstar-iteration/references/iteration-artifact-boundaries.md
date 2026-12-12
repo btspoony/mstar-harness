@@ -1,6 +1,6 @@
 # iteration-start 产物边界（specs · iterations · knowledge）
 
-> **When**: Phase 1 prototype checkpoint (§1.2.5), formal drafting (§1.3) and Review & Edit (§1.6). Design context stays under `prototypes/`; iteration specs under `<iteration-id>/specs/`. Existing execute/close boundaries below remain unchanged.
+> **When**: Phase 1 prototype checkpoint (§1.2.5), formal drafting (§1.3) and Review & Edit (§1.6). The confirmed prototype revision stays under `prototypes/` as the acceptance baseline for visual and behavioral criteria; iteration specs under `<iteration-id>/specs/`. Existing execute/close boundaries below remain unchanged.
 > **Conflict**: 三层语料的边界以 **`mstar-doc-corpus`**（SKILL.md § The three layers）为准，过程产物边界以 `mstar-artifacts/references/knowledge-and-designs.md` 为准；冲突以 **`mstar-harness-core`** 为准。
 
 ## 三棵树分工（HARD）
@@ -26,7 +26,7 @@
 | 子路径 | 放什么 | 不放什么 |
 |--------|--------|----------|
 | **`delivery-compass.md`** | 范围、plans 表、验收、分支策略、close 摘要 | 长文探索正文（链到 `guides/` / `specs/`） |
-| **`prototypes/`** | Plain-language visual HTML for interactive review; HTML/Markdown/JSON with rationale for autonomous mode; retained revision/feedback/disposition context | Frozen specs, production code/API or runnable acceptance evidence |
+| **`prototypes/`** | Plain-language visual HTML for interactive review; HTML/Markdown/JSON with rationale for autonomous mode; retained feedback/disposition context, and the confirmed revision as the acceptance baseline for visual and behavioral criteria | Frozen specs, production code/API or runnable acceptance evidence |
 | **`guides/`** | 候选方案、调研、会议记录、实施过程说明 | 已锁定的仓库级规范 |
 | **`specs/`** | 本迭代演进中的规格、迭代内契约草稿 | 已锁定、跨迭代的仓库级权威（Phase 3 提升时写入 `{SPECS_DIR}/`） |
 | **`README.md`** | 散文导览（可选；可留 package 说明、`Promoted to:` 标注） | 作为 documents 登记表（文档归属由路径与 frontmatter 决定，见下） |
@@ -83,7 +83,7 @@ Phase 2 执行期：各角色可继续向 **`<iteration-id>/`** 追加 guides/sp
 |------|--------|------|
 | 仓库级锁定规格 | `primary_spec` / `spec_refs` | `{SPECS_DIR}/` |
 | 迭代上下文 | `iteration_compass` / `iteration_refs` | `{ITERATION_DIR}/<iteration-id>/delivery-compass.md` + 同目录下 docs |
-| Retained prototype baseline | Existing `iteration_refs` (normal producer path) + compass/plan links | `{ITERATION_DIR}/<iteration-id>/prototypes/`; path/revision and genuine confirmation or autonomous disposition; design context only |
+| Retained prototype baseline | Existing `iteration_refs` (normal producer path) + compass/plan links | `{ITERATION_DIR}/<iteration-id>/prototypes/`; path/revision and genuine confirmation or autonomous disposition; the confirmed revision is the acceptance baseline each visual or behavioral criterion names (plan `prototype_revision` / `prototype_confirmation`) and each capture record is compared against; a criterion whose declared evidence route owes no capture (`unit-lint`, `N/A`, `test`, `trace`, `manual checklist`) names it without one, never runnable evidence |
 | 知识库（已有） | 仅历史链接 | `{KNOWLEDGE_DIR}/` — **start 不新增** |
 
 ## 反模式

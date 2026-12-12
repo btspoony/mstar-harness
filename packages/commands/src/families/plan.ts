@@ -24,37 +24,6 @@ const progressPayloadSchema = z.record(z.string(), z.unknown());
  */
 const entriesPayloadSchema = z.array(issuePayloadSchema("CaptureInput").omit({ projectId: true }));
 const evidencePayloadSchema = z.record(z.string(), z.unknown());
-/**
- * see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — the declared payload shape of `plan done`: the ordinary completion
- * evidence the engine records, mirrored here so both transports publish one
- * contract. The engine re-validates the same fields (hashed `EvidenceRef`s,
- * accepted QC decisions, acceptance `pass`) — this schema is transport shaping,
- * never the authority.
- *
- * Every evidence member carries a PATH VALUE the engine resolves: each must be
- * an absolute path to an EXISTING file inside the plan's own area — `{PLAN_DIR}`
- * or `{SDD_DIR}/<plan-id>`. The engine refuses a relative path, a missing file
- * and any path outside those roots, naming the offending field.
- */
-const EVIDENCE_PATH_DESCRIPTION =
-  "Absolute path to an existing evidence file inside the plan area ({PLAN_DIR} or {SDD_DIR}/<plan-id>); " +
-  "a relative path, a missing file or a path outside the plan area is refused with the offending field. Inspect the plan scope with mstar plan status.";
-export const completionEvidenceSchema = z.object({
-  source_sha: z.string().min(1).optional(),
-  review_base: z.string().min(1).optional(),
-  review_head: z.string().min(1).optional(),
-  evidence_paths: z.array(z.string()).optional().describe(`Additional evidence files: ${EVIDENCE_PATH_DESCRIPTION}`),
-  qc: z.object({
-    decision: z.enum(["Approve", "Approve with residuals"]),
-    reports: z.array(z.string().min(1)).min(1).describe(`QC seat reports: ${EVIDENCE_PATH_DESCRIPTION}`),
-    consolidated: z.string().min(1).describe(`The consolidated QC decision report: ${EVIDENCE_PATH_DESCRIPTION}`),
-  }).passthrough(),
-  acceptance: z.object({
-    gate: z.enum(["pm-acceptance", "mandatory"]).describe("New completions require pm-acceptance; mandatory is accepted only for an exact historical receipt replay."),
-    decision: z.literal("pass"),
-    report: z.string().min(1).describe(`The acceptance report (historical replay report for an exact replay): ${EVIDENCE_PATH_DESCRIPTION}`),
-  }).passthrough(),
-}).passthrough();
 const inputSchema = z.object({
   sessionRef: z.string().min(1).optional(),
   resumeRef: z.string().min(1).optional(),
@@ -421,7 +390,7 @@ async function failure(id: string, error: unknown, call: Call): Promise<CommandE
     command: id, status: "refused", code, exitCode: 1, message,
     ...(details === undefined ? {} : { details }),
     next: planRefusedNext(id, code, details, call, replacement),
-    // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — Rule #341 class 3 requires a statically provable recovery per refusal
+    // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — Rule #341 class 3 requires a statically provable recovery per refusal
     // branch, so this stays an inline chain of literal sentences rather than a
     // helper call. `coordination.invalid-transition` covers several causes on
     // plan.complete, so each branch below keys on the detail the engine attaches
@@ -813,9 +782,9 @@ const payloadByVerb: Partial<Record<PlanVerb, readonly (keyof typeof inputSchema
   "issue-add": ["entries"],
   "issue-close": ["evidence"],
 };
-const payloadSchemaFor = (verb: PlanVerb, field: keyof typeof inputSchema.shape) => inputSchema.shape[field];
+const payloadSchemaFor = (field: keyof typeof inputSchema.shape) => inputSchema.shape[field];
 /**
- * see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — per-verb supply disclosure for the shared `--expect` / `--session-ref`
+ * see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — per-verb supply disclosure for the shared `--expect` / `--session-ref`
  * options, stated only where the ACTIVE route consumes them.
  */
 const PLAN_EXPECT_HELP = `CAS expectation: ${TOKEN_SUPPLIES.plan}`;
@@ -850,7 +819,7 @@ function optionHelpFor(verb: PlanVerb): Partial<Record<string, string>> {
 export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
   // P1 input narrowing: each verb publishes exactly the fields its handler
   // consumes. A sibling's field is refused by admission, never stripped.
-  // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
+  // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md
   const prepareSchema = inputSchema.pick({
     workflow: true, plan: true, worktreePath: true, workingBranch: true, acceptanceGate: true,
     findingsCleanup: true, protectWorktreePath: true, unprotectWorktreePath: true,
@@ -886,7 +855,7 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
       input: verbSchema !== undefined ? verbSchema : inputSchema,
       payloads: Object.fromEntries(
         (payloadByVerb[verb] ?? []).map((field) => [field, {
-          schema: payloadSchemaFor(verb, field),
+          schema: payloadSchemaFor(field),
           ...(verb === "progress" ? { registryName: "PlanProgress" } : {}),
         }]),
       ),

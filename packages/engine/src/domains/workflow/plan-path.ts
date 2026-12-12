@@ -400,9 +400,9 @@ export function resolveRegisteredPlanFile(input: RegisteredPlanFileInput): Regis
 }
 
 /**
- * Whether the canonical target has no directory entry at all: an existing
- * directory, an unreadable stat and a dangling symlink all have a target that
- * exists, so only `ENOENT` is deletion.
+ * Whether the canonical target has no directory entry at all: a directory or
+ * an unreadable stat is not deletion, and a dangling symlink still has a
+ * directory entry, so only `ENOENT` is deletion.
  * see packages/engine/src/domains/workflow/plan-path.ts (isMissingPlanDocumentError)
  */
 function planDocumentAbsent(target: string): boolean {
