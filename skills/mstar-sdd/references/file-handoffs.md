@@ -68,10 +68,15 @@ Check result: <actual exit/result and observed output>
 
 ### Visual evidence (`ui_verification_mode: visual-e2e`)
 
-The plan's final task reports one block per plan-named scenario. The round keeps the `Verification mode` and evidence its own diff requires and never invents a fourth value; the blocks are additional evidence, and a block records capture facts plus its retained local artifact only — publishing them on the PR is the publisher's later phase, not this task's; a block and its artifact carry no secrets, credentials or personal data, an exclusion the canonical policy owns. Mode policy → **`mstar-phase-gates`** (frontend verification mode).
+The plan's final task reports one block per plan-named scenario. The round keeps the `Verification mode` and evidence its own diff requires and never invents a fourth value; the blocks are additional evidence, and a block records capture facts plus its retained local artifact only — publishing them on the PR is the publisher's later phase, not this task's; a block and its artifact carry no secrets, credentials or personal data, an exclusion the canonical policy owns. A plan declaring `unit-lint` or `N/A` reports no Scenario block and owes no capture; a `screenshot`/`video` criterion belongs only to `visual-e2e`, so one declared under either of those modes refuses plan lock instead. Mode policy → **`mstar-phase-gates`** (frontend verification mode).
 
 ```markdown
 Scenario: <scenario name from the plan's final task>
+Criterion: <criterion id this scenario evidences>
+Contract revision: <goal_contract_revision compared against>
+Prototype revision: <prototype_revision compared against>
+Contract result: match | mismatch | missing
+Prototype result: match | mismatch | missing
 Capture head: <HEAD sha>; build: <build command>; serve: <serve command + local URL>
 Tool / environment: <capture tool + version>, <OS/browser>, <width×height>, <light|dark>
 Steps: <the interaction driven>
@@ -82,12 +87,11 @@ Outcome: passed | failed | blocked
 Coverage: <what this capture proves and what it leaves unverified>
 Artifact: {SDD_DIR}/evidence/<task-id>/<name>.png|mp4
 ```
-
-Record only what you actually observed on that head: a missing, failed, blocked or unretained block is incomplete evidence — repair it or Blocked, never downgrade the plan to `unit-lint`. Keep every artifact at its recorded path until the publisher verifies publication; attaching it to the PR, reading links back, verifying their reachability and deleting the local artifacts are the publisher's phase (→ **`mstar-phase-gates`** (frontend verification mode) § Phase 2), and a later push that changes the captured surface invalidates the affected blocks, which are recaptured before merge-ready, keeping each block's `Capture head` as captured rather than rewriting it to the later head.
+Record only what you actually observed on that head: a missing, failed, blocked or unretained block is incomplete evidence — repair it or Blocked, never downgrade the plan to `unit-lint`. The five record fields name both baselines and report a result against each separately: a result that matches one baseline but not the other is a finding for PM Acceptance, a human rating never substitutes for a missing named result, a prototype change after the comparison is repaired only by updating the record to the plan's declared revisions with both results `missing`, or by recapturing or re-judging the scenario — not the criterion — against its declared baseline, and rewriting the results while leaving a stale revision does not repair it; `Artifact: missing` carries two `missing` results — never a stale match. Keep every artifact at its recorded path until the publisher verifies publication; attaching it to the PR, reading links back, verifying their reachability and deleting the local artifacts are the publisher's phase (→ **`mstar-phase-gates`** (frontend verification mode) § Phase 2), and a later push that changes the captured surface invalidates the affected blocks, which are recaptured before merge-ready, keeping each block's `Capture head` as captured rather than rewriting it to the later head.
 
 For appended fixes, begin each new block with `## Verification round: <concrete label>` (for example `fix 1`). Only the last such round is active; earlier rounds remain history and cannot fill missing fields. A report without round headings is one active block. The active round supplies its complete applicable evidence, including `Verification mode` for scoped checks; executable rounds retain their own test triple without a mode. A blank/placeholder round label is invalid.
 
-Replace every placeholder with actual evidence. Unknown or duplicate modes within the active round, missing/empty/placeholder fields, and bare `Tests: N/A` fail; do not copy the template as a report. `assertSddTddTriple` / `mstar lint <task-report> --profile mstar` validate structure only. PM/QC check the actual changed range, applicability and evidence honesty; the checker cannot establish that commands ran or intercept arbitrary shell execution. For policy changes, record the before/after expectation and triggering scenario alongside the concrete check; no broad model-eval matrix is implied.
+Replace every placeholder with actual evidence. Unknown or duplicate modes within the active round, missing/empty/placeholder fields, and bare `Tests: N/A` fail; do not copy the template as a report. `assertSddTddTriple` / `mstar lint <task-report> --type report --profile mstar` validate structure only; `mstar lint <task-report> --type report --plan <plan-file> --profile mstar` also compares each block's `Contract revision` and `Prototype revision` with the plan's `goal_contract_revision` and `prototype_revision`, refusing a stale record with both values, a plan that declares no prototype revision, and a prototype revision the owner has not confirmed, so report lint without `--plan` cannot tell current evidence from stale. PM/QC check the actual changed range, applicability and evidence honesty; the checker cannot establish that commands ran or intercept arbitrary shell execution. For policy changes, record the before/after expectation and triggering scenario alongside the concrete check; no broad model-eval matrix is implied.
 
 ### Optional retained output
 

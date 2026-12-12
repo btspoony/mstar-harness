@@ -52,6 +52,7 @@ import {
   lintSpecsDoc,
   lintSpecsTree,
   lintStrategySections,
+  planEvidenceBaselines,
   planQualityBar,
   sourceDialect,
 } from "../src/domains/lint/lint.js";
@@ -1383,6 +1384,444 @@ Check result: exit 0; the changed rule and referenced boundary are present.
     expect(result.ok).toBe(false);
     expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.bare-tests-na"]);
   });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A capture is compared with the contract and
+  // the prototype separately, so each scenario names both revisions and reports a result against each.
+  const scenarioBlock = [
+    "Scenario: first paint",
+    "Criterion: PB-1",
+    "Contract revision: r1",
+    "Prototype revision: p1",
+    "Contract result: match",
+    "Prototype result: match",
+    "Capture head: 0f0f0f0f; build: bun run build; serve: http://127.0.0.1:3000",
+    "Artifact: .mstar/sdd/example/evidence/task-9/home.png",
+  ].join("\n");
+
+  test("accepts a complete dual-baseline scenario block", () => {
+    expect(assertSddTddTriple(scenarioBlock)).toEqual({ ok: true, violations: [] });
+  });
+
+  const invalidScenario = scenarioBlock.replace("Contract result: match", "Contract result: passed");
+
+  test("a bare Tests: N/A still reports an invalid scenario in the same round", () => {
+    const result = assertSddTddTriple(`## Task 1 report\nTests: N/A\n${invalidScenario}\n`);
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.bare-tests-na", "lint.sdd-evidence.scenario-contract-result"]);
+  });
+
+  test("an invalid Verification mode still reports an invalid scenario in the same round", () => {
+    const result = assertSddTddTriple(`Verification mode: docs-only\n${invalidScenario}\n`);
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.invalid-mode", "lint.sdd-evidence.scenario-contract-result"]);
+  });
+
+  test("an invalid Verification round label still reports an invalid scenario in the same round", () => {
+    const result = assertSddTddTriple(`## Verification round: \n${invalidScenario}\n`);
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.invalid-round", "lint.sdd-evidence.scenario-contract-result"]);
+  });
+
+  for (const field of ["Criterion", "Contract revision", "Prototype revision", "Contract result", "Prototype result"]) {
+    const code = `lint.sdd-evidence.scenario-${field.toLowerCase().replaceAll(" ", "-")}`;
+    test(`rejects a scenario block missing ${field}`, () => {
+      const report = scenarioBlock.split("\n").filter((line) => !line.startsWith(`${field}:`)).join("\n");
+      const result = assertSddTddTriple(report);
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((v) => v.code)).toEqual([code]);
+      expect(result.violations[0]!.message).toContain("first paint");
+    });
+    for (const value of ["", "TBD", "..."]) {
+      test(`rejects scenario ${field} with placeholder ${JSON.stringify(value)}`, () => {
+        const report = scenarioBlock.split("\n").map((line) => (line.startsWith(`${field}:`) ? `${field}: ${value}` : line)).join("\n");
+        expect(assertSddTddTriple(report).violations.map((v) => v.code)).toEqual([code]);
+      });
+    }
+    test(`rejects duplicate scenario ${field} fields`, () => {
+      expect(assertSddTddTriple(`${scenarioBlock}\n${field}: again`).ok).toBe(false);
+    });
+  }
+
+  test("rejects a scenario block whose Artifact field is absent, blank, placeholder or duplicated", () => {
+    const absent = scenarioBlock.split("\n").filter((line) => !line.startsWith("Artifact:")).join("\n");
+    const reports = [
+      absent,
+      scenarioBlock.replace("Artifact: .mstar/sdd/example/evidence/task-9/home.png", "Artifact:"),
+      scenarioBlock.replace("Artifact: .mstar/sdd/example/evidence/task-9/home.png", "Artifact: TBD"),
+      `${scenarioBlock}\nArtifact: another.png`,
+    ];
+    for (const report of reports) {
+      const result = assertSddTddTriple(report);
+      expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-artifact"]);
+      expect(result.violations[0]!.message).not.toContain("missing");
+    }
+  });
+
+  test("rejects an off-enum scenario result naming the accepted values", () => {
+    for (const field of ["Contract result", "Prototype result"]) {
+      const report = scenarioBlock.split("\n").map((line) => (line.startsWith(`${field}:`) ? `${field}: passed` : line)).join("\n");
+      const result = assertSddTddTriple(report);
+      expect(result.violations.map((v) => v.code)).toEqual([`lint.sdd-evidence.scenario-${field.toLowerCase().replaceAll(" ", "-")}`]);
+      expect(result.violations[0]!.message).toContain("match | mismatch | missing");
+    }
+  });
+
+  test("a one-sided match is a finding for acceptance, not a record defect", () => {
+    expect(assertSddTddTriple(scenarioBlock.replace("Prototype result: match", "Prototype result: mismatch")).ok).toBe(true);
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A prototype change resets both results to
+  // missing rather than leaving a stale match, so an absent artifact refuses a remaining result.
+  test("a stale match beside Artifact: missing refuses, and both missing results pass", () => {
+    const missing = scenarioBlock.replace("Artifact: .mstar/sdd/example/evidence/task-9/home.png", "Artifact: missing");
+    const result = assertSddTddTriple(missing);
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-contract-result", "lint.sdd-evidence.scenario-prototype-result"]);
+    expect(assertSddTddTriple(missing.replaceAll(": match", ": missing"))).toEqual({ ok: true, violations: [] });
+  });
+
+  const missingArtifact = (report: string): string =>
+    report
+      .replace("Prototype result: match", "Prototype result: missing")
+      .replace("Artifact: .mstar/sdd/example/evidence/task-9/home.png", "Artifact: missing");
+
+  test("an off-enum result beside Artifact: missing reports the invalid value once", () => {
+    const report = missingArtifact(scenarioBlock.replace("Contract result: match", "Contract result: passed"));
+    const result = assertSddTddTriple(report);
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-contract-result"]);
+    expect(result.violations[0]!.message).toContain("match | mismatch | missing");
+    expect(result.violations[0]!.message).not.toContain("Artifact: missing");
+  });
+
+  test("a duplicate result beside Artifact: missing reports the duplicate once", () => {
+    const report = `${missingArtifact(scenarioBlock)}\nContract result: match`;
+    const result = assertSddTddTriple(report);
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-contract-result"]);
+  });
+
+  test("a missing result beside Artifact: missing reports the absent field once", () => {
+    const report = missingArtifact(scenarioBlock.split("\n").filter((line) => !line.startsWith("Contract result:")).join("\n"));
+    const result = assertSddTddTriple(report);
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-contract-result"]);
+  });
+
+  test("a completed earlier round cannot satisfy an incomplete active round", () => {
+    expect(assertSddTddTriple(`${scenarioBlock}\n## Verification round: fix 1\n`)).toEqual({ ok: true, violations: [] });
+    const active = scenarioBlock.split("\n").filter((line) => !line.startsWith("Contract result:")).join("\n");
+    expect(assertSddTddTriple(`${scenarioBlock}\n## Verification round: fix 1\n${active}`).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-result",
+    ]);
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The plan declares the baselines, so a record naming
+  // another revision is stale evidence rather than a current comparison.
+  test("a scenario naming the plan's declared baselines passes", () => {
+    expect(assertSddTddTriple(scenarioBlock, { contractRevision: "r1", prototypeRevision: "p1", prototypeConfirmed: true })).toEqual({ ok: true, violations: [] });
+  });
+
+  for (const [field, baselines, code, actual, declared] of [
+    ["Contract revision", { contractRevision: "r2", prototypeRevision: "p1", prototypeConfirmed: true }, "lint.sdd-evidence.scenario-contract-revision-stale", "r1", "r2"],
+    ["Prototype revision", { contractRevision: "r1", prototypeRevision: "p2", prototypeConfirmed: true }, "lint.sdd-evidence.scenario-prototype-revision-stale", "p1", "p2"],
+  ] as const) {
+    test(`a stale ${field} refuses with the actual and the declared value`, () => {
+      const result = assertSddTddTriple(scenarioBlock, baselines);
+      expect(result.violations.map((v) => v.code)).toEqual([code]);
+      expect(result.violations[0]!.message).toContain(`"${actual}"`);
+      expect(result.violations[0]!.message).toContain(`"${declared}"`);
+      expect(result.violations[0]!.message).toContain("first paint");
+      expect(result.violations[0]!.message).toContain('both results "missing"');
+      expect(result.violations[0]!.message).toContain("recapture");
+    });
+  }
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A plan-bound record is compared with the plan's declared
+  // baselines; a plan that omits the prototype baseline cannot certify the prototype arm by comparing nothing.
+  test("a plan declaring no prototype revision refuses the scenario instead of skipping the comparison", () => {
+    const result = assertSddTddTriple(scenarioBlock, { contractRevision: "r1", prototypeRevision: "", prototypeConfirmed: false });
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-prototype-revision-undeclared"]);
+    expect(result.violations[0]!.message).toContain("first paint");
+    expect(result.violations[0]!.message).toContain("prototype_revision");
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Only a confirmed revision is a baseline, so a
+  // concrete record compared with an unconfirmed declaration is refused instead of certified.
+  test("a record compared with an unconfirmed prototype baseline refuses naming the confirmation", () => {
+    const result = assertSddTddTriple(scenarioBlock, { contractRevision: "r1", prototypeRevision: "p1", prototypeConfirmed: false });
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-prototype-revision-unconfirmed"]);
+    expect(result.violations[0]!.message).toContain("p1");
+    expect(result.violations[0]!.fix).toContain("prototype_confirmation: owner-confirmed");
+  });
+
+  test("no plan supplied stays a structural check over the same complete scenario", () => {
+    expect(assertSddTddTriple(scenarioBlock)).toEqual({ ok: true, violations: [] });
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Only visual-e2e owes capture records, so a
+  // nonvisual plan (even one carrying a prototype design baseline) leaves its report's incidental Scenario prose
+  // alone; the same text still refuses without a plan.
+  test.each(["unit-lint", "N/A"])("a %s plan scopes the scenario record check away", (uiVerificationMode) => {
+    const prose = "## Task 1 report\nScenario: first paint looked right.\n";
+    expect(
+      assertSddTddTriple(prose, { contractRevision: "r1", prototypeRevision: "p1", prototypeConfirmed: true, uiVerificationMode }),
+    ).toEqual({ ok: true, violations: [] });
+    expect(assertSddTddTriple(prose).violations.map((v) => v.code)).toContain("lint.sdd-evidence.scenario-criterion");
+  });
+
+  test("a visual-e2e plan still validates every scenario block", () => {
+    const incomplete = scenarioBlock.split("\n").filter((line) => !line.startsWith("Contract result:")).join("\n");
+    const result = assertSddTddTriple(incomplete, { contractRevision: "r1", prototypeRevision: "p1", prototypeConfirmed: true, uiVerificationMode: "visual-e2e" });
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-contract-result"]);
+  });
+
+  test("planEvidenceBaselines carries the declared ui verification mode", () => {
+    const plan = planFrontMatter("20991231-example-plan", "# Plan\n", {
+      ui_verification_mode: "unit-lint",
+      ui_verification_confirmation: "owner-confirmed",
+      prototype_revision: "p1",
+      prototype_confirmation: "owner-confirmed",
+    });
+    expect(planEvidenceBaselines(plan)?.uiVerificationMode).toBe("unit-lint");
+  });
+
+  test("`missing` is not a named baseline in any of the three baseline fields", () => {
+    for (const field of ["Criterion", "Contract revision", "Prototype revision"]) {
+      const report = scenarioBlock.split("\n").map((line) => (line.startsWith(`${field}:`) ? `${field}: missing` : line)).join("\n");
+      expect(assertSddTddTriple(report).violations.map((v) => v.code)).toEqual([`lint.sdd-evidence.scenario-${field.toLowerCase().replaceAll(" ", "-")}`]);
+    }
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A scenario record ends at the next Markdown section,
+  // so a field under another heading neither completes nor duplicates it.
+  test("a field under another section cannot complete a scenario record", () => {
+    const record = scenarioBlock.split("\n").filter((line) => !line.startsWith("Contract result:")).join("\n");
+    expect(assertSddTddTriple(`${record}\n## Capture notes\nContract result: match\n`).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-result",
+    ]);
+  });
+
+  test("a field under another section cannot duplicate a complete scenario record", () => {
+    expect(assertSddTddTriple(`${scenarioBlock}\n## Capture notes\nCriterion: PB-9\nContract result: mismatch\n`)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a heading inside a fenced block does not end the scenario record", () => {
+    const fenced = scenarioBlock.replace("Artifact:", "```text\n# not a section\n```\nArtifact:");
+    expect(assertSddTddTriple(fenced)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a field under a Setext heading cannot complete a scenario record", () => {
+    const record = scenarioBlock.split("\n").filter((line) => !line.startsWith("Contract result:")).join("\n");
+    expect(assertSddTddTriple(`${record}\nCapture notes\n---\nContract result: match\n`).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-result",
+    ]);
+  });
+
+  test("a field under a Setext heading cannot duplicate a complete scenario record", () => {
+    expect(assertSddTddTriple(`${scenarioBlock}\nCapture notes\n===\nCriterion: PB-9\nContract result: mismatch\n`)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("field-shaped Setext heading text cannot supply a missing scenario field", () => {
+    const record = scenarioBlock.split("\n").filter((line) => !line.startsWith("Contract result:")).join("\n");
+    expect(assertSddTddTriple(`${record}\n\nContract result: match\n---\n`).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-result",
+    ]);
+  });
+
+  test("field-shaped Setext heading text cannot duplicate a complete scenario record", () => {
+    expect(assertSddTddTriple(`${scenarioBlock}\n\nContract result: match\n---\n`)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a shorter or differently marked fence line inside a fence is content, not a close", () => {
+    const content = ["````text", "# not a section", "```", "Contract result: mismatch", "~~~", "````"];
+    const fenced = scenarioBlock.replace("Artifact:", `${content.join("\n")}\nArtifact:`);
+    expect(assertSddTddTriple(fenced)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a fence at least as long with a whitespace-only suffix closes the block", () => {
+    const fenced = scenarioBlock.replace("Artifact:", "```text\n# not a section\n```` \nCriterion: PB-9\nArtifact:");
+    expect(assertSddTddTriple(fenced).violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-criterion"]);
+  });
+
+  // see https://spec.commonmark.org/0.31.2/#fenced-code-blocks - A fence marker four columns or a tab in is indented code,
+  // so it neither opens nor closes a fence and the example after it stays literal.
+  test("a four-column or tab indented fence marker does not close the fence around it", () => {
+    for (const marker of ["    ```", "\t```"]) {
+      const example = ["```text", marker, "Scenario: leaked capture", "Criterion: PB-9", "```"].join("\n");
+      const fenced = scenarioBlock.replace("Artifact:", `${example}\nArtifact:`);
+      expect(assertSddTddTriple(fenced)).toEqual({ ok: true, violations: [] });
+    }
+  });
+
+  // see https://spec.commonmark.org/0.31.2/#fenced-code-blocks - The indented marker leaves the fence open, so a comment
+  // marker inside the example stays literal and the live record after the real close is still read.
+  test("an indented marker inside a fence keeps a comment marker literal instead of hiding the tail", () => {
+    const example = ["```html", "    ```", "<!-- example note", "```"].join("\n");
+    const live = scenarioBlock.split("\n").filter((line) => !line.startsWith("Contract result:")).join("\n");
+    expect(assertSddTddTriple(`## Task 1 report\n\n${example}\n\n${live}\n`).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-result",
+    ]);
+  });
+
+  // see https://spec.commonmark.org/0.31.2/#html-blocks - An HTML comment is not rendered, so it neither supplies,
+  // completes nor duplicates a record; a marker inside a fenced example stays literal text.
+  test("a fully commented scenario block records nothing, even when it is not a valid record", () => {
+    const incomplete = scenarioBlock.split("\n").filter((line) => !line.startsWith("Contract result:")).join("\n");
+    expect(assertSddTddTriple(`## Task 1 report\n\n<!--\n${incomplete}\n-->\n`)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a commented field neither completes nor duplicates a live scenario", () => {
+    const incomplete = scenarioBlock.split("\n").filter((line) => !line.startsWith("Prototype result:")).join("\n");
+    expect(assertSddTddTriple(`${incomplete}\n<!--\nPrototype result: match\n-->\n`).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-prototype-result",
+    ]);
+    expect(assertSddTddTriple(`${scenarioBlock}\n<!--\nCriterion: PB-9\n-->\n`)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a commented Scenario opens no block for following live fields", () => {
+    const report = `## Task 1 report\n\n<!--\nScenario: retired capture\nCriterion: PB-9\n-->\n\n${scenarioBlock}\n`;
+    expect(assertSddTddTriple(report)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("an inline comment after a field value leaves the value it follows", () => {
+    const report = scenarioBlock
+      .replace("Contract result: match", "Contract result: match <!-- judged before the prototype changed -->")
+      .replace("Artifact: ", "Artifact: <!-- moved from evidence/task-9 -->");
+    expect(assertSddTddTriple(report)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a comment opened after a field covers the following lines", () => {
+    const report = scenarioBlock.replace("Criterion: PB-1", "Criterion: PB-1 <!--\nPrototype revision: p2\nPrototype result: mismatch\n-->");
+    expect(assertSddTddTriple(report, { contractRevision: "r1", prototypeRevision: "p1", prototypeConfirmed: true })).toEqual({ ok: true, violations: [] });
+  });
+
+  test("comment markers inside a fenced example stay literal", () => {
+    const fenced = scenarioBlock.replace("Artifact:", "```html\n<!--\n<!-- still example text\n```\nArtifact:");
+    expect(assertSddTddTriple(fenced)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a fence marker inside a comment opens no fence", () => {
+    const commented = scenarioBlock.replace("Artifact:", "<!--\n```text\n-->\nArtifact:");
+    expect(assertSddTddTriple(commented)).toEqual({ ok: true, violations: [] });
+  });
+
+  // see docs/knowledge/conventions/plan-frontmatter-declarations.md - A four-space or tab indented sample is code, so
+  // neither its Scenario line nor its fields create, complete or duplicate a record.
+  test("an indented scenario sample satisfies nothing", () => {
+    const sample = scenarioBlock
+      .split("\n")
+      .filter((line) => !line.startsWith("Contract result:"))
+      .map((line) => `    ${line}`)
+      .join("\n");
+    expect(assertSddTddTriple(`## Task 1 report\n\n${sample}\n`)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a visible block plus an indented duplicate stays valid", () => {
+    const duplicate = ["Criterion: PB-9", "Contract result: mismatch"].map((line) => `    ${line}`).join("\n");
+    expect(assertSddTddTriple(`${scenarioBlock}\n\n${duplicate}\n`)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("an indented sample does not hide a later visible block", () => {
+    const sample = scenarioBlock
+      .split("\n")
+      .filter((line) => !line.startsWith("Contract result:"))
+      .map((line) => `    ${line}`)
+      .join("\n");
+    const invalid = scenarioBlock.replace("Contract result: match", "Contract result: passed");
+    expect(assertSddTddTriple(`## Task 1 report\n\n${sample}\n\n${invalid}\n`).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-result",
+    ]);
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Markdown formatting is presentation, so an inline-code
+  // revision names the same baseline the plan declares.
+  test("an inline-code revision names the declared baseline rather than a stale one", () => {
+    for (const field of ["Contract revision", "Prototype revision"] as const) {
+      const report = scenarioBlock
+        .split("\n")
+        .map((line) => (line.startsWith(`${field}:`) ? `${field}: \`${line.slice(field.length + 2)}\`` : line))
+        .join("\n");
+      expect(assertSddTddTriple(report, { contractRevision: "r1", prototypeRevision: "p1", prototypeConfirmed: true })).toEqual({ ok: true, violations: [] });
+    }
+  });
+
+  test("an inline-code Artifact: missing refuses a remaining match", () => {
+    const missing = scenarioBlock.replace("Artifact: .mstar/sdd/example/evidence/task-9/home.png", "Artifact: `missing`");
+    expect(assertSddTddTriple(missing).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-result",
+      "lint.sdd-evidence.scenario-prototype-result",
+    ]);
+    expect(assertSddTddTriple(missing.replaceAll(": match", ": `missing`"))).toEqual({ ok: true, violations: [] });
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The absent-artifact sentinel is a value, so its case
+  // names the same absence, while a path is a path and keeps its own casing.
+  test("a capitalized Artifact: Missing refuses a remaining match, and both missing results pass", () => {
+    const missing = scenarioBlock.replace("Artifact: .mstar/sdd/example/evidence/task-9/home.png", "Artifact: Missing");
+    expect(assertSddTddTriple(missing).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-result",
+      "lint.sdd-evidence.scenario-prototype-result",
+    ]);
+    expect(assertSddTddTriple(missing.replaceAll(": match", ": missing"))).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a capitalized inline-code Artifact: `Missing` refuses a remaining match", () => {
+    const missing = scenarioBlock.replace("Artifact: .mstar/sdd/example/evidence/task-9/home.png", "Artifact: `Missing`");
+    expect(assertSddTddTriple(missing).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-result",
+      "lint.sdd-evidence.scenario-prototype-result",
+    ]);
+    expect(assertSddTddTriple(missing.replaceAll(": match", ": `missing`"))).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a path-like Artifact keeps its casing and is not the missing sentinel", () => {
+    const capitalPath = scenarioBlock.replace("Artifact: .mstar/sdd/example/evidence/task-9/home.png", "Artifact: .mstar/sdd/example/evidence/task-9/Missing.png");
+    expect(assertSddTddTriple(capitalPath)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("inline-code results name the same accepted values as bare ones", () => {
+    for (const field of ["Contract result", "Prototype result"] as const) {
+      for (const value of ["match", "mismatch", "missing"]) {
+        const report = scenarioBlock.split("\n").map((line) => (line.startsWith(`${field}:`) ? `${field}: \`${value}\`` : line)).join("\n");
+        expect(assertSddTddTriple(report)).toEqual({ ok: true, violations: [] });
+      }
+    }
+  });
+
+  test("marking the results missing does not resolve a stale revision", () => {
+    const missing = scenarioBlock.replaceAll(": match", ": missing");
+    expect(assertSddTddTriple(missing, { contractRevision: "r2", prototypeRevision: "p1", prototypeConfirmed: true }).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-revision-stale",
+    ]);
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The labels are presentation, so a lowercased
+  // record is read as the same record rather than ignored as prose.
+  const lowercaseLabels = (report: string): string =>
+    report.split("\n").map((line) => {
+      const label = /^(Scenario|Criterion|Contract revision|Prototype revision|Contract result|Prototype result|Artifact):/.exec(line);
+      return label === null ? line : `${label[1]!.toLowerCase()}:${line.slice(label[1]!.length + 1)}`;
+    }).join("\n");
+
+  test("a scenario block whose labels are all lowercase is validated, not ignored", () => {
+    const lower = lowercaseLabels(scenarioBlock);
+    expect(assertSddTddTriple(lower)).toEqual({ ok: true, violations: [] });
+    const absent = lower.replace("artifact: .mstar/sdd/example/evidence/task-9/home.png", "artifact: missing");
+    expect(assertSddTddTriple(absent).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-result",
+      "lint.sdd-evidence.scenario-prototype-result",
+    ]);
+  });
+
+  test("a lowercase scenario block missing a field refuses under the canonical code", () => {
+    const report = lowercaseLabels(scenarioBlock).split("\n").filter((line) => !line.startsWith("contract result:")).join("\n");
+    const result = assertSddTddTriple(report);
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-contract-result"]);
+    expect(result.violations[0]!.message).toContain("first paint");
+  });
+
+  test("a duplicate field written in another case still refuses", () => {
+    for (const [spelling, code] of [
+      ["CONTRACT RESULT: mismatch", "lint.sdd-evidence.scenario-contract-result"],
+      ["prototype REVISION: p2", "lint.sdd-evidence.scenario-prototype-revision"],
+    ] as const) {
+      expect(assertSddTddTriple(`${scenarioBlock}\n${spelling}`).violations.map((v) => v.code)).toEqual([code]);
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1973,8 +2412,9 @@ The frontmatter reader stays the admission seam.
   const TWO_GOALS = contract("G1 changes the outcome and G2 carries the handoff.", "- G1: it works.\n- G2: it hands off.");
   const ONE_GOAL = contract("G1 changes the outcome.", "- G1: it works.");
 
-  function tracePlan(body: string, declarations = GOAL_CONTRACT_DECLARATIONS): string {
+  function tracePlan(body: string, declarations = TRACE_DECLARATIONS, mode = "N/A"): string {
     return planFrontMatter("20991231-example-plan", body, { execution: "inline", goal_contract: "" })
+      .replace(/^ui_verification_mode: N\/A$/m, `ui_verification_mode: ${mode}`)
       .replace(/^goal_contract_.*$\n?/gm, "")
       .replace("status: InProgress", `status: InProgress\n${declarations}`);
   }
@@ -1990,13 +2430,24 @@ The frontmatter reader stays the admission seam.
   const VALID_ROWS = [
     "| AC-1 | r1 | G1 | test | N/A | Parses the table. |",
     "| AC-2 | r1 | G1 | trace | N/A | Refuses a gap. |",
-    "| AC-3 | r1 | G2 | screenshot/video | N/A | Shows the handoff. |",
+    "| AC-3 | r1 | G2 | screenshot/video | p1 | Shows the handoff. |",
     "| AC-4 | r1 | G2 | manual checklist | N/A | Checks the trace. |",
   ];
 
+  /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A plan whose criterion declares
+   * `screenshot/video` declares the confirmed prototype revision that criterion names. */
+  const TRACE_DECLARATIONS = [GOAL_CONTRACT_DECLARATIONS, "prototype_revision: p1", "prototype_confirmation: owner-confirmed"].join("\n");
+  /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Only visual-e2e owes a capture, so it is the one
+   * mode that also declares the owner's mode confirmation. */
+  const VISUAL_DECLARATIONS = [TRACE_DECLARATIONS, "ui_verification_confirmation: owner-confirmed"].join("\n");
+
+  function visualTracePlan(body: string): string {
+    return tracePlan(body, VISUAL_DECLARATIONS, "visual-e2e");
+  }
+
   test("a six-column table with all four evidence types and traced tasks admits", () => {
     const body = `${TWO_GOALS}\n${table(VALID_ROWS)}\n## Tasks\n\n${task(1, "AC-1, AC-2")}\n${task(2, "AC-3, AC-4")}`;
-    expect(planQualityBar(tracePlan(body)).violations).toEqual([]);
+    expect(planQualityBar(visualTracePlan(body)).violations).toEqual([]);
   });
 
   test("a fenced criterion table satisfies nothing", () => {
@@ -2011,18 +2462,18 @@ The frontmatter reader stays the admission seam.
 
   test("a fenced malformed example neither adds a criterion nor violates", () => {
     const example = "\n```markdown\n| AC-9 | r9 | G9 | bogus | N/A | ignored |\n```\n";
-    expect(planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}${example}`)).violations).toEqual([]);
+    expect(planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}${example}`)).violations).toEqual([]);
   });
 
   test("a commented malformed row neither adds a row nor violates", () => {
     const rows = [...VALID_ROWS, "<!-- | AC-9 | r9 | G9 | bogus | N/A | ignored | -->"];
-    expect(planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`)).violations).toEqual([]);
+    expect(planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`)).violations).toEqual([]);
   });
 
   test("a commented Satisfies line does not trace the task", () => {
     const taskBlock = `### Task 1: Trace the gate\n\n**Effort:** XS\n\n<!--\nSatisfies: AC-1\n-->\n`;
     const body = `${TWO_GOALS}\n${table(VALID_ROWS)}\n## Tasks\n\n${taskBlock}`;
-    const result = planQualityBar(tracePlan(body));
+    const result = planQualityBar(visualTracePlan(body));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.task"]);
     expect(result.violations[0]!.message).toContain("Task 1");
   });
@@ -2081,7 +2532,7 @@ The frontmatter reader stays the admission seam.
   // see packages/engine/src/domains/workflow/sdd.ts (taskBrief) - Every admitted task is addressable by its number.
   test("two task blocks declaring one number refuse naming both headings", () => {
     const blocks = `### Task 1: first\n\nSatisfies: AC-1\n\n### Task 2: second\n\nSatisfies: AC-2\n\n### Task 1: again\n\nSatisfies: AC-3\n`;
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${blocks}`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${blocks}`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.task"]);
     expect(result.violations[0]!.message).toContain('"Task 1: first"');
     expect(result.violations[0]!.message).toContain('"Task 1: again"');
@@ -2098,16 +2549,96 @@ The frontmatter reader stays the admission seam.
     expect(planQualityBar(plan).violations).toEqual([]);
   });
 
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A fixture override is declared verbatim, so an
+  // empty or invalid prototype declaration reaches the gate as the invalid variant instead of defaulting to confirmed.
+  test("an explicit empty or invalid prototype declaration stays declared and is refused", () => {
+    for (const mode of ["visual-e2e", "unit-lint"]) {
+      const emptyRevision = planFrontMatter("20991231-example-plan", "# Plan\n", {
+        ui_verification_mode: mode,
+        ui_verification_confirmation: "owner-confirmed",
+        prototype_revision: "",
+        prototype_confirmation: "owner-confirmed",
+      });
+      expect(emptyRevision).toMatch(/^prototype_revision: *$/m);
+      expect(planQualityBar(emptyRevision).violations.map((v) => v.code)).toContain("lint.plan.frontmatter.invalid");
+
+      const invalidConfirmation = planFrontMatter("20991231-example-plan", "# Plan\n", {
+        ui_verification_mode: mode,
+        ui_verification_confirmation: "owner-confirmed",
+        prototype_revision: "p2",
+        prototype_confirmation: "draft",
+      });
+      expect(invalidConfirmation).toContain("prototype_confirmation: draft");
+      expect(planQualityBar(invalidConfirmation).violations.map((v) => v.code)).toContain("lint.plan.frontmatter.invalid");
+
+      const emptyConfirmation = planFrontMatter("20991231-example-plan", "# Plan\n", {
+        ui_verification_mode: mode,
+        ui_verification_confirmation: "owner-confirmed",
+        prototype_revision: "p2",
+        prototype_confirmation: "",
+      });
+      expect(emptyConfirmation).toMatch(/^prototype_confirmation: *$/m);
+      expect(planQualityBar(emptyConfirmation).violations.map((v) => v.code)).toContain("lint.plan.frontmatter.missing");
+    }
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The nonblank rule reaches direct
+  // planQualityBar callers through the shared schema pass: omission stays optional, a declared blank line refuses.
+  test.each(["N/A", "unit-lint"])("%s refuses an explicitly blank prototype revision", (mode) => {
+    for (const revision of ["", "   ", '""', '"   "']) {
+      const plan = planFrontMatter("20991231-example-plan", "# Plan\n", {
+        ui_verification_mode: mode,
+        ...(mode === "N/A" ? {} : { ui_verification_confirmation: "owner-confirmed" }),
+        prototype_revision: revision,
+        prototype_confirmation: "owner-confirmed",
+      });
+      const violation = planQualityBar(plan).violations.find((v) => v.code === "lint.plan.frontmatter.invalid");
+      expect(violation?.message).toContain("prototype_revision");
+    }
+  });
+
+  test("N/A without a prototype declaration stays admitted", () => {
+    expect(planQualityBar(planFrontMatter("20991231-example-plan", "# Plan\n", { ui_verification_mode: "N/A" })).violations).toEqual([]);
+  });
+
+  test.each(["N/A", "unit-lint"])("%s admits a quoted prototype revision id", (mode) => {
+    const plan = planFrontMatter("20991231-example-plan", "# Plan\n", {
+      ui_verification_mode: mode,
+      ...(mode === "N/A" ? {} : { ui_verification_confirmation: "owner-confirmed" }),
+      prototype_revision: '"1.10"',
+      prototype_confirmation: "owner-confirmed",
+    });
+    expect(planQualityBar(plan).violations).toEqual([]);
+  });
+
+  test("a nonvisual fixture emits the prototype overrides it is given and the gate judges them", () => {
+    const declared = planFrontMatter("20991231-example-plan", "# Plan\n", {
+      ui_verification_mode: "N/A",
+      prototype_revision: "p7",
+      prototype_confirmation: "owner-confirmed",
+    });
+    expect(declared).toContain("prototype_revision: p7");
+    expect(planQualityBar(declared).violations).toEqual([]);
+
+    const emptyRevision = planFrontMatter("20991231-example-plan", "# Plan\n", {
+      ui_verification_mode: "N/A",
+      prototype_revision: "",
+      prototype_confirmation: "owner-confirmed",
+    });
+    expect(emptyRevision).toMatch(/^prototype_revision: *$/m);
+    expect(planQualityBar(emptyRevision).violations.map((v) => v.code)).toContain("lint.plan.frontmatter.invalid");
+  });
+
   test("a duplicate criterion id refuses naming it", () => {
     const rows = VALID_ROWS.slice(0, 3).concat("| AC-1 | r1 | G2 | test | N/A | Repeated. |");
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.criterion"]);
     expect(result.violations[0]!.message).toContain("AC-1");
   });
 
   test("a criterion repeating a different contract revision refuses naming it", () => {
     const rows = VALID_ROWS.slice(1).concat("| AC-5 | r2 | G1 | test | N/A | Stale. |");
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.revision"]);
     expect(result.violations[0]!.message).toContain("AC-5");
     expect(result.violations[0]!.message).toContain("r2");
@@ -2122,7 +2653,7 @@ The frontmatter reader stays the admission seam.
 
   test("a criterion naming an unknown goal item refuses naming it and the goal", () => {
     const rows = VALID_ROWS.concat("| AC-5 | r1 | G9 | test | N/A | Unknown. |");
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.goal"]);
     expect(result.violations[0]!.message).toContain("AC-5");
     expect(result.violations[0]!.message).toContain("G9");
@@ -2133,7 +2664,7 @@ The frontmatter reader stays the admission seam.
     ["invalid", "unit test", "invalid evidence type"],
   ])("a criterion with a %s evidence type refuses naming it", (_label, evidence, detail) => {
     const rows = VALID_ROWS.slice(1).concat(`| AC-5 | r1 | G1 | ${evidence} | N/A | Evidence. |`);
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.evidence"]);
     expect(result.violations[0]!.message).toContain("AC-5");
     expect(result.violations[0]!.message).toContain(detail);
@@ -2147,14 +2678,14 @@ The frontmatter reader stays the admission seam.
   });
 
   test("a task with no Satisfies line refuses naming the task", () => {
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n## Tasks\n\n${task(1, null)}`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n## Tasks\n\n${task(1, null)}`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.task"]);
     expect(result.violations[0]!.message).toContain("Task 1");
     expect(result.violations[0]!.fix).toContain("Satisfies:");
   });
 
   test("a task naming an unknown criterion refuses naming the task and the id", () => {
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n## Tasks\n\n${task(1, "AC-1, AC-9")}`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n## Tasks\n\n${task(1, "AC-1, AC-9")}`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.satisfies"]);
     expect(result.violations[0]!.message).toContain("Task 1");
     expect(result.violations[0]!.message).toContain("AC-9");
@@ -2164,14 +2695,14 @@ The frontmatter reader stays the admission seam.
   // level, so `## Task 1` and `#### Task 1` owe the same Satisfies declaration a `###` task owes.
   test("a level-two task heading with no Satisfies line refuses naming the task", () => {
     const block = "## Task 1: Trace the gate\n\n**Effort:** XS\n";
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.task"]);
     expect(result.violations[0]!.message).toContain("Task 1");
   });
 
   test("a level-four task heading naming an unknown criterion refuses", () => {
     const block = "#### Task 1: Trace the gate\n\n**Effort:** XS\n\nSatisfies: AC-9\n";
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.satisfies"]);
     expect(result.violations[0]!.message).toContain("Task 1");
     expect(result.violations[0]!.message).toContain("AC-9");
@@ -2179,12 +2710,12 @@ The frontmatter reader stays the admission seam.
 
   test("a nested heading inside a task keeps the Satisfies line that follows it", () => {
     const block = "### Task 1: Trace the gate\n\n#### Notes\n\nSatisfies: AC-1\n";
-    expect(planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`)).violations).toEqual([]);
+    expect(planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`)).violations).toEqual([]);
   });
 
   test("a level-four task heading closes the previous task block", () => {
     const block = `### Task 1: Trace the gate\n\nSatisfies: AC-9\n\n#### Task 2: Second\n\nSatisfies: AC-1\n`;
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.satisfies"]);
     expect(result.violations[0]!.message).toContain("Task 1");
     expect(result.violations[0]!.message).toContain("AC-9");
@@ -2194,7 +2725,7 @@ The frontmatter reader stays the admission seam.
   // non-digit, so `Task 1_setup` is task 1 there and its heading closes the previous task block.
   test("an underscore-suffixed task heading is a task 1 block and closes the previous task", () => {
     const block = `### Task 1: Trace the gate\n\n**Effort:** XS\n\n## Task 2_setup: Bootstrap\n\nSatisfies: AC-1\n`;
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.task"]);
     expect(result.violations[0]!.message).toContain("Task 1");
   });
@@ -2203,7 +2734,7 @@ The frontmatter reader stays the admission seam.
   // `#` characters, so a deeper heading is the same task block.
   test("a task heading with more than six leading hashes refuses without a Satisfies line", () => {
     const block = "####### Task 1: Trace the gate\n\n**Effort:** XS\n";
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.task"]);
     expect(result.violations[0]!.message).toContain("Task 1");
   });
@@ -2212,7 +2743,7 @@ The frontmatter reader stays the admission seam.
   // backtick-delimited space states no criterion prose.
   test("a whitespace-only code-span definition refuses naming the criterion", () => {
     const rows = VALID_ROWS.slice(1).concat("| AC-5 | r1 | G1 | test | N/A | ` ` |");
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.definition"]);
     expect(result.violations[0]!.message).toContain("AC-5");
   });
@@ -2242,7 +2773,7 @@ The frontmatter reader stays the admission seam.
 
   test("a criterion with a blank definition refuses naming the criterion", () => {
     const rows = VALID_ROWS.slice(1).concat("| AC-5 | r1 | G1 | test | N/A |  |");
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.definition"]);
     expect(result.violations[0]!.message).toContain("AC-5");
     expect(result.violations[0]!.fix).toContain("Definition column");
@@ -2252,6 +2783,82 @@ The frontmatter reader stays the admission seam.
     const body = `\`\`\`markdown\n${TWO_GOALS}${table(VALID_ROWS)}\`\`\`\n`;
     const result = planQualityBar(tracePlan(body));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A capture belongs to the owner-confirmed
+  // visual-e2e mode alone: another declared mode owes no capture task, so its screenshot/video row refuses instead.
+  test.each(["unit-lint", "N/A"])("a %s plan declaring a screenshot/video criterion refuses the mode", (mode) => {
+    const declarations = mode === "unit-lint" ? VISUAL_DECLARATIONS : TRACE_DECLARATIONS;
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, declarations, mode));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.prototype.mode"]);
+    expect(result.violations[0]!.message).toContain(`"${mode}"`);
+    expect(result.violations[0]!.message).toContain("visual-e2e");
+    expect(result.violations[0]!.fix).toContain("ui_verification_mode: visual-e2e");
+  });
+
+  test("a visual-e2e plan with a confirmed prototype admits its screenshot/video criterion", () => {
+    expect(planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, VISUAL_DECLARATIONS, "visual-e2e")).violations).toEqual([]);
+  });
+
+  test.each(["unit-lint", "N/A"])("a %s plan declaring only nonvisual criteria admits its confirmed prototype baseline", (mode) => {
+    const rows = VALID_ROWS.filter((row) => !row.includes("screenshot/video"));
+    const declarations = mode === "unit-lint" ? VISUAL_DECLARATIONS : TRACE_DECLARATIONS;
+    expect(planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`, declarations, mode)).violations).toEqual([]);
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A visual-e2e plan owes the prototype revision
+  // its capture is judged against; the schema and the baseline check name the same missing declaration.
+  test("a visual criterion under visual-e2e without a declared prototype revision refuses naming the declaration", () => {
+    const declarations = [GOAL_CONTRACT_DECLARATIONS, "ui_verification_confirmation: owner-confirmed"].join("\n");
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, declarations, "visual-e2e"));
+    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - visual-e2e owes both the revision and its
+    // confirmation, so the schema names both before the baseline check names the same declaration.
+    expect(result.violations.map((v) => v.code)).toEqual([
+      "lint.plan.frontmatter.missing",
+      "lint.plan.frontmatter.missing",
+      "lint.plan.prototype.declaration",
+    ]);
+    expect(result.violations[0]!.message).toContain("prototype_revision");
+    expect(result.violations[2]!.fix).toContain("prototype_confirmation: owner-confirmed");
+  });
+
+  test("a declared prototype revision without owner confirmation refuses naming it", () => {
+    const declarations = [GOAL_CONTRACT_DECLARATIONS, "ui_verification_confirmation: owner-confirmed", "prototype_revision: p1"].join("\n");
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, declarations, "visual-e2e"));
+    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The declared revision owes its confirmation in the
+    // front matter itself, so the schema refusal and the baseline refusal name the same missing declaration.
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.frontmatter.missing", "lint.plan.prototype.confirmation"]);
+    expect(result.violations[1]!.message).toContain("p1");
+    expect(result.violations[1]!.fix).toContain("prototype_confirmation: owner-confirmed");
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A declared revision is the acceptance baseline
+  // whatever frontend mode the plan declares, so a plan judging no capture still owes its owner confirmation.
+  test("an N/A plan declaring an unconfirmed prototype revision refuses it", () => {
+    const rows = VALID_ROWS.filter((row) => !row.includes("screenshot/video"));
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`, [GOAL_CONTRACT_DECLARATIONS, "prototype_revision: p1"].join("\n")));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.frontmatter.missing", "lint.plan.prototype.confirmation"]);
+    expect(result.violations[1]!.message).toContain("p1");
+  });
+
+  test.each([
+    ["another revision", "p2", "p2"],
+    ["no revision", " ", "(none)"],
+  ])("a visual criterion naming %s refuses naming the criterion", (_label, cell, detail) => {
+    const rows = VALID_ROWS.map((row) => (row === VALID_ROWS[2] ? `| AC-3 | r1 | G2 | screenshot/video | ${cell} | Shows the handoff. |` : row));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.prototype.criterion"]);
+    expect(result.violations[0]!.message).toContain("AC-3");
+    expect(result.violations[0]!.message).toContain(detail);
+    expect(result.violations[0]!.fix).toContain('"p1"');
+  });
+
+  test.each(["test", "trace", "manual checklist"])("a %s criterion naming a prototype revision refuses", (evidence) => {
+    const rows = VALID_ROWS.map((row) => (row === VALID_ROWS[0] ? `| AC-1 | r1 | G1 | ${evidence} | p1 | Parses the table. |` : row));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.prototype.nonvisual"]);
+    expect(result.violations[0]!.message).toContain("AC-1");
+    expect(result.violations[0]!.fix).toContain("N/A");
   });
 });
 

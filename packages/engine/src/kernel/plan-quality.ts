@@ -127,6 +127,29 @@ function goalContractRevisionViolations(frontmatter: string): ValidationResult[]
   ];
 }
 
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The revisions a capture record is compared with, read from the plan's
+ * front matter — the one declaration surface; `null` means that block is unreadable, so no baseline exists to compare.
+ * A revision is a baseline only once the owner confirmed it, so the state travels with it. The declared mode travels
+ * too: only `visual-e2e` owes capture records, while a nonvisual plan may still declare a prototype design baseline.
+ * An omitted mode leaves `uiVerificationMode` undefined, and the record check keeps proving structure. */
+export type PlanEvidenceBaselines = { contractRevision: string; prototypeRevision: string; prototypeConfirmed: boolean; uiVerificationMode?: string };
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Report lint compares a scenario record with these values; without them the
+ * same check proves structure only and cannot tell current evidence from stale. */
+export function planEvidenceBaselines(planText: string): PlanEvidenceBaselines | null {
+  try {
+    const doc = parseDocumentFrontmatter(extractFrontmatterAndBody(planText).frontmatter, "plan");
+    return {
+      contractRevision: typeof doc.goal_contract_revision === "string" ? doc.goal_contract_revision : "",
+      prototypeRevision: typeof doc.prototype_revision === "string" ? doc.prototype_revision : "",
+      prototypeConfirmed: doc.prototype_confirmation === "owner-confirmed",
+      uiVerificationMode: typeof doc.ui_verification_mode === "string" ? doc.ui_verification_mode : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A contract part is filled by visible Markdown only: an HTML comment
  * (single- or multi-line) and a nested heading are structure, not content.
  * Returns the line's visible text and whether a comment stays open. */
@@ -459,11 +482,19 @@ function goalTraceViolations(
   const tasks = trace.tasks;
   const violations: ValidationResult[] = [];
   let declaredRevision = "";
+  let declaredPrototype = "";
+  let prototypeConfirmed = false;
+  let declaredMode = "";
   try {
     const doc = parseDocumentFrontmatter(frontmatter, "plan");
     if (typeof doc.goal_contract_revision === "string" && doc.goal_contract_revision.trim() !== "") {
       declaredRevision = doc.goal_contract_revision;
     }
+    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - the prototype revision is TEXT and is
+    // compared as text; a non-string declaration is the schema's refusal, never a coerced value.
+    declaredPrototype = typeof doc.prototype_revision === "string" ? doc.prototype_revision.trim() : "";
+    prototypeConfirmed = doc.prototype_confirmation === "owner-confirmed";
+    declaredMode = typeof doc.ui_verification_mode === "string" ? doc.ui_verification_mode : "";
   } catch {
     // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md - The schema refusal owns an unreadable fence.
   }
@@ -482,6 +513,7 @@ function goalTraceViolations(
   const declaredIds = new Set<string>();
   const covered = new Set<string>();
   let headerValid = false;
+  let visualRows = 0;
   if (table === null) {
     violations.push(
       violation(
@@ -602,6 +634,46 @@ function goalTraceViolations(
             `replace "${evidence}" with one of ${TRACE_EVIDENCE_LIST}`,
           ),
         );
+      } else {
+        // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A visual criterion names the confirmed
+        // prototype revision it is judged against, so a capture is never judged against plan prose; every other
+        // criterion records N/A in the same column.
+        const prototype = cellText(cells[4]!);
+        if (evidence === "screenshot/video") {
+          visualRows += 1;
+          // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A capture exists only under the
+          // owner-confirmed visual-e2e mode; another declared mode owes no capture task, so the row refuses.
+          if (declaredMode !== "visual-e2e") {
+            const found = declaredMode === "" ? "(none)" : `"${declaredMode}"`;
+            violations.push(
+              violation(
+                "high",
+                "lint.plan.prototype.mode",
+                `${label} declares evidence type "screenshot/video" but ui_verification_mode is ${found} \u2014 a screenshot or video criterion is judged only under the owner-confirmed visual-e2e mode`,
+                `set ui_verification_mode: visual-e2e with ui_verification_confirmation: owner-confirmed and run the plan's local capture task, or change the ${label} evidence type to test, trace or manual checklist`,
+              ),
+            );
+          }
+          if (declaredPrototype !== "" && prototype !== declaredPrototype) {
+            violations.push(
+              violation(
+                "high",
+                "lint.plan.prototype.criterion",
+                `${label} names prototype revision ${prototype === "" ? "(none)" : `"${prototype}"`} but the plan declares "${declaredPrototype}"`,
+                `set the ${label} Prototype revision cell to "${declaredPrototype}"`,
+              ),
+            );
+          }
+        } else if (prototype !== "N/A") {
+          violations.push(
+            violation(
+              "high",
+              "lint.plan.prototype.nonvisual",
+              `${label} declares evidence type "${evidence}" so it names no prototype revision \u2014 a nonvisual criterion keeps N/A`,
+              `set the ${label} Prototype revision cell to N/A`,
+            ),
+          );
+        }
       }
       // see https://spec.commonmark.org/0.31.2/#code-spans - a code span keeps its contents verbatim, so a backtick-delimited space is a blank Definition too.
       if (cellText(cells[5]!).trim() === "") {
@@ -615,6 +687,29 @@ function goalTraceViolations(
         );
       }
     }
+  }
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Prototype admission: a declared revision is the
+  // baseline a capture is judged against, whatever frontend mode the plan declares, so an unconfirmed declaration is
+  // refused on its own; a plan that judges a capture likewise owes a declared revision. The refusal names the
+  // declaration to add, never a revision to invent.
+  if (declaredPrototype !== "" && !prototypeConfirmed) {
+    violations.push(
+      violation(
+        "high",
+        "lint.plan.prototype.confirmation",
+        `prototype_revision "${declaredPrototype}" is not owner-confirmed \u2014 a capture is judged only against a revision the owner confirmed`,
+        `confirm "${declaredPrototype}" with the owner, then set prototype_confirmation: owner-confirmed`,
+      ),
+    );
+  } else if (headerValid && visualRows > 0 && declaredPrototype === "") {
+    violations.push(
+      violation(
+        "high",
+        "lint.plan.prototype.declaration",
+        `${visualRows === 1 ? "a criterion declares" : `${visualRows} criteria declare`} evidence type screenshot/video but the plan declares no prototype_revision \u2014 every capture is judged against a confirmed prototype revision`,
+        "confirm the prototype revision with the owner, then add prototype_revision: <revision> and prototype_confirmation: owner-confirmed to the plan front matter",
+      ),
+    );
   }
   // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Coverage is judged only from a parsed table: a
   // missing or malformed header is one table violation, not one uncovered goal per row.
@@ -739,6 +834,8 @@ export function planQualityBar(planText: string): PlanQualityResult {
   // stay the file's own (the body's start line is the newline count before
   // it, never a second fence search).
   // see docs/knowledge/conventions/plan-frontmatter-declarations.md
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - This shared pass also refuses a declared but
+  // blank prototype_revision under every mode, so a direct planQualityBar caller shares the schema's nonblank rule.
   for (const schemaViolation of validateDocumentFrontmatterExtraction("plan", extraction, "plan").violations) {
     violations.push({
       ...schemaViolation,

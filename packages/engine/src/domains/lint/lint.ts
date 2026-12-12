@@ -54,6 +54,7 @@ import {
   parseDocumentFrontmatter,
   type JsonObject,
 } from "../../kernel/document-frontmatter.js";
+import type { PlanEvidenceBaselines } from "../../kernel/plan-quality.js";
 import { cellText, compassTable, hasSectionName, type CompassTable } from "../../kernel/markdown-table.js";
 
 function violation(severity: Severity, code: string, message: string, fix?: string): ValidationResult {
@@ -1035,9 +1036,257 @@ export function findProvenanceCitations(text: string): ProvenanceCitation[] {
   return citations;
 }
 
+function inlineCodeValue(value: string): string {
+  return value.trim().replace(/^`+|`+$/g, "").trim();
+}
+
 function hasEvidenceDetail(value: string): boolean {
-  const detail = value.trim().replace(/^`+|`+$/g, "").trim();
+  const detail = inlineCodeValue(value);
   return detail.length > 0 && !/^(?:n\/a|none|tbd|todo|tba|unknown|skipped|not[- ]run|\.\.\.|\u2026|<[^>]+>)$/i.test(detail);
+}
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A capture is judged against the contract and
+ * the prototype revision separately, so each scenario names both baselines and a result for each. */
+const SCENARIO_BASELINE_FIELDS = ["Criterion", "Contract revision", "Prototype revision"] as const;
+const SCENARIO_RESULT_FIELDS = ["Contract result", "Prototype result"] as const;
+const SCENARIO_RESULTS = ["match", "mismatch", "missing"] as const;
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Field labels are matched
+ * case-insensitively but stored under the constant spelling, so a differently cased duplicate is
+ * still one field and every downstream lookup sees the same key. */
+const SCENARIO_FIELD_NAMES = [...SCENARIO_BASELINE_FIELDS, ...SCENARIO_RESULT_FIELDS, "Artifact"] as const;
+const SCENARIO_FIELD_KEYS = new Map<string, string>(SCENARIO_FIELD_NAMES.map((name) => [name.toLowerCase(), name]));
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Which plan declaration each scenario baseline is compared with;
+ * `Criterion` names the plan's own criterion id, so it has no plan-declared value to compare, and the confirmation
+ * state is not a revision a record can name. */
+const SCENARIO_BASELINE_DECLARATIONS: Readonly<Record<string, "contractRevision" | "prototypeRevision">> = {
+  "Contract revision": "contractRevision",
+  "Prototype revision": "prototypeRevision",
+};
+
+/** see https://spec.commonmark.org/0.31.2/#html-blocks - An HTML comment is not rendered, so a commented-out
+ * Scenario, field or Artifact is not a record: its content is removed in source order with the line count preserved.
+ * The fence state is tracked here too — a fence line is never masked, and a fence marker inside a comment opens
+ * nothing, because the two hide each other in both directions. */
+function maskHtmlComments(lines: readonly string[]): string[] {
+  const masked: string[] = [];
+  let fence: { char: string; length: number } | undefined;
+  let inComment = false;
+  for (const line of lines) {
+    if (fence !== undefined) {
+      masked.push(line);
+      const close = FENCE_OPEN_RE.exec(line);
+      if (close !== null && close[1]![0] === fence.char && close[1]!.length >= fence.length && close[2]!.trim() === "") fence = undefined;
+      continue;
+    }
+    let visible = "";
+    let cursor = 0;
+    for (;;) {
+      if (inComment) {
+        const end = line.indexOf("-->", cursor);
+        if (end === -1) break;
+        cursor = end + 3;
+        inComment = false;
+        continue;
+      }
+      const start = line.indexOf("<!--", cursor);
+      if (start === -1) {
+        visible += line.slice(cursor);
+        break;
+      }
+      visible += line.slice(cursor, start);
+      inComment = true;
+      cursor = start + 4;
+    }
+    if (!inComment) {
+      const open = FENCE_OPEN_RE.exec(visible);
+      if (open !== null) fence = { char: open[1]![0]!, length: open[1]!.length };
+    }
+    masked.push(visible);
+  }
+  return masked;
+}
+
+/**
+ * Validate the dual-baseline record of every `Scenario:` block in the active round
+ * (mstar-sdd/references/file-handoffs.md § Visual evidence): one concrete Criterion, Contract revision,
+ * Prototype revision, Contract result and Prototype result per block, the two results from the exact enum,
+ * and an absent artifact stated as two `missing` results rather than a stale match.
+ * With the plan's `baselines`, a named revision other than the declared one is stale evidence, and a declared
+ * prototype baseline the owner has not confirmed refuses the record instead of certifying it. Only a `visual-e2e`
+ * plan owes these records: a nonvisual plan may carry a prototype design baseline without ever capturing, so its
+ * report's incidental Scenario prose is not a record. An absent or unrecognized mode keeps the structural check.
+ * see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md
+ */
+function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidenceBaselines): ValidationResult[] {
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Only the two declared nonvisual modes skip the
+  // record check; an absent mode keeps it, so a plan naming none or an invalid mode cannot drop scenario validation.
+  if (baselines?.uiVerificationMode === "unit-lint" || baselines?.uiVerificationMode === "N/A") return [];
+  const violations: ValidationResult[] = [];
+  type Block = { name: string; fields: Map<string, string[]> };
+  const blocks: Block[] = [];
+  let block: Block | undefined;
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A fenced block ends only on its own marker: a shorter or
+  // differently marked run inside it is content, so the fields it shows are not record fields. A four-space or tab
+  // indented sample is content for the same reason, so neither a fenced nor an indented example supplies a record.
+  let openingFence: { char: string; length: number } | undefined;
+  let inIndentedCode = false;
+  let paragraphOpen = false;
+  const lines = maskHtmlComments(activeText.split(/\r?\n/));
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const trimmed = line.trim();
+    const indented = /^(?: {4,}|\t)/.test(line);
+    const fenceRun = FENCE_OPEN_RE.exec(line);
+    if (openingFence !== undefined) {
+      if (fenceRun !== null && fenceRun[1]![0] === openingFence.char && fenceRun[1]!.length >= openingFence.length && fenceRun[2]!.trim() === "") {
+        openingFence = undefined;
+      }
+      continue;
+    }
+    // see docs/knowledge/conventions/plan-frontmatter-declarations.md - Four columns of indent open an indented code
+    // block: it ends at the first line indented less, and a blank line inside it stays content.
+    if (inIndentedCode) {
+      if (trimmed === "" || indented) continue;
+      inIndentedCode = false;
+    }
+    if (trimmed === "") {
+      paragraphOpen = false;
+      continue;
+    }
+    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - An indented line opens code only outside an open
+    // paragraph, because Markdown continues a paragraph instead of opening code; a list item stays prose at any depth.
+    if (indented && !paragraphOpen && !/^(?:[-*+]|\d+[.)])\s/.test(trimmed)) {
+      inIndentedCode = true;
+      continue;
+    }
+    const setextUnderline = /^(?:=+|-+)$/.test((lines[i + 1] ?? "").trim());
+    if (fenceRun !== null) {
+      openingFence = { char: fenceRun[1]![0]!, length: fenceRun[1]!.length };
+      paragraphOpen = false;
+    } else if (setextUnderline) {
+      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A Setext underline makes this line heading text (not a
+      // field), so a record ends here exactly as it ends at an ATX heading; a blank line before `---` keeps it a rule, not a heading.
+      block = undefined;
+      paragraphOpen = false;
+    } else if (/^#{1,6}(?:[ \t]|$)/.test(trimmed)) {
+      block = undefined;
+      paragraphOpen = false;
+    } else {
+      paragraphOpen = true;
+      const scenario = /^\s*Scenario:[ \t]*(.*)$/i.exec(line);
+      if (scenario !== null) {
+        block = { name: scenario[1]!.trim(), fields: new Map() };
+        blocks.push(block);
+      } else {
+        const field = /^\s*(Criterion|Contract revision|Prototype revision|Contract result|Prototype result|Artifact):[ \t]*(.*)$/i.exec(line);
+        const name = field === null ? undefined : SCENARIO_FIELD_KEYS.get(field[1]!.toLowerCase());
+        if (field !== null && name !== undefined && block !== undefined) {
+          block.fields.set(name, [...(block.fields.get(name) ?? []), field[2]!.trim()]);
+        }
+      }
+    }
+  }
+  for (const record of blocks) {
+    const label = record.name === "" ? "a Scenario block" : `scenario "${record.name}"`;
+    for (const name of SCENARIO_BASELINE_FIELDS) {
+      const values = record.fields.get(name) ?? [];
+      const value = values[0] ?? "";
+      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - `missing` is the result value for an absent capture, never a
+      // named baseline: it states nothing the record was compared with.
+      const concrete = values.length === 1 && hasEvidenceDetail(value) && !/^missing$/i.test(inlineCodeValue(value));
+      const code = `lint.sdd-evidence.scenario-${name.toLowerCase().replaceAll(" ", "-")}`;
+      if (!concrete) {
+        violations.push(
+          violation(
+            "medium",
+            code,
+            `${label} requires one concrete ${name} field; blank, duplicate or placeholder values record what the capture was compared with, so none is evidence.`,
+          ),
+        );
+        continue;
+      }
+      const declaration = SCENARIO_BASELINE_DECLARATIONS[name];
+      const expected = declaration === undefined || baselines === undefined ? "" : baselines[declaration];
+      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A supplied plan's baseline is the comparison: a plan that
+      // declares no prototype revision cannot certify the prototype arm, so the record is refused rather than compared with nothing.
+      if (declaration === "prototypeRevision" && baselines !== undefined && expected.trim() === "") {
+        violations.push(
+          violation(
+            "medium",
+            `${code}-undeclared`,
+            `${label} records ${name} ${JSON.stringify(value)}, but the plan declares no prototype_revision; declare the confirmed prototype baseline in the plan's front matter, then rerun \u2014 a capture cannot be compared with a baseline the plan never declared.`,
+          ),
+        );
+        continue;
+      }
+      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A declared revision is a baseline only once the owner
+      // confirmed it, so a record naming an unconfirmed declaration is refused rather than certified by it.
+      if (declaration === "prototypeRevision" && baselines !== undefined && !baselines.prototypeConfirmed) {
+        violations.push(
+          violation(
+            "medium",
+            `${code}-unconfirmed`,
+            `${label} records ${name} ${JSON.stringify(value)}, but the plan's prototype baseline ${JSON.stringify(expected)} is not owner-confirmed \u2014 a capture is compared only against a revision the owner confirmed.`,
+            `confirm ${JSON.stringify(expected)} with the owner, then set prototype_confirmation: owner-confirmed in the plan's front matter and rerun lint --plan with the same plan \u2014 an unconfirmed baseline certifies no capture.`,
+          ),
+        );
+        continue;
+      }
+      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Inline-code formatting is presentation, so every
+      // value a record carries is compared as written: revisions against the plan, the artifact and results against the enum.
+      if (expected === "" || inlineCodeValue(expected) === inlineCodeValue(value)) continue;
+      violations.push(
+        violation(
+          "medium",
+          `${code}-stale`,
+          `${label} records ${name} ${JSON.stringify(value)}, but the plan declares ${JSON.stringify(expected)}; recapture and re-judge the capture against the declared baseline, or update the record to that baseline with both results "missing" \u2014 changing only the result leaves it stale.`,
+        ),
+      );
+    }
+    const invalidResults = new Set<string>();
+    for (const name of SCENARIO_RESULT_FIELDS) {
+      const values = record.fields.get(name) ?? [];
+      if (values.length === 1 && (SCENARIO_RESULTS as readonly string[]).includes(inlineCodeValue(values[0]!))) continue;
+      invalidResults.add(name);
+      violations.push(
+        violation(
+          "medium",
+          `lint.sdd-evidence.scenario-${name.toLowerCase().replaceAll(" ", "-")}`,
+          `${label} requires one ${name} field; accepted values: ${SCENARIO_RESULTS.join(" | ")}.`,
+        ),
+      );
+    }
+    const artifacts = record.fields.get("Artifact") ?? [];
+    const artifactValid = artifacts.length === 1 && hasEvidenceDetail(artifacts[0]!);
+    if (!artifactValid) {
+      violations.push(
+        violation(
+          "medium",
+          "lint.sdd-evidence.scenario-artifact",
+          `${label} requires exactly one concrete Artifact field; an absent, blank, placeholder or duplicate value records no artifact.`,
+        ),
+      );
+    }
+    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The absent-artifact sentinel is a value, so its case names
+    // the same absence a baseline placeholder does; only the exact word is the sentinel, so a path keeps its own casing.
+    if (!artifactValid || !/^missing$/i.test(inlineCodeValue(artifacts[0]!))) continue;
+    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A prototype change resets both results to
+    // missing; a capture whose artifact is absent matched neither baseline, so a remaining match is stale.
+    for (const name of SCENARIO_RESULT_FIELDS) {
+      if (invalidResults.has(name)) continue;
+      const value = record.fields.get(name)?.[0];
+      if (value === undefined || inlineCodeValue(value) === "missing") continue;
+      violations.push(
+        violation(
+          "medium",
+          `lint.sdd-evidence.scenario-${name.toLowerCase().replaceAll(" ", "-")}`,
+          `${label} records Artifact: missing, so ${name} is "missing" too; a capture with no artifact matched neither baseline.`,
+        ),
+      );
+    }
+  }
+  return violations;
 }
 
 /**
@@ -1050,6 +1299,10 @@ function hasEvidenceDetail(value: string): boolean {
  *   field and `Tests: N/A`.
  * - Outside that declaration, a bare `Tests: N/A` (or `Covering test file(s):
  *   N/A`) claim is invalid.
+ * - A `Scenario:` block carries its five dual-baseline fields
+ *   (`scenarioEvidenceViolations`); given the plan's `baselines`, a field
+ *   naming another revision is stale evidence, while `baselines` from a
+ *   declared nonvisual plan (unit-lint, N/A) scope that check away.
  * - A report that declares no mode and makes no bare-N/A claim is accepted.
  *
  * This checks declared structure only: it does not establish that a command
@@ -1057,18 +1310,22 @@ function hasEvidenceDetail(value: string): boolean {
  * authentic. PM/QC own applicability and evidence truth
  * (mstar-sdd/references/file-handoffs.md § Verification evidence).
  */
-export function assertSddTddTriple(reportText: string): GateResult {
+export function assertSddTddTriple(reportText: string, baselines?: PlanEvidenceBaselines): GateResult {
   const violations: ValidationResult[] = [];
   // see skills/mstar-coding-behavior/references/comments.md - Fix evidence is append-only. Validate the last explicitly delimited round
   // in isolation; earlier fields cannot satisfy an incomplete active report.
   const activeRound = [...reportText.matchAll(/^## Verification round:[ \t]*(.*)$/gm)].at(-1);
+  const activeText = activeRound ? reportText.slice(activeRound.index! + activeRound[0].length) : reportText;
+  const scenarioViolations = scenarioEvidenceViolations(activeText, baselines);
   if (activeRound && !hasEvidenceDetail(activeRound[1])) {
     return {
       ok: false,
-      violations: [violation("medium", "lint.sdd-evidence.invalid-round", "Verification round requires a concrete label.")],
+      violations: [
+        violation("medium", "lint.sdd-evidence.invalid-round", "Verification round requires a concrete label."),
+        ...scenarioViolations,
+      ],
     };
   }
-  const activeText = activeRound ? reportText.slice(activeRound.index! + activeRound[0].length) : reportText;
   const lines = activeText.split(/\r?\n/);
   const fields = new Map<string, string[]>();
   for (const line of lines) {
@@ -1083,7 +1340,10 @@ export function assertSddTddTriple(reportText: string): GateResult {
     if (modes.length !== 1 || modes[0] !== "scoped-check") {
       return {
         ok: false,
-        violations: [violation("medium", "lint.sdd-evidence.invalid-mode", "Use exactly one Verification mode: scoped-check declaration in the active round; unknown or duplicate modes are invalid.")],
+        violations: [
+          violation("medium", "lint.sdd-evidence.invalid-mode", "Use exactly one Verification mode: scoped-check declaration in the active round; unknown or duplicate modes are invalid."),
+          ...scenarioViolations,
+        ],
       };
     }
     for (const key of ["changed files", "tests", "reason", "check command", "check result"]) {
@@ -1096,18 +1356,21 @@ export function assertSddTddTriple(reportText: string): GateResult {
         violations.push(violation("medium", `lint.sdd-evidence.${key.replaceAll(" ", "-")}`, `scoped-check requires one concrete ${key} field${key === "tests" ? " with value N/A" : ""}; missing, duplicate, or placeholder evidence is invalid.`));
       }
     }
-    return { ok: violations.length === 0, violations };
+    return { ok: violations.length === 0 && scenarioViolations.length === 0, violations: [...violations, ...scenarioViolations] };
   }
   if (lines.some((line) => /^\s*(?:Tests|(?:Covering )?test file(?:s|\(s\))?):\s*`?N\/A`?\s*$/i.test(line))) {
     return {
       ok: false,
-      violations: [violation("medium", "lint.sdd-evidence.bare-tests-na", "Bare N/A is not test evidence; document/policy checks need an explicit, complete scoped-check declaration.")],
+      violations: [
+        violation("medium", "lint.sdd-evidence.bare-tests-na", "Bare N/A is not test evidence; document/policy checks need an explicit, complete scoped-check declaration."),
+        ...scenarioViolations,
+      ],
     };
   }
-  return { ok: true, violations };
+  return { ok: violations.length === 0 && scenarioViolations.length === 0, violations: [...violations, ...scenarioViolations] };
 }
 
-export { planQualityBar, type PlanQualityFinding, type PlanQualityResult } from "../../kernel/plan-quality.js";
+export { planEvidenceBaselines, planQualityBar, type PlanEvidenceBaselines, type PlanQualityFinding, type PlanQualityResult } from "../../kernel/plan-quality.js";
 
 /** see skills/mstar-coding-behavior/references/comments.md - Workflow-summary verb list (mstar-skill-authoring § Frontmatter Contract
  * bad example: "Explains how to write plans with steps, tests, commits, and
@@ -1616,7 +1879,7 @@ export function lintIterationCompass(text: string, options: IterationCompassOpti
 
 /** A fence toggle line: three or more backticks or tildes, plus its info
  * string (CommonMark: at most three leading spaces; four or more is an
- * indented code block, not a fence). Shared by both document-layer checks.
+ * indented code block, not a fence). Shared by every fence-aware check.
  * see https://spec.commonmark.org/0.31.2/#fenced-code-blocks */
 const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
