@@ -72,6 +72,11 @@ The plan's final task reports one block per plan-named scenario. The round keeps
 
 ```markdown
 Scenario: <scenario name from the plan's final task>
+Criterion: <criterion id this scenario evidences>
+Contract revision: <goal_contract_revision compared against>
+Prototype revision: <prototype_revision compared against>
+Contract result: match | mismatch | missing
+Prototype result: match | mismatch | missing
 Capture head: <HEAD sha>; build: <build command>; serve: <serve command + local URL>
 Tool / environment: <capture tool + version>, <OS/browser>, <width×height>, <light|dark>
 Steps: <the interaction driven>
@@ -82,8 +87,7 @@ Outcome: passed | failed | blocked
 Coverage: <what this capture proves and what it leaves unverified>
 Artifact: {SDD_DIR}/evidence/<task-id>/<name>.png|mp4
 ```
-
-Record only what you actually observed on that head: a missing, failed, blocked or unretained block is incomplete evidence — repair it or Blocked, never downgrade the plan to `unit-lint`. Keep every artifact at its recorded path until the publisher verifies publication; attaching it to the PR, reading links back, verifying their reachability and deleting the local artifacts are the publisher's phase (→ **`mstar-phase-gates`** (frontend verification mode) § Phase 2), and a later push that changes the captured surface invalidates the affected blocks, which are recaptured before merge-ready, keeping each block's `Capture head` as captured rather than rewriting it to the later head.
+Record only what you actually observed on that head: a missing, failed, blocked or unretained block is incomplete evidence — repair it or Blocked, never downgrade the plan to `unit-lint`. The five record fields name both baselines and report a result against each separately: a result that matches one baseline but not the other is a finding for PM Acceptance, a human rating never substitutes for a missing named result, a prototype change after the comparison resets both result fields to `missing` and recaptures or re-judges the scenario rather than the criterion, and `Artifact: missing` carries two `missing` results — never a stale match. Keep every artifact at its recorded path until the publisher verifies publication; attaching it to the PR, reading links back, verifying their reachability and deleting the local artifacts are the publisher's phase (→ **`mstar-phase-gates`** (frontend verification mode) § Phase 2), and a later push that changes the captured surface invalidates the affected blocks, which are recaptured before merge-ready, keeping each block's `Capture head` as captured rather than rewriting it to the later head.
 
 For appended fixes, begin each new block with `## Verification round: <concrete label>` (for example `fix 1`). Only the last such round is active; earlier rounds remain history and cannot fill missing fields. A report without round headings is one active block. The active round supplies its complete applicable evidence, including `Verification mode` for scoped checks; executable rounds retain their own test triple without a mode. A blank/placeholder round label is invalid.
 

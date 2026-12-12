@@ -28,6 +28,12 @@ export type DocumentSchema = {
 
 const UI_VERIFICATION_MODES = ["visual-e2e", "unit-lint", "N/A"] as const;
 
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A frontend deliverable declares `visual-e2e`
+ * or `unit-lint`; either owes the owner's confirmation and the confirmed prototype baseline. */
+function isVisualOrBehavioralPlan(values: Record<string, unknown>): boolean {
+  return values.ui_verification_mode === "visual-e2e" || values.ui_verification_mode === "unit-lint";
+}
+
 function planSchema(): DocumentSchema {
   return {
     kind: "plan",
@@ -41,9 +47,13 @@ function planSchema(): DocumentSchema {
       {
         name: "ui_verification_confirmation",
         enum: ["owner-confirmed"],
-        requiredWhen: (values) =>
-          values.ui_verification_mode === "visual-e2e" || values.ui_verification_mode === "unit-lint",
+        requiredWhen: isVisualOrBehavioralPlan,
       },
+      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - the confirmed prototype revision is the
+      // visual and behavioral acceptance baseline; a screenshot criteria set also owes it in `planQualityBar`,
+      // because a plan may declare no frontend mode and still judge a capture.
+      { name: "prototype_revision", type: "string", requiredWhen: isVisualOrBehavioralPlan },
+      { name: "prototype_confirmation", enum: ["owner-confirmed"], requiredWhen: isVisualOrBehavioralPlan },
       { name: "status", enum: ["Todo", "InProgress", "InReview", "Done", "Blocked"] },
       // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - the plan's
       // own contract revision, the revision the owner confirmed, and that confirmation.
