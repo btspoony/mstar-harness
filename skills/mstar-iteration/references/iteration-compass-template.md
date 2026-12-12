@@ -42,7 +42,7 @@ Record product-manager and architect **include/omit rationale** here: complexity
 
 ## Prototype baseline
 
-> Filled only after the §1.2.5 checkpoint. The confirmed revision is the acceptance baseline every visual or behavioral criterion names and every capture record compares against — a criterion whose declared evidence route owes no capture (`unit-lint`, `N/A`, `test`, `trace`, `manual checklist`) names it alone — and design context rather than a frozen spec or runnable acceptance evidence.
+> Filled only after the §1.2.5 checkpoint. The confirmed revision is the acceptance baseline every visual criterion (evidence type `screenshot/video`) names in its `Prototype revision` cell and every capture record compares against — a nonvisual criterion (`unit-lint`, `N/A`, `test`, `trace`, `manual checklist`) keeps `N/A` there and owes no capture — and design context rather than a frozen spec or runnable acceptance evidence.
 
 - Retained prototype: <package-relative `prototypes/` path and revision>
 - Disposition: <explicit user confirmation of this revision, or autonomous disposition with rationale; link the retained evidence>
