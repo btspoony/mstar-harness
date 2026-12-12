@@ -1132,7 +1132,7 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
         violation(
           "medium",
           `${code}-stale`,
-          `${label} records ${name} ${JSON.stringify(value)}, but the plan declares ${JSON.stringify(expected)}; recapture and re-judge the capture against the declared baseline, or update the record to that baseline with both results "missing" — changing only the result leaves it stale.`,
+          `${label} records ${name} ${JSON.stringify(value)}, but the plan declares ${JSON.stringify(expected)}; recapture and re-judge the capture against the declared baseline, or update the record to that baseline with both results "missing" \u2014 changing only the result leaves it stale.`,
         ),
       );
     }
