@@ -1074,8 +1074,9 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
   // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A fenced block ends only on its own marker: a shorter or
   // differently marked run inside it is content, so the fields it shows are not record fields.
   let openingFence: { char: string; length: number } | undefined;
-  let previousLineBlank = true;
-  for (const line of activeText.split(/\r?\n/)) {
+  const lines = activeText.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
     const trimmed = line.trim();
     const fenceRun = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
     if (openingFence !== undefined) {
@@ -1084,9 +1085,9 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
       }
     } else if (fenceRun !== null) {
       openingFence = { char: fenceRun[1]![0]!, length: fenceRun[1]!.length };
-    } else if (!previousLineBlank && /^(?:=+|-+)$/.test(trimmed)) {
-      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A Setext underline makes the preceding line a heading,
-      // so a record ends here exactly as it ends at an ATX heading.
+    } else if (trimmed !== "" && /^(?:=+|-+)$/.test((lines[i + 1] ?? "").trim())) {
+      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A Setext underline makes this line heading text (not a
+      // field), so a record ends here exactly as it ends at an ATX heading; a blank line before `---` keeps it a rule, not a heading.
       block = undefined;
     } else if (/^#{1,6}(?:[ \t]|$)/.test(trimmed)) {
       block = undefined;
@@ -1102,7 +1103,6 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
         }
       }
     }
-    previousLineBlank = trimmed === "";
   }
   for (const record of blocks) {
     const label = record.name === "" ? "a Scenario block" : `scenario "${record.name}"`;

@@ -1512,6 +1512,17 @@ Check result: exit 0; the changed rule and referenced boundary are present.
     expect(assertSddTddTriple(`${scenarioBlock}\nCapture notes\n===\nCriterion: PB-9\nContract result: mismatch\n`)).toEqual({ ok: true, violations: [] });
   });
 
+  test("field-shaped Setext heading text cannot supply a missing scenario field", () => {
+    const record = scenarioBlock.split("\n").filter((line) => !line.startsWith("Contract result:")).join("\n");
+    expect(assertSddTddTriple(`${record}\n\nContract result: match\n---\n`).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-result",
+    ]);
+  });
+
+  test("field-shaped Setext heading text cannot duplicate a complete scenario record", () => {
+    expect(assertSddTddTriple(`${scenarioBlock}\n\nContract result: match\n---\n`)).toEqual({ ok: true, violations: [] });
+  });
+
   test("a shorter or differently marked fence line inside a fence is content, not a close", () => {
     const content = ["````text", "# not a section", "```", "Contract result: mismatch", "~~~", "````"];
     const fenced = scenarioBlock.replace("Artifact:", `${content.join("\n")}\nArtifact:`);
