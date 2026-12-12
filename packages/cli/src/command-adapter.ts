@@ -753,6 +753,7 @@ const COORDINATOR_SEAT_ROUTES: Record<string, true> = {
   "workflow.evidence": true,
   "workflow.compass-ref": true,
   "workflow.delivery-anchors": true,
+  "workflow.delivery-snapshot": true,
   "workflow-note.append": true,
   "plan.run": true,
   "plan.done": true,

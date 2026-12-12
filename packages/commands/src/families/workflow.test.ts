@@ -1347,6 +1347,19 @@ describe("workflow navigation enumeration", () => {
         noNextReason: "an operation-checkout record completes the request; the contract defines no further argv",
       },
       {
+        command: "workflow.delivery-snapshot",
+        scenario: "plan workflow (not an iteration)",
+        run: () =>
+          executeCommand("workflow.delivery-snapshot", {
+            workflow: world.workflow,
+            headRef: `iteration-stack/${world.workflow}/s2`,
+            headSha: "a".repeat(40),
+            reason: "fixture accepted-snapshot repair",
+            harness: world.harness,
+          }, world.ctx),
+        noNextReason: "a plan workflow carries no accepted close snapshot, so no argv step repairs it",
+      },
+      {
         command: "workflow.compass-ref",
         scenario: "iteration workflow",
         run: () => executeCommand("workflow.compass-ref", {
@@ -1683,6 +1696,7 @@ describe("workflow navigation enumeration", () => {
       ["workflow.evidence", "terminal repair with a stale expected revision from a foreign harness"],
       ["workflow.evidence", "malformed payload file"],
       ["workflow.delivery-anchors", "running workflow"],
+      ["workflow.delivery-snapshot", "plan workflow (not an iteration)"],
       ["worktree.register", "detached delivery checkout at the creation base"],
       ["worktree.register", "linked review checkout of this repository"],
       ["workflow.compass-ref", "iteration workflow"],

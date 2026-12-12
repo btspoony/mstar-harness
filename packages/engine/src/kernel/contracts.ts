@@ -2792,6 +2792,7 @@ export type WorkflowExecutionOperation =
   | { kind: "delivery-worktree"; path: string; reason?: string }
   | { kind: "delivery"; delivery: NonNullable<WorkflowSnapshot["delivery"]> }
   | { kind: "delivery-anchors"; branch: { base?: string; work?: string; target?: string }; reason: string }
+  | { kind: "delivery-snapshot"; head_ref: string; head_sha: string; reason: string }
   | {
       kind: "checkout";
       path: string;

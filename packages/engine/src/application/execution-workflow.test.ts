@@ -409,6 +409,16 @@ function seedDeliveryHeadRef(fixture: Fixture, ref = DELIVERY_REF): void {
   });
 }
 
+/** see docs/specs/architecture/store-authority.md - plant one whole `delivery` block: the fixture needs histories the public verbs cannot produce. */
+function seedDelivery(fixture: Fixture, delivery: Record<string, unknown>): void {
+  withRaw(fixture.context, (db) => {
+    const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string };
+    const state = parsedJson(row.state_json);
+    state.delivery = delivery;
+    db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
+  });
+}
+
 function seedDeliveryBase(fixture: Fixture, baseSha: string): void {
   withRaw(fixture.context, (db) => {
     const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string };
@@ -5708,6 +5718,218 @@ describe("execution-workflow: \u00A73 the delivery-anchor repair", () => {
     expect(refusal.details.status).toBe("stopped");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
+});
+
+/* see docs/specs/architecture/store-authority.md - §3 the accepted-snapshot repair */
+
+const REVIEWED_REF = `iteration-stack/${WORKFLOW_ID}/s2`;
+const TIP_REF = `iteration-stack/${WORKFLOW_ID}/s3`;
+
+/** see docs/specs/architecture/store-authority.md - one object of this repository, built without moving any checked-out branch. */
+function commitFrom(fixture: Fixture, commit: string, parent: string, message: string): string {
+  return execFileSync(
+    "git",
+    ["-c", "user.email=t@t", "-c", "user.name=t", "commit-tree", `${commit}^{tree}`, "-p", parent, "-m", message],
+    { cwd: fixture.repoRoot, encoding: "utf8" },
+  ).trim();
+}
+
+/**
+ * see docs/specs/architecture/store-authority.md - the state the repair exists for: `s1` was accepted and landed, the reviewed
+ * line advanced with `s2` (landed too), and a same-tree successor `s3` is the
+ * current delivery tip. The recorded accepted floor still names `s1`, whose
+ * delivered content the target no longer carries verbatim, so the close is
+ * blocked until the floor is replaced.
+ */
+async function snapshotWorld(
+  label: string,
+  options: { landReviewed?: boolean } = {},
+): Promise<{ fixture: Fixture; base: string; accepted: string; reviewed: string; tip: string }> {
+  const fixture = await workflowFixture(label, [], "iteration");
+  const base = headOf(fixture.integrationPath);
+  writeText(join(fixture.integrationPath, "layer.txt"), "layer one\n");
+  runGit(["add", "-A"], fixture.integrationPath);
+  runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+  const accepted = publishDeliveryRef(fixture, DELIVERY_REF);
+  runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land layer one", DELIVERY_REF], fixture.repoRoot);
+  writeText(join(fixture.integrationPath, "layer.txt"), "layer two\n");
+  runGit(["add", "-A"], fixture.integrationPath);
+  runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer two"], fixture.integrationPath);
+  const reviewed = publishDeliveryRef(fixture, REVIEWED_REF);
+  if (options.landReviewed !== false) {
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land layer two", REVIEWED_REF], fixture.repoRoot);
+  }
+  runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
+  const tip = publishDeliveryRef(fixture, TIP_REF);
+  seedDelivery(fixture, {
+    head_ref: TIP_REF,
+    head_sha: tip,
+    accepted_floor: { head_ref: DELIVERY_REF, head_sha: accepted },
+    base_sha: base,
+  });
+  setRowStatus(fixture.context, PLAN_ID, "Done");
+  return { fixture, base, accepted, reviewed, tip };
+}
+
+describe("execution-workflow: \u00A73 the accepted-snapshot repair", () => {
+  test("a newer accepted snapshot replaces the floor, preserves every other fact and unblocks the close", async () => {
+    const { fixture, base, accepted, reviewed, tip } = await snapshotWorld("delivery-snapshot-valid");
+    const before = (await readExecutionState(fixture.context)).data.workflows[0]!.state as unknown as Record<string, unknown>;
+    const planRowsBefore = rows(fixture.context, `select * from execution_plans where workflow_id = '${WORKFLOW_ID}' order by plan_id`);
+
+    // see docs/specs/architecture/store-authority.md - fails first: the stale accepted snapshot's delivered content is not
+    // carried at the target, so the terminal close refuses before any repair.
+    const blocked = await refusalOf(() =>
+      workflowMutation(fixture, "op-snapshot-blocked-close", { kind: "lifecycle", status: "completed", reason: "the landed delivery is complete" }),
+    );
+    expect(blocked.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+
+    const operation: WorkflowExecutionOperation = {
+      kind: "delivery-snapshot",
+      head_ref: REVIEWED_REF,
+      head_sha: reviewed,
+      reason: "the reviewed delivery line advanced past the first accepted snapshot",
+    };
+    const repaired = await workflowMutation(fixture, "op-snapshot-repair", operation);
+    expect(repaired.replayed).toBe(false);
+    const state = repaired.data.workflows[0]!.state as unknown as Record<string, unknown>;
+    // see docs/specs/architecture/store-authority.md - only the accepted floor moved: the delivery head, the base pin, the branch
+    // anchors and every plan row are exactly as they were recorded.
+    expect(state.delivery).toEqual({
+      head_ref: TIP_REF,
+      head_sha: tip,
+      accepted_floor: { head_ref: REVIEWED_REF, head_sha: reviewed },
+      base_sha: base,
+    });
+    expect(state.delivery).not.toEqual(before.delivery);
+    expect(state.branch).toEqual(before.branch);
+    expect(state.status).toBe("running");
+    expect(rows(fixture.context, `select * from execution_plans where workflow_id = '${WORKFLOW_ID}' order by plan_id`)).toEqual(planRowsBefore);
+
+    // see docs/specs/architecture/store-authority.md - an identical operation id replays its recorded receipt; the floor it
+    // already records is never re-proved against the moved snapshot.
+    const replayed = await workflowMutation(fixture, "op-snapshot-repair", operation);
+    expect(replayed.replayed).toBe(true);
+    expect((replayed.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery).toEqual(state.delivery);
+
+    const closed = await workflowMutation(fixture, "op-snapshot-repair-close", {
+      kind: "lifecycle",
+      status: "completed",
+      reason: "the repaired accepted snapshot is landed",
+    });
+    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+  });
+
+  test("a same, older, non-descendant or foreign replacement refuses with the footprint unchanged", async () => {
+    const { fixture, base, accepted, reviewed } = await snapshotWorld("delivery-snapshot-refusals");
+    const before = await workflowFootprint(fixture.context);
+    const side = commitFrom(fixture, accepted, base, "a side commit sharing the pre-acceptance tree");
+    const cases: ReadonlyArray<readonly [string, WorkflowExecutionOperation, string]> = [
+      ["the recorded snapshot itself", { kind: "delivery-snapshot", head_ref: DELIVERY_REF, head_sha: accepted, reason: "no advance" }, "coordination.invalid-transition"],
+      ["a commit older than the snapshot", { kind: "delivery-snapshot", head_ref: DELIVERY_REF, head_sha: base, reason: "a rewind" }, "coordination.invalid-transition"],
+      ["a side commit outside the line", { kind: "delivery-snapshot", head_ref: REVIEWED_REF, head_sha: side, reason: "a foreign history" }, "coordination.invalid-transition"],
+      ["a foreign workflow layer ref", { kind: "delivery-snapshot", head_ref: "iteration-stack/wf-foreign/s2", head_sha: reviewed, reason: "another workflow's layer" }, "coordination.delivery-diverged"],
+    ];
+    for (const [index, [label, operation, code]] of cases.entries()) {
+      const refusal = await refusalOf(() => workflowMutation(fixture, `op-snapshot-refuse-${index}`, operation));
+      expect(`${label} -> ${refusal.code}`).toBe(`${label} -> ${code}`);
+    }
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
+  test("a replacement off the delivery line or not yet on the target refuses", async () => {
+    const onLine = await snapshotWorld("delivery-snapshot-off-line");
+    const offLine = commitFrom(onLine.fixture, onLine.reviewed, onLine.reviewed, "a sibling of the delivery tip");
+    const beforeOff = await workflowFootprint(onLine.fixture.context);
+    const offLineRefusal = await refusalOf(() =>
+      workflowMutation(onLine.fixture, "op-snapshot-off-line", {
+        kind: "delivery-snapshot",
+        head_ref: REVIEWED_REF,
+        head_sha: offLine,
+        reason: "a layer the recorded delivery line does not contain",
+      }),
+    );
+    expect(offLineRefusal.code).toBe("coordination.invalid-transition");
+    expect(offLineRefusal.message).toContain("is not on this iteration's recorded delivery line");
+    expect(await workflowFootprint(onLine.fixture.context)).toEqual(beforeOff);
+
+    const unmerged = await snapshotWorld("delivery-snapshot-unmerged", { landReviewed: false });
+    const beforeUnmerged = await workflowFootprint(unmerged.fixture.context);
+    const unmergedRefusal = await refusalOf(() =>
+      workflowMutation(unmerged.fixture, "op-snapshot-unmerged", {
+        kind: "delivery-snapshot",
+        head_ref: REVIEWED_REF,
+        head_sha: unmerged.reviewed,
+        reason: "a layer the recorded delivery target does not contain",
+      }),
+    );
+    expect(unmergedRefusal.code).toBe("coordination.invalid-transition");
+    expect(unmergedRefusal.message).toContain("is not contained in the recorded delivery target");
+    expect(await workflowFootprint(unmerged.fixture.context)).toEqual(beforeUnmerged);
+  });
+
+  test("a plan workflow, a non-running iteration, an unfinished iteration or a floorless record refuses", async () => {
+    const plan = await workflowFixture("delivery-snapshot-plan-type");
+    const beforePlan = await workflowFootprint(plan.context);
+    const planRefusal = await refusalOf(() =>
+      workflowMutation(plan, "op-snapshot-plan-type", {
+        kind: "delivery-snapshot",
+        head_ref: DELIVERY_REF,
+        head_sha: headOf(plan.integrationPath),
+        reason: "a plan workflow records no accepted close snapshot",
+      }),
+    );
+    expect(planRefusal.code).toBe("coordination.invalid-transition");
+    expect(planRefusal.message).toContain('type "plan"');
+    expect(await workflowFootprint(plan.context)).toEqual(beforePlan);
+
+    const paused = await snapshotWorld("delivery-snapshot-paused");
+    withRaw(paused.fixture.context, (db) => {
+      db.prepare("update execution_workflows set state_json = json_set(state_json, '$.status', 'paused') where workflow_id = ?").run(WORKFLOW_ID);
+    });
+    const beforePaused = await workflowFootprint(paused.fixture.context);
+    const pausedRefusal = await refusalOf(() =>
+      workflowMutation(paused.fixture, "op-snapshot-paused", {
+        kind: "delivery-snapshot",
+        head_ref: REVIEWED_REF,
+        head_sha: paused.reviewed,
+        reason: "the iteration is not running",
+      }),
+    );
+    expect(pausedRefusal.code).toBe("coordination.invalid-transition");
+    expect(pausedRefusal.details.status).toBe("paused");
+    expect(await workflowFootprint(paused.fixture.context)).toEqual(beforePaused);
+
+    const unfinished = await snapshotWorld("delivery-snapshot-unfinished");
+    setRowStatus(unfinished.fixture.context, PLAN_ID, "Todo");
+    const beforeUnfinished = await workflowFootprint(unfinished.fixture.context);
+    const unfinishedRefusal = await refusalOf(() =>
+      workflowMutation(unfinished.fixture, "op-snapshot-unfinished", {
+        kind: "delivery-snapshot",
+        head_ref: REVIEWED_REF,
+        head_sha: unfinished.reviewed,
+        reason: "a row is still open",
+      }),
+    );
+    expect(unfinishedRefusal.code).toBe("coordination.invalid-transition");
+    expect(unfinishedRefusal.details.not_done_plan_ids).toEqual([PLAN_ID]);
+    expect(await workflowFootprint(unfinished.fixture.context)).toEqual(beforeUnfinished);
+
+    const floorless = await snapshotWorld("delivery-snapshot-floorless");
+    seedDelivery(floorless.fixture, { head_ref: TIP_REF, head_sha: floorless.tip });
+    const beforeFloorless = await workflowFootprint(floorless.fixture.context);
+    const floorlessRefusal = await refusalOf(() =>
+      workflowMutation(floorless.fixture, "op-snapshot-floorless", {
+        kind: "delivery-snapshot",
+        head_ref: REVIEWED_REF,
+        head_sha: floorless.reviewed,
+        reason: "there is no accepted snapshot to replace",
+      }),
+    );
+    expect(floorlessRefusal.code).toBe("coordination.invalid-transition");
+    expect(floorlessRefusal.message).toContain("records no accepted delivery snapshot");
+    expect(await workflowFootprint(floorless.fixture.context)).toEqual(beforeFloorless);
+  }, 20_000);
 });
 
 /* ------------------------------------------------------------------------ *
