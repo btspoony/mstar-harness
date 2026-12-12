@@ -765,8 +765,11 @@ export function assertFeatureCheckout(worktreePath: string, sourceSha: string | 
  * checkout works on. A branch with neither ref is unresolved — a delivery
  * branch deleted at merge time is exactly the case the recorded provider
  * commit exists for.
+ *
+ * Exported so a close-side proof (the accepted-snapshot repair) resolves the
+ * SAME target ref this rule does, instead of a second local-first policy.
  */
-function deliveryRef(cwd: string, branch: string, remoteFirst: boolean): string | undefined {
+export function deliveryRef(cwd: string, branch: string, remoteFirst: boolean): string | undefined {
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
   // §4f — callers hand the ALREADY-normalized branch name: both close routes
   // strip the qualified `refs/heads/<name>` / `refs/remotes/origin/<name>`
@@ -832,10 +835,48 @@ export function verifyDeliveryEvidence(snapshot: WorkflowSnapshot): ValidationRe
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f —
   // a `development` plan proves its delivery branch reached the target; an
   // iteration proves the chain top of its delivery line reached the target.
-  if (snapshot.type === "plan") {
-    return snapshot.delivery_kind === "development" ? deliveryMergeViolations(snapshot) : [];
+  const proof = snapshot.type === "plan"
+    ? (snapshot.delivery_kind === "development" ? deliveryMergeViolations(snapshot) : [])
+    : (snapshot.type === "iteration" ? iterationDeliveryViolations(snapshot) : []);
+  return proof.map((entry) => entry.code === "PHASE6_DELIVERY_MERGE_UNPROVEN"
+    ? deliverableRepair(entry, snapshot)
+    : entry);
+}
+
+/**
+ * Whether the accepted-snapshot repair can act on this workflow: an iteration
+ * records a replaceable `delivery.accepted_floor`, runs, and carries the same
+ * delivery head and readable checkout the repair itself reads. The command
+ * layer never infers this — it reads the detail below.
+ * see packages/engine/src/application/execution-workflow.ts (readDeliverySnapshotEvidence)
+ */
+export function snapshotRepairSupported(snapshot: WorkflowSnapshot): boolean {
+  const delivery = isPlainObject(snapshot.delivery) ? snapshot.delivery : undefined;
+  const floor = isPlainObject(delivery?.accepted_floor) ? delivery.accepted_floor : undefined;
+  return snapshot.type === "iteration" && snapshot.status === "running"
+    && isNonEmptyString(floor?.head_ref) && isNonEmptyString(floor?.head_sha)
+    && isNonEmptyString(delivery?.head_sha) && readableDirectory(snapshot.delivery_worktree_path);
+}
+
+function readableDirectory(path: string | undefined): boolean {
+  if (!isNonEmptyString(path)) return false;
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
   }
-  return snapshot.type === "iteration" ? iterationDeliveryViolations(snapshot) : [];
+}
+
+/** see packages/engine/src/domains/workflow/workflow.ts (workflowRefusedNext gates on this boolean) — the refusal names the repair only when it applies. */
+function deliverableRepair(entry: ValidationResult, snapshot: WorkflowSnapshot): ValidationResult {
+  if (!snapshotRepairSupported(snapshot)) return { ...entry, snapshot_repair_supported: false };
+  // reachability: manual — the sentence names the repair verb; the operator replaces the accepted floor and retries the close
+  const repair = " If the accepted close snapshot itself was replaced after acceptance, repair it first: mstar workflow delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --reason <text>.";
+  return {
+    ...entry,
+    snapshot_repair_supported: true,
+    fix: `${entry.fix ?? ""}${repair}`.trim(),
+  };
 }
 
 function mergeUnproven(message: string, fix: string): ValidationResult[] {

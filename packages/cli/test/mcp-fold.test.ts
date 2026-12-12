@@ -759,7 +759,7 @@ describe("folded MCP command families", () => {
       // The refused selector, the rejected key, then the action's own admission
       // problem — the refused selector is never re-offered to admission.
       expect(paths).toEqual(["sessionId", "bogus", "workflow"]);
-      expect(refused.details?.selectors).toEqual([{ key: "sessionId", acceptingActions: ["resume", "close", "cleanup", "evidence", "delivery-anchors", "compass-ref"] }]);
+      expect(refused.details?.selectors).toEqual([{ key: "sessionId", acceptingActions: ["resume", "close", "cleanup", "evidence", "delivery-anchors", "delivery-snapshot", "compass-ref"] }]);
       expect(refused.details?.fields).toEqual(["bogus"]);
       for (const text of [refused.message, String(refused.details?.recovery)]) {
         expect(text).toContain("bogus");

@@ -915,6 +915,7 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "iteration.push-check": "none",
   "workflow.evidence": "root",
   "workflow.delivery-anchors": "root",
+  "workflow.delivery-snapshot": "root",
   "workflow.compass-ref": "root",
   "worktree.register": "root",
   "issue.add": "root",

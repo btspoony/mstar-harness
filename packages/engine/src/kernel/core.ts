@@ -57,6 +57,13 @@ export type ValidationResult = {
    * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
    */
   terminal?: boolean;
+  /**
+   * see packages/engine/src/domains/workflow/coordination.ts (verifyDeliveryEvidence) -
+   * `PHASE6_DELIVERY_MERGE_UNPROVEN` alone carries this: whether the accepted-snapshot
+   * repair applies to the workflow being refused (a RUNNING iteration with a recorded
+   * accepted floor). The close publishes it so a command never infers it.
+   */
+  snapshot_repair_supported?: boolean;
 };
 
 /**

@@ -45,11 +45,13 @@ import {
   PLAN_PARALLELISM_VALUES,
   assertDetachedDeliveryCheckout,
   canonicalLayerRef,
+  deliveryRef,
   gitIsAncestor,
   gitObjectExists,
   gitRead,
   localLayerRefCommit,
   prepareAmendmentComponent,
+  shortBranchName,
   verifyDeliveryEvidence,
 } from "../domains/workflow/coordination.js";
 import { deliveryLineTarget, rowStatusOf, summarize } from "../domains/workflow/coordination-transitions.js";
@@ -311,6 +313,19 @@ function assertWorkflowOperationShape(operation: unknown): asserts operation is 
       }
       return;
     }
+    case "delivery-snapshot": {
+      assertExactKeys(op, ["kind", "head_ref", "head_sha", "reason"], "a delivery-snapshot operation");
+      if (!isNonEmptyString(op.head_ref)) {
+        throw invalidWorkflowInput("Invalid delivery-snapshot operation: the replacement layer ref is required as head_ref; recovery: mstar workflow delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --reason <text>.");
+      }
+      if (typeof op.head_sha !== "string" || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(op.head_sha)) {
+        throw invalidWorkflowInput("Invalid delivery-snapshot operation: head_sha must be a full lowercase 40- or 64-hex Git object id; recovery: mstar workflow delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --reason <text>.");
+      }
+      if (!isNonEmptyString(op.reason)) {
+        throw invalidWorkflowInput("Invalid delivery-snapshot operation: a non-empty reason is required; recovery: mstar workflow delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --reason <text>.");
+      }
+      return;
+    }
     case "compass-ref": {
       assertExactKeys(op, ["kind", "compassPath", "reason"], "a compass-ref operation");
       if (!isNonEmptyString(op.compassPath)) {
@@ -375,6 +390,8 @@ function workflowOperationField(operation: WorkflowExecutionOperation): string {
       return "operation.delivery";
     case "delivery-anchors":
       return "operation.branch";
+    case "delivery-snapshot":
+      return "operation.head_sha";
     case "checkout":
       return "operation.path";
     case "compass-ref":
@@ -397,6 +414,8 @@ function storedOperationValue(state: Record<string, unknown>, operation: Workflo
       return state.delivery;
     case "delivery-anchors":
       return state.branch;
+    case "delivery-snapshot":
+      return isPlainObject(state.delivery) ? state.delivery.accepted_floor : undefined;
     // see docs/specs/architecture/store-authority.md - the stored value is the record this canonical path already holds.
     case "checkout":
       return operationCheckoutRecordAt(state.operation_checkouts, canonicalTarget(operation.path));
@@ -422,6 +441,8 @@ function requestedOperationValue(operation: WorkflowExecutionOperation): unknown
       return operation.delivery;
     case "delivery-anchors":
       return operation.branch;
+    case "delivery-snapshot":
+      return { head_ref: operation.head_ref, head_sha: operation.head_sha };
     case "checkout":
       return { state: operation.state ?? "active", purpose: operation.purpose ?? null, reason: operation.reason };
     // see docs/specs/architecture/store-authority.md - The caller's own spelling: the stored form is the document's canonical
@@ -595,6 +616,8 @@ type WorkflowEvidence = {
   compassRef?: { path: string; relative: string };
   checkout?: OperationCheckoutEvidence;
   deliveryClose?: DeliveryCloseFacts;
+  /** see docs/specs/architecture/store-authority.md - `delivery-snapshot`: the accepted-snapshot replacement this proof read, and whether the store already records it. */
+  deliverySnapshot?: DeliverySnapshotFacts;
 };
 
 type DeliveryCloseFacts = {
@@ -604,6 +627,19 @@ type DeliveryCloseFacts = {
   layerRef: string;
   previousHeadRef: string;
   previousHeadSha: string;
+};
+
+/** see docs/specs/architecture/store-authority.md - the accepted-snapshot repair's external proof: the recorded checkout, the snapshot being replaced and the replacement. */
+type DeliverySnapshotFacts = {
+  worktreePath: string;
+  headRef: string;
+  headSha: string;
+  previousHeadRef: string;
+  previousHeadSha: string;
+  deliveryHeadSha: string;
+  /** see docs/specs/architecture/store-authority.md - the short target branch the close proof resolves, so the commit window re-resolves the SAME ref. */
+  targetBranch: string;
+  target: string;
 };
 
 /** see docs/specs/architecture/store-authority.md
@@ -1188,6 +1224,195 @@ function revalidateDeliveryClose(facts: DeliveryCloseFacts): void {
   assertDeliveryCloseProof(facts);
 }
 
+/** see docs/specs/architecture/store-authority.md
+ * §4.1 the accepted-snapshot repair's proof: the replacement is a commit of
+ * the recorded checkout, strictly descends from the recorded accepted
+ * snapshot, and is already contained in both the current delivery line and the
+ * resolved delivery target. Nothing is invented: every fact is answered by the
+ * recorded checkout's own Git history.
+ */
+function assertDeliverySnapshotProof(facts: DeliverySnapshotFacts): void {
+  const { worktreePath, headRef, headSha, previousHeadRef, previousHeadSha, deliveryHeadSha, target } = facts;
+  const record = "mstar workflow delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --reason <text>";
+  if (!gitObjectExists(worktreePath, headSha)) {
+    // reachability: manual — the message interpolates the runtime replacement commit and checkout; the operator fetches that layer into the recorded checkout and retries mstar workflow delivery-snapshot
+    throw new CoordinationError(
+      "coordination.delivery-unresolved",
+      `the replacement delivery snapshot ${headSha} is not a commit of ${shellQuote(worktreePath)}; fetch that layer into the recorded checkout, then retry ${record}`,
+      { head_ref: headRef, head_sha: headSha, path: worktreePath },
+    );
+  }
+  if (!gitObjectExists(worktreePath, previousHeadSha)) {
+    // reachability: manual — the message interpolates the recorded accepted commit and checkout; the operator restores that commit and retries mstar workflow delivery-snapshot
+    throw new CoordinationError(
+      "coordination.delivery-unresolved",
+      `the recorded accepted snapshot ${previousHeadSha} is not a commit of ${shellQuote(worktreePath)}; restore it (fetch the delivery line), then retry ${record}`,
+      { head_ref: previousHeadRef, head_sha: previousHeadSha, path: worktreePath },
+    );
+  }
+  // see docs/specs/architecture/store-authority.md - the ref and the commit are ONE submitted pair: the
+  // ref must publish the sha the repair records, or the accepted floor would name a ref that never did.
+  // The exact local branch ref is read, never a namespace-ambiguous short name.
+  const refCommit = localLayerRefCommit(worktreePath, headRef);
+  if (refCommit === undefined) {
+    // reachability: manual — the message interpolates the submitted layer ref and commit and the recorded checkout; the operator creates that ref at the verified commit and retries mstar workflow delivery-snapshot
+    throw new CoordinationError(
+      "coordination.delivery-diverged",
+      `the submitted head_ref ${headRef} does not exist in ${shellQuote(worktreePath)}, so it does not publish head_sha ${headSha}; create it at that commit ` +
+        `(\`git -C ${shellQuote(worktreePath)} branch ${headRef} ${headSha}\`), then retry ${record}`,
+      { head_ref: headRef, head_sha: headSha, path: worktreePath },
+    );
+  }
+  if (refCommit !== headSha) {
+    // reachability: manual — the message interpolates the submitted layer ref, its observed commit and the submitted sha; the operator names the ref that publishes the sha or advances this one with its expected old OID, then retries mstar workflow delivery-snapshot
+    throw new CoordinationError(
+      "coordination.delivery-diverged",
+      `the submitted head_ref ${headRef} resolves to ${refCommit}, not the submitted head_sha ${headSha}; name the ref that already publishes ${headSha}, or advance it only with its observed ` +
+        `commit as the expected old OID (\`git -C ${shellQuote(worktreePath)} update-ref refs/heads/${headRef} ${headSha} ${refCommit}\`), then retry ${record}`,
+      { head_ref: headRef, head_sha: headSha, ref_commit: refCommit, path: worktreePath },
+    );
+  }
+  if (previousHeadSha === headSha) {
+    // reachability: manual — the message interpolates the runtime snapshot commits; the operator names an advancing layer ref and retries mstar workflow delivery-snapshot
+    throw invalidWorkflowTransition(
+      `the replacement delivery snapshot ${headSha} equals the recorded accepted snapshot, so it replaces nothing; name a layer ref that strictly advances the accepted floor, or retry ${record}`,
+      { head_ref: headRef, head_sha: headSha, previous_head_sha: previousHeadSha },
+    );
+  }
+  if (!gitIsAncestor(worktreePath, previousHeadSha, headSha)) {
+    // reachability: manual — the message interpolates the runtime snapshot commits; the operator names a layer that contains the accepted floor and retries mstar workflow delivery-snapshot
+    throw invalidWorkflowTransition(
+      `the replacement delivery snapshot ${headSha} does not descend from the recorded accepted snapshot ${previousHeadSha}; the accepted floor only advances along its own history, so retry ${record} with a layer that contains it`,
+      { head_ref: headRef, head_sha: headSha, previous_head_sha: previousHeadSha },
+    );
+  }
+  if (!gitIsAncestor(worktreePath, headSha, deliveryHeadSha)) {
+    // reachability: manual — the delivery-line membership is a runtime Git fact; the operator names a layer the line contains and retries mstar workflow delivery-snapshot
+    throw invalidWorkflowTransition(
+      `the replacement delivery snapshot ${headSha} is not on this iteration's recorded delivery line (not an ancestor of delivery.head_sha ${deliveryHeadSha}); retry ${record} with a layer the line already contains`,
+      { head_ref: headRef, head_sha: headSha, delivery_head_sha: deliveryHeadSha },
+    );
+  }
+  if (!gitIsAncestor(worktreePath, headSha, target)) {
+    // reachability: manual — the target containment is a runtime Git fact; the operator lands the layer through the provider and retries mstar workflow delivery-snapshot
+    throw invalidWorkflowTransition(
+      `the replacement delivery snapshot ${headSha} is not contained in the recorded delivery target (${target}); land it through the provider first, then retry ${record}`,
+      { head_ref: headRef, head_sha: headSha, target },
+    );
+  }
+}
+
+/** see docs/specs/architecture/store-authority.md
+ * §4.1 the external evidence of one `delivery-snapshot` repair: an iteration
+ * whose plans are all Done, a recorded accepted floor to replace, and a
+ * replacement layer whose Git history proves it is a later snapshot of the SAME
+ * accepted line and is already contained in the delivery target.
+ */
+async function readDeliverySnapshotEvidence(
+  context: ExecutionContext,
+  workflowId: string,
+  operation: Extract<WorkflowExecutionOperation, { kind: "delivery-snapshot" }>,
+): Promise<WorkflowEvidence> {
+  const record = "mstar workflow delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --reason <text>";
+  const layerRef = canonicalLayerRef(workflowId, operation.head_ref);
+  if (layerRef === undefined) {
+    // reachability: manual — the message interpolates the submitted ref; the operator names this workflow's own iteration-stack ref and retries mstar workflow delivery-snapshot
+    throw new CoordinationError(
+      "coordination.delivery-diverged",
+      `head_ref ${JSON.stringify(operation.head_ref)} is not this workflow's layer ref: name iteration-stack/<workflow-id>/sNN, optionally with the refs/heads/ prefix, and nothing else; then retry ${record}`,
+      { workflow_id: workflowId, head_ref: operation.head_ref },
+    );
+  }
+  const state = await readExecutionState(context);
+  const workflow = state.data.workflows.find((candidate) => candidate.state.id === workflowId);
+  if (workflow === undefined) {
+    throw new CoordinationError(
+      "coordination.workflow-not-found",
+      "The requested workflow is not active in this store. Inspect registered workflows with mstar status validate.",
+      { workflow_id: workflowId },
+    );
+  }
+  const header = workflow.state as unknown as Record<string, unknown>;
+  if (header.type !== "iteration") {
+    // reachability: manual — the message interpolates the recorded lifecycle type; the operator inspects it with mstar status validate
+    throw invalidWorkflowTransition(
+      `workflow ${workflowId} records type ${JSON.stringify(header.type)}, which carries no accepted delivery snapshot; a delivery-snapshot repair applies only to an iteration workflow. Inspect it with mstar status validate.`,
+      { workflow_id: workflowId, type: header.type },
+    );
+  }
+  if (header.status !== "running") {
+    // reachability: manual — the message interpolates the recorded status; the operator resumes the running iteration and retries mstar workflow delivery-snapshot
+    throw invalidWorkflowTransition(
+      `workflow ${workflowId} is ${String(header.status)}; a delivery snapshot is repaired only while the iteration runs; recovery: mstar workflow resume --workflow <workflow-id> --reason <text>, then rerun the snapshot repair`,
+      { workflow_id: workflowId, status: header.status },
+    );
+  }
+  const notDone = workflow.plans
+    .map((candidate) => candidate.plan)
+    .filter((row) => rowStatusOf(row) !== "Done")
+    .map((row) => String(row.id ?? row.plan_id));
+  if (notDone.length > 0) {
+    // reachability: manual — the message interpolates the runtime workflow id and carries the unfinished ids in details.not_done_plan_ids; the operator finishes those plans, then retries mstar workflow delivery-snapshot
+    throw invalidWorkflowTransition(
+      `workflow ${workflowId} still has plans that are not Done, so no accepted snapshot is replaced; finish every plan, then retry ${record}`,
+      { workflow_id: workflowId, not_done_plan_ids: notDone },
+    );
+  }
+  const stored = isPlainObject(header.delivery) ? header.delivery : {};
+  const floor = isPlainObject(stored.accepted_floor) ? stored.accepted_floor : undefined;
+  const previousHeadRef = floor !== undefined && isNonEmptyString(floor.head_ref) ? floor.head_ref : undefined;
+  const previousHeadSha = floor !== undefined && isNonEmptyString(floor.head_sha) ? floor.head_sha : undefined;
+  if (previousHeadRef === undefined || previousHeadSha === undefined) {
+    // reachability: manual — the message interpolates the runtime workflow id; the operator inspects the recorded delivery state with mstar status validate
+    throw invalidWorkflowTransition(
+      `workflow ${workflowId} records no accepted delivery snapshot (delivery.accepted_floor), so there is nothing to replace; inspect the recorded delivery state with mstar status validate.`,
+      { workflow_id: workflowId, accepted_floor: floor ?? null },
+    );
+  }
+  const deliveryHeadSha = isNonEmptyString(stored.head_sha) ? stored.head_sha : undefined;
+  if (deliveryHeadSha === undefined) {
+    // reachability: manual — the message interpolates the runtime workflow id; the operator inspects the recorded delivery state with mstar status validate
+    throw invalidWorkflowTransition(
+      `workflow ${workflowId} records no accepted delivery head (delivery.head_sha), so a replacement cannot be placed on its line; inspect the recorded delivery state with mstar status validate.`,
+      { workflow_id: workflowId },
+    );
+  }
+  const worktreePath = isNonEmptyString(header.delivery_worktree_path) ? header.delivery_worktree_path : undefined;
+  if (worktreePath === undefined || !existsSync(worktreePath) || !statSync(worktreePath).isDirectory()) {
+    // reachability: manual — the message interpolates the runtime checkout path; the operator creates a fresh detached checkout at the recorded delivery tip and retries mstar worktree register
+    throw new CoordinationError(
+      "coordination.delivery-unresolved",
+      `workflow ${workflowId} records no readable delivery checkout, so the replacement's Git history cannot be proven; create a fresh detached checkout at the recorded delivery tip, record it with mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>, then retry ${record}`,
+      { workflow_id: workflowId, path: worktreePath ?? null },
+    );
+  }
+  const branch = isPlainObject(header.branch) ? header.branch : {};
+  const targetBranch = isNonEmptyString(branch.target) ? shortBranchName(branch.target) : undefined;
+  // see docs/specs/architecture/store-authority.md - the target is the SAME remote-first ref the terminal close proves against:
+  // a provider merge lands in the remote, so a stale local head must not shadow it.
+  const target = targetBranch === undefined ? undefined : deliveryRef(worktreePath, targetBranch, true);
+  if (targetBranch === undefined || target === undefined) {
+    // reachability: manual — the message interpolates the runtime checkout path; the operator fetches the target branch or corrects the anchor with mstar workflow delivery-anchors, then retries mstar workflow delivery-snapshot
+    throw new CoordinationError(
+      "coordination.delivery-unresolved",
+      `workflow ${workflowId} records no resolvable delivery target ${JSON.stringify(branch.target ?? null)} in the recorded checkout, so the replacement cannot be shown landed; fetch the target branch into the checkout or correct the anchor with mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>, then retry ${record}`,
+      { workflow_id: workflowId, target: branch.target ?? null, path: worktreePath },
+    );
+  }
+  const facts: DeliverySnapshotFacts = {
+    worktreePath,
+    headRef: layerRef,
+    headSha: operation.head_sha,
+    previousHeadRef,
+    previousHeadSha,
+    deliveryHeadSha,
+    targetBranch,
+    target,
+  };
+  assertDeliverySnapshotProof(facts);
+  return { deliverySnapshot: facts };
+}
+
 async function readDeliveryCloseEvidence(
   context: ExecutionContext,
   workflowId: string,
@@ -1279,6 +1504,8 @@ async function readWorkflowEvidence(
       return readDeliveryWorktreeEvidence(context, workflowId, operation);
     case "checkout":
       return readOperationCheckoutEvidence(context, workflowId, operation);
+    case "delivery-snapshot":
+      return readDeliverySnapshotEvidence(context, workflowId, operation);
     case "compass-ref":
       return readCompassRefEvidence(context, workflowId, operation);
     case "lifecycle":
@@ -1308,6 +1535,31 @@ function revalidateWorkflowEvidence(evidence: WorkflowEvidence): void {
         `and retry the workflow transition`,
       { path: compassRef.path },
     );
+  }
+  const snapshot = evidence.deliverySnapshot;
+  if (snapshot !== undefined) {
+    const record = "mstar workflow delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --reason <text>";
+    // see docs/specs/architecture/store-authority.md - the proof's external facts are re-read in the commit window: the
+    // recorded checkout must still exist and the target ref must still name the commit it proved against.
+    if (!existsSync(snapshot.worktreePath) || !statSync(snapshot.worktreePath).isDirectory()) {
+      // reachability: manual — the message interpolates the runtime checkout path; the operator recreates the recorded checkout and retries mstar workflow delivery-snapshot
+      throw new CoordinationError(
+        "coordination.delivery-unresolved",
+        `the recorded delivery checkout ${snapshot.worktreePath} disappeared after the replacement was proved; recreate that checkout at the accepted line, then retry ${record}.`,
+        { path: snapshot.worktreePath },
+      );
+    }
+    const target = deliveryRef(snapshot.worktreePath, snapshot.targetBranch, true);
+    if (target !== snapshot.target) {
+      const observed = target === undefined ? "is no longer readable" : `moved from ${snapshot.target} to ${target}`;
+      // reachability: manual — the message interpolates the runtime checkout path and the observed target commit; the operator restores or fetches the target branch and retries mstar workflow delivery-snapshot
+      throw new CoordinationError(
+        "coordination.delivery-diverged",
+        `the delivery target ${snapshot.targetBranch} ${observed} in ${shellQuote(snapshot.worktreePath)} after the replacement was proved; restore or fetch that target, then retry ${record}.`,
+        { path: snapshot.worktreePath, target_branch: snapshot.targetBranch, witnessed: snapshot.target, actual: target ?? null },
+      );
+    }
+    assertDeliverySnapshotProof(snapshot);
   }
   const worktree = evidence.worktree;
   if (worktree?.head !== undefined) {
@@ -1431,7 +1683,9 @@ function prerequisiteCause(
         ? "the Git identity of the checkout this operation records"
         : input.operation.kind === "compass-ref"
           ? "the reviewed delivery compass document this repair names"
-          : "the recorded completion evidence of the rows this transition composes (and the Git proof a completion needs)";
+          : input.operation.kind === "delivery-snapshot"
+            ? "the Git ancestry of the recorded delivery checkout this repair reads"
+            : "the recorded completion evidence of the rows this transition composes (and the Git proof a completion needs)";
   const problem: RecoveryProblem = {
     component: "operation-prerequisite",
     path: workflowOperationField(input.operation),
@@ -1656,7 +1910,7 @@ export async function mutateExecutionWorkflow(
   const workflowId = resolved.read.workflowId;
   const requestHash = workflowOperationRequestHash(context.caller, workflowId, operation);
   const closeDelta = operation.kind === "delivery" && isPlainObject(operation.delivery) && operation.delivery.delivery_close !== undefined;
-  const replayed = operation.kind === "compass-ref" || closeDelta
+  const replayed = operation.kind === "compass-ref" || operation.kind === "delivery-snapshot" || closeDelta
     ? await readWorkflowOperationReplayBeforeProof<ExecutionState>(context, resolved.read, {
         operationId: resolved.call.operationId,
         requestHash,
@@ -2104,6 +2358,66 @@ function applyWorkflowOperation(input: {
       header.delivery = applyDeliveryEvidence({ header, workflowId, delivery: operation.delivery });
       break;
     }
+    case "delivery-snapshot": {
+      const facts = requireDeliverySnapshotEvidence(evidence);
+      // see docs/specs/architecture/store-authority.md - every mutable fact the proof leaned on is re-read in this
+      // transaction: the lifecycle still runs as an iteration, its rows are still Done, and
+      // the checkout and target anchor it proved against are still the recorded ones.
+      if (header.type !== "iteration" || header.status !== "running") {
+        // reachability: manual — the message interpolates the recorded type and status; the operator resumes the running iteration and retries mstar workflow delivery-snapshot
+        throw invalidWorkflowTransition(
+          `workflow ${workflowId} is ${JSON.stringify(header.type)}/${String(header.status)} now, not a RUNNING iteration whose accepted snapshot may be replaced; re-read it with mstar status validate, then retry mstar workflow delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --reason <text>.`,
+          { workflow_id: workflowId, type: header.type, status: header.status },
+        );
+      }
+      const unfinished = rows.filter((row) => rowStatusOf(row) !== "Done").map((row) => String(row.id ?? row.plan_id));
+      if (unfinished.length > 0) {
+        // reachability: manual — the message interpolates the runtime plan ids into details.not_done_plan_ids; the operator finishes those plans and retries mstar workflow delivery-snapshot
+        throw invalidWorkflowTransition(
+          `workflow ${workflowId} has plans that are no longer Done, so no accepted snapshot is replaced; finish every plan, then retry mstar workflow delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --reason <text>.`,
+          { workflow_id: workflowId, not_done_plan_ids: unfinished },
+        );
+      }
+      const recordedWorktree = isNonEmptyString(header.delivery_worktree_path) ? canonicalTarget(header.delivery_worktree_path) : undefined;
+      if (recordedWorktree !== canonicalTarget(facts.worktreePath)) {
+        throw new CoordinationError(
+          "coordination.delivery-diverged",
+          "The delivery worktree was reselected between this repair's proof and its commit; re-read the recorded delivery state with mstar status validate, then retry mstar workflow delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --reason <text>.",
+          { workflow_id: workflowId, proven_worktree: facts.worktreePath, current_worktree: recordedWorktree ?? null },
+        );
+      }
+      const storedBranch = isPlainObject(header.branch) ? header.branch : {};
+      const currentTarget = isNonEmptyString(storedBranch.target) ? shortBranchName(storedBranch.target) : undefined;
+      if (currentTarget !== facts.targetBranch) {
+        throw new CoordinationError(
+          "coordination.delivery-diverged",
+          "The delivery target anchor changed between this repair's proof and its commit; re-read the recorded delivery state with mstar status validate, then retry mstar workflow delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --reason <text>.",
+          { workflow_id: workflowId, proven_target: facts.targetBranch, current_target: currentTarget ?? null },
+        );
+      }
+      const stored = isPlainObject(header.delivery) ? header.delivery : {};
+      const floor = isPlainObject(stored.accepted_floor) ? stored.accepted_floor : {};
+      if (
+        floor.head_ref !== facts.previousHeadRef ||
+        floor.head_sha !== facts.previousHeadSha ||
+        stored.head_sha !== facts.deliveryHeadSha
+      ) {
+        throw new CoordinationError(
+          "coordination.delivery-diverged",
+          "The delivery snapshot moved between this repair's proof and its commit; re-read the recorded delivery state with mstar status validate, then retry mstar workflow delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --reason <text>.",
+          {
+            workflow_id: workflowId,
+            proven_accepted_floor: { head_ref: facts.previousHeadRef, head_sha: facts.previousHeadSha },
+            current_accepted_floor: floor.head_ref === undefined && floor.head_sha === undefined ? null : floor,
+            proven_delivery_head_sha: facts.deliveryHeadSha,
+            current_delivery_head_sha: stored.head_sha ?? null,
+          },
+        );
+      }
+      // see docs/specs/architecture/store-authority.md - ONLY the accepted floor moves: the branch anchors, the delivery head and every plan row stay exactly as recorded.
+      header.delivery = { ...stored, accepted_floor: { head_ref: facts.headRef, head_sha: facts.headSha } };
+      break;
+    }
     case "delivery-anchors": {
       const allowed = header.type === "iteration" ? ["base", "target"] : ["base", "work", "target"];
       const refused = (["base", "work", "target"] as const).filter(
@@ -2178,6 +2492,13 @@ function requireCompassRefEvidence(evidence: WorkflowEvidence): { compassRef: { 
     throw invalidWorkflowInput("The compass-ref transition ran without its validated compass; recovery: mstar workflow compass-ref.");
   }
   return { compassRef: evidence.compassRef };
+}
+
+function requireDeliverySnapshotEvidence(evidence: WorkflowEvidence): DeliverySnapshotFacts {
+  if (evidence.deliverySnapshot === undefined) {
+    throw invalidWorkflowInput("The delivery-snapshot transition ran without its validated replacement; recovery: mstar workflow delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --reason <text>.");
+  }
+  return evidence.deliverySnapshot;
 }
 
 /** see docs/specs/architecture/store-authority.md - The candidate header must be a valid snapshot before it is stored. */
@@ -2296,6 +2617,9 @@ function applyLifecycleTransition(input: {
           code: primary?.code,
           // see packages/engine/src/domains/workflow/workflow.ts (consultDeliveryEvidence publishes the missing members)
           ...(primary?.missing === undefined ? {} : { missing: primary.missing }),
+          // see packages/engine/src/domains/workflow/coordination.ts (snapshotRepairSupported) - the engine decides whether the
+          // accepted-snapshot repair applies; a command never re-derives it from the header.
+          ...(primary?.snapshot_repair_supported === undefined ? {} : { snapshot_repair_supported: primary.snapshot_repair_supported }),
           workflow_id: workflowId,
         },
       );

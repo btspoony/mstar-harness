@@ -310,6 +310,15 @@ export async function workflowRefusedNext(
     if (details.code === "PHASE6_DELIVERY_KIND_UNREGISTERED") {
       return scopedNext([["mstar", "workflow", "close", "--workflow", workflow, "--outcome", "failed", "--reason", "<text>"]], scope);
     }
+    // The accepted-snapshot repair applies only where the engine proved a running
+    // iteration carries a replaceable floor; every other merge refusal keeps the
+    // generic recovery instead of advertising a verb that would refuse.
+    // see packages/engine/src/domains/workflow/coordination.ts (snapshotRepairSupported)
+    if (details.code === "PHASE6_DELIVERY_MERGE_UNPROVEN") {
+      if (details.snapshot_repair_supported !== true) return undefined;
+      return scopedNext([["mstar", "workflow", "delivery-snapshot", "--workflow", workflow,
+        "--head-ref", "<ref>", "--head-sha", "<sha>", "--reason", "<text>"]], scope);
+    }
     return undefined;
   }
   // A close before its rows are Done continues at the row read the refusal names.
@@ -958,6 +967,54 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
         // succeeds and says so here.
         const warnings = (applied.recovery?.warnings ?? []).map((warning) => warning.message);
         return ok(id, warnings.length === 0 ? applied : { ...applied, warnings }, await workflowNext(id, input.workflow, applied, { context, harness: input.harness }));
+      } catch (error) { return await engineRefusal(id, error, { context, harness: input.harness }); }
+    }
+    }
+    case "workflow.delivery-snapshot": {
+{
+      const id = "workflow.delivery-snapshot";
+      try {
+        const missing = [
+          ...(input.workflow === undefined ? ["workflow is required; inspect registered workflows with mstar status validate."] : []),
+          ...((input.headRef ?? "").trim() === ""
+            ? ["--head-ref is required: name the replacement workflow-owned layer ref (iteration-stack/<workflow-id>/sNN)."]
+            : []),
+          ...((input.headSha ?? "").trim() === ""
+            ? ["--head-sha is required: name the replacement commit contained in the delivery line and target."]
+            : []),
+          ...((input.reason ?? "").trim() === ""
+            ? ["a non-empty reason is required: state why the accepted close snapshot is being replaced, so the repair is auditable."]
+            : []),
+        ];
+        if (input.workflow === undefined || missing.length > 0) {
+          return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: missing.join(" ") });
+        }
+        if (context.sessionId === undefined) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: `active snapshot repair requires an acquired coordinator identity: ${IDENTITY_RECOVERY} (${IDENTITY_SUPPLIES}).` });
+        const ref = input.sessionRef === undefined ? undefined : decodeExecutionSessionRef(input.sessionRef);
+        const acquired = context.executionIdentity;
+        if (ref !== undefined && (ref.workflowId !== input.workflow || ref.role !== "coordinator")) {
+          return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "sessionRef must address the selected workflow's coordinator seat" });
+        }
+        if (acquired !== undefined && (acquired.workflowId !== input.workflow || acquired.role !== "coordinator")) {
+          return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "acquired caller identity does not address the selected coordinator workflow" });
+        }
+        const root = resolveProcessHarnessDir(context.cwd, input.harness);
+        if (root === null) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "no control harness resolved; supply an absolute harness" });
+        const identity = withLeafSeat((acquired ?? { source: context.host === undefined ? "local" : "host", sessionId: context.sessionId, workflowId: input.workflow, role: "coordinator" }), context);
+        const operation: WorkflowExecutionOperation = {
+          kind: "delivery-snapshot",
+          head_ref: input.headRef ?? "",
+          head_sha: input.headSha ?? "",
+          reason: input.reason ?? "",
+        };
+        const applied = await mutateExecutionWorkflow(executionContextFor({ harnessDir: root }, identity), {
+          workflowId: input.workflow,
+          ...(ref === undefined ? {} : { session: ref }),
+          ...(input.expect === undefined ? {} : { expected: input.expect as never }),
+          operationId: input.operation ?? randomUUID(),
+          operation,
+        });
+        return ok(id, applied, await workflowNext(id, input.workflow, applied, { context, harness: input.harness }));
       } catch (error) { return await engineRefusal(id, error, { context, harness: input.harness }); }
     }
     }

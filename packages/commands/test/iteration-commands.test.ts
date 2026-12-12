@@ -1012,6 +1012,135 @@ describe("worktree.register", () => {
   });
 });
 
+describe("workflow.delivery-snapshot", () => {
+  /** see docs/specs/architecture/store-authority.md - the registered iteration plus a real delivery line: s1 accepted, s2 reviewed, s3 the current tip. */
+  async function snapshotWorld(): Promise<{
+    root: string;
+    harness: string;
+    accepted: string;
+    reviewed: string;
+    tip: string;
+    base: string;
+  }> {
+    const fixture = await iterationFixture();
+    const ctx = context(fixture.root, "snapshot-session");
+    const registered = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
+    if (registered.status !== "ok") throw new Error(`fixture: iteration registration failed: ${JSON.stringify(registered)}`);
+    const bound = await executeCommand("workflow.resume", { workflow: "iter-object-first", operation: "snapshot-bind", harness: fixture.harness }, ctx);
+    if (bound.status !== "ok") throw new Error(`fixture: coordinator bind failed: ${JSON.stringify(bound)}`);
+    const workflow = "iter-object-first";
+    const ref = (layer: string): string => `iteration-stack/${workflow}/${layer}`;
+    const base = git(fixture.root, "rev-parse", "HEAD").trim();
+    const delivery = join(fixture.root, "wt-snapshot");
+    git(fixture.root, "worktree", "add", "-q", "--detach", delivery);
+    const commit = (message: string, text: string): string => {
+      writeFileSync(join(delivery, "layer.txt"), text);
+      git(delivery, "add", "-A");
+      git(delivery, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", message);
+      return git(delivery, "rev-parse", "HEAD").trim();
+    };
+    const publish = (layer: string, sha: string): void => {
+      git(fixture.root, "update-ref", `refs/heads/${ref(layer)}`, sha);
+      git(fixture.root, "-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", `land ${layer}`, ref(layer));
+    };
+    const accepted = commit("layer one", "one\n");
+    publish("s1", accepted);
+    const reviewed = commit("layer two", "two\n");
+    publish("s2", reviewed);
+    git(delivery, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "close successor");
+    const tip = git(delivery, "rev-parse", "HEAD").trim();
+    git(fixture.root, "update-ref", `refs/heads/${ref("s3")}`, tip);
+
+    const store = await openStore({ harnessDir: fixture.harness }, "write");
+    try {
+      const row = store.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(workflow) as { state_json: string };
+      const state = JSON.parse(row.state_json) as Record<string, unknown>;
+      state.delivery = {
+        head_ref: ref("s3"),
+        head_sha: tip,
+        accepted_floor: { head_ref: ref("s1"), head_sha: accepted },
+        base_sha: base,
+      };
+      state.delivery_worktree_path = realpathSync(delivery);
+      store.db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), workflow);
+      for (const plan of [fixture.planA, fixture.planB]) {
+        const planRow = store.db.prepare("select state_json from execution_plans where workflow_id = ? and plan_id = ?").get(workflow, plan) as { state_json: string };
+        store.db.prepare("update execution_plans set state_json = ? where workflow_id = ? and plan_id = ?").run(
+          JSON.stringify({ ...(JSON.parse(planRow.state_json) as Record<string, unknown>), status: "Done" }),
+          workflow,
+          plan,
+        );
+      }
+    } finally {
+      store.close();
+    }
+    return { root: fixture.root, harness: fixture.harness, accepted, reviewed, tip, base };
+  }
+
+  test("repairs the accepted floor under the coordinator seat and replays its operation", async () => {
+    const { root, harness, reviewed, tip, base } = await snapshotWorld();
+    const ctx = context(root, "snapshot-session");
+    const input = {
+      workflow: "iter-object-first",
+      headRef: "iteration-stack/iter-object-first/s2",
+      headSha: reviewed,
+      reason: "the reviewed line advanced past the first accepted snapshot",
+      operation: "cmd-snapshot-replay",
+      harness,
+    };
+    const repaired = await executeCommand("workflow.delivery-snapshot", input, ctx);
+    expect(repaired).toMatchObject({ status: "ok", data: { replayed: false } });
+    const held = await activeWorkflowState(harness, "iter-object-first");
+    expect(held.state.delivery).toEqual({
+      head_ref: "iteration-stack/iter-object-first/s3",
+      head_sha: tip,
+      accepted_floor: { head_ref: "iteration-stack/iter-object-first/s2", head_sha: reviewed },
+      base_sha: base,
+    });
+    const replay = await executeCommand("workflow.delivery-snapshot", input, ctx);
+    expect(replay).toMatchObject({ status: "ok", data: { replayed: true } });
+    expect((await activeWorkflowState(harness, "iter-object-first")).state.delivery).toEqual(held.state.delivery);
+  });
+
+  test("refuses an incomplete or unauthenticated repair before any state change", async () => {
+    const fixture = await iterationFixture();
+    const authenticated = context(fixture.root, "snapshot-session");
+    const missing = await executeCommand("workflow.delivery-snapshot", { harness: fixture.harness }, authenticated);
+    expect(missing).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    const missingText = "message" in missing ? missing.message : "";
+    expect(missingText).toContain("workflow is required");
+    expect(missingText).toContain("--head-ref is required");
+    expect(missingText).toContain("--head-sha is required");
+    expect(missingText).toContain("a non-empty reason is required");
+
+    const fields = {
+      workflow: "iter-object-first",
+      headRef: "iteration-stack/iter-object-first/s2",
+      headSha: "a".repeat(40),
+      reason: "an unauthenticated repair",
+      harness: fixture.harness,
+    };
+    const unauthenticated = await executeCommand("workflow.delivery-snapshot", fields, context(fixture.root));
+    expect(unauthenticated).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    expect("message" in unauthenticated ? unauthenticated.message : "").toContain("requires an acquired coordinator identity");
+
+    // see docs/specs/architecture/store-authority.md - the foreign-ref refusal is an engine verdict, so the workflow must first
+    // exist and be bound to this coordinator identity.
+    const registered = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, authenticated);
+    if (registered.status !== "ok") throw new Error(`fixture: iteration registration failed: ${JSON.stringify(registered)}`);
+    const bound = await executeCommand("workflow.resume", { workflow: "iter-object-first", operation: "snapshot-refusal-bind", harness: fixture.harness }, authenticated);
+    if (bound.status !== "ok") throw new Error(`fixture: coordinator bind failed: ${JSON.stringify(bound)}`);
+    const foreign = await executeCommand("workflow.delivery-snapshot", { ...fields, headRef: "main" }, authenticated);
+    expect(foreign).toMatchObject({ status: "refused", code: "coordination.delivery-diverged" });
+
+    const definition = getCommandDefinitions().find((entry) => entry.id === "workflow.delivery-snapshot");
+    const flags = definition?.cli.options.map((option) => option.flags).join(" ") ?? "";
+    expect(flags).toContain("--head-ref");
+    expect(flags).toContain("--head-sha");
+    expect(definition?.description).toContain("delivery.accepted_floor");
+  });
+});
+
 describe("object-first discovery", () => {
   test("publishes exactly the consumed fields for each entry", () => {
     const expected: Record<string, string[]> = {

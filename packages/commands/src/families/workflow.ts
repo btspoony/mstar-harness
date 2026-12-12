@@ -51,6 +51,7 @@ export function schema() {
     purpose: z.enum(WORKFLOW_OPERATION_CHECKOUT_PURPOSES).optional(),
     compass: z.string().min(1).optional(), policy: z.unknown().optional(), json: z.boolean().optional(),
     row: z.array(z.unknown()).optional(), branchBase: z.string().min(1).optional(),
+    headRef: z.string().min(1).optional(), headSha: z.string().min(1).optional(),
     branchTargetIteration: z.string().min(1).optional(), compassRef: z.string().min(1).optional(),
   });
 }
@@ -353,6 +354,24 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
       sessionRef: `session transport: ${SESSION_REF_SUPPLIES}`,
       harness: "Control harness root whose store owns the addressed workflow.",
     }),
+    makeDefinition(
+      "workflow.delivery-snapshot",
+      "Replace a RUNNING iteration workflow's recorded accepted close snapshot (`delivery.accepted_floor`) under the workflow CAS token, after the reviewed delivery line advanced past that snapshot. `--head-ref` names the replacement workflow-owned layer ref (iteration-stack/<workflow-id>/sNN) and `--head-sha` its commit; `--reason` is required. The engine proves, in the recorded delivery checkout, that the replacement is a commit of that checkout, strictly descends from the recorded accepted snapshot, and is already contained in both the current delivery line (`delivery.head_sha`) and the resolved delivery target; a stale, foreign, unmerged or non-descendant replacement is refused with the recorded state untouched. ONLY `delivery.accepted_floor` changes: the branch anchors, the delivery head and every plan row stay exactly as recorded, and every plan must already be Done. Revisable and repeatable for as long as the iteration keeps running; a closed lifecycle is refused by the pre-existing amend guard.",
+      "write",
+      ["workflow", "headRef", "headSha", "reason", "sessionRef", "expect", "operation", "harness"],
+      run("workflow.delivery-snapshot"),
+      [{ key: "sessionId", context: "sessionId" }],
+      {
+        workflow: "The RUNNING iteration workflow whose accepted snapshot is replaced.",
+        headRef: "The replacement layer ref to record as delivery.accepted_floor.head_ref: this workflow's own iteration-stack/<workflow-id>/sNN (optionally refs/heads/-prefixed). Any other ref is refused.",
+        headSha: "The replacement commit to record as delivery.accepted_floor.head_sha: a full lowercase 40- or 64-hex Git object id already contained in the recorded delivery line and target.",
+        reason: "Required. Why the recorded accepted snapshot is being replaced; recorded with the operation so the repair is auditable.",
+        expect: `CAS expectation: ${TOKEN_SUPPLIES.workflow}`,
+        sessionRef: `session transport: ${SESSION_REF_SUPPLIES}`,
+        operation: "Optional replay identity; when omitted one operation id is generated for this invocation.",
+        harness: "Control harness root whose store owns the addressed workflow.",
+      },
+    ),
     makeDefinition(
       "workflow.compass-ref",
       "Repair a RUNNING iteration workflow's registered reviewed-compass pointer (`compass_ref`) under the workflow CAS token. `--compass` names the reviewed delivery compass as an absolute path inside the harness root or as a harness-relative pointer; it must exist, be a non-empty valid compass frontmatter for THIS iteration, and the stored value is its canonical harness-relative form. `--reason` is required and recorded with the operation. The correction preserves the workflow/session/plan identities and their rows and is revisable and repeatable for as long as the workflow keeps running; a closed lifecycle is refused by the pre-existing amend guard.",
