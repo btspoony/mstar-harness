@@ -1401,6 +1401,18 @@ Check result: exit 0; the changed rule and referenced boundary are present.
     expect(assertSddTddTriple(scenarioBlock)).toEqual({ ok: true, violations: [] });
   });
 
+  const invalidScenario = scenarioBlock.replace("Contract result: match", "Contract result: passed");
+
+  test("a bare Tests: N/A still reports an invalid scenario in the same round", () => {
+    const result = assertSddTddTriple(`## Task 1 report\nTests: N/A\n${invalidScenario}\n`);
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.bare-tests-na", "lint.sdd-evidence.scenario-contract-result"]);
+  });
+
+  test("an invalid Verification mode still reports an invalid scenario in the same round", () => {
+    const result = assertSddTddTriple(`Verification mode: docs-only\n${invalidScenario}\n`);
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.invalid-mode", "lint.sdd-evidence.scenario-contract-result"]);
+  });
+
   for (const field of ["Criterion", "Contract revision", "Prototype revision", "Contract result", "Prototype result"]) {
     const code = `lint.sdd-evidence.scenario-${field.toLowerCase().replaceAll(" ", "-")}`;
     test(`rejects a scenario block missing ${field}`, () => {
