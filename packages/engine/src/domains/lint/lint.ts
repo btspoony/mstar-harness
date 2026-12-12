@@ -1036,8 +1036,12 @@ export function findProvenanceCitations(text: string): ProvenanceCitation[] {
   return citations;
 }
 
+function inlineCodeValue(value: string): string {
+  return value.trim().replace(/^`+|`+$/g, "").trim();
+}
+
 function hasEvidenceDetail(value: string): boolean {
-  const detail = value.trim().replace(/^`+|`+$/g, "").trim();
+  const detail = inlineCodeValue(value);
   return detail.length > 0 && !/^(?:n\/a|none|tbd|todo|tba|unknown|skipped|not[- ]run|\.\.\.|\u2026|<[^>]+>)$/i.test(detail);
 }
 
@@ -1067,29 +1071,38 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
   type Block = { name: string; fields: Map<string, string[]> };
   const blocks: Block[] = [];
   let block: Block | undefined;
-  let inFence = false;
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A fenced block ends only on its own marker: a shorter or
+  // differently marked run inside it is content, so the fields it shows are not record fields.
+  let openingFence: { char: string; length: number } | undefined;
+  let previousLineBlank = true;
   for (const line of activeText.split(/\r?\n/)) {
     const trimmed = line.trim();
-    if (/^(?:```|~~~)/.test(trimmed)) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) continue;
-    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A scenario record ends at the next Markdown section,
-    // so a field under an unrelated heading can neither complete nor duplicate it.
-    if (/^#{1,6}(?:[ \t]|$)/.test(trimmed)) {
+    const fenceRun = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
+    if (openingFence !== undefined) {
+      if (fenceRun !== null && fenceRun[1]![0] === openingFence.char && fenceRun[1]!.length >= openingFence.length && fenceRun[2]!.trim() === "") {
+        openingFence = undefined;
+      }
+    } else if (fenceRun !== null) {
+      openingFence = { char: fenceRun[1]![0]!, length: fenceRun[1]!.length };
+    } else if (!previousLineBlank && /^(?:=+|-+)$/.test(trimmed)) {
+      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A Setext underline makes the preceding line a heading,
+      // so a record ends here exactly as it ends at an ATX heading.
       block = undefined;
-      continue;
+    } else if (/^#{1,6}(?:[ \t]|$)/.test(trimmed)) {
+      block = undefined;
+    } else {
+      const scenario = /^\s*Scenario:[ \t]*(.*)$/.exec(line);
+      if (scenario !== null) {
+        block = { name: scenario[1]!.trim(), fields: new Map() };
+        blocks.push(block);
+      } else {
+        const field = /^\s*(Criterion|Contract revision|Prototype revision|Contract result|Prototype result|Artifact):[ \t]*(.*)$/.exec(line);
+        if (field !== null && block !== undefined) {
+          block.fields.set(field[1]!, [...(block.fields.get(field[1]!) ?? []), field[2]!.trim()]);
+        }
+      }
     }
-    const scenario = /^\s*Scenario:[ \t]*(.*)$/.exec(line);
-    if (scenario !== null) {
-      block = { name: scenario[1]!.trim(), fields: new Map() };
-      blocks.push(block);
-      continue;
-    }
-    const field = /^\s*(Criterion|Contract revision|Prototype revision|Contract result|Prototype result|Artifact):[ \t]*(.*)$/.exec(line);
-    if (field === null || block === undefined) continue;
-    block.fields.set(field[1]!, [...(block.fields.get(field[1]!) ?? []), field[2]!.trim()]);
+    previousLineBlank = trimmed === "";
   }
   for (const record of blocks) {
     const label = record.name === "" ? "a Scenario block" : `scenario "${record.name}"`;
@@ -1098,7 +1111,7 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
       const value = values[0] ?? "";
       // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - `missing` is the result value for an absent capture, never a
       // named baseline: it states nothing the record was compared with.
-      const concrete = values.length === 1 && hasEvidenceDetail(value) && !/^missing$/i.test(value.replaceAll("`", "").trim());
+      const concrete = values.length === 1 && hasEvidenceDetail(value) && !/^missing$/i.test(inlineCodeValue(value));
       const code = `lint.sdd-evidence.scenario-${name.toLowerCase().replaceAll(" ", "-")}`;
       if (!concrete) {
         violations.push(
@@ -1112,12 +1125,14 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
       }
       const declaration = SCENARIO_BASELINE_DECLARATIONS[name];
       const expected = declaration === undefined || baselines === undefined ? "" : baselines[declaration];
-      if (expected === "" || expected === value) continue;
+      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The record's inline-code formatting is presentation,
+      // so the named revision is compared with the declared one as the same value.
+      if (expected === "" || inlineCodeValue(expected) === inlineCodeValue(value)) continue;
       violations.push(
         violation(
           "medium",
           `${code}-stale`,
-          `${label} records ${name} ${JSON.stringify(value)}, but the plan declares ${JSON.stringify(expected)}; recapture against the declared baseline or record the result as "missing".`,
+          `${label} records ${name} ${JSON.stringify(value)}, but the plan declares ${JSON.stringify(expected)}; recapture and re-judge the capture against the declared baseline, or update the record to that baseline with both results "missing" — changing only the result leaves it stale.`,
         ),
       );
     }

@@ -1467,6 +1467,8 @@ Check result: exit 0; the changed rule and referenced boundary are present.
       expect(result.violations[0]!.message).toContain(`"${actual}"`);
       expect(result.violations[0]!.message).toContain(`"${declared}"`);
       expect(result.violations[0]!.message).toContain("first paint");
+      expect(result.violations[0]!.message).toContain('both results "missing"');
+      expect(result.violations[0]!.message).toContain("recapture");
     });
   }
 
@@ -1497,6 +1499,47 @@ Check result: exit 0; the changed rule and referenced boundary are present.
   test("a heading inside a fenced block does not end the scenario record", () => {
     const fenced = scenarioBlock.replace("Artifact:", "```text\n# not a section\n```\nArtifact:");
     expect(assertSddTddTriple(fenced)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a field under a Setext heading cannot complete a scenario record", () => {
+    const record = scenarioBlock.split("\n").filter((line) => !line.startsWith("Contract result:")).join("\n");
+    expect(assertSddTddTriple(`${record}\nCapture notes\n---\nContract result: match\n`).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-result",
+    ]);
+  });
+
+  test("a field under a Setext heading cannot duplicate a complete scenario record", () => {
+    expect(assertSddTddTriple(`${scenarioBlock}\nCapture notes\n===\nCriterion: PB-9\nContract result: mismatch\n`)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a shorter or differently marked fence line inside a fence is content, not a close", () => {
+    const content = ["````text", "# not a section", "```", "Contract result: mismatch", "~~~", "````"];
+    const fenced = scenarioBlock.replace("Artifact:", `${content.join("\n")}\nArtifact:`);
+    expect(assertSddTddTriple(fenced)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a fence at least as long with a whitespace-only suffix closes the block", () => {
+    const fenced = scenarioBlock.replace("Artifact:", "```text\n# not a section\n```` \nCriterion: PB-9\nArtifact:");
+    expect(assertSddTddTriple(fenced).violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-criterion"]);
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Markdown formatting is presentation, so an inline-code
+  // revision names the same baseline the plan declares.
+  test("an inline-code revision names the declared baseline rather than a stale one", () => {
+    for (const field of ["Contract revision", "Prototype revision"] as const) {
+      const report = scenarioBlock
+        .split("\n")
+        .map((line) => (line.startsWith(`${field}:`) ? `${field}: \`${line.slice(field.length + 2)}\`` : line))
+        .join("\n");
+      expect(assertSddTddTriple(report, { contractRevision: "r1", prototypeRevision: "p1" })).toEqual({ ok: true, violations: [] });
+    }
+  });
+
+  test("marking the results missing does not resolve a stale revision", () => {
+    const missing = scenarioBlock.replaceAll(": match", ": missing");
+    expect(assertSddTddTriple(missing, { contractRevision: "r2", prototypeRevision: "p1" }).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-revision-stale",
+    ]);
   });
 });
 
