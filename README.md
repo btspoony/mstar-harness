@@ -211,6 +211,8 @@ A corpus a consumer does not have is an ordinary failure, so select only the che
 |----------|----------------|
 | `project-manager` | Routing, assignment, phase progression, evidence-backed PM Acceptance and sole Done sign-off |
 | `product-manager` | Requirements, product planning, research |
+| `prototyper` | Explore user journeys, build prototypes and derive component test inputs |
+| `verifier` | Challenge goal fit, prototype fidelity and evidence quality, read-only; not QC or sign-off |
 | `architect` | Architecture and technical contracts |
 | `fullstack-dev` / `fullstack-dev-2` | Backend-led implement / second parallel track |
 | `frontend-dev` | UI, interaction, frontend performance |

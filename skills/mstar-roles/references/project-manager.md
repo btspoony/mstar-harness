@@ -83,6 +83,8 @@ Pick one `Primary` route per Assignment; attach additional gates as needed.
 | Tech spec only | `architect` (QC may be skipped with explicit reason) |
 | Prompt/rules/skills | `prompt-engineer` |
 | Market/user research | `product-manager` |
+| New experience or prototype revision | `prototyper` for the trial and handoff; PM presents and records disposition |
+| Goal drift, misleading checks or independent product judgment | `verifier` for a read-only challenge, not QC or acceptance → `references/project-manager/routing-and-dev-allocation.md` § Goal checkpoints |
 | Report-only investigation / verification | Existing specialist supplies the scoped report -> PM Acceptance against registered fulfilment policy |
 | High-risk ops | `ops-engineer` (+independent QC by risk) -> PM Acceptance |
 

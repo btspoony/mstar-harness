@@ -54,6 +54,8 @@ Converging an implementation onto that baseline — baseline kinds, parity layer
 
 `@architect` owns DESIGN.md content — token selection, naming, completeness level decisions. `@product-manager` provides design intent: brand identity, target audience, must-have UI patterns, accessibility requirements.
 
+`@prototyper` supplies the experience, component states, token proposals and derivation inputs; `@verifier` independently checks whether those rules preserve the user's task. Handoff and visual judgment → `mstar-design-system` § Scope. Neither changes document ownership or approval.
+
 ### Orchestrator: `@project-manager`
 
 In Prepare phase, PM decides whether the project needs a DESIGN.md. If yes, dispatches to `@architect` with product requirements from `@product-manager`. PM checks DESIGN.md exists and meets the assigned completeness level before `plan(locked)`.

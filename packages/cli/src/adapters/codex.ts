@@ -56,6 +56,8 @@ const CODEX_MARKETPLACE_TIMEOUT_MS = 300_000;
 
 const CODEX_AGENT_NAMES = [
   "product-manager",
+  "prototyper",
+  "verifier",
   "architect",
   "fullstack-dev",
   "fullstack-dev-2",

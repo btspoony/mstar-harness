@@ -75,7 +75,7 @@ Explore 替代、只读辅助与转包 → **`references/routing-and-long-task.m
 | `mstar-artifacts` | plan、review、store |
 | `mstar-project-governance` | issue、milestone |
 | `mstar-design-md` | DESIGN.md |
-| `mstar-design-system` | baseline parity |
+| `mstar-design-system` | prototype handoff, visual goal verification and baseline parity |
 | `mstar-review-qc` | QC 编排 |
 | `mstar-coding-behavior` | 工程、审查 |
 | `mstar-knowledge` | 知识结晶 |

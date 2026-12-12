@@ -445,6 +445,7 @@ describe("canonical inventory and declarations", () => {
     const proposing = [
       "project-manager",
       "product-manager",
+      "prototyper",
       "architect",
       "fullstack-dev",
       "fullstack-dev-2",

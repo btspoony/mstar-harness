@@ -17,6 +17,8 @@ export type RoleMappingEntry = { agentId: string; reference: string };
 export const ROLE_MAPPING: readonly RoleMappingEntry[] = [
   { agentId: LEAD_ROLE_ID, reference: "references/project-manager.md" },
   { agentId: "product-manager", reference: "references/product-manager.md" },
+  { agentId: "prototyper", reference: "references/prototyper.md" },
+  { agentId: "verifier", reference: "references/verifier.md" },
   { agentId: "architect", reference: "references/architect.md" },
   { agentId: "code-reviewer", reference: "references/code-reviewer.md" },
   { agentId: "fullstack-dev", reference: "references/fullstack-dev-shared.md" },

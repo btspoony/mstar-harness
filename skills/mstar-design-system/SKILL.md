@@ -1,6 +1,6 @@
 ---
 name: mstar-design-system
-description: "Use when aligning work to an existing baseline (prototype, design export, product markup, or design contract) and classifying each difference as defect, decision, or phantom. Not for greenfield design or `DESIGN.md` authoring (`mstar-design-md`)."
+description: "Use for prototype-to-fixture handoff, independent visual goal verification, or aligning an implementation to a design baseline. Not for general ideation or DESIGN.md authoring (mstar-design-md)."
 ---
 
 ## Load Order
@@ -16,11 +16,11 @@ On conflict, `mstar-harness-core` wins; on a design-contract question, `mstar-de
 
 ## Scope
 
-In scope: an authority already exists and an implementation has to be converged onto it — locating and making the baseline readable, deriving the machine-readable fixture, measuring parity per layer, triaging each difference, closing it in one direction, and reporting what was actually compared.
+Choose the task, not the role title. For **prototype handoff**, use `references/prototype-handoff.md` and return source, decisions, test inputs and gaps. For **read-only visual judgment**, use `references/visual-verification.md` and return the two comparisons. Neither route promotes a candidate or runs the convergence workflow below. The remaining workflow, rules and evidence apply to **implementation convergence** against an established authority.
 
 | Out of scope | Where it belongs |
 |--------------|------------------|
-| Designing a system where no baseline exists | not this skill — decide the contract first |
+| Inventing the experience itself | `prototyper` in `mstar-roles`; a draft may inform handoff before it is a baseline |
 | `DESIGN.md` sections, token naming, completeness levels, light/dark rules | `mstar-design-md` |
 | Prototype-vs-document authority and its one-directional sync | `mstar-design-md` § Prototype vs document — read it there; this skill only applies it |
 | The comparators, CI jobs, and generators of a specific repository | that repository's own checks |

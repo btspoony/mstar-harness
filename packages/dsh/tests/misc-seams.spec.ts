@@ -21,7 +21,8 @@ import { randomBytes } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
+import { ROLE_MAPPING } from '@mstar-harness/engine/lint'
 import { Context } from '@deepseek-ai/cordis'
 import type { FsTarget } from '@deepseek-ai/dsh-fs'
 import * as plugin from '../src/index.ts'
@@ -146,8 +147,7 @@ Body only.
 /**
  * Seed a fixture mstar-roles skill dir: SKILL.md (valid Load Order incl. the
  * hub bootstrap decision matrix, plus the three hub projection tables) + the
- * 10 distinct references/<role>.md files the 13-row engine mapping resolves
- * to, plus one sibling `mstar-*` skill for load-order linting.
+ * distinct role references, plus one sibling `mstar-*` skill for load-order linting.
  * see skills/mstar-roles/SKILL.md
  * @param root - parent dir; the skill dir lands at `<root>/mstar-roles`.
  * @param options.missing - reference file basenames to omit (mapping break).
@@ -179,19 +179,7 @@ description: Fixture role hub.
 
 | Agent id | Reference file |
 | --- | --- |
-| \`project-manager\` | \`references/project-manager.md\` |
-| \`product-manager\` | \`references/product-manager.md\` |
-| \`architect\` | \`references/architect.md\` |
-| \`code-reviewer\` | \`references/code-reviewer.md\` |
-| \`fullstack-dev\` | \`references/fullstack-dev-shared.md\` |
-| \`fullstack-dev-2\` | \`references/fullstack-dev-shared.md\` |
-| \`frontend-dev\` | \`references/frontend-dev.md\` |
-| \`qc-specialist\` | \`references/qc-specialist-shared.md\` |
-| \`qc-specialist-2\` | \`references/qc-specialist-shared.md\` |
-| \`qc-specialist-3\` | \`references/qc-specialist-shared.md\` |
-| \`ops-engineer\` | \`references/ops-engineer.md\` |
-| \`writing-specialist\` | \`references/writing-specialist.md\` |
-| \`prompt-engineer\` | \`references/prompt-engineer.md\` |
+${ROLE_MAPPING.map(({ agentId, reference }) => `| \`${agentId}\` | \`${reference}\` |`).join('\n')}
 
 ## Parameter Table (SSOT)
 
@@ -211,18 +199,7 @@ description: Fixture role hub.
 | \`qc-specialist-3\` | \`3\` | Performance and reliability risk | \`qc3\` |
 `
   await writeFile(join(roles, 'SKILL.md'), skill)
-  const refs = [
-    'project-manager.md',
-    'product-manager.md',
-    'architect.md',
-    'code-reviewer.md',
-    'fullstack-dev-shared.md',
-    'frontend-dev.md',
-    'qc-specialist-shared.md',
-    'ops-engineer.md',
-    'writing-specialist.md',
-    'prompt-engineer.md',
-  ]
+  const refs = new Set(ROLE_MAPPING.map(({ reference }) => basename(reference)))
   for (const file of refs) {
     if (options.missing?.includes(file)) continue
     await writeFile(join(references, file), `# ${file}\n`)
