@@ -318,7 +318,7 @@ describe("plan.run admits a derived plan without duplicating state", () => {
     // intent came from, and never surfaces as the untyped command.internal fallback.
     const cases = [
       ["branchWork", { branchWork: "   " }, "delivery branch"],
-      ["branchTarget", { branchTarget: "   " }, "delivery branch"],
+      ["branchTarget", { branchTarget: "   " }, "--branch-work/--branch-target"],
       ["completionPolicy", { completionPolicy: "   " }, "completionPolicy must be a non-empty string"],
       ["deliveryKind", { deliveryKind: "verification/report-only" }, "requires the completion policy"],
     ] as const;
