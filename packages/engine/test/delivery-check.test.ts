@@ -39,13 +39,6 @@ function worktreeCount(repo: string): number {
   return git(["worktree", "list", "--porcelain"], repo).split("\n").filter((line) => line.startsWith("worktree ")).length;
 }
 
-function stopBackgroundChild(repo: string, checkout: string): void {
-  const pid = Number(readFileSync(join(checkout, "bg.pid"), "utf8").trim());
-  try { process.kill(pid, "SIGKILL"); } catch {}
-  execFileSync("git", ["-C", repo, "worktree", "remove", "--force", checkout]);
-  rmSync(dirname(checkout), { recursive: true, force: true });
-}
-
 // see packages/engine/src/domains/workflow/delivery-check.ts (checkoutRetentionBlocker) - test-side teardown of a
 // checkout that check retained on purpose.
 function forceCleanup(repo: string, checkout: string): void {

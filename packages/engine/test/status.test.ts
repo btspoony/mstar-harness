@@ -24,9 +24,9 @@
  * `packages/engine/src/kernel/core.ts` (roadmap §8.5 C2/C4).
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { createFsStore, setArtifactStore } from "../src/domains/workflow/store.js";
 import {
   normalizeSeverity,
@@ -38,12 +38,8 @@ import {
   validateStatus,
   validateStatusV2,
 } from "../src/domains/workflow/status.js";
-import { readJson, writeJson } from "../src/kernel/core.js";
-import type { GateResult, ValidationResult } from "../src/kernel/core.js";
-import type { FindingsCleanupMode } from "../src/domains/collaboration/project.js";
-
-const FIXTURES = join(import.meta.dir, "fixtures");
-const REAL_SHAPE = join(FIXTURES, "status.real-shape.json");
+import { writeJson } from "../src/kernel/core.js";
+import type { GateResult } from "../src/kernel/core.js";
 
 function tmpRoot(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));
