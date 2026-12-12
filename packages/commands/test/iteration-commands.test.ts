@@ -550,7 +550,7 @@ describe("iteration.run", () => {
     expect(replay).toMatchObject({ status: "ok", data: { operationId: operation, replayed: true, created: false } });
   });
 
-  test("a registration replays from the alias spelling after its compass target disappears", async () => {
+  test("a dangling alias refuses as present-but-unreadable and its deleted entry still replays", async () => {
     const fixture = await iterationFixture();
     const ctx = context(fixture.root, "iteration-session");
     const alias = join(fixture.harness, "compass-alias.md");
@@ -560,8 +560,16 @@ describe("iteration.run", () => {
     expect(registered).toMatchObject({ status: "ok", data: { created: true } });
     rmSync(join(fixture.harness, fixture.compassRef));
 
+    // see packages/engine/src/domains/workflow/plan-path.ts (planDocumentAbsent) - a dangling alias still has a
+    // directory entry, so it is present-but-unreadable and never the deleted document a replay answers.
+    const dangling = await executeCommand("iteration.run", { compass: alias, operation, harness: fixture.harness }, ctx);
+    expect(dangling).toMatchObject({ status: "usage", code: "iteration.run.compass-not-found" });
+    if (dangling.status !== "usage") throw new Error("unreachable");
+    expect(dangling.message).toContain(`the compass target ${alias} exists but is not a readable file`);
+
+    rmSync(alias);
     // see packages/engine/src/domains/workflow/execution-registration-request.ts - The identity keeps the caller's
-    // compass spelling, so a dangling alias still replays its own operation instead of comparing the alias name
+    // compass spelling, so the now-absent alias still replays its own operation instead of comparing the alias name
     // against the canonical live pointer.
     const replay = await executeCommand("iteration.run", { compass: alias, operation, harness: fixture.harness }, ctx);
     expect(replay).toMatchObject({ status: "ok", data: { operationId: operation, replayed: true, created: false } });
@@ -594,7 +602,7 @@ describe("iteration.run", () => {
     expect(replay).toMatchObject({ status: "ok", data: { operationId: operation, replayed: true, created: false } });
   });
 
-  test("an alias shaped like another iteration's canonical compass path replays after its target disappears", async () => {
+  test("an alias shaped like another iteration's canonical compass path answers only its own registration", async () => {
     const fixture = await iterationFixture();
     const ctx = context(fixture.root, "iteration-session");
     const aliasDir = join(fixture.harness, "iterations", "iter-other-canonical");
@@ -606,6 +614,11 @@ describe("iteration.run", () => {
     expect(registered).toMatchObject({ status: "ok", data: { created: true } });
     rmSync(join(fixture.harness, fixture.compassRef));
 
+    // see packages/engine/src/domains/workflow/plan-path.ts (planDocumentAbsent) - the dangling alias is present-but-unreadable, so it refuses instead of replaying.
+    const dangling = await executeCommand("iteration.run", { compass: alias, operation, harness: fixture.harness }, ctx);
+    expect(dangling).toMatchObject({ status: "usage", code: "iteration.run.compass-not-found" });
+
+    rmSync(alias);
     // see packages/engine/src/domains/workflow/execution-registration.ts - The workflow id is the receipt's, never
     // the id the alias path happens to spell, so this retry replays its own registration.
     const replay = await executeCommand("iteration.run", { compass: alias, operation, harness: fixture.harness }, ctx);
@@ -619,7 +632,9 @@ describe("iteration.run", () => {
     const unrelated = join(unrelatedDir, "delivery-compass.md");
     symlinkSync(join(fixture.harness, "iterations", "nowhere", "delivery-compass.md"), unrelated);
     const refused = await executeCommand("iteration.run", { compass: unrelated, operation, harness: fixture.harness }, ctx);
-    expect(refused).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+    expect(refused).toMatchObject({ status: "usage", code: "iteration.run.compass-not-found" });
+    if (refused.status !== "usage") throw new Error("unreachable");
+    expect(refused.message).toContain(`the compass target ${unrelated} exists but is not a readable file`);
   });
 
   test("a bare missing selector never replays a receipt committed under its own spelling for another iteration", async () => {
@@ -638,6 +653,29 @@ describe("iteration.run", () => {
     // must never answer with a receipt committed for a different workflow.
     const refused = await executeCommand("iteration.run", { compass: "iter-foreign", operation, harness: fixture.harness }, ctx);
     expect(refused).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+  });
+
+  test("a dangling compass selector refuses as present-but-unreadable instead of replaying", async () => {
+    const fixture = await iterationFixture();
+    const ctx = context(fixture.root, "iteration-session");
+    const operation = "op-dangling-compass-selector";
+    const registered = await executeCommand("iteration.run", { compass: "iter-object-first", operation, harness: fixture.harness }, ctx);
+    expect(registered).toMatchObject({ status: "ok", data: { created: true } });
+    rmSync(join(fixture.harness, fixture.compassRef));
+    const selector = join(fixture.harness, "iter-object-first");
+    symlinkSync(join(fixture.harness, "iterations", "gone", "delivery-compass.md"), selector);
+
+    // see packages/engine/src/domains/workflow/plan-path.ts (planDocumentAbsent) - a dangling symlink still has a
+    // directory entry, so the selector names a present target that is not a readable document; the committed
+    // operation does not turn that into the deleted compass a replay may answer.
+    const refused = await executeCommand("iteration.run", { compass: "iter-object-first", operation, harness: fixture.harness }, ctx);
+    expect(refused).toMatchObject({ status: "usage", code: "iteration.run.compass-not-found" });
+    if (refused.status !== "usage") throw new Error("unreachable");
+    expect(refused.message).toContain(`the compass target ${selector} exists but is not a readable file`);
+
+    rmSync(selector);
+    const replay = await executeCommand("iteration.run", { compass: "iter-object-first", operation, harness: fixture.harness }, ctx);
+    expect(replay).toMatchObject({ status: "ok", data: { operationId: operation, replayed: true, created: false } });
   });
 
   test("a changed readable sibling refuses a replay whose other row document is gone", async () => {

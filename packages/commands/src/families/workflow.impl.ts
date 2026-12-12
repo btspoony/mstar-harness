@@ -1197,10 +1197,10 @@ function compassTargetState(target: string): "file" | "missing" | "not-a-file" {
   }
   try {
     return statSync(target).isFile() ? "file" : "not-a-file";
-  } catch (error) {
+  } catch {
     // see packages/engine/src/domains/workflow/plan-path.ts (planDocumentAbsent) - a dangling alias has a
-    // directory entry but no target, so the document it named was deleted rather than replaced.
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "not-a-file";
+    // directory entry, so it is present-but-unreadable rather than deleted.
+    return "not-a-file";
   }
 }
 
