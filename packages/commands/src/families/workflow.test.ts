@@ -828,6 +828,32 @@ describe("accepted-snapshot repair advertisement", () => {
     expect(refused.next).toBeUndefined();
     expect(String(refused.details?.recovery ?? "")).not.toContain("delivery-snapshot");
   });
+
+  test("an iteration whose delivery checkout is not a directory never advertises the snapshot repair", async () => {
+    // see packages/engine/src/domains/workflow/coordination.ts (snapshotRepairSupported needs a readable delivery_worktree_path)
+    const harnessDir = await harness();
+    const workflow = "wf-iter-stale-checkout";
+    const staleCheckout = join(dirname(harnessDir), "stale-checkout");
+    writeFileSync(staleCheckout, "");
+    await insertWorkflow(harnessDir, {
+      id: workflow, type: "iteration", status: "running",
+      branch: { base: "main", target: "main" },
+      delivery_worktree_path: staleCheckout,
+      delivery: {
+        head_ref: `iteration-stack/${workflow}/s1`, head_sha: "a".repeat(40),
+        accepted_floor: { head_ref: `iteration-stack/${workflow}/s1`, head_sha: "b".repeat(40) },
+      },
+    }, { sessionId: SESSION, state: "active" });
+    await insertPlanRow(harnessDir, workflow, "row-plan", "Done");
+    const refused = await closeRefused(harnessDir, workflow, { ...sessionContext(), cwd: dirname(harnessDir) });
+    expect(refused).toMatchObject({
+      status: "refused",
+      code: "coordination.invalid-transition",
+      details: { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", snapshot_repair_supported: false },
+    });
+    expect(refused.next).toBeUndefined();
+    expect(String(refused.details?.recovery ?? "")).not.toContain("delivery-snapshot");
+  });
 });
 
   test("a refused reopen attestation names the same verb without --attestation", async () => {

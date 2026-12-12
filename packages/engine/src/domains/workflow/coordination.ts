@@ -844,15 +844,27 @@ export function verifyDeliveryEvidence(snapshot: WorkflowSnapshot): ValidationRe
 }
 
 /**
- * Whether the accepted-snapshot repair can act on this workflow: only an
- * iteration records a replaceable `delivery.accepted_floor`, and only while it
- * is running. The command layer never infers this — it reads the detail below.
+ * Whether the accepted-snapshot repair can act on this workflow: an iteration
+ * records a replaceable `delivery.accepted_floor`, runs, and carries the same
+ * delivery head and readable checkout the repair itself reads. The command
+ * layer never infers this — it reads the detail below.
+ * see packages/engine/src/application/execution-workflow.ts (readDeliverySnapshotEvidence)
  */
 export function snapshotRepairSupported(snapshot: WorkflowSnapshot): boolean {
   const delivery = isPlainObject(snapshot.delivery) ? snapshot.delivery : undefined;
   const floor = isPlainObject(delivery?.accepted_floor) ? delivery.accepted_floor : undefined;
   return snapshot.type === "iteration" && snapshot.status === "running"
-    && isNonEmptyString(floor?.head_ref) && isNonEmptyString(floor?.head_sha);
+    && isNonEmptyString(floor?.head_ref) && isNonEmptyString(floor?.head_sha)
+    && isNonEmptyString(delivery?.head_sha) && readableDirectory(snapshot.delivery_worktree_path);
+}
+
+function readableDirectory(path: string | undefined): boolean {
+  if (!isNonEmptyString(path)) return false;
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /** see packages/engine/src/domains/workflow/workflow.ts (workflowRefusedNext gates on this boolean) — the refusal names the repair only when it applies. */
