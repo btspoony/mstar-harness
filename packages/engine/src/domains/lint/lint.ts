@@ -1057,8 +1057,9 @@ const SCENARIO_FIELD_NAMES = [...SCENARIO_BASELINE_FIELDS, ...SCENARIO_RESULT_FI
 const SCENARIO_FIELD_KEYS = new Map<string, string>(SCENARIO_FIELD_NAMES.map((name) => [name.toLowerCase(), name]));
 
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Which plan declaration each scenario baseline is compared with;
- * `Criterion` names the plan's own criterion id, so it has no plan-declared value to compare. */
-const SCENARIO_BASELINE_DECLARATIONS: Readonly<Record<string, keyof PlanEvidenceBaselines>> = {
+ * `Criterion` names the plan's own criterion id, so it has no plan-declared value to compare, and the confirmation
+ * state is not a revision a record can name. */
+const SCENARIO_BASELINE_DECLARATIONS: Readonly<Record<string, "contractRevision" | "prototypeRevision">> = {
   "Contract revision": "contractRevision",
   "Prototype revision": "prototypeRevision",
 };
@@ -1068,7 +1069,8 @@ const SCENARIO_BASELINE_DECLARATIONS: Readonly<Record<string, keyof PlanEvidence
  * (mstar-sdd/references/file-handoffs.md § Visual evidence): one concrete Criterion, Contract revision,
  * Prototype revision, Contract result and Prototype result per block, the two results from the exact enum,
  * and an absent artifact stated as two `missing` results rather than a stale match.
- * With the plan's `baselines`, a named revision other than the declared one is stale evidence.
+ * With the plan's `baselines`, a named revision other than the declared one is stale evidence, and a declared
+ * prototype baseline the owner has not confirmed refuses the record instead of certifying it.
  * see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md
  */
 function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidenceBaselines): ValidationResult[] {
@@ -1077,26 +1079,53 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
   const blocks: Block[] = [];
   let block: Block | undefined;
   // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A fenced block ends only on its own marker: a shorter or
-  // differently marked run inside it is content, so the fields it shows are not record fields.
+  // differently marked run inside it is content, so the fields it shows are not record fields. A four-space or tab
+  // indented sample is content for the same reason, so neither a fenced nor an indented example supplies a record.
   let openingFence: { char: string; length: number } | undefined;
+  let inIndentedCode = false;
+  let paragraphOpen = false;
   const lines = activeText.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     const trimmed = line.trim();
+    const indented = /^(?: {4,}|\t)/.test(line);
     const fenceRun = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
     if (openingFence !== undefined) {
       if (fenceRun !== null && fenceRun[1]![0] === openingFence.char && fenceRun[1]!.length >= openingFence.length && fenceRun[2]!.trim() === "") {
         openingFence = undefined;
       }
-    } else if (fenceRun !== null) {
+      continue;
+    }
+    // see docs/knowledge/conventions/plan-frontmatter-declarations.md - Four columns of indent open an indented code
+    // block: it ends at the first line indented less, and a blank line inside it stays content.
+    if (inIndentedCode) {
+      if (trimmed === "" || indented) continue;
+      inIndentedCode = false;
+    }
+    if (trimmed === "") {
+      paragraphOpen = false;
+      continue;
+    }
+    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - An indented line opens code only outside an open
+    // paragraph, because Markdown continues a paragraph instead of opening code; a list item stays prose at any depth.
+    if (indented && !paragraphOpen && !/^(?:[-*+]|\d+[.)])\s/.test(trimmed)) {
+      inIndentedCode = true;
+      continue;
+    }
+    const setextUnderline = /^(?:=+|-+)$/.test((lines[i + 1] ?? "").trim());
+    if (fenceRun !== null) {
       openingFence = { char: fenceRun[1]![0]!, length: fenceRun[1]!.length };
-    } else if (trimmed !== "" && /^(?:=+|-+)$/.test((lines[i + 1] ?? "").trim())) {
+      paragraphOpen = false;
+    } else if (setextUnderline) {
       // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A Setext underline makes this line heading text (not a
       // field), so a record ends here exactly as it ends at an ATX heading; a blank line before `---` keeps it a rule, not a heading.
       block = undefined;
+      paragraphOpen = false;
     } else if (/^#{1,6}(?:[ \t]|$)/.test(trimmed)) {
       block = undefined;
+      paragraphOpen = false;
     } else {
+      paragraphOpen = true;
       const scenario = /^\s*Scenario:[ \t]*(.*)$/i.exec(line);
       if (scenario !== null) {
         block = { name: scenario[1]!.trim(), fields: new Map() };
@@ -1139,6 +1168,19 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
             "medium",
             `${code}-undeclared`,
             `${label} records ${name} ${JSON.stringify(value)}, but the plan declares no prototype_revision; declare the confirmed prototype baseline in the plan's front matter, then rerun \u2014 a capture cannot be compared with a baseline the plan never declared.`,
+          ),
+        );
+        continue;
+      }
+      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A declared revision is a baseline only once the owner
+      // confirmed it, so a record naming an unconfirmed declaration is refused rather than certified by it.
+      if (declaration === "prototypeRevision" && baselines !== undefined && !baselines.prototypeConfirmed) {
+        violations.push(
+          violation(
+            "medium",
+            `${code}-unconfirmed`,
+            `${label} records ${name} ${JSON.stringify(value)}, but the plan's prototype baseline ${JSON.stringify(expected)} is not owner-confirmed \u2014 a capture is compared only against a revision the owner confirmed.`,
+            `confirm ${JSON.stringify(expected)} with the owner, then set prototype_confirmation: owner-confirmed in the plan's front matter and rerun lint --plan with the same plan \u2014 an unconfirmed baseline certifies no capture.`,
           ),
         );
         continue;

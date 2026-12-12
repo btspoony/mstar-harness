@@ -51,9 +51,16 @@ function planSchema(): DocumentSchema {
       },
       // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - the confirmed prototype revision is the
       // visual and behavioral acceptance baseline; a screenshot criteria set also owes it in `planQualityBar`,
-      // because a plan may declare no frontend mode and still judge a capture.
+      // because a plan may declare no frontend mode and still judge a capture. A revision declared under any mode
+      // owes its confirmation, since `N/A` says nothing about whether a capture is judged.
       { name: "prototype_revision", type: "string", requiredWhen: isVisualOrBehavioralPlan },
-      { name: "prototype_confirmation", enum: ["owner-confirmed"], requiredWhen: isVisualOrBehavioralPlan },
+      {
+        name: "prototype_confirmation",
+        enum: ["owner-confirmed"],
+        requiredWhen: (values) =>
+          isVisualOrBehavioralPlan(values) ||
+          (typeof values.prototype_revision === "string" && values.prototype_revision.trim() !== ""),
+      },
       { name: "status", enum: ["Todo", "InProgress", "InReview", "Done", "Blocked"] },
       // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - the plan's
       // own contract revision, the revision the owner confirmed, and that confirmation.

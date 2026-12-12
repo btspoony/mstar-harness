@@ -101,6 +101,22 @@ describe("mstar lint — content-type lints", () => {
     });
   });
 
+  test("an N/A plan declaring a prototype revision without its confirmation → lint.plan.frontmatter.missing, exit 1", () => {
+    withTempDir("mstar-slice4-cli-", (dir) => {
+      const plan = planFrontMatter("20260808-unconfirmed-prototype-plan", "# Plan\n\n## Goal\nShip the module.\n", {
+        ui_verification_mode: "N/A",
+        prototype_revision: "p2",
+      });
+      expect(plan).not.toContain("prototype_confirmation");
+      writeFileSync(join(dir, "20260808-unconfirmed-prototype-plan.md"), plan);
+      const result = runCli(["lint", dir, "--profile", "mstar"]);
+      expect(result.exitCode).toBe(1);
+      const codes = lintResults(result).find(({ file }) => file.endsWith("unconfirmed-prototype-plan.md"))?.violations.map(({ code }) => code) ?? [];
+      expect(codes).toContain("lint.plan.frontmatter.missing");
+      expect(codes).toContain("lint.plan.prototype.confirmation");
+    });
+  });
+
   test("STRATEGY.md missing sections → lint.strategy.missing-section, exit 1", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       const file = join(dir, "STRATEGY.md");

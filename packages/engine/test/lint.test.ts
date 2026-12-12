@@ -1466,12 +1466,12 @@ Check result: exit 0; the changed rule and referenced boundary are present.
   // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The plan declares the baselines, so a record naming
   // another revision is stale evidence rather than a current comparison.
   test("a scenario naming the plan's declared baselines passes", () => {
-    expect(assertSddTddTriple(scenarioBlock, { contractRevision: "r1", prototypeRevision: "p1" })).toEqual({ ok: true, violations: [] });
+    expect(assertSddTddTriple(scenarioBlock, { contractRevision: "r1", prototypeRevision: "p1", prototypeConfirmed: true })).toEqual({ ok: true, violations: [] });
   });
 
   for (const [field, baselines, code, actual, declared] of [
-    ["Contract revision", { contractRevision: "r2", prototypeRevision: "p1" }, "lint.sdd-evidence.scenario-contract-revision-stale", "r1", "r2"],
-    ["Prototype revision", { contractRevision: "r1", prototypeRevision: "p2" }, "lint.sdd-evidence.scenario-prototype-revision-stale", "p1", "p2"],
+    ["Contract revision", { contractRevision: "r2", prototypeRevision: "p1", prototypeConfirmed: true }, "lint.sdd-evidence.scenario-contract-revision-stale", "r1", "r2"],
+    ["Prototype revision", { contractRevision: "r1", prototypeRevision: "p2", prototypeConfirmed: true }, "lint.sdd-evidence.scenario-prototype-revision-stale", "p1", "p2"],
   ] as const) {
     test(`a stale ${field} refuses with the actual and the declared value`, () => {
       const result = assertSddTddTriple(scenarioBlock, baselines);
@@ -1487,10 +1487,19 @@ Check result: exit 0; the changed rule and referenced boundary are present.
   // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A plan-bound record is compared with the plan's declared
   // baselines; a plan that omits the prototype baseline cannot certify the prototype arm by comparing nothing.
   test("a plan declaring no prototype revision refuses the scenario instead of skipping the comparison", () => {
-    const result = assertSddTddTriple(scenarioBlock, { contractRevision: "r1", prototypeRevision: "" });
+    const result = assertSddTddTriple(scenarioBlock, { contractRevision: "r1", prototypeRevision: "", prototypeConfirmed: false });
     expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-prototype-revision-undeclared"]);
     expect(result.violations[0]!.message).toContain("first paint");
     expect(result.violations[0]!.message).toContain("prototype_revision");
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Only a confirmed revision is a baseline, so a
+  // concrete record compared with an unconfirmed declaration is refused instead of certified.
+  test("a record compared with an unconfirmed prototype baseline refuses naming the confirmation", () => {
+    const result = assertSddTddTriple(scenarioBlock, { contractRevision: "r1", prototypeRevision: "p1", prototypeConfirmed: false });
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-prototype-revision-unconfirmed"]);
+    expect(result.violations[0]!.message).toContain("p1");
+    expect(result.violations[0]!.fix).toContain("prototype_confirmation: owner-confirmed");
   });
 
   test("no plan supplied stays a structural check over the same complete scenario", () => {
@@ -1555,6 +1564,34 @@ Check result: exit 0; the changed rule and referenced boundary are present.
     expect(assertSddTddTriple(fenced).violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-criterion"]);
   });
 
+  // see docs/knowledge/conventions/plan-frontmatter-declarations.md - A four-space or tab indented sample is code, so
+  // neither its Scenario line nor its fields create, complete or duplicate a record.
+  test("an indented scenario sample satisfies nothing", () => {
+    const sample = scenarioBlock
+      .split("\n")
+      .filter((line) => !line.startsWith("Contract result:"))
+      .map((line) => `    ${line}`)
+      .join("\n");
+    expect(assertSddTddTriple(`## Task 1 report\n\n${sample}\n`)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a visible block plus an indented duplicate stays valid", () => {
+    const duplicate = ["Criterion: PB-9", "Contract result: mismatch"].map((line) => `    ${line}`).join("\n");
+    expect(assertSddTddTriple(`${scenarioBlock}\n\n${duplicate}\n`)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("an indented sample does not hide a later visible block", () => {
+    const sample = scenarioBlock
+      .split("\n")
+      .filter((line) => !line.startsWith("Contract result:"))
+      .map((line) => `    ${line}`)
+      .join("\n");
+    const invalid = scenarioBlock.replace("Contract result: match", "Contract result: passed");
+    expect(assertSddTddTriple(`## Task 1 report\n\n${sample}\n\n${invalid}\n`).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-result",
+    ]);
+  });
+
   // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Markdown formatting is presentation, so an inline-code
   // revision names the same baseline the plan declares.
   test("an inline-code revision names the declared baseline rather than a stale one", () => {
@@ -1563,7 +1600,7 @@ Check result: exit 0; the changed rule and referenced boundary are present.
         .split("\n")
         .map((line) => (line.startsWith(`${field}:`) ? `${field}: \`${line.slice(field.length + 2)}\`` : line))
         .join("\n");
-      expect(assertSddTddTriple(report, { contractRevision: "r1", prototypeRevision: "p1" })).toEqual({ ok: true, violations: [] });
+      expect(assertSddTddTriple(report, { contractRevision: "r1", prototypeRevision: "p1", prototypeConfirmed: true })).toEqual({ ok: true, violations: [] });
     }
   });
 
@@ -1587,7 +1624,7 @@ Check result: exit 0; the changed rule and referenced boundary are present.
 
   test("marking the results missing does not resolve a stale revision", () => {
     const missing = scenarioBlock.replaceAll(": match", ": missing");
-    expect(assertSddTddTriple(missing, { contractRevision: "r2", prototypeRevision: "p1" }).violations.map((v) => v.code)).toEqual([
+    expect(assertSddTddTriple(missing, { contractRevision: "r2", prototypeRevision: "p1", prototypeConfirmed: true }).violations.map((v) => v.code)).toEqual([
       "lint.sdd-evidence.scenario-contract-revision-stale",
     ]);
   });
@@ -2564,9 +2601,20 @@ The frontmatter reader stays the admission seam.
   test("a declared prototype revision without owner confirmation refuses naming it", () => {
     const declarations = TRACE_DECLARATIONS.replace("\nprototype_confirmation: owner-confirmed", "");
     const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, declarations));
-    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.prototype.confirmation"]);
-    expect(result.violations[0]!.message).toContain("p1");
-    expect(result.violations[0]!.fix).toContain("prototype_confirmation: owner-confirmed");
+    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The declared revision owes its confirmation in the
+    // front matter itself, so the schema refusal and the baseline refusal name the same missing declaration.
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.frontmatter.missing", "lint.plan.prototype.confirmation"]);
+    expect(result.violations[1]!.message).toContain("p1");
+    expect(result.violations[1]!.fix).toContain("prototype_confirmation: owner-confirmed");
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A declared revision is the acceptance baseline
+  // whatever frontend mode the plan declares, so a plan judging no capture still owes its owner confirmation.
+  test("an N/A plan declaring an unconfirmed prototype revision refuses it", () => {
+    const rows = VALID_ROWS.filter((row) => !row.includes("screenshot/video"));
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`, [GOAL_CONTRACT_DECLARATIONS, "prototype_revision: p1"].join("\n")));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.frontmatter.missing", "lint.plan.prototype.confirmation"]);
+    expect(result.violations[1]!.message).toContain("p1");
   });
 
   test.each([
