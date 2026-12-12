@@ -655,6 +655,44 @@ describe("iteration.run", () => {
     expect(refused).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
   });
 
+  test("a repaired live anchor never colours the diagnosis of the readable fact that changed", async () => {
+    const fixture = await iterationFixture();
+    const ctx = context(fixture.root, "iteration-session");
+    const operation = "op-replay-repaired-diagnosis";
+    const registered = await executeCommand("iteration.run", { compass: "iter-object-first", operation, harness: fixture.harness }, ctx);
+    expect(registered).toMatchObject({ status: "ok", data: { created: true } });
+    await executeCommand("workflow.resume", { workflow: "iter-object-first", operation: "iteration-bind", harness: fixture.harness }, ctx);
+    const repaired = await executeCommand("workflow.delivery-anchors", {
+      workflow: "iter-object-first", branchBase: "main-repaired", reason: "the recorded base was the wrong branch", harness: fixture.harness,
+    }, ctx);
+    expect(repaired).toMatchObject({ status: "ok" });
+    rmSync(join(fixture.harness, "plans", `${fixture.planA}.md`));
+
+    // see packages/commands/src/families/workflow.impl.ts - the repaired live base is not the registration's intent,
+    // so the deleted row alone replays and the repair never becomes a fact the retry is judged against.
+    const replay = await executeCommand("iteration.run", { compass: "iter-object-first", operation, harness: fixture.harness }, ctx);
+    expect(replay).toMatchObject({ status: "ok", data: { operationId: operation, replayed: true } });
+
+    const compassPath = join(fixture.harness, fixture.compassRef);
+    const original = readFileSync(compassPath, "utf8");
+    writeFileSync(compassPath, original.replace("target_branch: main", "target_branch: release"));
+    const changedCompass = await executeCommand("iteration.run", { compass: "iter-object-first", operation, harness: fixture.harness }, ctx);
+    // see packages/commands/src/families/workflow.impl.ts - the readable target broke the fingerprint; the
+    // untouched live base is not a difference to report.
+    expect(changedCompass).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+    if (changedCompass.status !== "refused") throw new Error("unreachable");
+    expect(changedCompass.message).toContain("branch target 'release', not 'main'");
+    expect(changedCompass.message).not.toContain("main-repaired");
+
+    writeFileSync(compassPath, original);
+    writeFileSync(join(fixture.harness, "plans", `${fixture.planB}.md`), planFrontMatter(fixture.planB, "# A rewritten sibling title\n"));
+    const changedRow = await executeCommand("iteration.run", { compass: "iter-object-first", operation, harness: fixture.harness }, ctx);
+    expect(changedRow).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+    if (changedRow.status !== "refused") throw new Error("unreachable");
+    expect(changedRow.message).toContain(`plan row '${fixture.planB}' is committed with title`);
+    expect(changedRow.message).not.toContain("main-repaired");
+  });
+
   test("surfaces a genuine registration proof error on an omitted-ID retry", async () => {
     const fixture = await iterationFixture();
     const ctx = context(fixture.root, "iteration-session");
