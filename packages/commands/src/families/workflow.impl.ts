@@ -1769,11 +1769,12 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       const intent = committed === undefined || input.operation === undefined
         ? null
         : await readRegistrationIntent({ harnessDir: root }, input.operation);
-      const committedRows = intent?.workflow.kind === "iteration" ? intent.workflow.options.rows : undefined;
-      const recorded = committed === undefined ? undefined : await committedView(iteration);
+      const committedOptions = intent?.workflow.kind === "iteration" ? intent.workflow.options : undefined;
+      const committedRows = committedOptions?.rows;
       const rows = planIds.map((planId) => scanned.rows.find((row) => row.id === planId) ?? committedRows?.find((row) => row.id === planId));
       // see packages/engine/src/domains/workflow/execution-registration.ts - the readable document states the intent
-      // this retry presents, so a conflict names the first fact it disagrees with while the fingerprint stays the authority.
+      // this retry presents, so a conflict names the first fact it disagrees with while the fingerprint stays the
+      // authority; every fact is compared with the retained intent, never the live projection an anchor repair moves.
       const readableDifference = (() => {
         for (const row of scanned.rows) {
           const committedRow = committedRows?.find((entry) => entry.id === row.id);
@@ -1781,15 +1782,15 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
           if (committedRow.title !== row.title) return `plan row '${row.id}' is committed with title '${committedRow.title}', not '${row.title}'`;
           if (committedRow.file !== row.file) return `plan row '${row.id}' is committed at '${committedRow.file}', not '${row.file}'`;
         }
-        if (typeof doc.iteration_base_branch === "string" && doc.iteration_base_branch !== "" && recorded?.view.state.branch?.base !== undefined && doc.iteration_base_branch !== recorded.view.state.branch.base) {
-          return `the readable compass records branch base '${doc.iteration_base_branch}', not '${recorded.view.state.branch.base}'`;
+        if (typeof doc.iteration_base_branch === "string" && doc.iteration_base_branch !== "" && committedOptions !== undefined && doc.iteration_base_branch !== committedOptions.branch.base) {
+          return `the readable compass records branch base '${doc.iteration_base_branch}', not '${committedOptions.branch.base}'`;
         }
-        if (typeof doc.target_branch === "string" && doc.target_branch !== "" && recorded?.view.state.branch?.target !== undefined && doc.target_branch !== recorded.view.state.branch.target) {
-          return `the readable compass records branch target '${doc.target_branch}', not '${recorded.view.state.branch.target}'`;
+        if (typeof doc.target_branch === "string" && doc.target_branch !== "" && committedOptions !== undefined && doc.target_branch !== committedOptions.branch.target) {
+          return `the readable compass records branch target '${doc.target_branch}', not '${committedOptions.branch.target}'`;
         }
-        const recordedPolicy = recorded?.view.state.execution_policy?.pr_merge_policy;
-        if (typeof doc.pr_merge_policy === "string" && typeof recordedPolicy === "string" && doc.pr_merge_policy !== recordedPolicy) {
-          return `the readable compass records pr_merge_policy '${doc.pr_merge_policy}', not '${recordedPolicy}'`;
+        const committedPolicy = committedOptions?.executionPolicy?.pr_merge_policy;
+        if (typeof doc.pr_merge_policy === "string" && typeof committedPolicy === "string" && doc.pr_merge_policy !== committedPolicy) {
+          return `the readable compass records pr_merge_policy '${doc.pr_merge_policy}', not '${committedPolicy}'`;
         }
         return undefined;
       })();
