@@ -52,18 +52,6 @@ export const PLAN_STATUSES = ["Todo", "InProgress", "InReview", "Blocked", "Done
 export type PlanStatusLiteral = (typeof PLAN_STATUSES)[number];
 
 /**
- * Document lifecycles. Deliberately a separate vocabulary from plan status and
- * from issue disposition: `DESIGN.md` forbids one unlabelled "status" word, and
- * the three answer different questions.
- */
-export const LIFECYCLES = ["active", "archived", "superseded"] as const;
-export type LifecycleLiteral = (typeof LIFECYCLES)[number];
-
-/** Milestone statuses (the project screen's milestone board). */
-export const MILESTONE_STATUSES = ["planned", "active", "delivered", "dropped"] as const;
-export type MilestoneStatusLiteral = (typeof MILESTONE_STATUSES)[number];
-
-/**
  * The five delivery gate steps, in order. The read can only ever *mark* one of
  * the first four (`IterationGateStep`), so step 5 renders as not-yet-reached
  * forever — which is the truth, not an omission (`DESIGN.md` § Delivery steps,
