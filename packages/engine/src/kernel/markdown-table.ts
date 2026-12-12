@@ -1,8 +1,5 @@
 /**
- * why: the compass-table reader (`## Plans`, `## PR stack`, `## Acceptance
- * Criteria`) is read by the lint family and by the plan quality bar, which sits
- * below it in the kernel — the reader lives here, not in a domain.
- */
+/** see skills/mstar-artifacts/references/plan-quality-bar.md - The compass-table reader (`## Plans`, `## PR stack`, `## Acceptance Criteria`) is shared by the lint family and plan quality bar; it lives in kernel because both consumers sit below domain code. */
 
 /** One compass table: its header cells and data rows, in document order. A
  * separator row (`|---|---|`) is formatting, not a row.
