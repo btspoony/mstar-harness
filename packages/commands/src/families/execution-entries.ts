@@ -448,14 +448,15 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
               },
             );
           } catch (error) {
-            // The lookup re-validates the merged intent against the engine's request
-            // contract, so a rejected EXPLICIT delivery flag is the caller's own input
-            // and answers as a refusal on the same operation, not the untyped
-            // command.internal fallback an unknown throw keeps.
-            // see packages/engine/src/domains/workflow/execution-registration-request.ts (validateRegistrationRequest)
             const facts = engineErrorFacts(error);
             if (facts.code === undefined) throw error;
-            return refused(id, facts.code, error instanceof Error ? error.message : String(error),
+            const message = error instanceof Error ? error.message : String(error);
+            // Only the request contract's own rejection is the caller's bad flag; any other coded engine error keeps its code and message.
+            // see packages/engine/src/domains/workflow/execution-registration-request.ts (validateRegistrationRequest)
+            if (facts.code !== "coordination.invalid-input") {
+              return refused(id, facts.code, message, "Wait for the reported condition to clear, then retry mstar plan run --plan-file <absolute-plan.md> --operation <committed-operation-id>.", facts.details);
+            }
+            return refused(id, facts.code, message,
               "Correct or omit the invalid explicit delivery flag (--delivery-kind, --branch-base, --branch-work, --branch-target, --completion-policy), then retry mstar plan run --plan-file <absolute-plan.md> --operation <committed-operation-id>.");
           }
           if (retry.kind === "conflict") return conflict("its caller, delivery facts or plan row changed");

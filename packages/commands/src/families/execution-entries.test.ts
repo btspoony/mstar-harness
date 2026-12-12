@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, mock, test } from "bun:test";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import { initializeStore, openStore } from "@mstar-harness/engine/kernel";
 import { encodeExecutionSessionRef, readExecutionAuthority, readExecutionState, readOperationReceipt } from "@mstar-harness/engine/workflow";
@@ -329,7 +329,51 @@ describe("plan.run admits a derived plan without duplicating state", () => {
       expect((await runPlan(world, { operation })).status).toBe("ok");
     }
   });
+
+  test("a coded engine failure from the replay lookup keeps its own code and message", async () => {
+    const world = await fixture();
+    const operation = "op-plan-run-coded-failure";
+    expect((await runPlan(world, { operation })).status).toBe("ok");
+    rmSync(join(world.harness, "plans", `${PLAN}.md`));
+    await installCodedLookupProbe();
+    codedLookupThrow = { code: "store.busy", message: "the collaboration store is locked" };
+    let coded;
+    try {
+      coded = await runPlan(world, { operation });
+    } finally {
+      codedLookupThrow = undefined;
+    }
+    // see packages/commands/src/families/execution-entries.ts - Only the request contract's rejection earns the flag
+    // correction; a competing writer's code and message reach the caller as themselves.
+    expect(coded).toMatchObject({ status: "refused", code: "store.busy" });
+    if (coded.status !== "refused") throw new Error(`expected refused, got ${coded.status}`);
+    expect(coded.message).toContain("the collaboration store is locked");
+    expect(coded.details?.recovery).not.toContain("--delivery-kind");
+    expect(coded.details?.recovery).toContain("Wait for the reported condition to clear");
+    expect(await workflowIds(world.harness)).toEqual([PLAN]);
+
+    expect((await runPlan(world, { operation })).status).toBe("ok");
+  });
 });
+
+type CodedLookupThrow = Readonly<{ code: string; message: string }>;
+let codedLookupThrow: CodedLookupThrow | undefined;
+let codedLookupProbe = false;
+/** see packages/commands/src/families/workflow.test.ts (installUncodedThrowProbe) - one coded engine failure into the replay lookup, so the family catch sees an error other than the request contract's own rejection. */
+async function installCodedLookupProbe(): Promise<void> {
+  if (codedLookupProbe) return;
+  // A static import binds before the patch, so the probe replaces the module after import; see packages/commands/src/families/workflow.test.ts (installUncodedThrowProbe).
+  const engine = await import("@mstar-harness/engine/workflow");
+  const real = engine.lookupRegistrationRetry;
+  mock.module("@mstar-harness/engine/workflow", () => ({
+    ...engine,
+    lookupRegistrationRetry: (...args: Parameters<typeof real>) => {
+      if (codedLookupThrow !== undefined) throw Object.assign(new Error(codedLookupThrow.message), { code: codedLookupThrow.code });
+      return real(...args);
+    },
+  }));
+  codedLookupProbe = true;
+}
 
 describe("plan.status reads one row and never picks the most recent workflow", () => {
   test("reads the plan row and its findings verdict", async () => {
