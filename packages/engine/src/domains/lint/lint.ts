@@ -1050,6 +1050,11 @@ function hasEvidenceDetail(value: string): boolean {
 const SCENARIO_BASELINE_FIELDS = ["Criterion", "Contract revision", "Prototype revision"] as const;
 const SCENARIO_RESULT_FIELDS = ["Contract result", "Prototype result"] as const;
 const SCENARIO_RESULTS = ["match", "mismatch", "missing"] as const;
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Field labels are matched
+ * case-insensitively but stored under the constant spelling, so a differently cased duplicate is
+ * still one field and every downstream lookup sees the same key. */
+const SCENARIO_FIELD_NAMES = [...SCENARIO_BASELINE_FIELDS, ...SCENARIO_RESULT_FIELDS, "Artifact"] as const;
+const SCENARIO_FIELD_KEYS = new Map<string, string>(SCENARIO_FIELD_NAMES.map((name) => [name.toLowerCase(), name]));
 
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Which plan declaration each scenario baseline is compared with;
  * `Criterion` names the plan's own criterion id, so it has no plan-declared value to compare. */
@@ -1092,14 +1097,15 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
     } else if (/^#{1,6}(?:[ \t]|$)/.test(trimmed)) {
       block = undefined;
     } else {
-      const scenario = /^\s*Scenario:[ \t]*(.*)$/.exec(line);
+      const scenario = /^\s*Scenario:[ \t]*(.*)$/i.exec(line);
       if (scenario !== null) {
         block = { name: scenario[1]!.trim(), fields: new Map() };
         blocks.push(block);
       } else {
-        const field = /^\s*(Criterion|Contract revision|Prototype revision|Contract result|Prototype result|Artifact):[ \t]*(.*)$/.exec(line);
-        if (field !== null && block !== undefined) {
-          block.fields.set(field[1]!, [...(block.fields.get(field[1]!) ?? []), field[2]!.trim()]);
+        const field = /^\s*(Criterion|Contract revision|Prototype revision|Contract result|Prototype result|Artifact):[ \t]*(.*)$/i.exec(line);
+        const name = field === null ? undefined : SCENARIO_FIELD_KEYS.get(field[1]!.toLowerCase());
+        if (field !== null && name !== undefined && block !== undefined) {
+          block.fields.set(name, [...(block.fields.get(name) ?? []), field[2]!.trim()]);
         }
       }
     }
