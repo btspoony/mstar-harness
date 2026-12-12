@@ -26,7 +26,7 @@
 import { afterAll, describe, expect, setSystemTime, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -5944,6 +5944,160 @@ describe("execution-workflow: \u00A73 the accepted-snapshot repair", () => {
     expect(floorlessRefusal.message).toContain("records no accepted delivery snapshot");
     expect(await workflowFootprint(floorless.fixture.context)).toEqual(beforeFloorless);
   }, 20_000);
+
+  test("the delivery target is resolved remote-first, so a stale local head cannot shadow the fetched remote", async () => {
+    const { fixture, base, reviewed } = await snapshotWorld("delivery-snapshot-remote-first");
+    const landed = execFileSync("git", ["rev-parse", "refs/heads/main"], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
+    runGit(["update-ref", "refs/remotes/origin/main", landed], fixture.repoRoot);
+    runGit(["update-ref", "refs/heads/main", base], fixture.repoRoot);
+    // see docs/specs/architecture/store-authority.md - fails first against a local-first resolution: the stale local head does not contain the replacement.
+    expect(gitStatus(["merge-base", "--is-ancestor", reviewed, "refs/heads/main"], fixture.repoRoot)).not.toBe(0);
+    const repaired = await workflowMutation(fixture, "op-snapshot-remote-first", {
+      kind: "delivery-snapshot",
+      head_ref: REVIEWED_REF,
+      head_sha: reviewed,
+      reason: "the fetched target already carries the reviewed layer",
+    });
+    const state = repaired.data.workflows[0]!.state as unknown as Record<string, unknown>;
+    expect(state.delivery).toMatchObject({ accepted_floor: { head_ref: REVIEWED_REF, head_sha: reviewed } });
+  });
+
+  test("a locally advanced but unmerged target is not an accepted landing", async () => {
+    const { fixture, base, reviewed } = await snapshotWorld("delivery-snapshot-local-ahead");
+    runGit(["update-ref", "refs/heads/main", reviewed], fixture.repoRoot);
+    runGit(["update-ref", "refs/remotes/origin/main", base], fixture.repoRoot);
+    const before = await workflowFootprint(fixture.context);
+    const refusal = await refusalOf(() => workflowMutation(fixture, "op-snapshot-local-ahead", {
+      kind: "delivery-snapshot",
+      head_ref: REVIEWED_REF,
+      head_sha: reviewed,
+      reason: "the local target carries it without an upstream landing",
+    }));
+    expect(refusal.code).toBe("coordination.invalid-transition");
+    expect(refusal.message).toContain("is not contained in the recorded delivery target");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
+  test("the ref-to-commit proof reads refs/heads, never a same-named tag", async () => {
+    const shadowed = await snapshotWorld("delivery-snapshot-tag-shadow");
+    // see docs/specs/architecture/store-authority.md - a same-named tag resolves ahead of refs/heads in a short-name lookup, at another commit.
+    runGit(["update-ref", `refs/tags/${REVIEWED_REF}`, shadowed.accepted], shadowed.fixture.repoRoot);
+    const repaired = await workflowMutation(shadowed.fixture, "op-snapshot-tag-shadow", {
+      kind: "delivery-snapshot",
+      head_ref: REVIEWED_REF,
+      head_sha: shadowed.reviewed,
+      reason: "the local branch publishes the reviewed layer",
+    });
+    expect((repaired.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery)
+      .toMatchObject({ accepted_floor: { head_ref: REVIEWED_REF, head_sha: shadowed.reviewed } });
+
+    const tagOnly = await snapshotWorld("delivery-snapshot-tag-only");
+    const tagRef = `iteration-stack/${WORKFLOW_ID}/s5`;
+    runGit(["update-ref", `refs/tags/${tagRef}`, tagOnly.reviewed], tagOnly.fixture.repoRoot);
+    const before = await workflowFootprint(tagOnly.fixture.context);
+    const refusal = await refusalOf(() => workflowMutation(tagOnly.fixture, "op-snapshot-tag-only", {
+      kind: "delivery-snapshot",
+      head_ref: tagRef,
+      head_sha: tagOnly.reviewed,
+      reason: "a tag is not the workflow's layer ref",
+    }));
+    expect(refusal.code).toBe("coordination.delivery-diverged");
+    expect(refusal.message).toContain("does not exist in");
+    expect(await workflowFootprint(tagOnly.fixture.context)).toEqual(before);
+  }, 20_000);
+
+  test("the commit window refuses a vanished checkout, a moved target ref or a changed header fact with no write", async () => {
+    const operationFor = (reviewed: string): WorkflowExecutionOperation => ({
+      kind: "delivery-snapshot",
+      head_ref: REVIEWED_REF,
+      head_sha: reviewed,
+      reason: "a replacement the commit window must still prove",
+    });
+
+    const vanished = await snapshotWorld("delivery-snapshot-gap-checkout");
+    const beforeVanished = await workflowFootprint(vanished.fixture.context);
+    const away = `${vanished.fixture.integrationPath}.moved`;
+    setWorkflowWitnessGapForTest(() => renameSync(vanished.fixture.integrationPath, away));
+    try {
+      const refusal = await refusalOf(() => workflowMutation(vanished.fixture, "op-snapshot-gap-checkout", operationFor(vanished.reviewed)));
+      expect(refusal.code).toBe("coordination.delivery-unresolved");
+      expect(refusal.message).toContain("disappeared after the replacement was proved");
+    } finally {
+      setWorkflowWitnessGapForTest(undefined);
+      renameSync(away, vanished.fixture.integrationPath);
+    }
+    expect(await workflowFootprint(vanished.fixture.context)).toEqual(beforeVanished);
+
+    const moved = await snapshotWorld("delivery-snapshot-gap-target");
+    const mainTip = execFileSync("git", ["rev-parse", "refs/heads/main"], { cwd: moved.fixture.repoRoot, encoding: "utf8" }).trim();
+    const beforeMoved = await workflowFootprint(moved.fixture.context);
+    setWorkflowWitnessGapForTest(() => runGit(["update-ref", "refs/heads/main", moved.base], moved.fixture.repoRoot));
+    try {
+      const refusal = await refusalOf(() => workflowMutation(moved.fixture, "op-snapshot-gap-target", operationFor(moved.reviewed)));
+      expect(refusal.code).toBe("coordination.delivery-diverged");
+      expect(refusal.message).toContain("moved from");
+    } finally {
+      setWorkflowWitnessGapForTest(undefined);
+      runGit(["update-ref", "refs/heads/main", mainTip], moved.fixture.repoRoot);
+    }
+    expect(await workflowFootprint(moved.fixture.context)).toEqual(beforeMoved);
+
+    const headerDrift = async (label: string, sql: string, code: string, fragment: string): Promise<void> => {
+      const world = await snapshotWorld(label);
+      const [row] = rows(world.fixture.context, `select state_json from execution_workflows where workflow_id = '${WORKFLOW_ID}'`);
+      const before = await workflowFootprint(world.fixture.context);
+      setWorkflowWitnessGapForTest(() => {
+        withRaw(world.fixture.context, (db) => { db.prepare(sql).run(WORKFLOW_ID); });
+      });
+      try {
+        const refusal = await refusalOf(() => workflowMutation(world.fixture, `op-${label}`, operationFor(world.reviewed)));
+        expect(`${label} -> ${refusal.code}`).toBe(`${label} -> ${code}`);
+        expect(`${label} -> ${refusal.message}`).toContain(fragment);
+      } finally {
+        setWorkflowWitnessGapForTest(undefined);
+        withRaw(world.fixture.context, (db) => {
+          db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(String(row!.state_json), WORKFLOW_ID);
+        });
+      }
+      expect(await workflowFootprint(world.fixture.context)).toEqual(before);
+    };
+    await headerDrift("gap-status", "update execution_workflows set state_json = json_set(state_json, '$.status', 'paused') where workflow_id = ?", "coordination.invalid-transition", "RUNNING iteration");
+    await headerDrift("gap-type", "update execution_workflows set state_json = json_set(state_json, '$.type', 'plan') where workflow_id = ?", "coordination.invalid-transition", "RUNNING iteration");
+    await headerDrift("gap-worktree", "update execution_workflows set state_json = json_set(state_json, '$.delivery_worktree_path', '/tmp/elsewhere') where workflow_id = ?", "coordination.delivery-diverged", "reselected");
+    await headerDrift("gap-target-anchor", "update execution_workflows set state_json = json_set(state_json, '$.branch.target', 'release') where workflow_id = ?", "coordination.delivery-diverged", "target anchor changed");
+
+    const unfinished = await snapshotWorld("delivery-snapshot-gap-row");
+    const beforeUnfinished = await workflowFootprint(unfinished.fixture.context);
+    setWorkflowWitnessGapForTest(() => setRowStatus(unfinished.fixture.context, PLAN_ID, "Todo"));
+    try {
+      const refusal = await refusalOf(() => workflowMutation(unfinished.fixture, "op-snapshot-gap-row", operationFor(unfinished.reviewed)));
+      expect(refusal.code).toBe("coordination.invalid-transition");
+      expect(refusal.details.not_done_plan_ids).toEqual([PLAN_ID]);
+    } finally {
+      setWorkflowWitnessGapForTest(undefined);
+      setRowStatus(unfinished.fixture.context, PLAN_ID, "Done");
+    }
+    expect(await workflowFootprint(unfinished.fixture.context)).toEqual(beforeUnfinished);
+  }, 30_000);
+
+  test("a missing delivery checkout names the delivery registration flag", async () => {
+    const world = await snapshotWorld("delivery-snapshot-missing-checkout");
+    withRaw(world.fixture.context, (db) => {
+      db.prepare("update execution_workflows set state_json = json_set(state_json, '$.delivery_worktree_path', ?) where workflow_id = ?")
+        .run(join(world.fixture.repoRoot, "wt-missing-delivery"), WORKFLOW_ID);
+    });
+    const before = await workflowFootprint(world.fixture.context);
+    const refusal = await refusalOf(() => workflowMutation(world.fixture, "op-snapshot-missing-checkout", {
+      kind: "delivery-snapshot",
+      head_ref: REVIEWED_REF,
+      head_sha: world.reviewed,
+      reason: "the recorded checkout is gone",
+    }));
+    expect(refusal.code).toBe("coordination.delivery-unresolved");
+    expect(refusal.message).toContain("mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>");
+    expect(refusal.message).not.toContain("--purpose");
+    expect(await workflowFootprint(world.fixture.context)).toEqual(before);
+  });
 });
 
 /* ------------------------------------------------------------------------ *

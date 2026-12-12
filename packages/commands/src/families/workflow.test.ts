@@ -9,6 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { basename, dirname, join } from "node:path";
 import { executeCommand } from "../definitions.js";
 import { getWorkflowCommandDefinitions } from "./workflow.js";
+import { workflowRefusedNext } from "./workflow.impl.js";
 import { getCommandSchemas } from "./schema.js";
 import { terminalRepairStep } from "./navigation.js";
 import { refusalMessageBody } from "../envelope.js";
@@ -685,6 +686,22 @@ describe("workflow envelopes carry next", () => {
       "mstar", "workflow", "close", "--workflow", WORKFLOW, "--outcome", "failed", "--reason", "<text>", "--harness", harnessDir,
     ]);
     expect(JSON.stringify(refused.next)).not.toContain("workflow evidence");
+  });
+
+  test("an unproven delivery merge names the accepted-snapshot repair", async () => {
+    // see packages/commands/src/families/workflow.impl.ts (workflowRefusedNext: PHASE6_DELIVERY_MERGE_UNPROVEN)
+    const next = await workflowRefusedNext(
+      "workflow.close",
+      "coordination.invalid-transition",
+      { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", workflow_id: WORKFLOW },
+      WORKFLOW,
+      { context: sessionContext(), harness: undefined },
+      undefined,
+    );
+    expect(next?.[0]).toEqual([
+      "mstar", "workflow", "delivery-snapshot", "--workflow", WORKFLOW,
+      "--head-ref", "<ref>", "--head-sha", "<sha>", "--reason", "<text>",
+    ]);
   });
 
   test("a refused reopen attestation names the same verb without --attestation", async () => {

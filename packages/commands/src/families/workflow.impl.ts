@@ -310,6 +310,13 @@ export async function workflowRefusedNext(
     if (details.code === "PHASE6_DELIVERY_KIND_UNREGISTERED") {
       return scopedNext([["mstar", "workflow", "close", "--workflow", workflow, "--outcome", "failed", "--reason", "<text>"]], scope);
     }
+    // The one repair for an accepted snapshot the target no longer carries: replace the
+    // floor with the reviewed layer the delivery line already published, then close again.
+    // see packages/engine/src/domains/workflow/coordination.ts (iterationDeliveryViolations: a stale accepted_floor)
+    if (details.code === "PHASE6_DELIVERY_MERGE_UNPROVEN") {
+      return scopedNext([["mstar", "workflow", "delivery-snapshot", "--workflow", workflow,
+        "--head-ref", "<ref>", "--head-sha", "<sha>", "--reason", "<text>"]], scope);
+    }
     return undefined;
   }
   // A close before its rows are Done continues at the row read the refusal names.

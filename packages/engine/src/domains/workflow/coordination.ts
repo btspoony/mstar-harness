@@ -765,8 +765,11 @@ export function assertFeatureCheckout(worktreePath: string, sourceSha: string | 
  * checkout works on. A branch with neither ref is unresolved — a delivery
  * branch deleted at merge time is exactly the case the recorded provider
  * commit exists for.
+ *
+ * Exported so a close-side proof (the accepted-snapshot repair) resolves the
+ * SAME target ref this rule does, instead of a second local-first policy.
  */
-function deliveryRef(cwd: string, branch: string, remoteFirst: boolean): string | undefined {
+export function deliveryRef(cwd: string, branch: string, remoteFirst: boolean): string | undefined {
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
   // §4f — callers hand the ALREADY-normalized branch name: both close routes
   // strip the qualified `refs/heads/<name>` / `refs/remotes/origin/<name>`
