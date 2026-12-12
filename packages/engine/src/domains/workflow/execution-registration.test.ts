@@ -1088,9 +1088,14 @@ describe("assertPlanAdmission", () => {
     "### Non-goals",
     "Trace fields, prototype evidence and review scoring.",
     "### Success signals",
-    "Admission refuses a missing part and a stale revision.",
+    "- G1: Admission refuses a missing part and a stale revision.",
     "### Assumptions",
     "The frontmatter reader stays the admission seam.",
+    "## Acceptance Criteria",
+    "",
+    "| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |",
+    "|---|---|---|---|---|---|",
+    "| AC-1 | r1 | G1 | test | N/A | Admission judges the contract and trace. |",
   ].join("\n");
 
   const DECLARATIONS = [
@@ -1153,6 +1158,6 @@ describe("assertPlanAdmission", () => {
       "goal_contract_confirmed_revision: r1",
       "goal_contract_confirmed_revision: r2",
     );
-    expect(() => assertPlanAdmission(planOf(CONTRACT, declarations), "plan")).not.toThrow();
+    expect(() => assertPlanAdmission(planOf(CONTRACT.replace("| AC-1 | r1 |", "| AC-1 | r2 |"), declarations), "plan")).not.toThrow();
   });
 });

@@ -52,6 +52,14 @@ Development AC boundary: [For every task, replace any requirement for live API/p
 
 Edit attribution example (synthetic only): [local ignored record: `2026-01-01T00:00:00Z | editor-seat | unknown | example-iteration | docs/example.md`; use actual local edit time and observable model-or-`unknown` for real work. Plan QC checks the local record, never copies its real entries into this tracked template.]
 
+## Acceptance Criteria
+
+One row per criterion: `ID` (stable, e.g. `AC-1`), `Contract revision` (the `goal_contract_revision` declared above), `Goal items` (the `G<N>` ids it serves, comma-separated), exactly one `Evidence type` — `test`, `trace`, `screenshot/video` or `manual checklist` — `Prototype revision` (the confirmed revision for a visual criterion, else `N/A`), and the Definition. An untraced row, an uncovered goal item, a missing or ambiguous evidence type, or a task with no `Satisfies:` line refuses lock.
+
+| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |
+|---|---|---|---|---|---|
+| AC-1 | r1 | G1 | test | N/A | The example surface renders and its scoped test passes. |
+
 ## Engine lifecycle
 
 Who advances this plan row's engine state, and what records each transition:
@@ -80,6 +88,8 @@ Semantics, routes, and failure behavior → `mstar-artifacts/references/plan-wor
 - Modify: `exact/path/existing.py`
 - Test: `tests/path/test.py` + exact affected case (executable changes only)
 - Out of scope: [excluded files/behavior]
+
+Satisfies: [criterion ids from ## Acceptance Criteria, e.g. AC-1]
 
 **Interfaces:**
 - Consumes: [signatures from earlier tasks]

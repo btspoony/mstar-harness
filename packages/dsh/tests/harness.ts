@@ -296,9 +296,14 @@ const GOAL_CONTRACT = [
   '### Non-goals',
   'Anything past the fixture.',
   '### Success signals',
-  'The rendered plan admits.',
+  '- G1: The rendered plan admits.',
   '### Assumptions',
   'The declarations stay in step with the plan schema.',
+  '## Acceptance Criteria',
+  '',
+  '| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |',
+  '|---|---|---|---|---|---|',
+  '| AC-1 | r1 | G1 | test | N/A | The rendered plan registers. |',
 ].join('\n')
 
 /** Render a plan markdown whose declarations live in the front matter fence.

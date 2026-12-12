@@ -48,9 +48,14 @@ const CONTRACT = [
   "### Non-goals",
   "New commands and store rows.",
   "### Success signals",
-  "The fixture registers and replays.",
+  "- G1: The fixture registers and replays.",
   "### Assumptions",
   "The frontmatter reader stays the admission seam.",
+  "## Acceptance Criteria",
+  "",
+  "| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |",
+  "|---|---|---|---|---|---|",
+  "| AC-1 | r1 | G1 | test | N/A | The fixture registers. |",
 ].join("\n");
 
 const CONTRACT_DECLARATIONS = [
@@ -59,6 +64,11 @@ const CONTRACT_DECLARATIONS = [
   "goal_contract_confirmation: owner-confirmed",
   "goal_contract_confirmed_at: 2026-12-11",
 ];
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The criterion row repeats the plan revision, so a renewed case states it in the contract it writes. */
+function contractWithRevision(revision: string): string {
+  return CONTRACT.replace("| AC-1 | r1 |", `| AC-1 | ${revision} |`);
+}
 
 function planDocument(body: string, declarations: readonly string[] = CONTRACT_DECLARATIONS): string {
   // The requested declaration set and body section are the fixture's state,
@@ -1121,7 +1131,7 @@ describe("the independent-review regressions", () => {
     expect(unconfirmed).toMatchObject({ status: "refused", code: "plan.run-quality" });
     expect(admissionDetails(unconfirmed)).toContain("goal_contract_confirmation");
 
-    writeFileSync(planPath, planDocument(`# Entry plan\n\n${CONTRACT}`, CONTRACT_DECLARATIONS.map((line) => line.replace("goal_contract_revision: r1", "goal_contract_revision: r2"))));
+    writeFileSync(planPath, planDocument(`# Entry plan\n\n${contractWithRevision("r2")}`, CONTRACT_DECLARATIONS.map((line) => line.replace("goal_contract_revision: r1", "goal_contract_revision: r2"))));
     const stale = await runPlan(world);
     expect(stale).toMatchObject({ status: "refused", code: "plan.run-quality" });
     expect(admissionDetails(stale)).toContain("lint.plan.goal-contract.stale");
@@ -1133,10 +1143,10 @@ describe("the independent-review regressions", () => {
     const world = await fixture();
     const planPath = join(world.harness, "plans", `${PLAN}.md`);
     const renewed = CONTRACT_DECLARATIONS.map((line) => line.replace(": r1", ": r2"));
-    writeFileSync(planPath, planDocument(`# Entry plan\n\n${CONTRACT}`, CONTRACT_DECLARATIONS.map((line) => line.replace("goal_contract_revision: r1", "goal_contract_revision: r2"))));
+    writeFileSync(planPath, planDocument(`# Entry plan\n\n${contractWithRevision("r2")}`, CONTRACT_DECLARATIONS.map((line) => line.replace("goal_contract_revision: r1", "goal_contract_revision: r2"))));
     expect((await runPlan(world)).status).toBe("refused");
 
-    writeFileSync(planPath, planDocument(`# Entry plan\n\n${CONTRACT}`, renewed));
+    writeFileSync(planPath, planDocument(`# Entry plan\n\n${contractWithRevision("r2")}`, renewed));
     const recovered = okData(await runPlan(world));
     expect(recovered).toMatchObject({ workflowId: PLAN });
     const first = recovered.registration;
