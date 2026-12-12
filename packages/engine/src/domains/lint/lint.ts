@@ -1075,7 +1075,7 @@ function maskHtmlComments(lines: readonly string[]): string[] {
   for (const line of lines) {
     if (fence !== undefined) {
       masked.push(line);
-      const close = /^(`{3,}|~{3,})(.*)$/.exec(line.trim());
+      const close = FENCE_OPEN_RE.exec(line);
       if (close !== null && close[1]![0] === fence.char && close[1]!.length >= fence.length && close[2]!.trim() === "") fence = undefined;
       continue;
     }
@@ -1099,7 +1099,7 @@ function maskHtmlComments(lines: readonly string[]): string[] {
       cursor = start + 4;
     }
     if (!inComment) {
-      const open = /^(`{3,}|~{3,})(.*)$/.exec(visible.trim());
+      const open = FENCE_OPEN_RE.exec(visible);
       if (open !== null) fence = { char: open[1]![0]!, length: open[1]!.length };
     }
     masked.push(visible);
@@ -1132,7 +1132,7 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
     const line = lines[i]!;
     const trimmed = line.trim();
     const indented = /^(?: {4,}|\t)/.test(line);
-    const fenceRun = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
+    const fenceRun = FENCE_OPEN_RE.exec(line);
     if (openingFence !== undefined) {
       if (fenceRun !== null && fenceRun[1]![0] === openingFence.char && fenceRun[1]!.length >= openingFence.length && fenceRun[2]!.trim() === "") {
         openingFence = undefined;
@@ -1871,7 +1871,7 @@ export function lintIterationCompass(text: string, options: IterationCompassOpti
 
 /** A fence toggle line: three or more backticks or tildes, plus its info
  * string (CommonMark: at most three leading spaces; four or more is an
- * indented code block, not a fence). Shared by both document-layer checks.
+ * indented code block, not a fence). Shared by every fence-aware check.
  * see https://spec.commonmark.org/0.31.2/#fenced-code-blocks */
 const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
