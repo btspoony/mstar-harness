@@ -2026,6 +2026,29 @@ The frontmatter reader stays the admission seam.
     expect(result.violations[0]!.message).toContain(detail);
   });
 
+  // see https://spec.commonmark.org/0.31.2/#tables - Trailing content after the closing pipe is another cell, so the raw
+  // row has seven cells even though the visible comment-stripped text reads as six dash cells.
+  test("an HTML comment after the separator row refuses, and the bare row admits", () => {
+    const row = "| AC-1 | r1 | G1 | test | N/A | Parses the table. |";
+    const body = `${ONE_GOAL}\n## Acceptance Criteria\n\n${TRACE_HEADER.split("\n")[0]}\n|---|---|---|---|---|---| <!-- generated -->\n${row}\n`;
+    const result = planQualityBar(tracePlan(body));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.table"]);
+    expect(result.violations[0]!.message).toContain("different cell count");
+    expect(planQualityBar(tracePlan(`${ONE_GOAL}\n## Acceptance Criteria\n\n${TRACE_HEADER}\n${row}\n`)).violations).toEqual([]);
+  });
+
+  // see https://spec.commonmark.org/0.31.2/#tables - `\|` is cell content, so a five-cell header cannot borrow the sixth
+  // column by spelling the pipe inside one cell.
+  test("an escaped pipe inside a header cell cannot stand in for the sixth column", () => {
+    const header = "| ID\\|Contract revision | Goal items | Evidence type | Prototype revision | Definition |";
+    const row = "| AC-1 | r1 | G1 | test | N/A | Parses the table. |";
+    const body = `${ONE_GOAL}\n## Acceptance Criteria\n\n${header}\n|---|---|---|---|---|\n${row}\n`;
+    const result = planQualityBar(tracePlan(body));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.table"]);
+    expect(result.violations[0]!.message).toContain("six columns");
+    expect(planQualityBar(tracePlan(`${ONE_GOAL}\n## Acceptance Criteria\n\n${TRACE_HEADER}\n${row}\n`)).violations).toEqual([]);
+  });
+
   // see packages/engine/src/domains/workflow/sdd.ts (taskBrief) - Every admitted task is addressable by its number.
   test("two task blocks declaring one number refuse naming both headings", () => {
     const blocks = `### Task 1: first\n\nSatisfies: AC-1\n\n### Task 2: second\n\nSatisfies: AC-2\n\n### Task 1: again\n\nSatisfies: AC-3\n`;

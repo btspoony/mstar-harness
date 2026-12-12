@@ -455,7 +455,7 @@ function goalTraceViolations(
 ): ValidationResult[] {
   const goals = contractGoalItems(trace.visible);
   if (goals === null) return [];
-  const table = compassTable(trace.visible, "Acceptance Criteria");
+  const table = compassTable(trace.visible, "Acceptance Criteria", trace.body.map((item) => item.text));
   const tasks = trace.tasks;
   const violations: ValidationResult[] = [];
   let declaredRevision = "";
@@ -491,7 +491,10 @@ function goalTraceViolations(
         "add a ## Acceptance Criteria table with the six columns in order and one row per criterion",
       ),
     );
-  } else if (table.header.map(cellText).join("|") !== TRACE_COLUMNS.join("|")) {
+  } else if (
+    table.header.length !== TRACE_COLUMNS.length ||
+    table.header.some((cell, index) => cellText(cell) !== TRACE_COLUMNS[index])
+  ) {
     violations.push(
       violation(
         "high",

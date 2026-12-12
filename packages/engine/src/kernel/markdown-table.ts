@@ -22,12 +22,15 @@ export function hasSectionName(headings: readonly string[], name: string): boole
 
 /** The table under the heading, not every pipe row until the next heading: a
  * later table in the same section is another document's example, never a row
- * of this one. Prose or blank lines may precede the table.
- * see https://spec.commonmark.org/0.31.2/ */
-export function compassTable(lines: readonly string[], name: string): CompassTable | null {
+ * of this one. Prose or blank lines may precede the table. `sourceLines` are
+ * the same lines before a visibility pass strips their HTML comments,
+ * index-aligned: the separator is judged on the row the source wrote.
+ * see https://spec.commonmark.org/0.31.2/#tables */
+export function compassTable(lines: readonly string[], name: string, sourceLines?: readonly string[]): CompassTable | null {
   const start = lines.findIndex((line) => line.trim().startsWith("## ") && hasSectionName([line.trim().slice(3).trim()], name));
   if (start < 0) return null;
   const table: string[][] = [];
+  const positions: number[] = [];
   let started = false;
   for (let index = start + 1; index < lines.length; index++) {
     const line = lines[index]!.trim();
@@ -38,20 +41,25 @@ export function compassTable(lines: readonly string[], name: string): CompassTab
     }
     started = true;
     table.push(rowCells(line));
+    positions.push(index);
   }
   // see https://spec.commonmark.org/0.31.2/#tables - A dash row is formatting wherever it sits, so the header is the
   // first row that is not one.
   const head = table.findIndex((row) => !isSeparatorRow(row));
   const [header = [], ...rest] = head < 0 ? [] : table.slice(head);
   const second = rest[0];
+  // see https://spec.commonmark.org/0.31.2/#tables - A trailing HTML comment is a cell of the source row, so a
+  // visibility pass that strips it must not turn the row into a delimiter row it never was.
+  const sourceSecond = second === undefined || sourceLines === undefined ? second : rowCells(sourceLines[positions[head + 1]!]!.trim());
   // see https://spec.commonmark.org/0.31.2/#tables - A delimiter row is dash
   // runs with optional alignment colons; three dashes are the readable form.
   const dashRow = second !== undefined && second.length > 0 && second.every((cell) => /^:?-+:?$/.test(cell));
+  const measured = (dashRow ? sourceSecond : second)!;
   const separator: TableSeparator = !dashRow
     ? "missing"
-    : second!.length !== header.length
+    : measured.length !== header.length
       ? "width-mismatch"
-      : second!.every((cell) => /^:?-{3,}:?$/.test(cell))
+      : measured.every((cell) => /^:?-{3,}:?$/.test(cell))
         ? "valid"
         : "malformed";
   return { header, rows: rest.filter((row) => !isSeparatorRow(row)), separator };
