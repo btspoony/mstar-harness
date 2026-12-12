@@ -677,6 +677,17 @@ describe("lint --type report --plan", () => {
     expect(result.exitCode).toBe(2);
     expect(result.message).toContain("goal_contract_revision");
   });
+
+  test("a plan declaring no prototype revision refuses the scenario instead of skipping the comparison", async () => {
+    const result = await withTree(
+      { "task-1-report.md": REPORT, "plan.md": `${HEADER}goal_contract_revision: r1\n---\n` },
+      (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
+    );
+    expect(result.status).toBe("refused");
+    const details = JSON.stringify(result.details);
+    expect(details).toContain("lint.sdd-evidence.scenario-prototype-revision-undeclared");
+    expect(details).toContain("prototype_revision");
+  });
 });
 
 describe("lint --type adr", () => {

@@ -1472,8 +1472,17 @@ Check result: exit 0; the changed rule and referenced boundary are present.
     });
   }
 
-  test("a plan declaring no baseline compares nothing rather than matching anything", () => {
-    expect(assertSddTddTriple(scenarioBlock, { contractRevision: "", prototypeRevision: "" })).toEqual({ ok: true, violations: [] });
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A plan-bound record is compared with the plan's declared
+  // baselines; a plan that omits the prototype baseline cannot certify the prototype arm by comparing nothing.
+  test("a plan declaring no prototype revision refuses the scenario instead of skipping the comparison", () => {
+    const result = assertSddTddTriple(scenarioBlock, { contractRevision: "r1", prototypeRevision: "" });
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-prototype-revision-undeclared"]);
+    expect(result.violations[0]!.message).toContain("first paint");
+    expect(result.violations[0]!.message).toContain("prototype_revision");
+  });
+
+  test("no plan supplied stays a structural check over the same complete scenario", () => {
+    expect(assertSddTddTriple(scenarioBlock)).toEqual({ ok: true, violations: [] });
   });
 
   test("`missing` is not a named baseline in any of the three baseline fields", () => {

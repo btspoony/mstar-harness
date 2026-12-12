@@ -1125,6 +1125,18 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
       }
       const declaration = SCENARIO_BASELINE_DECLARATIONS[name];
       const expected = declaration === undefined || baselines === undefined ? "" : baselines[declaration];
+      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A supplied plan's baseline is the comparison: a plan that
+      // declares no prototype revision cannot certify the prototype arm, so the record is refused rather than compared with nothing.
+      if (declaration === "prototypeRevision" && baselines !== undefined && expected.trim() === "") {
+        violations.push(
+          violation(
+            "medium",
+            `${code}-undeclared`,
+            `${label} records ${name} ${JSON.stringify(value)}, but the plan declares no prototype_revision; declare the confirmed prototype baseline in the plan's front matter, then rerun \u2014 a capture cannot be compared with a baseline the plan never declared.`,
+          ),
+        );
+        continue;
+      }
       // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The record's inline-code formatting is presentation,
       // so the named revision is compared with the declared one as the same value.
       if (expected === "" || inlineCodeValue(expected) === inlineCodeValue(value)) continue;
