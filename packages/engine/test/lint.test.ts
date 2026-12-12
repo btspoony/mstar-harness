@@ -1450,6 +1450,54 @@ Check result: exit 0; the changed rule and referenced boundary are present.
       "lint.sdd-evidence.scenario-contract-result",
     ]);
   });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The plan declares the baselines, so a record naming
+  // another revision is stale evidence rather than a current comparison.
+  test("a scenario naming the plan's declared baselines passes", () => {
+    expect(assertSddTddTriple(scenarioBlock, { contractRevision: "r1", prototypeRevision: "p1" })).toEqual({ ok: true, violations: [] });
+  });
+
+  for (const [field, baselines, code, actual, declared] of [
+    ["Contract revision", { contractRevision: "r2", prototypeRevision: "p1" }, "lint.sdd-evidence.scenario-contract-revision-stale", "r1", "r2"],
+    ["Prototype revision", { contractRevision: "r1", prototypeRevision: "p2" }, "lint.sdd-evidence.scenario-prototype-revision-stale", "p1", "p2"],
+  ] as const) {
+    test(`a stale ${field} refuses with the actual and the declared value`, () => {
+      const result = assertSddTddTriple(scenarioBlock, baselines);
+      expect(result.violations.map((v) => v.code)).toEqual([code]);
+      expect(result.violations[0]!.message).toContain(`"${actual}"`);
+      expect(result.violations[0]!.message).toContain(`"${declared}"`);
+      expect(result.violations[0]!.message).toContain("first paint");
+    });
+  }
+
+  test("a plan declaring no baseline compares nothing rather than matching anything", () => {
+    expect(assertSddTddTriple(scenarioBlock, { contractRevision: "", prototypeRevision: "" })).toEqual({ ok: true, violations: [] });
+  });
+
+  test("`missing` is not a named baseline in any of the three baseline fields", () => {
+    for (const field of ["Criterion", "Contract revision", "Prototype revision"]) {
+      const report = scenarioBlock.split("\n").map((line) => (line.startsWith(`${field}:`) ? `${field}: missing` : line)).join("\n");
+      expect(assertSddTddTriple(report).violations.map((v) => v.code)).toEqual([`lint.sdd-evidence.scenario-${field.toLowerCase().replaceAll(" ", "-")}`]);
+    }
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A scenario record ends at the next Markdown section,
+  // so a field under another heading neither completes nor duplicates it.
+  test("a field under another section cannot complete a scenario record", () => {
+    const record = scenarioBlock.split("\n").filter((line) => !line.startsWith("Contract result:")).join("\n");
+    expect(assertSddTddTriple(`${record}\n## Capture notes\nContract result: match\n`).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-result",
+    ]);
+  });
+
+  test("a field under another section cannot duplicate a complete scenario record", () => {
+    expect(assertSddTddTriple(`${scenarioBlock}\n## Capture notes\nCriterion: PB-9\nContract result: mismatch\n`)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a heading inside a fenced block does not end the scenario record", () => {
+    const fenced = scenarioBlock.replace("Artifact:", "```text\n# not a section\n```\nArtifact:");
+    expect(assertSddTddTriple(fenced)).toEqual({ ok: true, violations: [] });
+  });
 });
 
 // ---------------------------------------------------------------------------

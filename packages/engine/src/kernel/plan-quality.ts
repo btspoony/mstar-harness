@@ -127,6 +127,24 @@ function goalContractRevisionViolations(frontmatter: string): ValidationResult[]
   ];
 }
 
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The revisions a capture record is compared with, read from the plan's
+ * front matter — the one declaration surface; `null` means that block is unreadable, so no baseline exists to compare. */
+export type PlanEvidenceBaselines = { contractRevision: string; prototypeRevision: string };
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Report lint compares a scenario record with these values; without them the
+ * same check proves structure only and cannot tell current evidence from stale. */
+export function planEvidenceBaselines(planText: string): PlanEvidenceBaselines | null {
+  try {
+    const doc = parseDocumentFrontmatter(extractFrontmatterAndBody(planText).frontmatter, "plan");
+    return {
+      contractRevision: typeof doc.goal_contract_revision === "string" ? doc.goal_contract_revision : "",
+      prototypeRevision: typeof doc.prototype_revision === "string" ? doc.prototype_revision : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A contract part is filled by visible Markdown only: an HTML comment
  * (single- or multi-line) and a nested heading are structure, not content.
  * Returns the line's visible text and whether a comment stays open. */
