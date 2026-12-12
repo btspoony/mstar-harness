@@ -130,6 +130,17 @@ describe("lint --profile", () => {
     expect(result.message).toContain("generic has no rule for plan | strategy | report | finding | acceptance | iteration | provenance");
   });
 
+  test("a generic refusal recovery names no profile", async () => {
+    const result = await withTree(
+      { "only.md": `${ADR}\n\`\`\`\nunclosed\n` },
+      (dir) => runLint(dir, { target: "only.md", type: "adr", profile: "generic" }),
+    );
+    expect(result.status).toBe("refused");
+    const recovery = String(result.details?.recovery ?? "");
+    expect(recovery).toContain("mstar lint <target>");
+    expect(recovery).not.toContain("--profile");
+  });
+
   test("a generic walk skips an mstar-only inferred type and still judges code", async () => {
     const result = await withTree(
       {
@@ -639,13 +650,16 @@ describe("lint --type report --plan", () => {
     expect(details).toContain("r2");
   });
 
-  test("the recovery keeps the plan so the rerun compares the same baselines", async () => {
+  test("the recovery keeps the plan, the type and the profile so the rerun compares the same baselines", async () => {
     const result = await withTree(
       { "task-1-report.md": REPORT, "plan.md": `${HEADER}goal_contract_revision: r2\nprototype_revision: p1\nprototype_confirmation: owner-confirmed\n---\n` },
       (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
     );
     expect(result.status).toBe("refused");
-    expect(result.details?.recovery).toContain("--plan");
+    const recovery = String(result.details?.recovery ?? "");
+    expect(recovery).toContain("--type report");
+    expect(recovery).toContain("--plan");
+    expect(recovery).toContain("--profile mstar");
   });
 
   test("report lint without a plan stays a structure check", async () => {
@@ -728,8 +742,24 @@ describe("lint --type report --plan", () => {
     );
     expect(result.status).toBe("usage");
     if (result.status !== "usage") throw new Error(`expected a usage envelope, got ${result.status}`);
+    expect(result.code).toBe("usage");
     expect(result.exitCode).toBe(2);
     expect(result.message).toContain("goal_contract_revision");
+    expect(result.message).not.toContain("frontmatter is unreadable");
+  });
+
+  test("an unreadable plan frontmatter is refused for that cause, not as a missing baseline", async () => {
+    const result = await withTree(
+      { "task-1-report.md": REPORT, "plan.md": `${HEADER}this line is not a declaration\n---\n` },
+      (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
+    );
+    expect(result.status).toBe("usage");
+    if (result.status !== "usage") throw new Error(`expected a usage envelope, got ${result.status}`);
+    expect(result.code).toBe("usage");
+    expect(result.exitCode).toBe(2);
+    expect(result.message).toContain("plan frontmatter is unreadable");
+    expect(result.message).toContain("plan lint");
+    expect(result.message).not.toContain("declares no readable goal_contract_revision");
   });
 
   test("a plan declaring no prototype revision refuses the scenario instead of skipping the comparison", async () => {
