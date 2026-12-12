@@ -1748,6 +1748,31 @@ Check result: exit 0; the changed rule and referenced boundary are present.
     expect(assertSddTddTriple(missing.replaceAll(": match", ": `missing`"))).toEqual({ ok: true, violations: [] });
   });
 
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The absent-artifact sentinel is a value, so its case
+  // names the same absence, while a path is a path and keeps its own casing.
+  test("a capitalized Artifact: Missing refuses a remaining match, and both missing results pass", () => {
+    const missing = scenarioBlock.replace("Artifact: .mstar/sdd/example/evidence/task-9/home.png", "Artifact: Missing");
+    expect(assertSddTddTriple(missing).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-result",
+      "lint.sdd-evidence.scenario-prototype-result",
+    ]);
+    expect(assertSddTddTriple(missing.replaceAll(": match", ": missing"))).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a capitalized inline-code Artifact: `Missing` refuses a remaining match", () => {
+    const missing = scenarioBlock.replace("Artifact: .mstar/sdd/example/evidence/task-9/home.png", "Artifact: `Missing`");
+    expect(assertSddTddTriple(missing).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-result",
+      "lint.sdd-evidence.scenario-prototype-result",
+    ]);
+    expect(assertSddTddTriple(missing.replaceAll(": match", ": `missing`"))).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a path-like Artifact keeps its casing and is not the missing sentinel", () => {
+    const capitalPath = scenarioBlock.replace("Artifact: .mstar/sdd/example/evidence/task-9/home.png", "Artifact: .mstar/sdd/example/evidence/task-9/Missing.png");
+    expect(assertSddTddTriple(capitalPath)).toEqual({ ok: true, violations: [] });
+  });
+
   test("inline-code results name the same accepted values as bare ones", () => {
     for (const field of ["Contract result", "Prototype result"] as const) {
       for (const value of ["match", "mismatch", "missing"]) {
