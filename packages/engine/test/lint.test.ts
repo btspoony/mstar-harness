@@ -1609,6 +1609,26 @@ Check result: exit 0; the changed rule and referenced boundary are present.
     expect(assertSddTddTriple(fenced).violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-criterion"]);
   });
 
+  // see https://spec.commonmark.org/0.31.2/#fenced-code-blocks - A fence marker four columns or a tab in is indented code,
+  // so it neither opens nor closes a fence and the example after it stays literal.
+  test("a four-column or tab indented fence marker does not close the fence around it", () => {
+    for (const marker of ["    ```", "\t```"]) {
+      const example = ["```text", marker, "Scenario: leaked capture", "Criterion: PB-9", "```"].join("\n");
+      const fenced = scenarioBlock.replace("Artifact:", `${example}\nArtifact:`);
+      expect(assertSddTddTriple(fenced)).toEqual({ ok: true, violations: [] });
+    }
+  });
+
+  // see https://spec.commonmark.org/0.31.2/#fenced-code-blocks - The indented marker leaves the fence open, so a comment
+  // marker inside the example stays literal and the live record after the real close is still read.
+  test("an indented marker inside a fence keeps a comment marker literal instead of hiding the tail", () => {
+    const example = ["```html", "    ```", "<!-- example note", "```"].join("\n");
+    const live = scenarioBlock.split("\n").filter((line) => !line.startsWith("Contract result:")).join("\n");
+    expect(assertSddTddTriple(`## Task 1 report\n\n${example}\n\n${live}\n`).violations.map((v) => v.code)).toEqual([
+      "lint.sdd-evidence.scenario-contract-result",
+    ]);
+  });
+
   // see https://spec.commonmark.org/0.31.2/#html-blocks - An HTML comment is not rendered, so it neither supplies,
   // completes nor duplicates a record; a marker inside a fenced example stays literal text.
   test("a fully commented scenario block records nothing, even when it is not a valid record", () => {
