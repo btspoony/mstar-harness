@@ -2271,6 +2271,48 @@ The frontmatter reader stays the admission seam.
     expect(planQualityBar(plan).violations).toEqual([]);
   });
 
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A fixture override is declared verbatim, so an
+  // empty or invalid prototype declaration reaches the gate as the invalid variant instead of defaulting to confirmed.
+  test("an explicit empty or invalid prototype declaration stays declared and is refused", () => {
+    for (const mode of ["visual-e2e", "unit-lint"]) {
+      const emptyRevision = planFrontMatter("20991231-example-plan", "# Plan\n", {
+        ui_verification_mode: mode,
+        ui_verification_confirmation: "owner-confirmed",
+        prototype_revision: "",
+        prototype_confirmation: "owner-confirmed",
+      });
+      expect(emptyRevision).toMatch(/^prototype_revision: *$/m);
+      expect(planQualityBar(emptyRevision).violations.map((v) => v.code)).toContain("lint.plan.frontmatter.missing");
+
+      const invalidConfirmation = planFrontMatter("20991231-example-plan", "# Plan\n", {
+        ui_verification_mode: mode,
+        ui_verification_confirmation: "owner-confirmed",
+        prototype_revision: "p2",
+        prototype_confirmation: "draft",
+      });
+      expect(invalidConfirmation).toContain("prototype_confirmation: draft");
+      expect(planQualityBar(invalidConfirmation).violations.map((v) => v.code)).toContain("lint.plan.frontmatter.invalid");
+    }
+  });
+
+  test("a nonvisual fixture emits the prototype overrides it is given and the gate judges them", () => {
+    const declared = planFrontMatter("20991231-example-plan", "# Plan\n", {
+      ui_verification_mode: "N/A",
+      prototype_revision: "p7",
+      prototype_confirmation: "owner-confirmed",
+    });
+    expect(declared).toContain("prototype_revision: p7");
+    expect(planQualityBar(declared).violations).toEqual([]);
+
+    const emptyRevision = planFrontMatter("20991231-example-plan", "# Plan\n", {
+      ui_verification_mode: "N/A",
+      prototype_revision: "",
+      prototype_confirmation: "owner-confirmed",
+    });
+    expect(emptyRevision).toMatch(/^prototype_revision: *$/m);
+    expect(planQualityBar(emptyRevision).violations.map((v) => v.code)).toContain("lint.plan.frontmatter.invalid");
+  });
+
   test("a duplicate criterion id refuses naming it", () => {
     const rows = VALID_ROWS.slice(0, 3).concat("| AC-1 | r1 | G2 | test | N/A | Repeated. |");
     const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
