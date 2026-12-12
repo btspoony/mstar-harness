@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, mock, test } from "bun:test";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import { initializeStore, openStore } from "@mstar-harness/engine/kernel";
 import { encodeExecutionSessionRef, readExecutionAuthority, readExecutionState, readOperationReceipt } from "@mstar-harness/engine/workflow";
@@ -303,24 +303,77 @@ describe("plan.run admits a derived plan without duplicating state", () => {
   });
 
   test("a deleted plan reports an invalid explicit retry fact instead of the missing document", async () => {
+    // see packages/commands/src/families/execution-entries.ts - The replay lookup's own validation refusal answers a
+    // retry that presents an invalid explicit fact; it is never folded into "absent" and reported as the document its
+    // intent came from, and never surfaces as the untyped command.internal fallback.
+    const cases = [
+      ["branchWork", { branchWork: "   " }, "delivery branch"],
+      ["branchTarget", { branchTarget: "   " }, "delivery branch"],
+      ["completionPolicy", { completionPolicy: "   " }, "completionPolicy must be a non-empty string"],
+      ["deliveryKind", { deliveryKind: "verification/report-only" }, "requires the completion policy"],
+    ] as const;
+    for (const [, invalid, fragment] of cases) {
+      const world = await fixture();
+      const operation = "op-plan-run-invalid-fact";
+      expect((await runPlan(world, { operation })).status).toBe("ok");
+      rmSync(join(world.harness, "plans", `${PLAN}.md`));
+
+      const invalidFact = await runPlan(world, { operation, ...invalid });
+      expect(invalidFact).toMatchObject({ status: "refused", code: "coordination.invalid-input" });
+      if (invalidFact.status !== "refused") throw new Error(`expected refused, got ${invalidFact.status}`);
+      expect(invalidFact.message).toContain("request.workflow.options");
+      expect(invalidFact.message).toContain(fragment);
+      expect(invalidFact.details?.recovery).toContain("--operation");
+      expect(await workflowIds(world.harness)).toEqual([PLAN]);
+
+      expect((await runPlan(world, { operation })).status).toBe("ok");
+    }
+  });
+
+  test("a coded engine failure from the replay lookup keeps its own code and message", async () => {
     const world = await fixture();
-    const operation = "op-plan-run-invalid-fact";
+    const operation = "op-plan-run-coded-failure";
     expect((await runPlan(world, { operation })).status).toBe("ok");
     rmSync(join(world.harness, "plans", `${PLAN}.md`));
-
-    // see packages/commands/src/families/execution-entries.ts - The replay lookup's own validation refusal answers a retry
-    // that presents an invalid explicit fact; it is never folded into "absent" and reported as the document its intent
-    // came from.
-    const invalidFact = await runPlan(world, { operation, branchWork: "   " });
-    const message = invalidFact.status === "error" ? invalidFact.message : "";
-    expect(invalidFact).toMatchObject({ status: "error", code: "command.internal" });
-    expect(message).toContain("request.workflow.options");
-    expect(message).toContain("delivery branch");
+    await installCodedLookupProbe();
+    codedLookupThrow = { code: "store.busy", message: "the collaboration store is locked" };
+    let coded;
+    try {
+      coded = await runPlan(world, { operation });
+    } finally {
+      codedLookupThrow = undefined;
+    }
+    // see packages/commands/src/families/execution-entries.ts - Only the request contract's rejection earns the flag
+    // correction; a competing writer's code and message reach the caller as themselves.
+    expect(coded).toMatchObject({ status: "refused", code: "store.busy" });
+    if (coded.status !== "refused") throw new Error(`expected refused, got ${coded.status}`);
+    expect(coded.message).toContain("the collaboration store is locked");
+    expect(coded.details?.recovery).not.toContain("--delivery-kind");
+    expect(coded.details?.recovery).toContain("Wait for the reported condition to clear");
     expect(await workflowIds(world.harness)).toEqual([PLAN]);
 
     expect((await runPlan(world, { operation })).status).toBe("ok");
   });
 });
+
+type CodedLookupThrow = Readonly<{ code: string; message: string }>;
+let codedLookupThrow: CodedLookupThrow | undefined;
+let codedLookupProbe = false;
+/** see packages/commands/src/families/workflow.test.ts (installUncodedThrowProbe) - one coded engine failure into the replay lookup, so the family catch sees an error other than the request contract's own rejection. */
+async function installCodedLookupProbe(): Promise<void> {
+  if (codedLookupProbe) return;
+  // A static import binds before the patch, so the probe replaces the module after import; see packages/commands/src/families/workflow.test.ts (installUncodedThrowProbe).
+  const engine = await import("@mstar-harness/engine/workflow");
+  const real = engine.lookupRegistrationRetry;
+  mock.module("@mstar-harness/engine/workflow", () => ({
+    ...engine,
+    lookupRegistrationRetry: (...args: Parameters<typeof real>) => {
+      if (codedLookupThrow !== undefined) throw Object.assign(new Error(codedLookupThrow.message), { code: codedLookupThrow.code });
+      return real(...args);
+    },
+  }));
+  codedLookupProbe = true;
+}
 
 describe("plan.status reads one row and never picks the most recent workflow", () => {
   test("reads the plan row and its findings verdict", async () => {
