@@ -21,12 +21,12 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
-import { initializeStore, openStore, WORKFLOW_SNAPSHOT_FILE } from "@mstar-harness/engine/kernel";
-import type { ExecutionIdentity, ExecutionSessionRef, ExecutionToken, IntegrationMergeLease } from "@mstar-harness/engine/kernel";
+import { initializeStore, openStore } from "@mstar-harness/engine/kernel";
+import type { ExecutionIdentity, ExecutionSessionRef, ExecutionToken } from "@mstar-harness/engine/kernel";
 import { bindExecutionSession, createExecutionWorkflow, createFsStore, encodeExecutionSessionRef, executionContextFor, readExecutionState, setArtifactStore } from "@mstar-harness/engine/workflow";
 import { executeCommand, getPayloadSchema } from "../src/index.js";
 import type { CommandEnvelope, InvocationContext } from "../src/types.js";
@@ -167,21 +167,8 @@ const noncompliantWitnesses = [
 // ---------------------------------------------------------------------------
 
 const roots: string[] = [];
-const savedEnv = new Map<string, string | undefined>();
-
-function useEnv(values: Record<string, string>): void {
-  for (const [key, value] of Object.entries(values)) {
-    if (!savedEnv.has(key)) savedEnv.set(key, process.env[key]);
-    process.env[key] = value;
-  }
-}
 
 afterEach(() => {
-  for (const [key, value] of savedEnv) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
-  savedEnv.clear();
   setArtifactStore(undefined);
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
@@ -283,37 +270,6 @@ async function activeNotesContext(): Promise<{ root: string; harness: string; wo
   });
   const sessionRef = encodeExecutionSessionRef(bound.data as ExecutionSessionRef);
   return { root, harness, workflow, sessionId, sessionRef, context: testContext(root) };
-}
-
-
-function writeLeaseSnapshot(harness: string, workflowId: string, plans: unknown[]): void {
-  const workflowDir = join(harness, "workflows", workflowId);
-  mkdirSync(workflowDir, { recursive: true });
-  writeFileSync(join(workflowDir, WORKFLOW_SNAPSHOT_FILE), JSON.stringify({
-    schema_version: 1,
-    id: workflowId,
-    plans,
-  }));
-}
-
-/** The workflow snapshot carrying an integration merge lease (or a `null` tombstone). */
-function writeWorkflowSnapshotWithLease(harness: string, workflowId: string, integrationLease: Record<string, unknown> | null): void {
-  const workflowDir = join(harness, "workflows", workflowId);
-  mkdirSync(workflowDir, { recursive: true });
-  writeFileSync(join(workflowDir, WORKFLOW_SNAPSHOT_FILE), JSON.stringify({
-    schema_version: 1,
-    id: workflowId,
-    plans: [],
-    integration_merge_lease: integrationLease,
-  }));
-}
-
-function leaseContext(): { root: string; harness: string; context: InvocationContext } {
-  const root = mkdtempSync(join(tmpdir(), "bounded-lease-"));
-  roots.push(root);
-  const harness = join(root, ".mstar");
-  mkdirSync(harness, { recursive: true });
-  return { root, harness, context: testContext(root) };
 }
 
 // ---------------------------------------------------------------------------

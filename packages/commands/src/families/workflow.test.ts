@@ -112,16 +112,6 @@ function planRunInput(input: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
-/** The ok envelope's advisory payload; the envelope's data is opaque to this seat. */
-function warningsOf(envelope: CommandEnvelope<unknown>): string[] {
-  if (envelope.status !== "ok") throw new Error(`expected an ok envelope, got ${envelope.status}: ${envelope.message}`);
-  const { data } = envelope;
-  if (data === null || typeof data !== "object" || !("warnings" in data)) return [];
-  const { warnings } = data as { warnings: unknown };
-  if (!Array.isArray(warnings)) throw new Error("envelope data.warnings is not an array");
-  return warnings.map((warning) => String(warning));
-}
-
 /** Bind the registering identity as coordinator so the repair verb is admitted. */
 async function bind(harnessDir: string, workflow: string = WORKFLOW): Promise<void> {
   const authority = await readExecutionAuthority({ harnessDir }, { workflowId: workflow });
@@ -141,17 +131,6 @@ async function storedBranch(harnessDir: string): Promise<unknown> {
   const workflow = authority.data.workflows.find((entry) => entry.state.id === WORKFLOW);
   if (workflow === undefined) throw new Error("registered workflow was absent from the execution view");
   return workflow.state.branch;
-}
-
-function deliverAnchors(harnessDir: string, anchors: { base?: string; work?: string; target?: string }): Promise<CommandEnvelope<unknown>> {
-  return executeCommand("workflow.delivery-anchors", {
-    workflow: WORKFLOW,
-    ...(anchors.base === undefined ? {} : { branchBase: anchors.base }),
-    ...(anchors.work === undefined ? {} : { branchWork: anchors.work }),
-    ...(anchors.target === undefined ? {} : { branchTarget: anchors.target }),
-    reason: "anchor repair under test",
-    harness: harnessDir,
-  }, sessionContext());
 }
 
 /** see packages/engine/src/application/execution-coordination.ts (collaborationTarget) */
