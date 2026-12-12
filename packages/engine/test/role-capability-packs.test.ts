@@ -287,6 +287,19 @@ describe("canonical inventory and declarations", () => {
     expect(targets).not.toContain("mstar-sdd");
   });
 
+  test("preparing a standalone outcome loads goal checks without starting an iteration", () => {
+    const standalone = selectedClosure("project-manager", ["prepare"]);
+    const targets = standalone.map((row) => row.target);
+    expect(targets).toContain("mstar-phase-gates");
+    expect(targets).toContain("mstar-prepare");
+    expect(standalone.map((row) => row.chapter)).toContain("Goal checkpoints");
+    expect(targets).not.toContain("mstar-iteration");
+    expect(selectedClosure("project-manager", ["iteration", "prepare"]).map((row) => row.target)).toContain("mstar-prepare");
+    for (const trigger of ["iteration", "phase-gate", "dispatch", "acceptance"]) {
+      expect(selectedClosure("project-manager", [trigger]).map((row) => row.target)).not.toContain("mstar-prepare");
+    }
+  });
+
   test("PM first dispatch implies the route boundary and its dispatch contracts", () => {
     const closure = selectedClosure("project-manager", ["dispatch"]);
     const targets = closure.map((row) => row.target);

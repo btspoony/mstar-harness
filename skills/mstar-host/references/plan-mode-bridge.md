@@ -20,6 +20,8 @@ Include these three bootstrap steps first in the Plan-mode plan (such as `Create
 | `mirror-plan` | Write SSOT main plan | `{PLAN_DIR}/<plan-id>-<name>.md` with frontmatter, task checkboxes (`- [ ]`), and `Roadmap / deferred scope` when staged |
 | `spec-register` | Register in ACTIVE store | Workflow/plan rows via `mstar plan run` and prepared inputs via `mstar plan prepare` (after mirror plan exists) |
 
+For standalone development use `mstar-prepare` within these steps. Keep the trial and feedback in the same carrier; mirror them in the main plan when permitted. If writes or invokes are restricted, resume at the first missing decision or artifact after the host transition. Build alone confirms neither the goal nor the design. The iteration-only package and formal editing chain do not apply.
+
 ## Build and Exit resume contract
 
 Host **Build** / `ExitPlanMode` / `/plan` resolve switches from planning to Agent execution without replaying `/pm` or loading role skills automatically. Before any product-code edit on resume:

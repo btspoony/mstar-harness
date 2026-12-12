@@ -171,6 +171,7 @@ export const DIRECT_STARTUP_EXCLUSIONS: Readonly<Record<string, true>> = {
   "mstar-host": true,
   "mstar-dispatch-gates": true,
   "mstar-phase-gates": true,
+  "mstar-prepare": true,
 };
 
 /** Tokens that also satisfy another observable fact: a PR-review request
@@ -181,6 +182,7 @@ export const DIRECT_STARTUP_EXCLUSIONS: Readonly<Record<string, true>> = {
 export const TRIGGER_IMPLICATIONS: Readonly<Record<string, readonly string[]>> = {
   "pr-review": ["review-audit"],
   dispatch: ["route"],
+  prepare: ["phase-gate"],
 };
 
 /** Human-readable preset-selection semantics shared by the engine selector and

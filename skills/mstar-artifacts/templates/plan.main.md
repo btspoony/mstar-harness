@@ -42,7 +42,7 @@ status: Todo
 
 ## Architecture
 
-[2–3 sentences on how the change is built]
+[How the change is built. For development, include the trial or its source and applicable revision, feedback disposition and decision; link shared designs and explain this slice's differences. Record reused/rejected recall inputs or an honest empty result.]
 
 **Tech Stack:** [Key technologies]
 
@@ -60,7 +60,7 @@ One row per criterion: `ID` (stable, e.g. `AC-1`), `Contract revision` (the `goa
 
 | ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |
 |---|---|---|---|---|---|
-| AC-1 | r1 | G1 | test | N/A | The example surface renders and its scoped test passes. |
+| AC-1 | r1 | G1 | test | N/A | After replaying a timed-out export with the same request key, exactly one file remains and both attempts resolve to its identity. |
 
 ## Engine lifecycle
 
