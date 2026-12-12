@@ -65,8 +65,8 @@ generated_at: <ISO-8601 date-time, e.g. 2026-11-26T08:00:00Z>
 - Review cwd (verified): <actual checkout root>
 
 ## Acceptance Criteria (AC → evidence → result)
-| AC | evidence | result | applicability and gaps |
-| --- | --- | --- | --- |
+| AC | goal items | task(s) | evidence | result | applicability and gaps |
+| --- | --- | --- | --- | --- | --- |
 
 ## QC and issue dispositions
 ## Reused evidence / newly executed checks
@@ -75,7 +75,7 @@ generated_at: <ISO-8601 date-time, e.g. 2026-11-26T08:00:00Z>
 ## Acceptance decision
 ```
 
-Map every required AC honestly. `report-only` is a delivery kind, not an acceptance mode: PM accepts the scoped specialist report against its criteria and registered completion policy. An advisory filename alone confers no pass or Done authority.
+Map every required AC honestly: take `goal items` and the evidence type from the criterion's plan row, `task(s)` from the tasks whose `Satisfies:` line names the criterion, and `result` from the actual evidence/result the named record carries, never from a re-reading of prose. A contract or prototype comparison belongs to the evidence record that produces it; this report does not ask for one ahead of that producer. `report-only` is a delivery kind, not an acceptance mode: PM accepts the scoped specialist report against its criteria and registered completion policy. An advisory filename alone confers no pass or Done authority.
 
 ## Public completion and recovery
 

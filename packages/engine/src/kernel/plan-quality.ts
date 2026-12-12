@@ -12,6 +12,7 @@ import {
   type JsonObject,
 } from "./document-frontmatter.js";
 import { validateDocumentFrontmatterExtraction } from "./document-schema.js";
+import { cellText, compassTable, type TableSeparator } from "./markdown-table.js";
 
 function violation(severity: Severity, code: string, message: string, fix?: string): ValidationResult {
   return { ok: false, severity, code, message, fix };
@@ -153,10 +154,10 @@ function visibleMarkdown(line: string, inComment: boolean): { text: string; inCo
  * character at least as many times as the opening run and carries no info string; a shorter run or the other marker is
  * literal text inside the fence, so a nested example cannot close the fence that contains it. */
 function closesFence(line: string, fence: { marker: string; length: number }): boolean {
-  const text = line.trim();
-  let run = 0;
-  while (text[run] === fence.marker) run++;
-  return run >= fence.length && text.slice(run).trim() === "";
+  // see docs/knowledge/conventions/plan-frontmatter-declarations.md - A closing fence is indented at most three
+  // spaces: four make an indented code block, whose marker is content.
+  const run = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
+  return run !== undefined && run[0] === fence.marker && run.length >= fence.length;
 }
 
 /** see skills/mstar-coding-behavior/references/comments.md - The heading one visible Markdown line states: its ATX level and text,
@@ -168,17 +169,17 @@ function atxHeading(text: string): { level: number; name: string } | null {
   return name === "" ? null : { level: match[1]!.length, name };
 }
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One `## Goal Contract` section carrying the six parts,
- * visible in source order: a fence delimiter counts only outside a comment and outside the opposing fence, a fence hides
- * its lines, a comment delimiter inside a real fence is literal, and a four-space or tab indented code line is a sample
- * rather than stated content. One pass keeps these states from bleeding into each other, so neither a fenced, commented
- * nor indented example satisfies the check and none of them hides a visible contract.
- * `visible` keeps one entry per `body` line, so `body[index].line` still names the source line. */
-function goalContractSectionViolations(body: ReadonlyArray<{ line: number; text: string }>): ValidationResult[] {
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One visible-text entry per body line, in source order:
+ * a fence delimiter counts only outside a comment and outside the opposing fence, a fence hides its lines, a comment
+ * delimiter inside a real fence is literal, and a four-space or tab indented code line is a sample rather than stated
+ * content. One pass keeps these states from bleeding into each other, so neither a fenced, commented nor indented
+ * example satisfies a check and none of them hides a visible one. Index alignment keeps `body[index].line` naming the
+ * source line. */
+function visibleBodyLines(body: ReadonlyArray<{ line: number; text: string }>): string[] {
   const visible: string[] = [];
   let inComment = false;
   let fence: { marker: string; length: number } | null = null;
-  let inIndented = false;
+  let inIndentedCode = false;
   let paragraphOpen = false;
   for (const item of body) {
     if (fence !== null) {
@@ -187,36 +188,57 @@ function goalContractSectionViolations(body: ReadonlyArray<{ line: number; text:
       paragraphOpen = false;
       continue;
     }
-    if (inIndented) {
-      if (item.text.trim() === "" || /^(?: {4,}|\t)/.test(item.text)) {
+    const blank = item.text.trim() === "";
+    const indented = /^(?: {4,}|\t)/.test(item.text);
+    // see docs/knowledge/conventions/plan-frontmatter-declarations.md - Four columns of indent open an indented
+    // code block: its lines are content and it ends at the first line indented less, so its `## Task N` is no heading.
+    if (inIndentedCode) {
+      if (blank || indented) {
         visible.push("");
         continue;
       }
-      inIndented = false;
+      inIndentedCode = false;
+    }
+    if (!inComment) {
+      if (blank) {
+        visible.push("");
+        paragraphOpen = false;
+        continue;
+      }
+      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - An indented line opens code only outside an
+      // open paragraph, because Markdown continues a paragraph instead of opening code. A list item stays prose at any
+      // depth: a nested plan list is content the part states, not a sample.
+      if (indented && !paragraphOpen && !/^(?:[-*+]|\d+[.)])\s/.test(item.text.trim())) {
+        inIndentedCode = true;
+        visible.push("");
+        continue;
+      }
     }
     const scanned = visibleMarkdown(item.text, inComment);
-    const text = scanned.text.trim();
-    const opening = /^(`{3,}|~{3,})/.exec(text)?.[0] ?? null;
-    if (opening !== null) {
-      fence = { marker: opening[0]!, length: opening.length };
+    // see docs/knowledge/conventions/plan-frontmatter-declarations.md - An opener is indented at most three spaces;
+    // four are an indented code block, so its marker neither opens nor closes a fence.
+    const opener = /^ {0,3}(`{3,}|~{3,})/.exec(scanned.text)?.[1];
+    if (opener !== undefined) {
+      fence = { marker: opener[0]!, length: opener.length };
       inComment = false;
       visible.push("");
       paragraphOpen = false;
       continue;
     }
-    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - An indented line opens code only outside a
-    // comment and outside a paragraph, because Markdown continues an open paragraph instead of opening code. A list
-    // item stays prose at any depth: a nested plan list is content the part states, not a sample.
-    if (!inComment && text !== "" && !paragraphOpen && /^(?: {4,}|\t)/.test(item.text) && !/^(?:[-*+]|\d+[.)])\s/.test(text)) {
-      inIndented = true;
-      visible.push("");
-      paragraphOpen = false;
-      continue;
-    }
     inComment = scanned.inComment;
+    const text = scanned.text.trim();
     visible.push(text);
     paragraphOpen = text !== "" && atxHeading(text) === null;
   }
+  return visible;
+}
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One `## Goal Contract` section carrying the six parts,
+ * visible in source order; the scanner is shared with criterion trace so both read the same visible text. */
+function goalContractSectionViolations(
+  body: ReadonlyArray<{ line: number; text: string }>,
+  visible: readonly string[],
+): ValidationResult[] {
   const sectionStarts = visible.flatMap((text, index) => {
     const heading = atxHeading(text);
     return heading !== null && heading.level === 2 && heading.name === "Goal Contract" ? [index] : [];
@@ -308,6 +330,364 @@ function goalContractSectionViolations(body: ReadonlyArray<{ line: number; text:
   return violations;
 }
 
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The six criterion columns, in order; the header is
+ * identified by name so a reworded or reordered column is a malformed table, never a silent column shift. */
+const TRACE_COLUMNS = ["ID", "Contract revision", "Goal items", "Evidence type", "Prototype revision", "Definition"] as const;
+const TRACE_COLUMN_LIST = TRACE_COLUMNS.join(", ");
+const TRACE_SEPARATOR_ROW = `| ${TRACE_COLUMNS.map(() => "---").join(" | ")} |`;
+/** see https://spec.commonmark.org/0.31.2/#tables - A header alone is a
+ * paragraph of pipe-delimited text; the delimiter row is what makes it a table. */
+const TRACE_SEPARATOR_REFUSAL: Readonly<Record<Exclude<TableSeparator, "valid">, { message: string; fix: string }>> = {
+  missing: {
+    message: "## Acceptance Criteria header is followed by no separator row \u2014 a Markdown table needs a delimiter row directly below its header",
+    fix: `add the separator row ${TRACE_SEPARATOR_ROW} directly below the header`,
+  },
+  malformed: {
+    message: "## Acceptance Criteria separator row is malformed \u2014 every cell needs at least three dashes, like | --- |",
+    fix: `rewrite the separator row as ${TRACE_SEPARATOR_ROW}`,
+  },
+  "width-mismatch": {
+    message: `## Acceptance Criteria separator row has a different cell count than the header \u2014 a delimiter row carries one cell per column (${TRACE_COLUMNS.length})`,
+    fix: `rewrite the separator row as ${TRACE_SEPARATOR_ROW}`,
+  },
+};
+const TRACE_EVIDENCE_TYPES: Readonly<Record<string, true>> = {
+  test: true,
+  trace: true,
+  "screenshot/video": true,
+  "manual checklist": true,
+};
+const TRACE_EVIDENCE_LIST = "test, trace, screenshot/video, manual checklist";
+const TRACE_GOAL_PARTS: Readonly<Record<string, true>> = { "expected behavior change": true, "success signals": true };
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A goal item is DECLARED by its own list item,
+ * never by a prose mention, so "- **G2:** supersedes G1" declares G2 alone and a criterion can only map a declared id. */
+const TRACE_GOAL_DECLARATION_RE = /^(?:[-*+]|\d+[.)])\s+\*{0,2}G(\d+)(?![\w-])/;
+/** see packages/engine/src/domains/workflow/sdd.ts - Task recognition matches the SDD consumers' `^#+[ \t]+Task[ \t]+\d+`
+ * on the trimmed heading text: any number of leading `#` is a heading there, and the number run ends at the first
+ * non-digit, so `## Task 1_setup` is task 1 for SDD and a task block here. */
+const TRACE_TASK_HEADING_RE = /^#+[ \t]+Task[ \t]+\d+/;
+const TRACE_SATISFIES_RE = /^Satisfies:\s*(.*)$/;
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The goal items the contract enumerates in Expected
+ * behavior change and Success signals, numerically sorted for a deterministic report. `null` when no visible contract
+ * section exists: its own refusal owns the fix, and no goal universe means coverage cannot be judged. */
+function contractGoalItems(visible: readonly string[]): string[] | null {
+  const start = visible.findIndex((text) => {
+    const heading = atxHeading(text);
+    return heading !== null && heading.level === 2 && heading.name === "Goal Contract";
+  });
+  if (start < 0) return null;
+  const goals = new Set<string>();
+  let part = "";
+  for (const text of visible.slice(start + 1)) {
+    const heading = atxHeading(text);
+    if (heading !== null) {
+      if (heading.level <= 2) break;
+      if (heading.level === 3) part = heading.name.toLowerCase();
+      continue;
+    }
+    if (TRACE_GOAL_PARTS[part] !== true) continue;
+    const declared = TRACE_GOAL_DECLARATION_RE.exec(text);
+    if (declared !== null) goals.add(`G${declared[1]!}`);
+  }
+  return [...goals].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+}
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One task block's declared criteria, read from the
+ * visible `Satisfies:` line inside the block. A fenced or commented line is not a declaration. */
+export type PlanTaskBlock = { number: number; name: string; satisfies: string[] | null; start: number; end: number };
+
+/** The one visible trace of a plan's body: source lines numbered as the document's own, their visible Markdown text,
+ * and every task block in source order. Admission and every consumer that slices a task out of the same plan read this
+ * single parse, so an indented, commented or fenced declaration means the same thing to all of them.
+ * see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md */
+export type PlanTaskTrace = {
+  body: ReadonlyArray<{ line: number; text: string }>;
+  visible: readonly string[];
+  tasks: readonly PlanTaskBlock[];
+};
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Criterion trace over one plan text: the visible
+ * body it admits and the task blocks it traces. */
+export function planTaskTrace(planText: string): PlanTaskTrace {
+  const extraction = extractFrontmatterAndBody(planText);
+  // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md - The body opens after the front
+  // matter's closing fence, so the newline count before it is its 0-based line index.
+  const start = (planText.slice(0, planText.length - extraction.body.length).match(/\n/g) ?? []).length;
+  const texts = extraction.body.split(/\r?\n/);
+  // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md - The final record belongs to the
+  // closing newline, never to a line of its own.
+  if (texts.at(-1) === "") texts.pop();
+  const body = texts.map((text, index) => ({ line: start + index + 1, text }));
+  const visible = visibleBodyLines(body);
+  const tasks: PlanTaskBlock[] = [];
+  for (let index = 0; index < visible.length; index++) {
+    const line = visible[index]!;
+    if (!TRACE_TASK_HEADING_RE.test(line)) continue;
+    const name = atxHeading(line)?.name ?? line.replace(/^#+[ \t]+/, "").trim();
+    // see docs/knowledge/conventions/plan-frontmatter-declarations.md - A block ends where the next task begins, at
+    // whatever level that task heading is: SDD slices a brief the same way, so a nested heading opens no new task.
+    let end = index + 1;
+    while (end < visible.length && !TRACE_TASK_HEADING_RE.test(visible[end]!)) end++;
+    let satisfies: string[] | null = null;
+    for (let inner = index + 1; inner < end; inner++) {
+      const match = TRACE_SATISFIES_RE.exec(visible[inner]!);
+      if (match === null) continue;
+      satisfies = match[1]!
+        .split(",")
+        .map((id) => id.trim())
+        .filter((id) => id !== "");
+      break;
+    }
+    tasks.push({ number: Number(/[0-9]+/.exec(line)![0]), name, satisfies, start: index, end });
+  }
+  return { body, visible, tasks };
+}
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Criterion and task trace: every criterion row names
+ * the confirmed contract revision, at least one enumerated goal item and exactly one evidence type; every goal item is
+ * served by a criterion; every task names only declared criteria. A visible contract always owes an enumerated goal
+ * universe and a criterion table, so neither prose-only contract locks an untraced plan; only a plan with no contract
+ * section keeps the trace check inert, because that contract refusal owns the fix. */
+function goalTraceViolations(
+  trace: PlanTaskTrace,
+  frontmatter: string,
+): ValidationResult[] {
+  const goals = contractGoalItems(trace.visible);
+  if (goals === null) return [];
+  const table = compassTable(trace.visible, "Acceptance Criteria", trace.body.map((item) => item.text));
+  const tasks = trace.tasks;
+  const violations: ValidationResult[] = [];
+  let declaredRevision = "";
+  try {
+    const doc = parseDocumentFrontmatter(frontmatter, "plan");
+    if (typeof doc.goal_contract_revision === "string" && doc.goal_contract_revision.trim() !== "") {
+      declaredRevision = doc.goal_contract_revision;
+    }
+  } catch {
+    // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md - The schema refusal owns an unreadable fence.
+  }
+  const goalList = goals.join(", ");
+  const goalsDeclared = goals.length > 0;
+  if (!goalsDeclared) {
+    violations.push(
+      violation(
+        "high",
+        "lint.plan.trace.enumeration",
+        "## Goal Contract enumerates no goal item \u2014 every plan enumerates its goal items as G<N> list items in ### Expected behavior change or ### Success signals",
+        `list each goal item as "- G1: <outcome>" under ### Expected behavior change or ### Success signals`,
+      ),
+    );
+  }
+  const declaredIds = new Set<string>();
+  const covered = new Set<string>();
+  let headerValid = false;
+  if (table === null) {
+    violations.push(
+      violation(
+        "high",
+        "lint.plan.trace.table",
+        `missing the ## Acceptance Criteria table \u2014 criteria declare ${TRACE_COLUMN_LIST}`,
+        "add a ## Acceptance Criteria table with the six columns in order and one row per criterion",
+      ),
+    );
+  } else if (
+    table.header.length !== TRACE_COLUMNS.length ||
+    table.header.some((cell, index) => cellText(cell) !== TRACE_COLUMNS[index])
+  ) {
+    violations.push(
+      violation(
+        "high",
+        "lint.plan.trace.table",
+        `## Acceptance Criteria must carry exactly these six columns in order: ${TRACE_COLUMN_LIST} \u2014 found: ${table.header.map(cellText).join(", ") || "no header row"}`,
+        `rewrite the header as | ${TRACE_COLUMNS.join(" | ")} |`,
+      ),
+    );
+  } else if (table.separator !== "valid") {
+    // see https://spec.commonmark.org/0.31.2/#tables - The delimiter row is what makes the header a table; without it
+    // every reader sees a paragraph of pipe-delimited text.
+    const refusal = TRACE_SEPARATOR_REFUSAL[table.separator];
+    violations.push(violation("high", "lint.plan.trace.table", refusal.message, refusal.fix));
+  } else {
+    headerValid = true;
+    for (const [offset, cells] of table.rows.entries()) {
+      const row = offset + 2;
+      if (cells.length !== TRACE_COLUMNS.length) {
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.trace.table",
+            `criterion row ${row} has ${cells.length} cells \u2014 every row carries the six columns in order: ${TRACE_COLUMN_LIST}`,
+            "rewrite the row with one value per column",
+          ),
+        );
+        continue;
+      }
+      const id = cellText(cells[0]!);
+      const label = id === "" ? `criterion row ${row}` : `criterion ${id}`;
+      if (id === "") {
+        violations.push(
+          violation("high", "lint.plan.trace.criterion", `criterion row ${row} has no ID`, "give the criterion a stable id in the ID column"),
+        );
+      } else if (declaredIds.has(id)) {
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.trace.criterion",
+            `duplicate criterion id "${id}" \u2014 every criterion id is stable and unique`,
+            `merge the repeated "${id}" rows into one row or rename the second criterion`,
+          ),
+        );
+      } else {
+        declaredIds.add(id);
+      }
+      const revision = cellText(cells[1]!);
+      if (declaredRevision !== "" && revision !== declaredRevision) {
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.trace.revision",
+            `${label} declares contract revision "${revision}" but the plan declares "${declaredRevision}"`,
+            `set the ${label} Contract revision cell to "${declaredRevision}"`,
+          ),
+        );
+      }
+      const goalIds = cellText(cells[2]!)
+        .split(",")
+        .map((goal) => goal.trim())
+        .filter((goal) => goal !== "");
+      if (goalIds.length === 0) {
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.trace.goal",
+            `${label} names no goal item \u2014 every criterion serves at least one enumerated G<N>`,
+            `name the goal item the ${label} serves in its Goal items cell`,
+          ),
+        );
+      }
+      for (const goal of goalIds) {
+        // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - An empty enumeration is one root refusal:
+        // reporting each named goal as unknown would repeat it per row.
+        if (!goalsDeclared) continue;
+        if (!goals.includes(goal)) {
+          violations.push(
+            violation(
+              "high",
+              "lint.plan.trace.goal",
+              `${label} names unknown goal item "${goal}" \u2014 the Goal Contract enumerates ${goalList}`,
+              `use one of ${goalList}, or enumerate "${goal}" in the Goal Contract during Prepare`,
+            ),
+          );
+        } else {
+          covered.add(goal);
+        }
+      }
+      const evidence = cellText(cells[3]!);
+      if (evidence === "") {
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.trace.evidence",
+            `${label} has no evidence type \u2014 name exactly one of ${TRACE_EVIDENCE_LIST}`,
+            `name one evidence type for ${label}: ${TRACE_EVIDENCE_LIST}`,
+          ),
+        );
+      } else if (TRACE_EVIDENCE_TYPES[evidence] !== true) {
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.trace.evidence",
+            `${label} declares invalid evidence type "${evidence}" \u2014 the enum is exactly ${TRACE_EVIDENCE_LIST}`,
+            `replace "${evidence}" with one of ${TRACE_EVIDENCE_LIST}`,
+          ),
+        );
+      }
+      // see https://spec.commonmark.org/0.31.2/#code-spans - a code span keeps its contents verbatim, so a backtick-delimited space is a blank Definition too.
+      if (cellText(cells[5]!).trim() === "") {
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.trace.definition",
+            `${label} has no definition \u2014 the Definition column states the criterion prose`,
+            `write the ${label} prose in its Definition column`,
+          ),
+        );
+      }
+    }
+  }
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Coverage is judged only from a parsed table: a
+  // missing or malformed header is one table violation, not one uncovered goal per row.
+  if (headerValid) {
+    for (const goal of goals) {
+      if (covered.has(goal)) continue;
+      violations.push(
+        violation(
+          "high",
+          "lint.plan.trace.uncovered",
+          `goal item ${goal} has no criterion \u2014 every enumerated goal item is served by at least one criterion row`,
+          `add a criterion row serving ${goal}, or remove ${goal} from the Goal Contract during Prepare`,
+        ),
+      );
+    }
+  }
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A task number addresses exactly one block: a
+  // duplicate can be neither dispatched nor tracked as its own unit, so admission refuses it with both headings.
+  const seenTasks = new Map<number, PlanTaskBlock>();
+  for (const task of tasks) {
+    const first = seenTasks.get(task.number);
+    if (first === undefined) {
+      seenTasks.set(task.number, task);
+      continue;
+    }
+    violations.push(
+      violation(
+        "high",
+        "lint.plan.trace.task",
+        `Task ${task.number} is declared twice \u2014 "${first.name}" at line ${trace.body[first.start]!.line} and "${task.name}" at line ${trace.body[task.start]!.line}; one number cannot address both blocks`,
+        `renumber one of the two Task ${task.number} headings so every task number is unique`,
+      ),
+    );
+  }
+  for (const task of tasks) {
+    if (task.satisfies === null) {
+      violations.push(
+        violation(
+          "high",
+          "lint.plan.trace.task",
+          `task "${task.name}" has no Satisfies line \u2014 every task names the criteria it satisfies`,
+          `add "Satisfies: <criterion ids>" to task "${task.name}"`,
+        ),
+      );
+      continue;
+    }
+    if (task.satisfies.length === 0) {
+      violations.push(
+        violation(
+          "high",
+          "lint.plan.trace.task",
+          `task "${task.name}" names no criterion \u2014 every task names at least one criterion it satisfies`,
+          `name at least one declared criterion on the Satisfies line of task "${task.name}"`,
+        ),
+      );
+      continue;
+    }
+    if (!headerValid) continue;
+    for (const id of task.satisfies) {
+      if (declaredIds.has(id)) continue;
+      violations.push(
+        violation(
+          "high",
+          "lint.plan.trace.satisfies",
+          `task "${task.name}" names unknown criterion "${id}" \u2014 not declared in ## Acceptance Criteria`,
+          `declare "${id}" in ## Acceptance Criteria, or name a declared criterion on the task's Satisfies line`,
+        ),
+      );
+    }
+  }
+  return violations;
+}
+
 /** see skills/mstar-coding-behavior/references/comments.md - Strip inline code spans (backticks) so `...` / tokens inside code are
  * exempt — file lists like `src/{core,path,...}.ts` are legitimate. */
 function stripInlineCode(line: string): string {
@@ -365,27 +745,20 @@ export function planQualityBar(planText: string): PlanQualityResult {
       code: schemaViolation.code.replace(/^document\.frontmatter\./, "lint.plan.frontmatter."),
     });
   }
-  const lines = planText.split(/\r?\n/);
-  let start = 0;
-  if (extraction.fenced) {
-    const prefix = planText.slice(0, planText.length - extraction.body.length);
-    start = (prefix.match(/\n/g) ?? []).length;
-  }
+  const trace = planTaskTrace(planText);
   let inFence = false;
   // see skills/mstar-coding-behavior/references/comments.md - Body lines outside fences and frontmatter: the verification-set pass reads
   // only these, so a fenced example can neither add a surface nor supply a check.
   const bodyLines: string[] = [];
-  const bodySource: Array<{ line: number; text: string }> = [];
-  for (let i = start; i < lines.length; i++) {
-    const trimmed = lines[i].trim();
-    bodySource.push({ line: i + 1, text: lines[i] });
+  for (const { line, text } of trace.body) {
+    const trimmed = text.trim();
     if (/^```/.test(trimmed) || /^~~~/.test(trimmed)) {
       inFence = !inFence;
       continue;
     }
     if (inFence) continue;
-    bodyLines.push(lines[i]);
-    const stripped = stripInlineCode(lines[i]);
+    bodyLines.push(text);
+    const stripped = stripInlineCode(text);
  // see skills/mstar-coding-behavior/references/comments.md - Negation guard: "no TBD/placeholder/TODO" asserts absence (a mention
  // of the rule), not a placeholder. A negation word earlier in the same
  // segment (split at `(`/`[`/`{`/`.`/`;`/`,`/line start) suppresses the
@@ -418,13 +791,13 @@ export function planQualityBar(planText: string): PlanQualityResult {
       token = "...";
     }
     if (token !== null) {
-      const text = trimmed.length > 80 ? `${trimmed.slice(0, 77)}...` : trimmed;
-      findings.push({ token, line: i + 1, text });
+      const excerpt = trimmed.length > 80 ? `${trimmed.slice(0, 77)}...` : trimmed;
+      findings.push({ token, line, text: excerpt });
       violations.push(
         violation(
           "medium",
           "lint.plan-quality.placeholder",
-          `placeholder token "${token}" at line ${i + 1}: "${text}"`,
+          `placeholder token "${token}" at line ${line}: "${excerpt}"`,
           "replace the placeholder with concrete content before locking the plan (mstar-artifacts/references/plan-quality-bar.md; templates/plan.main.md placeholder scan)",
         ),
       );
@@ -434,7 +807,13 @@ export function planQualityBar(planText: string): PlanQualityResult {
   // revision must be the owner-confirmed one, and the body must carry the six
   // parts. An unfenced document is not a plan yet, so the schema refusal stands alone.
   if (extraction.fenced) {
-    violations.push(...goalContractRevisionViolations(extraction.frontmatter), ...goalContractSectionViolations(bodySource));
+    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Contract completeness and criterion trace read one
+    // visible-body scan, so a fenced example or hidden declaration can satisfy neither check.
+    violations.push(
+      ...goalContractRevisionViolations(extraction.frontmatter),
+      ...goalContractSectionViolations(trace.body, trace.visible),
+      ...goalTraceViolations(trace, extraction.frontmatter),
+    );
   }
   // see skills/mstar-coding-behavior/references/comments.md - Verification set: a Files entry on a mapped code surface must be paired
   // with the check that surface maps to, on a verification line. Only the

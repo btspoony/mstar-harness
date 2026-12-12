@@ -54,6 +54,7 @@ import {
   parseDocumentFrontmatter,
   type JsonObject,
 } from "../../kernel/document-frontmatter.js";
+import { cellText, compassTable, hasSectionName, type CompassTable } from "../../kernel/markdown-table.js";
 
 function violation(severity: Severity, code: string, message: string, fix?: string): ValidationResult {
   return { ok: false, severity, code, message, fix };
@@ -1382,65 +1383,6 @@ export function lintStrategySections(docText: string): GateResult {
   return { ok: violations.length === 0, violations };
 }
 
-/** One compass table: its header cells and data rows, in document order. A
- * separator row (`|---|---|`) is formatting, not a row.
- * see https://spec.commonmark.org/0.31.2/#tables */
-type CompassTable = { header: string[]; rows: string[][] };
-
-/** The table under the heading, not every pipe row until the next heading: a
- * later table in the same section is another document's example, never a row
- * of this one. Prose or blank lines may precede the table.
- * see https://spec.commonmark.org/0.31.2/ */
-function compassTable(lines: readonly string[], name: string): CompassTable | null {
-  const start = lines.findIndex((line) => line.trim().startsWith("## ") && hasSectionName([line.trim().slice(3).trim()], name));
-  if (start < 0) return null;
-  const rows: string[][] = [];
-  let started = false;
-  for (let index = start + 1; index < lines.length; index++) {
-    const line = lines[index]!.trim();
-    if (/^#{1,6}\s/.test(line)) break;
-    if (!line.startsWith("|")) {
-      if (started) break;
-      continue;
-    }
-    started = true;
-    const cells = rowCells(line);
-    if (cells.every((cell) => /^:?-{3,}:?$/.test(cell))) continue;
-    rows.push(cells);
-  }
-  const [header, ...data] = rows;
-  return { header: header ?? [], rows: data };
-}
-
-/** One table row's cells. `\|` is cell CONTENT — a display pipe in a name — not
- * a column separator, so a name cannot shift a neighbouring column's value.
- * see https://spec.commonmark.org/0.31.2/#tables */
-function rowCells(line: string): string[] {
-  return line
-    .replace(/^\|/, "")
-    .replace(/(?<!\\)\|$/, "")
-    .split(/(?<!\\)\|/)
-    .map((cell) => cell.trim().replace(/\\\|/g, "|"));
-}
-
-/** A cell's comparable text: bold WRAPPING the whole cell is formatting, but a
- * code span's contents are literal once its backticks are gone (CommonMark
- * keeps them verbatim, spaces included), so `_p1_`, `**p1**` and `p1` stay
- * distinct ids.
- * see https://spec.commonmark.org/0.31.2/#code-spans */
-function cellText(cell: string): string {
-  let text = cell.trim();
-  const code = /^(`+)(.*)\1$/s;
-  const bold = /^\*\*(.*)\*\*$/s;
-  for (;;) {
-    const codeMatch = code.exec(text);
-    if (codeMatch !== null) return codeMatch[2]!;
-    const boldMatch = bold.exec(text);
-    if (boldMatch === null) return text;
-    text = boldMatch[1]!.trim();
-  }
-}
-
 /** Index of the named column, or -1. Every consumed column is identified by
  * NAME: a reworded or missing header is a malformed table, never a licence to
  * read a neighbouring column's value as this one.
@@ -1722,13 +1664,6 @@ function sectionNames(text: string): string[] {
   return unfencedLines(text)
     .filter((line) => line.startsWith("## "))
     .map((line) => line.slice(3).trim());
-}
-
-/** see skills/mstar-coding-behavior/references/comments.md - `^## <Name>` against a required or banned name: the character after the
- * name is not a word character, so `## Scope: x` counts while `## Scopes`
- * does not. */
-function hasSectionName(headings: readonly string[], name: string): boolean {
-  return headings.some((heading) => heading.startsWith(name) && !/\w/.test(heading.charAt(name.length)));
 }
 
 /**

@@ -28,6 +28,7 @@ Read `mstar-harness-core` first on `lead`/`standard` startup. `{PLAN_DIR}` and p
 - **`plan`** — 技术方案、长期目标状态、模块边界/接口契约、风险与回滚点、验证计划。
   - **意图门禁**：锁 plan 前须能书面写清**真实目标 / 成功判据 / 非目标**三项；否则 Prepare 未通过。
   - **Goal Contract（锁 plan 前）**：正文一个 `## Goal Contract` 覆盖 Goal / Target users / Expected behavior change / Non-goals / Success signals / Assumptions 六部分且每部分有可见内容；front matter 写 `goal_contract_revision`、owner 确认的 `goal_contract_confirmed_revision`、`goal_contract_confirmation: owner-confirmed` 与 `goal_contract_confirmed_at`。只有五个部分归 owner 确认——Goal / Target users / Expected behavior change / Non-goals / Success signals：其一变化推进 revision 并须重新取得 owner 确认；Assumptions 是作者推断，仅改它不推进 revision、也不需要重新确认。两个 revision 不等即 stale、锁前拒绝；判据 → **`mstar-artifacts/references/plan-quality-bar.md`** item 1。
+  - **Criterion/任务 trace（锁 plan 前）**：正文 `## Acceptance Criteria` 必须是六列表格 `ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition`；每行重复 `goal_contract_revision`、至少关联一个在 Expected behavior change 或 Success signals 中以 `- G<N>: …` 列出的 goal item，并只声明一个 evidence type（`test`、`trace`、`screenshot/video`、`manual checklist`）；每个 task 在 Files 之后写 `Satisfies: <criterion ids>`。未溯源的 criterion、无 criterion 覆盖的 goal item、缺失或非法 evidence type、无 `Satisfies` 的 task 均拒绝锁 plan，报出受影响 id 与修正；判据 → **`mstar-artifacts/references/plan-quality-bar.md`** item 1。
   - **长期方案优先**：默认先设计目标状态，再裁剪本轮可交付切片；不得以“临时方案 / 混合方案 / 以后再说”替代目标设计。
   - **Durable Roadmap Gate**：若本轮只做部分范围，plan 必须写明 roadmap（批次、依赖、暂缓项、owner/触发条件、最终完成定义）。只有一句“后续再做 / next plan”视为未通过 plan gate。
   - **Recall receipt（锁 plan 前）**：记录相关 knowledge/research 输入——复用与被否决策一并注明；无适用输入时**如实记空**。不做全库扫描、不发明知识；收据缺失不进入 plan lock。语义 → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`。
@@ -98,6 +99,7 @@ per-plan Done 是 per-plan 的闭环终点；compound 是每个 **development pl
 11. 每个任务是否满足容量判据：声明 Effort band、单轮闭合其 Files 与验证门、写明 split point（Task shape / session fit → `mstar-artifacts/references/plan-quality-bar.md` item 7）？
 12. 含 frontend 交付面的 plan 是否带 owner 确认的 `ui_verification_mode`（非前端写 `N/A`）？
 13. plan 是否带完整、owner 已确认且两个 revision 一致的 `## Goal Contract`？
+14. 每条 criterion 是否带 contract revision、至少一个 goal item 与单一 evidence type，且每个 task 都写 `Satisfies`？
 
 **任一项为「否」时，`Gate decision` 必须是 `blocked`**。
 

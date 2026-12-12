@@ -53,6 +53,7 @@ import {
 import { HarnessRootRetiredError } from "../src/kernel/path.js";
 import { DocumentFrontmatterError, extractFrontmatterAndBody, parseDocumentFrontmatterEntries } from "../src/kernel/document-frontmatter.js";
 import { validateDocumentFrontmatter } from "../src/kernel/document-schema.js";
+import { planQualityBar } from "../src/kernel/plan-quality.js";
 import { planFrontMatter } from "../src/plan-frontmatter.test-support.js";
 
 const MSTAR_CONTROL_ROOT = "MSTAR_CONTROL_ROOT";
@@ -616,6 +617,31 @@ describe("taskBrief — task brief extraction (SKILL.md § Per-task loop + § CL
     }
   });
 
+  // see skills/mstar-sdd/references/file-handoffs.md - A brief addresses exactly one task, so a duplicated number is
+  // refused with both headings and the renumbering correction instead of silently handing off the first block.
+  test("a number two task blocks declare is refused naming both headings without writing", () => {
+    const out = tmpRoot("sdd-brief-");
+    try {
+      const plan = join(out, "duplicate-plan.md");
+      writeFileSync(
+        plan,
+        planFrontMatter(
+          "duplicate-plan",
+          "### Task 1: first\n\nSatisfies: AC-1\n\n### Task 1: second\n\nSatisfies: AC-2\n",
+        ),
+      );
+      const file = join(out, "task-1-brief.md");
+      const err = errOf(() => taskBrief(plan, 1, file));
+      expect(err.exitCode).toBe(1);
+      expect(err.message).toContain('"Task 1: first"');
+      expect(err.message).toContain('"Task 1: second"');
+      expect(err.message).toContain("renumber");
+      expect(existsSync(file)).toBe(false);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+
   test("default out path uses SDD_DIR/task-N-brief.md and creates SDD_DIR", () => {
     const out = tmpRoot("sdd-brief-");
     try {
@@ -644,6 +670,8 @@ describe("taskBrief — brief front matter (plan_id / task / files)", () => {
     "**Files:**",
     "- Create: `src/one.ts`",
     "",
+    "Satisfies: GC-1",
+    "",
     "### Task 2: second",
     "",
     "**Files:**",
@@ -651,6 +679,8 @@ describe("taskBrief — brief front matter (plan_id / task / files)", () => {
     "- Modify: `src/a.ts` (only `taskBrief`)",
     "- Create: `src/b.ts`",
     "- Check: `not-a-file.md`",
+    "",
+    "Satisfies: GC-1, GC-2",
     "",
     "A fenced example is not an ownership entry:",
     "",
@@ -662,6 +692,8 @@ describe("taskBrief — brief front matter (plan_id / task / files)", () => {
     "Body of task two.",
     "",
     "### Task 3: third",
+    "",
+    "Satisfies: GC-2",
     "",
     "No file entries in this task.",
     "",
@@ -725,6 +757,8 @@ describe("taskBrief — brief front matter (plan_id / task / files)", () => {
       "**Files:**",
       "- Create: `src/real.ts`",
       "",
+      "Satisfies: GC-1",
+      "",
       "~~~text",
       "- Modify: `src/quoted.ts`",
       "### Task 2: quoted heading",
@@ -756,6 +790,8 @@ describe("taskBrief — brief front matter (plan_id / task / files)", () => {
     const body = [
       "### Task 1: only",
       "",
+      "Satisfies: GC-1",
+      "",
       "    ```text",
       "    - Create: `src/sample.ts`",
       "",
@@ -765,6 +801,8 @@ describe("taskBrief — brief front matter (plan_id / task / files)", () => {
       "",
       "**Files:**",
       "- Create: `src/two.ts`",
+      "",
+      "Satisfies: GC-1",
       "",
       "Body of task two.",
       "",
@@ -790,12 +828,16 @@ describe("taskBrief — brief front matter (plan_id / task / files)", () => {
     const body = [
       "### Task 1: only",
       "",
+      "Satisfies: GC-1",
+      "",
       "    ~~~text",
       "    ### Task 2: quoted heading",
       "",
       "Body of task one.",
       "",
       "### Task 2: real",
+      "",
+      "Satisfies: GC-1",
       "",
       "Body of task two.",
       "",
@@ -866,7 +908,9 @@ describe("taskBrief — brief front matter (plan_id / task / files)", () => {
   });
 
   test("a plan_id that reads as another scalar shape round-trips as its own text", () => {
-    const { dir, plan } = writePlan(`---\nplan_id: "null"\n---\n\n### Task 1: only\n\n- [ ] step\n`);
+    const { dir, plan } = writePlan(
+      `---\nplan_id: "null"\ngoal_contract_revision: r1\n---\n\n### Task 1: only\n\nSatisfies: GC-1\n\n- [ ] step\n`,
+    );
     try {
       const file = join(dir, "task-1-brief.md");
       taskBrief(plan, 1, file);
@@ -880,7 +924,7 @@ describe("taskBrief — brief front matter (plan_id / task / files)", () => {
   });
 
   test("a file entry the reader would decode as a flow array stays its own path", () => {
-    const body = "### Task 1: only\n\n- Modify: `[draft].md`\n";
+    const body = "### Task 1: only\n\nSatisfies: GC-1\n\n- Modify: `[draft].md`\n";
     const { dir, plan } = writePlan(planFrontMatter("plan-brief-fixture", body));
     try {
       const file = join(dir, "task-1-brief.md");
@@ -902,6 +946,170 @@ describe("taskBrief — brief front matter (plan_id / task / files)", () => {
       const file = join(dir, "task-1-brief.md");
       const err = errOf(() => taskBrief(plan, 1, file));
       expect(err.exitCode).toBe(3);
+      expect(existsSync(file)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // see skills/mstar-sdd/references/file-handoffs.md - the brief carries the
+  // plan's confirmed contract revision and the criterion ids its task names.
+  test("the brief inherits the plan's contract revision and the task's Satisfies ids", () => {
+    const { dir, plan } = writePlan();
+    try {
+      const file = join(dir, "task-2-brief.md");
+      taskBrief(plan, 2, file);
+      const content = readFileSync(file, "utf8");
+      const { header } = splitBrief(content);
+      expect(header.get("goal_contract_revision")).toBe("r1");
+      expect(header.get("satisfies")).toEqual(["GC-1", "GC-2"]);
+      expect(validateDocumentFrontmatter("sdd-brief", content, "task-2-brief").ok).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a task without a Satisfies line is refused before any write, naming the task", () => {
+    const { dir, plan } = writePlan(planFrontMatter("plan-brief-fixture", "### Task 1: untraced\n\n- [ ] step\n"));
+    try {
+      const file = join(dir, "task-1-brief.md");
+      const err = errOf(() => taskBrief(plan, 1, file));
+      expect(err.exitCode).toBe(1);
+      expect(err.message).toContain("task 1");
+      expect(err.message).toContain("Satisfies:");
+      expect(existsSync(file)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // see packages/engine/src/kernel/plan-quality.ts - the brief reads the same visible trace as plan admission.
+  test("an indented Satisfies line declares the ids admission reads", () => {
+    const body = ["### Task 1: indented", "", "  Satisfies: GC-1, GC-2", "", "- [ ] step", ""].join("\n");
+    const { dir, plan } = writePlan(planFrontMatter("plan-brief-fixture", body));
+    try {
+      const file = join(dir, "task-1-brief.md");
+      taskBrief(plan, 1, file);
+      const { header } = splitBrief(readFileSync(file, "utf8"));
+      expect(header.get("satisfies")).toEqual(["GC-1", "GC-2"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("an HTML comment after the ids is not part of an id", () => {
+    const body = ["### Task 1: annotated", "", "Satisfies: GC-1 <!-- the criterion this task serves -->", "", "- [ ] step", ""].join("\n");
+    const { dir, plan } = writePlan(planFrontMatter("plan-brief-fixture", body));
+    try {
+      const file = join(dir, "task-1-brief.md");
+      taskBrief(plan, 1, file);
+      const { header } = splitBrief(readFileSync(file, "utf8"));
+      expect(header.get("satisfies")).toEqual(["GC-1"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a commented-out earlier Satisfies line declares nothing", () => {
+    const body = [
+      "### Task 1: commented out",
+      "",
+      "<!--",
+      "Satisfies: GC-9",
+      "-->",
+      "Satisfies: GC-1",
+      "",
+      "- [ ] step",
+      "",
+    ].join("\n");
+    const { dir, plan } = writePlan(planFrontMatter("plan-brief-fixture", body));
+    try {
+      const file = join(dir, "task-1-brief.md");
+      taskBrief(plan, 1, file);
+      const { header } = splitBrief(readFileSync(file, "utf8"));
+      expect(header.get("satisfies")).toEqual(["GC-1"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - the brief's ids are exactly the admitted ones.
+  test("an admitted plan's brief carries the criteria admission read", () => {
+    const contract = [
+      "## Goal Contract",
+      "",
+      "### Goal",
+      "",
+      "One brief trace.",
+      "",
+      "### Target users",
+      "",
+      "Plan authors.",
+      "",
+      "### Expected behavior change",
+      "",
+      "- G1: an inline comment never joins a criterion id.",
+      "",
+      "### Non-goals",
+      "",
+      "Nothing past the trace.",
+      "",
+      "### Success signals",
+      "",
+      "- G1: admission and the brief name the same id.",
+      "",
+      "### Assumptions",
+      "",
+      "The trace parser stays shared.",
+      "",
+      "## Acceptance Criteria",
+      "",
+      "| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |",
+      "|---|---|---|---|---|---|",
+      "| AC-1 | r1 | G1 | test | N/A | The brief carries the admitted id. |",
+      "",
+    ].join("\n");
+    const body = `${contract}\n### Task 1: annotated\n\nSatisfies: AC-1 <!-- the criterion this task serves -->\n\n- [ ] step\n`;
+    const admitted = planFrontMatter("plan-brief-fixture", body, { goal_contract: "" });
+    const { dir, plan } = writePlan(admitted);
+    try {
+      expect(planQualityBar(admitted).violations).toEqual([]);
+      const file = join(dir, "task-1-brief.md");
+      taskBrief(plan, 1, file);
+      const { header } = splitBrief(readFileSync(file, "utf8"));
+      expect(header.get("satisfies")).toEqual(["AC-1"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a task whose only Satisfies line is fenced declares none", () => {
+    const body = ["### Task 1: quoted", "", "```text", "Satisfies: GC-1", "```", "", "- [ ] step", ""].join("\n");
+    const { dir, plan } = writePlan(planFrontMatter("plan-brief-fixture", body));
+    try {
+      const file = join(dir, "task-1-brief.md");
+      const err = errOf(() => taskBrief(plan, 1, file));
+      expect(err.exitCode).toBe(1);
+      expect(err.message).toContain("Satisfies:");
+      expect(existsSync(file)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a plan without goal_contract_revision is refused before any write", () => {
+    const { dir, plan } = writePlan(
+      "---\nplan_id: plan-brief-fixture\n---\n\n### Task 1: only\n\nSatisfies: GC-1\n\n- [ ] step\n",
+    );
+    try {
+      const file = join(dir, "task-1-brief.md");
+      const sddDir = join(dir, "missing", "sdd");
+      withEnv(SDD_DIR, sddDir, () => {
+        const err = errOf(() => taskBrief(plan, 1));
+        expect(err.exitCode).toBe(1);
+        expect(err.message).toContain("goal_contract_revision");
+        expect(existsSync(sddDir)).toBe(false);
+      });
       expect(existsSync(file)).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -1182,7 +1390,7 @@ function executionFixture(root: string, opts: { nested?: boolean; nestedHarness?
   // the title authority (the registration calls declare that same title).
   writeFileSync(
     planFile,
-    planFrontMatter(PLAN_ID, "# Plan\n\n## Task 1\n\n- implement\n"),
+    planFrontMatter(PLAN_ID, "# Plan\n\n## Task 1\n\nSatisfies: GC-1\n\n- implement\n"),
   );
   const sddDir = join(harnessDir, "sdd", PLAN_ID);
   mkdirSync(sddDir, { recursive: true });
