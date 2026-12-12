@@ -52,6 +52,7 @@ import {
   lintSpecsDoc,
   lintSpecsTree,
   lintStrategySections,
+  planEvidenceBaselines,
   planQualityBar,
   sourceDialect,
 } from "../src/domains/lint/lint.js";
@@ -1551,6 +1552,33 @@ Check result: exit 0; the changed rule and referenced boundary are present.
     expect(assertSddTddTriple(scenarioBlock)).toEqual({ ok: true, violations: [] });
   });
 
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Only visual-e2e owes capture records, so a
+  // nonvisual plan (even one carrying a prototype design baseline) leaves its report's incidental Scenario prose
+  // alone; the same text still refuses without a plan.
+  test.each(["unit-lint", "N/A"])("a %s plan scopes the scenario record check away", (uiVerificationMode) => {
+    const prose = "## Task 1 report\nScenario: first paint looked right.\n";
+    expect(
+      assertSddTddTriple(prose, { contractRevision: "r1", prototypeRevision: "p1", prototypeConfirmed: true, uiVerificationMode }),
+    ).toEqual({ ok: true, violations: [] });
+    expect(assertSddTddTriple(prose).violations.map((v) => v.code)).toContain("lint.sdd-evidence.scenario-criterion");
+  });
+
+  test("a visual-e2e plan still validates every scenario block", () => {
+    const incomplete = scenarioBlock.split("\n").filter((line) => !line.startsWith("Contract result:")).join("\n");
+    const result = assertSddTddTriple(incomplete, { contractRevision: "r1", prototypeRevision: "p1", prototypeConfirmed: true, uiVerificationMode: "visual-e2e" });
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-contract-result"]);
+  });
+
+  test("planEvidenceBaselines carries the declared ui verification mode", () => {
+    const plan = planFrontMatter("20991231-example-plan", "# Plan\n", {
+      ui_verification_mode: "unit-lint",
+      ui_verification_confirmation: "owner-confirmed",
+      prototype_revision: "p1",
+      prototype_confirmation: "owner-confirmed",
+    });
+    expect(planEvidenceBaselines(plan)?.uiVerificationMode).toBe("unit-lint");
+  });
+
   test("`missing` is not a named baseline in any of the three baseline fields", () => {
     for (const field of ["Criterion", "Contract revision", "Prototype revision"]) {
       const report = scenarioBlock.split("\n").map((line) => (line.startsWith(`${field}:`) ? `${field}: missing` : line)).join("\n");
@@ -2507,7 +2535,7 @@ The frontmatter reader stays the admission seam.
         prototype_confirmation: "owner-confirmed",
       });
       expect(emptyRevision).toMatch(/^prototype_revision: *$/m);
-      expect(planQualityBar(emptyRevision).violations.map((v) => v.code)).toContain("lint.plan.frontmatter.missing");
+      expect(planQualityBar(emptyRevision).violations.map((v) => v.code)).toContain("lint.plan.frontmatter.invalid");
 
       const invalidConfirmation = planFrontMatter("20991231-example-plan", "# Plan\n", {
         ui_verification_mode: mode,
@@ -2527,6 +2555,35 @@ The frontmatter reader stays the admission seam.
       expect(emptyConfirmation).toMatch(/^prototype_confirmation: *$/m);
       expect(planQualityBar(emptyConfirmation).violations.map((v) => v.code)).toContain("lint.plan.frontmatter.missing");
     }
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The nonblank rule reaches direct
+  // planQualityBar callers through the shared schema pass: omission stays optional, a declared blank line refuses.
+  test.each(["N/A", "unit-lint"])("%s refuses an explicitly blank prototype revision", (mode) => {
+    for (const revision of ["", "   ", '""', '"   "']) {
+      const plan = planFrontMatter("20991231-example-plan", "# Plan\n", {
+        ui_verification_mode: mode,
+        ...(mode === "N/A" ? {} : { ui_verification_confirmation: "owner-confirmed" }),
+        prototype_revision: revision,
+        prototype_confirmation: "owner-confirmed",
+      });
+      const violation = planQualityBar(plan).violations.find((v) => v.code === "lint.plan.frontmatter.invalid");
+      expect(violation?.message).toContain("prototype_revision");
+    }
+  });
+
+  test("N/A without a prototype declaration stays admitted", () => {
+    expect(planQualityBar(planFrontMatter("20991231-example-plan", "# Plan\n", { ui_verification_mode: "N/A" })).violations).toEqual([]);
+  });
+
+  test.each(["N/A", "unit-lint"])("%s admits a quoted prototype revision id", (mode) => {
+    const plan = planFrontMatter("20991231-example-plan", "# Plan\n", {
+      ui_verification_mode: mode,
+      ...(mode === "N/A" ? {} : { ui_verification_confirmation: "owner-confirmed" }),
+      prototype_revision: '"1.10"',
+      prototype_confirmation: "owner-confirmed",
+    });
+    expect(planQualityBar(plan).violations).toEqual([]);
   });
 
   test("a nonvisual fixture emits the prototype overrides it is given and the gate judges them", () => {

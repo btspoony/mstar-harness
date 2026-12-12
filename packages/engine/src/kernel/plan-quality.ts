@@ -129,8 +129,10 @@ function goalContractRevisionViolations(frontmatter: string): ValidationResult[]
 
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The revisions a capture record is compared with, read from the plan's
  * front matter — the one declaration surface; `null` means that block is unreadable, so no baseline exists to compare.
- * A revision is a baseline only once the owner confirmed it, so the state travels with it. */
-export type PlanEvidenceBaselines = { contractRevision: string; prototypeRevision: string; prototypeConfirmed: boolean };
+ * A revision is a baseline only once the owner confirmed it, so the state travels with it. The declared mode travels
+ * too: only `visual-e2e` owes capture records, while a nonvisual plan may still declare a prototype design baseline.
+ * An omitted mode leaves `uiVerificationMode` undefined, and the record check keeps proving structure. */
+export type PlanEvidenceBaselines = { contractRevision: string; prototypeRevision: string; prototypeConfirmed: boolean; uiVerificationMode?: string };
 
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Report lint compares a scenario record with these values; without them the
  * same check proves structure only and cannot tell current evidence from stale. */
@@ -141,6 +143,7 @@ export function planEvidenceBaselines(planText: string): PlanEvidenceBaselines |
       contractRevision: typeof doc.goal_contract_revision === "string" ? doc.goal_contract_revision : "",
       prototypeRevision: typeof doc.prototype_revision === "string" ? doc.prototype_revision : "",
       prototypeConfirmed: doc.prototype_confirmation === "owner-confirmed",
+      uiVerificationMode: typeof doc.ui_verification_mode === "string" ? doc.ui_verification_mode : "",
     };
   } catch {
     return null;
@@ -831,6 +834,8 @@ export function planQualityBar(planText: string): PlanQualityResult {
   // stay the file's own (the body's start line is the newline count before
   // it, never a second fence search).
   // see docs/knowledge/conventions/plan-frontmatter-declarations.md
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - This shared pass also refuses a declared but
+  // blank prototype_revision under every mode, so a direct planQualityBar caller shares the schema's nonblank rule.
   for (const schemaViolation of validateDocumentFrontmatterExtraction("plan", extraction, "plan").violations) {
     violations.push({
       ...schemaViolation,
