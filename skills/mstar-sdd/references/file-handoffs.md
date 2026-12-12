@@ -68,7 +68,7 @@ Check result: <actual exit/result and observed output>
 
 ### Visual evidence (`ui_verification_mode: visual-e2e`)
 
-The plan's final task reports one block per plan-named scenario. The round keeps the `Verification mode` and evidence its own diff requires and never invents a fourth value; the blocks are additional evidence, and a block records capture facts plus its retained local artifact only — publishing them on the PR is the publisher's later phase, not this task's; a block and its artifact carry no secrets, credentials or personal data, an exclusion the canonical policy owns. Mode policy → **`mstar-phase-gates`** (frontend verification mode).
+The plan's final task reports one block per plan-named scenario. The round keeps the `Verification mode` and evidence its own diff requires and never invents a fourth value; the blocks are additional evidence, and a block records capture facts plus its retained local artifact only — publishing them on the PR is the publisher's later phase, not this task's; a block and its artifact carry no secrets, credentials or personal data, an exclusion the canonical policy owns. A plan declaring `unit-lint` or `N/A` reports no Scenario block and owes no capture; a `screenshot`/`video` criterion belongs only to `visual-e2e`, so one declared under either of those modes refuses plan lock instead. Mode policy → **`mstar-phase-gates`** (frontend verification mode).
 
 ```markdown
 Scenario: <scenario name from the plan's final task>

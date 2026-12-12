@@ -481,6 +481,7 @@ function goalTraceViolations(
   let declaredRevision = "";
   let declaredPrototype = "";
   let prototypeConfirmed = false;
+  let declaredMode = "";
   try {
     const doc = parseDocumentFrontmatter(frontmatter, "plan");
     if (typeof doc.goal_contract_revision === "string" && doc.goal_contract_revision.trim() !== "") {
@@ -490,6 +491,7 @@ function goalTraceViolations(
     // compared as text; a non-string declaration is the schema's refusal, never a coerced value.
     declaredPrototype = typeof doc.prototype_revision === "string" ? doc.prototype_revision.trim() : "";
     prototypeConfirmed = doc.prototype_confirmation === "owner-confirmed";
+    declaredMode = typeof doc.ui_verification_mode === "string" ? doc.ui_verification_mode : "";
   } catch {
     // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md - The schema refusal owns an unreadable fence.
   }
@@ -636,6 +638,19 @@ function goalTraceViolations(
         const prototype = cellText(cells[4]!);
         if (evidence === "screenshot/video") {
           visualRows += 1;
+          // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A capture exists only under the
+          // owner-confirmed visual-e2e mode; another declared mode owes no capture task, so the row refuses.
+          if (declaredMode !== "visual-e2e") {
+            const found = declaredMode === "" ? "(none)" : `"${declaredMode}"`;
+            violations.push(
+              violation(
+                "high",
+                "lint.plan.prototype.mode",
+                `${label} declares evidence type "screenshot/video" but ui_verification_mode is ${found} \u2014 a screenshot or video criterion is judged only under the owner-confirmed visual-e2e mode`,
+                `set ui_verification_mode: visual-e2e with ui_verification_confirmation: owner-confirmed and run the plan's local capture task, or change the ${label} evidence type to test, trace or manual checklist`,
+              ),
+            );
+          }
           if (declaredPrototype !== "" && prototype !== declaredPrototype) {
             violations.push(
               violation(

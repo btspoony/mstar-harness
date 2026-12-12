@@ -2359,8 +2359,9 @@ The frontmatter reader stays the admission seam.
   const TWO_GOALS = contract("G1 changes the outcome and G2 carries the handoff.", "- G1: it works.\n- G2: it hands off.");
   const ONE_GOAL = contract("G1 changes the outcome.", "- G1: it works.");
 
-  function tracePlan(body: string, declarations = TRACE_DECLARATIONS): string {
+  function tracePlan(body: string, declarations = TRACE_DECLARATIONS, mode = "N/A"): string {
     return planFrontMatter("20991231-example-plan", body, { execution: "inline", goal_contract: "" })
+      .replace(/^ui_verification_mode: N\/A$/m, `ui_verification_mode: ${mode}`)
       .replace(/^goal_contract_.*$\n?/gm, "")
       .replace("status: InProgress", `status: InProgress\n${declarations}`);
   }
@@ -2383,10 +2384,17 @@ The frontmatter reader stays the admission seam.
   /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A plan whose criterion declares
    * `screenshot/video` declares the confirmed prototype revision that criterion names. */
   const TRACE_DECLARATIONS = [GOAL_CONTRACT_DECLARATIONS, "prototype_revision: p1", "prototype_confirmation: owner-confirmed"].join("\n");
+  /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Only visual-e2e owes a capture, so it is the one
+   * mode that also declares the owner's mode confirmation. */
+  const VISUAL_DECLARATIONS = [TRACE_DECLARATIONS, "ui_verification_confirmation: owner-confirmed"].join("\n");
+
+  function visualTracePlan(body: string): string {
+    return tracePlan(body, VISUAL_DECLARATIONS, "visual-e2e");
+  }
 
   test("a six-column table with all four evidence types and traced tasks admits", () => {
     const body = `${TWO_GOALS}\n${table(VALID_ROWS)}\n## Tasks\n\n${task(1, "AC-1, AC-2")}\n${task(2, "AC-3, AC-4")}`;
-    expect(planQualityBar(tracePlan(body)).violations).toEqual([]);
+    expect(planQualityBar(visualTracePlan(body)).violations).toEqual([]);
   });
 
   test("a fenced criterion table satisfies nothing", () => {
@@ -2401,18 +2409,18 @@ The frontmatter reader stays the admission seam.
 
   test("a fenced malformed example neither adds a criterion nor violates", () => {
     const example = "\n```markdown\n| AC-9 | r9 | G9 | bogus | N/A | ignored |\n```\n";
-    expect(planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}${example}`)).violations).toEqual([]);
+    expect(planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}${example}`)).violations).toEqual([]);
   });
 
   test("a commented malformed row neither adds a row nor violates", () => {
     const rows = [...VALID_ROWS, "<!-- | AC-9 | r9 | G9 | bogus | N/A | ignored | -->"];
-    expect(planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`)).violations).toEqual([]);
+    expect(planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`)).violations).toEqual([]);
   });
 
   test("a commented Satisfies line does not trace the task", () => {
     const taskBlock = `### Task 1: Trace the gate\n\n**Effort:** XS\n\n<!--\nSatisfies: AC-1\n-->\n`;
     const body = `${TWO_GOALS}\n${table(VALID_ROWS)}\n## Tasks\n\n${taskBlock}`;
-    const result = planQualityBar(tracePlan(body));
+    const result = planQualityBar(visualTracePlan(body));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.task"]);
     expect(result.violations[0]!.message).toContain("Task 1");
   });
@@ -2471,7 +2479,7 @@ The frontmatter reader stays the admission seam.
   // see packages/engine/src/domains/workflow/sdd.ts (taskBrief) - Every admitted task is addressable by its number.
   test("two task blocks declaring one number refuse naming both headings", () => {
     const blocks = `### Task 1: first\n\nSatisfies: AC-1\n\n### Task 2: second\n\nSatisfies: AC-2\n\n### Task 1: again\n\nSatisfies: AC-3\n`;
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${blocks}`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${blocks}`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.task"]);
     expect(result.violations[0]!.message).toContain('"Task 1: first"');
     expect(result.violations[0]!.message).toContain('"Task 1: again"');
@@ -2541,14 +2549,14 @@ The frontmatter reader stays the admission seam.
 
   test("a duplicate criterion id refuses naming it", () => {
     const rows = VALID_ROWS.slice(0, 3).concat("| AC-1 | r1 | G2 | test | N/A | Repeated. |");
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.criterion"]);
     expect(result.violations[0]!.message).toContain("AC-1");
   });
 
   test("a criterion repeating a different contract revision refuses naming it", () => {
     const rows = VALID_ROWS.slice(1).concat("| AC-5 | r2 | G1 | test | N/A | Stale. |");
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.revision"]);
     expect(result.violations[0]!.message).toContain("AC-5");
     expect(result.violations[0]!.message).toContain("r2");
@@ -2563,7 +2571,7 @@ The frontmatter reader stays the admission seam.
 
   test("a criterion naming an unknown goal item refuses naming it and the goal", () => {
     const rows = VALID_ROWS.concat("| AC-5 | r1 | G9 | test | N/A | Unknown. |");
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.goal"]);
     expect(result.violations[0]!.message).toContain("AC-5");
     expect(result.violations[0]!.message).toContain("G9");
@@ -2574,7 +2582,7 @@ The frontmatter reader stays the admission seam.
     ["invalid", "unit test", "invalid evidence type"],
   ])("a criterion with a %s evidence type refuses naming it", (_label, evidence, detail) => {
     const rows = VALID_ROWS.slice(1).concat(`| AC-5 | r1 | G1 | ${evidence} | N/A | Evidence. |`);
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.evidence"]);
     expect(result.violations[0]!.message).toContain("AC-5");
     expect(result.violations[0]!.message).toContain(detail);
@@ -2588,14 +2596,14 @@ The frontmatter reader stays the admission seam.
   });
 
   test("a task with no Satisfies line refuses naming the task", () => {
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n## Tasks\n\n${task(1, null)}`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n## Tasks\n\n${task(1, null)}`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.task"]);
     expect(result.violations[0]!.message).toContain("Task 1");
     expect(result.violations[0]!.fix).toContain("Satisfies:");
   });
 
   test("a task naming an unknown criterion refuses naming the task and the id", () => {
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n## Tasks\n\n${task(1, "AC-1, AC-9")}`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n## Tasks\n\n${task(1, "AC-1, AC-9")}`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.satisfies"]);
     expect(result.violations[0]!.message).toContain("Task 1");
     expect(result.violations[0]!.message).toContain("AC-9");
@@ -2605,14 +2613,14 @@ The frontmatter reader stays the admission seam.
   // level, so `## Task 1` and `#### Task 1` owe the same Satisfies declaration a `###` task owes.
   test("a level-two task heading with no Satisfies line refuses naming the task", () => {
     const block = "## Task 1: Trace the gate\n\n**Effort:** XS\n";
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.task"]);
     expect(result.violations[0]!.message).toContain("Task 1");
   });
 
   test("a level-four task heading naming an unknown criterion refuses", () => {
     const block = "#### Task 1: Trace the gate\n\n**Effort:** XS\n\nSatisfies: AC-9\n";
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.satisfies"]);
     expect(result.violations[0]!.message).toContain("Task 1");
     expect(result.violations[0]!.message).toContain("AC-9");
@@ -2620,12 +2628,12 @@ The frontmatter reader stays the admission seam.
 
   test("a nested heading inside a task keeps the Satisfies line that follows it", () => {
     const block = "### Task 1: Trace the gate\n\n#### Notes\n\nSatisfies: AC-1\n";
-    expect(planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`)).violations).toEqual([]);
+    expect(planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`)).violations).toEqual([]);
   });
 
   test("a level-four task heading closes the previous task block", () => {
     const block = `### Task 1: Trace the gate\n\nSatisfies: AC-9\n\n#### Task 2: Second\n\nSatisfies: AC-1\n`;
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.satisfies"]);
     expect(result.violations[0]!.message).toContain("Task 1");
     expect(result.violations[0]!.message).toContain("AC-9");
@@ -2635,7 +2643,7 @@ The frontmatter reader stays the admission seam.
   // non-digit, so `Task 1_setup` is task 1 there and its heading closes the previous task block.
   test("an underscore-suffixed task heading is a task 1 block and closes the previous task", () => {
     const block = `### Task 1: Trace the gate\n\n**Effort:** XS\n\n## Task 2_setup: Bootstrap\n\nSatisfies: AC-1\n`;
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.task"]);
     expect(result.violations[0]!.message).toContain("Task 1");
   });
@@ -2644,7 +2652,7 @@ The frontmatter reader stays the admission seam.
   // `#` characters, so a deeper heading is the same task block.
   test("a task heading with more than six leading hashes refuses without a Satisfies line", () => {
     const block = "####### Task 1: Trace the gate\n\n**Effort:** XS\n";
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n${block}`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.task"]);
     expect(result.violations[0]!.message).toContain("Task 1");
   });
@@ -2653,7 +2661,7 @@ The frontmatter reader stays the admission seam.
   // backtick-delimited space states no criterion prose.
   test("a whitespace-only code-span definition refuses naming the criterion", () => {
     const rows = VALID_ROWS.slice(1).concat("| AC-5 | r1 | G1 | test | N/A | ` ` |");
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.definition"]);
     expect(result.violations[0]!.message).toContain("AC-5");
   });
@@ -2683,7 +2691,7 @@ The frontmatter reader stays the admission seam.
 
   test("a criterion with a blank definition refuses naming the criterion", () => {
     const rows = VALID_ROWS.slice(1).concat("| AC-5 | r1 | G1 | test | N/A |  |");
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.definition"]);
     expect(result.violations[0]!.message).toContain("AC-5");
     expect(result.violations[0]!.fix).toContain("Definition column");
@@ -2695,19 +2703,46 @@ The frontmatter reader stays the admission seam.
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Prototype admission: a capture is judged
-  // against the confirmed prototype revision, so a plan that declares `N/A` for its frontend mode still owes it
-  // once a criterion declares `screenshot/video`, and every nonvisual criterion stays N/A.
-  test("a visual criterion without a declared prototype revision refuses naming the declaration", () => {
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, GOAL_CONTRACT_DECLARATIONS));
-    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.prototype.declaration"]);
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A capture belongs to the owner-confirmed
+  // visual-e2e mode alone: another declared mode owes no capture task, so its screenshot/video row refuses instead.
+  test.each(["unit-lint", "N/A"])("a %s plan declaring a screenshot/video criterion refuses the mode", (mode) => {
+    const declarations = mode === "unit-lint" ? VISUAL_DECLARATIONS : TRACE_DECLARATIONS;
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, declarations, mode));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.prototype.mode"]);
+    expect(result.violations[0]!.message).toContain(`"${mode}"`);
+    expect(result.violations[0]!.message).toContain("visual-e2e");
+    expect(result.violations[0]!.fix).toContain("ui_verification_mode: visual-e2e");
+  });
+
+  test("a visual-e2e plan with a confirmed prototype admits its screenshot/video criterion", () => {
+    expect(planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, VISUAL_DECLARATIONS, "visual-e2e")).violations).toEqual([]);
+  });
+
+  test.each(["unit-lint", "N/A"])("a %s plan declaring only nonvisual criteria admits its confirmed prototype baseline", (mode) => {
+    const rows = VALID_ROWS.filter((row) => !row.includes("screenshot/video"));
+    const declarations = mode === "unit-lint" ? VISUAL_DECLARATIONS : TRACE_DECLARATIONS;
+    expect(planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`, declarations, mode)).violations).toEqual([]);
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A visual-e2e plan owes the prototype revision
+  // its capture is judged against; the schema and the baseline check name the same missing declaration.
+  test("a visual criterion under visual-e2e without a declared prototype revision refuses naming the declaration", () => {
+    const declarations = [GOAL_CONTRACT_DECLARATIONS, "ui_verification_confirmation: owner-confirmed"].join("\n");
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, declarations, "visual-e2e"));
+    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - visual-e2e owes both the revision and its
+    // confirmation, so the schema names both before the baseline check names the same declaration.
+    expect(result.violations.map((v) => v.code)).toEqual([
+      "lint.plan.frontmatter.missing",
+      "lint.plan.frontmatter.missing",
+      "lint.plan.prototype.declaration",
+    ]);
     expect(result.violations[0]!.message).toContain("prototype_revision");
-    expect(result.violations[0]!.fix).toContain("prototype_confirmation: owner-confirmed");
+    expect(result.violations[2]!.fix).toContain("prototype_confirmation: owner-confirmed");
   });
 
   test("a declared prototype revision without owner confirmation refuses naming it", () => {
-    const declarations = TRACE_DECLARATIONS.replace("\nprototype_confirmation: owner-confirmed", "");
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, declarations));
+    const declarations = [GOAL_CONTRACT_DECLARATIONS, "ui_verification_confirmation: owner-confirmed", "prototype_revision: p1"].join("\n");
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, declarations, "visual-e2e"));
     // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The declared revision owes its confirmation in the
     // front matter itself, so the schema refusal and the baseline refusal name the same missing declaration.
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.frontmatter.missing", "lint.plan.prototype.confirmation"]);
@@ -2729,7 +2764,7 @@ The frontmatter reader stays the admission seam.
     ["no revision", " ", "(none)"],
   ])("a visual criterion naming %s refuses naming the criterion", (_label, cell, detail) => {
     const rows = VALID_ROWS.map((row) => (row === VALID_ROWS[2] ? `| AC-3 | r1 | G2 | screenshot/video | ${cell} | Shows the handoff. |` : row));
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.prototype.criterion"]);
     expect(result.violations[0]!.message).toContain("AC-3");
     expect(result.violations[0]!.message).toContain(detail);
@@ -2738,7 +2773,7 @@ The frontmatter reader stays the admission seam.
 
   test.each(["test", "trace", "manual checklist"])("a %s criterion naming a prototype revision refuses", (evidence) => {
     const rows = VALID_ROWS.map((row) => (row === VALID_ROWS[0] ? `| AC-1 | r1 | G1 | ${evidence} | p1 | Parses the table. |` : row));
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.prototype.nonvisual"]);
     expect(result.violations[0]!.message).toContain("AC-1");
     expect(result.violations[0]!.fix).toContain("N/A");
