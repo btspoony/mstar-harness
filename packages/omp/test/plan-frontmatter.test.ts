@@ -34,7 +34,7 @@ describe("planFrontMatter fixture", () => {
       });
       expect(emptyRevision).toMatch(/^prototype_revision: *$/m);
       expect(planQualityBar(emptyRevision).violations.map((violation) => violation.code)).toContain(
-        "lint.plan.frontmatter.missing",
+        "lint.plan.frontmatter.invalid",
       );
 
       const invalidConfirmation = planFrontMatter("invalid-confirmation-plan", "# Plan\n", {

@@ -656,6 +656,46 @@ describe("lint --type report --plan", () => {
     expect(result.status).toBe("ok");
   });
 
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Only visual-e2e owes capture records, so a
+  // nonvisual plan leaves incidental Scenario prose alone even when it declares a prototype design baseline.
+  const SCENARIO_PROSE = "## Task 1 report\n\nScenario: first paint looked right.\n\nChanged the renderer and checked the visible layout by eye.\n";
+
+  test.each(["N/A", "unit-lint"])("a %s plan does not turn incidental Scenario prose into a record", async (mode) => {
+    const result = await withTree(
+      {
+        "task-1-report.md": SCENARIO_PROSE,
+        "plan.md": `${HEADER}goal_contract_revision: r1\nui_verification_mode: ${mode}\nprototype_revision: p1\nprototype_confirmation: owner-confirmed\n---\n`,
+      },
+      (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
+    );
+    expect(result.status).toBe("ok");
+    expect(result.exitCode).toBe(0);
+  });
+
+  test("an N/A plan without a prototype declaration leaves Scenario prose alone", async () => {
+    const result = await withTree(
+      {
+        "task-1-report.md": SCENARIO_PROSE,
+        "plan.md": `${HEADER}goal_contract_revision: r1\nui_verification_mode: N/A\n---\n`,
+      },
+      (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
+    );
+    expect(result.status).toBe("ok");
+    expect(result.exitCode).toBe(0);
+  });
+
+  test("a visual-e2e plan still refuses an incomplete Scenario record", async () => {
+    const result = await withTree(
+      {
+        "task-1-report.md": REPORT.replace("Contract result: match\n", ""),
+        "plan.md": `${HEADER}goal_contract_revision: r1\nui_verification_mode: visual-e2e\nui_verification_confirmation: owner-confirmed\nprototype_revision: p1\nprototype_confirmation: owner-confirmed\n---\n`,
+      },
+      (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
+    );
+    expect(result.status).toBe("refused");
+    expect(JSON.stringify(result.details)).toContain("lint.sdd-evidence.scenario-contract-result");
+  });
+
   test("--plan under another type is a usage error naming --type report", async () => {
     const result = await withTree(
       { "task-1-report.md": REPORT, "plan.md": `${HEADER}goal_contract_revision: r1\n---\n` },

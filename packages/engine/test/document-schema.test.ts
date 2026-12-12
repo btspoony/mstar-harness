@@ -511,10 +511,20 @@ describe("validateDocumentFrontmatter — plan prototype declarations", () => {
     expect(validateDocumentFrontmatter("plan", doc(prototypeFm(mode, "p1", "owner-confirmed")), "plan")).toEqual({ ok: true, violations: [] });
   });
 
-  test("a blank prototype revision refuses as a missing declaration", () => {
-    const v = onlyViolation(validateDocumentFrontmatter("plan", doc(prototypeFm("visual-e2e", '""', "owner-confirmed")), "plan"));
-    expect(v.code).toBe("document.frontmatter.missing");
-    expect(v.message).toContain("prototype_revision");
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Omission stays optional for a nonvisual plan,
+  // but a line that declares the baseline names a revision: an empty, whitespace-only or quoted-empty value declares
+  // nothing and is refused under every mode.
+  test.each(["visual-e2e", "unit-lint", "N/A"])("%s refuses a declared blank prototype revision", (mode) => {
+    for (const blank of ["", "   ", '""', '"   "']) {
+      const v = onlyViolation(validateDocumentFrontmatter("plan", doc(prototypeFm(mode, blank, "owner-confirmed")), "plan"));
+      expect(v.code).toBe("document.frontmatter.invalid");
+      expect(v.message).toContain("prototype_revision");
+      expect(v.fix).toContain("prototype_revision");
+    }
+  });
+
+  test.each(["visual-e2e", "unit-lint", "N/A"])("%s admits a quoted prototype revision id", (mode) => {
+    expect(validateDocumentFrontmatter("plan", doc(prototypeFm(mode, '"1.10"', "owner-confirmed")), "plan")).toEqual({ ok: true, violations: [] });
   });
 
   test.each(["draft", "confirmed"])("a prototype confirmation of %s refuses", (confirmation) => {

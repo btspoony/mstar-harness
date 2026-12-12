@@ -297,7 +297,11 @@ export function validateDocumentFrontmatterExtraction(
   for (const field of schema.required) {
     // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
     const required = field.requiredWhen !== undefined ? field.requiredWhen(values) : true;
-    if (!required) continue;
+    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A declared prototype baseline is checked
+    // even when it is optional: an explicit blank line declares nothing, so it is refused under every mode instead
+    // of reading as the omission a nonvisual plan may keep.
+    const declaredPrototypeRevision = field.name === "prototype_revision" && entries.has(field.name);
+    if (!required && !declaredPrototypeRevision) continue;
     if (!entries.has(field.name)) {
       violations.push(
         violation(
@@ -370,12 +374,19 @@ export function validateDocumentFrontmatterExtraction(
     }
     if (blankOrEmpty) {
       violations.push(
-        violation(
-          "high",
-          "document.frontmatter.missing",
-          `${source}:${requiredEntry.line}: missing required field ${field.name}`,
-          `replace the ${field.name}: line with usable content \u2014 adding a second ${field.name} key is refused as a duplicate`,
-        ),
+        field.name === "prototype_revision"
+          ? violation(
+              "high",
+              "document.frontmatter.invalid",
+              `${source}:${requiredEntry.line}: invalid prototype_revision \u2014 a declared prototype baseline must name a revision; an empty, whitespace-only or quoted-empty value declares no baseline`,
+              `set prototype_revision: <revision-id>, or remove the prototype_revision line for a plan that judges no capture`,
+            )
+          : violation(
+              "high",
+              "document.frontmatter.missing",
+              `${source}:${requiredEntry.line}: missing required field ${field.name}`,
+              `replace the ${field.name}: line with usable content \u2014 adding a second ${field.name} key is refused as a duplicate`,
+            ),
       );
     }
   }

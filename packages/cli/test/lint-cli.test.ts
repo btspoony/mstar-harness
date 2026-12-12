@@ -95,7 +95,7 @@ describe("mstar lint — content-type lints", () => {
       expect(result.exitCode).toBe(1);
       const codesOf = (name: string): string[] =>
         lintResults(result).find(({ file }) => file.endsWith(name))?.violations.map(({ code }) => code) ?? [];
-      expect(codesOf("20260808-empty-prototype-plan.md")).toContain("lint.plan.frontmatter.missing");
+      expect(codesOf("20260808-empty-prototype-plan.md")).toContain("lint.plan.frontmatter.invalid");
       expect(codesOf("20260808-invalid-prototype-plan.md")).toContain("lint.plan.frontmatter.invalid");
       expect(codesOf("20260808-empty-confirmation-plan.md")).toContain("lint.plan.frontmatter.missing");
     });
