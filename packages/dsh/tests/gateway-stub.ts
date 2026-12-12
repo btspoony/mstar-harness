@@ -17,7 +17,6 @@ import type { ConversationNode } from '@deepseek-ai/dsh-client-ui-conversation/c
 import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
-import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { MstarPanelSnapshotConnection } from '../src/client/panel/panel-snapshot-client.ts'
 import type { UseSessions } from '../src/client/panel/use-mstar-workflow-picker.ts'
 import { createPanelStore, type PanelStoreState } from '../src/client/panel/panel-store.ts'
@@ -84,11 +83,6 @@ export function gatewayOk(value: unknown): Record<string, unknown> {
   return { ok: true, value }
 }
 
-/** The transport failure envelope the typert gateway returns. */
-export function gatewayError(code: string, message = code): Record<string, unknown> {
-  return { ok: false, error: { code, message, details: {} } }
-}
-
 /** A finalized user message — never matches the anchor discriminator. */
 export function userNode(): ConversationNode {
   return { kind: 'user', seq: 1, time: 1_719_999_000_000, content: [], source: null }
@@ -102,18 +96,6 @@ export function anchorRow(seq: number, time: number): ConversationNode {
     time,
     content: [],
     source: { ...ANCHOR_SOURCE },
-    form: 'catalog',
-  } as unknown as ConversationNode
-}
-
-/** A catalog row of a DIFFERENT mstar kind — must be skipped (the discriminator). */
-export function otherKindCatalogRow(): ConversationNode {
-  return {
-    kind: 'context',
-    seq: 3,
-    time: 1_720_000_000_000,
-    content: [],
-    source: { kind: 'mstar-iteration-gate', form: 'catalog' },
     form: 'catalog',
   } as unknown as ConversationNode
 }
@@ -160,11 +142,6 @@ export function bindUseSessions(
   return function useSelector<S>(sel: (s: SessionListState) => S): S {
     return sel(state)
   }
-}
-
-/** A live snapshot store over an anchor snapshot (for snapshot-bump specs). */
-export function anchorStore(anchorTime: number | null = 1_720_001_000_000) {
-  return createSnapshotStore<ChatSnapshot>(anchorSnapshot(anchorTime))
 }
 
 /** The session id as the panel prop type expects it (branded). */
