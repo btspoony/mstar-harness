@@ -1691,6 +1691,32 @@ describe("planQualityBar Goal Contract", () => {
     expect(contractViolations(planQualityBar(contractPlan(section))).map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
   });
 
+  /** see skills/mstar-coding-behavior/references/comments.md - Four-space indentation is a Markdown code block, so a
+   * contract shown that way is a sample the plan does not state. */
+  const indented = (text: string): string => text.replace(/^(?=.)/gm, "    ");
+
+  test("an indented Goal Contract example satisfies nothing", () => {
+    const section = indented(GOAL_CONTRACT_SECTION);
+    expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
+  });
+
+  test("an indented code copy of the contract leaves the visible one admitting", () => {
+    expect(contractViolations(planQualityBar(contractPlan(`${GOAL_CONTRACT_SECTION}\n${indented(GOAL_CONTRACT_SECTION)}`)))).toEqual([]);
+  });
+
+  test("an indented nested list stays prose and fills its part", () => {
+    const section = GOAL_CONTRACT_SECTION.replace(
+      "Keep the plan's confirmed intent binding at admission.",
+      "    - Keep the plan's confirmed intent binding at admission.",
+    );
+    expect(contractViolations(planQualityBar(contractPlan(section)))).toEqual([]);
+  });
+
+  test("an indented line inside an HTML comment opens no code block", () => {
+    const section = `<!-- author note\n    indented note continuation\n-->\n${GOAL_CONTRACT_SECTION}`;
+    expect(contractViolations(planQualityBar(contractPlan(section)))).toEqual([]);
+  });
+
   test("a visible Goal Contract surrounded by HTML comments admits", () => {
     const section = `<!-- author note: the owner confirmed this contract -->\n${GOAL_CONTRACT_SECTION}<!-- end of contract -->\n`;
     expect(contractViolations(planQualityBar(contractPlan(section))).map((v) => v.code)).toEqual([]);

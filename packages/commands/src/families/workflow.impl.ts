@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mutateExecutionWorkflow, reopenExecutionWorkflow } from "@mstar-harness/engine/application";
 import { WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES, WORKFLOW_OPERATION_CHECKOUT_STATES, canonicalTarget, resolveIterationDir, resolvePlanDir, resolveProcessHarnessDir, redactSecrets } from "@mstar-harness/engine/kernel";
 import type { ActivationAttestation, ExecutionIdentity, ExecutionToken, WorkflowDeliveryEvidence, WorkflowExecutionOperation, WorkflowExecutionPolicy, WorkflowOperationCheckoutState } from "@mstar-harness/engine/kernel";
-import { PREPARE_PHASE, adoptTerminalWorkflow, assertPlanAdmission, createFsStore, decodeExecutionSessionRef, derivePlanRegistration, discardExecutionWorkflow, executionContextFor, holdsLiveCoordinatorSession, isMissingPlanDocumentError, parseCompassFrontmatterText, readExecutionAuthority, readExecutionState, readInactiveCoordinatorSessions, readOperationReceipt, lookupRegistrationRetry, readRegistrationIntent, promotionGapDisposition, registerShippedExecution, repairTerminalDeliveryEvidence, setArtifactStore, stableJson, validateCompassFrontmatter } from "@mstar-harness/engine/workflow";
+import { PREPARE_PHASE, adoptTerminalWorkflow, assertPlanAdmission, createFsStore, decodeExecutionSessionRef, derivePlanRegistration, discardExecutionWorkflow, executionContextFor, holdsLiveCoordinatorSession, isMissingPlanDocumentError, parseCompassFrontmatterText, readExecutionAuthority, readExecutionState, readInactiveCoordinatorSessions, readOperationReceipt, lookupRegistrationRetry, readRegistrationIntent, promotionGapDisposition, registerShippedExecution, registrationReceiptData, repairTerminalDeliveryEvidence, setArtifactStore, stableJson, validateCompassFrontmatter } from "@mstar-harness/engine/workflow";
 import type { RegistrationReceipt, RegistrationWorkflow } from "@mstar-harness/engine/workflow";
 import { activationAttestationDocumentConstraints, activationAttestationDocumentSchema } from "../activation-attestation.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
@@ -1214,12 +1214,13 @@ function resolveIterationCompass(input: string, root: string): { path: string } 
   if (explicitState === "file" && byIdState === "file") {
     return { missing: false, failure: `${JSON.stringify(input)} names both ${explicit} and the iteration compass ${byId}; pass the exact path you mean` };
   }
-  if (explicitState === "not-a-file" || byIdState === "not-a-file") {
-    const target = byIdState === "not-a-file" ? byId : explicit;
-    return { missing: false, failure: `the compass target ${target} exists but is not a readable file` };
-  }
   if (explicitState === "file") return { path: explicit };
+  // see packages/commands/src/families/iteration.ts - A bare id names its own iteration, so the readable canonical
+  // compass wins over a same-named root-level entry that is not a file; only when no candidate is readable does a
+  // present target refuse, because a non-file is not a deleted document.
   if (byIdState === "file") return { path: byId };
+  if (byIdState === "not-a-file") return { missing: false, failure: `the compass target ${byId} exists but is not a readable file` };
+  if (explicitState === "not-a-file") return { missing: false, failure: `the compass target ${explicit} exists but is not a readable file` };
   return { missing: true, failure: `no delivery compass at ${explicit}${bare ? ` or ${byId}` : ""}` };
 }
 
@@ -1266,12 +1267,10 @@ export type CommittedRegistration = { operationId: string; workflowId: string };
  */
 export async function committedRegistrationReceipt(harnessDir: string, operationId: string): Promise<CommittedRegistration | undefined> {
   const recorded = await readOperationReceipt({ harnessDir }, operationId).catch(() => null);
-  const result: unknown = recorded?.result;
-  const data = result !== null && typeof result === "object" && "data" in result ? result.data : undefined;
-  if (data === null || typeof data !== "object") return undefined;
-  // see packages/engine/src/domains/workflow/execution-registration.ts — a registration receipt carries exactly its operation and workflow; a phase receipt carries more.
-  if (Object.keys(data).sort().join(",") !== "operationId,workflowId") return undefined;
-  const { operationId: committed, workflowId } = data as { operationId?: unknown; workflowId?: unknown };
+  // see packages/engine/src/domains/workflow/execution-registration.ts (registrationReceiptData) - a registration receipt carries exactly its operation and workflow; a phase receipt carries more.
+  const data = registrationReceiptData(recorded?.result);
+  if (data === null) return undefined;
+  const { operationId: committed, workflowId } = data;
   if (committed !== operationId || typeof workflowId !== "string" || workflowId === "") return undefined;
   const read = await readExecutionState({ harnessDir }).catch(() => undefined);
   if (read?.data.workflows.some((entry) => entry.state.id === workflowId) !== true) return undefined;

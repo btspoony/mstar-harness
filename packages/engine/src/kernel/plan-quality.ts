@@ -170,37 +170,46 @@ function atxHeading(text: string): { level: number; name: string } | null {
 }
 
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One visible-text entry per body line, in source order:
- * a fence delimiter counts only outside a comment and outside the opposing fence, a fence hides its lines, and a comment
- * delimiter inside a real fence is literal. One pass keeps the two states from bleeding into each other, so neither a
- * fenced example nor a hidden declaration satisfies a check and neither hides a visible one. Index alignment keeps
- * `body[index].line` naming the source line. */
+ * a fence delimiter counts only outside a comment and outside the opposing fence, a fence hides its lines, a comment
+ * delimiter inside a real fence is literal, and a four-space or tab indented code line is a sample rather than stated
+ * content. One pass keeps these states from bleeding into each other, so neither a fenced, commented nor indented
+ * example satisfies a check and none of them hides a visible one. Index alignment keeps `body[index].line` naming the
+ * source line. */
 function visibleBodyLines(body: ReadonlyArray<{ line: number; text: string }>): string[] {
   const visible: string[] = [];
   let inComment = false;
   let fence: { marker: string; length: number } | null = null;
   let inIndentedCode = false;
+  let paragraphOpen = false;
   for (const item of body) {
     if (fence !== null) {
       if (closesFence(item.text, fence)) fence = null;
       visible.push("");
+      paragraphOpen = false;
       continue;
     }
     const blank = item.text.trim() === "";
-    const indented = /^(?: {4}|\t)/.test(item.text);
-    if (!inComment) {
-      // see docs/knowledge/conventions/plan-frontmatter-declarations.md - Four columns of indent open an indented
-      // code block: its lines are content and it ends at the first line indented less, so its `## Task N` is no heading.
-      if (inIndentedCode && (blank || indented)) {
+    const indented = /^(?: {4,}|\t)/.test(item.text);
+    // see docs/knowledge/conventions/plan-frontmatter-declarations.md - Four columns of indent open an indented
+    // code block: its lines are content and it ends at the first line indented less, so its `## Task N` is no heading.
+    if (inIndentedCode) {
+      if (blank || indented) {
         visible.push("");
         continue;
       }
       inIndentedCode = false;
-      if (!blank && indented) {
-        inIndentedCode = true;
+    }
+    if (!inComment) {
+      if (blank) {
         visible.push("");
+        paragraphOpen = false;
         continue;
       }
-      if (blank) {
+      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - An indented line opens code only outside an
+      // open paragraph, because Markdown continues a paragraph instead of opening code. A list item stays prose at any
+      // depth: a nested plan list is content the part states, not a sample.
+      if (indented && !paragraphOpen && !/^(?:[-*+]|\d+[.)])\s/.test(item.text.trim())) {
+        inIndentedCode = true;
         visible.push("");
         continue;
       }
@@ -213,10 +222,13 @@ function visibleBodyLines(body: ReadonlyArray<{ line: number; text: string }>): 
       fence = { marker: opener[0]!, length: opener.length };
       inComment = false;
       visible.push("");
+      paragraphOpen = false;
       continue;
     }
     inComment = scanned.inComment;
-    visible.push(scanned.text.trim());
+    const text = scanned.text.trim();
+    visible.push(text);
+    paragraphOpen = text !== "" && atxHeading(text) === null;
   }
   return visible;
 }

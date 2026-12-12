@@ -301,6 +301,25 @@ describe("plan.run admits a derived plan without duplicating state", () => {
     expect(changedInput).toMatchObject({ code: "execution.operation-conflict" });
     expect(await workflowIds(world.harness)).toEqual([PLAN]);
   });
+
+  test("a deleted plan reports an invalid explicit retry fact instead of the missing document", async () => {
+    const world = await fixture();
+    const operation = "op-plan-run-invalid-fact";
+    expect((await runPlan(world, { operation })).status).toBe("ok");
+    rmSync(join(world.harness, "plans", `${PLAN}.md`));
+
+    // see packages/commands/src/families/execution-entries.ts - The replay lookup's own validation refusal answers a retry
+    // that presents an invalid explicit fact; it is never folded into "absent" and reported as the document its intent
+    // came from.
+    const invalidFact = await runPlan(world, { operation, branchWork: "   " });
+    const message = invalidFact.status === "error" ? invalidFact.message : "";
+    expect(invalidFact).toMatchObject({ status: "error", code: "command.internal" });
+    expect(message).toContain("request.workflow.options");
+    expect(message).toContain("delivery branch");
+    expect(await workflowIds(world.harness)).toEqual([PLAN]);
+
+    expect((await runPlan(world, { operation })).status).toBe("ok");
+  });
 });
 
 describe("plan.status reads one row and never picks the most recent workflow", () => {

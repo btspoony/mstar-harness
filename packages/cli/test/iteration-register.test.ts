@@ -436,6 +436,36 @@ describe("mstar iteration run", () => {
     });
   });
 
+  test("a bare id whose root path is a directory still selects the readable canonical compass", async () => {
+    await setupHarness(async (harness) => {
+      mkdirSync(join(harness, WORKFLOW_ID));
+
+      // see packages/commands/src/families/workflow.impl.ts - The readable iteration compass is the bare selector's own
+      // document, so a same-named root-level entry that is not a file never shadows it.
+      const registered = runCli(["iteration", "run", "--compass", WORKFLOW_ID, "--operation", "op-iteration-run-root-directory-shadow", "--harness", harness]);
+      expect(registered.exitCode, registered.stdout).toBe(0);
+      expect(envelope(registered).data).toMatchObject({ workflowId: WORKFLOW_ID, iteration: WORKFLOW_ID });
+    });
+  });
+
+  test("a bare id whose canonical compass is a directory refuses instead of replaying", async () => {
+    await setupHarness(async (harness) => {
+      const operation = "op-iteration-run-canonical-directory";
+      expect(runCli(registerArgs(harness, ["--operation", operation])).exitCode).toBe(0);
+      const before = await registeredState(harness);
+      rmSync(compassPath(harness));
+      mkdirSync(compassPath(harness));
+
+      // see packages/commands/src/families/workflow.impl.ts - An unreadable candidate is present, not deleted, so no
+      // receipt answers it.
+      const refused = runCli(["iteration", "run", "--compass", WORKFLOW_ID, "--operation", operation, "--harness", harness]);
+      expect(refused.exitCode, refused.stdout).toBe(2);
+      expect(envelope(refused).code).toBe("iteration.run.compass-not-found");
+      expect(message(refused)).toContain("not a readable file");
+      expect(await registeredState(harness)).toEqual(before);
+    });
+  });
+
   test("a missing explicit compass path replays only the reference it was registered from", async () => {
     await setupHarness(async (harness) => {
       const operation = "op-iteration-run-alternate-compass";
