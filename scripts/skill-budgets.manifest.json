@@ -8,7 +8,7 @@
   { "file": "skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md", "maxLines": 70 },
   { "file": "skills/mstar-artifacts/references/status-and-residuals.md", "maxLines": 360 },
   { "file": "skills/mstar-artifacts/templates/README.md", "maxLines": 20 },
-  { "file": "skills/mstar-artifacts/templates/plan.main.md", "maxLines": 151 },
+  { "file": "skills/mstar-artifacts/templates/plan.main.md", "maxLines": 153 },
   { "file": "skills/mstar-audit/SKILL.md", "maxLines": 130 },
   { "file": "skills/mstar-audit/references/harness-audit.md", "maxLines": 80 },
   { "file": "skills/mstar-audit/references/model-fit-audit.md", "maxLines": 90 },

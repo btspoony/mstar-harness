@@ -7,6 +7,8 @@ main_worktree_branch: <recorded residency of the primary checkout (main worktree
 delivery_kind: development
 ui_verification_mode: <visual-e2e | unit-lint | N/A — owner-confirmed in Prepare; visual-e2e or unit-lint for a frontend deliverable, N/A otherwise>
 ui_verification_confirmation: <owner-confirmed — required for visual-e2e and unit-lint; omit for N/A>
+prototype_revision: <confirmed prototype baseline revision — required for visual-e2e and unit-lint and for any plan whose criteria judge a screenshot/video; omit otherwise>
+prototype_confirmation: <owner-confirmed — the owner confirmed prototype_revision; declared exactly when prototype_revision is>
 goal_contract_revision: <revision id of this plan's Goal Contract — advances only when a confirmed part changes>
 goal_contract_confirmed_revision: <revision id the owner confirmed — must equal goal_contract_revision to lock>
 goal_contract_confirmation: <owner-confirmed — the owner confirmed goal_contract_confirmed_revision>
@@ -132,7 +134,7 @@ The plan's final task captures on the accepted source head and owes local record
 
 - [ ] Build and serve the changed surface locally and deterministically.
 - [ ] Run each named scenario; capture a still for a static display or interactive form and a concise video for a meaningful interactive flow, excluding secrets, credentials and personal data.
-- [ ] Record per scenario the capture head, command, tool and environment, viewport/theme, steps, expected result, actual result, outcome (`passed | failed | blocked`) and artifact path.
+- [ ] Record per scenario its `Criterion`, `Contract revision`, `Prototype revision`, `Contract result` and `Prototype result` (`match | mismatch | missing`), the capture head, command, tool and environment, viewport/theme, steps, expected result, actual result, outcome (`passed | failed | blocked`) and artifact path.
 - [ ] Carry the before state (a before/after pair, or why it is unavailable) and state what the capture proves and what it leaves unverified.
 - [ ] Retain the artifacts at their recorded paths until publication is verified; this plus the records above completes the task — no PR, issue or published URL is required.
 - [ ] A failing or indeterminate scenario is a finding or `Blocked`, never a silent downgrade to `unit-lint`.

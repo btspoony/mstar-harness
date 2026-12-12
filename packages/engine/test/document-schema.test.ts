@@ -453,6 +453,8 @@ describe("validateDocumentFrontmatter — plan ui verification declarations", ()
     return [
       PLAN_FM.replace("ui_verification_mode: N/A", `ui_verification_mode: ${mode}`),
       ...(confirmation === undefined ? [] : [`ui_verification_confirmation: ${confirmation}`]),
+      "prototype_revision: p1",
+      "prototype_confirmation: owner-confirmed",
     ].join("\n");
   }
 
@@ -484,6 +486,73 @@ describe("validateDocumentFrontmatter — plan ui verification declarations", ()
     const v = onlyViolation(validateDocumentFrontmatter("plan", doc(planFm("visual-e2e", "confirmed")), "plan"));
     expect(v.code).toBe("document.frontmatter.invalid");
     expect(v.message).toContain("owner-confirmed");
+  });
+});
+
+describe("validateDocumentFrontmatter — plan prototype declarations", () => {
+  function prototypeFm(mode: string, prototype?: string, confirmation?: string): string {
+    return [
+      PLAN_FM.replace("ui_verification_mode: N/A", `ui_verification_mode: ${mode}`),
+      "ui_verification_confirmation: owner-confirmed",
+      ...(prototype === undefined ? [] : [`prototype_revision: ${prototype}`]),
+      ...(confirmation === undefined ? [] : [`prototype_confirmation: ${confirmation}`]),
+    ].join("\n");
+  }
+
+  test.each(["visual-e2e", "unit-lint"])("%s requires the prototype revision and its owner confirmation", (mode) => {
+    const gate = validateDocumentFrontmatter("plan", doc(prototypeFm(mode)), "plan");
+    const messages = gate.violations.map((v) => v.message).join(" ");
+    expect(gate.violations.map((v) => v.code)).toEqual(["document.frontmatter.missing", "document.frontmatter.missing"]);
+    expect(messages).toContain("prototype_revision");
+    expect(messages).toContain("prototype_confirmation");
+  });
+
+  test.each(["visual-e2e", "unit-lint"])("%s validates with a confirmed prototype revision", (mode) => {
+    expect(validateDocumentFrontmatter("plan", doc(prototypeFm(mode, "p1", "owner-confirmed")), "plan")).toEqual({ ok: true, violations: [] });
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Omission stays optional for a nonvisual plan,
+  // but a line that declares the baseline names a revision: an empty, whitespace-only or quoted-empty value declares
+  // nothing and is refused under every mode.
+  test.each(["visual-e2e", "unit-lint", "N/A"])("%s refuses a declared blank prototype revision", (mode) => {
+    for (const blank of ["", "   ", '""', '"   "']) {
+      const v = onlyViolation(validateDocumentFrontmatter("plan", doc(prototypeFm(mode, blank, "owner-confirmed")), "plan"));
+      expect(v.code).toBe("document.frontmatter.invalid");
+      expect(v.message).toContain("prototype_revision");
+      expect(v.fix).toContain("prototype_revision");
+    }
+  });
+
+  test.each(["visual-e2e", "unit-lint", "N/A"])("%s admits a quoted prototype revision id", (mode) => {
+    expect(validateDocumentFrontmatter("plan", doc(prototypeFm(mode, '"1.10"', "owner-confirmed")), "plan")).toEqual({ ok: true, violations: [] });
+  });
+
+  test.each(["draft", "confirmed"])("a prototype confirmation of %s refuses", (confirmation) => {
+    const v = onlyViolation(validateDocumentFrontmatter("plan", doc(prototypeFm("visual-e2e", "p1", confirmation)), "plan"));
+    expect(v.code).toBe("document.frontmatter.invalid");
+    expect(v.message).toContain("prototype_confirmation");
+  });
+
+  test("N/A keeps both prototype declarations optional", () => {
+    expect(validateDocumentFrontmatter("plan", doc(prototypeFm("N/A")), "plan")).toEqual({ ok: true, violations: [] });
+  });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A declared revision is a baseline under any mode,
+  // so `N/A` still owes the owner's confirmation for it.
+  test("N/A with a declared prototype revision requires its owner confirmation", () => {
+    const v = onlyViolation(validateDocumentFrontmatter("plan", doc(prototypeFm("N/A", "p1")), "plan"));
+    expect(v.code).toBe("document.frontmatter.missing");
+    expect(v.message).toContain("prototype_confirmation");
+  });
+
+  test("N/A with an unconfirmed prototype revision refuses the confirmation value", () => {
+    const v = onlyViolation(validateDocumentFrontmatter("plan", doc(prototypeFm("N/A", "p1", "draft")), "plan"));
+    expect(v.code).toBe("document.frontmatter.invalid");
+    expect(v.message).toContain("prototype_confirmation");
+  });
+
+  test("N/A with a confirmed prototype revision validates", () => {
+    expect(validateDocumentFrontmatter("plan", doc(prototypeFm("N/A", "p1", "owner-confirmed")), "plan")).toEqual({ ok: true, violations: [] });
   });
 });
 

@@ -5,8 +5,8 @@ import { homedir } from "node:os";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, DocumentFrontmatterError, extractFrontmatterAndBody, parseSimpleFrontmatter, parseDocumentFrontmatterEntries, validateIntegrationMergeLease, isReadOnlyAssignmentRole, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { GateResult } from "@mstar-harness/engine/kernel";
-import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, collectLegacyArchiveReferenceTexts, mergeLegacyArchiveReferences, lintSpecsDoc, lintSpecsTree, lintStrategySections, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaYaml, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
-import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile } from "@mstar-harness/engine/lint";
+import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, collectLegacyArchiveReferenceTexts, mergeLegacyArchiveReferences, lintSpecsDoc, lintSpecsTree, lintStrategySections, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaYaml, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
+import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile, PlanEvidenceBaselines } from "@mstar-harness/engine/lint";
 import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, ROLE_MAPPING, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure, selectedTargetsResolve } from "@mstar-harness/engine/lint";
 import type { AssignmentDispatch } from "@mstar-harness/engine/lint";
 import type { DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
@@ -840,7 +840,7 @@ function pointerResolves(target: string, cwd: string): boolean {
  * file, so it reports none.
  * see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles */
 type TouchedLines = readonly (readonly [number, number])[];
-function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, type?: LintType, prVariant = false, touched?: TouchedLines, profile: LintProfile = "generic"): { violations: Violation[]; markers: string[] } {
+function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, type?: LintType, prVariant = false, touched?: TouchedLines, profile: LintProfile = "generic", baselines?: PlanEvidenceBaselines): { violations: Violation[]; markers: string[] } {
   const resolved = type ?? lintType(file);
   // why: the generic profile has no rule for an mstar-only type, whether a
   // walk inferred it or the caller named one file - the row stays (an MCP
@@ -862,7 +862,7 @@ function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, 
       violations.push(...lintFrontmatter(text).violations.filter((violation) => profile === "mstar" || violation.code === "lint.frontmatter.missing"));
       break;
     case "strategy": violations.push(...lintStrategySections(text).violations); break;
-    case "report": violations.push(...assertSddTddTriple(text).violations); break;
+    case "report": violations.push(...assertSddTddTriple(text, baselines).violations); break;
     case "code": {
       // why: comments.md § Markers makes an unbounded marker a violation, and
       // `shortcut:` is the same label as `simplify:`, so both are gated here.
@@ -1343,6 +1343,17 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         const forced = input.type?.trim().toLowerCase();
         const known = ["plan", "skill", "strategy", "report", "code", "finding", "provenance", "specs", "adr", "acceptance", "iteration", "knowledge", "markdown"];
         if (forced !== undefined && !known.includes(forced)) throw new SddScriptError(`usage: lint --type must be one of ${known.join(" | ")}, got ${JSON.stringify(input.type)}`, 2);
+        // why: an explicitly empty --plan would otherwise fall back to the
+        // structural-only check, so the run would answer for no comparison the
+        // caller asked for.
+        // see skills/mstar-sdd/references/file-handoffs.md § Visual evidence
+        if (input.plan !== undefined && input.plan.trim() === "") throw new SddScriptError("usage: lint --plan <plan-file> --type report - --plan was supplied with no path; pass a non-empty plan path with --type report, or omit --plan for the structural check alone", 2);
+        const planArg = input.plan;
+        // why: only a report carries scenario records, and only the plan declares
+        // the revisions they are compared with - under another type the file would
+        // be read for nothing and the run would answer for no comparison at all.
+        // see skills/mstar-sdd/references/file-handoffs.md § Visual evidence
+        if (planArg !== undefined && forced !== "report") throw new SddScriptError(`usage: lint --plan <plan-file> pairs with --type report, got ${forced === undefined ? "no --type" : `--type ${forced}`}; pass --type report with the task report target, or drop --plan`, 2);
         const profile = (input.profile ?? "generic").trim().toLowerCase();
         if (profile !== "generic" && profile !== "mstar") throw new SddScriptError(`usage: lint --profile must be generic | mstar, got ${JSON.stringify(input.profile)}`, 2);
         // why: an explicit mstar-only type under the default profile would run
@@ -1377,16 +1388,43 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           // see docs/knowledge/conventions/brief-acceptance-declarations.md
           throw new SddScriptError(`usage: lint <report.md> --type acceptance — the acceptance type validates one PM acceptance report and does not walk a directory; name the report file`, 2);
         }
+        const planAbs = planArg === undefined ? undefined : absolute(context.cwd, planArg);
+        if (planAbs !== undefined && (!existsSync(planAbs) || statSync(planAbs).isDirectory())) throw new ValidationInputError(`lint --plan target is not a plan file: ${planAbs}`);
+        let baselines: PlanEvidenceBaselines | undefined;
+        if (planAbs !== undefined) {
+          const declared = planEvidenceBaselines(readFileSync(planAbs, "utf8"));
+          // why: a named plan that declares no contract revision compares nothing,
+          // so the run would report a freshness check it never performed. An
+          // unreadable frontmatter is a different cause - the operator repairs
+          // that file rather than naming another plan - so each path names its
+          // own repair.
+          // see skills/mstar-sdd/references/file-handoffs.md § Visual evidence
+          if (declared === null) {
+            throw new SddScriptError(`usage: lint --plan ${planArg} - the plan frontmatter is unreadable, so no contract baseline exists to compare; run plan lint on that file (mstar lint <plan-file> --type plan --profile mstar reports what its frontmatter refuses), fix it, then rerun`, 2);
+          }
+          if (declared.contractRevision.trim() === "") {
+            throw new SddScriptError(`usage: lint --plan ${planArg} - the plan declares no readable goal_contract_revision in its front matter, so no contract baseline exists to compare; name a plan file that declares it (mstar lint <plan-file> --type plan --profile mstar reports what it refuses)`, 2);
+          }
+          baselines = declared;
+        }
         // why: the rerun must reproduce the SAME check - a dropped --profile
         // would refuse an mstar-only type or silently judge by the generic
-        // column instead. Every arm stays literal: the refusal prover evaluates
-        // recovery text statically.
+        // column instead. The plan arm keeps --plan too, or the rerun would pass
+        // the stale record this refusal just found. `${profile}` is not a
+        // prover-declared interpolation, so each arm spells its own profile.
         // see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles
         const rerun = forced === "acceptance"
           ? "Resolve each reported lint violation, then rerun mstar lint <target> --type acceptance --profile mstar."
-          : profile === "mstar"
-            ? "Resolve each reported lint violation, then rerun mstar lint <target> --profile mstar, repeating the same --type value if you supplied one."
-            : "Resolve each reported lint violation, then rerun mstar lint <target>, repeating the same --type value if you supplied one.";
+          // why: a recovery that dropped --plan would rerun the structure check
+          // and pass the stale record this refusal just found.
+          // see skills/mstar-sdd/references/file-handoffs.md § Visual evidence
+          : planArg !== undefined
+            ? profile === "mstar"
+              ? "Resolve each reported lint violation, then rerun mstar lint <target> --type report --plan <plan-file> --profile mstar, naming the same plan."
+              : "Resolve each reported lint violation, then rerun mstar lint <target> --type report --plan <plan-file>, naming the same plan."
+            : profile === "mstar"
+              ? "Resolve each reported lint violation, then rerun mstar lint <target> --profile mstar, repeating the same --type value if you supplied one."
+              : "Resolve each reported lint violation, then rerun mstar lint <target>, repeating the same --type value if you supplied one.";
         // see skills/mstar-coding-behavior/references/comments.md § Ratchet — one
         // diff map serves the line-level code arm and the file-level document arms.
         const changed = input.diffBase === undefined ? undefined : await changedLineRanges(context, input.diffBase);
@@ -1516,7 +1554,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           const touched = changed === undefined || ratchet === undefined
             ? undefined
             : (changed.ranges.get(ratchet.key(file)) ?? []);
-          return { file, ...lintOne(file, repoRoot, pointerCache, forced as LintType | undefined, input.prVariant === true, touched, profile as LintProfile) };
+          return { file, ...lintOne(file, repoRoot, pointerCache, forced as LintType | undefined, input.prVariant === true, touched, profile as LintProfile, baselines) };
         }).filter((result): result is { file: string; violations: Violation[]; markers: string[] } => result !== undefined);
         // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — why: the count is a summary written beside the envelope, so it is
         // stderr only; a run that linted no code file reports no count.
