@@ -108,6 +108,9 @@ describe("mstar lint — content-type lints", () => {
         prototype_revision: "p2",
       });
       expect(plan).not.toContain("prototype_confirmation");
+      // see packages/engine/src/plan-frontmatter.test-support.ts - the shared renderer injects the Goal Contract and its criterion row before the body.
+      expect(plan).toContain("## Goal Contract");
+      expect(plan).toContain("| AC-1 | r1 | G1 | test | N/A |");
       writeFileSync(join(dir, "20260808-unconfirmed-prototype-plan.md"), plan);
       const result = runCli(["lint", dir, "--profile", "mstar"]);
       expect(result.exitCode).toBe(1);
