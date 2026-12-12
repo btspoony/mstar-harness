@@ -303,22 +303,31 @@ describe("plan.run admits a derived plan without duplicating state", () => {
   });
 
   test("a deleted plan reports an invalid explicit retry fact instead of the missing document", async () => {
-    const world = await fixture();
-    const operation = "op-plan-run-invalid-fact";
-    expect((await runPlan(world, { operation })).status).toBe("ok");
-    rmSync(join(world.harness, "plans", `${PLAN}.md`));
+    // see packages/commands/src/families/execution-entries.ts - The replay lookup's own validation refusal answers a
+    // retry that presents an invalid explicit fact; it is never folded into "absent" and reported as the document its
+    // intent came from, and never surfaces as the untyped command.internal fallback.
+    const cases = [
+      ["branchWork", { branchWork: "   " }, "delivery branch"],
+      ["branchTarget", { branchTarget: "   " }, "delivery branch"],
+      ["completionPolicy", { completionPolicy: "   " }, "completionPolicy must be a non-empty string"],
+      ["deliveryKind", { deliveryKind: "verification/report-only" }, "requires the completion policy"],
+    ] as const;
+    for (const [, invalid, fragment] of cases) {
+      const world = await fixture();
+      const operation = "op-plan-run-invalid-fact";
+      expect((await runPlan(world, { operation })).status).toBe("ok");
+      rmSync(join(world.harness, "plans", `${PLAN}.md`));
 
-    // see packages/commands/src/families/execution-entries.ts - The replay lookup's own validation refusal answers a retry
-    // that presents an invalid explicit fact; it is never folded into "absent" and reported as the document its intent
-    // came from.
-    const invalidFact = await runPlan(world, { operation, branchWork: "   " });
-    const message = invalidFact.status === "error" ? invalidFact.message : "";
-    expect(invalidFact).toMatchObject({ status: "error", code: "command.internal" });
-    expect(message).toContain("request.workflow.options");
-    expect(message).toContain("delivery branch");
-    expect(await workflowIds(world.harness)).toEqual([PLAN]);
+      const invalidFact = await runPlan(world, { operation, ...invalid });
+      expect(invalidFact).toMatchObject({ status: "refused", code: "coordination.invalid-input" });
+      if (invalidFact.status !== "refused") throw new Error(`expected refused, got ${invalidFact.status}`);
+      expect(invalidFact.message).toContain("request.workflow.options");
+      expect(invalidFact.message).toContain(fragment);
+      expect(invalidFact.details?.recovery).toContain("--operation");
+      expect(await workflowIds(world.harness)).toEqual([PLAN]);
 
-    expect((await runPlan(world, { operation })).status).toBe("ok");
+      expect((await runPlan(world, { operation })).status).toBe("ok");
+    }
   });
 });
 
