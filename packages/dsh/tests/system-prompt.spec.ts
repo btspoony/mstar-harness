@@ -32,6 +32,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import SystemPromptPlugin from '@deepseek-ai/dsh-system-prompt'
+import SessionDataPersistedPlugin from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionPlugin from '@deepseek-ai/dsh-session-projection'
 import { renderContextSnapshot, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
@@ -459,8 +460,11 @@ describe('mstar:harness-rules global section + mstar:engine-status context ', ()
     const ctx = new Context()
     const { default: SessionProjectionPlugin } = await import('@deepseek-ai/dsh-session-projection')
     const { default: SystemPromptPlugin } = await import('@deepseek-ai/dsh-system-prompt')
-    // alpha.4's SystemPrompt injects `sessionProjections` (section admission).
+    // rc.1's projection registry injects `sessionData`, so the persisted
+    // provider mounts first; alpha.4's SystemPrompt injects
+    // `sessionProjections` (section admission).
     // See docs/knowledge/architecture-patterns/dsh-corridor-upgrade-adaptation-seams.md.
+    await ctx.plugin(SessionDataPersistedPlugin)
     await ctx.plugin(SessionProjectionPlugin)
     await ctx.plugin(SystemPromptPlugin, {})
     try {
@@ -643,6 +647,7 @@ describe('mstar:harness-rules global section + mstar:engine-status context ', ()
     ], {}, 'seed-other-workflow', otherRoot)
 
     const ctx = new Context()
+    await ctx.plugin(SessionDataPersistedPlugin)
     await ctx.plugin(SessionProjectionPlugin)
     await ctx.plugin(SystemPromptPlugin, {})
     try {

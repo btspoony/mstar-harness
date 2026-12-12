@@ -782,6 +782,11 @@ export function sessionReadonlyView(session: { header: unknown; log: readonly un
     readEvents: async (from = 0, to = session.log.length) => snapshot(from, to),
     eventAt: (seq: number) => session.log[Number(seq)],
     snapshotEvents: snapshot,
+    // rc1's projection registry reads registered state cells through this
+    // face (`view.getState(key)`); the structural fake holds no cells, so every
+    // read is unregistered and the registry skips it.
+    getState: (_key: string): undefined => undefined,
+    getStates: () => ({ asOfSeq: session.log.length - 1, states: {}, meta: {} }),
   }
   fakeSessionViews.set(session, view)
   return view
@@ -1476,10 +1481,13 @@ export async function bootApp(options: BootOptions = {}): Promise<BootResult> {
     // profile loader before composing plugin rows.
     { name: '@deepseek-ai/dsh-loader-fake' },
     { name: '@deepseek-ai/dsh-skill' },
-    // dsh-system-prompt injects `sessionProjections` since 0.2.3-alpha.4, so
-    // the projection registry row mounts before it (the real dsh app composes
-    // it in the base bundle).
+    // dsh-system-prompt injects `sessionProjections` since 0.2.3-alpha.4 and
+    // the projection registry injects `sessionData` since 0.3.0-rc.1, so the
+    // persisted data provider mounts first, then the projection registry (the
+    // real dsh app composes both in the base bundle). Without the provider the
+    // projection row never activates and `ctx.tools` stays undefined.
     // See docs/knowledge/architecture-patterns/dsh-corridor-upgrade-adaptation-seams.md.
+    { name: '@deepseek-ai/dsh-session-data-persisted' },
     { name: '@deepseek-ai/dsh-session-projection' },
     // The real dsh-tools ToolRegistry service injects `systemPrompt`
     // (unlike the removed peer-stub), so the system-prompt row mounts
@@ -1611,6 +1619,11 @@ export async function bootApp(options: BootOptions = {}): Promise<BootResult> {
     // The `ctx.skills` registry seam — the REAL package, installed from the
     // npm registry; the host app provides it at runtime via peerDependencies.
     ['@deepseek-ai/dsh-skill', await import('@deepseek-ai/dsh-skill')],
+    // The `ctx.sessionData` provider the projection registry injects since
+    // 0.3.0-rc.1 — the REAL package (npm registry). Without it the projection
+    // row never activates, so `ctx.systemPrompt` and `ctx.tools` stay absent.
+    // See docs/knowledge/architecture-patterns/dsh-corridor-upgrade-adaptation-seams.md.
+    ['@deepseek-ai/dsh-session-data-persisted', await import('@deepseek-ai/dsh-session-data-persisted')],
     // The `ctx.sessionProjections` registry seam the real dsh-system-prompt
     // injects since 0.2.3-alpha.4 — the REAL package (npm registry).
     // See docs/knowledge/architecture-patterns/dsh-corridor-upgrade-adaptation-seams.md.
