@@ -688,12 +688,12 @@ describe("workflow envelopes carry next", () => {
     expect(JSON.stringify(refused.next)).not.toContain("workflow evidence");
   });
 
-  test("an unproven delivery merge names the accepted-snapshot repair", async () => {
+  test("an unproven delivery merge names the accepted-snapshot repair only when the engine supports it", async () => {
     // see packages/commands/src/families/workflow.impl.ts (workflowRefusedNext: PHASE6_DELIVERY_MERGE_UNPROVEN)
     const next = await workflowRefusedNext(
       "workflow.close",
       "coordination.invalid-transition",
-      { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", workflow_id: WORKFLOW },
+      { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", snapshot_repair_supported: true, workflow_id: WORKFLOW },
       WORKFLOW,
       { context: sessionContext(), harness: undefined },
       undefined,
@@ -702,7 +702,133 @@ describe("workflow envelopes carry next", () => {
       "mstar", "workflow", "delivery-snapshot", "--workflow", WORKFLOW,
       "--head-ref", "<ref>", "--head-sha", "<sha>", "--reason", "<text>",
     ]);
+    // see packages/engine/src/domains/workflow/coordination.ts (snapshotRepairSupported) - the
+    // command never infers a repair the engine did not prove.
+    const unsupported = await workflowRefusedNext(
+      "workflow.close",
+      "coordination.invalid-transition",
+      { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", snapshot_repair_supported: false, workflow_id: WORKFLOW },
+      WORKFLOW,
+      { context: sessionContext(), harness: undefined },
+      undefined,
+    );
+    expect(unsupported).toBeUndefined();
   });
+
+/**
+ * see packages/engine/src/domains/workflow/coordination.ts (iterationDeliveryViolations) -
+ * a RUNNING iteration whose recorded delivery line no longer carries the
+ * accepted snapshot on the target: the target moved on, and the line
+ * reconciled it by DROPPING the delivered path, so the tip carries the
+ * target's tree without the accepted content. The linked checkout sits outside
+ * the repository, so the target's `git add -A` never stages it.
+ */
+async function deliveryDroppedWorld(workflow: string): Promise<{
+  harnessDir: string;
+  integration: string;
+  ctx: InvocationContext;
+  delivery: Record<string, unknown>;
+}> {
+  const harnessDir = await harness();
+  const root = dirname(harnessDir);
+  const sandbox = mkdtempSync(join(tmpdir(), "mstar-workflow-iteration-"));
+  roots.push(sandbox);
+  const integration = join(sandbox, "checkout");
+  execFileSync("git", ["worktree", "add", "-q", "--detach", integration], { cwd: root });
+  const layerRef = `iteration-stack/${workflow}/s1`;
+  writeFileSync(join(integration, "layer.txt"), "the delivered layer\n");
+  execFileSync("git", ["add", "-A"], { cwd: integration });
+  execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], { cwd: integration });
+  const accepted = execFileSync("git", ["rev-parse", "HEAD"], { cwd: integration, encoding: "utf8" }).trim();
+  execFileSync("git", ["update-ref", `refs/heads/${layerRef}`, accepted], { cwd: root });
+  writeFileSync(join(root, "target.txt"), "target work\n");
+  execFileSync("git", ["add", "-A"], { cwd: root });
+  execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target work"], { cwd: root });
+  execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "--no-commit", "main"], { cwd: integration });
+  execFileSync("git", ["rm", "-q", "-f", "layer.txt"], { cwd: integration });
+  execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "reconcile by dropping the delivery"], { cwd: integration });
+  const reconciled = execFileSync("git", ["rev-parse", "HEAD"], { cwd: integration, encoding: "utf8" }).trim();
+  execFileSync("git", ["update-ref", `refs/heads/${layerRef}`, reconciled], { cwd: root });
+  return {
+    harnessDir,
+    integration,
+    ctx: { ...sessionContext(), cwd: root },
+    delivery: { head_ref: layerRef, head_sha: reconciled, accepted_floor: { head_ref: layerRef, head_sha: accepted } },
+  };
+}
+
+function closeRefused(harnessDir: string, workflow: string, ctx: InvocationContext): Promise<CommandEnvelope<unknown>> {
+  return executeCommand("workflow.close", {
+    operation: `fixture-op-${++fixtureOpSeq}`,
+    workflow, reason: "fixture close", harness: harnessDir,
+  }, ctx);
+}
+
+describe("accepted-snapshot repair advertisement", () => {
+  test("a running iteration whose target lost the accepted content names the snapshot repair", async () => {
+    // see packages/engine/src/domains/workflow/coordination.ts (snapshotRepairSupported)
+    const workflow = "iter-snapshot";
+    const world = await deliveryDroppedWorld(workflow);
+    await insertWorkflow(world.harnessDir, {
+      id: workflow, type: "iteration", status: "running",
+      branch: { base: "main", target: "main" },
+      delivery_worktree_path: world.integration,
+      delivery: world.delivery,
+    }, { sessionId: SESSION, state: "active" });
+    await insertPlanRow(world.harnessDir, workflow, "row-plan", "Done");
+    const refused = await closeRefused(world.harnessDir, workflow, world.ctx);
+    expect(refused).toMatchObject({
+      status: "refused",
+      code: "coordination.invalid-transition",
+      details: { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", snapshot_repair_supported: true },
+    });
+    expect(refused.next?.[0]).toEqual([
+      "mstar", "workflow", "delivery-snapshot", "--workflow", workflow,
+      "--head-ref", "<ref>", "--head-sha", "<sha>", "--reason", "<text>", "--harness", world.harnessDir,
+    ]);
+    expect(String(refused.details?.recovery ?? "")).toContain("delivery-snapshot");
+  });
+
+  test("a development plan's unproven merge never advertises the iteration-only repair", async () => {
+    // see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations)
+    const harnessDir = await harness();
+    const workflow = "wf-plan-merge";
+    await insertWorkflow(harnessDir, {
+      id: workflow, status: "running", delivery_kind: "development",
+      branch: { base: "main", work: "feature/plan-merge", target: "main" },
+      delivery: { compound: { outcome: "created" } },
+    }, { sessionId: SESSION, state: "active" });
+    await insertPlanRow(harnessDir, workflow, "row-plan", "Done");
+    const refused = await closeRefused(harnessDir, workflow, { ...sessionContext(), cwd: dirname(harnessDir) });
+    expect(refused).toMatchObject({
+      status: "refused",
+      code: "coordination.invalid-transition",
+      details: { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", snapshot_repair_supported: false },
+    });
+    expect(refused.next).toBeUndefined();
+    expect(String(refused.details?.recovery ?? "")).not.toContain("delivery-snapshot");
+  });
+
+  test("an iteration without an accepted floor never advertises the snapshot repair", async () => {
+    // see packages/engine/src/domains/workflow/coordination.ts (snapshotRepairSupported needs delivery.accepted_floor)
+    const harnessDir = await harness();
+    const workflow = "wf-iter-no-floor";
+    await insertWorkflow(harnessDir, {
+      id: workflow, type: "iteration", status: "running",
+      branch: { base: "main", target: "main" },
+      delivery: { head_ref: `iteration-stack/${workflow}/s1`, head_sha: "a".repeat(40) },
+    }, { sessionId: SESSION, state: "active" });
+    await insertPlanRow(harnessDir, workflow, "row-plan", "Done");
+    const refused = await closeRefused(harnessDir, workflow, { ...sessionContext(), cwd: dirname(harnessDir) });
+    expect(refused).toMatchObject({
+      status: "refused",
+      code: "coordination.invalid-transition",
+      details: { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", snapshot_repair_supported: false },
+    });
+    expect(refused.next).toBeUndefined();
+    expect(String(refused.details?.recovery ?? "")).not.toContain("delivery-snapshot");
+  });
+});
 
   test("a refused reopen attestation names the same verb without --attestation", async () => {
     // The engine refuses a SUPPLIED document on its version before anything

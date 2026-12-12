@@ -310,10 +310,12 @@ export async function workflowRefusedNext(
     if (details.code === "PHASE6_DELIVERY_KIND_UNREGISTERED") {
       return scopedNext([["mstar", "workflow", "close", "--workflow", workflow, "--outcome", "failed", "--reason", "<text>"]], scope);
     }
-    // The one repair for an accepted snapshot the target no longer carries: replace the
-    // floor with the reviewed layer the delivery line already published, then close again.
-    // see packages/engine/src/domains/workflow/coordination.ts (iterationDeliveryViolations: a stale accepted_floor)
+    // The accepted-snapshot repair applies only where the engine proved a running
+    // iteration carries a replaceable floor; every other merge refusal keeps the
+    // generic recovery instead of advertising a verb that would refuse.
+    // see packages/engine/src/domains/workflow/coordination.ts (snapshotRepairSupported)
     if (details.code === "PHASE6_DELIVERY_MERGE_UNPROVEN") {
+      if (details.snapshot_repair_supported !== true) return undefined;
       return scopedNext([["mstar", "workflow", "delivery-snapshot", "--workflow", workflow,
         "--head-ref", "<ref>", "--head-sha", "<sha>", "--reason", "<text>"]], scope);
     }

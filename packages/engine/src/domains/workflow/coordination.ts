@@ -835,10 +835,36 @@ export function verifyDeliveryEvidence(snapshot: WorkflowSnapshot): ValidationRe
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f —
   // a `development` plan proves its delivery branch reached the target; an
   // iteration proves the chain top of its delivery line reached the target.
-  if (snapshot.type === "plan") {
-    return snapshot.delivery_kind === "development" ? deliveryMergeViolations(snapshot) : [];
-  }
-  return snapshot.type === "iteration" ? iterationDeliveryViolations(snapshot) : [];
+  const proof = snapshot.type === "plan"
+    ? (snapshot.delivery_kind === "development" ? deliveryMergeViolations(snapshot) : [])
+    : (snapshot.type === "iteration" ? iterationDeliveryViolations(snapshot) : []);
+  return proof.map((entry) => entry.code === "PHASE6_DELIVERY_MERGE_UNPROVEN"
+    ? deliverableRepair(entry, snapshot)
+    : entry);
+}
+
+/**
+ * Whether the accepted-snapshot repair can act on this workflow: only an
+ * iteration records a replaceable `delivery.accepted_floor`, and only while it
+ * is running. The command layer never infers this — it reads the detail below.
+ */
+export function snapshotRepairSupported(snapshot: WorkflowSnapshot): boolean {
+  const delivery = isPlainObject(snapshot.delivery) ? snapshot.delivery : undefined;
+  const floor = isPlainObject(delivery?.accepted_floor) ? delivery.accepted_floor : undefined;
+  return snapshot.type === "iteration" && snapshot.status === "running"
+    && isNonEmptyString(floor?.head_ref) && isNonEmptyString(floor?.head_sha);
+}
+
+/** see packages/engine/src/domains/workflow/workflow.ts (workflowRefusedNext gates on this boolean) — the refusal names the repair only when it applies. */
+function deliverableRepair(entry: ValidationResult, snapshot: WorkflowSnapshot): ValidationResult {
+  if (!snapshotRepairSupported(snapshot)) return { ...entry, snapshot_repair_supported: false };
+  // reachability: manual — the sentence names the repair verb; the operator replaces the accepted floor and retries the close
+  const repair = " If the accepted close snapshot itself was replaced after acceptance, repair it first: mstar workflow delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --reason <text>.";
+  return {
+    ...entry,
+    snapshot_repair_supported: true,
+    fix: `${entry.fix ?? ""}${repair}`.trim(),
+  };
 }
 
 function mergeUnproven(message: string, fix: string): ValidationResult[] {

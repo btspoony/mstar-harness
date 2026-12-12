@@ -2617,6 +2617,9 @@ function applyLifecycleTransition(input: {
           code: primary?.code,
           // see packages/engine/src/domains/workflow/workflow.ts (consultDeliveryEvidence publishes the missing members)
           ...(primary?.missing === undefined ? {} : { missing: primary.missing }),
+          // see packages/engine/src/domains/workflow/coordination.ts (snapshotRepairSupported) - the engine decides whether the
+          // accepted-snapshot repair applies; a command never re-derives it from the header.
+          ...(primary?.snapshot_repair_supported === undefined ? {} : { snapshot_repair_supported: primary.snapshot_repair_supported }),
           workflow_id: workflowId,
         },
       );
