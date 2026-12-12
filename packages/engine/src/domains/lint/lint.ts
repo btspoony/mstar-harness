@@ -1224,7 +1224,10 @@ export function assertSddTddTriple(reportText: string, baselines?: PlanEvidenceB
     if (modes.length !== 1 || modes[0] !== "scoped-check") {
       return {
         ok: false,
-        violations: [violation("medium", "lint.sdd-evidence.invalid-mode", "Use exactly one Verification mode: scoped-check declaration in the active round; unknown or duplicate modes are invalid.")],
+        violations: [
+          violation("medium", "lint.sdd-evidence.invalid-mode", "Use exactly one Verification mode: scoped-check declaration in the active round; unknown or duplicate modes are invalid."),
+          ...scenarioViolations,
+        ],
       };
     }
     for (const key of ["changed files", "tests", "reason", "check command", "check result"]) {
@@ -1242,7 +1245,10 @@ export function assertSddTddTriple(reportText: string, baselines?: PlanEvidenceB
   if (lines.some((line) => /^\s*(?:Tests|(?:Covering )?test file(?:s|\(s\))?):\s*`?N\/A`?\s*$/i.test(line))) {
     return {
       ok: false,
-      violations: [violation("medium", "lint.sdd-evidence.bare-tests-na", "Bare N/A is not test evidence; document/policy checks need an explicit, complete scoped-check declaration.")],
+      violations: [
+        violation("medium", "lint.sdd-evidence.bare-tests-na", "Bare N/A is not test evidence; document/policy checks need an explicit, complete scoped-check declaration."),
+        ...scenarioViolations,
+      ],
     };
   }
   return { ok: violations.length === 0 && scenarioViolations.length === 0, violations: [...violations, ...scenarioViolations] };
