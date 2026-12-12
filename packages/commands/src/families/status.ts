@@ -8,7 +8,7 @@ import { decodeExecutionSessionRef, executionContextFor, readExecutionAuthority 
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { refusalEnvelope } from "../envelope.js";
-import { SESSION_REF_SUPPLIES, TOKEN_SUPPLIES, withLeafSeat } from "../identity-supplies.js";
+import { withLeafSeat } from "../identity-supplies.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
@@ -116,15 +116,6 @@ async function retainedClosedLifecycle(harnessDir: string, workflowId: string): 
 function executionHarness(context: InvocationContext, override?: string): string | null {
   return resolveProcessHarnessDir(context.cwd, override);
 }
-
-/**
- * The retired file close route's inputs stay RECOGNIZED so their use is a named
- * refusal that states the ACTIVE route, not commander's generic unknown-option
- * usage. The help text carries the same statement to `--help`.
- */
-const RETIRED_FILE_CLOSE_HELP =
-  "retired file-close transport: the terminal timestamp and coordinator envelope belong to the pre-activation route. " +
-  "This verb closes through the ACTIVE execution authority; the authority records the terminal timestamp itself.";
 
 /** The one recovery sentence every retired-file-input refusal carries. */
 const ACTIVE_CLOSE_RECOVERY =

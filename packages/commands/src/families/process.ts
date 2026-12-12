@@ -39,7 +39,6 @@ const execRequirements: readonly CommandRequirement[] = (["cli", "mcp"] as const
 ]);
 const cleanupInput = z.object({ workflow: z.string().optional(), path: z.string().optional(), branch: z.string().optional(), reportSaved: z.boolean().optional(), harness: z.string().optional(), apply: z.boolean().optional(), remote: z.boolean().optional(), worktree: cleanupWorktreeSchema.optional(), allWorkflows: z.boolean().optional(), verbose: z.boolean().optional() }) as z.ZodType<Input>;
 const prepareObject = z.object({ pr: z.string().optional(), branch: z.string().optional(), diff: z.boolean().optional(), workingTree: z.boolean().optional(), commit: z.string().optional(), targetPath: z.string().optional() });
-const setupInput = prepareObject as unknown as z.ZodType<Input>;
 /**
  * see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md
  * The worktree-preparation contract published by both `pr-review.worktree-setup`

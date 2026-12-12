@@ -10,7 +10,7 @@ import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import { executeWorkflowNoteCoverage } from "./execution-ledgers.js";
 import { executeSessionRecover } from "./session.js";
 import { authorityRecoveryHint, executeStatusWorkflowClose } from "./status.js";
-import { executePlan, completionEvidenceSchema } from "./plan.js";
+import { executePlan } from "./plan.js";
 import { executeWorkflow, workflowRefusalNext } from "./workflow.impl.js";
 import type { WorkflowInput } from "./workflow.js";
 import { scopedNext, statusRead, type NavigationScope } from "./navigation.js";
