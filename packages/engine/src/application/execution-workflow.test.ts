@@ -62,6 +62,7 @@ import type { WorkflowEntry } from "../domains/workflow/status.js";
 import type { WorkflowSnapshot } from "../domains/workflow/workflow.js";
 import { deliveryBranchOf } from "../domains/workflow/workflow.js";
 import { deliveryAnchors } from "../domains/workflow/coordination-transitions.js";
+import { planFrontMatter } from "../plan-frontmatter.test-support.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-execution-workflow-"));
 afterAll(() => {
@@ -6400,6 +6401,237 @@ describe("execution-workflow: 4.1 the registered-compass repair", () => {
     } finally {
       setWorkflowWitnessGapForTest(undefined);
     }
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+});
+
+/* see docs/specs/architecture/store-authority.md - §3 the plan-rows reconciliation
+ * ------------------------------------------------------------------------ */
+
+describe("execution-workflow: \u00A73 the plan-rows reconciliation", () => {
+  const APPENDED = ["row-c", "row-d"];
+
+  /** see docs/specs/architecture/store-authority.md - The iteration's OWN compass: the row proof compares its declared iteration id with the workflow. */
+  function writeOwnPlanCompass(fixture: Fixture, plans: readonly string[]): void {
+    writeCompass(fixture.compassPath, { status: "active", plans, targetBranch: "main" });
+    const text = readFileSync(fixture.compassPath, "utf8").replace(`iteration_id: ${ITERATION_ID}`, `iteration_id: ${WORKFLOW_ID}`);
+    writeFileSync(fixture.compassPath, text);
+  }
+
+  function planDocumentPath(fixture: Fixture, planId: string): string {
+    return join(dirname(storeDbPath(fixture.context)), "plans", `${planId}.md`);
+  }
+
+  function writePlanDocument(fixture: Fixture, planId: string, fields: Record<string, string> = {}): string {
+    const path = planDocumentPath(fixture, planId);
+    writeText(path, planFrontMatter(planId, `# ${planId} title\n`, fields));
+    return path;
+  }
+
+  async function reconcileFixture(
+    label: string,
+    appended: readonly string[] = APPENDED,
+  ): Promise<{ fixture: Fixture; files: string[] }> {
+    const fixture = await workflowFixture(label, [], "iteration");
+    writeOwnPlanCompass(fixture, [PLAN_ID, ...appended]);
+    writePlanDocument(fixture, PLAN_ID);
+    return { fixture, files: appended.map((planId) => writePlanDocument(fixture, planId)) };
+  }
+
+  function rowOperation(files: readonly string[], ids: readonly string[]) {
+    return {
+      kind: "plan-rows" as const,
+      rows: ids.map((id) => ({ id, title: `${id} title`, file: files.find((file) => file.includes(`/${id}.md`)) ?? files[0]! })),
+    };
+  }
+
+  test("appends every reviewed row in request order, sealing each frozen input and leaving existing rows untouched", async () => {
+    const { fixture, files } = await reconcileFixture("plan-rows-append");
+    const revisionsBefore = revisions(fixture.context);
+    const [planRowBefore] = rows(fixture.context, `select * from execution_plans where plan_id = '${PLAN_ID}'`);
+    const [planInputBefore] = rows(fixture.context, `select * from execution_inputs where plan_id = '${PLAN_ID}'`);
+    const [operationsBefore] = rows(fixture.context, `select count(*) as n from execution_operations`);
+    const headerBefore = (await readExecutionState(fixture.context)).data.workflows[0]!.state as unknown as Record<string, unknown>;
+
+    const receipt = await workflowMutation(fixture, "op-plan-rows", rowOperation(files, APPENDED));
+    expect(receipt.replayed).toBe(false);
+
+    const planRows = rows(fixture.context, "select plan_id, revision, ordinal, state_json from execution_plans order by ordinal");
+    expect(planRows.map((row) => row.plan_id)).toEqual([PLAN_ID, ...APPENDED]);
+    expect(planRows.map((row) => Number(row.ordinal))).toEqual([0, 1, 2]);
+    expect(planRows.map((row) => Number(row.revision))).toEqual([1, 1, 1]);
+    for (const [index, planId] of APPENDED.entries()) {
+      expect(parsedJson(planRows[index + 1]!.state_json)).toMatchObject({
+        id: planId,
+        title: `${planId} title`,
+        file: files[index]!,
+        status: "Todo",
+        metadata: { iteration_refs: [COMPASS_REF] },
+      });
+      const [input] = rows(fixture.context, `select input_json, input_hash from execution_inputs where plan_id = '${planId}'`);
+      expect(parsedJson(input!.input_json)).toMatchObject({ plan_id: planId, id: planId, iteration_refs: [COMPASS_REF] });
+      expect(String(input!.input_hash)).toMatch(/^[0-9a-f]{64}$/);
+    }
+    expect(rows(fixture.context, `select * from execution_plans where plan_id = '${PLAN_ID}'`)).toEqual([planRowBefore!]);
+    expect(rows(fixture.context, `select * from execution_inputs where plan_id = '${PLAN_ID}'`)).toEqual([planInputBefore!]);
+    const [operationsAfter] = rows(fixture.context, `select count(*) as n from execution_operations`);
+    expect(Number(operationsAfter!.n)).toBe(Number(operationsBefore!.n) + 1);
+    expect(revisions(fixture.context)).toEqual({
+      root: revisionsBefore.root,
+      store: revisionsBefore.store + 1,
+      workflow: revisionsBefore.workflow + 1,
+    });
+    const headerAfter = (await readExecutionState(fixture.context)).data.workflows[0]!.state as unknown as Record<string, unknown>;
+    expect(headerAfter).toEqual({ ...headerBefore, updated_at: headerAfter.updated_at });
+    expect(receipt.data.workflows[0]!.plans.map(({ plan }) => plan.id)).toEqual([PLAN_ID, ...APPENDED]);
+    expect(receipt.recovery?.outcome).toBe("applied");
+  });
+
+  test("an exact retry replays after the documents vanish, while changed rows under the same id conflict", async () => {
+    const { fixture, files } = await reconcileFixture("plan-rows-replay");
+    const operation = rowOperation(files, APPENDED);
+    await workflowMutation(fixture, "op-plan-rows-replay", operation);
+    const published = await workflowFootprint(fixture.context);
+
+    for (const file of files) rmSync(file);
+    rmSync(fixture.compassPath);
+
+    const replay = await workflowMutation(fixture, "op-plan-rows-replay", operation);
+    expect(replay.replayed).toBe(true);
+    expect(replay.recovery?.outcome).toBe("already-satisfied");
+    expect(await workflowFootprint(fixture.context)).toEqual(published);
+
+    const conflicting = await refusalOf(() => workflowMutation(fixture, "op-plan-rows-replay", rowOperation(files, [APPENDED[0]!])));
+    expect(conflicting.code).toBe("execution.operation-conflict");
+    expect(await workflowFootprint(fixture.context)).toEqual(published);
+  });
+
+  test("a row this workflow already carries, and a plan target an ACTIVE plan lifecycle owns, both refuse without writing", async () => {
+    const { fixture, files } = await reconcileFixture("plan-rows-ownership");
+    const before = await workflowFootprint(fixture.context);
+
+    const duplicate = await refusalOf(() =>
+      workflowMutation(fixture, "op-plan-rows-duplicate", {
+        kind: "plan-rows",
+        rows: [{ id: PLAN_ID, title: "again", file: planDocumentPath(fixture, PLAN_ID) }],
+      }),
+    );
+    expect(duplicate.code).toBe("coordination.invalid-input");
+    expect(duplicate.details.existing_plan_ids).toEqual([PLAN_ID]);
+    // see docs/specs/architecture/store-authority.md - the recovery sidecar names the absent header field as a value, never as a serialization artifact.
+    expect(String(duplicate.details.current_value).trim()).toBe("null");
+    expect(JSON.stringify(duplicate.details)).not.toContain("undefined");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+
+    const initialized = await readExecutionState(fixture.context);
+    await createExecutionWorkflow(domainContext(fixture.context, { sessionId: "host-plan-owner", role: "coordinator", workflowId: "wf-plan-owner" }), {
+      entry: { id: "wf-plan-owner", type: "plan", started_at: TS, dir: "workflows/wf-plan-owner" } as WorkflowEntry,
+      snapshot: {
+        schema_version: 1,
+        id: "wf-plan-owner",
+        type: "plan",
+        status: "running",
+        started_at: TS,
+        updated_at: TS,
+        phase: "phase-1-prepare",
+        project: "harness",
+        delivery_kind: "development",
+        branch: { base: "main", work: "feature/owned", target: "main" },
+        delivery_worktree_path: join(fixture.repoRoot, "wt-integration"),
+        execution_policy: { plan_parallelism: "serial", worktree_mode: "required" },
+        plans: [{ id: APPENDED[0], title: "owned", file: `plans/${APPENDED[0]}.md`, status: "Todo", metadata: {} }],
+      } as unknown as WorkflowSnapshot,
+      expected: initialized.token,
+      operationId: "create-wf-plan-owner",
+    });
+    const ownedBefore = await workflowFootprint(fixture.context);
+    const conflicting = await refusalOf(() => workflowMutation(fixture, "op-plan-rows-owner", rowOperation(files, APPENDED)));
+    expect(conflicting.code).toBe("execution.plan-target-conflict");
+    expect(conflicting.details).toMatchObject({ plan_id: APPENDED[0], owner_workflow_id: "wf-plan-owner" });
+    expect(conflicting.message).toContain('"wf-plan-owner"');
+    expect(await workflowFootprint(fixture.context)).toEqual(ownedBefore);
+  });
+
+  test("two iteration workflows may still carry the same reviewed plan row", async () => {
+    const { fixture, files } = await reconcileFixture("plan-rows-shared");
+    const initialized = await readExecutionState(fixture.context);
+    await createExecutionWorkflow(domainContext(fixture.context, { sessionId: "host-other-iteration", role: "coordinator", workflowId: "wf-other-iteration" }), {
+      entry: { id: "wf-other-iteration", type: "iteration", started_at: TS, dir: "workflows/wf-other-iteration" } as WorkflowEntry,
+      snapshot: {
+        schema_version: 1,
+        id: "wf-other-iteration",
+        type: "iteration",
+        status: "running",
+        started_at: TS,
+        updated_at: TS,
+        phase: "phase-1-prepare",
+        project: "harness",
+        compass_ref: COMPASS_REF,
+        branch: { base: "main", target: "main" },
+        delivery_worktree_path: join(fixture.repoRoot, "wt-integration"),
+        execution_policy: { plan_parallelism: "serial", worktree_mode: "required" },
+        plans: [{ id: APPENDED[0], title: "shared", file: `plans/${APPENDED[0]}.md`, status: "Todo", metadata: {} }],
+      } as unknown as WorkflowSnapshot,
+      expected: initialized.token,
+      operationId: "create-wf-other-iteration",
+    });
+
+    const appended = await workflowMutation(fixture, "op-plan-rows-shared", rowOperation(files, [APPENDED[0]!]));
+    expect(appended.replayed).toBe(false);
+    expect(rows(fixture.context, `select plan_id from execution_plans where plan_id = '${APPENDED[0]}' order by workflow_id`).map((row) => row.plan_id))
+      .toEqual([APPENDED[0], APPENDED[0]]);
+  });
+
+  test("a row the compass does not declare, a malformed or forbidden entry, and an unreadable or inadmissible document each refuse with no write", async () => {
+    const { fixture, files } = await reconcileFixture("plan-rows-refusals");
+    const before = await workflowFootprint(fixture.context);
+    const inadmissible = writePlanDocument(fixture, "row-e", { goal_contract: "" });
+    writeFileSync(
+      fixture.compassPath,
+      readFileSync(fixture.compassPath, "utf8").replace(/^plans: \[(.*)\]$/m, (_, listed: string) => `plans: [${listed}, row-e, row-missing]`),
+    );
+    const cases: ReadonlyArray<readonly [string, unknown, string]> = [
+      ["an id the compass does not declare", { kind: "plan-rows", rows: [{ id: "row-unlisted", title: "unlisted", file: join(dirname(files[0]!), "row-unlisted.md") }] }, "coordination.invalid-input"],
+      ["an empty batch", { kind: "plan-rows", rows: [] }, "coordination.invalid-input"],
+      ["a duplicate id in the batch", { kind: "plan-rows", rows: [{ id: APPENDED[0], title: "one", file: files[0]! }, { id: APPENDED[0], title: "two", file: files[0]! }] }, "coordination.invalid-input"],
+      ["a non-object entry", { kind: "plan-rows", rows: [APPENDED[0]] }, "coordination.invalid-input"],
+      ["an empty title", { kind: "plan-rows", rows: [{ id: APPENDED[0], title: "", file: files[0]! }] }, "coordination.invalid-input"],
+      ["a forbidden status", { kind: "plan-rows", rows: [{ id: APPENDED[0], title: "one", file: files[0]!, status: "Done" }] }, "coordination.forbidden-field"],
+      ["a document that does not exist", { kind: "plan-rows", rows: [{ id: "row-missing", title: "missing", file: join(dirname(files[0]!), "row-missing.md") }] }, "plan-path.not-a-file"],
+      ["a plan the admission refuses", { kind: "plan-rows", rows: [{ id: "row-e", title: "row-e title", file: inadmissible }] }, "coordination.invalid-input"],
+      ["an extra operation key", { kind: "plan-rows", rows: [{ id: APPENDED[0], title: "one", file: files[0]! }], phase: "phase-2-execute" }, "coordination.forbidden-field"],
+    ];
+    for (const [index, [label, operation, code]] of cases.entries()) {
+      const refusal = await refusalOf(() => workflowMutation(fixture, `op-plan-rows-bad-${index}`, operation as never));
+      expect(`${label} -> ${refusal.code}`).toBe(`${label} -> ${code}`);
+    }
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
+  test("a plan document that vanishes between the read and the commit is refused at the boundary", async () => {
+    const { fixture, files } = await reconcileFixture("plan-rows-vanish");
+    const before = await workflowFootprint(fixture.context);
+    setWorkflowWitnessGapForTest(() => rmSync(files[0]!));
+    let refused;
+    try {
+      refused = await refusalOf(() => workflowMutation(fixture, "op-plan-rows-vanish", rowOperation(files, APPENDED)));
+    } finally {
+      setWorkflowWitnessGapForTest(undefined);
+    }
+    expect(refused.code).toBe("coordination.invalid-transition");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
+  test("a plan workflow carries no reviewed compass plan set, so it refuses the reconciliation", async () => {
+    const fixture = await workflowFixture("plan-rows-plan-type");
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-plan-rows-plan-type", {
+        kind: "plan-rows",
+        rows: [{ id: PLAN_ID, title: "again", file: join(dirname(storeDbPath(fixture.context)), "plans", `${PLAN_ID}.md`) }],
+      }),
+    );
+    expect(refused.code).toBe("coordination.invalid-transition");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 });

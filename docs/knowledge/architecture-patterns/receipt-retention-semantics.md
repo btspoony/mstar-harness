@@ -1,7 +1,7 @@
 ---
 module: execution receipts lifecycle (execution_operations retention)
 date: 2026-11-09
-last_updated: 2026-12-04
+last_updated: 2026-12-13
 problem_type: architecture_pattern
 category: architecture-patterns
 severity: medium
@@ -27,9 +27,9 @@ and beside that bump it deletes rows below the new epoch and older-epoch composi
 (`execution-store.ts`). Ordinary operation never advances it.
 
 Per-row payload varies by verb class: the graph-sized verbs (creation, close, reopen, terminal
-adoption) persist a slim envelope, plan verbs persist one plan view, the terminal delivery repair
-persists the whole rewritten snapshot, and bind, recovery and discard receipts persist their own
-facts.
+adoption, plan-row reconciliation) persist a slim envelope, plan verbs persist one plan view, the
+terminal delivery repair persists the whole rewritten snapshot, and bind, recovery and discard
+receipts persist their own facts.
 
 ## Guidance
 
@@ -98,6 +98,41 @@ store itself is replaced (a fresh execution store; activation of an empty domain
 epochs). There is no fixed store-wide bound: the table grows with the number of discarded workflows,
 and the slim envelope only keeps each row's size constant.
 
+### Plan-row reconciliation: an independent atomic append, replayed before proof
+
+`plan-rows` appends the reviewed plan rows an iteration's registered compass gained. It is its own
+transaction — never part of the phase transition — and writes through the same helper registration
+uses: one `execution_plans` row plus its sealed `execution_inputs` pin per row, in request order,
+appended past the highest recorded ordinal, with one header revision advance and one slim receipt.
+Any refusal (an id the compass does not declare, a missing or inadmissible document, a duplicate id,
+a target an ACTIVE `plan` workflow already owns) throws before the first insert, so the batch is
+all-or-nothing.
+
+- **Registration is not completion.** An appended row starts `Todo`; the row and its frozen input
+  pin are exactly what creation would have sealed. Reconciliation never infers `Done` from the
+  compass — that still needs the plan verb evidence — and writes no `qc`/`acceptance` record.
+- **Receipt-first replay is the engine verb's guarantee.** `plan-rows` joins `compass-ref`, a close
+  delta and `delivery-snapshot` on the before-proof replay route: an identical operation id is answered
+  from its receipt before any compass or plan document is read, so the replay survives those documents
+  being deleted. The command route splits on intent: an exact retry carrying the committed
+  `--operation` can still be answered by `replayedRegistration` from the retained registration intent —
+  a missing compass or a missing declared plan document replays the recorded registration instead of
+  refusing. As soon as the command must re-derive or advance the intent — no operation id, newly added
+  rows, or a readable document whose facts changed — the compass and the plan documents must be present.
+  A changed row set under the same operation id fails the request hash
+  (`execution.operation-conflict`); a different operation id re-enters admission and refuses
+  `coordination.invalid-input` with `details.existing_plan_ids` when a row is already carried (the
+  command diffs first, so its ordinary retry appends nothing).
+- **Two transactions, one safe crash window.** Append and phase transition commit separately: a crash
+  between them leaves the appended `Todo` rows registered and the phase untouched, and a retry
+  converges. A blocked gate after a successful append keeps the rows and discloses `rowsAdded`; no
+  path rolls a committed append back.
+- **Compass pin.** The proof pins the registered compass ref and the commit-boundary revalidation
+  refuses if that pointer moved, so rows are admitted only under the compass they were proven against.
+
+Retention: the append prunes nothing — its receipt coexists with the registration and any earlier
+receipts until a terminal anchor reduces the workflow's set.
+
 ### Replay expiry is per-verb, never a global refusal
 
 With the row absent, `readCommittedOperation` / `readOperationReplay` return `null`, so a same-id
@@ -113,6 +148,7 @@ a recovery):
 | Terminal discard | an identical retry replays its receipt; a different operation id → `workflow.discard-unknown` |
 | Terminal delivery repair | its full receipt replays under the same operation id; another id re-enters the repair admission (`already-recorded` / `unrepairable`) |
 | Plan verbs | `coordination.workflow-not-running`; a Done row's `complete` → `requireCompletableStatus`; RUNNING workflows are never pruned, so receipt-first replay always answers |
+| Plan rows (reconciliation) | the engine verb replays an identical operation id from its receipt before any compass/document read, even after they are deleted; `mstar iteration run` still answers an exact committed-`--operation` retry from the retained registration intent when a compass or row document is gone, but re-deriving or advancing the intent needs them present; changed rows under that id → `execution.operation-conflict`; another id whose rows are already carried → `coordination.invalid-input` (`existing_plan_ids`) |
 | Bind / recovery / session | terminal or unregistered refusals; the recovery chain reads only current-epoch live bindings |
 | Registration | original root token → `execution.stale-token` first; same id with a different reviewed intent → `execution.operation-conflict`; current token → `execution.not-empty` (create-only identity) |
 
@@ -150,6 +186,9 @@ The graph-sized class persists a slim envelope instead of the full root graph:
   (`hasCoordinatorRecoveryChain` parses the stored bytes as evidence), the discard receipt (its own
   facts) and the terminal delivery repair (the rewritten snapshot an identical retry must replay
   exactly) do not slim.
+- **Plan-row reconciliation slims.** The appended rows are store data (`execution_plans`), so the
+  receipt replays the live graph like any other graph-sized verb: one slim row per append, never a
+  second copy of the row set.
 - **Forward-only.** `result_json` records the form it was written in. A reader that does not
   understand the marker refuses `store.corrupt` rather than serving an empty state; the active-only
   schema additionally refuses older builds as `store.schema-unsupported`, so no admitted reader
@@ -200,3 +239,10 @@ Re-running the same discard operation id replays that receipt; a new operation i
   the life of the store, so nothing bounds the store-wide total.
 - "A terminal lifecycle keeps exactly one receipt" — false once a terminal delivery repair has run:
   the repair writes its own receipt and prunes nothing; a discard is what reduces the set to one.
+- "A reconciled compass row is completion evidence" — the append registers `Todo` work and seals its
+  input; `Done` still comes only from the plan verb evidence.
+- "Receipt-first replay needs its evidence documents" — the engine's before-proof verbs answer an
+  identical retry before any document read, so a deleted compass or plan does not resurrect the proof.
+  A command wrapper re-derives the intent from documents and needs them then; `mstar iteration run`
+  still replays an exact committed-`--operation` retry from the retained registration intent when the
+  compass or a row document is gone.

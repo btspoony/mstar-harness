@@ -147,6 +147,7 @@ export const WORKFLOW_OPERATION_SEMANTICS: Readonly<Record<WorkflowExecutionOper
     "operation.reason",
   ],
   "compass-ref": ["workflowId", "operation.kind", "operation.compassPath", "operation.reason"],
+  "plan-rows": ["workflowId", "operation.kind", "operation.rows"],
 };
 
 /**

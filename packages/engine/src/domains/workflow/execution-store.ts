@@ -1667,29 +1667,42 @@ function writeCreatedWorkflow(
   ).run(workflowId, creatorSessionId, JSON.stringify(header), now, now);
   db.prepare("insert into execution_registry(workflow_id, entry_json) values (?, ?)").run(workflowId, JSON.stringify(entry));
 
-  const insertPlan = db.prepare(
+  plans.forEach((plan, ordinal) => insertExecutionPlanRow(db, { workflowId, planId: plan.planId, row: plan.row, ordinal }));
+}
+
+/**
+ * §2.2/§3 one plan row and its sealed frozen input, in the caller's transaction
+ * or creation handle. Creation and reconciliation write the row through this
+ * ONE helper, so a row appended to a live lifecycle is exactly a row
+ * registration would have sealed.
+ */
+export function insertExecutionPlanRow(
+  db: StoreDb,
+  input: { workflowId: string; planId: string; row: Record<string, unknown>; ordinal: number },
+): void {
+  const { workflowId, planId, row } = input;
+  // see docs/specs/architecture/store-authority.md - §2.2: the stored plan state is the row minus the blocks that live in their
+  // own columns, and `state_json.id` IS the row key — the DB authority
+  // addresses a plan by its canonical id.
+  const state: Record<string, unknown> = { ...row, id: planId };
+  delete state.coordination;
+  delete state.execution_lease;
+  db.prepare(
     "insert into execution_plans(workflow_id, plan_id, revision, ordinal, state_json, coordination_json) " +
       "values (?, ?, 1, ?, ?, '{}')",
-  );
-  const insertInput = db.prepare(
+  ).run(workflowId, planId, input.ordinal, JSON.stringify(state));
+  db.prepare(
     "insert into execution_inputs(workflow_id, plan_id, revision, input_json, input_hash) " +
       "values (?, ?, 1, ?, ?)",
-  );
-  plans.forEach((plan, ordinal) => {
-    // see docs/specs/architecture/store-authority.md - §2.2: the stored plan state is the row minus the blocks that live in their
-    // own columns, and `state_json.id` IS the row key — the DB authority
-    // addresses a plan by its canonical id.
-    const state: Record<string, unknown> = { ...plan.row, id: plan.planId };
-    delete state.coordination;
-    delete state.execution_lease;
-    insertPlan.run(workflowId, plan.planId, ordinal, JSON.stringify(state));
-    insertInput.run(
-      workflowId,
-      plan.planId,
-      JSON.stringify(executionInputSelection(plan.row, plan.planId)),
-      executionInputHash(plan.row, plan.planId),
-    );
-  });
+  ).run(workflowId, planId, JSON.stringify(executionInputSelection(row, planId)), executionInputHash(row, planId));
+}
+
+/** see docs/specs/architecture/store-authority.md - §2.2 the ordinal the NEXT appended row takes: one past the highest recorded. */
+export function nextExecutionPlanOrdinal(db: StoreDb, workflowId: string): number {
+  const row = db.prepare("select coalesce(max(ordinal), -1) + 1 as next from execution_plans where workflow_id = ?").get(workflowId) as
+    | { next?: unknown }
+    | undefined;
+  return Number(row?.next ?? 0);
 }
 
 /**
