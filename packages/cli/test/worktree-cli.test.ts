@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { cliEnv, runCli, withTempDir, SRC_ENTRY, type RunResult } from "./harness";
+import { cliEnv, runCli, withTempDir, type RunResult } from "./harness";
 import { cliEnvelope, expectUsageDiagnostic, violationCodes } from "./support/cli-assertions";
 
 const CLI_ROOT = resolve(import.meta.dir, "..");
@@ -249,7 +249,7 @@ describe("mstar worktree check — L1 (main residency + delivery + feature isola
   test("lease worktree directory missing → worktree.l1.feature-missing, exit 1", () => {
     const root = tmpRoot("mstar-wt-l1-miss-");
     try {
-      const linked = worktreeFixture(root);
+      worktreeFixture(root);
       const mainBranch = git(["branch", "--show-current"], root);
       writeSnapshot(root, standaloneSnapshotDoc(mainBranch, [PLAN_A(join(root, "no-such-worktree"))]));
       const result = runCli(

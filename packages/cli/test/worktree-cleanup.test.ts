@@ -20,9 +20,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { cliEnv as cliEnvBase, runCli as runCliBase, writeFixtureRepoId, type RunResult } from "./harness";
-import { bindExecutionSession, createExecutionWorkflow, initializeExecutionAuthority, readExecutionState } from "@mstar-harness/engine/workflow";
+import { bindExecutionSession, createExecutionWorkflow, readExecutionState } from "@mstar-harness/engine/workflow";
 import { ensureCollaborationAuthority, mutateExecutionWorkflow } from "@mstar-harness/engine/application";
-import { initializeStore, readCollaborationAuthority, serializeExecutionValue, storeDbPath, type CompletionRecord, type ExecutionToken, type StoreContext, type WorkflowEntry, type WorkflowSnapshot } from "@mstar-harness/engine/kernel";
+import { initializeStore, readCollaborationAuthority, serializeExecutionValue, storeDbPath, type ExecutionToken, type StoreContext, type WorkflowEntry, type WorkflowSnapshot } from "@mstar-harness/engine/kernel";
 
 /**
  * Fixture git env: commit signing is disabled in-process via
@@ -684,7 +684,7 @@ async function probeFixture(
     plans: [planRow("plan-x", { metadata: { working_branch: "dangling-owner" } })],
   }, "stopped");
   if (extraDangling > 0) {
-    const danglingDoc = (id: string, integration: string, target: string): Record<string, unknown> => ({
+    const danglingDoc = (id: string, _integration: string, target: string): Record<string, unknown> => ({
       schema_version: 1,
       id,
       type: "plan",
@@ -2351,7 +2351,7 @@ describe("mstar worktree cleanup — ACTIVE execution authority", () => {
     try {
       const main = git(["branch", "--show-current"], fx.root);
       const wtA = addMergedWorktree(fx.root, "wt-a", "feature/a");
-      const wtB = addMergedWorktree(fx.root, "wt-b", "feature/b");
+      addMergedWorktree(fx.root, "wt-b", "feature/b");
       await registerActiveWorkflow(fx, "wf-a", planWorkflowDoc("wf-a", main, [row("plan-a", "Done", { metadata: { working_branch: "feature/a", worktree_path: wtA } })]));
       // wf-b stays running and owns feature/b; its claim is the foreign one below.
       await registerActiveWorkflow(fx, "wf-b", planWorkflowDoc("wf-b", main, [row("plan-b", "InProgress", { metadata: { working_branch: "feature/b" } })]));

@@ -9,7 +9,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { REMOTE_PROJECT, RemoteCollaborationFixture, type RemoteSandbox } from "./support/remote-collaboration-fixture";
+import { RemoteCollaborationFixture, type RemoteSandbox } from "./support/remote-collaboration-fixture";
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";
 
 const WORKFLOW_ID = "wf-remote-registration";

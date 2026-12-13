@@ -531,7 +531,7 @@ task_budget: S — one implementer round
 describe("mstar dispatch validate — control writes", () => {
 
   test("validates the control checkout from a linked worktree and refuses mismatches", () => {
-    fixture((control, linked, file) => {
+    fixture((_control, linked, file) => {
       const run = (overrides: Record<string, FixtureValue>) => {
         writeFileSync(file, assignment({ write_domain: "control", worktree_path: ".", working_branch: "main", control_write_paths: ".mstar/plans/run.md", ...overrides }));
         return runCli(["dispatch", "validate", file], { cwd: linked });
@@ -553,7 +553,7 @@ describe("mstar dispatch validate — control writes", () => {
     });
   });
   test("accepts direct-on control branch and refuses a different branch", () => {
-    fixture((control, linked, file) => {
+    fixture((_control, linked, file) => {
       const run = (branch: string) => {
         const text = assignment({ write_domain: "control", worktree_path: ".", working_branch: undefined, control_write_paths: ".mstar/plans/run.md", branch_policy: `direct on ${branch} \u2014 maintenance` });
         writeFileSync(file, text);

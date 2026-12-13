@@ -7,7 +7,7 @@ import path from "node:path";
 import { Command } from "commander";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { McpServer } from "@modelcontextprotocol/server";
-import { ACTIVATION_PROTOCOL_VERSION, initializeStore, openStore, type ActivationAttestation, type ExecutionToken } from "@mstar-harness/engine/kernel";
+import { ACTIVATION_PROTOCOL_VERSION, initializeStore, openStore, type ActivationAttestation } from "@mstar-harness/engine/kernel";
 import { createExecutionWorkflow, encodeExecutionSessionRef, executionContextFor, readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { getCommandDefinitions, type CommandEnvelope, type InvocationContext } from "@mstar-harness/commands";
 import { registerMcpCommands, type ResolveContext } from "../src/mcp/register";
@@ -405,7 +405,7 @@ describe("MCP session identity", () => {
   });
 
   test("the explicit opt-in is the only connection that publishes the selector", async () => {
-    const fixture = await initializedHarness();
+    await initializedHarness();
     const trusted = await publishedMcpTool("workflow.resume", createContextResolver({ trustCallerSessionId: true }));
     expect(trusted.inputSchema.properties).toMatchObject({ sessionId: { type: "string" } });
     expect((trusted.inputSchema["x-mstar-requirements"] ?? []).map((entry) => entry.name)).toContain("sessionId");
@@ -448,7 +448,7 @@ describe("MCP session identity", () => {
     execFileSync("git", ["init", "-q", "-b", "main"], { cwd: fixture.root });
     execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: fixture.root });
     const owner = { source: "local" as const, sessionId: "recorded-owner", workflowId: workflow, role: "coordinator" as const };
-    const created = await createExecutionWorkflow(executionContextFor({ harnessDir: fixture.harness }, owner), {
+    await createExecutionWorkflow(executionContextFor({ harnessDir: fixture.harness }, owner), {
       entry: { id: workflow, type: "iteration", status: "running", started_at: "2026-09-30T00:00:00Z", dir: `workflows/${workflow}` } as never,
       snapshot: {
         schema_version: 1, id: workflow, type: "iteration", status: "running",
@@ -459,7 +459,6 @@ describe("MCP session identity", () => {
       expected: fixture.authority.token,
       operationId: "create-owned-workflow",
     });
-    const token = (created.data as unknown as { workflows: Array<{ workflowToken: ExecutionToken }> }).workflows[0]!.workflowToken;
     const base = context(fixture.root);
     const trusted = trustingContext(base);
     const bound = await registeredMcpCall("workflow.resume", {
