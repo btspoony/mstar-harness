@@ -219,13 +219,12 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
   };
   const value = (
     node: ts.Expression | undefined,
-    scope?: Scope,
     seenDeclarations = new Set<ts.VariableDeclaration>(),
     bindings = new Map<string, ts.Expression>(),
     seenBindings = new Set<string>(),
   ): string | undefined => node && ts.isTemplateExpression(node)
     ? node.head.text + node.templateSpans.map((span) => span.literal.text).join("")
-    : values(node, scope, seenDeclarations, bindings, seenBindings)?.[0];
+    : values(node, seenDeclarations, bindings, seenBindings)?.[0];
   const resolveBound = (node: ts.Expression, bindings: Map<string, ts.Expression>, seen = new Set<string>()): ts.Expression => {
     if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) || ts.isSatisfiesExpression(node)) {
       return resolveBound(node.expression, bindings, seen);
@@ -244,7 +243,6 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
   };
   const concatenatedCommandText = (
     node: ts.Expression | undefined,
-    scope?: Scope,
     bindings = new Map<string, ts.Expression>(),
   ): string | undefined => {
     if (!node) return undefined;
@@ -259,7 +257,7 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
     };
     flatten(node);
     if (parts.length < 2) return undefined;
-    const text = parts.map((part) => value(part, scope, new Set(), bindings) ?? "").join("");
+    const text = parts.map((part) => value(part, new Set(), bindings) ?? "").join("");
     return /\bmstar\s+[a-z][a-z0-9.-]*/i.test(text) ? text : undefined;
   };
   const hasUnresolvedTemplate = (
@@ -280,8 +278,8 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
     }
     if (ts.isBinaryExpression(node) && [ts.SyntaxKind.PlusToken, ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(node.operatorToken.kind)) {
       if (node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-        const left = value(node.left, scope, seenDeclarations, bindings, seenBindings);
-        const right = value(node.right, scope, seenDeclarations, bindings, seenBindings);
+        const left = value(node.left, seenDeclarations, bindings, seenBindings);
+        const right = value(node.right, seenDeclarations, bindings, seenBindings);
         if ((left !== undefined && right === undefined) || (right !== undefined && left === undefined)) return true;
       }
       return hasUnresolvedTemplate(node.left, scope, seenDeclarations, bindings, seenBindings)
@@ -324,7 +322,7 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
     const entries: string[][] = [];
     for (const element of bound.elements) {
       if (!ts.isArrayLiteralExpression(element)) return undefined;
-      const parts = element.elements.map((part) => value(part, scopeByNode.get(bound), new Set(), bindings));
+      const parts = element.elements.map((part) => value(part, new Set(), bindings));
       if (parts.some((part) => part === undefined)) return undefined;
       entries.push(parts as string[]);
     }
@@ -381,8 +379,8 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
   const inspectCoordinationError = (node: ts.Node, message: ts.Expression | undefined, bindings = new Map<string, ts.Expression>()): void => {
     const bound = message && resolveBound(message, bindings);
     const unresolvedTemplate = !!bound && hasUnresolvedTemplate(bound, scopeByNode.get(bound), new Set(), bindings);
-    const text = value(bound, bound && scopeByNode.get(bound), new Set(), bindings)
-      ?? concatenatedCommandText(bound, bound && scopeByNode.get(bound), bindings);
+    const text = value(bound, new Set(), bindings)
+      ?? concatenatedCommandText(bound, bindings);
     if (unresolvedTemplate && text && /\bmstar\s+[a-z][a-z0-9.-]*/i.test(text)) {
       reportFailure(node, unresolvedTemplateReason);
       return;
