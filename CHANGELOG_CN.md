@@ -6,6 +6,96 @@
 
 ## [Unreleased]
 
+## [6.0.0-alpha.0] - 2026-12-13
+
+### Breaking
+
+- **计划准入要求已确认的原型 revision：** `visual-e2e` 或 `unit-lint` 的 plan、以及任何以 `screenshot/video` 判定 criterion 的 plan，现须声明 `prototype_revision` 与 `prototype_confirmation: owner-confirmed`；每条视觉 criterion 写明该 revision，非视觉 criterion 保持 `N/A`；plan 在任何模式下（包括 `N/A`）声明 `prototype_revision` 时，同样须声明 `prototype_confirmation: owner-confirmed`。缺少声明或确认、criterion 写错 revision、或非视觉 criterion 写了 revision 均拒绝锁 plan；原型确认只批准设计基线，不构成实现或合并授权。
+- **双基线证据记录：** task report 的 `Scenario:` 块现须包含 `Criterion`、`Contract revision`、`Prototype revision`、`Contract result` 与 `Prototype result`，两个结果只能取 `match | mismatch | missing`，`Artifact: missing` 时两个结果都写 `missing`。只有在传入 plan 时（`mstar lint <report> --type report --plan <plan-file> --profile mstar`），report lint 才把块内 revision 与 plan 声明的 `goal_contract_revision`、`prototype_revision` 对比，写出双方取值并拒绝过期记录；仅对 `visual-e2e` 的 plan，plan 未声明 `prototype_revision`、或声明的 `prototype_revision` 未经 owner 确认时直接拒绝该块，不再跳过该对比；`unit-lint` 或 `N/A` 的 plan 传入 `--plan` 时不对 `Scenario:` 块提出记录要求，因为这类 plan 可带原型设计基线却从不取证；不给 `--plan` 时只校验结构。块内标签大小写不敏感（`scenario:`、`contract revision:` 等），并按常量拼写归一并存储，因此大小写不同的重复字段仍算同一字段；显式传入空的 `--plan` 属用法拒绝，写明须给非空 plan 路径与 `--type report`，而不是静默退回只校验结构；HTML 注释不构成记录，既不能补全、重复或开启记录，其出现在围栏代码块内时也只是示例文本；围栏代码块不构成记录，也不会遮蔽其后的可见记录；缩进示例仅在段落起始处才是代码，作为段落续行或列表项时属于正文，其中的字段行会被读取。
+- **原型 revision 成为验收基线：** ADR criterion 15 的两处 iteration 引用与 PM 验收流程现要求最终视觉与行为证据同时对照已确认的原型 revision 和 Goal Contract。只匹配一方即为验收 finding；原型后续变更只把该对照的结果重置为 `missing`，不影响 criterion；人工评分不能替代具名结果。
+- plan 模板与全部共享 plan renderer（engine、CLI、dsh、omp 测试支持）都带上这两个原型声明：视觉或行为 fixture 自动产出，其他 fixture 仅在显式要求时产出；模板的取证清单要求每个 scenario 记录五个双基线字段。
+- **评测用例显式选择**：`executeManifest` 新增可选 `caseIds`，将一次运行收窄到所选 `split` 内的指定用例。省略时保持整 split 选择；提供时归一化为有序身份，写入调度状态、发布为 `report.request.caseIds`，并进入比对身份。
+- 空选择、未知用例、重复用例或跨 split 选择在 spawn 与状态写入前以 exit 2 拒绝；续跑时选择不一致会被拒绝，不会在同一运行目录混入两份证据。
+- **既有运行目录与报告不再可用**：调度状态/报告 schema 升为 `RUNNER_SCHEMA_VERSION` 3，schema 2 的 `scheduler/state.json` 或 `report.json` 会带版本与恢复方式（新建运行目录）被拒绝，不做迁移。
+
+### Added
+
+- `INSTALL.md` 新增 **5.x → 6.x 命令对照**（`#upgrading-from-5x`）：每个退役 id 旁列出当前形态——`harness init`、`harness paths`（`--check`）、`plan status|done|run`、`session run`、workflow 注册改由 `plan run` / `iteration run` 承担、`iteration run|next|push-check`、`review *` 配 `pr review post`、`audit report` / `audit scan <kind>`、`worktree verify`；并给出升级前规则（先用 5.x CLI 完成在途工作、停会话、为 control store 自备恢复副本）与升级后的只读检查。两份根 README 都指向该节。
+- 面向用户的文档移除退役命令 id：`INSTALL.md`、`packages/opencode/README.md` 与 `packages/dsh` 中英 README 现指 `harness init`（而非 `harness scaffold`）与 `mstar harness paths`（而非 `path resolve` / `path.resolve`）、原生 `mstar_plan_bind` 工具（而非 `plan bind`）、`mstar audit report` 与 `report` / `scan` 家族动作（而非 `audit scaffold`）、`plan status` / `plan done` / `workflow status`（而非 `plan show` / `plan complete` / `mstar status` / `roadmap show`）以及 `plan run` / `iteration run`（而非 `workflow register` / `workflow phase` / `iteration register`）。dsh 配对哈希已重新记录。
+- **计划准入的 Goal Contract**：plan 模板与 Prepare 门禁现要求正文一个 `## Goal Contract` 覆盖六个必需部分（Goal、Target users、Expected behavior change、Non-goals、Success signals、Assumptions），其中五个由 owner 确认，并在 front matter 声明 `goal_contract_revision`、`goal_contract_confirmed_revision`、`goal_contract_confirmation` 与 `goal_contract_confirmed_at`；契约不完整或过期即拒绝锁 plan。
+- 各共享 plan renderer（engine、CLI、dsh、omp 测试支持）默认产出完整且 owner 已确认的契约，fixture 仍可显式替换或移除。
+- Goal Contract 的每个部分忽略四空格或制表符缩进的代码：缩进示例不算满足，可见契约旁的缩进副本不构成重复章节，缩进列表文本仍可填充该部分。
+- `iteration run` 的裸 compass 选择器对应两个候选：harness 相对条目与规范的 `iterations/<id>/delivery-compass.md`。两个候选都可读时以歧义拒绝；只有根级文件可读时选中它；仅当根级条目不是可读文件时才选中规范 compass。不可读候选仍拒绝，而不会重放注册 receipt。
+- **plan 模板中的 criterion 与任务溯源**：plan 模板新增六列 `## Acceptance Criteria` 表格（`ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition`）及一条合成示例行，并在每个 task 块中加入 `Satisfies:` 槽位；plan 因此写明每条 criterion 对应的已确认契约 revision、goal item，以及每个 task 满足哪些 criterion。
+- plan quality bar 与 Prepare 门禁同步记录该溯源：每条 criterion 重复 plan 的契约 revision、至少关联一个已枚举的 goal item 且只声明一个 evidence type（`test`、`trace`、`screenshot/video`、`manual checklist`）；未溯源的 criterion、无 criterion 覆盖的 goal item、非法 evidence type 或缺少 `Satisfies` 的 task 均拒绝锁 plan。
+- 各共享 plan renderer（engine、CLI、dsh、omp 测试支持）默认产出带溯源的表格与 goal item，使注册与准入测试覆盖真实形态。
+- **目标驱动交付的 proposed ADR**：`docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md` 定义以目标为契约、以原型为基线、独立盲评的交付方式：冻结的 Goal Contract、从目标到证据的追溯链、已确认原型作为验收基线，以及为 PM Acceptance 提供参考的跨模型家族盲评。该记录仅是决策，运行时行为没有变化。
+- **新增 Prototyper 角色，负责体验探索。** 它尝试多种用户旅程、构建一次性原型并提取设计系统与测试输入，然后把结果交给实现，而不编写生产代码。用 `mstar roles direct --request-kind prototype` 选择。
+- **新增只读 Verifier 角色，负责目标判断。** 它独立质疑原型、实现和证据是否满足用户初衷，覆盖目标契合度、原型保真度和证据充分性，但不接管 PM 验收、QC、代码评审或测试执行。派发时以 `edit`、`bash` 与嵌套 `task` 均拒绝的权限注册，伪装成可写角色的派发会被拒绝；用 `mstar roles direct --request-kind goal-verification` 选择，OpenCode V2 通过文档化的「资源到效果」权限映射投影同一组拒绝。
+- **路由、能力声明与各宿主 agent 外壳同步覆盖两个角色。** PM 把体验探索与设计交接和实现分开路由并保留验收权；角色能力包、宿主 agent 外壳（`agents/`、`agy/`、`codex/`）、CLI 适配器与 routing-eval 语料都列出这两个角色。
+- **ACTIVE 迭代可核对追加已评审的 plan 行。** 对已注册 compass 新增 plan 的既有迭代重跑 `mstar iteration run` 时，命令在评估 phase gate 之前只把缺失行原子追加为 `Todo` 并封存输入，既有行、receipt 与输入钉保持不变。
+- 同一 compass 与 `--operation` 的精确重试不追加任何行；已提交 operation id 下意图改变以 `execution.operation-conflict` 拒绝并需新的 `--operation`。异源、重复、不可读或准入不合格的行会整批拒绝且不产生部分追加。追加行仍只能经 `plan prepare` / `plan progress` / `plan done` 以真实证据推进到 `Done`。
+- **记录模型队列证据**：新增固定配置的测量记录，覆盖 `core-entry-thinning` 与 `completion-scoped-review` 两组对比，包含执行身份、固定 ref、队列用例、三次交错重复、精确失败断言、使用量归集覆盖与采纳结论（[`docs/specs/tooling/model-cohort-evidence.md`](../../docs/specs/tooling/model-cohort-evidence.md)）。
+- **两份归属 ADR 保持 `proposed`**：model-calibrated maintenance 记录已引用真实可归集的队列，但子代理与重试成本未知，成本标准仍未满足；zero-ceremony 记录写明 arm 总量证据不支持 token 目标、per-success 中位数标准仍未测量、core 队列未达成功率目标、`/amazing-wish` 降幅仍未测量，并记录 review 队列成功率保持而实测 token 上升。
+- 不作采纳或省 token 声明：core 候选新增一个 held-out 保护性风险未通过单元，review 候选在两个边界上都提高了实测 token。
+- **Plan/workflow 执行入口**：`plan run`、`plan status`、`plan done`、`workflow status`、`workflow resume`、`workflow close` 与 `workflow cleanup` 组合既有注册、完成、绑定/恢复、关闭与丢弃 seam。结果只发布 id、状态、证据句柄与 `next[]`，不再发布传输 token。
+- `plan run` 从已 lint 的计划文档派生计划身份，并从计划自身声明派生交付锚点与 report-only 完成策略；缺少必需事实时在任何写入前拒绝。计划已被其他 workflow 占用时拒绝，不再为同一目标创建第二个 workflow。
+- 计划文档已被删除时，携带非法显式交付参数（`--delivery-kind`、`--branch-base`、`--branch-work`、`--branch-target`、`--completion-policy`）的重试以同一 `--operation` id 返回 `coordination.invalid-input` 拒绝，既不再报内部错误，也不误报文档缺失。
+- `workflow status` 与 `plan status` 是 leaf 可读的只读动作；其余新增 workflow 动作与 coordinator-only 的 `plan run`/`plan done` 在 CLI、MCP、dsh 上均于任何 store 写入前拒绝 leaf。
+- `plan done` 将实现完成与交付完成作为两个独立事实报告，并从 workflow 的终态关闭收据读取交付完成。
+- 旧 id（`workflow register`、`plan show`、`plan complete`、`plan bind`、`session recover`、`workflow reopen`、`workflow adopt-terminal`、`status workflow-close`、`workflow discard`）在独立切换前保持可调用，不添加别名或兼容 shim。
+- **对象优先的 iteration 与 worktree 入口。** `mstar iteration run` 对新 iteration 从其评审过的 compass 注册（workflow id、分支锚点与 Todo 行均由 compass 及其 plan 文档派生），对已存在的 iteration，只有其绑定的协调者才能记录注册 phase gate 证明且接受的迁移，未绑定的调用者会收到指向 bind 的拒绝（只有意图完全相同的注册重试会重放其已提交 receipt，Prepare 阶段省略 operation id 的再次运行只读取该 receipt；任何 phase 写入都需要绑定并自带 operation id，compass 事实在 scope、terminal、mode 与 plan 行证明通过后、注册提交之前原子写回，提交被拒时恢复原文）；`iteration status`、`iteration next`、`iteration push-check` 是只读、leaf 可达的投影且不发布 CAS token；`session run` 保持已验证绑定的启动语义；`worktree register` 以单入口、模式选择、仅协调者的动作组合既有的 delivery-worktree 与 operation-checkout 注册缝合，绝不创建或删除 worktree（`--reason` 在两种模式下都必填，并随操作记录）。被取代的 id 在切换前保持发布，但不提供 alias 或 shim。
+- CLI、MCP、`schema` 与 dsh 发布同一组六个定义；协调者席位规则及其 dsh 镜像在 `iteration run`、`session run`、`worktree register` 上于写入前拒绝 leaf，三个读取入口保持可达。
+- 更新 `mstar-use-cli` 任务索引与 MCP family 用途文本。
+- 已删除 compass 的重试只在其目录项确实不存在时重放：目标存在但不是可读文件（目录、非预期符号链接或悬空符号链接）一律返回 usage 错误 `iteration.run.compass-not-found`（exit 2）。
+- 新增对象优先的**评审流程**入口：`review run`、`review prepare`、`review size`、`review seat-prompt`、`review budget`、`review tally`、`review report-path` 与 `review verify`。`review run` 只会创建或复用一份 run 记录，pr/branch 材料只准备一次；它从不发布、合并或等待模型。
+- 新增 **`pr review post`**：在 PR 对象上显式发布已准备好的评审；`pr merge-gate` 仍是只读的线程检查。两个族都在既有的 `mstar_review`、`mstar_pr` 工具上发布动作，按动作收窄的 schema 会拒绝兄弟动作的字段。
+- `pr review post` 按载荷与 forge 目标保持同一个发布身份：已完成的回执让同一 checkout 内任意目录、任一拼写的重放直接返回，不再产生第二条评审；没有已完成回执时，发送前先查询 forge 自身的评审列表，未知结果同样先对账，或通过显式的 `--replay <present|absent>` 由操作者确认（供无法列出评审的 provider 使用）。
+- `review run` 在准备材料之前先证明记录目录**可写**（无法入账时回收本次创建的材料），拒绝未选中模式的字段与无共同祖先的区间，记录**已固定**的比较两端（含旧的符号区间）使 `review size` 分类同一快照，按自身 run 目录校验记录，并能从 run 目录为旧记录重新推导根目录与日期；`review prepare` 的相对 `--path` 锚定已准入的 workspace，默认目标在上一个 detached worktree 保留时仍可选到空闲路径。
+- **`mstar_store` 为每个 store 命令发布一个 CLI-only 动作**：`store.*` 基础操作与 collaboration、remote-outbox 各动词都以具名拒绝（`<id>.cli-only`）返回该命令自身的 shell 调用，不再让整个家族从 MCP 消失。传输资格是逐命令的显式声明，重命名或新增 store 命令都不会悄悄改变它。协作语义未变。
+- 现行 `pr-review.*` 命令在独立切换前保持可调用；不引入别名或兼容层。
+- 新增对象优先的**脚手架与审计动作**：`harness init`、`harness paths`（解析路径，或用 `--check` 校验归属）、`audit report`、`audit scan <secret-scan|supply-chain>`、`worktree verify`。旧 id 在 cutover 前仍可调用。
+- 收窄本组输入为实际消费字段：`doctor` 不再发布未使用的 `--output`；`audit scan` 必须显式指定 kind，并拒绝属于其他动作的字段。
+- CLI help、MCP 发现、技能引用与恢复文本改指新动作。
+
+### Changed
+
+- **降低核心启动负载。** `mstar-harness-core` 入口保留生命周期、Done 权限、授权摘要与专题索引；交付、merge、capture 细则改为指向权威契约。run outcome、验证边界、路由与长任务细则改为按动作加载，核心语义不变。
+- **dsh 0.3.0-rc.1 升级**：宿主插件的 peer 版本线从 `0.2.3-alpha.4` 整体升到 `0.3.0-rc.1`，cordis 从 `~4.2.0-alpha.3` 升到 `~4.2.0`，schemastery 从 `^3.20.0-alpha.3` 升到 `^3.20.0`，并刷新 `bun.lock`；根 `dsh-client-ui-plugin-manager` override 随版本线更新。本包声明的每个 `@deepseek-ai/dsh-*` peer 在 npm 上都存在 `0.3.0-rc.1`。`@deepseek-ai/dsh-session-projection` 现在注入 `sessionData`，因此两个手写测试组合都在它之前挂载真实的 `@deepseek-ai/dsh-session-data-persisted` provider（仅测试用的 devDependency）；缺少该 provider 时投影行不会激活，`ctx.tools` 保持 undefined。exec-host 改名、投影 checkpoint 移除与 agent-preset 语义变更均未触及本包消费的接口面。
+- **dsh-llm-fallbacks 0.9.0**：`packages/dsh` 的 devDependency 与 CLI 的 `dshLlmFallbacks` 钉版本从 `0.9.0-alpha.1` 升级；其 peer 与 rc.1 版本线一致（cordis `^4.2.0`、`dsh-*` `^0.3.0-rc.1`、schemastery `^3.20.0`、react `^19.3.1`），且本包消费的 `FallbacksService`、`presetRoles` 与 seed 类型面未变。
+- 将 **object-first 命令面 ADR** 提升至 `docs/adr/implemented/architecture/`，并新增 `docs/specs/architecture/object-first-command-surface.md`，描述已交付的目录、八个 Plan/Workflow 日常入口、逐动作准入、seat 划分、每族一个 MCP 工具以及 CLI-only 传输拒绝。
+- 入站 ADR 链接现指向 implemented 记录；保留的 `status.validate`/`status.findings-cleanup`、`workflow config`/`note` 后续项、`review seats` 与未变更的 collaboration 动词均明确记为延后前身。
+- 将 omp 宿主基线升至 @oh-my-pi/pi-coding-agent **19.4.11**（根与 @mstar-harness/omp 开发依赖），并把可选 omp peer 升至 ^19.4.11，使打包插件冒烟测试校验的宿主版本范围与包声明一致。bun.lock 将 @oh-my-pi/* 栈重新解析到 19.4.11。无需适配层改动。19.4.11 的 coding-agent 破坏性变更涉及 `disabledExtensions` 跨配置层合并，以及 SDK 的 `cfgDisabledExtensions` 只读 getter；本包未使用。dsh-llm-fallbacks 两处手写字面量保持 main 上已有的 0.9.0-alpha.1；npm 稳定版 latest 仍是 0.8.11，本次不把该预发布 pin 降级。
+- 将 omp 宿主基线升至 @oh-my-pi/pi-coding-agent 19.5.1（根与 @mstar-harness/omp 开发依赖），并把可选 omp peer 升至 ^19.5.1，使打包插件冒烟测试校验的宿主版本范围与包声明一致。bun.lock 将 @oh-my-pi/* 栈重新解析到 19.5.1。无需适配层改动。19.5.0 移除了 StreamOptions.relocateDemotedReasoning、替换了 prompt-cache-prewarm 兼容轴，并移除了 getSessionOwnersDir()；本包未使用这些接口。dsh-llm-fallbacks 不受本次 omp 升级影响；同一次发布中的 dsh 0.3.0-rc.1 升级会把它升到 0.9.0。
+- **proposed ADR 状态与已交付证据对齐**：zero-ceremony intent kernel 现区分已交付的引擎域拆分、completion-scoped review、run 资源结果与工具准入切片，并列出仍未完成的工作；model-calibrated maintenance 记录标明协议已交付、真实可归因对比仍缺失；object-first command surface 明确目前仅设计已合并。
+- **删除一份重复提案**：过时的 proposed direct-role capability-packs 记录已删除，同主题的已实现记录保持唯一决策归属。
+- **宿主插件与 MCP 使用同一发行版本。** 受管启动配置改用与插件同版的 CLI，不再跟随注册表默认版本。`init` 安装已发布的 omp 插件，不再链接源码目录；更新 OpenCode 受管配置时保留自定义启动命令。`doctor --target omp` 会报告插件与 CLI 的版本差异。插件较新时，`doctor` 建议安装同版 CLI；插件尚未发布时，建议使用同一份源码构建的 CLI。
+- **Review 契约文档与已合并的选择逻辑对齐**：per-task L2 由具名 handoff 或 protected risk 选择，plan QC 默认对集成交付物单席，full tri re-review 写入新波次（`qcN-rev2.md`、`qc-consolidated-rev2.md`）且不扩大范围。运行时行为不变。
+- 更新 `mstar-sdd`、`mstar-review-qc`、`mstar-artifacts` 的 review bundle 命名、PM QC reference，以及 proposed zero-ceremony ADR 的基线表述。
+- **screenshot/video 判据只属于 `visual-e2e`。** criterion 声明 evidence type `screenshot/video` 时，若 `ui_verification_mode` 不是 owner 确认的 `visual-e2e`，plan 锁现在以 `lint.plan.prototype.mode` 拒绝，并报出实际模式与修复方式；`unit-lint` 与 `N/A` 可保留已确认的 prototype 声明作为设计基线，但其判据保持 `N/A`，也不承担任何 capture。
+- phase-gate、task-handoff 与 acceptance 策略明确了该模式边界：只有 `visual-e2e` 承担本地 capture task、其 scenario 记录与 acceptance 复读。
+- **单计划与迭代共用开发准备流程。** PM 在实现前通过 `mstar-prepare` 展示方案，检查验收判据能否识别错误结果。单计划可以用行为示例，迭代内各计划复用共同原型，变更时只重新确认受影响的决策。
+
+### Fixed
+
+- **当评审通过的交付线在首次接受快照之后继续前进时，现在可以修复迭代记录的接受收尾快照。** `mstar workflow delivery-snapshot --workflow <id> --head-ref <ref> --head-sha <sha> --reason <text>` 只替换 `delivery.accepted_floor`，并在记录的交付 checkout 中证明：替换提交存在于该 checkout、严格派生于已记录的接受快照，且已同时包含在当前交付线与解析出的交付目标中。过期、外来、未合并或非派生的替换都会被拒绝且不改变记录状态；修复后的快照可解除既有收尾证明的阻塞。
+- **同树 close successor 可记录。** 已完整落地的迭代在不改变树的情况下推进交付历史时，现在可记录其 close delta：`delivery_close` 接受与 base 同树的 distinct successor commit，而 equal-base、缺失 predecessor、head 移动、非 detached checkout 与 result 不含 base 的拒绝保持不变。终端 close 以四条路线之一证明整链：ancestor tip；fork 之后（含 fork 提交）target first-parent 上携带 tip 精确树的非 merge 提交——其中 fork 提交本身仅当它位于该 first-parent 线上才计入，经 merge 的 side branch 可达永不计入；tip 树等于当前 target 且 target 是其 ancestor；或 target 严格包含 accepted 快照且 tip 携带该快照。每条非 ancestor 路线还要求 accepted 快照的内容在 target tip 上——从 pinned `delivery.base_sha`（否则解析 `branch.base`；移动 ref 已含 accepted 时直接拒绝，仅在无可用 base 时回退 delivery fork 再 `accepted^..accepted`；已声明但不可解析的 pin 以 `PHASE6_DELIVERY_MERGE_UNPROVEN` 直接拒绝而不回退）到 accepted 的每个变更路径同 blob/mode、删除路径缺失，并按字面 pathspec 读取——因此无关 target 变更可关闭，而丢弃交付路径或删除更早层路径仍被拒绝，且无需 squash。记录 successor 独立于落地，且本身从不完成 workflow。
+- **指南文本与已移除路线一致。** 指南说明退役的 status/persist 路线已被干净移除（解析器或输入 schema 以 exit `2`、`command.invalid-input` 拒绝），并把捕获/处置指向 `mstar plan issue-add` / `mstar plan issue-close` 或未限定作用域的 `mstar issue` 路线。
+- **audit report 选择器只有一条契约。** 指南删除旧版括注，只陈述一条规则：`--dir` 与 `--level` / `--round` / `--reviews-dir` 互斥；不给 `--dir` 时这些选择器推导运行目录。
+
+### Removed
+
+- 删除 `packages/ui` 中**五个无人读取的一行类型别名**：`src/view-model/status.ts` 的 `SeverityLiteral`、`DispositionLiteral`、`IssueKindLiteral`，以及 `src/index.ts` 的 `MsScheme`、`MsTone`（仅被 `MsTone` 使用的 `Tone` 导入一并移除）。对 harness、inspector、factory 三仓做全树符号扫描，只剩定义；类型在编译期擦除，行为不变。另删除 `milestoneStatusTone` 正式文档注释上方一条重复的单行 JSDoc。
+- 从发布面移除全部被取代的 object-first id：`plan show|complete|bind`、`session recover`、`workflow register|reopen|adopt-terminal|lifecycle|discard|checkout|delivery-worktree|phase|execution-policy`、`status workflow-close|archive-residuals|backlog-register|backlog-close`、`iteration register|gate|push-cadence`、`pr-review` 家族、`harness scaffold`、`path resolve|check`、`audit scaffold|secret-scan|supply-chain`、`worktree check` 以及 `migrate` 存根。CLI help、MCP 发现、`schema`、skills、commands、hooks、原生注册与恢复文本现统一指向 `plan run|status|done`、`workflow resume|close|status|cleanup`、`worktree register`、`iteration run|next|push-check`、`review *`、`pr review post`、`harness init|paths`、`audit report|scan` 与 `worktree verify`。
+- `status.validate` 与 `status.findings-cleanup` 保留到各自的延后证明完成；`workflow.delivery-anchors`、`workflow.compass-ref` 与 `workflow-note.append` 继续保留。Collaboration 的 id、语义与数据不变。
+- **`/orche` 命令退役。** `orche` 现为仅 skill 的协调入口：其 `SKILL.md` 同时是入口与任务卡，不再保留重复的命令文档，`commands/` 为十一项。
+- 修正入口契约：把 `orche` 登记为 skill 形态 direct 入口，并把 standalone 启动描述为「一张归属任务卡 + Closure 选中的资产」；同步 `drt` 的 loader 豁免、运行时文档与 orche ADR。
+- 精简直接受影响的入口 skill：缩短 `orche`、`pm`、`mstar-harness-core` 的 description，并统一为单一冲突优先级阶梯。
+
+### 版本对齐
+
+- 提升 monorepo 根、`@mstar-harness/opencode`、`@mstar-harness/opencode-v2`、`@mstar-harness/cli`、`@mstar-harness/engine`、`@mstar-harness/dsh`、Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode 插件清单、便携式 Agent Plugins 清单及三份 marketplace 清单：**→ 6.0.0-alpha.0**。
+
 ## [5.6.0] - 2026-12-10
 
 ### Added

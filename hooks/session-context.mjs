@@ -12,7 +12,7 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// packages/engine/dist/chunks/index-7978n3y3.js
+// packages/engine/dist/chunks/index-j8qg30ny.js
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -199,11 +199,17 @@ function storedDeliveryOf(record) {
 function validateCompletionRecord(value, what, route) {
   if (!isPlainObject2(value))
     return [invalid("coordination.row.completion-shape", `${what} must be an object`)];
-  const allowed = ["source_branch", "source_sha", "worktree_path", "review_base", "review_head", "qc", "acceptance", "qa", "delivery", "integration", "completed_by", "completed_at"];
+  const allowed = ["source_branch", "source_sha", "worktree_path", "review_base", "review_head", "qc", "acceptance", "qa", "delivery", "integration", "completed_by", "completed_at", "operation_id", "evidence_file"];
   const violations = Object.keys(value).filter((key) => !allowed.includes(key)).map((key) => invalid("coordination.row.completion-field", `${what} has unexpected key: ${key}`));
   const reportOnly = route === "standalone-report-only";
   if (!(reportOnly && value.source_branch === null) && !isNonEmptyString2(value.source_branch)) {
     violations.push(invalid("coordination.row.completion-field", `${what}.source_branch must identify the recorded source branch`));
+  }
+  if (value.operation_id !== undefined && !isNonEmptyString2(value.operation_id)) {
+    violations.push(invalid("coordination.row.completion-field", `${what}.operation_id must be a non-empty string`));
+  }
+  if (value.evidence_file !== undefined && value.evidence_file !== null && !isNonEmptyString2(value.evidence_file)) {
+    violations.push(invalid("coordination.row.completion-field", `${what}.evidence_file must be an absolute path or null`));
   }
   for (const key of ["completed_by", "completed_at"]) {
     if (!isNonEmptyString2(value[key]))
@@ -4130,7 +4136,7 @@ var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
 `, GITIGNORE_PROCESS_ENTRIES;
-var init_index_7978n3y3 = __esm(() => {
+var init_index_j8qg30ny = __esm(() => {
   CoordinationError2 = class CoordinationError2 extends Error {
     code;
     details;
@@ -6664,7 +6670,7 @@ var init_index_7978n3y3 = __esm(() => {
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-s66y6rj5.js
+// packages/engine/dist/chunks/index-54t0pc35.js
 import { createRequire } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -9451,8 +9457,8 @@ update remote_observations
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
 `, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, COLLABORATION_CUTOVER_TABLES2, COLLABORATION_SOURCE_DROP_TABLES2, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, REMOTE_CACHE_REBUILD_ROUTE2, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
-var init_index_s66y6rj5 = __esm(() => {
-  init_index_7978n3y3();
+var init_index_54t0pc35 = __esm(() => {
+  init_index_j8qg30ny();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
   MIGRATIONS2 = [
@@ -10265,7 +10271,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// packages/engine/dist/chunks/index-zkpws1ge.js
+// packages/engine/dist/chunks/index-202jzf15.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -10373,9 +10379,9 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_zkpws1ge = __esm(() => {
-  init_index_7978n3y3();
-  init_index_s66y6rj5();
+var init_index_202jzf15 = __esm(() => {
+  init_index_j8qg30ny();
+  init_index_54t0pc35();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -10387,22 +10393,42 @@ var init_index_zkpws1ge = __esm(() => {
   ]);
 });
 
-// packages/engine/dist/chunks/index-1cc7nt0h.js
-var init_index_1cc7nt0h = __esm(() => {
-  init_index_7978n3y3();
+// packages/engine/dist/chunks/index-jfxjqyaw.js
+var GOAL_CONTRACT_PARTS, GOAL_CONTRACT_PART_LIST, TRACE_COLUMNS, TRACE_COLUMN_LIST, TRACE_SEPARATOR_ROW, TRACE_SEPARATOR_REFUSAL;
+var init_index_jfxjqyaw = __esm(() => {
+  init_index_j8qg30ny();
+  GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"];
+  GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
+  TRACE_COLUMNS = ["ID", "Contract revision", "Goal items", "Evidence type", "Prototype revision", "Definition"];
+  TRACE_COLUMN_LIST = TRACE_COLUMNS.join(", ");
+  TRACE_SEPARATOR_ROW = `| ${TRACE_COLUMNS.map(() => "---").join(" | ")} |`;
+  TRACE_SEPARATOR_REFUSAL = {
+    missing: {
+      message: "## Acceptance Criteria header is followed by no separator row — a Markdown table needs a delimiter row directly below its header",
+      fix: `add the separator row ${TRACE_SEPARATOR_ROW} directly below the header`
+    },
+    malformed: {
+      message: "## Acceptance Criteria separator row is malformed — every cell needs at least three dashes, like | --- |",
+      fix: `rewrite the separator row as ${TRACE_SEPARATOR_ROW}`
+    },
+    "width-mismatch": {
+      message: `## Acceptance Criteria separator row has a different cell count than the header — a delimiter row carries one cell per column (${TRACE_COLUMNS.length})`,
+      fix: `rewrite the separator row as ${TRACE_SEPARATOR_ROW}`
+    }
+  };
 });
 
-// packages/engine/dist/chunks/index-ap4j1zdw.js
-var init_index_ap4j1zdw = __esm(() => {
-  init_index_7978n3y3();
+// packages/engine/dist/chunks/index-nqysm9ws.js
+var init_index_nqysm9ws = __esm(() => {
+  init_index_j8qg30ny();
 });
 
-// packages/engine/dist/chunks/index-f0apa6ct.js
-var init_index_f0apa6ct = __esm(() => {
-  init_index_7978n3y3();
+// packages/engine/dist/chunks/index-dq3xah52.js
+var init_index_dq3xah52 = __esm(() => {
+  init_index_j8qg30ny();
 });
 
-// packages/engine/dist/chunks/index-jw0fdnwg.js
+// packages/engine/dist/chunks/index-grt635mv.js
 import { basename as basename6, isAbsolute as isAbsolute2, join as join33, relative as relative3, resolve as resolve23, sep as sep3 } from "node:path";
 function violation2(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
@@ -11025,6 +11051,7 @@ function storedReceiptFacts(receipt) {
   return {
     ...typeof receipt.actor_session_id === "string" ? { actor_session_id: receipt.actor_session_id } : {},
     ...typeof receipt.reason === "string" ? { reason: receipt.reason } : {},
+    ...typeof receipt.operation_kind === "string" ? { operation_kind: receipt.operation_kind } : {},
     ...warning === undefined ? {} : { holder_live_warning: warning }
   };
 }
@@ -11035,10 +11062,10 @@ function assertExecutionSelection2(selection) {
   const candidate = selection ?? {};
   const { workflowId, planId } = candidate;
   if (workflowId !== undefined && !isNonEmptyString2(workflowId)) {
-    throw invalidSelection("Invalid read selection: provide a non-empty workflow id. Inspect registered workflows with mstar status validate.", { workflow_id: workflowId });
+    throw invalidSelection("Invalid read selection: a non-empty workflow id is required. Inspect registered workflows with mstar status validate.", { workflow_id: workflowId });
   }
   if (planId !== undefined && !isNonEmptyString2(planId)) {
-    throw invalidSelection("Invalid read selection: provide a non-empty plan id. Inspect plan rows with mstar status validate.", { plan_id: planId });
+    throw invalidSelection("Invalid read selection: a non-empty plan id is required. Inspect plan rows with mstar status validate.", { plan_id: planId });
   }
   if (planId !== undefined && workflowId === undefined) {
     throw invalidSelection("a plan read addresses (workflowId, planId): pass the workflow that owns the plan — a lone plan id would have " + "to be resolved by guessing its parent, which this authority never does.");
@@ -11070,13 +11097,13 @@ async function readExecutionAuthority2(context, selection = {}) {
   return { data: view, token, storeId: state.storeId, epoch: state.epoch };
 }
 var OPERATION_CHECKOUT_KEYS, DELIVERY_COMMIT_RE, GitInputPinError2, COMMIT_PATTERN, SHA256_PATTERN, SESSION_DECODER, GIT_CAPTURE_MAX_BYTES2;
-var init_index_jw0fdnwg = __esm(() => {
-  init_index_7978n3y3();
-  init_index_s66y6rj5();
-  init_index_zkpws1ge();
-  init_index_1cc7nt0h();
-  init_index_ap4j1zdw();
-  init_index_f0apa6ct();
+var init_index_grt635mv = __esm(() => {
+  init_index_j8qg30ny();
+  init_index_54t0pc35();
+  init_index_202jzf15();
+  init_index_jfxjqyaw();
+  init_index_nqysm9ws();
+  init_index_dq3xah52();
   OPERATION_CHECKOUT_KEYS = [
     "path",
     "purpose",
@@ -11106,13 +11133,13 @@ var init_index_jw0fdnwg = __esm(() => {
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
 var invocation, MAX_OUTPUT_BYTES, MAX_STATUS_CONTENT_LENGTH, STORE_AUTHORITY_FILES, STORE_AUTHORITY_NAMES, fsStoreInstances, NOTE_KEYS, NOTE_KEY_ORDER, MARKER_KEYS, MARKER_KEY_ORDER, DROPPED_KEYS, DROPPED_KEY_ORDER;
 var init_workflow = __esm(() => {
-  init_index_7978n3y3();
-  init_index_s66y6rj5();
-  init_index_zkpws1ge();
-  init_index_jw0fdnwg();
-  init_index_1cc7nt0h();
-  init_index_ap4j1zdw();
-  init_index_f0apa6ct();
+  init_index_j8qg30ny();
+  init_index_54t0pc35();
+  init_index_202jzf15();
+  init_index_grt635mv();
+  init_index_jfxjqyaw();
+  init_index_nqysm9ws();
+  init_index_dq3xah52();
   invocation = new AsyncLocalStorage3;
   MAX_OUTPUT_BYTES = 1024 * 1024;
   MAX_STATUS_CONTENT_LENGTH = 2 * 1024 * 1024;
