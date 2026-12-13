@@ -158,11 +158,6 @@ function scaffoldWorkspaces(): {
   return { target, launch, launchHarness, launchGitignore };
 }
 
-/** The fixture's own discriminator, read from a successful persist envelope. */
-function persistOrigin(envelope: CommandEnvelope): unknown {
-  return (envelope.data as { payload?: { origin?: string } } | null | undefined)?.payload?.origin;
-}
-
 const CAPTURE_INPUT = {
   projectId: "_default",
   title: "Finding from the harness-root fixture",

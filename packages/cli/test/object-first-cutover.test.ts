@@ -63,9 +63,6 @@ const CUTOVER_RETIRED = [
   "pr-review.worktree-cleanup",
 ];
 
-/** see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md - these wait for their own proof. */
-const CUTOVER_GATED = ["status.validate", "status.findings-cleanup"];
-
 const REPO_ROOT = path.resolve(import.meta.dir, "../../..");
 const CODE_ROOTS = [
   "packages/commands/src",
