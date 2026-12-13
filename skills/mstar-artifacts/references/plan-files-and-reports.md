@@ -62,8 +62,8 @@ Raw bundle files may disappear after the working context is gone. Before Done, P
   - `Compound disposition`: `created` | `updated` | reasoned `skipped` (`N/A — report-only`) — appended after `Done` by the per-plan compound step; it does not amend the engine completion payload
 - Main plan `## PM Acceptance Summary`:
   - acceptance owner: primary project-manager; completion carrier `acceptance` (gate value `pm-acceptance`; the member name is the wire spelling, not a report filename)
-  - compact per-AC evidence/result/applicability, coverage/gaps and exact report pointer (`pm-acceptance.md` → `{SDD_DIR}/review/pm-acceptance.md`)
-  - evidence reused versus newly executed bounded checks, with provenance preserved
+  - compact per-goal/AC provenance (goal item → AC → task → evidence record) with declared evidence type, result, applicable revisions and coverage/gaps; disputed outcomes kept against their original revisions; unresolved independent-review coverage (`missing`, `truncated`, `abstained`, `human-rated`) or a reviewer limit (`cross-family: unavailable`, reported as `cross-family-unavailable`) recorded with its reason; exact report pointer (`pm-acceptance.md` → `{SDD_DIR}/review/pm-acceptance.md`)
+  - evidence reused versus newly executed bounded checks, with provenance preserved and the accepted decision unchanged by reuse; review-coverage semantics stay owned by `acceptance.md` § Coverage and stopping, never restated here
   - related issue dispositions and verification evidence
 - `{HARNESS_DIR}/store.db` linked issues: open-item machine SSOT (`mstar issue list` / `mstar issue show`); `{PROJECT_DIR}/<id>/residuals.json` is migration history only.
 
