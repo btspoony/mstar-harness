@@ -12,7 +12,6 @@ import { getWorkflowCommandDefinitions } from "./workflow.js";
 import { workflowRefusedNext } from "./workflow.impl.js";
 import { getCommandSchemas } from "./schema.js";
 import { terminalRepairStep } from "./navigation.js";
-import { refusalMessageBody } from "../envelope.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 import { planFrontMatter } from "../../../engine/src/plan-frontmatter.test-support.js";
 
@@ -122,15 +121,6 @@ async function bind(harnessDir: string, workflow: string = WORKFLOW): Promise<vo
     workflow, operation: "anchor-bind", harness: harnessDir,
   } as never, sessionContext());
   expect(bound).toMatchObject({ status: "ok" });
-}
-
-/** The registered anchors as the authority holds them after a repair. */
-async function storedBranch(harnessDir: string): Promise<unknown> {
-  const authority = await readExecutionAuthority({ harnessDir }, { workflowId: WORKFLOW });
-  if (!("workflows" in authority.data)) throw new Error("repair did not produce a workflow view");
-  const workflow = authority.data.workflows.find((entry) => entry.state.id === WORKFLOW);
-  if (workflow === undefined) throw new Error("registered workflow was absent from the execution view");
-  return workflow.state.branch;
 }
 
 /** see packages/engine/src/application/execution-coordination.ts (collaborationTarget) */
