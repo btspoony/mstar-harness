@@ -41,7 +41,7 @@ import {
   type TaskFacts,
 } from "../src/domains/lint/role-capability-packs.js";
 import type { GateResult } from "../src/kernel/core.js";
-import { LEAD_ROLE_ID, ROLE_MAPPING } from "../src/domains/lint/role-inventory.js";
+import { LEAD_ROLE_ID, ROLE_MAPPING, SHARED_FAMILIES } from "../src/domains/lint/role-inventory.js";
 
 /**
  * Locate the read-only skill corpus: `MSTAR_CONTROL_SKILLS` env override →
@@ -491,6 +491,47 @@ describe("canonical inventory and declarations", () => {
       { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT },
     );
     expect(refusalCodes(undeclared)).toContain("roles.closure.target.undeclared");
+  });
+
+  test.skipIf(CORPUS === null)("the feedback export is selected by its request fact and refused to read-only seats", () => {
+    expect(selectedClosure("fullstack-dev", []).map((row) => row.target)).not.toContain("mstar-feedback");
+    expect(selectedClosure("fullstack-dev", ["standard"]).map((row) => row.target)).not.toContain("mstar-feedback");
+
+    const exported = selectedClosure("fullstack-dev", ["feedback-export"], "direct");
+    expect(exported.map((row) => row.target)).toContain("mstar-feedback");
+    expect(
+      refusalCodes(validateClosure("fullstack-dev", exported, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT })),
+    ).toEqual([]);
+    expect(selectedClosure("fullstack-dev", ["feedback-export"], "none").map((row) => row.target)).not.toContain(
+      "mstar-feedback",
+    );
+
+    const lead = selectedClosure("project-manager", ["feedback-export"], "standard");
+    expect(lead.map((row) => row.target)).toContain("mstar-feedback");
+    expect(refusalCodes(validateClosure("project-manager", lead, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT }))).toEqual(
+      [],
+    );
+
+    const qcFamily = SHARED_FAMILIES.find((family) => family.family === "qc-specialist")?.memberIds ?? [];
+    for (const roleId of ["code-reviewer", "verifier", ...qcFamily]) {
+      expect(selectedClosure(roleId, ["feedback-export"]).map((row) => row.target)).not.toContain("mstar-feedback");
+    }
+    const injected = validateClosure(
+      "code-reviewer",
+      [
+        ...selectedClosure("code-reviewer", []),
+        { role_id: "code-reviewer", load_class: "task-selected", target: "mstar-feedback" },
+      ],
+      { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT },
+    );
+    expect(refusalCodes(injected)).toContain("roles.closure.target.undeclared");
+
+    const bare = resolveDirectRequest(undefined, ["feedback-export"]);
+    expect(bare.ok).toBe(true);
+    if (!bare.ok) return;
+    expect(bare.roleId).toBe("writing-specialist");
+    expect(bare.triggers).toContain("feedback-export");
+    expect(selectedClosure(bare.roleId, bare.triggers, "direct").map((row) => row.target)).toContain("mstar-feedback");
   });
 
   test.skipIf(CORPUS === null)("the advice contract's required path directs no lifecycle or conventions load", () => {

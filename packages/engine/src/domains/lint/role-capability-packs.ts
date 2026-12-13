@@ -257,6 +257,7 @@ export const DIRECT_REQUEST_KINDS: Readonly<
   e2e: { roleId: "ops-engineer", triggers: ["e2e"] },
   documentation: { roleId: "writing-specialist", triggers: ["doc-corpus"] },
   "harness-text": { roleId: "prompt-engineer", triggers: ["harness-text"] },
+  "feedback-export": { roleId: "writing-specialist", triggers: ["feedback-export"] },
 };
 
 export type DirectRequestResolution =
