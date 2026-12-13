@@ -66,12 +66,16 @@ function ensureConfigSchema(config: Record<string, unknown>) {
  return next;
 }
 
+function isV1Slot(item: unknown): item is string {
+ return typeof item === "string" && isAnyMstarHarnessOpencodeSlot(item.trim());
+}
+
 function updatePluginList(config: Record<string, unknown>, version: string) {
  const next = ensureObject(config);
  const existing = Array.isArray(next.plugin) ? next.plugin : [];
  const result: unknown[] = [];
  for (const item of existing) {
- if (typeof item === "string" && isAnyMstarHarnessOpencodeSlot(item.trim())) continue;
+ if (isV1Slot(item)) continue;
  result.push(item);
  }
  result.push(`@mstar-harness/opencode@${version}`);
@@ -298,14 +302,13 @@ export const opencodeAdapter: AgentAdapter = {
  },
  getDoctorWarnings: (config) => getOpencodeDoctorWarnings(config, ALL_ROLES),
  printPostSetupSummary: (config) => {
- const v2Present = Array.isArray(config.plugins) && (config.plugins as unknown[]).some((item) => isMstarHarnessOpencodeV2Slot(item));
- const v1Present = Array.isArray(config.plugin) && (config.plugin as unknown[]).some((item) => typeof item === "string" && isAnyMstarHarnessOpencodeSlot(item.trim()));
+ const v2 = Array.isArray(config.plugins) ? config.plugins.find(isMstarHarnessOpencodeV2Slot) : undefined;
+ const v1 = Array.isArray(config.plugin) ? config.plugin.find(isV1Slot) : undefined;
  // A dual-host config (both generations' owned slots) reports per-generation, bracketed like the doctor.
- const dual = v1Present && v2Present;
- const tag: SummaryTag = dual ? (label, line) => `[${label}] ${line}` : (_label, line) => line;
- if (v2Present) printV2Summary(tag, config.plugins as unknown[]);
- if (v1Present) printV1Summary(tag, config.plugin as unknown[]);
- if (!v2Present && !v1Present) {
+ const tag: SummaryTag = v1 && v2 ? (label, line) => `[${label}] ${line}` : (_label, line) => line;
+ if (v2) printV2Summary(tag, typeof v2 === "string" ? v2 : v2.package);
+ if (v1) printV1Summary(tag, v1);
+ if (!v2 && !v1) {
  // Unresolved preview : every generation-dependent line carries the
  // exact annotation instead of a silently selected generation.
  for (const label of ["Schema", "Plugin", "MCP server"]) {
@@ -317,15 +320,15 @@ export const opencodeAdapter: AgentAdapter = {
 
 type SummaryTag = (label: "v1" | "v2", line: string) => string;
 
-function printV1Summary(tag: SummaryTag, plugins: unknown[]) {
+function printV1Summary(tag: SummaryTag, plugin: string) {
  console.log(tag("v1", `Schema: ${OPENCODE_CONFIG_SCHEMA} (ensured)`));
- console.log(tag("v1", `Plugin: ${plugins.find(isOwnedOpencodeSlot)}`));
+ console.log(tag("v1", `Plugin: ${plugin}`));
  console.log(tag("v1", "Role models: left to OpenCode defaults (set agent.<role>.model in opencode.json only if you want overrides)"));
 }
 
-function printV2Summary(tag: SummaryTag, plugins: unknown[]) {
+function printV2Summary(tag: SummaryTag, plugin: string) {
  console.log(tag("v2", "Schema: preserved as-is (opencode v2.4.2 publishes no V2 $schema id \u2014 existing value kept, none invented)"));
- console.log(tag("v2", `Plugin: ${plugins.find(isOwnedOpencodeSlot)}`));
+ console.log(tag("v2", `Plugin: ${plugin}`));
  console.log(tag("v2", 'MCP: mcp.servers["morning-star"] (custom launchers preserved)'));
  console.log(tag("v2", "Role models: left to OpenCode defaults (set agents.<role>.model in opencode.json only if you want overrides)"));
 }

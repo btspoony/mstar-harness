@@ -87,15 +87,8 @@ function ompRefusal(step: string, detail: string, recovery: string): Error {
   return new Error(`${step}: ${detail}\nRecovery: ${recovery}`);
 }
 
-/**
- * Every root this plugin may occupy, most authoritative first: the root omp's
- * own listing reports for its entry when it lists one, then the plugin root omp
- * documents (its data root under `XDG_DATA_HOME` when set, else the home
- * default). Nothing here is deleted by hand: a plugin-manager root owns its
- * `node_modules`, so the entry is replaced only through omp's uninstall verb,
- * and a refusal names every supported route.
- */
-export function clearOmpEntry(root: string, notes: string[], scope: Scope = "global"): void {
+/** Only omp can safely remove a managed entry and update its manifest together. */
+export function clearOmpEntry(root: string, notes: string[], spec: string, scope: Scope = "global"): void {
   const scopeFlag = scopeFlagText(scope);
   const entry = path.join(root, "node_modules", OMP_PLUGIN_NAME);
   try {
@@ -118,7 +111,7 @@ export function clearOmpEntry(root: string, notes: string[], scope: Scope = "glo
       `An existing ${OMP_PLUGIN_NAME} entry occupies the plugin path (${declared}), and omp could not remove it`,
       `${entry}: ${message}`,
       `remove it through omp (\`omp plugin uninstall ${OMP_PLUGIN_NAME}${scopeFlag}\`), or install the published plugin, which replaces it through omp: ` +
-        `\`omp plugin install ${OMP_PLUGIN_NAME}@${readHarnessVersion()}\` (a global install)`,
+        `\`omp plugin install ${spec}\` (a global install)`,
     );
   }
 }
@@ -255,7 +248,7 @@ async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFla
   await ensureHostPresent("omp");
   for (const root of ompEntryRoots(scope, resolveProjectRoot())) {
     const entry = path.join(root, "node_modules", OMP_PLUGIN_NAME);
-    if (fs.lstatSync(entry, { throwIfNoEntry: false })?.isSymbolicLink()) clearOmpEntry(root, notes);
+    if (fs.lstatSync(entry, { throwIfNoEntry: false })?.isSymbolicLink()) clearOmpEntry(root, notes, spec, scope);
   }
   try {
     runCliCommand(["omp", "plugin", "install", spec], { dryRun: false });

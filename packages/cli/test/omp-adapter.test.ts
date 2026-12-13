@@ -7,6 +7,7 @@ import { clearOmpEntry, ompAdapter, verifyOmpInstall } from "../src/adapters/omp
 import { readHarnessVersion } from "../src/utils";
 
 const PLUGIN_NAME = "@mstar-harness/omp";
+const SELECTED_SPEC = `${PLUGIN_NAME}@8.0.0-alpha.3`;
 const created: string[] = [];
 
 function tempDir(prefix: string): string {
@@ -84,7 +85,7 @@ describe("clearOmpEntry", () => {
     writeFileSync(join(entry, "stale.txt"), "stale\n");
     const fake = withFakeOmp(entry);
     const notes: string[] = [];
-    clearOmpEntry(root, notes);
+    clearOmpEntry(root, notes, SELECTED_SPEC);
     expect(fake.argv()).toContain(`plugin uninstall ${PLUGIN_NAME}`);
     expect(existsSync(entry)).toBe(false);
     expect(notes.some((note) => note.includes("through omp"))).toBe(true);
@@ -97,7 +98,7 @@ describe("clearOmpEntry", () => {
     const fake = withFakeOmp(entry, { uninstallExit: 1 });
     let thrown: Error | null = null;
     try {
-      clearOmpEntry(root, []);
+      clearOmpEntry(root, [], SELECTED_SPEC);
     } catch (error) {
       thrown = error as Error;
     }
@@ -107,7 +108,7 @@ describe("clearOmpEntry", () => {
     expect(fake.argv()).toContain(`plugin uninstall ${PLUGIN_NAME}`);
     expect(thrown?.message).toContain(entry);
     expect(thrown?.message).toContain(`omp plugin uninstall ${PLUGIN_NAME}`);
-    expect(thrown?.message).toContain(`omp plugin install ${PLUGIN_NAME}`);
+    expect(thrown?.message).toContain(`omp plugin install ${SELECTED_SPEC}`);
   });
 
   test("an entry the plugin manager declares is removed through omp", () => {
@@ -120,7 +121,7 @@ describe("clearOmpEntry", () => {
     );
     const fake = withFakeOmp(entry);
     const notes: string[] = [];
-    clearOmpEntry(root, notes);
+    clearOmpEntry(root, notes, SELECTED_SPEC);
     expect(fake.argv()).toContain(`plugin uninstall ${PLUGIN_NAME}`);
     expect(existsSync(entry)).toBe(false);
   });
@@ -130,7 +131,7 @@ describe("clearOmpEntry", () => {
     const entry = join(root, "node_modules", PLUGIN_NAME);
     symlinkSync("/nonexistent/target", entry);
     withFakeOmp(entry);
-    clearOmpEntry(root, []);
+    clearOmpEntry(root, [], SELECTED_SPEC);
     expect(existsSync(entry)).toBe(false);
   });
 
@@ -138,7 +139,7 @@ describe("clearOmpEntry", () => {
     const root = pluginsRoot();
     const fake = withFakeOmp(join(root, "node_modules", PLUGIN_NAME));
     const notes: string[] = [];
-    clearOmpEntry(root, notes);
+    clearOmpEntry(root, notes, SELECTED_SPEC);
     expect(notes).toEqual([]);
     expect(fake.argv()).toEqual([]);
   });

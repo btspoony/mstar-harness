@@ -123,7 +123,7 @@ const PLUGIN_UPDATE_HINTS: Record<HostTarget, string> = {
   cursor: "update the Morning Star plugin checkout (git pull, or re-run mstar-harness init --target cursor).",
   codex: "update the Morning Star plugin: codex plugin marketplace upgrade, then codex plugin add morning-star-harness@mstar-repo.",
   zcode: "update the Morning Star plugin in ZCode (Settings → Plugin Management → update from the mstar-local marketplace).",
-  omp: "update the Morning Star plugin: omp plugin install @mstar-harness/omp.",
+  omp: "update the Morning Star plugin: omp plugin install @mstar-harness/omp",
   dsh: "update the Morning Star plugin: re-run mstar-harness init --target dsh (re-adds @mstar-harness/dsh in the web profile).",
   kimi: "update the Morning Star plugin via the Kimi TUI: /plugins install.",
   agy: "update the Morning Star plugin: re-run mstar-harness init --target agy (or `agy plugin install https://github.com/btspoony/mstar-harness`).",
@@ -143,6 +143,9 @@ export function formatPluginVersionDoctorNote(target: HostTarget, cliVersion: st
   if (installed === null) return NOT_INSTALLED_NOTES[target];
   const diff = compareSemver(cliVersion, installed);
   if (diff === 0) return `Plugin/CLI versions aligned (${installed}).`;
-  if (diff > 0) return `CLI ${cliVersion} is newer than installed plugin ${installed} — ${PLUGIN_UPDATE_HINTS[target]}`;
-  return `Installed plugin ${installed} is newer than CLI ${cliVersion} — update the global CLI: npm i -g @mstar-harness/cli@latest (or @${installed}).`;
+  if (diff > 0) {
+    const hint = target === "omp" ? `${PLUGIN_UPDATE_HINTS.omp}@${cliVersion}.` : PLUGIN_UPDATE_HINTS[target];
+    return `CLI ${cliVersion} is newer than installed plugin ${installed} — ${hint}`;
+  }
+  return `Installed plugin ${installed} is newer than CLI ${cliVersion} — update the global CLI: npm i -g @mstar-harness/cli@${installed}.`;
 }

@@ -182,7 +182,7 @@ async function runInit(options: InitOptions) {
         : `Global CLI: ${globalState}.`,
     );
     if (alignment.failure !== null) throw new Error(alignment.failure.message);
-    console.log(`Next: npx @mstar-harness/cli doctor --target ${target}${scope === "project" ? "" : " --scope global"}`);
+    console.log(`Next: npx -y @mstar-harness/cli@${chosenCli} doctor --target ${target}${scope === "project" ? "" : " --scope global"}`);
     return;
   }
   const useExplicitModels = hasExplicitModelFlags(options);

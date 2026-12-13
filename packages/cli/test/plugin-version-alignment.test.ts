@@ -516,7 +516,7 @@ describe("formatPluginVersionDoctorNote", () => {
   test("plugin newer — the global-CLI update prompt is identical for every target", () => {
     for (const target of ALL_TARGETS) {
       expect(formatPluginVersionDoctorNote(target, BASE, NEW)).toBe(
-        `Installed plugin ${NEW} is newer than CLI ${BASE} \u2014 update the global CLI: npm i -g @mstar-harness/cli@latest (or @${NEW}).`,
+        `Installed plugin ${NEW} is newer than CLI ${BASE} \u2014 update the global CLI: npm i -g @mstar-harness/cli@${NEW}.`,
       );
     }
   });
@@ -538,7 +538,7 @@ describe("formatPluginVersionDoctorNote", () => {
       `CLI ${NEW} is newer than installed plugin ${BASE} \u2014 update the Morning Star plugin: codex plugin marketplace upgrade, then codex plugin add morning-star-harness@mstar-repo.`,
     );
     expect(formatPluginVersionDoctorNote("omp", NEW, BASE)).toBe(
-      `CLI ${NEW} is newer than installed plugin ${BASE} \u2014 update the Morning Star plugin: omp plugin install @mstar-harness/omp.`,
+      `CLI ${NEW} is newer than installed plugin ${BASE} \u2014 update the Morning Star plugin: omp plugin install @mstar-harness/omp@${NEW}.`,
     );
     expect(formatPluginVersionDoctorNote("dsh", NEW, BASE)).toBe(
       `CLI ${NEW} is newer than installed plugin ${BASE} \u2014 update the Morning Star plugin: re-run mstar-harness init --target dsh (re-adds @mstar-harness/dsh in the web profile).`,
@@ -586,7 +586,7 @@ describe("formatPluginVersionDoctorNote", () => {
 
   test("prerelease-aware: a prerelease CLI is older than its release plugin", () => {
     expect(formatPluginVersionDoctorNote("zcode", OLD, RELEASE)).toBe(
-      `Installed plugin ${RELEASE} is newer than CLI ${OLD} \u2014 update the global CLI: npm i -g @mstar-harness/cli@latest (or @${RELEASE}).`,
+      `Installed plugin ${RELEASE} is newer than CLI ${OLD} \u2014 update the global CLI: npm i -g @mstar-harness/cli@${RELEASE}.`,
     );
   });
 });

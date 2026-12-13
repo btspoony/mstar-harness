@@ -1512,10 +1512,13 @@ describe("opencode adapter — generation selection", () => {
   test("a dual-host config summarizes per generation instead of degrading to the unresolved annotation", () => {
     const logSpy = spyOn(console, "log");
     try {
-      opencodeAdapter.printPostSetupSummary!({ plugin: ["@mstar-harness/opencode@latest"], plugins: ["@mstar-harness/opencode-v2@latest"] });
+      const v1 = "@mstar-harness/opencode@8.0.0-alpha.3";
+      const v2 = "@mstar-harness/opencode-v2@latest";
+      opencodeAdapter.printPostSetupSummary!({ plugin: [{ package: "@mstar-harness/opencode@latest" }, v1], plugins: [{ package: v2 }] });
       const lines = logSpy.mock.calls.map((call) => call.join(" "));
       expect(lines.some((line) => line.startsWith("[v1] Schema:"))).toBe(true);
-      expect(lines.some((line) => line.startsWith("[v2] Plugin:"))).toBe(true);
+      expect(lines).toContain(`[v1] Plugin: ${v1}`);
+      expect(lines).toContain(`[v2] Plugin: ${v2}`);
       expect(lines.some((line) => line.includes("unresolved"))).toBe(false);
     } finally {
       logSpy.mockRestore();
