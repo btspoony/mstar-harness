@@ -273,10 +273,6 @@ function storedCoordinationText(context: StoreContext, planId: string): string {
   return String(row!.coordination_json);
 }
 
-function coordinationOf(context: StoreContext, planId: string): Record<string, unknown> {
-  return JSON.parse(storedCoordinationText(context, planId)) as Record<string, unknown>;
-}
-
 function storedOperationReceipts(context: StoreContext): string {
   const [row] = rows(
     context,
@@ -1650,7 +1646,7 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
 
   test("a later layer must build on the accepted delivery result, and a head ref moved in the gap refuses", async () => {
     const fixture = await realIterationFixture("complete-delivery-line");
-    const { context, sourceSha, baseSha, deliveryRef } = fixture;
+    const { context, sourceSha, deliveryRef } = fixture;
     const repo = dirname(context.harnessDir);
     await preparePlan(fixture, OWN_PLAN, "prepare-delivery-line", {
       worktreePath: join(context.harnessDir, "worktrees", OWN_PLAN),
@@ -1668,10 +1664,6 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
     const resultSha = mergeInto(fixture.integrationPath, sourceSha, "Merge plan-a");
     publishLayerRef(repo, deliveryRef, resultSha);
     const evidence = completionEvidence(context, sourceSha);
-    const operation = (operationId: string) => ({
-      kind: "complete" as const, evidence,
-      delivery: { base_sha: baseSha, result_sha: resultSha, layer_ref: deliveryRef },
-    });
     const before = footprint(context);
     const sideTree = execFileSync("git", ["-C", repo, "rev-parse", `${accepted}^{tree}`], { encoding: "utf8" }).trim();
     const sideBase = execFileSync("git", ["-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit-tree", sideTree, "-p", accepted, "-m", "side work"], { encoding: "utf8" }).trim();

@@ -164,7 +164,7 @@ describe("omp iteration commands Slice 5 fail-fast (compass enforcement: hard)",
   });
 
   test("fail-fast snippet: bin absent → exit 0 silent skip", () => {
-    const { dir, binDir, cleanup } = makeTempProject();
+    const { dir, cleanup } = makeTempProject();
     try {
       // No bin written — and PATH points at an empty dir only, so even a
       // real mstar-harness install elsewhere cannot satisfy `command -v`.

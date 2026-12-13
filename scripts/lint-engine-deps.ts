@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, posix, relative, resolve, sep } from "node:path";
+import { join, posix, relative, resolve, sep } from "node:path";
 import ts from "typescript5";
 
 export type EngineLayer = "kernel" | "application" | "legacy-flat" | `domain:${string}`;

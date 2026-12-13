@@ -12,7 +12,7 @@
  * lifts, compacted registered ids, validation of every produced snapshot,
  * unsafe/duplicate id refusals, and cross-class id collisions.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

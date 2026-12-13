@@ -33,7 +33,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, readFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { GateResult } from "../src/kernel/core.js";
@@ -51,7 +51,6 @@ import {
   workflowEntryPreDispatchCheck,
   type MainWorktreeInfo,
 } from "../src/domains/workflow/worktree.js";
-import { HarnessRootRetiredError } from "../src/kernel/path.js";
 
 function tmpRoot(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));
@@ -1614,7 +1613,7 @@ describe("workflowEntryPreDispatchCheck", () => {
   test("passes a normally registered standalone plan using source/target anchors without integration", () => {
     const root = tmpRoot("wt-entry-standalone-");
     try {
-      const checkouts = worktreeFixture(root, []);
+      worktreeFixture(root, []);
       const repo = join(root, "repo");
       const main = mainInfo(repo);
       const result = workflowEntryPreDispatchCheck({
@@ -1632,7 +1631,7 @@ describe("workflowEntryPreDispatchCheck", () => {
   test("passes a standalone plan registered after the rename using work/target anchors", () => {
     const root = tmpRoot("wt-entry-standalone-work-");
     try {
-      const checkouts = worktreeFixture(root, []);
+      worktreeFixture(root, []);
       const repo = join(root, "repo");
       const main = mainInfo(repo);
       const result = workflowEntryPreDispatchCheck({

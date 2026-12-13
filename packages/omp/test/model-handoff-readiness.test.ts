@@ -45,12 +45,6 @@ afterAll(() => {
   for (const dir of SCRATCH) rmSync(dir, { recursive: true, force: true });
 });
 
-function scratchDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), "omp-handoff-readiness-"));
-  SCRATCH.push(dir);
-  return dir;
-}
-
 function git(args: readonly string[], cwd: string): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }

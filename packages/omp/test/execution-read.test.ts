@@ -54,7 +54,7 @@ import type {
 import { inspectPhase1Readiness, reserveHandoffBinding } from "../src/model-handoff-readiness";
 import type { HandoffBinding, Phase1CompletionInput } from "../src/model-handoff-readiness";
 import { executionBindingOf } from "../src/coordinator-identity";
-import { HANDOFF_CUSTOM_TYPE, handoffSeams, default as modelHandoff } from "../src/extensions/model-handoff";
+import { HANDOFF_CUSTOM_TYPE, default as modelHandoff } from "../src/extensions/model-handoff";
 import {
   PHASE2_ADVISORY_CUSTOM_TYPE,
   PHASE2_CUSTOM_TYPE,

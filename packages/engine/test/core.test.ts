@@ -22,7 +22,6 @@ import {
   SEVERITY_ORDER,
   applyEnforcement,
   harnessVersionFrom,
-  readDeclaredNodeFloor,
   readJson,
   resolveProjectRoot,
   writeJson,

@@ -36,11 +36,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readDeclaredNodeFloor } from "@mstar-harness/engine/kernel";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { ExtensionActions, ExtensionContext, ExtensionContextActions, ExtensionMode, SessionEntry } from "@oh-my-pi/pi-coding-agent";
+import type { ExtensionActions, ExtensionContextActions, ExtensionMode, SessionEntry } from "@oh-my-pi/pi-coding-agent";
 import {
 
   ExtensionRunner,
@@ -64,7 +64,6 @@ import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
 import modelHandoffFactory, {
   HANDOFF_CUSTOM_TYPE,
   HANDOFF_NOTICE_CUSTOM_TYPE,
-  decideSessionState,
   handoffSeams,
   readSessionRecords,
 } from "../src/extensions/model-handoff";
@@ -487,7 +486,7 @@ async function createHarness(options: {
     emitNotice: () => {},
   };
   const controls = new ModelControls(controlsHost as unknown as ModelControlsHost, { thinkingLevel: undefined });
-  const models = createExtensionModelQuery(registry as unknown as ModelRegistry, settings, () => asHostModel(liveModel));
+  createExtensionModelQuery(registry as unknown as ModelRegistry, settings, () => asHostModel(liveModel));
 
   // The extension is bound by the host's own loader with the host's runtime.
   const runtime = new ExtensionRuntime();
