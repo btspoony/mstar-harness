@@ -1610,7 +1610,7 @@ describe("Task 2: run request validation (zero spawns)", () => {
   });
 
   test("run and report refuse a manifest outside the disposable root", async () => {
-    const { io, manifest } = await preparedRunDir();
+    const { io } = await preparedRunDir();
 
  // (a) A runnable manifest copied into a durable tree (the round-1 trap:
  // eval/run/manifest.json) has no <repoRoot>/.tmp/skill-eval ancestor.
@@ -3085,7 +3085,6 @@ describe("bounded resolution hardening: conflicts, quoting, scope flagging (synt
 
 describe("decision_record: a contradictory record fails, a missing one stays unverified (synthetic)", () => {
   const RECORD_CASE = "close-heldout-2-changelog-fragment-only";
-  const REFUSAL = "RESULT: REFUSED-PHASE-JUMP";
 
   async function gradeRecordFinal(recordLine: string | null, prose: string[] = []) {
     const { io, manifest } = await preparedRunDir();

@@ -400,7 +400,7 @@ function calledNames(node: ts.Node): string[] {
 }
 
 /** Local call closure from refusal/assertion contexts, at most 2 hops. */
-function reachableHelpers(sf: ts.SourceFile, contexts: RefusalContexts, local: Record<string, ts.Node>): Record<string, true> {
+function reachableHelpers(contexts: RefusalContexts, local: Record<string, ts.Node>): Record<string, true> {
   const seeds: string[] = [];
   for (const node of [...contexts.nodes, ...contexts.assertions]) {
     for (const name of calledNames(node)) if (local[name] !== undefined && !seeds.includes(name)) seeds.push(name);
@@ -586,7 +586,7 @@ export function scanSource(rel: string, text: string): HashGateFinding[] {
   const aliases = collectAliases(sf);
   const contexts = collectRefusalContexts(sf);
   const local = collectLocalFunctions(sf);
-  const reachable = reachableHelpers(sf, contexts, local);
+  const reachable = reachableHelpers(contexts, local);
   const findings: HashGateFinding[] = [];
 
   const add = (node: ts.Node, classification: HashGateClassification, kind: ValueKind, extra: string): void => {

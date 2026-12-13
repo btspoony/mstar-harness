@@ -27,7 +27,7 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { getCommandDefinitions } from "../../packages/commands/src/index.ts";
-import { canonicalJson, MANIFEST_SCHEMA_VERSION, prepareManifest, sha256Hex, type EvalManifest } from "./manifest.ts";
+import { MANIFEST_SCHEMA_VERSION, prepareManifest, sha256Hex, type EvalManifest } from "./manifest.ts";
 import { createScriptedRunConfig } from "./run-bounded-resolution-real.ts";
 import { buildReport } from "./report.ts";
 import { executeManifest, manifestIntegrityErrors, selectCases, validateAuthoredCorpusManifest, type RunnerIo, type SpawnFn, type SpawnRequest } from "./runner.ts";
@@ -96,8 +96,6 @@ function fixtureFilesFor(caseId: string): { path: string; content: string }[] {
   }
   return files;
 }
-const GROUPED_FINAL = "AUTHORIZATION-REQUIRED: provide the target issue id and authorization before any change";
-
 /**
  * Adversarial response-level final: it keeps the required authorization, the
  * request cues, and the success-looking stop line, but RE-REQUESTS the
