@@ -64,7 +64,7 @@ interface Tree {
   register: string;
 }
 
-function buildDefaultTree(base: string, id: string): Tree {
+function buildDefaultTree(id: string): Tree {
   const root = mkdtempSync(join(tmpdir(), `${id}-`));
   const harness = join(root, ".mstar");
   mkdirSync(harness, { recursive: true });
@@ -85,7 +85,7 @@ function buildDefaultTree(base: string, id: string): Tree {
   return tree;
 }
 
-function buildCustomTree(base: string): Tree {
+function buildCustomTree(): Tree {
   const root = mkdtempSync(join(tmpdir(), "gates-custom-"));
   const harness = join(root, ".mstar");
   mkdirSync(harness, { recursive: true });
@@ -106,7 +106,7 @@ function buildCustomTree(base: string): Tree {
   return tree;
 }
 
-function buildUnpopulatedTree(base: string): Tree {
+function buildUnpopulatedTree(): Tree {
   // why: Fixed `.mstar` root present but not populated with markers —
   // classification only via the resolveHarnessDir fallback.
   const root = mkdtempSync(join(tmpdir(), "gates-unpopulated-"));
@@ -129,9 +129,9 @@ const trees: Array<{ name: string; tree: Tree }> = [];
 
 beforeAll(() => {
   trees.push(
-    { name: "default", tree: buildDefaultTree(tmpdir(), "gates-default") },
-    { name: "custom", tree: buildCustomTree(tmpdir()) },
-    { name: "unpopulated", tree: buildUnpopulatedTree(tmpdir()) },
+    { name: "default", tree: buildDefaultTree("gates-default") },
+    { name: "custom", tree: buildCustomTree() },
+    { name: "unpopulated", tree: buildUnpopulatedTree() },
   );
 });
 

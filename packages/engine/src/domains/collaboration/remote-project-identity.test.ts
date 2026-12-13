@@ -46,7 +46,7 @@ const MILESTONE = {
 
 const IDENTITY: RemoteProjectIdentityRecord = { title: "Alpha delivery", description: "the alpha project", lifecycle: "active" };
 
-function openIssue(projectId: string, issueId: string): Record<string, unknown> {
+function openIssue(issueId: string): Record<string, unknown> {
   return {
     identity: { ...SCOPE, issueId },
     nativeTitle: "Native title",
@@ -225,7 +225,7 @@ describe("remote project identity", () => {
     const beta = "p-beta";
     const read: RemoteReadView = {
       ...view(new Map(), [
-        evidence(PROJECT, { issues: [openIssue(PROJECT, "55555555-5555-4555-8555-555555555555")] }),
+        evidence(PROJECT, { issues: [openIssue("55555555-5555-4555-8555-555555555555")] }),
         evidence(beta, { issues: [] }),
       ]),
     };
@@ -268,7 +268,7 @@ describe("remote project identity", () => {
 
   test("a complete observation admitted before identity existed discloses absence, not the retained row", () => {
     const retained: RemoteProjectIdentity = { id: PROJECT, title: "Alpha delivery", description: null, lifecycle: "active", revision: 4 };
-    const loaded = view(new Map([[PROJECT, retained]]), [evidence(PROJECT, { identity: null, issues: [openIssue(PROJECT, "55555555-5555-4555-8555-555555555555")] })]);
+    const loaded = view(new Map([[PROJECT, retained]]), [evidence(PROJECT, { identity: null, issues: [openIssue("55555555-5555-4555-8555-555555555555")] })]);
     const read: RemoteReadView = { ...loaded, projectRows: projectIdentitiesFromEvidence(loaded.projects, loaded.projectRows) };
 
     expect(projectIdentitiesFromEvidence(read.projects, read.projectRows).has(PROJECT)).toBe(false);

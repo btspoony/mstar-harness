@@ -13294,7 +13294,6 @@ async function confirmRemoteEntry(
 }
 
 function reserveLocalIntent(
-  context: StoreContext,
   identity: { storeId: string; epoch: number },
   operationId: string,
   kind: CompositeIntent["kind"],
@@ -13446,7 +13445,7 @@ describe("store composite-abandon", () => {
 
     let applied = 0;
     const late = await refusalOf(() =>
-      runCollaborationComposite(context, reserveLocalIntent(context, { storeId, epoch }, "legacy-register", "residual-add"), {
+      runCollaborationComposite(context, reserveLocalIntent({ storeId, epoch }, "legacy-register", "residual-add"), {
         apply: () => {
           applied += 1;
           return "never";
