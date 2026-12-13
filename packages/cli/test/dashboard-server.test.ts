@@ -621,7 +621,7 @@ describe("the milestone write route", () => {
       documents: "not-requested",
       collaboration: { scope: { kind: "milestone", key: projectId }, required: true, projectIds: [projectId] },
       execution: "not-requested",
-      run: (sources) => ({ data: null }),
+      run: () => ({ data: null }),
     } as never);
     const lane = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
     try {

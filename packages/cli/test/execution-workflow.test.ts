@@ -28,7 +28,7 @@ import { tmpdir } from "node:os";
 import { ACTIVATION_PROTOCOL_VERSION, initializeStore, openStore, serializeExecutionValue, type ExecutionIdentity, type ExecutionSessionRef, type StoreContext } from "@mstar-harness/engine/kernel";
 import { createExecutionWorkflow, encodeExecutionSessionRef, executionContextFor, readExecutionAuthority, type ExecutionState } from "@mstar-harness/engine/workflow";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
-import { CLI_ROOT, receiptStable, runCli as spawnCli, writeFixtureRepoId, type RunResult } from "./harness";
+import { CLI_ROOT, runCli as spawnCli, writeFixtureRepoId, type RunResult } from "./harness";
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";
 
 type EngineManifest = { engines?: { node?: string } };
@@ -164,7 +164,7 @@ async function storedHeader(fixture: Fixture, workflowId = WORKFLOW_ID): Promise
 function registerPlanWorkflow(
   fixture: Fixture,
   identity: ExecutionIdentity,
-  rootToken: string,
+  _rootToken: string,
   operationId = "register-1",
 ): RunResult {
   return runCli(
@@ -192,7 +192,7 @@ function registerPlanWorkflow(
 }
 
 /** Register the SAME workflow as `verification/report-only` (its own completion policy). */
-function registerReportOnlyWorkflow(fixture: Fixture, identity: ExecutionIdentity, rootToken: string): RunResult {
+function registerReportOnlyWorkflow(fixture: Fixture, identity: ExecutionIdentity, _rootToken: string): RunResult {
   return runCli(
     [
       "plan",
@@ -253,7 +253,7 @@ async function planRows(fixture: Fixture, workflowId = WORKFLOW_ID): Promise<unk
 function bindCoordinator(
   fixture: Fixture,
   workflowId: string,
-  token: string,
+  _token: string,
   operationId = "bind-coordinator",
 ): ExecutionSessionRef {
   const bound = runCli(
@@ -284,7 +284,7 @@ function workflowVerbArgs(
   verb: string,
   fixture: Fixture,
   ref: ExecutionSessionRef,
-  token: string,
+  _token: string,
   operationId: string,
   options: string[],
   sessionId = ref.sessionId,
@@ -480,7 +480,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
     if (registered.exitCode !== 0) throw new Error(`iteration registration failed: ${registered.stdout}${registered.stderr}`);
     expect((await storedHeader(fixture, ITERATION_ID)).type).toBe("iteration");
 
-    const bound = bindCoordinator(fixture, ITERATION_ID, await workflowTokenOf(fixture, ITERATION_ID), "bind-iteration-coordinator");
+    bindCoordinator(fixture, ITERATION_ID, await workflowTokenOf(fixture, ITERATION_ID), "bind-iteration-coordinator");
 
     const mainCheckout = runCli(
       ["worktree", "register", "--workflow", ITERATION_ID, "--path", fixture.root, "--reason", "delivery checkout under test", "--delivery", "--operation", "iw-1", "--harness", fixture.harnessDir, "--session-id", identity.sessionId],

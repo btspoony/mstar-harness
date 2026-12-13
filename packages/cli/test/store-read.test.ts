@@ -17,7 +17,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "b
 import { RemoteCollaborationFixture, REMOTE_PROJECT, TRACKED_BRANCH } from "./support/remote-collaboration-fixture";
 import { activateStore, applyStoreMigration, ensureCollaborationAuthority, planStoreMigration, refreshProjections, withStoreRead, type IssueFlow, type IterationListDTO, type WorkflowListDTO } from "@mstar-harness/engine/application";
 import { captureIssue, closeIssue, getIssue, listIssues } from "@mstar-harness/engine/application/issue";
-import { ACTIVATION_PROTOCOL_VERSION, initializeCollaborationStore, initializeStore, openCollaborationStore, openStore, resolveCollaborationLocation, type ActivationAttestation, type CaptureInput, type IssueDetail, type IssuePage, type StoreContext, type StoreDb } from "@mstar-harness/engine/kernel";
+import { ACTIVATION_PROTOCOL_VERSION, initializeCollaborationStore, initializeStore, openCollaborationStore, openStore, resolveCollaborationLocation, type ActivationAttestation, type CaptureInput, type IssueDetail, type IssuePage, type StoreContext } from "@mstar-harness/engine/kernel";
 import { readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { registerProject } from "@mstar-harness/engine/collaboration";
 import {
@@ -90,15 +90,6 @@ function activationAttestation(): ActivationAttestation {
     ],
     stoppedSessions: [],
   };
-}
-
-async function withWrite(context: StoreContext, fn: (db: StoreDb) => void): Promise<void> {
-  const handle = await openStore(context, "write");
-  try {
-    fn(handle.db);
-  } finally {
-    handle.close();
-  }
 }
 
 async function seedIssue(context: StoreContext, title: string, severity: CaptureInput["severity"], disposition: "open" | "resolved" = "open"): Promise<void> {

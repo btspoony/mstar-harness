@@ -23,7 +23,6 @@ import type { CommandEnvelope } from "@mstar-harness/commands";
 import { getCommandDefinitions } from "@mstar-harness/commands";
 import { createMcpServer } from "../src/mcp/server";
 import { createContextResolver, type McpStdioOptions } from "../src/mcp/stdio";
-import { KNOWLEDGE_GOOD } from "./support/cli-content-fixtures";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });

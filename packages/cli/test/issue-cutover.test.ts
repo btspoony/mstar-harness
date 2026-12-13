@@ -23,7 +23,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   readdirSync,
   realpathSync,
   rmSync,
@@ -32,7 +31,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { encodeExecutionSessionRef, readExecutionAuthority } from "@mstar-harness/engine/workflow";
-import { initializeCollaborationStore, initializeStore, openStore, resolveCollaborationLocation, type ExecutionSessionRef } from "@mstar-harness/engine/kernel";
+import { initializeCollaborationStore, initializeStore, resolveCollaborationLocation, type ExecutionSessionRef } from "@mstar-harness/engine/kernel";
 import { CLI_ROOT, cliEnv, runCli as spawnCli, writeFixtureRepoId, type RunResult } from "./harness";
 
 const WORKFLOW_ID = "wf-issues";
@@ -262,7 +261,6 @@ function expectNoRegister(fixture: Fixture): void {
 describe("mstar plan issue-add|issue-close — DB-only scoped findings (G2b)", () => {
   test("captures into the issue store, links the plan, and closes under the issue CAS without a register", async () => {
     const fixture = await makeFixture();
-    const before = readFileSync(fixture.snapshotPath, "utf8");
 
     const entriesPath = join(fixture.root, "entries.json");
     writeJson(entriesPath, [issueEntryOf()]);

@@ -266,7 +266,6 @@ describe("generated CLI adapter", () => {
     const priorHost = process.env.MSTAR_HOST_SESSION_ID;
     const priorMinted = process.env.MSTAR_EXECUTION_IDENTITY;
     const priorDsh = process.env.DSH_SESSION_ID;
-    const ledgerPath = path.join(harnessDir, "workflows", workflow, "notes.jsonl");
     const append = (id: string, flags: string[] = []) => run([
       "workflow-note", "append", "--workflow", workflow, "--session-ref", sessionRef,
       "--id", id, "--text", id, "--harness", harnessDir, ...flags,
@@ -288,7 +287,6 @@ describe("generated CLI adapter", () => {
       expect(JSON.parse(minted.stdout)).toMatchObject({ status: "ok", data: { id: "minted-note" } });
 
       delete process.env.MSTAR_EXECUTION_IDENTITY;
-      const beforeRefusals = readFileSync(ledgerPath);
       const missing = await append("missing-identity");
       expect(missing.status).toBe(2);
       expect(JSON.parse(missing.stdout)).toMatchObject({ status: "usage", code: "command.invalid-input" });
@@ -1185,7 +1183,7 @@ describe("opencode version probe (injectable runner)", () => {
     child.stdout?.once("data", ready.resolve);
     const closed = once(child, "close");
     const childResult = Promise.withResolvers<string>();
-    child.once("close", (code, signal) => {
+    child.once("close", (_code, signal) => {
       childResult.reject(Object.assign(new Error("probe child closed"), { code: "ETIMEDOUT", signal }));
     });
     let escalationTimer: ReturnType<typeof setTimeout> | undefined;

@@ -321,7 +321,6 @@ test(
       writeText(acceptanceReport, "# PM acceptance\nverdict: pass\n");
 
       const identity = serializeExecutionValue({ source: "local", sessionId: COORDINATOR_ID, workflowId: WORKFLOW_ID, role: "coordinator" });
-      const rootToken = (await readExecutionAuthority({ harnessDir: seedHarness })).token;
       const registered = cli(
           [
             "plan", "run", "--plan-file", join(seedHarness, "plans", `${PLAN_ID}.md`),

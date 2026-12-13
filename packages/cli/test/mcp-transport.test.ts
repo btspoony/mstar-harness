@@ -38,15 +38,6 @@ async function withClient(
   }
 }
 
-/** The folded tool one command id publishes under, and the `action` selecting it. */
-function folded(id: string): { name: string; action: string } {
-  const dot = id.indexOf(".");
-  return {
-    name: `mstar_${(dot === -1 ? id : id.slice(0, dot)).replace(/[.-]/g, "_")}`,
-    action: dot === -1 ? id : id.slice(dot + 1),
-  };
-}
-
 function definition(id: string): CommandDefinition {
   const found = getCommandDefinitions().find((entry) => entry.id === id);
   if (found === undefined) throw new Error(`missing command definition: ${id}`);
@@ -221,7 +212,7 @@ generated_at: 2026-01-02
     });
   });
   test("PR seat-prompt publishes and consumes conditional accepted-value facts through MCP", async () => {
-    await withClient([definition("review.seat-prompt")], async (client, cwd) => {
+    await withClient([definition("review.seat-prompt")], async (client, _cwd) => {
       const { tools } = await client.listTools();
       const tool = tools.find((entry) => entry.name === "mstar_review")!;
       expect(tool.inputSchema.properties).toMatchObject({ action: { enum: expect.arrayContaining(["seat-prompt"]) } });

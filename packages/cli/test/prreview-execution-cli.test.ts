@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { accessSync, constants, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync, realpathSync, chmodSync, lstatSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { cliEnv, runCli, type RunResult } from "./harness";
 import { expectUsageDiagnostic } from "./support/cli-assertions";
 
@@ -72,20 +72,6 @@ function git(args: string[], cwd: string): string {
 /** Absolute git binary so fixtures keep working under a narrowed PATH. */
 function realGit(): string {
   return execFileSync("which", ["git"], { encoding: "utf8" }).trim();
-}
-
-/** Combined output view — checklist FAIL lines go to stderr, success JSON to stdout. */
-function both(r: RunResult): string {
-  return r.stdout + r.stderr;
-}
-
-/** Is the real `gh` CLI available? Gates the `post` integration assertions. */
-let ghAvailable = false;
-try {
-  execFileSync("gh", ["--version"], { stdio: ["ignore", "pipe", "ignore"] });
-  ghAvailable = true;
-} catch {
-  ghAvailable = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -196,7 +182,7 @@ describe("mstar lint --type finding", () => {
 
 describe("mstar review seat-prompt", () => {
   test("stage 1 prints recon facts, worktree path, Hard Rules 4/5 and no-post clauses", () => {
-    withTempDir((dir) => {
+    withTempDir((_dir) => {
       const result = runCli([
         "review", "seat-prompt",
         "--stage", "1",

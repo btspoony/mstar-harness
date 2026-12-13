@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import { initializeStore, serializeExecutionValue, type ExecutionIdentity, type StoreContext } from "@mstar-harness/engine/kernel";
 import { readExecutionAuthority, resolveRegisteredPlanFile } from "@mstar-harness/engine/workflow";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { runCli as spawnCli, type RunResult } from "./harness";

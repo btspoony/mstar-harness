@@ -3,7 +3,6 @@ import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import {
-  FIXTURE_ISSUE_ID,
   REMOTE_PROJECT,
   RemoteCollaborationFixture,
   type RemoteSandbox,
@@ -748,7 +747,7 @@ describe("cross-authority move through two checkouts", () => {
     const fixture = host("unadmitted-admission");
     try {
       fixture.publish(1);
-      const destination = remoteHost(fixture, "remote-destination");
+      remoteHost(fixture, "remote-destination");
       const source = localHost(fixture, "local-source");
       const remoteKey = fixture.repoKey;
       const seeded = source.runJson([

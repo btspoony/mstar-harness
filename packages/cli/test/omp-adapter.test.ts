@@ -54,7 +54,6 @@ function withFakeOmp(entry: string, opts: { uninstallExit?: number } = {}): Fake
   const binPath = join(binDir, "omp");
   writeFileSync(binPath, `${script}\n`);
   chmodSync(binPath, 0o755);
-  const originalPath = process.env.PATH;
   process.env.PATH = `${binDir}:/usr/bin:/bin`;
   return {
     argv: () => {

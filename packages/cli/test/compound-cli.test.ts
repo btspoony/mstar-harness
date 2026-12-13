@@ -89,7 +89,7 @@ describe("mstar compound validate — knowledge-doc schema / index / scope", () 
 
   test("--knowledge-dir outside the configured root is refused even though the configured corpus is complete", async () => {
     await withTempDir("mstar-slice4-cli-", async (dir) => {
-      const { root, harness, configured } = await completeKnowledgeRoot(dir);
+      const { root, configured } = await completeKnowledgeRoot(dir);
       const alternate = join(root, "alternate-knowledge");
       mkdirSync(alternate, { recursive: true });
       const unregistered = join(alternate, "unregistered.md");
@@ -109,7 +109,7 @@ describe("mstar compound validate — knowledge-doc schema / index / scope", () 
 
   test("a SUBDIRECTORY of the configured root is refused even though the configured corpus is complete", async () => {
     await withTempDir("mstar-slice4-cli-", async (dir) => {
-      const { root, harness, configured } = await completeKnowledgeRoot(dir);
+      const { root, configured } = await completeKnowledgeRoot(dir);
       const sub = join(configured, "engineering");
       mkdirSync(sub);
       const unregistered = join(sub, "unregistered.md");
@@ -135,7 +135,7 @@ describe("mstar compound validate — knowledge-doc schema / index / scope", () 
 
   test("the configured knowledge root still passes, and an equal path spelled differently is not refused", async () => {
     await withTempDir("mstar-slice4-cli-", async (dir) => {
-      const { root, harness, configured } = await completeKnowledgeRoot(dir);
+      const { root, configured } = await completeKnowledgeRoot(dir);
       const link = join(root, "knowledge-link");
       symlinkSync(configured, link);
 

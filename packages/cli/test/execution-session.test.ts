@@ -492,7 +492,6 @@ describe("mstar session run — documented invocation", () => {
     // first progress report moves Todo -> InProgress.
     const startPath = join(fixture.root, "progress-start.json");
     writeJson(startPath, { status: "InProgress", summary: "started", evidence_paths: [fixture.evidencePath] });
-    const beforeStart = await tokensOf(fixture);
     const startArgs = [
       "plan",
       "progress",
@@ -514,7 +513,6 @@ describe("mstar session run — documented invocation", () => {
     // One plan mutation through the active transport, then its exact retry.
     const progressPath = join(fixture.root, "progress.json");
     writeJson(progressPath, { status: "InReview", summary: "reviewed delivery ready", evidence_paths: [fixture.evidencePath] });
-    const beforeMutation = await tokensOf(fixture);
     const progressArgs = [
       "plan",
       "progress",

@@ -7,11 +7,11 @@
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import { initializeStore } from "@mstar-harness/engine/kernel";
 import { readExecutionAuthority } from "@mstar-harness/engine/workflow";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { receiptStable, runCli, writeFixtureRepoId, type RunResult } from "./harness";
+import { runCli, writeFixtureRepoId, type RunResult } from "./harness";
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";
 
 const WORKFLOW_ID = "20260916-plan-cli-example"; // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — a plan workflow is named by its plan document id
