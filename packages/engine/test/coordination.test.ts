@@ -32,7 +32,7 @@ import { ensureCollaborationAuthority } from "../src/application/store-activatio
 import { initializeStore, openStore } from "../src/kernel/store-db.js";
 import { createFsStore, setArtifactStore } from "../src/domains/workflow/store.js";
 import {
-  WORKFLOW_ID, PLAN_ID, PEER_PLAN_ID, FIXTURE_COORDINATOR_ID,
+  WORKFLOW_ID, PEER_PLAN_ID, FIXTURE_COORDINATOR_ID,
   git, writeText, writeJson, readJson, makeFixture, errorCodeOf, failureCode, failureOf,
   afterEachCleanup,
 } from "./support/coordination-fixtures.js";

@@ -32,7 +32,7 @@ import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { ensureCollaborationAuthority } from "../src/application/store-activation.js";
-import { createExecutionWorkflow, readExecutionState, type ExecutionCaller } from "../src/domains/workflow/execution-store.js";
+import { createExecutionWorkflow, readExecutionState } from "../src/domains/workflow/execution-store.js";
 import { initializeStore, type StoreContext } from "../src/kernel/store-db.js";
 import type { WorkflowSnapshot } from "../src/domains/workflow/workflow.js";
 import {
@@ -50,7 +50,6 @@ import {
   type ImplementerSessionLedger,
   type SddExecutionContext,
 } from "../src/domains/workflow/sdd.js";
-import { HarnessRootRetiredError } from "../src/kernel/path.js";
 import { DocumentFrontmatterError, extractFrontmatterAndBody, parseDocumentFrontmatterEntries } from "../src/kernel/document-frontmatter.js";
 import { validateDocumentFrontmatter } from "../src/kernel/document-schema.js";
 import { planQualityBar } from "../src/kernel/plan-quality.js";

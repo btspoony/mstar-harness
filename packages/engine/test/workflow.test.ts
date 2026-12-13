@@ -27,7 +27,6 @@
  * - `WORKFLOW_SNAPSHOT_FILE = "snapshot.json"` names the legacy document.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -750,7 +749,7 @@ describe("workflow snapshot — missing phase derivation (R3/#293)", () => {
     const root = tmpRoot("workflow-missing-phase-");
     roots.push(root);
     setArtifactStore(createFsStore(root));
-    const { dir, path, raw } = phaseLessIteration(root);
+    const { dir, raw } = phaseLessIteration(root);
 
     const read = readWorkflowSnapshot(dir);
     expect(read.snapshot.phase).toBe(PREPARE_PHASE);

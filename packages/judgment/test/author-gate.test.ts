@@ -34,22 +34,6 @@ function qualificationRoot(root: string): string {
   return qualification;
 }
 
-function localLauncher(child: ApprovedChild, sessionId: string, shard: number): ChildProcessWithoutNullStreams {
-  const [sourcesName, provenanceName] = allowedAuthorOutputs(shard);
-  return spawn(process.execPath, [child.executable, sessionId], {
-    env: {
-      PATH: process.env.PATH ?? "",
-      HOME: process.cwd(),
-      JEV_AUTHOR_WORKER: "1",
-      JEV_AUTHOR_SINK: join(dirname(child.executable), "..", "author-view", "sink"),
-      JEV_AUTHOR_SHARD: String(shard),
-      JEV_AUTHOR_SOURCES: sourcesName,
-      JEV_AUTHOR_PROVENANCE: provenanceName,
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  }) as unknown as ChildProcessWithoutNullStreams;
-}
-
 describe("author pre-dispatch gate", () => {
   test("slot keys and sink paths are shard scoped", () => {
     expect(authorSlotKeys(1)).toHaveLength(90);

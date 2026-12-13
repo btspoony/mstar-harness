@@ -518,11 +518,10 @@ describe("Empty input", () => {
 // prReviewReportPath — pr-review.md § Local report archive (Filename bullet)
 // ---------------------------------------------------------------------------
 import { tmpdir } from "node:os";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { afterAll } from "bun:test";
 import { prReviewReportPath, validatePrReviewReport } from "../src/domains/review-qc/prreview.js";
-import type { PrReportTarget } from "../src/domains/review-qc/prreview.js";
 
 
 describe("prReviewReportPath — target forms (pr-review.md § Local report archive, Filename)", () => {

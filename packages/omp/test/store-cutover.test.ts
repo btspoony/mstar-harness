@@ -11,7 +11,6 @@ import { join } from "node:path";
 import {
   initializeCollaborationStore,
   initializeStore,
-  openStore,
   probeCollaborationAuthority,
   resolveCollaborationLocation,
 } from "@mstar-harness/engine/kernel";

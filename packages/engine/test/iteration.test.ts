@@ -33,15 +33,13 @@
  */
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import {
   evaluatePhaseGate,
   evaluatePostMergeCloseFromExecutionAuthority,
-  parseCompassFrontmatter,
   parseCompassFrontmatterText,
-  pushCadenceProbe,
   validateCompassFrontmatter,
   type CompassDoc,
 } from "../src/domains/workflow/iteration.js";
@@ -62,10 +60,6 @@ import { ACTIVATION_PROTOCOL_VERSION, type ActivationAttestation } from "../src/
 import type { WorkflowSnapshot } from "../src/domains/workflow/workflow.js";
 
 const REAL_STATUS_PATH = join(import.meta.dir, "fixtures", "status.real-shape.json");
-
-function tmpRoot(prefix: string): string {
-  return mkdtempSync(join(tmpdir(), prefix));
-}
 
 function compass(overrides: Record<string, unknown> = {}): CompassDoc {
   return {
