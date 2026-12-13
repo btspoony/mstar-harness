@@ -40,8 +40,6 @@ const COMMITTED_BUNDLES = HOOK_ENTRIES.map(({ outfile }) => {
   return [path, readFileSync(path)] as const;
 });
 const SKILL_POINTER = "(skill: mstar-artifacts/references/status-and-residuals.md)";
-const ENFORCEMENT_LINE =
-  "Enforcement: hard \u2014 this repo opts in via .mstarc/compass; disable for this session with MSTAR_WRITE_GATE=off.";
 const AUTHORITY_LINE =
   "Authority invariant (not the enforcement flag) \u2014 harness authority state is not hand-writable; disable for this session with MSTAR_WRITE_GATE=off.";
 

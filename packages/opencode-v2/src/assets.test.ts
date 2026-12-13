@@ -11,7 +11,7 @@ import {
   packageRoot,
   projectAgentDefinition,
 } from "./assets";
-import type { CommandDefinition, PermissionRule, ProjectedAgent } from "./assets";
+import type { CommandDefinition } from "./assets";
 
 const tmpRoot = () => fs.mkdtempSync(path.join(os.tmpdir(), "opencode-v2-assets-"));
 
