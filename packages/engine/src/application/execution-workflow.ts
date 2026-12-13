@@ -807,6 +807,7 @@ async function readPlanRowsEvidence(
   const harnessRoot = controlHarnessRoot(context);
   const rows = operation.rows.map((row) => {
     if (!declared.includes(row.id)) {
+      // reachability: manual — the message names the runtime plan id, so the advertised mstar iteration run argv cannot be static; the operator adds the reviewed id to the compass plans list and reruns mstar iteration run --compass <path> --operation <id>
       throw invalidWorkflowInput(
         `plan ${JSON.stringify(row.id)} is not registered in the compass plans list; add the reviewed plan id to the compass frontmatter plans[] and then recovery: mstar iteration run --compass <path> --operation <id>.`,
         { plan_id: row.id, compass_path: compass.path },
@@ -1656,6 +1657,7 @@ function revalidateWorkflowEvidence(evidence: WorkflowEvidence): void {
   if (planRows !== undefined) {
     for (const path of [planRows.compassPath, ...planRows.rows.map((row) => row.file)]) {
       if (!existsSync(path) || !statSync(path).isFile()) {
+        // reachability: manual — the message names the runtime vanished document path, so no statically provable argv can be interpolated; the operator restores the reviewed compass and plan documents and retries mstar iteration run --compass <path> --operation <id>
         throw invalidWorkflowTransition(
           `the plan row evidence ${path} disappeared after it was validated; restore the reviewed compass and plan documents, then retry the workflow transition`,
           { path },
@@ -2309,12 +2311,14 @@ function reconcilePlanRows(input: {
     throw invalidWorkflowInput("The plan-rows transition ran without its pinned compass evidence; recovery: mstar iteration run --compass <path> --operation <id>.");
   }
   if (header.type !== "iteration") {
+    // reachability: manual — the message names the runtime workflow id, so the advertised mstar status validate argv cannot be static; the operator inspects that workflow with mstar status validate
     throw invalidWorkflowTransition(
       `workflow ${workflowId} is no longer an iteration workflow, so it carries no reviewed compass plan set; inspect it with mstar status validate.`,
       { workflow_id: workflowId, type: header.type },
     );
   }
   if (header.compass_ref !== planRows.compassRef) {
+    // reachability: manual — the message names the runtime workflow id, so the advertised mstar iteration run argv cannot be static; the operator repairs the pointer with mstar workflow compass-ref and reruns mstar iteration run --compass <path> --operation <id>
     throw invalidWorkflowTransition(
       `the registered compass of workflow ${workflowId} changed between this reconciliation's proof and its commit; rerun mstar iteration run --compass <path> with a new --operation.`,
       { workflow_id: workflowId, proven_compass_ref: planRows.compassRef, current_compass_ref: header.compass_ref ?? null },
