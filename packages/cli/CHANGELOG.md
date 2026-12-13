@@ -6,6 +6,16 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-alpha.1] - 2026-12-13
+
+### Removed
+
+- Dropped unused imports, helper functions, result bindings and parameter names across the CLI test suite (registration, execution workflow/session, MCP transport/identity, worktree, issue cutover, dispatch and review routes). Calls with side effects are preserved; only dead bindings and signatures are removed.
+
+- Version alignment with harness **6.0.0-alpha.1**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-alpha.1**.
+
 ## [6.0.0-alpha.0] - 2026-12-13
 
 ### Breaking

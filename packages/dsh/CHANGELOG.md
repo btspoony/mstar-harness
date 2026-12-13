@@ -6,6 +6,16 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-alpha.1] - 2026-12-13
+
+### Removed
+
+- Removed 42 unused bindings from the dsh tests and build script, found with `tsc --noEmit -p packages/dsh/tests/tsconfig.json --noUnusedLocals --noUnusedParameters` (and the package tsconfig for `scripts/`): dead imports such as `DatabaseSync`, `writeFile`, `createUserMessage`, `createElement` and `renderToStaticMarkup`; never-read destructured values and local constants such as `PKG_DIR` and `shipped`; the zero-call helpers `seedExecutionAuthority`, `sealStoreForReaders`, `corruptStore`, `lastMessage`, `captureStatusAdvisories`, `settledSeat` and `FakeSessionController`; and one unused `dirname` import in `scripts/build-client-bundle.ts`. Pure deletion: no test expectation, assertion or runtime behaviour changes; underscore-prefixed type probes and callback parameters that must keep their slots stay.
+
+- Version alignment with harness **6.0.0-alpha.1**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-alpha.1**.
+
 ## [6.0.0-alpha.0] - 2026-12-13
 
 ### Breaking

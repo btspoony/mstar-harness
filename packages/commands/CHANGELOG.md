@@ -6,6 +6,17 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-alpha.1] - 2026-12-13
+
+### Removed
+
+- Removed unused bindings from the commands test suite, found by type-checking `packages/commands` with `--noUnusedLocals --noUnusedParameters`: dead imports (`openStore`, `failure`, `z`, `executeCommand`, `encodeExecutionSessionRef`, `receiptStable`, `ExecutionPlanView`/`ExecutionRead`, `ExecutionCaller`, `nodeFs`, `lstatSync`, `chmodSync`, `COLLABORATION_MIGRATIONS`, `SCHEMA_VERSION_TABLE_SQL`, `initializeStore`, `migrationChecksum`, `createExecutionWorkflow`/`readExecutionState`), the zero-call `fixture`/`diagnosticsOf`/`workflowTokenOf`/`planTokenOf` helpers, and unused result bindings or destructured slots in 13 test files. Command calls keep running where the result was simply never read; no test behaviour or expectation change.
+- Removed unused declarations from the commands package, found with `tsc --noEmit -p packages/commands/tsconfig.json --noUnusedLocals --noUnusedParameters`: five dead import lines in `src/command-discovery.test.ts` (`node:fs`, `node:os`, `node:path`, the kernel `initializeStore` and the workflow `initializeExecutionAuthority`; the `zod` import stays live), the unused `RegistrationReceipt` type import in `src/families/workflow.impl.ts`, and the unused `refusalMessageBody` import plus the zero-call `storedBranch` helper in `src/families/workflow.test.ts`. Pure deletion: no command surface, test behaviour or expectation change.
+
+- Version alignment with harness **6.0.0-alpha.1**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-alpha.1**.
+
 ## [6.0.0-alpha.0] - 2026-12-13
 
 ### Breaking

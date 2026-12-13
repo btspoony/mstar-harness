@@ -1,6 +1,6 @@
 {
   "name": "@mstar-harness/cli",
-  "version": "6.0.0-alpha.0",
+  "version": "6.0.0-alpha.1",
   "description": "Morning Star harness CLI \u2014 installer bootstrap, canonical command adapter, and stdio MCP server.",
   "repository": {
     "type": "git",

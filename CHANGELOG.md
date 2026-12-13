@@ -8,6 +8,31 @@ Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG
 
 ## [Unreleased]
 
+## [6.0.0-alpha.1] - 2026-12-13
+
+### Added
+
+- Specified the PM acceptance route for a blind product-verification pass: a neutral three-input packet (confirmed Goal Contract and revision, applicable prototype revision or `N/A`, per-criterion evidence with explicit `missing`), out-of-band reviewer eligibility, and disclosure of unavailable, contaminated or truncated evidence. Self-assessment or operator feedback never replaces that evidence, and a blind review itself never adds, removes or changes QC seats.
+- Added the on-demand `mstar-feedback` skill: ask for the feedback on one completed, failed or interrupted task and get a sanitized Markdown preview whose facts are each labelled observed, derived or not observed, then save it to a fresh local file when you choose. The skill is never preloaded, captures nothing in the background, and publishes nothing.
+
+### Changed
+
+- **Durable PM acceptance summary**: the main plan's `## PM Acceptance Summary` now records per-goal/AC provenance (`goal item → AC → task → evidence record`) with declared evidence type, result, applicable revisions and coverage/gaps; disputed outcomes stay tied to their original revisions; independent-review coverage is recorded with its reason — unresolved as `missing`, `truncated`, `abstained` without a human rating or `cross-family-unavailable` (a reviewer limit reported as `cross-family: unavailable`), and covered as `human-rated` with a reference to that rating where a human rating exists on the same evidence — while a criterion whose evidence is `missing` stays unmet. Reused evidence keeps its provenance and the same accepted decision; the states' meaning, unsupported-criterion consequence and recovery stay with `mstar-roles/references/project-manager/acceptance.md` § Coverage and stopping.
+
+### Fixed
+
+- Fixed the archived `6.0.0-alpha.0` model-cohort-evidence note so its link resolves from the archive directory to `docs/specs/tooling/model-cohort-evidence.md`, clearing the Guard 8 markdown-link diagnostics.
+
+### Removed
+
+- Removed unused test bindings found by type-checking the engine, judgment, omp and opencode packages with `--noUnusedLocals --noUnusedParameters`: dead imports and destructured slots across eleven engine test files, plus the zero-call `localLauncher`, `scratchDir` and `coordinationOf`/`operation` helpers and the unused `models` binding (the `createExtensionModelQuery` call stays). Also dropped the unused `dirname` import in `scripts/lint-engine-deps.ts`. Every remaining call site is unchanged; pure deletion with no test behaviour or expectation change.
+- Removed unused declarations from the hooks entry and the OpenCode V2 tests, found with `tsc --noUnusedLocals --noUnusedParameters`: the never-imported `resolveHarnessDir` in `hooks/src/mstar-write-gate.ts`, the dead `ENFORCEMENT_LINE` constant in `hooks/src/store-cutover.test.ts`, the unused `PermissionRule`/`ProjectedAgent` type imports in `assets.test.ts`, the never-called `dispatchBefore` import in `gates/dispatch-gate.test.ts`, and the shadowed duplicate `session`/`tool` stubs in `entry.test.ts` (the later stubs already win at runtime). Pure deletion: no hook behaviour, test behaviour or expectation change.
+- Removed unused declarations from the release and lint scripts, found with `tsc --noUnusedLocals --noUnusedParameters`: the never-read `sf` parameter of `reachableHelpers` and the unused `scope` parameter of `values` (call sites updated), the dead `recoveryText` helper, the unused `DEFAULT_VERSION_PATH`/`canonicalJson`/`relative`/`TurnMetrics` imports, the stale `GROUPED_FINAL` and `REFUSAL` constants, and an unused `manifest` destructuring in the skill-eval runner test. Pure deletion: no script output, test behaviour or expectation change.
+
+### Version alignment
+
+- Bump monorepo root, `@mstar-harness/opencode`, `@mstar-harness/opencode-v2`, `@mstar-harness/cli`, `@mstar-harness/engine`, `@mstar-harness/dsh`, Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode plugin manifests, the portable Agent Plugins manifest, and all three marketplace manifests: **→ 6.0.0-alpha.1**.
+
 ## [6.0.0-alpha.0] - 2026-12-13
 
 ### Breaking

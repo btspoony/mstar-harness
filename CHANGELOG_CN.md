@@ -6,6 +6,31 @@
 
 ## [Unreleased]
 
+## [6.0.0-alpha.1] - 2026-12-13
+
+### Added
+
+- 明确 PM 验收中的盲测产品核查路径：中立的三个输入包（已确认 Goal Contract 及版本、适用原型版本或 `N/A`、逐条准则证据并显式标注 `missing`）、单独记录的审查者资格，以及对不可用、受污染或截断证据的披露。自我评估或操作者反馈不能替代该证据，盲审本身也不新增、移除或改变 QC 席位。
+- 新增按需触发的 `mstar-feedback` skill：针对一个已完成、失败或中断的任务请求反馈，得到逐条标注已观测、推导或未观测的脱敏 Markdown 预览，并可按需保存为新的本地文件。该 skill 不预加载、不在后台采集、也不发布任何内容。
+
+### Changed
+
+- **PM 验收的持久摘要**：主 plan 的 `## PM Acceptance Summary` 现在记录逐目标/准则的来源链（`目标条目 → AC → 任务 → 证据记录`），包括声明的证据类型、结果、适用修订与覆盖/缺口；争议结论仍绑定原始修订；独立审查覆盖连同原因记录——`missing`、`truncated`、无人工评分的 `abstained` 与 `cross-family-unavailable`（审查者限制记为 `cross-family: unavailable`）属于未解决，同一证据上存在人工评分则记为 `human-rated` 并引用该评分，视为已覆盖；证据为 `missing` 的准则仍然未达成。复用证据保留其来源与同一验收决定；这些状态的语义、对准则的后果与恢复仍归 `mstar-roles/references/project-manager/acceptance.md` § Coverage and stopping 所有。
+
+### Fixed
+
+- 修正 6.0.0-alpha.0 归档 model-cohort-evidence 记录的相对链接，使其从归档目录正确指向 `docs/specs/tooling/model-cohort-evidence.md`，消除 Guard 8 的 markdown 链接诊断。
+
+### Removed
+
+- 删除 engine、judgment、omp、opencode 包测试中未使用的绑定（由 `--noUnusedLocals --noUnusedParameters` 类型检查发现）：engine 十一个测试文件中的失效 import 与解构槽位，零调用的 `localLauncher`、`scratchDir`、`coordinationOf`/`operation` helper，以及未使用的 `models` 绑定（保留 `createExtensionModelQuery` 调用）；另删除 `scripts/lint-engine-deps.ts` 中未使用的 `dirname` 导入。其余调用点保持不变，属纯删除，测试行为与期望不变。
+- 删除 hooks 入口与 OpenCode V2 测试中未使用的声明（由 `tsc --noUnusedLocals --noUnusedParameters` 发现）：`hooks/src/mstar-write-gate.ts` 从未使用的 `resolveHarnessDir` 导入、`hooks/src/store-cutover.test.ts` 中失效的 `ENFORCEMENT_LINE` 常量、`assets.test.ts` 中未使用的 `PermissionRule`/`ProjectedAgent` 类型导入、`gates/dispatch-gate.test.ts` 中零调用的 `dispatchBefore` 导入，以及 `entry.test.ts` 中被后者覆盖的重复 `session`/`tool` stub（运行时本就以后者为准）。纯删除，hook 行为、测试行为与期望均不变。
+- 删除 release 与 lint 脚本中未使用的声明（由 `tsc --noUnusedLocals --noUnusedParameters` 发现）：`reachableHelpers` 从未读取的 `sf` 参数与 `values` 未使用的 `scope` 参数（调用点已同步）、失效的 `recoveryText` helper、未使用的 `DEFAULT_VERSION_PATH`/`canonicalJson`/`relative`/`TurnMetrics` 导入、过期的 `GROUPED_FINAL` 与 `REFUSAL` 常量，以及 skill-eval runner 测试中未使用的 `manifest` 解构。纯删除，脚本输出、测试行为与期望均不变。
+
+### 版本对齐
+
+- 提升 monorepo 根、`@mstar-harness/opencode`、`@mstar-harness/opencode-v2`、`@mstar-harness/cli`、`@mstar-harness/engine`、`@mstar-harness/dsh`、Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode 插件清单、便携式 Agent Plugins 清单及三份 marketplace 清单：**→ 6.0.0-alpha.1**。
+
 ## [6.0.0-alpha.0] - 2026-12-13
 
 ### Breaking
