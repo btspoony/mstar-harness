@@ -613,6 +613,15 @@ npx @mstar-harness/cli plugin validate --root ~/.mstar/harness
 
 4. **Project knowledge** — bootstrap or refresh via the `mstar-knowledge` skill (`references/project-knowledge-bootstrap.md`), not a separate install step.
 
+## Plugin newer than CLI
+
+If `doctor` reports a newer plugin, compare the installed version with the published CLI versions. `latest` can point to a different release, especially during alpha testing. Before crossing a major version, complete the shutdown and backup steps for your current version below.
+
+- **Published version:** set `VERSION` to the exact plugin version and run `npm view "@mstar-harness/cli@$VERSION" version`. If it matches, run `npm i -g "@mstar-harness/cli@$VERSION"` or use `npx -y "@mstar-harness/cli@$VERSION"` without changing the global install.
+- **Unpublished checkout:** from that same source tree, run `bun install --frozen-lockfile`, then `bun run engine:build && bun run judgment:build && bun run ui:build && bun run cli:build`. Use `node packages/cli/dist/mstar-harness.js` for local CLI commands. This does not publish a package for `npx` or change the host's MCP launcher. To use the packaged launcher, install both halves at one published version using the host instructions above; for omp, set `VERSION` to that release and run `npx -y "@mstar-harness/cli@$VERSION" init --target omp --scope global --no-global-cli`.
+
+Restart the host and run `doctor --target <host>` with the matching CLI and the installed scope.
+
 ## Upgrading from 3.x
 
 4.x removes the **plan-PM product route** and replaces it with the ordinary workflow-coordinator route. Two operator habits change:
