@@ -16,10 +16,11 @@
  * entry / Boot resolution; the role-selection authority is `mstar-roles`
  * (Spec A2: single role-selection authority, no second mandatory-role
  * table). Direct topics declare core first in their Load Order / First
- * action section, except four exemptions keyed on exact names, each of
+ * action section, except five exemptions keyed on exact names, each of
  * which skips both the section and the core-first check: standalone
  * `mstar-coding-behavior`, the standalone `mstar-doc-corpus` corpus
- * contract, the standalone `mstar-solution-options` advice contract, and the
+ * contract, the standalone `mstar-solution-options` advice contract, the
+ * standalone `mstar-feedback` on-demand export contract, and the
  * inbound-only `mstar-engine-legacy` archive. The
  * `mstar-roles` hub keeps its section and declares its identity→preset
  * decision matrix there (identity-first, `Skill presets:` none/standard
@@ -507,6 +508,10 @@ export function collectLegacyArchiveReferenceTexts(skillsRoot: string): string[]
  * - `mstar-solution-options` is the standalone owner-facing advice contract:
  * exempt by exact name from both checks, because presenting advice must not
  * require a lifecycle topic, a phase gate, a plan row or a store.
+ * - `mstar-feedback` is the standalone on-demand export contract: exempt by
+ * exact name from both checks, because exporting one finished or interrupted
+ * task's feedback must not require a lifecycle topic, a plan row, a store or
+ * prior recording.
  * - `mstar-engine-legacy` is exempt by exact name from both checks (the
  * engine-absent condition archive declares its own conditional-load
  * boundary) and is inbound-only: its text must not contain any other
@@ -553,6 +558,8 @@ export function lintLoadOrder(skillTexts: Record<string, string>): GateResult {
     if (name === "mstar-doc-corpus") continue;
     // Standalone advice contract: it owns no lifecycle topic, so it skips both checks — see skills/mstar-solution-options/SKILL.md.
     if (name === "mstar-solution-options") continue;
+    // Standalone export contract: an on-demand report of one task owns no lifecycle topic — see skills/mstar-feedback/SKILL.md.
+    if (name === "mstar-feedback") continue;
     if (name === "mstar-engine-legacy") {
       // Inbound-only archive: core-first-exempt by exact name, and its text
       // must never name another mstar-* skill of the linted corpus.
@@ -578,7 +585,7 @@ export function lintLoadOrder(skillTexts: Record<string, string>): GateResult {
         violation(
           "medium",
           "roles.loadorder.section.missing",
-          `skill "${name}" has no Load Order / First action section \u2014 mstar-* topics require a load declaration except the exact-name exemptions mstar-coding-behavior, mstar-doc-corpus, mstar-solution-options and mstar-engine-legacy (mstar-harness-core load contract; mstar-roles \u00a7 Load Order)`,
+          `skill "${name}" has no Load Order / First action section \u2014 mstar-* topics require a load declaration except the exact-name exemptions mstar-coding-behavior, mstar-doc-corpus, mstar-solution-options, mstar-feedback and mstar-engine-legacy (mstar-harness-core load contract; mstar-roles \u00a7 Load Order)`,
           `add a "## Load Order" section: topics name mstar-harness-core first; mstar-roles declares the Skill presets decision matrix`,
         ),
       );
@@ -674,7 +681,7 @@ export function lintLoadOrder(skillTexts: Record<string, string>): GateResult {
         violation(
           "medium",
           "roles.loadorder.core.missing",
-          `skill "${name}" Load Order section does not declare mstar-harness-core as its first dependency (mstar-harness-core load contract: exceptions are the mstar-roles hub bootstrap, the exact standalone mstar-coding-behavior, mstar-doc-corpus and mstar-solution-options, and the inbound-only mstar-engine-legacy archive)`,
+          `skill "${name}" Load Order section does not declare mstar-harness-core as its first dependency (mstar-harness-core load contract: exceptions are the mstar-roles hub bootstrap, the exact standalone mstar-coding-behavior, mstar-doc-corpus, mstar-solution-options and mstar-feedback, and the inbound-only mstar-engine-legacy archive)`,
           "name mstar-harness-core first in the Load Order section",
         ),
       );

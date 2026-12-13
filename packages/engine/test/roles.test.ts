@@ -486,6 +486,30 @@ describe("lintLoadOrder", () => {
     expect(violationsOf(result)).toEqual(["roles.loadorder.core.missing"]);
   });
 
+  test("exact feedback is exempt without a Load Order section", () => {
+    const result = lintLoadOrder({
+      "mstar-feedback": "# Feedback\n## Workflow\nExport one task.\n",
+    });
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+  });
+
+  test("exact feedback stays exempt with a standalone Load Order section naming no lifecycle topic", () => {
+    const result = lintLoadOrder({
+      "mstar-feedback": "## Load Order\nStandalone: exporting one task's feedback requires no lifecycle topic.\n",
+    });
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+  });
+
+  test("the feedback exemption is exact: another topic with the same standalone claim still fails", () => {
+    const result = lintLoadOrder({
+      "mstar-feedback-extra": "## Load Order\nStandalone: no lifecycle topic is required.\n",
+    });
+    expect(result.ok).toBe(false);
+    expect(violationsOf(result)).toEqual(["roles.loadorder.core.missing"]);
+  });
+
   test.each(["mstar-coding-behavior-extra", "mstar-other-topic", "mstar-solution-options-extra"])(
     "standalone claims do not exempt another topic: %s",
     (name) => {
