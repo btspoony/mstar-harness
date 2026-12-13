@@ -21,6 +21,8 @@ import {
   DEFAULT_VERSION_PATH,
   RELEASE_VERSION_RE,
   VERSION_SURFACES,
+  MCP_LAUNCHERS,
+  pinMcpLauncher,
   lockfileReleaseGate,
   readVersionAt,
 } from "./release-surfaces.ts";
@@ -41,6 +43,14 @@ if (!RELEASE_VERSION_RE.test(version)) {
 }
 
 let failed = false;
+
+for (const path of MCP_LAUNCHERS) {
+  const text = await Bun.file(path).text();
+  if (pinMcpLauncher(text, version) !== text) {
+    console.error(`MISMATCH ${path}: run release:prepare so the MCP server launches @mstar-harness/cli@${version}.`);
+    failed = true;
+  }
+}
 
 for (const { label, path, versionPath } of VERSION_SURFACES) {
   const vp = versionPath ?? DEFAULT_VERSION_PATH;

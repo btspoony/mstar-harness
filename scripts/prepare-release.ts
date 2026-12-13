@@ -42,6 +42,8 @@ import {
   RELEASED_WORKSPACES,
   ROOT_VERSIONED_DEPENDENCIES,
   VERSION_SURFACES,
+  MCP_LAUNCHERS,
+  pinMcpLauncher,
   compareSemver,
   isPrereleaseVersion,
   locateVersionSpan,
@@ -527,6 +529,10 @@ async function main(): Promise<void> {
   for (const s of VERSION_SURFACES) {
     await bumpJsonVersion(s.path, current, version, s.versionPath);
     console.log(`bump: ${s.path}${s.versionPath ? ` @ "${s.versionPath}"` : ""}`);
+  }
+
+  for (const path of MCP_LAUNCHERS) {
+    await Bun.write(path, pinMcpLauncher(await Bun.file(path).text(), version));
   }
 
   // Hosted installs consume the root manifest, so every package dependency

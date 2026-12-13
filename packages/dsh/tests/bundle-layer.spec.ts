@@ -112,7 +112,9 @@ describe('profile bundle layer (Task 4)', () => {
     // regression that drops the opt-in must.
     const args = config.args as string[]
     expect(args).toContain('--trust-caller-session-id')
-    expect(args.slice(0, 2)).toEqual(['-y', '@mstar-harness/cli'])
+    const { version } = JSON.parse(readFileSync(join(PKG_DIR, 'package.json'), 'utf8'))
+    expect(args[0]).toBe('-y')
+    expect(args[1]).toBe(`@mstar-harness/cli@${version}`)
     expect(args[2]).toBe('mcp')
   })
 
@@ -211,7 +213,7 @@ function rowServerArgv(): string[] {
   const config = mstarMcpRow().config as { command?: unknown; args?: unknown }
   expect(typeof config.command).toBe('string')
   const args = config.args as string[]
-  const packageIndex = args.indexOf('@mstar-harness/cli')
+  const packageIndex = args.findIndex(arg => arg.startsWith('@mstar-harness/cli@'))
   expect(packageIndex).toBeGreaterThanOrEqual(0)
   return args.slice(packageIndex + 1)
 }

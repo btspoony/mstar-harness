@@ -191,7 +191,12 @@ async function runInit(options: InitOptions) {
     ? "Step 3/4 - Apply explicit role model overrides from CLI flags"
     : "Step 3/4 - Fast setup (schema + plugin; OpenCode default models)");
   logStep("Step 4/4 - Update config");
-  const generationOpts = { generation: options.opencodeGeneration, dryRun: !!options.dryRun };
+  const latest = options.dryRun || options.noGlobalCli ? null : detectPublishedLatest();
+  const generationOpts = {
+    generation: options.opencodeGeneration,
+    dryRun: !!options.dryRun,
+    pluginVersion: chooseCliVersion(packageVersion, latest),
+  };
   const configPath = adapter.resolveConfigPath?.(scope, options.output);
   if (!configPath) throw new Error(`Adapter ${target} does not implement config path resolution.`);
   try {
@@ -222,6 +227,7 @@ async function runInit(options: InitOptions) {
     packageVersion,
     dryRun: !!options.dryRun,
     noGlobalCli: !!options.noGlobalCli,
+    latest,
   });
   const skew = formatVersionSkewWarning(packageVersion, alignment.latest);
   if (skew !== null) console.log(skew);

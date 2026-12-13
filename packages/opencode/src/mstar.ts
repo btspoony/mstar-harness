@@ -717,7 +717,7 @@ export const MorningStarHarnessPlugin: Plugin = async () => {
       runtimeConfig.mcp ??= {};
       runtimeConfig.mcp["morning-star"] = {
         type: "local",
-        command: ["npx", "@mstar-harness/cli", "mcp"],
+        command: ["npx", "-y", `@mstar-harness/cli@${JSON.parse(fs.readFileSync(path.join(packageRoot, "package.json"), "utf8")).version}`, "mcp"],
         enabled: true,
       };
       runtimeConfig.skills = runtimeConfig.skills || {};

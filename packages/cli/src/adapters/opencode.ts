@@ -7,7 +7,6 @@ import {
  isMstarHarnessOpencodePlugin,
  isMstarHarnessOpencodeV2Slot,
  OPENCODE_CONFIG_SCHEMA,
- OPENCODE_V2_PLUGIN,
  opencodeGenerationGuardWarning,
  validateOpencodeConfig,
  validateOpencodeConfigV2,
@@ -15,24 +14,32 @@ import {
 } from "@mstar-harness/commands/lazy";
 import { ALL_ROLES } from "../constants";
 import type { AgentAdapter, MutateConfigForInitOptions, Scope } from "../types";
-import { ensureObject, resolveProjectRoot } from "../utils";
+import { ensureObject, readHarnessVersion, resolveProjectRoot } from "../utils";
 import { ensureHostPresent } from "./host-presence";
 import { probeOpencodeGeneration } from "./opencode-version-probe";
 
-const MSTAR_OPENCODE_PLUGIN = "@mstar-harness/opencode@latest";
 
 /** Exact dry-run annotation pinned by the prototype (revision 4) for a preview with no resolvable generation. */
 const UNRESOLVED_GENERATION_ANNOTATION =
  "generation: unresolved (no --opencode-generation flag; no config markers; probes are skipped under --dry-run)";
 
 /**
- * V2 MCP server entry mirroring `packages/opencode/mcp.json`'s `morning-star`
- * row (`["npx","@mstar-harness/cli","mcp"]`). The V2 schema (tag v2.4.2
- * `Mcp.LocalConfig`) has no `enabled` key \u2014 `disabled` absent means enabled,
- * so the V2 translation carries `type` + `command` only.
- * https://github.com/anomalyco/opencode/blob/v2.4.2/packages/schema/src/mcp.ts
+ * Update only the bundled npx launch, not a user's custom server.
  */
-const MORNING_STAR_MCP_SERVER = { type: "local", command: ["npx", "@mstar-harness/cli", "mcp"] };
+function pinServer(servers: Record<string, unknown>, version: string, seed: boolean) {
+ const spec = `@mstar-harness/cli@${version}`;
+ const entry = servers["morning-star"];
+ if (entry === undefined && seed) {
+  servers["morning-star"] = { type: "local", command: ["npx", "-y", spec, "mcp"] };
+  return;
+ }
+ const server = ensureObject(entry);
+ const command = server.command;
+ if (!Array.isArray(command) || command[0] !== "npx") return;
+ const index = command[1] === "-y" ? 2 : 1;
+ if (command[index + 1] !== "mcp" || !/^@mstar-harness\/cli(?:@[^/]+)?$/.test(command[index])) return;
+ server.command = ["npx", "-y", spec, ...command.slice(index + 1)];
+}
 
 function resolveOpencodeConfigPath(scope: Scope, outputPath?: string) {
  if (outputPath && outputPath.trim()) {
@@ -62,7 +69,7 @@ function ensureConfigSchema(config: Record<string, unknown>) {
  return next;
 }
 
-function updatePluginList(config: Record<string, unknown>) {
+function updatePluginList(config: Record<string, unknown>, version: string) {
  const next = ensureObject(config);
  const existing = Array.isArray(next.plugin) ? next.plugin : [];
  const result: unknown[] = [];
@@ -70,7 +77,7 @@ function updatePluginList(config: Record<string, unknown>) {
  if (typeof item === "string" && isAnyMstarHarnessOpencodeSlot(item.trim())) continue;
  result.push(item);
  }
- result.push(MSTAR_OPENCODE_PLUGIN);
+ result.push(`@mstar-harness/opencode@${version}`);
  next.plugin = result;
  return next;
 }
@@ -89,9 +96,10 @@ function applyAssignments(config: Record<string, unknown>, assignments: Record<s
  return next;
 }
 
-function applyV1Init(config: Record<string, unknown>, assignments: Record<string, string>) {
+function applyV1Init(config: Record<string, unknown>, assignments: Record<string, string>, version: string) {
  refuseV2NestedMcpRows(config);
- return applyAssignments(updatePluginList(ensureConfigSchema(config)), assignments);
+ pinServer(ensureObject(config.mcp), version, false);
+ return applyAssignments(updatePluginList(ensureConfigSchema(config), version), assignments);
 }
 
 /** Mirror of the V2 flat-row refusal: the two MCP dialects cannot coexist in
@@ -120,7 +128,7 @@ function refuseV2NestedMcpRows(config: Record<string, unknown>): void {
  * the V1 pass's dedupe. Unrelated entries keep their positions and shapes
  * byte-faithfully (objects by reference).
  */
-function updateV2PluginList(config: Record<string, unknown>) {
+function updateV2PluginList(config: Record<string, unknown>, version: string) {
  const next = ensureObject(config);
  const existing = Array.isArray(next.plugins) ? next.plugins : [];
  const result: unknown[] = [];
@@ -128,7 +136,7 @@ function updateV2PluginList(config: Record<string, unknown>) {
  if (isOwnedOpencodeSlot(item)) continue;
  result.push(item);
  }
- result.push(OPENCODE_V2_PLUGIN);
+ result.push(`@mstar-harness/opencode-v2@${version}`);
  next.plugins = result;
  return next;
 }
@@ -156,11 +164,6 @@ function applyV2Assignments(config: Record<string, unknown>, assignments: Record
  return next;
 }
 
-/**
- * Non-destructive `mcp.servers["morning-star"]` merge: other servers and
- * other `mcp` keys survive untouched, and an existing morning-star entry
- * (user-modified or not) is never rewritten.
- */
 /** The pinned V2 MCP schema allows only `timeout` and `servers` at the `mcp`
  * level, while the V1 host decodes servers only from flat `mcp.<server>` rows.
  * A single config file therefore cannot serve both generations' MCP dialects:
@@ -175,7 +178,7 @@ function flatV1McpRows(mcp: Record<string, unknown>): string[] {
  return Object.keys(mcp).filter((key) => !V2_MCP_TOP_LEVEL_KEYS.has(key));
 }
 
-function mergeV2McpServer(config: Record<string, unknown>) {
+function mergeV2McpServer(config: Record<string, unknown>, version: string) {
  const next = ensureObject(config);
  const mcp = ensureObject(next.mcp);
  const flatRows = flatV1McpRows(mcp);
@@ -191,10 +194,7 @@ function mergeV2McpServer(config: Record<string, unknown>) {
  next.mcp = mcp;
  const servers = ensureObject(mcp.servers);
  mcp.servers = servers;
- if (servers["morning-star"] === undefined) {
- // Structural copy of `command`: a shallow spread would alias the module array.
- servers["morning-star"] = { ...MORNING_STAR_MCP_SERVER, command: [...MORNING_STAR_MCP_SERVER.command] };
- }
+ pinServer(servers, version, true);
  return next;
 }
 
@@ -205,8 +205,8 @@ function mergeV2McpServer(config: Record<string, unknown>) {
  * no write here.
  * https://github.com/anomalyco/opencode/blob/v2.4.2/packages/schema/src/config.ts
  */
-function applyV2Init(config: Record<string, unknown>, assignments: Record<string, string>) {
- return mergeV2McpServer(applyV2Assignments(updateV2PluginList(config), assignments));
+function applyV2Init(config: Record<string, unknown>, assignments: Record<string, string>, version: string) {
+ return mergeV2McpServer(applyV2Assignments(updateV2PluginList(config, version), assignments), version);
 }
 
 // --- generation resolution (presence gate / dry-run pure preview) ---
@@ -285,9 +285,10 @@ export const opencodeAdapter: AgentAdapter = {
  // config is returned unchanged and every generation-dependent summary
  // line carries the exact unresolved annotation.
  if (resolution.generation === null) return ensureObject(config);
+ const version = opts.pluginVersion ?? readHarnessVersion();
  return resolution.generation === "v2"
- ? applyV2Init(config, assignments)
- : applyV1Init(config, assignments);
+ ? applyV2Init(config, assignments, version)
+ : applyV1Init(config, assignments, version);
  },
  validateConfig: (config, opts = {}) => {
  // `mutateConfigForInit` records the generation it wrote on this same options
@@ -305,8 +306,8 @@ export const opencodeAdapter: AgentAdapter = {
  // A dual-host config (both generations' owned slots) reports per-generation, bracketed like the doctor.
  const dual = v1Present && v2Present;
  const tag: SummaryTag = dual ? (label, line) => `[${label}] ${line}` : (_label, line) => line;
- if (v2Present) printV2Summary(tag);
- if (v1Present) printV1Summary(tag);
+ if (v2Present) printV2Summary(tag, config.plugins as unknown[]);
+ if (v1Present) printV1Summary(tag, config.plugin as unknown[]);
  if (!v2Present && !v1Present) {
  // Unresolved preview : every generation-dependent line carries the
  // exact annotation instead of a silently selected generation.
@@ -319,15 +320,15 @@ export const opencodeAdapter: AgentAdapter = {
 
 type SummaryTag = (label: "v1" | "v2", line: string) => string;
 
-function printV1Summary(tag: SummaryTag) {
+function printV1Summary(tag: SummaryTag, plugins: unknown[]) {
  console.log(tag("v1", `Schema: ${OPENCODE_CONFIG_SCHEMA} (ensured)`));
- console.log(tag("v1", `Plugin: ${MSTAR_OPENCODE_PLUGIN} (ensured; legacy git morning-star entries removed)`));
+ console.log(tag("v1", `Plugin: ${plugins.find(isOwnedOpencodeSlot)}`));
  console.log(tag("v1", "Role models: left to OpenCode defaults (set agent.<role>.model in opencode.json only if you want overrides)"));
 }
 
-function printV2Summary(tag: SummaryTag) {
+function printV2Summary(tag: SummaryTag, plugins: unknown[]) {
  console.log(tag("v2", "Schema: preserved as-is (opencode v2.4.2 publishes no V2 $schema id \u2014 existing value kept, none invented)"));
- console.log(tag("v2", `Plugin: ${OPENCODE_V2_PLUGIN} (ensured in \`plugins\`; owned slots deduped)`));
- console.log(tag("v2", `MCP: mcp.servers["morning-star"] \u2192 ["npx", "@mstar-harness/cli", "mcp"] (non-destructive merge)`));
+ console.log(tag("v2", `Plugin: ${plugins.find(isOwnedOpencodeSlot)}`));
+ console.log(tag("v2", 'MCP: mcp.servers["morning-star"] (custom launchers preserved)'));
  console.log(tag("v2", "Role models: left to OpenCode defaults (set agents.<role>.model in opencode.json only if you want overrides)"));
 }

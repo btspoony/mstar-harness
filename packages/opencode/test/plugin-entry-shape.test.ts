@@ -7,6 +7,7 @@
  * `plugin config hook failed: null is not an object (evaluating 'N.config')`.
  */
 import { describe, expect, test } from "bun:test";
+import { version } from "../package.json";
 import pluginModule, {
   MorningStarHarnessPlugin,
   validateDispatchAssignment,
@@ -55,7 +56,7 @@ describe("OpenCode plugin module entry", () => {
     expect(config.mcp?.existing).toEqual({ type: "local", command: ["node", "other"] });
     expect(config.mcp?.["morning-star"]).toEqual({
       type: "local",
-      command: ["npx", "@mstar-harness/cli", "mcp"],
+      command: ["npx", "-y", `@mstar-harness/cli@${version}`, "mcp"],
       enabled: true,
     });
   });

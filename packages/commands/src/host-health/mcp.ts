@@ -5,7 +5,7 @@ import path from "node:path";
 import { readDeclaredNodeFloor } from "@mstar-harness/engine/kernel";
 import { DSH_BIN, DSH_DUMP_FLAG, DSH_HOME_ENV, DSH_PROFILE, DSH_PROFILE_FLAG, resolveDshProfileDir } from "./dsh.js";
 import { compareSemver } from "./version-compare.js";
-import type { HostTarget } from "./plugin-version-alignment.js";
+import { PLUGIN_VERSION_SHAPE_RE, type HostTarget } from "./plugin-version-alignment.js";
 
 export type McpHealthStatus = "unavailable" | "mismatch" | "aligned";
 export type McpRuntime = Readonly<{ version: string; /** Why an empty version could not be verified. */ unverifiedCause?: string }>;
@@ -84,6 +84,11 @@ const HOST_MCP_CONFIGS: Record<Exclude<HostTarget, "dsh">, { configFile: string;
   agy: { configFile: path.join(".gemini", "config", "mcp_config.json"), format: "mcpServers" },
 };
 
+function isCliSpec(value: unknown): boolean {
+  const name = "@mstar-harness/cli";
+  return value === name || (typeof value === "string" && value.startsWith(`${name}@`) && PLUGIN_VERSION_SHAPE_RE.test(value.slice(name.length + 1)));
+}
+
 /** True when a server entry launches `npx @mstar-harness/cli mcp`: the
  * executable itself is `npx` (argv[0] — a string command or the head of a
  * `command` array) and the argv that follows contains `@mstar-harness/cli`
@@ -98,7 +103,7 @@ function isNpxMstarLaunch(entry: unknown): boolean {
     ...(Array.isArray(e.args) ? e.args as string[] : []),
   ];
   if (argv[0] !== "npx") return false;
-  const cli = argv.indexOf("@mstar-harness/cli", 1);
+  const cli = argv.findIndex(isCliSpec);
   return cli !== -1 && argv.slice(cli + 1).includes("mcp");
 }
 
@@ -118,7 +123,7 @@ function codexMstarServerPresent(content: string): boolean {
     const args = tomlStringArray(body, "args");
     const argv = [command ?? "", ...args];
     if (argv[0] !== "npx") continue;
-    const cli = argv.indexOf("@mstar-harness/cli", 1);
+    const cli = argv.findIndex(isCliSpec);
     if (cli !== -1 && argv.slice(cli + 1).includes("mcp")) return true;
   }
   return false;

@@ -897,6 +897,15 @@ describe("doctor OpenCode scope", () => {
 
 
 describe("omp host health", () => {
+  test.each([["1.0.0", "2.0.0-alpha.0"], ["2.0.0-alpha.0", "1.0.0"]])("rejects plugin %s with CLI %s", (version, cliVersion) => {
+    const root = fixture();
+    writeOmpPluginTree(root);
+    const result = diagnoseOmpHost({ harnessRepoPath: root, scope: "global", ompAvailable: true, cliVersion,
+      installedPlugins: [{ name: "@mstar-harness/omp", path: root, version }],
+    });
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).toContain(`@mstar-harness/cli@${cliVersion} init --target omp`);
+  });
   test("validates the selected installed omp plugin tree", () => {
     const harnessRepo = fixture();
     const installedRoot = path.join(harnessRepo, "installed-omp");
@@ -906,21 +915,21 @@ describe("omp host health", () => {
       scope: "global",
       ompAvailable: true,
       installedPlugins: [{ name: "@mstar-harness/omp", path: installedRoot, enabled: true }],
-      localHarnessRepoErrors: [],
-    })).toEqual({ location: harnessRepo, errors: [] });
+      cliVersion: null,
+    })).toEqual({ location: installedRoot, errors: [] });
   });
 
-  test("falls back to the repo package tree when no installed omp entry exists", () => {
+  test("a missing plugin reports the supported install route, not a checkout dependency", () => {
     const harnessRepo = fixture();
     const result = diagnoseOmpHost({
       harnessRepoPath: harnessRepo,
       scope: "global",
       ompAvailable: true,
       installedPlugins: [],
-      localHarnessRepoErrors: [],
+      cliVersion: null,
     });
-    expect(result.errors).toContain(`Missing omp plugin marker: ${path.join(harnessRepo, "packages", "omp", "plugin.json")}`);
-    expect(result.errors).toContain(`Missing omp host reference: ${path.join(harnessRepo, "packages", "omp", "skills", "mstar-host", "references", "host-quirks.md")}`);
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).toContain("init --target omp --scope global");
   });
 
   test("reports a missing session identity extension in the installed omp plugin", () => {
@@ -932,7 +941,7 @@ describe("omp host health", () => {
       scope: "global",
       ompAvailable: true,
       installedPlugins: [{ name: "@mstar-harness/omp", path: installedRoot, enabled: true }],
-      localHarnessRepoErrors: [],
+      cliVersion: null,
     });
     expect(result.errors).toContain(
       `Missing omp MCP session identity injection extension: ${path.join(installedRoot, "extensions", "mcp-identity.js")}. Update @mstar-harness/omp and enable its mcp-identity extension; ACTIVE workflow registration requires the host to supply sessionId on each MCP call.`,
@@ -948,7 +957,7 @@ describe("omp host health", () => {
       scope: "global",
       ompAvailable: true,
       installedPlugins: [{ name: "@mstar-harness/omp", path: installedRoot, enabled: true }],
-      localHarnessRepoErrors: [],
+      cliVersion: null,
     });
     expect(result.errors).toContain(
       `omp MCP session identity injection is not registered in ${path.join(installedRoot, "package.json")}. Update @mstar-harness/omp so its mcp-identity extension supplies sessionId for ACTIVE workflow registration.`,

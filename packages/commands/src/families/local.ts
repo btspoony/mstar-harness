@@ -203,7 +203,7 @@ function diagnoseOpencodeTarget(root: string, generation: OpencodeGeneration | u
   }
 }
 
-async function diagnose(target: (typeof doctorTargets)[number], scope: "global" | "project", generation: OpencodeGeneration | undefined, projectRoot: string): Promise<{ location: string; errors: string[]; notes: string[]; generations?: OpencodeGeneration[]; generationSource?: string }> {
+async function diagnose(target: (typeof doctorTargets)[number], scope: "global" | "project", generation: OpencodeGeneration | undefined, projectRoot: string, cliVersion: string | null): Promise<{ location: string; errors: string[]; notes: string[]; generations?: OpencodeGeneration[]; generationSource?: string }> {
   if (target === "opencode") {
     const root = scope === "global"
       ? path.join(os.homedir(), ".config", "opencode")
@@ -257,7 +257,7 @@ async function diagnose(target: (typeof doctorTargets)[number], scope: "global" 
     scope,
     ompAvailable,
     installedPlugins: installed,
-    localHarnessRepoErrors: localHarnessErrors(),
+    cliVersion,
   });
   return { location: result.location, errors: result.errors, notes: [] };
 }
@@ -705,7 +705,7 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
           : undefined;
         if (unnamedProject !== undefined) return unnamedProject;
         const projectRoot = projectRootAt(context.cwd);
-        const result = await diagnose(input.target, input.scope, input.generation, projectRoot);
+        const result = await diagnose(input.target, input.scope, input.generation, projectRoot, context.versions.cli ?? null);
         // MCP configs are global by default; project-scoped OpenCode uses the
         // project's own opencode.json, while dsh composes rows in its profile.
         const projectOpencodeMcpPath = input.target === "opencode" && input.scope === "project"

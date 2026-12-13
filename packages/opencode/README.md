@@ -18,7 +18,7 @@ Add to `opencode.json` (global or project):
 
 Restart OpenCode.
 
-Or use the installer CLI:
+For a prerelease, replace `latest` with the exact version. The installer pins the managed plugin and MCP launcher to the selected release:
 
 ```bash
 npx @mstar-harness/cli init --target opencode

@@ -52,9 +52,9 @@ The plugin resolves **only paths inside this package** — never `process.cwd()/
 
 For the V2 generation, one `init` pass writes:
 
-- **`plugins`** — the canonical `@mstar-harness/opencode-v2@latest` entry, appended after owned-slot dedupe. Owned slots are the V2 npm entries (string and `{package}` object forms), the V1 npm entries, and the legacy `morning-star@git+…` entries; every other entry keeps its position and shape.
+- **`plugins`** — the canonical `@mstar-harness/opencode-v2@<version>` entry, appended after owned-slot dedupe. Owned slots are the V2 npm entries (string and `{package}` object forms), the V1 npm entries, and the legacy `morning-star@git+…` entries; every other entry keeps its position and shape.
 - **`agents.<role>.model`** — only for model overrides you supplied (`--pm-model`, `--dev-models`, …): the plural `agents` key, other keys preserved.
-- **`mcp.servers["morning-star"]`** — merged non-destructively with `{"type":"local","command":["npx","@mstar-harness/cli","mcp"]}`; an existing morning-star entry is never rewritten, and other servers and `mcp` keys survive.
+- **`mcp.servers["morning-star"]`** — the installer adds or refreshes the managed command `["npx","-y","@mstar-harness/cli@<version>","mcp"]` to match the selected release. It preserves custom launchers, unrelated servers and other `mcp` keys.
 - **`$schema`** — preserved when present, never invented: the pinned `2.4.2` schema tag publishes no V2 `$schema` id, so the installer writes none. The V1 `$schema` pin is untouched and V1-only.
 
 Preservation guarantees: repeat initialization is idempotent; the other generation's key (`plugin` vs `plugins`) is never deleted or rewritten; unrelated plugin entries — **including V2 `{package, options}` objects, not just strings** — keep their positions and shapes.

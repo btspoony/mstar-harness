@@ -23,9 +23,6 @@ import {
  */
 export const OPENCODE_V2_CONFIG_SCHEMA: string | null = null;
 
-/** The single canonical V2 plugin slot this harness writes (owned-slot dedupe target). */
-export const OPENCODE_V2_PLUGIN = "@mstar-harness/opencode-v2@latest";
-
 /** The published V2 plugin runs in OpenCode's Node process and needs node:sqlite
  * (packages/opencode-v2/INSTALL.md:8); doctor promises to check this floor. The
  * floor is a version, so a manifest owns it — the CLI manifest's own
