@@ -2799,7 +2799,8 @@ export type WorkflowExecutionOperation =
       state?: WorkflowOperationCheckoutState;
       reason: string;
     }
-  | { kind: "compass-ref"; compassPath: string; reason: string };
+  | { kind: "compass-ref"; compassPath: string; reason: string }
+  | { kind: "plan-rows"; rows: readonly { id: string; title: string; file: string }[] };
 
 /** Structural shape of opened sources handed to a `StoreReadQuery`. */
 export type StoreReadSourcesShape<

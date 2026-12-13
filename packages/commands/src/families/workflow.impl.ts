@@ -1907,13 +1907,58 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
         message: `applying an iteration phase transition requires an acquired coordinator identity: ${IDENTITY_RECOVERY}`,
       });
     }
+    // see docs/specs/architecture/store-authority.md — registration is create-only, so the reviewed rows a compass GAINED reach an
+    // ACTIVE iteration only through this reconciliation, which runs BEFORE the
+    // gate reads the row set. The append is its own atomic transaction: a crash
+    // leaves reviewed rows registered and the phase untouched.
+    // A workflow of another kind carries no reviewed compass plan set: the gate's own wrong-kind refusal names that, so nothing is
+    // reconciled here.
+    const registeredPlanIds = new Set(held.plans.map(({ plan }) => plan.id));
+    const unreconciled = held.state.type === "iteration" ? scanned.rows.filter((row) => !registeredPlanIds.has(row.id)) : [];
+    const rowsAdded: string[] = [];
+    if (unreconciled.length > 0) {
+      const registeredRef = held.state.compass_ref;
+      const registeredCompassPath = typeof registeredRef === "string" && registeredRef.trim() !== ""
+        ? canonicalTarget(path.join(root, registeredRef))
+        : undefined;
+      const selectedCompassPath = canonicalTarget(compass.path);
+      if (registeredCompassPath === undefined || selectedCompassPath !== registeredCompassPath) {
+        return refusalEnvelope({
+          command: id, status: "refused", code: "coordination.scope-mismatch", exitCode: 1,
+          message: `the compass ${compass.path} is not the document iteration '${iteration}' registered, so its plan rows cannot be reconciled`,
+          details: { iteration, expected: registeredCompassPath ?? null, actual: selectedCompassPath },
+          recovery: "Pass the registered compass document, or repair the pointer with mstar workflow compass-ref --workflow <workflow-id> --compass <path> --reason <text>, then rerun mstar iteration run --compass <path>.",
+        });
+      }
+      // see docs/specs/architecture/store-authority.md — a committed operation id is an idempotency key, never a reusable slot: a
+      // phase or registration id recorded against the smaller row set cannot also append the rows added since.
+      const committedOperation = await readOperationReceipt({ harnessDir: root }, input.operation);
+      if (committedOperation !== null) {
+        return refusalEnvelope({
+          command: id, status: "refused", code: "execution.operation-conflict", exitCode: 1,
+          message: `operation '${input.operation}' is already committed for iteration '${iteration}', so it cannot also append ${unreconciled.length} newly reviewed plan row(s)`,
+          details: { operationId: input.operation, workflowId: iteration, unreconciled: unreconciled.map((row) => row.id) },
+          recovery: "Rerun mstar iteration run --compass <path> with a new --operation id for the grown plan set.",
+        });
+      }
+      // see docs/specs/architecture/store-authority.md - The derived id stays inside assertOperationId's bound while binding the
+      // append to (workflow, caller operation): the same --operation with a changed row set conflicts instead of appending twice,
+      // and tx 1 never collides with tx 2.
+      const appendOperationId = `plan-rows:${createHash("sha256").update(stableJson({ workflowId: iteration, operationId: input.operation }), "utf8").digest("hex").slice(0, 24)}`;
+      await mutateExecutionWorkflow(executionContextFor({ harnessDir: root }, identity), {
+        workflowId: iteration,
+        operationId: appendOperationId,
+        operation: { kind: "plan-rows", rows: unreconciled },
+      });
+      rowsAdded.push(...unreconciled.map((row) => row.id));
+    }
     const { evaluateRegisteredPhaseGate } = await import("./coordination-checks.impl.js");
     const evaluated = await evaluateRegisteredPhaseGate(root, iteration, { deliveryHead: input.deliveryHead });
     if (!evaluated.ok) {
       return refusalEnvelope({
         command: id, status: "refused", code: evaluated.failure.code, exitCode: 1,
         message: evaluated.failure.message,
-        details: { ...(evaluated.failure.details ?? {}), recovery: evaluated.failure.recovery },
+        details: { ...(evaluated.failure.details ?? {}), ...(rowsAdded.length === 0 ? {} : { rowsAdded }), recovery: evaluated.failure.recovery },
         recovery: "Correct the reported iteration compass or execution fact, then rerun mstar iteration run --compass <path>.",
       });
     }
@@ -1925,7 +1970,7 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       return refusalEnvelope({
         command: id, status: "refused", code: gate.violations[0]?.code ?? "iteration.run.gate-blocked", exitCode: 1,
         message: `iteration '${iteration}' cannot record ${transition}: the gate it proves is blocked`,
-        details: { iteration, transition, gate },
+        details: { iteration, transition, gate, ...(rowsAdded.length === 0 ? {} : { rowsAdded }) },
         recovery: "Resolve the reported blockers, then rerun mstar iteration run --compass <path>.",
       });
     }
@@ -1941,14 +1986,14 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       }
       // see packages/commands/src/families/iteration.ts — a no-op response reports the current state; it never pretends to be a
       // registration receipt, which only registration retries return.
-      return ok(id, { iteration, phase: snapshot.phase, transition, applied: false, gate }, iterationNextRead(root, iteration));
+      return ok(id, { iteration, phase: snapshot.phase, transition, applied: false, gate, rowsAdded }, iterationNextRead(root, iteration));
     }
     const applied = await mutateExecutionWorkflow(executionContextFor({ harnessDir: root }, identity), {
       workflowId: iteration,
       operationId: input.operation ?? randomUUID(),
       operation: { kind: "phase", phase: transition, compassPath: registeredCompass },
     });
-    return ok(id, { iteration, phase: transition, transition, applied: true, replayed: applied.replayed, gate }, iterationNextRead(root, iteration));
+    return ok(id, { iteration, phase: transition, transition, applied: true, replayed: applied.replayed, gate, rowsAdded }, iterationNextRead(root, iteration));
   } catch (error) {
     return await engineRefusal(id, error, { context, harness: input.harness });
   }

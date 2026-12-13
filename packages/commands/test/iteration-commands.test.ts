@@ -36,7 +36,9 @@ function git(cwd: string, ...args: string[]): string {
  * see packages/commands/src/families/workflow.impl.ts — a control root holding an ACTIVE execution authority, two plan documents and
  * one reviewed compass whose `plans` list names them.
  */
-async function iterationFixture(): Promise<{ root: string; harness: string; planA: string; planB: string; compassRef: string }> {
+async function iterationFixture(
+  extraPlans: readonly string[] = [],
+): Promise<{ root: string; harness: string; planA: string; planB: string; compassRef: string }> {
   const root = mkdtempSync(join(tmpdir(), "iteration-commands-"));
   roots.push(root);
   git(root, "init", "-q", "-b", "main");
@@ -45,15 +47,17 @@ async function iterationFixture(): Promise<{ root: string; harness: string; plan
   const harness = join(root, ".mstar");
   const planA = "plan-iteration-a";
   const planB = "plan-iteration-b";
+  const planIds = [planA, planB, ...extraPlans];
   mkdirSync(join(harness, "plans"), { recursive: true });
   writeFileSync(join(harness, "plans", `${planA}.md`), planFrontMatter(planA, "# Iteration plan A\n"));
   writeFileSync(join(harness, "plans", `${planB}.md`), planFrontMatter(planB, "# Iteration plan B\n"));
+  for (const planId of extraPlans) writeFileSync(join(harness, "plans", `${planId}.md`), planFrontMatter(planId, `# ${planId}\n`));
   const iteration = "iter-object-first";
   const compassRef = `iterations/${iteration}/delivery-compass.md`;
   mkdirSync(dirname(join(harness, compassRef)), { recursive: true });
   writeFileSync(
     join(harness, compassRef),
-    `---\niteration_id: ${iteration}\nstart_date: 2026-12-11\nstatus: active\niteration_base_branch: main\ntarget_branch: main\nplans: [${planA}, ${planB}]\npr_merge_policy: reviewed-auto\n---\n\n# ${iteration}\n\n## Plans\n\n| plan_id | Name | Status | Notes |\n|---|---|---|---|\n| ${planA} | Iteration plan A | Todo | |\n| ${planB} | Iteration plan B | Todo | |\n\n## PR stack\n\n| # | Accountable plan | Repo / PR | Branch refs | Witnessed base -> head | Readiness | Merge evidence |\n|---|---|---|---|---|---|---|\n| s1 | ${planA} | o/r #1 | layer-1 <- main | a -> b | landed | pending |\n| s2 | ${planB} | o/r #2 | layer-2 <- layer-1 | b -> c | landed | pending |\n`,
+    `---\niteration_id: ${iteration}\nstart_date: 2026-12-11\nstatus: active\niteration_base_branch: main\ntarget_branch: main\nplans: [${planIds.join(", ")}]\npr_merge_policy: reviewed-auto\n---\n\n# ${iteration}\n\n## Plans\n\n| plan_id | Name | Status | Notes |\n|---|---|---|---|\n${planIds.map((planId) => `| ${planId} | Plan ${planId} | Todo | |`).join("\n")}\n\n## PR stack\n\n| # | Accountable plan | Repo / PR | Branch refs | Witnessed base -> head | Readiness | Merge evidence |\n|---|---|---|---|---|---|---|\n| s1 | ${planA} | o/r #1 | layer-1 <- main | a -> b | landed | pending |\n| s2 | ${planB} | o/r #2 | layer-2 <- layer-1 | b -> c | landed | pending |\n`,
   );
   (await initializeStore({ harnessDir: harness })).close();
   await ensureCollaborationAuthority({ harnessDir: harness });
@@ -806,6 +810,130 @@ describe("iteration.run", () => {
     const state = await readExecutionState({ harnessDir: fixture.harness });
     expect(state.data.workflows).toHaveLength(0);
   });
+});
+
+function addReviewedPlans(fixture: { harness: string; compassRef: string }, planIds: readonly string[]): void {
+  const compassPath = join(fixture.harness, fixture.compassRef);
+  const text = readFileSync(compassPath, "utf8");
+  const declared = /^plans: \[(.*)\]$/m.exec(text)?.[1]?.split(",").map((entry) => entry.trim()).filter((entry) => entry !== "") ?? [];
+  for (const planId of planIds) writeFileSync(join(fixture.harness, "plans", `${planId}.md`), planFrontMatter(planId, `# ${planId}\n`));
+  writeFileSync(compassPath, text.replace(/^plans: \[.*\]$/m, `plans: [${[...declared, ...planIds].join(", ")}]`));
+}
+
+describe("iteration.run: reviewed plan-row reconciliation", () => {
+  const REGISTERED_EXTRAS = ["plan-iteration-c", "plan-iteration-d"];
+  const APPENDED = ["plan-iteration-e", "plan-iteration-f"];
+
+  async function registeredIteration(fixture: { root: string; harness: string }, ctx: InvocationContext, operation: string): Promise<void> {
+    const registered = await executeCommand("iteration.run", { compass: "iter-object-first", operation, harness: fixture.harness }, ctx);
+    expect(registered).toMatchObject({ status: "ok", data: { created: true } });
+    await executeCommand("workflow.resume", { workflow: "iter-object-first", operation: `${operation}-bind`, harness: fixture.harness }, ctx);
+  }
+
+  test("grows four registered rows to six before the gate, appends them Todo and replays without duplication", async () => {
+    const fixture = await iterationFixture(REGISTERED_EXTRAS);
+    const ctx = context(fixture.root, "iteration-session");
+    await registeredIteration(fixture, ctx, "op-register");
+    const before = await activeWorkflowState(fixture.harness, "iter-object-first");
+    expect(before.plans.map(({ plan }) => plan.id)).toEqual([fixture.planA, fixture.planB, ...REGISTERED_EXTRAS]);
+
+    addReviewedPlans(fixture, APPENDED);
+    const beforeGate = await evaluateRegisteredPhaseGate(fixture.harness, "iter-object-first");
+    if (!beforeGate.ok) throw new Error("fixture: the gate could not be evaluated");
+    expect(beforeGate.facts.gate.entry.violations.filter((entry) => entry.code === "PLAN_NOT_IN_STATUS")).toHaveLength(APPENDED.length);
+
+    const grown = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-grow", harness: fixture.harness }, ctx);
+    expect(grown).toMatchObject({ status: "ok", data: { rowsAdded: APPENDED } });
+
+    const after = await activeWorkflowState(fixture.harness, "iter-object-first");
+    expect(after.plans.map(({ plan }) => plan.id)).toEqual([fixture.planA, fixture.planB, ...REGISTERED_EXTRAS, ...APPENDED]);
+    expect(after.plans.slice(2 + REGISTERED_EXTRAS.length).map(({ plan }) => plan.status)).toEqual(["Todo", "Todo"]);
+    const store = await openStore({ harnessDir: fixture.harness }, "read");
+    try {
+      const pins = store.db
+        .prepare("select plan_id from execution_inputs where workflow_id = ? order by plan_id")
+        .all("iter-object-first") as Array<{ plan_id: string }>;
+      expect(pins.map((row) => row.plan_id)).toEqual([fixture.planA, fixture.planB, ...REGISTERED_EXTRAS, ...APPENDED].sort());
+    } finally {
+      store.close();
+    }
+    const afterGate = await evaluateRegisteredPhaseGate(fixture.harness, "iter-object-first");
+    if (!afterGate.ok) throw new Error("fixture: the gate could not be evaluated");
+    expect(afterGate.facts.gate.entry.violations.map((entry) => entry.code)).not.toContain("PLAN_NOT_IN_STATUS");
+    const verdict = await executeCommand("iteration.next", { iteration: "iter-object-first", harness: fixture.harness }, context(fixture.root));
+    if (verdict.status !== "ok") throw new Error(`fixture: iteration next failed: ${JSON.stringify(verdict)}`);
+    expect(JSON.stringify(verdict.data)).not.toContain("PLAN_NOT_IN_STATUS");
+
+    const retry = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-grow", harness: fixture.harness }, ctx);
+    expect(retry).toMatchObject({ status: "ok", data: { rowsAdded: [] } });
+    const replayed = await activeWorkflowState(fixture.harness, "iter-object-first");
+    expect(replayed.plans).toHaveLength(6);
+  });
+
+  test("a committed --operation refuses a grown plan set instead of appending under a reused id", async () => {
+    const fixture = await iterationFixture(REGISTERED_EXTRAS);
+    const ctx = context(fixture.root, "iteration-session");
+    await registeredIteration(fixture, ctx, "op-committed");
+    const phased = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-phase-first", harness: fixture.harness }, ctx);
+    expect(phased).toMatchObject({ status: "ok", data: { transition: "phase-2-execute", applied: true } });
+    addReviewedPlans(fixture, APPENDED);
+    const reusedPhase = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-phase-first", harness: fixture.harness }, ctx);
+    expect(reusedPhase).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+    const reusedRegistration = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-committed", harness: fixture.harness }, ctx);
+    expect(reusedRegistration).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+    const after = await activeWorkflowState(fixture.harness, "iter-object-first");
+    expect(after.plans).toHaveLength(4);
+  });
+
+  test("an unchanged row set is a no-op that adds nothing", async () => {
+    const fixture = await iterationFixture(REGISTERED_EXTRAS);
+    const ctx = context(fixture.root, "iteration-session");
+    await registeredIteration(fixture, ctx, "op-unchanged");
+    const before = await activeWorkflowState(fixture.harness, "iter-object-first");
+    const unchanged = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-unchanged-run", harness: fixture.harness }, ctx);
+    expect(unchanged).toMatchObject({ status: "ok", data: { rowsAdded: [] } });
+    const after = await activeWorkflowState(fixture.harness, "iter-object-first");
+    expect(after.plans).toHaveLength(before.plans.length);
+  });
+
+  test("a blocked gate after the append discloses the rows it kept", async () => {
+    const fixture = await iterationFixture(REGISTERED_EXTRAS);
+    const ctx = context(fixture.root, "iteration-session");
+    await registeredIteration(fixture, ctx, "op-blocked");
+    addReviewedPlans(fixture, APPENDED);
+    // see packages/commands/src/families/coordination-checks.impl.ts — an unreadable `## Plans` header makes the gate prove nothing at all.
+    const compassPath = join(fixture.harness, fixture.compassRef);
+    writeFileSync(compassPath, readFileSync(compassPath, "utf8").replace(/## Plans[\s\S]*$/, "## Plans\n\n| plan_id |\n"));
+    const refused = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-blocked-grow", harness: fixture.harness }, ctx);
+    expect(refused).toMatchObject({ status: "refused", details: { rowsAdded: APPENDED } });
+    const after = await activeWorkflowState(fixture.harness, "iter-object-first");
+    expect(after.plans.map(({ plan }) => plan.id)).toEqual([fixture.planA, fixture.planB, ...REGISTERED_EXTRAS, ...APPENDED]);
+    expect(after.state.phase).toBe("phase-1-prepare");
+  });
+
+  test("a compass that is not the registered document cannot reconcile rows", async () => {
+    const fixture = await iterationFixture(REGISTERED_EXTRAS);
+    const ctx = context(fixture.root, "iteration-session");
+    await registeredIteration(fixture, ctx, "op-copy");
+    addReviewedPlans(fixture, APPENDED);
+    const copy = join(fixture.harness, "iterations", "iter-object-first", "other-compass.md");
+    writeFileSync(copy, readFileSync(join(fixture.harness, fixture.compassRef), "utf8"));
+    const refused = await executeCommand("iteration.run", { compass: copy, operation: "op-copy-run", harness: fixture.harness }, ctx);
+    expect(refused).toMatchObject({ status: "refused", code: "coordination.scope-mismatch" });
+    expect((await activeWorkflowState(fixture.harness, "iter-object-first")).plans).toHaveLength(4);
+  });
+
+  test("a compass row with no plan document refuses and appends nothing", async () => {
+    const fixture = await iterationFixture(REGISTERED_EXTRAS);
+    const ctx = context(fixture.root, "iteration-session");
+    await registeredIteration(fixture, ctx, "op-missing");
+    const compassPath = join(fixture.harness, fixture.compassRef);
+    writeFileSync(compassPath, readFileSync(compassPath, "utf8").replace(/^plans: \[.*\]$/m, `plans: [${[fixture.planA, fixture.planB, ...REGISTERED_EXTRAS, ...APPENDED].join(", ")}]`));
+    const refused = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-missing-run", harness: fixture.harness }, ctx);
+    expect(refused).toMatchObject({ status: "refused", code: "plan-path.not-a-file" });
+    expect((await activeWorkflowState(fixture.harness, "iter-object-first")).plans).toHaveLength(4);
+  });
+
 });
 
 describe("iteration.status / iteration.next / iteration.push-check", () => {
