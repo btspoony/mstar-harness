@@ -788,7 +788,6 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
   // see scripts/lint-refusal-quality.test.ts ("rejects a malformed empty-suffix concatenation arm"): the empty string is a real operand, so `("--workflow" + (f ? "" : " wf"))` keeps the suffix-less arm.
   const RECOVERY_EMPTY: RecoveryText = { outcomes: new Set<RecoveryOutcome>(["empty"]), text: "", texts: [""] };
   const RECOVERY_NULLISH: RecoveryText = { outcomes: new Set<RecoveryOutcome>(["nullish"]), texts: [] };
-  const recoveryText = (text: string): RecoveryText => ({ outcomes: new Set<RecoveryOutcome>(["text"]), text, texts: [text] });
   const hasOnlyText = (recovery: RecoveryText): boolean => recovery.outcomes.size === 1 && recovery.outcomes.has("text");
   const recoveryContext = (
     bindings: ReadonlyMap<string, ts.Expression> = new Map(),

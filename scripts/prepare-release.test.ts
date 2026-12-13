@@ -23,7 +23,6 @@ import {
 } from "./prepare-release.ts";
 import {
   CHANGELOGS,
-  DEFAULT_VERSION_PATH,
   RELEASE_VERSION_RE,
   RELEASED_WORKSPACES,
   VERSION_SURFACES,

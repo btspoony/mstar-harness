@@ -170,7 +170,6 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
   };
   const values = (
     node: ts.Expression | undefined,
-    scope?: Scope,
     seenDeclarations = new Set<ts.VariableDeclaration>(),
     bindings = new Map<string, ts.Expression>(),
     seenBindings = new Set<string>(),
@@ -191,11 +190,11 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
           const initializer = declaration.initializer;
           const branches = ts.isConditionalExpression(initializer) ? [initializer.whenTrue, initializer.whenFalse] : [initializer];
           const nestedSeen = new Set(seenDeclarations).add(declaration);
-          const expanded = branches.map((branch) => values(branch, scopeByNode.get(branch), nestedSeen, bindings, seenBindings));
+          const expanded = branches.map((branch) => values(branch, nestedSeen, bindings, seenBindings));
           if (expanded.some((entry) => entry === undefined)) return undefined;
           spanValues = expanded.flatMap((entry) => entry!);
         } else {
-          spanValues = values(span.expression, scopeByNode.get(span.expression), seenDeclarations, bindings, seenBindings);
+          spanValues = values(span.expression, seenDeclarations, bindings, seenBindings);
         }
         if (spanValues === undefined) return undefined;
         texts = texts.flatMap((prefix) => spanValues.map((value) => `${prefix}${value}${span.literal.text}`));
@@ -208,12 +207,12 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
       if (binding?.kind === "parameter") {
         if (!bindings.has(node.text) || seenBindings.has(node.text)) return undefined;
         const actual = bindings.get(node.text)!;
-        return values(actual, scopeByNode.get(actual), seenDeclarations, bindings, new Set(seenBindings).add(node.text));
+        return values(actual, seenDeclarations, bindings, new Set(seenBindings).add(node.text));
       }
       if (binding?.kind === "variable") {
         const declaration = binding.declaration;
         if (declaration.initializer === undefined || (declaration.parent.flags & ts.NodeFlags.Const) === 0 || seenDeclarations.has(declaration)) return undefined;
-        return values(declaration.initializer, scopeByNode.get(declaration), new Set(seenDeclarations).add(declaration), bindings, seenBindings);
+        return values(declaration.initializer, new Set(seenDeclarations).add(declaration), bindings, seenBindings);
       }
     }
     return undefined;
@@ -354,7 +353,7 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
       const failures: string[] = [];
       const recovery = fields.get("recovery");
       if (recovery) {
-        const texts = values(recovery, scopeByNode.get(recovery), new Set(), bindings);
+        const texts = values(recovery, new Set(), bindings);
         if (texts !== undefined) {
           for (const text of texts) {
             const failure = recoveryFailure(text, grammar);
