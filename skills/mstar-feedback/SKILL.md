@@ -7,7 +7,7 @@ description: "Use when an operator asks to export the feedback for one completed
 
 ## Load Order
 
-Standalone and operator-requested: a request to export one task's feedback loads this contract on its own. It is never a standing step, a role preset or a lifecycle dependency — no lifecycle topic, phase gate, plan row, store, prior recording or task replay is required — and a direct unit, a plan task, an iteration round and an ordinary conversation all reach it the same way.
+Standalone and operator-requested: a request to export one task's feedback loads this contract on its own. It is never a standing step, a role preset or a lifecycle dependency — no lifecycle topic, phase gate, plan row, store, prior recording or task replay is required — and every context reaches it only when the operator asks: a direct unit selects it through the `feedback-export` capability trigger its role declaration carries, while a plan task, an iteration round and an ordinary conversation read it on request — never on startup, and never past a `none` preset.
 
 ## Workflow
 

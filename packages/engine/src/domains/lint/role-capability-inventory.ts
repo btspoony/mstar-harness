@@ -67,6 +67,7 @@ export const CAPABILITY_TRIGGER_FACTS: Readonly<Record<string, string>> = {
   parallel: "parallel implement or checkout alignment",
   iteration: "iteration lifecycle work",
   "owner-choice": "the agent is about to ask the owner to choose an implementation direction, approve one of several scopes, or reopen a settled direction",
+  "feedback-export": "the operator requests an export of one completed, failed or interrupted task's feedback",
 };
 
 type TaskCapability = { target: string; trigger: string; chapter?: string };
@@ -109,6 +110,7 @@ const DEV_CAPABILITIES: readonly TaskCapability[] = [
   { target: "mstar-design-system", trigger: "design-system" },
   { target: "mstar-use-cli", trigger: "cli" },
   { target: "mstar-solution-options", trigger: "owner-choice" },
+  { target: "mstar-feedback", trigger: "feedback-export" },
 ];
 
 const QC_CAPABILITIES: readonly TaskCapability[] = [
@@ -167,6 +169,7 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
     { target: "mstar-iteration", trigger: "iteration" },
     { target: "mstar-use-cli", trigger: "cli" },
     { target: "mstar-solution-options", trigger: "owner-choice" },
+    { target: "mstar-feedback", trigger: "feedback-export" },
   ],
   "product-manager": [
     ...CORE_STANDARD,
@@ -177,6 +180,7 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
     { target: "mstar-branch-worktree", trigger: "repo-write" },
     { target: "mstar-design-md", trigger: "ui" },
     { target: "mstar-solution-options", trigger: "owner-choice" },
+    { target: "mstar-feedback", trigger: "feedback-export" },
   ],
   prototyper: [
     ...CORE_STANDARD,
@@ -186,6 +190,7 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
     { target: "mstar-design-system", trigger: "design-system" },
     { target: "mstar-solution-options", trigger: "owner-choice" },
     { target: "mstar-use-cli", trigger: "cli" },
+    { target: "mstar-feedback", trigger: "feedback-export" },
   ],
   verifier: [
     ...CORE_STANDARD,
@@ -203,6 +208,7 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
     { target: "mstar-design-md", trigger: "ui" },
     { target: "mstar-use-cli", trigger: "cli" },
     { target: "mstar-solution-options", trigger: "owner-choice" },
+    { target: "mstar-feedback", trigger: "feedback-export" },
   ],
   "code-reviewer": [
     ...CORE_STANDARD,
@@ -229,6 +235,7 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
     { target: "references/qc-specialist/reviewer-checklist.md", chapter: "High-risk ops", trigger: "high-risk" },
     { target: "mstar-e2e", trigger: "e2e" },
     { target: "mstar-solution-options", trigger: "owner-choice" },
+    { target: "mstar-feedback", trigger: "feedback-export" },
   ],
   "writing-specialist": [
     ...CORE_STANDARD,
@@ -238,6 +245,7 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
     { target: "mstar-prose", trigger: "prose" },
     { target: "mstar-skill-authoring", trigger: "skill-authoring" },
     { target: "mstar-use-cli", trigger: "cli" },
+    { target: "mstar-feedback", trigger: "feedback-export" },
   ],
   "prompt-engineer": [
     ...CORE_STANDARD,
@@ -248,6 +256,7 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
     { target: "mstar-review-qc", trigger: "harness-text" },
     { target: "mstar-skill-authoring", trigger: "skill-authoring" },
     { target: "mstar-use-cli", trigger: "cli" },
+    { target: "mstar-feedback", trigger: "feedback-export" },
   ],
 };
 
