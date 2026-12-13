@@ -460,9 +460,10 @@ function storedOperationValue(state: Record<string, unknown>, operation: Workflo
       return operationCheckoutRecordAt(state.operation_checkouts, canonicalTarget(operation.path));
     case "compass-ref":
       return state.compass_ref;
-    // see docs/specs/architecture/store-authority.md - the appended rows live in `execution_plans`, not in the header this state carries.
+    // see docs/specs/architecture/store-authority.md - the appended rows live in `execution_plans`, not in the header this state carries, so
+    // the header holds no comparable value: `null` states that absence instead of an unrendered `undefined`.
     case "plan-rows":
-      return undefined;
+      return null;
   }
 }
 
