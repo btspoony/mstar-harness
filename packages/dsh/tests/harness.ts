@@ -1126,11 +1126,6 @@ export function v2SnapshotWithPlans(id: string, plans: unknown[], overrides: Rec
   return v2Snapshot(id, { plans, ...overrides })
 }
 
-/** A minimal v2 root status.json with one ACTIVE workflow entry. */
-export function v2RootWithWorkflow(workflowId = 'wf-1'): string {
-  return v2Root([v2WorkflowEntry(workflowId)])
-}
-
 /** A minimal project register doc (`projects/<id>/residuals.json` — entries keyed by plan id). */
 export function v2Register(entries: Record<string, unknown[]>): string {
   return JSON.stringify({ entries })
@@ -1265,15 +1260,6 @@ export async function seedActiveWorkflow(
     },
     excludedBeforeSeq: 0,
   })
-}
-
-/** Well-formed JSON that fails the status schema (plans must be an array). */
-export const INVALID_STATUS = {
-  version: 1,
-  updated_at: '2026-08-08',
-  plans: 'not-an-array',
-  residual_findings: {},
-  metadata: {},
 }
 
 /**

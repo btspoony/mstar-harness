@@ -36,7 +36,6 @@ import { storeDbPath, type HostAdapter } from '@mstar-harness/engine/kernel'
 import { readAssignmentSource } from '@mstar-harness/engine/workflow'
 import type { AssignmentFields } from '@mstar-harness/engine/kernel'
 import type { IntegrationMergeLease } from '@mstar-harness/engine/kernel'
-import type { FsTarget } from '@deepseek-ai/dsh-fs'
 import type { PreToolDecision, ToolExecution, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { DshHostAdapter, HarnessResolver, type Config } from '../src/index.ts'
 import type { DispatchGateAdvisory, StatusGateAdvisory } from '../src/index.ts'
@@ -252,12 +251,6 @@ function makeAdapter(opts: { config?: Config; log?: (level: 'info' | 'warn' | 'e
   })
 }
 
-/** FsTarget for `{HARNESS_DIR}/status.json` (local-backend shape). */
-const statusTarget = (harnessDir: string): FsTarget => ({
-  targetKey: join(harnessDir, 'status.json') as FsTarget['targetKey'],
-  displayPath: join(harnessDir, 'status.json'),
-})
-
 /** Collect status-gate advisory emits on the app context. */
 function captureStatusAdvisories(ctx: BootResult['ctx']): StatusGateAdvisory[] {
   const advisories: StatusGateAdvisory[] = []
@@ -272,7 +265,6 @@ function captureDispatchAdvisories(ctx: BootResult['ctx']): DispatchGateAdvisory
   return advisories
 }
 
-const statusCodes = (advisory: StatusGateAdvisory | undefined): string[] => advisory?.result.violations.map((v) => v.code) ?? []
 const dispatchCodes = (advisory: DispatchGateAdvisory | undefined): string[] => advisory?.result.violations.map((v) => v.code) ?? []
 
 /** One pending subagent tool call (dsh-tools registry pipeline shape). */

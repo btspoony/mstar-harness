@@ -120,10 +120,6 @@ const stepPayload = (messages: UserMessage[], turn = 1) => ({
 const lastMessage = (decision: PreStepDecision): UserMessage | undefined =>
   decision.kind === 'enter' ? decision.messages.at(-1) : undefined
 
-/** The second-to-last message (the engine-status row when the gate row is last). */
-const secondLastMessage = (decision: PreStepDecision): UserMessage | undefined =>
-  decision.kind === 'enter' ? decision.messages.at(-2) : undefined
-
 /** Seed one ACTIVE iteration workflow snapshot and its referenced compass. */
 async function seedIteration(root: string, plans: unknown[], compass: string): Promise<void> {
   const harnessDir = join(root, '.mstar')
