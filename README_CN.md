@@ -122,7 +122,7 @@ Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支�
 
 `amazing-*` 入口只读取并报告，从不改你的代码；`codebase-*` 会。有两条边界要知道：`/amazing-pr-review` 在你给出 PR 编号时会把发现以 comment review 发布到 GitHub —— 它从不 approve、request changes 或 merge；`/amazing-e2e-check` 只在你主动要求时运行，其中触及真实环境的步骤需要明确授权。参数、逐条细节与归属 skill 见 [`docs/commands.md`](docs/commands.md)。
 
-`mstar-feedback` skill 把某个已完成、失败或中断的任务导出为反馈，无需计划、回放或事先准备。像其他 skill 一样直接请求即可（例如*“导出上一个任务的反馈”*）：它先确定边界（有两个不同任务都符合时会先询问），再预览一份脱敏的 Markdown 报告，每条事实标注为已观测、推导或未观测，并且只在你要求时保存到本地的新文件（不覆盖、不进入跟踪路径）。它不发布任何内容：是否分享该文件由你决定，各宿主也不会预加载这个 skill。
+`mstar-feedback` skill 把某个已完成、失败或中断的任务导出为反馈，无需计划、回放或事先准备。像其他 skill 一样直接请求即可（例如*“导出上一个任务的反馈”*）：它先确定边界（有两个不同任务都符合时会先询问），再预览一份脱敏的 Markdown 报告，每条事实标注为已观测、推导或未观测，并且只在你要求时保存到本地的新文件（不覆盖、不进入跟踪路径）。它不发布任何内容：是否分享该文件由你决定，各宿主也不会预加载这个 skill。技能表见 [`docs/runtime-reference.md`](docs/runtime-reference.md#roles-and-skills)。
 
 ## 工作流
 
