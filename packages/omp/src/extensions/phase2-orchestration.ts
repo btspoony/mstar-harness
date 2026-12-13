@@ -19,7 +19,6 @@ import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@oh-my-pi/pi-
 import {
   WORKFLOW_TERMINAL_STATUSES,
   canonicalizeNearestExisting,
-  readExecution,
   readMainWorktree,
   resolveHarnessDir,
   resolveWorkflowDir,
@@ -28,7 +27,7 @@ import {
   executionContextFor,
   probeCheckoutRoot,
   readExecutionAuthority,
-  readExecutionCleanupState,
+  readRetainedWorkflowStatus,
   resumeExecutionSession,
 } from "@mstar-harness/engine/workflow";
 import type { ExecutionIdentity } from "@mstar-harness/engine/kernel";
@@ -365,50 +364,12 @@ function workflowIsTerminal(state: { status: string }): boolean {
   return (WORKFLOW_TERMINAL_STATUSES as readonly string[]).includes(state.status);
 }
 
-/**
- * The terminal status a successful `mstar workflow cleanup` left behind, or
- * `null`. The discard prunes the workflow's whole receipt set to its own, so
- * that receipt — `data.discarded` is the engine's own prune discriminator — is
- * the only store evidence a cleaned-up lifecycle keeps. A missing store, a
- * non-terminal or malformed row, or an unreadable authority answers `null`:
- * absence is never read as a terminal lifecycle.
- *
- * see packages/engine/src/domains/workflow/execution-store.ts (pruneWorkflowOperationReceipts)
- */
-async function retainedDiscardStatus(harnessRoot: string, workflowId: string): Promise<string | null> {
-  try {
-    return await readExecution({ harnessDir: harnessRoot }, (tx) => {
-      const row = tx.db
-        .prepare(
-          "select json_extract(result_json, '$.data.status') as status from execution_operations " +
-            "where workflow_id = ? and epoch = ? and plan_id is null " +
-            "and json_extract(result_json, '$.data.discarded') is not null order by rowid desc limit 1",
-        )
-        .get(workflowId, tx.epoch);
-      if (!isPlainObject(row) || !isNonEmptyString(row.status)) return null;
-      return workflowIsTerminal({ status: row.status }) ? row.status : null;
-    });
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The retained terminal status of a workflow the ACTIVE registry no longer
- * serves, or `null` when this authority never retained a terminal lifecycle for
- * it. Close + unregister keeps the header, so the cleanup read is the only
- * header read independent of registry membership; a header still present (an
- * ACTIVE or retained terminal lifecycle) always decides, and only its
- * `coordination.workflow-not-found` absence falls through to the discard
- * receipt a cleaned-up lifecycle keeps. An unreadable store answers `null`.
- */
 async function retainedTerminalStatus(harnessRoot: string, workflowId: string): Promise<string | null> {
   try {
-    const { selected } = await readExecutionCleanupState({ harnessDir: harnessRoot }, workflowId);
-    return workflowIsTerminal(selected) ? selected.status : null;
-  } catch (error) {
-    if (engineCodeOf(error, "phase2.authority-unreadable") !== NOT_FOUND_CODE) return null;
-    return retainedDiscardStatus(harnessRoot, workflowId);
+    const status = await readRetainedWorkflowStatus({ harnessDir: harnessRoot }, workflowId);
+    return status !== null && workflowIsTerminal({ status }) ? status : null;
+  } catch {
+    return null;
   }
 }
 

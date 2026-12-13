@@ -1122,6 +1122,25 @@ export async function readExecutionCleanupSnapshots(
   });
 }
 
+/** A later registration may reuse an id whose discard receipt survives. Read both in one snapshot. */
+export async function readRetainedWorkflowStatus(context: StoreContext, workflowId: string): Promise<string | null> {
+  return withExecutionReadTransaction(context, (tx) => {
+    const header = tx.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(workflowId) as { state_json: unknown } | undefined;
+    if (header) {
+      const state = storedJsonObject(header.state_json, "execution_workflows.state_json");
+      refuseWorkflowStateJson(state, workflowId);
+      return storedText(state.status, "execution_workflows.status");
+    }
+    const receipt = tx.db.prepare(
+      "select json_extract(result_json, '$.data.status') as status from execution_operations " +
+        "where workflow_id = ? and epoch = ? and plan_id is null " +
+        "and json_type(result_json, '$.data.discarded') = 'object' " +
+        "and json_extract(result_json, '$.data.workflowId') = ? order by rowid desc limit 1",
+    ).get(workflowId, tx.epoch, workflowId) as { status: unknown } | undefined;
+    return receipt ? storedText(receipt.status, "execution_operations.discard.status") : null;
+  });
+}
+
 function cleanupSnapshot(workflow: ExecutionState["workflows"][number]): WorkflowSnapshot {
   return {
     ...(workflow.state as unknown as WorkflowSnapshot),
