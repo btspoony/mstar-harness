@@ -28,30 +28,8 @@ import { randomUUID } from "node:crypto";
 /** The host-owned tool name (the only advertised managed bootstrap route). */
 export const COORDINATOR_TOOL_NAME = "mstar_coordinator";
 
-/**
- * The ordinary `bind` input: the operation, the explicitly named workflow and —
- * never required — the caller's own CAS values. Under an ACTIVE authority an
- * omitted `expected` is FORWARDED as omitted (the engine resolves the workflow's
- * current token from its own header inside the write transaction) and a missing
- * `operationId` is minted once here, so an ordinary call needs no
- * discover/read/copy ladder; supplied values are forwarded verbatim and
- * re-checked by the engine.
- */
-export type CoordinatorBindRequest = Readonly<{
-  operation: "bind";
-  workflowId: string;
-  /** Full `exec-v1:workflow:…` token of the addressed workflow, re-checked by the engine; omitted, the engine resolves the current token itself. */
-  expected?: string;
-  /** Operation id: an identical retry is the replay, a different request refuses. */
-  operationId?: string;
-}>;
-
 /** The exact ACTIVE `bind` key set. */
 export const COORDINATOR_BIND_INPUT_KEYS = ["operation", "workflowId", "expected", "operationId"] as const;
-
-/** The read-only recovery view input: the same two caller-chosen fields as `bind`. */
-export type CoordinatorShowRecoveryRequest = Readonly<{ operation: "show-recovery"; workflowId: string }>;
-
 
 /** The only keys `show-recovery` accepts. */
 export const COORDINATOR_SHOW_RECOVERY_INPUT_KEYS = ["operation", "workflowId"] as const;
@@ -81,29 +59,6 @@ export type CoordinatorIdentityOutcome = Readonly<{
 /* ------------------------------------------------------------------------- *
  * Active execution authority (§6, phase 2b)
  * ------------------------------------------------------------------------- */
-
-/**
- * The ACTIVE `recover` replaces an explicitly named coordinator holder under
- * the operator's own attestation document; `null` explicitly means unowned.
- */
-export type CoordinatorActiveRecoverRequest = Readonly<{
-  operation: "recover";
-  workflowId: string;
-  /** The recorded holder this recovery replaces, or `null` only for an unowned workflow. */
-  priorSessionId: string | null;
-  reason: string;
-  /**
-   * The operator's own `ActivationAttestation` document, forwarded to the
-   * engine's validator — never manufactured here. OPTIONAL: when omitted the
-   * engine generates the recovery document from the recovery's own recorded
-   * facts (I-000297), so the host tool no longer demands one.
-   */
-  attestation?: unknown;
-  /** Full `exec-v1:workflow:…` token; derived from the addressed authority when omitted. */
-  expected?: string;
-  /** Operation id; a fresh host-minted id when omitted. */
-  operationId?: string;
-}>;
 
 /** The only keys the active `recover` accepts. */
 export const COORDINATOR_ACTIVE_RECOVER_INPUT_KEYS = [
