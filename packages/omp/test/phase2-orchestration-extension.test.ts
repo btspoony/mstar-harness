@@ -8,7 +8,9 @@ import { initializeStore } from "@mstar-harness/engine/kernel";
 import {
   bindExecutionSession,
   createExecutionWorkflow,
+  discardExecutionWorkflow,
   readExecutionAuthority,
+  readExecutionCleanupState,
   readExecutionState,
 } from "@mstar-harness/engine/workflow";
 import {
@@ -185,7 +187,137 @@ describe("phase2 extension ACTIVE authority", () => {
     expect(checkpoint.details.mstarPhase2?.code).toBe("phase2.workflow-retired");
     expect(checkpoint.content[0]!.text).toContain("ended");
     expect(checkpoint.content[0]!.text).not.toContain('re-run {operation:"bind"');
-    expect(host.entries.filter((entry) => entry.type === "custom" && entry.customType === PHASE2_CUSTOM_TYPE)).toHaveLength(1);
+    // The bind and the durable retirement latch it: no checkpoint was recorded.
+    const recorded = host.entries.filter((entry) => entry.type === "custom" && entry.customType === PHASE2_CUSTOM_TYPE);
+    expect(recorded).toHaveLength(2);
+    expect(recorded[1]!.data).toMatchObject({ kind: "retire", workflowId: WORKFLOW_ID, status: "completed" });
+  });
+
+  test("a cleanup-deleted lifecycle retires the adopted observation and still allows a later bind", async () => {
+    const { fixture, domain } = await activeFixture({ closeable: true });
+    const host = phase2Host(fixture.root);
+    expect((await host.call({ operation: "bind", workflowId: WORKFLOW_ID })).isError).not.toBe(true);
+
+    await mutateExecutionWorkflow(domain, {
+      workflowId: WORKFLOW_ID,
+      operationId: randomUUID(),
+      operation: { kind: "lifecycle", status: "stopped", reason: "closed before cleanup" },
+    });
+    // The discard deletes the header, the coordinator session row and every
+    // receipt except its own: the old binding's resume must fail while the
+    // retained discard receipt still proves the lifecycle ended.
+    await discardExecutionWorkflow(
+      { harnessDir: fixture.harness, caller: { sessionId: "active-coordinator", role: "coordinator", workflowId: WORKFLOW_ID } },
+      { workflowId: WORKFLOW_ID, reason: "cleanup", operationId: "cleanup-phase2-observation" },
+    );
+    await expect(readExecutionCleanupState({ harnessDir: fixture.harness }, WORKFLOW_ID)).rejects.toThrow();
+
+    host.setSnapshot(jobSnapshot([{ id: "job-1", type: "task", status: "running" }], []));
+    await host.emit("agent_end");
+    expect(host.messages).toEqual([]);
+    // The retained discard receipt proves the end, so the observation latches
+    // its retirement instead of noting a missing session every turn.
+    const recorded = host.entries.filter((entry) => entry.type === "custom" && entry.customType === PHASE2_CUSTOM_TYPE);
+    expect(recorded).toHaveLength(2);
+    expect(recorded[1]!.data).toMatchObject({ kind: "retire", workflowId: WORKFLOW_ID, status: "stopped" });
+    await host.emit("agent_end");
+    expect(host.messages).toEqual([]);
+
+    const checkpoint = await host.call({ operation: "checkpoint", reason: "result-settled", decision: "wait", note: "cleaned workflow" });
+    expect(checkpoint.isError).toBe(true);
+    expect(checkpoint.details.mstarPhase2?.code).toBe("phase2.workflow-retired");
+    expect(checkpoint.content[0]!.text).toContain("ended");
+
+    // The retired binding is history for the old id only: the newest bind
+    // supersedes it, so a different ACTIVE lifecycle is still adoptable.
+    const nextId = "wf-phase2-successor";
+    const store = { harnessDir: fixture.harness };
+    const nextSnapshot: WorkflowSnapshot = {
+      schema_version: 1,
+      id: nextId,
+      type: "plan",
+      status: "running",
+      phase: PHASE2_PHASE,
+      started_at: "2026-01-01T00:00:00.000Z",
+      updated_at: "2026-01-01T00:00:00.000Z",
+      plans: [{ id: "plan-successor", title: "plan-successor", file: "plans/plan-successor.md", status: "Todo" }],
+    };
+    const nextDomain = {
+      harnessDir: fixture.harness,
+      caller: { sessionId: "active-coordinator", role: "coordinator" as const, workflowId: nextId },
+    };
+    const created = await createExecutionWorkflow(nextDomain, {
+      entry: { id: nextId, type: "plan", started_at: nextSnapshot.started_at, dir: `workflows/${nextId}` },
+      snapshot: nextSnapshot,
+      expected: (await readExecutionState(store)).token,
+      operationId: "create-phase2-successor",
+    });
+    await bindExecutionSession(nextDomain, {
+      workflowId: nextId,
+      expected: created.data.workflows[0]!.workflowToken,
+      operationId: "bind-phase2-successor",
+    });
+    const rebound = await host.call({ operation: "bind", workflowId: nextId });
+    expect(rebound.isError).not.toBe(true);
+    expect(rebound.details.mstarPhase2).toMatchObject({ code: "bound", workflowId: nextId });
+  });
+
+  test("a stale discard receipt never retires a re-registered ACTIVE lifecycle", async () => {
+    const { fixture, domain } = await activeFixture({ closeable: true });
+    await mutateExecutionWorkflow(domain, {
+      workflowId: WORKFLOW_ID,
+      operationId: randomUUID(),
+      operation: { kind: "lifecycle", status: "stopped", reason: "first lifecycle ended" },
+    });
+    await discardExecutionWorkflow(
+      { harnessDir: fixture.harness, caller: { sessionId: "active-coordinator", role: "coordinator", workflowId: WORKFLOW_ID } },
+      { workflowId: WORKFLOW_ID, reason: "first cleanup", operationId: "discard-first-lifecycle" },
+    );
+
+    // The same id is registered again: the header now decides, so the older
+    // discard receipt must not report this ACTIVE lifecycle as ended.
+    const store = { harnessDir: fixture.harness };
+    const activeSnapshot: WorkflowSnapshot = {
+      schema_version: 1,
+      id: WORKFLOW_ID,
+      type: "plan",
+      status: "running",
+      phase: PHASE2_PHASE,
+      started_at: "2026-01-02T00:00:00.000Z",
+      updated_at: "2026-01-02T00:00:00.000Z",
+      plans: [{ id: PLAN_ID, title: PLAN_ID, file: `plans/${PLAN_ID}.md`, status: "Todo" }],
+    };
+    const created = await createExecutionWorkflow(domain, {
+      entry: { id: WORKFLOW_ID, type: "plan", started_at: activeSnapshot.started_at, dir: `workflows/${WORKFLOW_ID}` },
+      snapshot: activeSnapshot,
+      expected: (await readExecutionState(store)).token,
+      operationId: "recreate-phase2-workflow",
+    });
+    const bound = await bindExecutionSession(domain, {
+      workflowId: WORKFLOW_ID,
+      expected: created.data.workflows[0]!.workflowToken,
+      operationId: "rebind-phase2-coordinator",
+    });
+
+    const host = phase2Host(fixture.root);
+    host.entries.push({
+      type: "custom",
+      customType: PHASE2_CUSTOM_TYPE,
+      data: {
+        version: 2,
+        kind: "bind",
+        workflowId: WORKFLOW_ID,
+        hostSessionId: "active-coordinator",
+        executionBinding: { version: 1, harnessRoot: fixture.harness, session: { ...bound.data, epoch: bound.data.epoch + 1 } },
+      },
+    } as unknown as SessionEntry);
+
+    const checkpoint = await host.call({ operation: "checkpoint", reason: "before-wait", decision: "wait", note: "stale active binding" });
+    expect(checkpoint.details.mstarPhase2?.code).not.toBe("phase2.workflow-retired");
+    expect(["execution.session-unavailable", "store.stale-epoch"]).toContain(checkpoint.details.mstarPhase2?.code ?? "");
+    await host.emit("agent_end");
+    expect(JSON.stringify(host.messages)).toMatch(/execution\.session-unavailable|store\.stale-epoch/);
+    expect(JSON.stringify(host.messages)).not.toContain("phase2.workflow-retired");
   });
 
   test("an unknown workflow id still diagnoses and its bind refusal names the ACTIVE listing", async () => {
