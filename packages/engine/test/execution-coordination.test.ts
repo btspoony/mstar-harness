@@ -277,13 +277,6 @@ function coordinationOf(context: StoreContext, planId: string): Record<string, u
   return JSON.parse(storedCoordinationText(context, planId)) as Record<string, unknown>;
 }
 
-function receiptIdentities(context: StoreContext): Array<{ operationId: string; planId: unknown }> {
-  return rows(
-    context,
-    `select operation_id, plan_id from execution_operations where workflow_id = '${WORKFLOW_ID}' order by operation_id`,
-  ).map((row) => ({ operationId: String(row.operation_id), planId: row.plan_id }));
-}
-
 function storedOperationReceipts(context: StoreContext): string {
   const [row] = rows(
     context,
@@ -325,13 +318,6 @@ function storedReplaySurface(context: StoreContext, planId: string): Record<stri
     lease: storedLeaseText(context),
     receipts: storedOperationReceipts(context),
   };
-}
-
-/** The recorded completion block of a coordination view, or a failed assertion. */
-function completionOf2(coordination: { completion?: unknown } | null | undefined): Record<string, unknown> {
-  const completion = coordination?.completion;
-  if (completion === null || typeof completion !== "object") throw new Error("no recorded completion");
-  return completion as Record<string, unknown>;
 }
 
 /** Report-only QC/QA evidence: no source Git fields, the route's own shape. */
