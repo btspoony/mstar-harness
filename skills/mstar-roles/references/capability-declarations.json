@@ -234,6 +234,12 @@
       "triggers": [
         "harness-text"
       ]
+    },
+    "feedback-export": {
+      "roleId": "writing-specialist",
+      "triggers": [
+        "feedback-export"
+      ]
     }
   },
   "declarations": [
