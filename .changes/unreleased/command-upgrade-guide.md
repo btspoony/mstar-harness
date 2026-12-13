@@ -1,0 +1,11 @@
+---
+category: Added
+packages: root
+---
+
+- Added the **5.x → 6.x command map** to `INSTALL.md` (`#upgrading-from-5x`): each retired id beside its current form — `harness init`, `harness paths` (`--check`), `plan status|done|run`, `session run`, the `workflow` registration move to `plan run` / `iteration run`, `iteration run|next|push-check`, `review *` with `pr review post`, `audit report` / `audit scan <kind>`, `worktree verify` — with the pre-update rules (finish in-flight work on the 5.x CLI, stop sessions, take a recovery copy of the control store) and the read-only checks run after the update. Both root READMEs point at that section.
+- Removed retired command ids from the user-facing docs: `INSTALL.md`, `packages/opencode/README.md` and both `packages/dsh` READMEs now name `harness init` (not `harness scaffold`) and `mstar harness paths` (not `path resolve` or `path.resolve`), the native `mstar_plan_bind` tool (not `plan bind`), `mstar audit report` and the `report` / `scan` family actions (not `audit scaffold`), `plan status` / `plan done` / `workflow status` (not `plan show` / `plan complete` / `mstar status` / `roadmap show`), and `plan run` / `iteration run` (not `workflow register` / `workflow phase` / `iteration register`). The dsh pairing hashes are re-recorded.
+
+<!-- CN -->
+- `INSTALL.md` 新增 **5.x → 6.x 命令对照**（`#upgrading-from-5x`）：每个退役 id 旁列出当前形态——`harness init`、`harness paths`（`--check`）、`plan status|done|run`、`session run`、workflow 注册改由 `plan run` / `iteration run` 承担、`iteration run|next|push-check`、`review *` 配 `pr review post`、`audit report` / `audit scan <kind>`、`worktree verify`；并给出升级前规则（先用 5.x CLI 完成在途工作、停会话、为 control store 自备恢复副本）与升级后的只读检查。两份根 README 都指向该节。
+- 面向用户的文档移除退役命令 id：`INSTALL.md`、`packages/opencode/README.md` 与 `packages/dsh` 中英 README 现指 `harness init`（而非 `harness scaffold`）与 `mstar harness paths`（而非 `path resolve` / `path.resolve`）、原生 `mstar_plan_bind` 工具（而非 `plan bind`）、`mstar audit report` 与 `report` / `scan` 家族动作（而非 `audit scaffold`）、`plan status` / `plan done` / `workflow status`（而非 `plan show` / `plan complete` / `mstar status` / `roadmap show`）以及 `plan run` / `iteration run`（而非 `workflow register` / `workflow phase` / `iteration register`）。dsh 配对哈希已重新记录。

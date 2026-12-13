@@ -20,6 +20,23 @@ export type VersionSurface = {
 /** Default version locator when a surface omits `versionPath`. */
 export const DEFAULT_VERSION_PATH = "version";
 
+/** The host launchers must use their own release, not the registry default. */
+export const MCP_LAUNCHERS = [
+  ".codex-plugin/mcp.json", ".cursor-plugin/mcp.json", ".devin-plugin/plugin.json",
+  ".kimi-plugin/mcp.json", ".kimi-plugin/plugin.json", ".omp-plugin/mcp.json",
+  ".zcode-plugin/mcp.json", "mcp_config.json", "step.plugin.json",
+  "packages/omp/mcp.json", "packages/opencode/mcp.json", "packages/opencode-v2/mcp.json",
+  "packages/dsh/bundle/cordis.patch.yml",
+];
+
+export function pinMcpLauncher(text: string, version: string): string {
+  const spec = /(["'])@mstar-harness\/cli(?:@[^'"]+)?\1(?=\s*,\s*["']mcp["'])/g;
+  if (text.match(spec)?.length !== 1) {
+    throw new Error("Expected one @mstar-harness/cli package argument before mcp; restore the host launcher and retry.");
+  }
+  return text.replace(spec, `$1@mstar-harness/cli@${version}$1`);
+}
+
 /**
  * Read the version at a dotted locator path (`"a.b.0.c"`; array indices are
  * numeric segments). Returns `undefined` when any segment is missing or the

@@ -12,6 +12,7 @@ import { bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRe
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import { initializeStore, openStore, serializeExecutionValue, type ExecutionIdentity, type ExecutionSessionRef, type ExecutionToken } from "@mstar-harness/engine/kernel";
 import { registerMcpCommand } from "../src/mcp/command";
+import { readHarnessVersion } from "../src/utils";
 import { decodePayloadInputs, mapParserError, registerCliCommands, renderCommandContract, resolveCliSessionIdentity } from "../src/command-adapter";
 
 /** see packages/cli/src/command-adapter.ts (mapParserError): the catalogue-backed mapping. */
@@ -1301,7 +1302,7 @@ describe("opencode adapter — generation selection", () => {
     const logSpy = spyOn(console, "log");
     try {
       const updated = await mutate({}, {}, { dryRun: false, probeRunner: runnerV2 });
-      expect(updated.plugins).toContain("@mstar-harness/opencode-v2@latest");
+      expect(updated.plugins).toContain(`@mstar-harness/opencode-v2@${readHarnessVersion()}`);
       expect(logSpy.mock.calls.map((call) => call.join(" ")).some((line) => line.includes("Generation: v2") && line.includes("probe"))).toBe(true);
     } finally {
       logSpy.mockRestore();
@@ -1324,7 +1325,7 @@ describe("opencode adapter — generation selection", () => {
     try {
       const existing = { plugins: ["@mstar-harness/opencode-v2@latest"] };
       const updated = await mutate(structuredClone(existing), {}, { dryRun: false, generation: "v1", probeRunner: runnerV2 });
-      expect(updated.plugin).toContain("@mstar-harness/opencode@latest");
+      expect(updated.plugin).toContain(`@mstar-harness/opencode@${readHarnessVersion()}`);
       expect(updated.plugins).toEqual(["@mstar-harness/opencode-v2@latest"]);
       expect(warnSpy.mock.calls.map((call) => call.join(" ")).some((line) => line.includes("v2") && line.includes("v1"))).toBe(true);
     } finally {
@@ -1364,7 +1365,7 @@ describe("opencode adapter — generation selection", () => {
     const logSpy = spyOn(console, "log");
     try {
       const updated = await mutate({ plugin: ["@mstar-harness/opencode@latest"] }, {}, { dryRun: true });
-      expect(updated.plugin).toContain("@mstar-harness/opencode@latest");
+      expect(updated.plugin).toContain(`@mstar-harness/opencode@${readHarnessVersion()}`);
       expect(updated.plugins).toBeUndefined(); // the other generation's key is never touched, even in preview
       const lines = logSpy.mock.calls.map((call) => call.join(" "));
       expect(lines.some((line) => line.includes("Generation: v1") && line.includes("config markers"))).toBe(true);
@@ -1389,6 +1390,16 @@ describe("opencode adapter — generation selection", () => {
     expect(opencodeAdapter.validateConfig!(brokenV2Surface, opts).length).toBeGreaterThan(0);
   });
 
+  test.each(["v1", "v2"] as const)("%s upgrades an unversioned server to the selected plugin release", async (generation) => {
+    const pluginVersion = "8.0.0-alpha.3";
+    const server = { type: "local", command: ["npx", "@mstar-harness/cli", "mcp"], enabled: false };
+    const rows = { "morning-star": server };
+    const written = await mutate({ mcp: generation === "v1" ? rows : { servers: rows } }, {}, { generation, pluginVersion });
+    expect(written[generation === "v1" ? "plugin" : "plugins"]).toContain(`@mstar-harness/opencode${generation === "v1" ? "" : "-v2"}@${pluginVersion}`);
+    expect(server.command).toContain(`@mstar-harness/cli@${pluginVersion}`);
+    expect(server.enabled).toBe(false);
+  });
+
   test("the seeded MCP server command is a copy: mutating a written entry leaves later writes intact", async () => {
     const readSeededCommand = async (): Promise<unknown> => {
       const written = await mutate({}, {}, { dryRun: false, generation: "v2", probeRunner: runnerV2 });
@@ -1398,7 +1409,7 @@ describe("opencode adapter — generation selection", () => {
     };
     const command = await readSeededCommand();
     (command as string[]).push("--injected");
-    expect(await readSeededCommand()).toEqual(["npx", "@mstar-harness/cli", "mcp"]);
+    expect(await readSeededCommand()).toEqual(["npx", "-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp"]);
   });
 
   test("an invalid --opencode-generation value refuses naming the flag before any probe", async () => {
@@ -1438,11 +1449,12 @@ describe("opencode adapter — generation selection", () => {
     expect(plugins[2]).toBe("last-unrelated");
     expect(plugins).toHaveLength(4);
     const owned = plugins.filter((item) => JSON.stringify(item).includes("@mstar-harness/opencode-v2"));
-    expect(owned).toEqual(["@mstar-harness/opencode-v2@latest"]);
+    expect(owned).toEqual([`@mstar-harness/opencode-v2@${readHarnessVersion()}`]);
     expect(once.$schema).toBe("https://example.invalid/user-pinned.json");
     const servers = recordValue(recordValue(once, "mcp"), "servers");
     const morningStar = recordValue(servers, "morning-star");
     expect(recordValue(morningStar, "custom")).toBe(true);
+    expect(recordValue(morningStar, "command")).toContain(`@mstar-harness/cli@${readHarnessVersion()}`);
     expect(recordValue(servers, "other-server")).toEqual({ type: "local", command: ["other"] });
     expect(recordValue(recordValue(once, "agents"), "custom-role")).toEqual({ model: "custom-model", extra: 1 });
   });
@@ -1468,7 +1480,7 @@ describe("opencode adapter — generation selection", () => {
       "repeat",
       { package: "@some/pkg", options: { enabled: true } },
       "tail ",
-      "@mstar-harness/opencode@latest",
+      `@mstar-harness/opencode@${readHarnessVersion()}`,
     ]);
   });
 
@@ -1481,13 +1493,13 @@ describe("opencode adapter — generation selection", () => {
     const updated = await mutate(structuredClone(v1Config), {}, { dryRun: false, generation: "v2", probeRunner: runnerV2 });
     expect(updated.plugin).toEqual(v1Config.plugin);
     expect(updated.agent).toEqual(v1Config.agent);
-    expect(updated.plugins).toContain("@mstar-harness/opencode-v2@latest");
+    expect(updated.plugins).toContain(`@mstar-harness/opencode-v2@${readHarnessVersion()}`);
 
     const v2Config = { plugins: ["@mstar-harness/opencode-v2@latest"], agents: { pm: { model: "keep" } } };
     const back = await mutate(structuredClone(v2Config), {}, { dryRun: false, generation: "v1", probeRunner: runnerV1 });
     expect(back.plugins).toEqual(v2Config.plugins);
     expect(back.agents).toEqual(v2Config.agents);
-    expect(back.plugin).toContain("@mstar-harness/opencode@latest");
+    expect(back.plugin).toContain(`@mstar-harness/opencode@${readHarnessVersion()}`);
   });
 
   test("plural agents.<role>.model assignments apply only when caller-supplied", async () => {
@@ -1500,10 +1512,13 @@ describe("opencode adapter — generation selection", () => {
   test("a dual-host config summarizes per generation instead of degrading to the unresolved annotation", () => {
     const logSpy = spyOn(console, "log");
     try {
-      opencodeAdapter.printPostSetupSummary!({ plugin: ["@mstar-harness/opencode@latest"], plugins: ["@mstar-harness/opencode-v2@latest"] });
+      const v1 = "@mstar-harness/opencode@8.0.0-alpha.3";
+      const v2 = "@mstar-harness/opencode-v2@latest";
+      opencodeAdapter.printPostSetupSummary!({ plugin: [{ package: "@mstar-harness/opencode@latest" }, v1], plugins: [{ package: v2 }] });
       const lines = logSpy.mock.calls.map((call) => call.join(" "));
       expect(lines.some((line) => line.startsWith("[v1] Schema:"))).toBe(true);
-      expect(lines.some((line) => line.startsWith("[v2] Plugin:"))).toBe(true);
+      expect(lines).toContain(`[v1] Plugin: ${v1}`);
+      expect(lines).toContain(`[v2] Plugin: ${v2}`);
       expect(lines.some((line) => line.includes("unresolved"))).toBe(false);
     } finally {
       logSpy.mockRestore();
@@ -1712,9 +1727,9 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     expect(result.stderr).toBe("");
     expect(result.exitCode).toBe(0);
     const config = JSON.parse(readFileSync(join(root, "opencode.json"), "utf8")) as Record<string, unknown>;
-    expect(Array.isArray(config.plugins) && config.plugins.includes("@mstar-harness/opencode-v2@latest")).toBe(true);
+    expect(Array.isArray(config.plugins) && config.plugins.includes(`@mstar-harness/opencode-v2@${readHarnessVersion()}`)).toBe(true);
     const servers = recordValue(recordValue(config, "mcp"), "servers");
-    expect(recordValue(servers, "morning-star")).toEqual({ type: "local", command: ["npx", "@mstar-harness/cli", "mcp"] });
+    expect(recordValue(servers, "morning-star")).toEqual({ type: "local", command: ["npx", "-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp"] });
     expect(config.plugin).toBeUndefined();
   });
 

@@ -37,7 +37,7 @@ node node_modules/@mstar-harness/cli/dist/mstar-harness.js init
 
 `init` never prompts, so `--yes` is optional: it only suppresses the `Scope not provided; defaulting to project` notice.
 
-`init` reads and writes no `.gitignore`: host-specific install paths (`.cursor/plugins/morning-star-harness`, `.codex/agents/*.toml`, `.agents/skills/<name>`, `.zcode/plugin-checkout`) stay untracked until you ignore them yourself. Add the entries you want by hand, or run `npx @mstar-harness/cli harness scaffold` to append the canonical `.mstar/` harness snippet.
+`init` reads and writes no `.gitignore`: host-specific install paths (`.cursor/plugins/morning-star-harness`, `.codex/agents/*.toml`, `.agents/skills/<name>`, `.zcode/plugin-checkout`) stay untracked until you ignore them yourself. Add the entries you want by hand, or run `npx @mstar-harness/cli harness init` to create the harness tree and append the canonical `.mstar/` snippet.
 
 The native command installs the plugin only and bypasses this CLI entirely — use it when `init` is blocked. Run `npx @mstar-harness/cli@latest init …` when the CLI that runs must itself be the newest release. The published binary is `mstar-harness`; the short alias `mstar` exists only where this package is installed, and an unrelated npm package claims the same name — use the long form when in doubt.
 
@@ -355,21 +355,21 @@ Or re-run `npx @mstar-harness/cli init --target cursor --scope global`.
 
 ## Installing the MCP tools
 
-All supported hosts launch the CLI with `npx @mstar-harness/cli mcp`: host-native configs (Devin declares its map inline in the plugin manifest; OpenCode injects it through the plugin `config` hook) or DSH's shipped Cordis profile row (see the dsh row below). The published bin is a Node-shebang entry, so the runner executes it on the Node already on PATH and needs **Node >=24.18.0** ([Prerequisites](#prerequisites)).
+Managed MCP launchers use the plugin release, `npx -y @mstar-harness/cli@<version> mcp`: host-native configs (Devin declares its map inline in the plugin manifest; OpenCode injects it through the plugin `config` hook) or DSH's shipped Cordis profile row (see the dsh row below). The published bin is a Node-shebang entry, so the runner executes it on the Node already on PATH and needs **Node >=24.18.0** ([Prerequisites](#prerequisites)).
 
 | Host | Native install | MCP configuration |
 |------|----------------|-------------------|
-| omp | `omp plugin install @mstar-harness/omp` (or `npx @mstar-harness/cli init --target omp --scope global`) | Plugin `mcp.json` runs `command: "npx"` with args `["@mstar-harness/cli", "mcp"]`. |
+| omp | `omp plugin install @mstar-harness/omp` (or `npx @mstar-harness/cli init --target omp --scope global`) | Plugin `mcp.json` runs `command: "npx"` with args `["-y", "@mstar-harness/cli@<version>", "mcp", "--trust-caller-session-id"]`. |
 | OpenCode | Install `@mstar-harness/opencode` using the OpenCode plugin entry in `opencode.json` (see [OpenCode manual install](#opencode)). | The plugin dynamically injects the official `mcp` config from its `config` hook; `packages/opencode/mcp.json` is the matching template, not a separate static config requirement. Supported `@opencode-ai/plugin` pin: **1.19.6**. |
-| dsh | `dsh plugin --profile web add @mstar-harness/dsh` (or `npx @mstar-harness/cli init --target dsh`). The optional `dsh-llm-fallbacks` plugin is separate. | DSH ships a Cordis profile row (`mstar-mcp`, server name `mstar`) that launches `npx -y @mstar-harness/cli mcp` through the `@deepseek-ai/dsh-mcp-client` bridge plugin; the row is inert unless that plugin is installed in the profile (`dsh plugin --profile web add @deepseek-ai/dsh-mcp-client`). |
-| Cursor | Install the Morning Star plugin (see [Cursor](#cursor)). | `.cursor-plugin/mcp.json` runs `command: "npx"` with args `["@mstar-harness/cli", "mcp"]`. |
-| Codex | `codex plugin marketplace add btspoony/mstar-harness --ref main`, then `codex plugin add morning-star-harness@mstar-repo` (or use `init --target codex`). | `.codex-plugin/mcp.json` runs `command: "npx"` with args `["@mstar-harness/cli", "mcp"]`. |
-| Kimi | Kimi TUI: `/plugins install https://github.com/btspoony/mstar-harness`, then `/plugins reload`. | `.kimi-plugin/mcp.json` runs `command: "npx"` with args `["@mstar-harness/cli", "mcp"]`. |
-| StepCode | `/plugin marketplace add btspoony/mstar-harness`, then `/plugin install morning-star-harness`; restart StepCode. | `step.plugin.json` declares `mcpServers.morning-star` with `command: "npx"` and args `["@mstar-harness/cli", "mcp"]`; verify with `/mcp`. |
-| Devin | Web Customize > Plugins: add `btspoony/mstar-harness`, or `devin plugins install btspoony/mstar-harness`. | `.devin-plugin/plugin.json` inline `mcpServers` runs `npx @mstar-harness/cli mcp`. |
-| ZCode | Install **morning-star-harness** from the `mstar-local` marketplace (see [ZCode](#zcode)). | `.zcode-plugin/mcp.json` runs `command: "npx"` with args `["@mstar-harness/cli", "mcp"]`. |
+| dsh | `dsh plugin --profile web add @mstar-harness/dsh` (or `npx @mstar-harness/cli init --target dsh`). The optional `dsh-llm-fallbacks` plugin is separate. | DSH ships a Cordis profile row (`mstar-mcp`, server name `mstar`) that launches `npx -y @mstar-harness/cli@<version> mcp` through the `@deepseek-ai/dsh-mcp-client` bridge plugin; the row is inert unless that plugin is installed in the profile (`dsh plugin --profile web add @deepseek-ai/dsh-mcp-client`). |
+| Cursor | Install the Morning Star plugin (see [Cursor](#cursor)). | `.cursor-plugin/mcp.json` runs `command: "npx"` with args `["-y", "@mstar-harness/cli@<version>", "mcp"]`. |
+| Codex | `codex plugin marketplace add btspoony/mstar-harness --ref main`, then `codex plugin add morning-star-harness@mstar-repo` (or use `init --target codex`). | `.codex-plugin/mcp.json` runs `command: "npx"` with args `["-y", "@mstar-harness/cli@<version>", "mcp"]`. |
+| Kimi | Kimi TUI: `/plugins install https://github.com/btspoony/mstar-harness`, then `/plugins reload`. | `.kimi-plugin/mcp.json` runs `command: "npx"` with args `["-y", "@mstar-harness/cli@<version>", "mcp"]`. |
+| StepCode | `/plugin marketplace add btspoony/mstar-harness`, then `/plugin install morning-star-harness`; restart StepCode. | `step.plugin.json` declares `mcpServers.morning-star` with `command: "npx"` and args `["-y", "@mstar-harness/cli@<version>", "mcp"]`; verify with `/mcp`. |
+| Devin | Web Customize > Plugins: add `btspoony/mstar-harness`, or `devin plugins install btspoony/mstar-harness`. | `.devin-plugin/plugin.json` inline `mcpServers` runs `npx -y @mstar-harness/cli@<version> mcp`. |
+| ZCode | Install **morning-star-harness** from the `mstar-local` marketplace (see [ZCode](#zcode)). | `.zcode-plugin/mcp.json` runs `command: "npx"` with args `["-y", "@mstar-harness/cli@<version>", "mcp"]`. |
 | Qoder | Install the ZIP as described in [Qoder](#qoder). | The packaged `.qoder-plugin/mcp.json` launches the CLI version matching the ZIP through `npx`. |
-| Antigravity CLI (`agy`) | `agy plugin install https://github.com/btspoony/mstar-harness` (or `npx @mstar-harness/cli init --target agy`). | Root `mcp_config.json` (active with plugin) or `agy mcp add morning-star npx @mstar-harness/cli mcp` (`~/.gemini/config/mcp_config.json`). |
+| Antigravity CLI (`agy`) | `agy plugin install https://github.com/btspoony/mstar-harness` (or `npx @mstar-harness/cli init --target agy`). | Root `mcp_config.json` (active with plugin) or `agy mcp add morning-star npx -y @mstar-harness/cli@<version> mcp` (`~/.gemini/config/mcp_config.json`). |
 
 There is no separate MCP package, committed per-host stdio bundle, or native bridge.
 
@@ -613,6 +613,15 @@ npx @mstar-harness/cli plugin validate --root ~/.mstar/harness
 
 4. **Project knowledge** — bootstrap or refresh via the `mstar-knowledge` skill (`references/project-knowledge-bootstrap.md`), not a separate install step.
 
+## Plugin newer than CLI
+
+If `doctor` reports a newer plugin, compare the installed version with the published CLI versions. `latest` can point to a different release, especially during alpha testing. Before crossing a major version, stop writers and take a verified recovery copy: follow the [combined-store preflight](docs/migration-5.0.md#before-you-start) for 3.x or 4.x, or [Upgrading from 5.x](#upgrading-from-5x) for 5.x.
+
+- **Published version:** set `VERSION` to the exact plugin version and run `npm view "@mstar-harness/cli@$VERSION" version`. If it matches, run `npm i -g "@mstar-harness/cli@$VERSION"` or use `npx -y "@mstar-harness/cli@$VERSION"` without changing the global install.
+- **Unpublished checkout:** from that same source tree, run `bun install --frozen-lockfile`, then `bun run engine:build && bun run judgment:build && bun run ui:build && bun run cli:build`. Use `node packages/cli/dist/mstar-harness.js` for local CLI commands. This does not publish a package for `npx` or change the host's MCP launcher. To use the packaged launcher, install both halves at one published version using the host instructions above; for omp, set `VERSION` to that release and run `npx -y "@mstar-harness/cli@$VERSION" init --target omp --scope global --no-global-cli`.
+
+Restart the host and run `doctor --target <host>` with the matching CLI and the installed scope.
+
 ## Upgrading from 3.x
 
 4.x removes the **plan-PM product route** and replaces it with the ordinary workflow-coordinator route. Two operator habits change:
@@ -629,8 +638,8 @@ npx @mstar-harness/cli plugin validate --root ~/.mstar/harness
 | Cursor | the plugin checkout at `~/.cursor/plugins/local/morning-star-harness` (global) or `.cursor/plugins/morning-star-harness` (project) | re-run `npx @mstar-harness/cli init --target cursor --scope <global\|project>` — its adapter `git pull --ff-only`s that checkout — or pull it yourself: `git -C <checkout> pull --ff-only` |
 | Codex | the shared `~/.mstar/harness` checkout (the agent `.toml` source, which `init` does **not** pull) and codex's own marketplace snapshot | `git -C ~/.mstar/harness pull --ff-only`, then `codex plugin marketplace upgrade`, then `codex plugin add morning-star-harness@mstar-repo`, then re-run `npx @mstar-harness/cli init --target codex --scope <global\|project>` to re-copy the agent files — re-running `init` alone keeps the old sources ([Codex: agent files](#codex-agent-files)) |
 | ZCode | the plugin copy installed from the `mstar-local` marketplace (a 3.x snapshot) | re-run `npx @mstar-harness/cli init --target zcode` to rewrite the marketplace catalogs, then reinstall **morning-star-harness** in ZCode (**Settings → Plugin Management → Discover**); ZCode refreshes a `github`-source marketplace itself |
-| omp | the linked `~/.mstar/harness` tree: `init` pulls that checkout and re-links `packages/omp`, but runs the build only when `packages/omp/plugin.json` is **absent** (`adapters/omp.ts:110-132`), so an existing linked 3.x tree keeps its old generated `dist`/mirrors | `git -C ~/.mstar/harness pull --ff-only`, then rebuild that checkout in place with the repository's development toolchain ([`packages/omp/README.md`](packages/omp/README.md) → Maintainers / local checkouts) — then `npx @mstar-harness/cli init --target omp` (or `omp plugin link ~/.mstar/harness/packages/omp`); `omp plugin install @mstar-harness/omp` installs the published package instead |
-| OpenCode | the config row `@mstar-harness/opencode@latest`, resolved by the host at load | re-run `npx @mstar-harness/cli init --target opencode`, then restart OpenCode |
+| omp | published `@mstar-harness/omp` package (replaces a maintainer link) | run `npx -y @mstar-harness/cli@latest init --target omp --scope global`, then restart omp |
+| OpenCode | versioned plugin entry and managed MCP command | run `npx -y @mstar-harness/cli@latest init --target opencode` in the installed scope, then restart OpenCode |
 | dsh | the profile row installed at the 3.x version | re-run `npx @mstar-harness/cli init --target dsh`: the adapter now pins both rows to the version the run selected and re-adds a row whose installed version differs, so the 3.x row is realigned instead of reported `skipped-existing`. To do it by hand: `dsh plugin --profile web add @mstar-harness/dsh@<selected version>`, and the same for `dsh-llm-fallbacks@<pinned>` if that row has drifted |
 | Kimi | the managed copy under `$KIMI_CODE_HOME/plugins/managed/` | in the Kimi TUI: `/plugins install https://github.com/btspoony/mstar-harness`, then `/plugins reload` |
 | Antigravity CLI (`agy`) | `~/.gemini/config/plugins/morning-star-harness` | `npx @mstar-harness/cli init --target agy --scope <global\|project>` (or `agy plugin install https://github.com/btspoony/mstar-harness`), then start a new `agy` session |
@@ -648,6 +657,36 @@ The complete list of 4.x entry changes is the release's entry in [CHANGELOG.md](
 A combined store at an earlier generation (the last 4.9.x CLI refuses it only after the fence; the current CLI refuses it before) is not published by this build at all. Use the bridge line — published `5.0.0`, `5.0.1` or `5.1.0` — for the upgrade and the cutover, then this build to adopt and upgrade the lane, and finish with `store init` — plain when no file-era input remains, otherwise `store init --discard-legacy`, which retires the remaining inputs beside the published lane: [the versioned runbook](docs/migration-5.0.md#bridge-from-a-legacy-combined-store).
 
 Step-by-step guide, including remote binding, rebind, backup and restore, and the recovery path for the refusal classes the migration can produce: [docs/migration-5.0.md](docs/migration-5.0.md).
+
+## Upgrading from 5.x
+
+For a prerelease, use **one exact published version** instead of `latest` for the CLI and each plugin. After completing the shutdown and backup below, set `VERSION` to the desired release. For example, for omp:
+
+```bash
+npx -y "@mstar-harness/cli@$VERSION" init --target omp --scope global --no-global-cli
+npx -y "@mstar-harness/cli@$VERSION" doctor --target omp
+```
+
+Restart the host. `--no-global-cli` leaves the global CLI untouched: keep using the explicit version for subsequent commands. For OpenCode, select the installed scope and generation, and update any custom MCP override yourself. Do not use a 5.x installer to select a prerelease.
+
+6.0 removes the command ids the object-first cutover superseded; an old invocation is refused as an unknown command (exit `2`, `command.invalid-input`), and no alias keeps it working. Finish in-flight plans, iterations and sessions on the 5.x CLI before you update — continuing a row across the update is not verified by this release. Then stop every host session and take your own recovery copy of the control checkout's `{HARNESS_DIR}/store.db`: the consistent-copy rules, and the narrower scope of `store backup --out` (the verified image of one `ACTIVE` collaboration lane) with its `store collaboration restore`, are in [Backup and restore](docs/migration-5.0.md#backup-and-restore). Update the CLI, move each host's plugin copy with the per-host refresh in [Upgrading from 3.x](#upgrading-from-3x), then start the host again.
+
+| Retired (5.x) | Current (6.x) |
+| --- | --- |
+| `harness scaffold` | `harness init` |
+| `path resolve` / `path check` | `harness paths` / `harness paths --check` |
+| `plan show` / `plan complete` / `plan bind` | `plan status` / `plan done` / `plan run` |
+| `session recover` | `session run` |
+| `workflow register` | `plan run` for one plan, `iteration run` for an iteration |
+| `workflow phase` / `workflow execution-policy` | phase writes ride `iteration run --operation`; the policy is declared in the compass |
+| `iteration register` / `iteration gate` / `iteration push-cadence` | `iteration run` / `iteration next` / `iteration push-check` |
+| `pr-review <…>` | `review seats` / `run` / `prepare` / `size` / `tally` / `verify`, and `pr review post` to publish a prepared review |
+| `audit scaffold` / `audit secret-scan` / `audit supply-chain` | `audit report` / `audit scan secret-scan` / `audit scan supply-chain` |
+| `worktree check` | `worktree verify` |
+
+The retired `status` backlog and archive routes have no replacement verb: issues, milestones and projects are read and written through the `issue`, `milestone` and `project` families, and `mstar-harness schema --family <name>` prints any family's current actions.
+
+Verify read-only before writing anything: `mstar-harness harness paths --check`, `plan status --plan <id>`, `workflow status --workflow <id>`, `iteration next --iteration <id>`, `doctor --target <host>`, and `schema --family <name>` or `schema --command <id>` for a family's current actions and fields. Keep the recovery copy until those reads answer for the rows you care about. If one of them refuses, stop there, capture the refusal with `mstar-harness report`, and restore your own copy with every writer stopped rather than editing the store by hand. A running host keeps the code it loaded until you restart it.
 
 ## Report command
 

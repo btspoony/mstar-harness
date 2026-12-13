@@ -13,7 +13,7 @@
 # the profile layer still wins when a deployment wants a different mirror.
 #
 # The `mstar-mcp` row launches the host-neutral MCP server
-# (`npx @mstar-harness/cli mcp`, stdio) through Cordis's `mcp-client` bridge.
+# (`npx -y @mstar-harness/cli@<version> mcp`, stdio) through Cordis's `mcp-client` bridge.
 # It requires that bridge package in the profile's dependencies
 # (`dsh plugin --profile web add @deepseek-ai/dsh-mcp-client`); app-boot
 # tolerates the row failing to load without it, in which case no mstar MCP
@@ -41,10 +41,10 @@
 # `harness` selector, which must be the fixed `<main worktree>/.mstar`; that
 # selector is REQUIRED, so a caller cannot forget it, and the resolved root
 # also anchors the invocation workspace at its parent (so a command that
-# derives paths from its cwd — e.g. `audit.scaffold` deriving `{REVIEW_DIR}` —
+# derives paths from its cwd — e.g. `audit.report` deriving `{REVIEW_DIR}` —
 # writes under that harness, not the launch cwd). Commands that read no root
-# (`schema`, `path.resolve`, `host.*`, `doctor`, the read-only validators) and
-# `harness.scaffold` run with a null root; any other call is refused with the
+# (`schema`, `harness.paths`, `host.*`, `doctor`, the read-only validators) and
+# `harness.init` run with a null root; any other call is refused with the
 # cause and the recovery (`mcp.control-root-unresolved`). The shipped row declares no root; an
 # override restates the row's whole `config`, including the `args` list.
 #
@@ -72,4 +72,4 @@
         serverName: mstar
         transport: stdio
         command: npx
-        args: ['-y', '@mstar-harness/cli', 'mcp', '--trust-caller-session-id']
+        args: ['-y', '@mstar-harness/cli@5.6.0', 'mcp', '--trust-caller-session-id']

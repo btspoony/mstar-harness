@@ -22,7 +22,9 @@ describe("StepCode plugin manifest", () => {
     expect(manifest.entry).toBeUndefined();
 
     const servers = manifest.mcpServers as Record<string, { command?: string; args?: string[] }>;
-    expect(servers["morning-star"]).toEqual({ command: "npx", args: ["@mstar-harness/cli", "mcp"] });
+    expect(servers["morning-star"].command).toBe("npx");
+    expect(servers["morning-star"].args).toContain(`@mstar-harness/cli@${version}`);
+    expect(servers["morning-star"].args).toContain("mcp");
     for (const directory of ["skills", "agents", "commands"]) {
       expect(existsSync(new URL(`${directory}/`, root))).toBe(true);
     }

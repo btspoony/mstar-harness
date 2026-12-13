@@ -155,7 +155,7 @@ describe("omp host presence at init", () => {
     const dryRunNotes = preview?.notes.join("\n") ?? "";
     expect(dryRunNotes).toContain("presence is unchecked under --dry-run (would-run preview)");
     expect(dryRunNotes).not.toContain("omp CLI not found on PATH");
-    expect(dryRunNotes).toContain("Would run: omp plugin link");
+    expect(dryRunNotes).toContain("Would run: omp plugin install @mstar-harness/omp@");
     expect(existsSync(path.join(home, ".mstar", "harness"))).toBe(false);
     expect(existsSync(path.join(root, ".gitignore"))).toBe(false);
   });
@@ -272,7 +272,7 @@ describe("repo-built CLI host-presence smoke", () => {
       agy: "https://antigravity.google",
     };
     const previewLine = {
-      omp: "Would run: omp plugin link",
+      omp: "Would run: omp plugin install @mstar-harness/omp@",
       codex: "Would run: codex plugin marketplace add",
       dsh: "Would run: dsh plugin",
       cursor: "Would clone",

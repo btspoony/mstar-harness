@@ -20,7 +20,7 @@ Task category、`@explore` 边界、可追踪清单与 Durable Roadmap Gate → 
 
 - 全局 CLI 与已安装的宿主插件**独立升级**；版本漂移是已知故障源（skills/commands 与 CLI 预期不再匹配）。
 - 检查：`mstar-harness doctor --target <host>`（各宿主 target 名 = `mstar-host` 检测表中该宿主的 id；已实现的宿主以 `mstar-host` 与 CLI `--help` 为准）。
-- **CLI 较新** → 提示用户更新宿主插件；**插件较新** → 提示用户更新全局 CLI（`npm i -g @mstar-harness/cli@latest`）。
+- **CLI 较新** → 提示用户将宿主插件更新到同版；**插件较新** → 已发布时用 `npm i -g @mstar-harness/cli@<installed>` 安装与插件同版的 CLI；未发布时用同一源码树构建的 CLI，或将两者都换到同一已发布版本。
 - 触发纪律：harness 行为异常/疑似过期、已知新版本发布后、或用户要求时运行——**不是**每个会话都跑。
 
 ## Verification boundaries

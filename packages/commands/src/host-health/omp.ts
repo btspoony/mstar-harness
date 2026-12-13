@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { ompEntryVersion } from "./plugin-version-alignment.js";
 
 const PACKAGE_NAMES: Record<string, true> = {
   "morning-star": true,
@@ -49,7 +50,7 @@ export function findInstalledPlugin(plugins: Array<Record<string, unknown>>) {
   return plugins.find(isMorningStarPluginEntry);
 }
 
-function validatePluginTree(pluginRoot: string, installed = false): string[] {
+function validatePluginTree(pluginRoot: string): string[] {
   const errors: string[] = [];
   const markerPath = path.join(pluginRoot, "plugin.json");
   if (!fs.existsSync(markerPath)) errors.push(`Missing omp plugin marker: ${markerPath}`);
@@ -61,7 +62,7 @@ function validatePluginTree(pluginRoot: string, installed = false): string[] {
     const commandPath = path.join(pluginRoot, "commands", `${command}.md`);
     if (!fs.existsSync(commandPath)) errors.push(`Missing command: ${commandPath}`);
   }
-  const identityExtension = path.join(pluginRoot, ...(installed ? ["extensions", "mcp-identity.js"] : ["src", "extensions", "mcp-identity.ts"]));
+  const identityExtension = path.join(pluginRoot, "extensions", "mcp-identity.js");
   if (!fs.existsSync(identityExtension)) {
     errors.push(
       `Missing omp MCP session identity injection extension: ${identityExtension}. Update @mstar-harness/omp and enable its mcp-identity extension; ACTIVE workflow registration requires the host to supply sessionId on each MCP call.`,
@@ -88,19 +89,21 @@ export type OmpDoctorInput = {
   scope: "global" | "project";
   ompAvailable: boolean;
   installedPlugins: Array<Record<string, unknown>>;
-  localHarnessRepoErrors: string[];
+  cliVersion: string | null;
 };
 
 
 /** Assemble read-only omp doctor findings from host artifacts and CLI probe results. */
 export function diagnoseOmpHost(input: OmpDoctorInput): { location: string; errors: string[] } {
-  const errors = [...input.localHarnessRepoErrors];
+  const errors: string[] = [];
   const installed = findInstalledPlugin(input.installedPlugins);
-  if (installed === undefined) {
-    errors.push(...validatePluginTree(path.join(input.harnessRepoPath, "packages", "omp")));
-  } else if (typeof installed.path === "string" && installed.path.trim() !== "") {
-    errors.push(...validatePluginTree(path.resolve(installed.path), true));
-  } else {
+  if (installed && typeof installed.path === "string" && installed.path.trim() !== "") {
+    errors.push(...validatePluginTree(path.resolve(installed.path)));
+    const version = ompEntryVersion(installed);
+    if (input.cliVersion && version !== input.cliVersion) {
+      errors.push(`omp plugin ${version ?? "(unknown version)"} does not match CLI ${input.cliVersion}. Run npx @mstar-harness/cli@${input.cliVersion} init --target omp --scope global --no-global-cli and restart omp.`);
+    }
+  } else if (installed) {
     errors.push("Morning Star omp plugin is listed as installed but has no usable path; verify `omp plugin list` or reinstall the plugin.");
   }
 
@@ -116,5 +119,5 @@ export function diagnoseOmpHost(input: OmpDoctorInput): { location: string; erro
     }
   }
 
-  return { location: input.harnessRepoPath, errors };
+  return { location: typeof installed?.path === "string" ? installed.path : input.harnessRepoPath, errors };
 }

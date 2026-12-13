@@ -69,7 +69,7 @@ Install through the host's native plugin manager, or this CLI's `init` flow wher
   - CLI: `npx @mstar-harness/cli init --target agy --scope project`
   - Native: `agy plugin install https://github.com/btspoony/mstar-harness`
 
-Upgrading an existing 4.x install is a reviewed cutover, not an installer step; follow [`docs/migration-5.0.md`](docs/migration-5.0.md).
+Upgrading an existing 4.x install is a reviewed cutover, not an installer step; follow [`docs/migration-5.0.md`](docs/migration-5.0.md). A 5.x install upgrades by finishing in-flight work first; the old-to-new command map and the checks around the update are in [Upgrading from 5.x](INSTALL.md#upgrading-from-5x).
 
 ## Use
 

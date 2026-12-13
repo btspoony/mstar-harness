@@ -8,16 +8,14 @@ Install this package with `omp plugin install` — it bundles the engine **inlin
 
 ```bash
 omp plugin install @mstar-harness/omp
-# project scope:
-omp plugin install @mstar-harness/omp --scope project
 ```
 
 Restart / new session to pick up skills, commands, and agents.
 
-Or use the installer CLI:
+Or use the installer CLI. It installs the published plugin for the selected CLI release, replacing a local link. For a prerelease, specify the exact CLI version and pass `--no-global-cli`:
 
 ```bash
-npx @mstar-harness/cli init --target omp
+npx -y "@mstar-harness/cli@$VERSION" init --target omp --scope global --no-global-cli
 ```
 
 Maintainers / local checkouts: `omp plugin link /path/to/mstar-harness/packages/omp` — the linked package tree needs a local build first (`bun install && bun run engine:build && bun run --cwd packages/omp build`; the linked tree resolves the engine via the workspace member, whose `dist/` is gitignored). Linking the repo root no longer provides the runtime gates; those are built into this package. The stdio MCP server now launches through the CLI `mcp` subcommand, not an OMP-native bridge.
@@ -29,12 +27,12 @@ Maintainers / local checkouts: `omp plugin link /path/to/mstar-harness/packages/
 | `hooks/pre/mstar-gates.js` | `tool_call` pre-hook — blocking enforcement gate for harness coordination-document writes and task dispatches. Its issue-authority refusals are **unconditional** in every enforcement mode: a direct write to `{HARNESS_DIR}/store.db` (`-wal`/`-shm` included), a write to a retired project register while the store is the active authority, and an unreadable authority (below-floor runtime, missing `node:sqlite`, corrupt or busy store — fails closed) |
 | `extensions/model-handoff.js` | Coordinator model-handoff extension (native opt-in settings `modelHandoff` / `handoffTarget`, tool `mstar_model_handoff`) — off by default; see below |
 | `extensions/phase2-orchestration.js` | Bounded Phase-2 coordinator scheduling observer, tool `mstar_phase2`; no extra-primary transport/settings |
-| `mcp.json` | Launch configuration for `npx @mstar-harness/cli mcp --trust-caller-session-id` (requires a published CLI release containing `mcp`). The flag is omp's explicit opt-in: the `mcp-identity` extension injects this host's own session id per call, which only an opted-in connection publishes, and it REPLACES any caller-supplied `sessionId` (the host is the only identity authority on that connection). Injection is per selected `action` — an action of a folded family that declares no session selector is left untouched. A host that does NOT inject identity should launch without it. |
+| `mcp.json` | Launch configuration for `npx -y @mstar-harness/cli@<version> mcp --trust-caller-session-id` (uses the same published version as this plugin). The flag is omp's explicit opt-in: the `mcp-identity` extension injects this host's own session id per call, which only an opted-in connection publishes, and it REPLACES any caller-supplied `sessionId` (the host is the only identity authority on that connection). Injection is per selected `action` — an action of a folded family that declares no session selector is left untouched. A host that does NOT inject identity should launch without it. |
 | `skills/` | `mstar-harness-core`, `mstar-iteration`, `mstar-sdd`, roles, phase/dispatch gates, …, plus the `pm` and `drt` entry skills |
 | `commands/` | `/iteration-start`, `/iteration-drive`, `/iteration-loop`, `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve` |
 | `agents/` | Subagent role shells (`fullstack-dev`, `qc-specialist`, …) — no PM shell; the `mode: primary` project-manager seat is OpenCode-only |
 
-The engine and command runtime are bundled inline into the hook and extension bundles at build time. MCP is launched separately through the packaged `mcp.json` config with `npx @mstar-harness/cli mcp`, so the published CLI containing `mcp` and Node.js >=24.18.0 are required. The host package itself keeps its `@oh-my-pi/pi-coding-agent` imports external and resolves them against the running host, declared as an **optional peer** `^19.2.1` (any 19.x host) and developed against the host version pinned in `devDependencies`.
+The engine and command runtime are bundled inline into the hook and extension bundles at build time. MCP is launched separately through the packaged `mcp.json` config with `npx -y @mstar-harness/cli@<version> mcp`, so the published CLI containing `mcp` and Node.js >=24.18.0 are required. The host package itself keeps its `@oh-my-pi/pi-coding-agent` imports external and resolves them against the running host, declared as an **optional peer** `^19.2.1` (any 19.x host) and developed against the host version pinned in `devDependencies`.
 
 ## Model handoff (opt-in)
 

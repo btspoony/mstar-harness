@@ -513,11 +513,12 @@ describe("formatPluginVersionDoctorNote", () => {
     }
   });
 
-  test("plugin newer — the global-CLI update prompt is identical for every target", () => {
+  test("a newer plugin suggests the matching CLI or a local build, never a floating release", () => {
     for (const target of ALL_TARGETS) {
-      expect(formatPluginVersionDoctorNote(target, BASE, NEW)).toBe(
-        `Installed plugin ${NEW} is newer than CLI ${BASE} \u2014 update the global CLI: npm i -g @mstar-harness/cli@latest (or @${NEW}).`,
-      );
+      const note = formatPluginVersionDoctorNote(target, BASE, NEW);
+      expect(note).toContain(`npm i -g @mstar-harness/cli@${NEW}`);
+      expect(note).toContain("local CLI build");
+      expect(note).not.toContain("@latest");
     }
   });
 
@@ -538,7 +539,7 @@ describe("formatPluginVersionDoctorNote", () => {
       `CLI ${NEW} is newer than installed plugin ${BASE} \u2014 update the Morning Star plugin: codex plugin marketplace upgrade, then codex plugin add morning-star-harness@mstar-repo.`,
     );
     expect(formatPluginVersionDoctorNote("omp", NEW, BASE)).toBe(
-      `CLI ${NEW} is newer than installed plugin ${BASE} \u2014 update the Morning Star plugin: omp plugin install @mstar-harness/omp.`,
+      `CLI ${NEW} is newer than installed plugin ${BASE} \u2014 update the Morning Star plugin: omp plugin install @mstar-harness/omp@${NEW}.`,
     );
     expect(formatPluginVersionDoctorNote("dsh", NEW, BASE)).toBe(
       `CLI ${NEW} is newer than installed plugin ${BASE} \u2014 update the Morning Star plugin: re-run mstar-harness init --target dsh (re-adds @mstar-harness/dsh in the web profile).`,
@@ -585,8 +586,6 @@ describe("formatPluginVersionDoctorNote", () => {
   });
 
   test("prerelease-aware: a prerelease CLI is older than its release plugin", () => {
-    expect(formatPluginVersionDoctorNote("zcode", OLD, RELEASE)).toBe(
-      `Installed plugin ${RELEASE} is newer than CLI ${OLD} \u2014 update the global CLI: npm i -g @mstar-harness/cli@latest (or @${RELEASE}).`,
-    );
+    expect(formatPluginVersionDoctorNote("zcode", OLD, RELEASE)).toContain(`@mstar-harness/cli@${RELEASE}`);
   });
 });

@@ -416,6 +416,7 @@ exit 0`);
     expect(installLines()).toEqual([`i -g @mstar-harness/cli@${PACKAGE_VERSION}`]);
     // The pairing line names the version the run targeted and the global state.
     expect(result.stdout).toMatch(/Plugin version: .+; global CLI: installed @mstar-harness\/cli@/);
+    expect(result.stdout).toContain(`npx -y @mstar-harness/cli@${PACKAGE_VERSION} doctor --target dsh`);
   });
 
   test("install-mode stays exit 0 when the global install fails", () => {

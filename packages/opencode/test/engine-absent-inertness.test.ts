@@ -224,6 +224,7 @@ const scaffoldPluginProject = (project: string): void => {
   writeFileSync(join(engineDir, "application.js"), `export * from ${JSON.stringify(engineApplicationPath)};\n`, "utf8");
 
   mkdirSync(join(project, "src"));
+  copyFileSync(join(import.meta.dir, "../package.json"), join(project, "package.json"));
   copyFileSync(join(import.meta.dir, "../src/mstar.ts"), join(project, "src", "mstar.ts"));
   writeFileSync(
     join(project, "src", "mcp.js"),

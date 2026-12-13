@@ -72,6 +72,26 @@ describe("MCP doctor health", () => {
     }
   });
 
+  test("omp uses the plugin launcher unless the user configured a conflicting server", () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "mcp-omp-"));
+    roots.push(root);
+    const ompPluginConfig = path.join(root, "mcp.json");
+    const expectedCliVersion = "8.0.0-alpha.3";
+    const options = { ompPluginConfig, expectedCliVersion };
+    const entry = { command: "npx", args: ["-y", `@mstar-harness/cli@${expectedCliVersion}`, "mcp", "--trust-caller-session-id"] };
+    writeFileSync(ompPluginConfig, JSON.stringify({ mcpServers: { "morning-star": entry } }));
+    expect(diagnoseMcpTarget("omp", root, currentRuntime, options).status).toBe("aligned");
+
+    const hostFile = path.join(root, configRelativePath("omp"));
+    mkdirSync(path.dirname(hostFile));
+    writeFileSync(hostFile, JSON.stringify({ mcpServers: { other: { command: "other" } } }));
+    expect(diagnoseMcpTarget("omp", root, currentRuntime, options).location).toBe(ompPluginConfig);
+    writeMstarConfig(root, "omp");
+    const result = diagnoseMcpTarget("omp", root, currentRuntime, options);
+    expect(result.status).toBe("mismatch");
+    expect(result.errors.join(" ")).toContain(`@mstar-harness/cli@${expectedCliVersion}`);
+  });
+
   test("dsh reports unavailable without Cordis config", () => {
     const result = diagnoseMcpTarget("dsh", "/unused", currentRuntime);
     expect(result.status).toBe("unavailable");

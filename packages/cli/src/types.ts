@@ -41,6 +41,7 @@ export type ProbeCommandRunner = (
 
 /** Optional generation-selection opts for the opencode config-mode adapter. */
 export type MutateConfigForInitOptions = {
+  pluginVersion?: string;
   /** Explicit `--opencode-generation` selection; always wins over probe and markers. */
   generation?: OpencodeGeneration;
   /** `--dry-run`: presence/generation probes never run — pure preview. */

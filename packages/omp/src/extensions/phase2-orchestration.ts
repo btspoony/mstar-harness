@@ -27,7 +27,7 @@ import {
   executionContextFor,
   probeCheckoutRoot,
   readExecutionAuthority,
-  readExecutionCleanupState,
+  readRetainedWorkflowStatus,
   resumeExecutionSession,
 } from "@mstar-harness/engine/workflow";
 import type { ExecutionIdentity } from "@mstar-harness/engine/kernel";
@@ -118,16 +118,32 @@ export type Phase2TurnRecord = Readonly<{
   workflowId: string;
 }>;
 
+/**
+ * A durable retirement of the current binding, written only when the engine
+ * retained terminal evidence proves the observed lifecycle ended. It is the
+ * observation's own latch: later probes stop reading the engine instead of
+ * re-deriving the same end, and a later bind (a newer record) supersedes it.
+ */
+export type Phase2RetireRecord = Readonly<{
+  version: 1;
+  kind: "retire";
+  hostSessionId: string;
+  workflowId: string;
+  status: string;
+}>;
+
 export type Phase2Record =
   | Phase2BindingRecord
   | Phase2CheckpointRecord
   | Phase2ReminderRecord
-  | Phase2TurnRecord;
+  | Phase2TurnRecord
+  | Phase2RetireRecord;
 
 export type Phase2SessionState = Readonly<{
   /** The session's own ACTIVE binding, or `null` when it never adopted one. */
   binding: Phase2BindingRecord | null;
   reminder: ReminderState;
+  retired: Readonly<{ workflowId: string; status: string }> | null;
 }>;
 
 const CHECKPOINT_REASONS: readonly CheckpointReason[] = [
@@ -211,6 +227,8 @@ function isPhase2Record(value: unknown): value is Phase2Record {
       return value.version === RECORD_VERSION && isNonEmptyString(value.observationKey);
     case "user-turn":
       return value.version === RECORD_VERSION;
+    case "retire":
+      return value.version === RECORD_VERSION && isNonEmptyString(value.status) && workflowIsTerminal({ status: value.status });
     default:
       return false;
   }
@@ -248,11 +266,12 @@ export function derivePhase2State(entries: readonly SessionEntry[], sessionId: s
     if (record.kind === "bind") bindingIndex = index;
   }
   if (bindingIndex === -1) {
-    return { binding: null, reminder: { acknowledgedKey: null, remindedKeys: [], blocked: false } };
+    return { binding: null, reminder: { acknowledgedKey: null, remindedKeys: [], blocked: false }, retired: null };
   }
   const binding = records[bindingIndex] as Phase2BindingRecord;
   let acknowledgedKey: string | null = null;
   let blocked = false;
+  let retired: Readonly<{ workflowId: string; status: string }> | null = null;
   const remindedKeys: string[] = [];
   for (const record of records.slice(bindingIndex + 1)) {
     if (record.workflowId !== binding.workflowId) continue;
@@ -263,9 +282,11 @@ export function derivePhase2State(entries: readonly SessionEntry[], sessionId: s
       blocked = false;
     } else if (record.kind === "reminder") {
       remindedKeys.push(record.observationKey);
+    } else if (record.kind === "retire") {
+      retired = { workflowId: record.workflowId, status: record.status };
     }
   }
-  return { binding, reminder: { acknowledgedKey, remindedKeys, blocked } };
+  return { binding, reminder: { acknowledgedKey, remindedKeys, blocked }, retired };
 }
 
 /* ------------------------------------------------------------------------- *
@@ -342,18 +363,10 @@ function workflowIsTerminal(state: { status: string }): boolean {
   return (WORKFLOW_TERMINAL_STATUSES as readonly string[]).includes(state.status);
 }
 
-/**
- * The retained terminal status of a workflow the ACTIVE registry no longer
- * serves, or `null` when this authority never retained a terminal lifecycle for
- * it. Close + unregister keeps the coordinator's `execution_sessions` row, so a
- * resume still succeeds while the registry refuses the id; the cleanup read is
- * the only read independent of registry membership, and a retained header that
- * is still non-terminal (or an unreadable store) answers `null`.
- */
 async function retainedTerminalStatus(harnessRoot: string, workflowId: string): Promise<string | null> {
   try {
-    const { selected } = await readExecutionCleanupState({ harnessDir: harnessRoot }, workflowId);
-    return workflowIsTerminal(selected) ? selected.status : null;
+    const status = await readRetainedWorkflowStatus({ harnessDir: harnessRoot }, workflowId);
+    return status !== null && workflowIsTerminal({ status }) ? status : null;
   } catch {
     return null;
   }
@@ -409,6 +422,8 @@ async function probeActiveWorkflow(
   try {
     await resumeExecutionSession(executionContextFor({ harnessDir: adopted.harnessRoot }, identity), adopted.session);
   } catch (error) {
+    const status = await retainedTerminalStatus(adopted.harnessRoot, binding.workflowId);
+    if (status !== null) return retiredProbe(binding.workflowId, status);
     return {
       ok: false,
       code: engineCodeOf(error, "phase2.binding-stale"),
@@ -570,13 +585,21 @@ export default function phase2Orchestration(pi: ExtensionAPI): void {
     requirePhase2: boolean,
   ): Promise<WorkflowProbe> => {
     const probe =
-      state.binding === null
-        ? ({
-            ok: false,
-            code: "phase2.not-bound",
-            message: "this session holds no Phase-2 observation binding",
-          } as const)
-        : await probeActiveWorkflow(ctx, state.binding, requirePhase2);
+      state.retired !== null
+        ? retiredProbe(state.retired.workflowId, state.retired.status)
+        : state.binding === null
+          ? ({
+              ok: false,
+              code: "phase2.not-bound",
+              message: "this session holds no Phase-2 observation binding",
+            } as const)
+          : await probeActiveWorkflow(ctx, state.binding, requirePhase2);
+    if (!probe.ok && probe.code === PHASE2_RETIRED_CODE && state.retired === null && state.binding !== null) {
+      const status = probe.observed?.status;
+      if (isNonEmptyString(status)) {
+        appendRecord({ version: RECORD_VERSION, kind: "retire", hostSessionId: state.binding.hostSessionId, workflowId: state.binding.workflowId, status });
+      }
+    }
     if (!probe.ok && STALE_CODES.includes(probe.code)) gate.stale = { code: probe.code, message: probe.message };
     return probe;
   };
