@@ -19,7 +19,6 @@ afterAll(() => {
   rmSync(HOME, { recursive: true, force: true });
 });
 import { getCommandDefinitions } from "../src/index.js";
-import { failure } from "../src/families/dashboard.js";
 import { startDashboard, type RunningDashboard } from "../src/dashboard/server.js";
 import type { CommandEffects, InvocationContext } from "../src/types.js";
 import { readDashboardView } from "../src/dashboard/store-read.js";

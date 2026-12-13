@@ -1,6 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import * as nodeFs from "node:fs";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, chmodSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -8,10 +7,9 @@ import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { captureIssue } from "@mstar-harness/engine/application/issue";
-import { COLLABORATION_MIGRATIONS, SCHEMA_VERSION_TABLE_SQL, initializeCollaborationStore, initializeStore, migrationChecksum, mintIssueRef, openStore, resolveCollaborationLocation, writeCollaborationBinding } from "@mstar-harness/engine/kernel";
+import { initializeCollaborationStore, mintIssueRef, openStore, resolveCollaborationLocation, writeCollaborationBinding } from "@mstar-harness/engine/kernel";
 import { bindRemoteAuthority, ingestRemoteObservation } from "@mstar-harness/engine/collaboration";
 import { completeSnapshot, createRemoteScope, positiveCheck, submission, REMOTE_IDS } from "../../engine/src/remote-scope.fixture.js";
-import { createExecutionWorkflow, readExecutionState } from "@mstar-harness/engine/workflow";
 import { getCommandDefinitions, getStoreCommandDefinitions } from "../src/index.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../src/types.js";
 

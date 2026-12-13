@@ -12,7 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import { registerProject } from "@mstar-harness/engine/collaboration";
 import { initializeCollaborationStore, initializeStore, openCollaborationStore, readCollaborationAuthority, resolveCollaborationLocation, writeCollaborationBinding } from "@mstar-harness/engine/kernel";
-import { executeCommand, getCommandDefinitions } from "../src/index.js";
+import { getCommandDefinitions } from "../src/index.js";
 import type { CommandEffects, InvocationContext } from "../src/types.js";
 
 const roots: string[] = [];
@@ -173,7 +173,6 @@ describe("mstar project bind", () => {
 
   test("the verb writes only the binding row and never touches issue rows", async () => {
     const context = await repo(LINEAR_BLOCK);
-    const { openStore } = await import("@mstar-harness/engine/kernel");
     const before = await issueCounts(context.controlRoot);
     await bind({ project: "proj-a", provider: "linear", remoteProject: "Team Roadmap", operation: "op-1" }, context);
     expect(await issueCounts(context.controlRoot)).toEqual(before);

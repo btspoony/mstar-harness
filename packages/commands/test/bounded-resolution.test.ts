@@ -25,7 +25,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
-import { initializeStore, openStore } from "@mstar-harness/engine/kernel";
+import { initializeStore } from "@mstar-harness/engine/kernel";
 import type { ExecutionIdentity, ExecutionSessionRef, ExecutionToken } from "@mstar-harness/engine/kernel";
 import { bindExecutionSession, createExecutionWorkflow, createFsStore, encodeExecutionSessionRef, executionContextFor, readExecutionState, setArtifactStore } from "@mstar-harness/engine/workflow";
 import { executeCommand, getPayloadSchema } from "../src/index.js";

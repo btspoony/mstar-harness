@@ -36,34 +36,6 @@ function evidenceFile(root: string, payload: Record<string, unknown>): string {
   return file;
 }
 
-function fixture() {
-  const root = mkdtempSync(path.join(os.tmpdir(), "plan-command-"));
-  roots.push(root);
-  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
-  execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: root });
-  const harness = path.join(root, ".mstar");
-  const workflow = "wf-plan";
-  const plan = "plan-a";
-  const workflowDir = path.join(harness, "workflows", workflow);
-  mkdirSync(workflowDir, { recursive: true });
-  mkdirSync(path.join(harness, "plans"), { recursive: true });
-  writeFileSync(path.join(harness, "plans", `${plan}.md`), planFrontMatter(plan, "# Plan A\n"));
-  writeFileSync(path.join(harness, "status.json"), JSON.stringify({
-    version: 2,
-    updated_at: "2026-09-26T00:00:00Z",
-    workflows: [{ id: workflow, status: "running", type: "iteration", started_at: "2026-09-26T00:00:00Z", dir: `workflows/${workflow}` }],
-  }));
-  writeFileSync(path.join(workflowDir, "snapshot.json"), JSON.stringify({
-    schema_version: 1,
-    id: workflow,
-    type: "iteration",
-    status: "running",
-    started_at: "2026-09-26T00:00:00Z",
-    updated_at: "2026-09-26T00:00:00Z",
-    plans: [{ id: plan, plan_id: plan, title: "Plan A", file: `plans/${plan}.md`, status: "Todo", metadata: { project_id: "_default" } }],
-  }));
-  return { root, harness, workflow, plan };
-}
 function activeFixture() {
   const root = mkdtempSync(path.join(os.tmpdir(), "plan-active-command-"));
   roots.push(root);
@@ -94,18 +66,6 @@ function definition(id: string) {
   const found = getCommandDefinitions().find((entry) => entry.id === id);
   if (found === undefined) throw new Error(`Missing command definition: ${id}`);
   return found;
-}
-
-function workflowTokenOf(created: { data: unknown }): ExecutionToken {
-  const data = created.data;
-  if (data === null || typeof data !== "object" || !("workflows" in data) || !Array.isArray(data.workflows)) {
-    throw new Error("createExecutionWorkflow returned no workflows array");
-  }
-  const [workflow] = data.workflows;
-  if (workflow === null || typeof workflow !== "object" || !("workflowToken" in workflow)) {
-    throw new Error("createExecutionWorkflow returned no workflow token");
-  }
-  return workflow.workflowToken as ExecutionToken;
 }
 
 function planRowOf(envelope: { status: string; data: unknown }): { id: string } {
@@ -181,7 +141,7 @@ async function reportOnlyWorld(status: "Todo" | "Done") {
     writeFileSync(file, `${name}\n`);
     return file;
   };
-  const created = await createExecutionWorkflow(executionContextFor(storeContext, identity), {
+  await createExecutionWorkflow(executionContextFor(storeContext, identity), {
     entry: { id: data.workflow, type: "plan", status: "running", started_at: "2026-09-26T00:00:00Z", dir: `workflows/${data.workflow}` } as never,
     snapshot: {
       schema_version: 1, id: data.workflow, type: "plan", status: "running",
@@ -299,7 +259,7 @@ describe("plan command family", () => {
       workflowId: data.workflow,
       role: "coordinator" as const,
     };
-    const created = await createExecutionWorkflow(executionContextFor(storeContext, identity), {
+    await createExecutionWorkflow(executionContextFor(storeContext, identity), {
       entry: { id: data.workflow, type: "iteration", status: "running", started_at: "2026-09-26T00:00:00Z", dir: `workflows/${data.workflow}` } as never,
       snapshot: {
         schema_version: 1,
@@ -314,7 +274,6 @@ describe("plan command family", () => {
       expected: initialized.token,
       operationId: "create-plan-workflow",
     });
-    const workflowToken = workflowTokenOf(created);
     const ctx = { ...context(data.root, "runtime-coordinator"), controlRoot: data.harness };
 
     const resumeWithoutIdentity = await bindDefinition.execute({ workflow: data.workflow, harness: data.harness } as never, context(data.root));
@@ -414,7 +373,7 @@ describe("plan command family", () => {
       workflowId: data.workflow,
       role: "coordinator" as const,
     };
-    const created = await createExecutionWorkflow(executionContextFor(storeContext, identity), {
+    await createExecutionWorkflow(executionContextFor(storeContext, identity), {
       entry: { id: data.workflow, type: "iteration", status: "running", started_at: "2026-09-26T00:00:00Z", dir: `workflows/${data.workflow}` } as never,
       snapshot: {
         schema_version: 1,
@@ -429,7 +388,6 @@ describe("plan command family", () => {
       expected: initialized.token,
       operationId: "create-plan-workflow",
     });
-    const workflowToken = workflowTokenOf(created);
     const ctx = { ...context(data.root, "coordinator-a"), controlRoot: data.harness };
     const bind = {
       workflow: data.workflow,
@@ -537,7 +495,7 @@ describe("plan command family", () => {
       (await initializeStore(storeContext)).close();
       const initialized = await readExecutionAuthority(storeContext);
       const identity = { source: "local" as const, sessionId: "coordinator-a", workflowId: data.workflow, role: "coordinator" as const };
-      const created = await createExecutionWorkflow(executionContextFor(storeContext, identity), {
+      await createExecutionWorkflow(executionContextFor(storeContext, identity), {
         entry: { id: data.workflow, type: "iteration", status: "running", started_at: "2026-09-26T00:00:00Z", dir: `workflows/${data.workflow}` } as never,
         snapshot: {
           schema_version: 1,
@@ -611,7 +569,7 @@ describe("plan command family", () => {
     (await initializeStore(storeContext)).close();
     const initialized = await readExecutionAuthority(storeContext);
     const identity = { source: "local" as const, sessionId: "coordinator-a", workflowId: data.workflow, role: "coordinator" as const };
-    const created = await createExecutionWorkflow(executionContextFor(storeContext, identity), {
+    await createExecutionWorkflow(executionContextFor(storeContext, identity), {
       entry: { id: data.workflow, type: "iteration", status: "running", started_at: "2026-09-26T00:00:00Z", dir: `workflows/${data.workflow}` } as never,
       snapshot: {
         schema_version: 1, id: data.workflow, type: "iteration", status: "running",
@@ -641,7 +599,7 @@ describe("plan command family", () => {
     (await initializeStore(storeContext)).close();
     const initialized = await readExecutionAuthority(storeContext);
     const identity = { source: "local" as const, sessionId: "coordinator-a", workflowId: data.workflow, role: "coordinator" as const };
-    const created = await createExecutionWorkflow(executionContextFor(storeContext, identity), {
+    await createExecutionWorkflow(executionContextFor(storeContext, identity), {
       entry: { id: data.workflow, type: "iteration", status: "running", started_at: "2026-09-26T00:00:00Z", dir: `workflows/${data.workflow}` } as never,
       snapshot: {
         schema_version: 1, id: data.workflow, type: "iteration", status: "running",
@@ -651,10 +609,8 @@ describe("plan command family", () => {
       expected: initialized.token,
       operationId: "create-foreign-next",
     });
-    const token = workflowTokenOf(created);
     const ctxA = { ...context(data.root, "coordinator-a"), controlRoot: data.harness };
     expect((await definition("workflow.resume").execute({ workflow: data.workflow, harness: data.harness, operation: "bind-owner" } as never, ctxA)).status).toBe("ok");
-    const current = await readExecutionAuthority(storeContext, { workflowId: data.workflow });
     const foreign = await definition("workflow.resume").execute(
       { workflow: data.workflow, harness: data.harness, operation: "bind-foreign-next" } as never,
       { ...context(data.root, "coordinator-b"), controlRoot: data.harness },
@@ -674,7 +630,7 @@ describe("plan command family", () => {
     (await initializeStore(storeContext)).close();
     const initialized = await readExecutionAuthority(storeContext);
     const identity = { source: "local" as const, sessionId: "coordinator-a", workflowId: data.workflow, role: "coordinator" as const };
-    const created = await createExecutionWorkflow(executionContextFor(storeContext, identity), {
+    await createExecutionWorkflow(executionContextFor(storeContext, identity), {
       entry: { id: data.workflow, type: "iteration", status: "running", started_at: "2026-09-26T00:00:00Z", dir: `workflows/${data.workflow}` } as never,
       snapshot: {
         schema_version: 1, id: data.workflow, type: "iteration", status: "running",
@@ -715,7 +671,7 @@ describe("plan command family", () => {
     (await initializeStore(storeContext)).close();
     const initialized = await readExecutionAuthority(storeContext);
     const identity = { source: "local" as const, sessionId: "coordinator-a", workflowId: data.workflow, role: "coordinator" as const };
-    const created = await createExecutionWorkflow(executionContextFor(storeContext, identity), {
+    await createExecutionWorkflow(executionContextFor(storeContext, identity), {
       entry: { id: data.workflow, type: "iteration", status: "running", started_at: "2026-09-26T00:00:00Z", dir: `workflows/${data.workflow}` } as never,
       snapshot: {
         schema_version: 1, id: data.workflow, type: "iteration", status: "running",
@@ -768,7 +724,7 @@ describe("plan command family", () => {
     (await initializeStore(storeContext)).close();
     const initialized = await readExecutionAuthority(storeContext);
     const identity = { source: "local" as const, sessionId: "coordinator-a", workflowId: data.workflow, role: "coordinator" as const };
-    const created = await createExecutionWorkflow(executionContextFor(storeContext, identity), {
+    await createExecutionWorkflow(executionContextFor(storeContext, identity), {
       entry: { id: data.workflow, type: "iteration", status: "running", started_at: "2026-09-26T00:00:00Z", dir: `workflows/${data.workflow}` } as never,
       snapshot: {
         schema_version: 1, id: data.workflow, type: "iteration", status: "running",
@@ -820,7 +776,7 @@ describe("plan command family", () => {
     (await initializeStore(storeContext)).close();
     const initialized = await readExecutionAuthority(storeContext);
     const identity = { source: "local" as const, sessionId: "coordinator-a", workflowId: data.workflow, role: "coordinator" as const };
-    const created = await createExecutionWorkflow(executionContextFor(storeContext, identity), {
+    await createExecutionWorkflow(executionContextFor(storeContext, identity), {
       entry: { id: data.workflow, type: "iteration", status: "running", started_at: "2026-09-26T00:00:00Z", dir: `workflows/${data.workflow}` } as never,
       snapshot: {
         schema_version: 1, id: data.workflow, type: "iteration", status: "running",
@@ -870,7 +826,6 @@ describe("plan command family", () => {
     if (!("workflows" in authority.data)) throw new Error("fixture: registration produced no workflow view");
     const view = authority.data.workflows.find((entry) => entry.state.id === data.workflow);
     if (view?.coordinator === undefined || view.coordinator === null) throw new Error("fixture: coordinator never bound");
-    const sessionRef = encodeExecutionSessionRef(view.coordinator);
     // see packages/engine/src/domains/workflow/execution-store.ts (readOperationReplay: the committed id conflicts before evidence is read)
     const conflicted = await definition("plan.done").execute({
       workflow: data.workflow, plan: data.plan, harness: data.harness, operation: `create-conflict-by-session-ref`,
@@ -910,7 +865,7 @@ describe("plan command family", () => {
     (await initializeStore(storeContext)).close();
     const initialized = await readExecutionAuthority(storeContext);
     const identity = { source: "local" as const, sessionId: "coordinator-a", workflowId: data.workflow, role: "coordinator" as const };
-    const created = await createExecutionWorkflow(executionContextFor(storeContext, identity), {
+    await createExecutionWorkflow(executionContextFor(storeContext, identity), {
       entry: { id: data.workflow, type: "iteration", status: "running", started_at: "2026-09-26T00:00:00Z", dir: `workflows/${data.workflow}` } as never,
       snapshot: {
         schema_version: 1, id: data.workflow, type: "iteration", status: "running",
@@ -943,7 +898,7 @@ describe("plan command family", () => {
     (await initializeStore(storeContext)).close();
     const initialized = await readExecutionAuthority(storeContext);
     const identity = { source: "local" as const, sessionId: "coordinator-a", workflowId: data.workflow, role: "coordinator" as const };
-    const created = await createExecutionWorkflow(executionContextFor(storeContext, identity), {
+    await createExecutionWorkflow(executionContextFor(storeContext, identity), {
       entry: { id: data.workflow, type: "iteration", status: "running", started_at: "2026-09-26T00:00:00Z", dir: `workflows/${data.workflow}` } as never,
       snapshot: {
         schema_version: 1, id: data.workflow, type: "iteration", status: "running",
@@ -973,7 +928,7 @@ describe("plan command family", () => {
     (await initializeStore(storeContext)).close();
     const initialized = await readExecutionAuthority(storeContext);
     const identity = { source: "local" as const, sessionId: "coordinator-a", workflowId: data.workflow, role: "coordinator" as const };
-    const created = await createExecutionWorkflow(executionContextFor(storeContext, identity), {
+    await createExecutionWorkflow(executionContextFor(storeContext, identity), {
       entry: { id: data.workflow, type: "iteration", status: "running", started_at: "2026-09-26T00:00:00Z", dir: `workflows/${data.workflow}` } as never,
       snapshot: {
         schema_version: 1, id: data.workflow, type: "iteration", status: "running",
@@ -1006,7 +961,7 @@ describe("plan command family", () => {
     (await initializeStore(storeContext)).close();
     const initialized = await readExecutionAuthority(storeContext);
     const identity = { source: "local" as const, sessionId: "coordinator-a", workflowId: data.workflow, role: "coordinator" as const };
-    const created = await createExecutionWorkflow(executionContextFor(storeContext, identity), {
+    await createExecutionWorkflow(executionContextFor(storeContext, identity), {
       entry: { id: data.workflow, type: "iteration", status: "running", started_at: "2026-09-26T00:00:00Z", dir: `workflows/${data.workflow}` } as never,
       snapshot: {
         schema_version: 1, id: data.workflow, type: "iteration", status: "running",
@@ -1026,7 +981,6 @@ describe("plan command family", () => {
 
   test("every plan navigation branch carries a top-level next or a named no-argv reason", async () => {
     const world = await navigationWorld();
-    const currentToken = (await readExecutionAuthority(world.storeContext, { workflowId: world.workflow })).token;
     const unreviewed = await reportOnlyWorld("Todo");
     const completed = await reportOnlyWorld("Done");
     const residual = await residualFixture("navigation-enumeration");
@@ -1501,7 +1455,7 @@ async function residualFixture(
   }
   const initialized = await readExecutionAuthority(storeContext);
   const identity = { source: "local" as const, sessionId: "runtime-coordinator", workflowId: workflow, role: "coordinator" as const };
-  const created = await createExecutionWorkflow(executionContextFor(storeContext, identity), {
+  await createExecutionWorkflow(executionContextFor(storeContext, identity), {
     entry: { id: workflow, type: "iteration", status: "running", started_at: "2026-09-26T00:00:00Z", dir: `workflows/${workflow}` } as never,
     snapshot: {
       schema_version: 1,
@@ -1529,15 +1483,6 @@ async function residualFixture(
   return { root, harness, workflow, plan, ctx };
 }
 
-function planTokenOf(envelope: { status: string; data: unknown }): string {
-  if (envelope.status !== "ok" || envelope.data === null || typeof envelope.data !== "object" || !("token" in envelope.data)) {
-    throw new Error(`plan.status returned no execution token: ${JSON.stringify(envelope)}`);
-  }
-  const token = envelope.data.token;
-  if (typeof token !== "string") throw new Error("plan.status returned a non-string execution token");
-  return token;
-}
-
 function residualEntry(occurrenceKey: string) {
   return {
     title: "residual finding",
@@ -1560,7 +1505,7 @@ function residualEntry(occurrenceKey: string) {
 describe("plan residual-add / residual-close composite commands", () => {
   test("plan.issue-add and plan.issue-close carry the cross-store composite and replay exactly", async () => {
     const data = await residualFixture("residual-add-close");
-    const shown = await definition("plan.status").execute({ workflow: data.workflow, plan: data.plan, harness: data.harness } as never, data.ctx);
+    await definition("plan.status").execute({ workflow: data.workflow, plan: data.plan, harness: data.harness } as never, data.ctx);
     const request = {
       workflow: data.workflow,
       plan: data.plan,
@@ -1607,7 +1552,7 @@ describe("plan residual-add / residual-close composite commands", () => {
 
   test("an unavailable collaboration authority refuses the residual without reporting success and names the same-id recovery", async () => {
     const data = await residualFixture("residual-unavailable", { collaboration: "absent" });
-    const shown = await definition("plan.status").execute({ workflow: data.workflow, plan: data.plan, harness: data.harness } as never, data.ctx);
+    await definition("plan.status").execute({ workflow: data.workflow, plan: data.plan, harness: data.harness } as never, data.ctx);
     const refused = await definition("plan.issue-add").execute({
       workflow: data.workflow,
       plan: data.plan,
