@@ -70,6 +70,8 @@ import {
   assertOperationId,
   bindRecoveredSession,
   executionToken,
+  insertExecutionPlanRow,
+  nextExecutionPlanOrdinal,
   readExecutionState,
   readExecutionStateGraph,
   readExecutionWorkflowWitness,
@@ -112,6 +114,9 @@ import {
   type PhaseGateOptions,
 } from "../domains/workflow/iteration.js";
 import { canonicalizeNearestExisting } from "../kernel/path.js";
+import { DocumentFrontmatterError } from "../kernel/document-frontmatter.js";
+import { PlanPathError, resolveRegisteredPlanFile } from "../domains/workflow/plan-path.js";
+import { assertPlanAdmission } from "../domains/workflow/execution-registration-request.js";
 import { assertNoPendingCompositeForWorkflow } from "./collaboration-operations.js";
 import { readExecutionAuthority } from "../domains/workflow/execution-read.js";
 import {
@@ -326,6 +331,38 @@ function assertWorkflowOperationShape(operation: unknown): asserts operation is 
       }
       return;
     }
+    case "plan-rows": {
+      assertExactKeys(op, ["kind", "rows"], "a plan-rows operation");
+      const rows = op.rows;
+      if (!Array.isArray(rows) || rows.length === 0) {
+        throw invalidWorkflowInput(
+          "a plan-rows operation needs the reviewed rows the compass gained as a non-empty list; recovery: mstar iteration run --compass <path> --operation <id>.",
+        );
+      }
+      const seen = new Set<string>();
+      for (const row of rows as unknown[]) {
+        if (!isPlainObject(row)) {
+          throw invalidWorkflowInput(
+            "each plan-rows entry must be a plain object with id, title and file; recovery: mstar iteration run --compass <path> --operation <id>.",
+          );
+        }
+        assertExactKeys(row, ["id", "title", "file"], "a plan-rows entry");
+        const { id, title, file } = row;
+        if (!isNonEmptyString(id) || !isNonEmptyString(title) || !isNonEmptyString(file)) {
+          throw invalidWorkflowInput(
+            "each plan-rows entry needs non-empty id, title and file values; recovery: mstar iteration run --compass <path> --operation <id>.",
+          );
+        }
+        if (seen.has(id)) {
+          throw invalidWorkflowInput(
+            "a plan-rows batch names the same plan id twice; every reviewed plan row appears once in the compass plans list, then recovery: mstar iteration run --compass <path> --operation <id>.",
+            { plan_id: id },
+          );
+        }
+        seen.add(id);
+      }
+      return;
+    }
     case "compass-ref": {
       assertExactKeys(op, ["kind", "compassPath", "reason"], "a compass-ref operation");
       if (!isNonEmptyString(op.compassPath)) {
@@ -396,6 +433,8 @@ function workflowOperationField(operation: WorkflowExecutionOperation): string {
       return "operation.path";
     case "compass-ref":
       return "operation.compassPath";
+    case "plan-rows":
+      return "operation.rows";
   }
 }
 
@@ -421,6 +460,9 @@ function storedOperationValue(state: Record<string, unknown>, operation: Workflo
       return operationCheckoutRecordAt(state.operation_checkouts, canonicalTarget(operation.path));
     case "compass-ref":
       return state.compass_ref;
+    // see docs/specs/architecture/store-authority.md - the appended rows live in `execution_plans`, not in the header this state carries.
+    case "plan-rows":
+      return undefined;
   }
 }
 
@@ -450,6 +492,8 @@ function requestedOperationValue(operation: WorkflowExecutionOperation): unknown
     // pretending the request asked for the relative one.
     case "compass-ref":
       return operation.compassPath;
+    case "plan-rows":
+      return operation.rows;
   }
 }
 
@@ -598,6 +642,8 @@ type WorkflowEvidence = {
   /** see docs/specs/architecture/store-authority.md - `phase`: the canonical compass, and the §3.5 probes the DB authority holds. */
   compass?: CompassEvidence;
   probes?: PhaseGateOptions;
+  /** see docs/specs/architecture/store-authority.md - `plan-rows`: the registered compass the rows were checked against and the resolved documents to append. */
+  planRows?: { compassPath: string; compassRef: string; rows: readonly { id: string; title: string; file: string }[] };
   worktree?: {
     path: string;
     branch: string | null;
@@ -661,6 +707,41 @@ async function readWorkflowHeaderBefore(context: ExecutionContext, workflowId: s
   return workflow.state as unknown as WorkflowSnapshot;
 }
 
+/** see docs/specs/architecture/store-authority.md - The canonical document of the lifecycle's REGISTERED compass pointer: resolved
+ * under the control harness root, proven a readable compass whose frontmatter
+ * validates. Ownership (which lifecycle the document belongs to) is each
+ * caller's own rule.
+ */
+function readRegisteredCompassDocument(
+  context: ExecutionContext,
+  workflowId: string,
+  registered: unknown,
+): CompassEvidence {
+  if (!isNonEmptyString(registered)) {
+    throw invalidWorkflowTransition(
+      "Workflow transition requires a registered compass; inspect workflow state with mstar status validate.",
+      { workflow_id: workflowId, compass_ref: registered },
+    );
+  }
+  const path = canonicalTarget(join(controlHarnessRoot(context), registered));
+  if (!existsSync(path)) {
+    throw invalidWorkflowTransition("The registered compass does not exist; repair it, then recovery: mstar iteration next --iteration <iteration-id>.", {
+      workflow_id: workflowId,
+      compass_path: path,
+    });
+  }
+  const text = readFileSync(path, "utf8");
+  const doc = parseCompassFrontmatterText(text, path);
+  const validation = validateCompassFrontmatter(doc);
+  if (!validation.ok) {
+    throw invalidWorkflowInput("The registered compass is invalid; correct its validation findings, then recovery: mstar iteration next --iteration <iteration-id>.", {
+      compass_path: path,
+      violations: validation.violations,
+    });
+  }
+  return { path, doc };
+}
+
 async function readPhaseEvidence(
   context: ExecutionContext,
   workflowId: string,
@@ -674,9 +755,8 @@ async function readPhaseEvidence(
       { workflow_id: workflowId, compass_ref: header.compass_ref },
     );
   }
-  const harnessRoot = controlHarnessRoot(context);
   const canonical = canonicalTarget(operation.compassPath);
-  const expected = canonicalTarget(join(harnessRoot, registered));
+  const expected = canonicalTarget(join(controlHarnessRoot(context), registered));
   if (canonical !== expected) {
     throw new CoordinationError(
       "coordination.scope-mismatch",
@@ -684,28 +764,60 @@ async function readPhaseEvidence(
       { workflow_id: workflowId, expected, actual: canonical },
     );
   }
-  if (!existsSync(canonical)) {
-    throw invalidWorkflowTransition("The registered compass does not exist; repair it, then recovery: mstar iteration next --iteration <iteration-id>.", {
-      workflow_id: workflowId,
-      compass_path: canonical,
-    });
-  }
-  const text = readFileSync(canonical, "utf8");
-  const doc = parseCompassFrontmatterText(text, canonical);
-  const validation = validateCompassFrontmatter(doc);
-  if (!validation.ok) {
-    throw invalidWorkflowInput("The registered compass is invalid; correct its validation findings, then recovery: mstar iteration next --iteration <iteration-id>.", {
-      compass_path: canonical,
-      violations: validation.violations,
-    });
-  }
+  const { path, doc } = readRegisteredCompassDocument(context, workflowId, registered);
 
   const probes: PhaseGateOptions = {};
   // see docs/specs/architecture/store-authority.md - §4d the PR base branch IS the registered delivery target: the identity is
   // derived from the anchor, never read back from a recorded copy.
   const prTarget = header.branch?.target;
   if (isNonEmptyString(prTarget)) probes.prBaseBranch = prTarget;
-  return { compass: { path: canonical, doc }, probes };
+  return { compass: { path, doc }, probes };
+}
+
+/** see docs/specs/architecture/store-authority.md
+ * §4.1 the `plan-rows` proof: the lifecycle's registered compass must still own
+ * every requested row id, and each row's document must be the one reviewed plan
+ * registration would accept (§4 pointer proof plus the shared admission). All of
+ * it is read before SQLite ownership.
+ */
+async function readPlanRowsEvidence(
+  context: ExecutionContext,
+  workflowId: string,
+  operation: Extract<WorkflowExecutionOperation, { kind: "plan-rows" }>,
+): Promise<WorkflowEvidence> {
+  const header = await readWorkflowHeaderBefore(context, workflowId);
+  if (header.type !== "iteration") {
+    throw invalidWorkflowTransition(
+      `workflow ${workflowId} records type ${JSON.stringify(header.type)}, which carries no reviewed compass plan set; ` +
+        `plan rows are reconciled only on an iteration workflow`,
+      { workflow_id: workflowId, type: header.type },
+    );
+  }
+  const compass = readRegisteredCompassDocument(context, workflowId, header.compass_ref);
+  if (compass.doc.iteration_id !== workflowId) {
+    // see docs/specs/architecture/store-authority.md - The ids that disagreed are details, not prose: an interpolated id would
+    // leave the repair verb unprovable to the reachability lint.
+    throw new CoordinationError(
+      "coordination.scope-mismatch",
+      "the registered compass belongs to a different iteration than the addressed workflow; repair the pointer with mstar workflow compass-ref, then recovery: mstar iteration run --compass <path> --operation <id>.",
+      { workflow_id: workflowId, compass_path: compass.path, compass_iteration_id: String(compass.doc.iteration_id) },
+    );
+  }
+  const declared = Array.isArray(compass.doc.plans) ? compass.doc.plans : [];
+  const harnessRoot = controlHarnessRoot(context);
+  const rows = operation.rows.map((row) => {
+    if (!declared.includes(row.id)) {
+      // reachability: manual — the message names the runtime plan id, so the advertised mstar iteration run argv cannot be static; the operator adds the reviewed id to the compass plans list and reruns mstar iteration run --compass <path> --operation <id>
+      throw invalidWorkflowInput(
+        `plan ${JSON.stringify(row.id)} is not registered in the compass plans list; add the reviewed plan id to the compass frontmatter plans[] and then recovery: mstar iteration run --compass <path> --operation <id>.`,
+        { plan_id: row.id, compass_path: compass.path },
+      );
+    }
+    const registered = resolveRegisteredPlanFile({ harnessRoot, planId: row.id, file: row.file });
+    assertPlanAdmission(readFileSync(registered.planPath, "utf8"), `plan row ${JSON.stringify(row.id)}`);
+    return { id: row.id, title: row.title, file: registered.planPath };
+  });
+  return { planRows: { compassPath: compass.path, compassRef: String(header.compass_ref), rows } };
 }
 
 type CheckoutCommit = Readonly<{ argument: string; source: string; resolveFirst?: string }>;
@@ -1508,6 +1620,8 @@ async function readWorkflowEvidence(
       return readDeliverySnapshotEvidence(context, workflowId, operation);
     case "compass-ref":
       return readCompassRefEvidence(context, workflowId, operation);
+    case "plan-rows":
+      return readPlanRowsEvidence(context, workflowId, operation);
     case "lifecycle":
       // see docs/specs/architecture/store-authority.md - A terminal `completed` close synthesizes NOTHING: the delivery evidence
       // and the registered completion policy are facts the snapshot already
@@ -1535,6 +1649,21 @@ function revalidateWorkflowEvidence(evidence: WorkflowEvidence): void {
         `and retry the workflow transition`,
       { path: compassRef.path },
     );
+  }
+  // see docs/specs/architecture/store-authority.md - The appended rows are proven DOCUMENTS: the compass that named them and every
+  // plan file must still be there when the append commits, or the rows would
+  // point at evidence the transaction never saw.
+  const planRows = evidence.planRows;
+  if (planRows !== undefined) {
+    for (const path of [planRows.compassPath, ...planRows.rows.map((row) => row.file)]) {
+      if (!existsSync(path) || !statSync(path).isFile()) {
+        // reachability: manual — the message names the runtime vanished document path, so no statically provable argv can be interpolated; the operator restores the reviewed compass and plan documents and retries mstar iteration run --compass <path> --operation <id>
+        throw invalidWorkflowTransition(
+          `the plan row evidence ${path} disappeared after it was validated; restore the reviewed compass and plan documents, then retry the workflow transition`,
+          { path },
+        );
+      }
+    }
   }
   const snapshot = evidence.deliverySnapshot;
   if (snapshot !== undefined) {
@@ -1628,6 +1757,11 @@ function refusalCodeOf(error: unknown): string | undefined {
   if (error instanceof CoordinationError || error instanceof ExecutionError || error instanceof StoreError) {
     return error.code;
   }
+  // see docs/specs/architecture/store-authority.md - the pointer proof's own plan-path.* refusal keeps its code.
+  if (error instanceof PlanPathError) return error.code;
+  // see docs/specs/architecture/store-authority.md - the shared frontmatter reader names no code of its own; an unreadable
+  // document is the caller's input to correct, so it reports the admission code.
+  if (error instanceof DocumentFrontmatterError) return "coordination.invalid-input";
   return undefined;
 }
 
@@ -1683,7 +1817,9 @@ function prerequisiteCause(
         ? "the Git identity of the checkout this operation records"
         : input.operation.kind === "compass-ref"
           ? "the reviewed delivery compass document this repair names"
-          : input.operation.kind === "delivery-snapshot"
+          : input.operation.kind === "plan-rows"
+            ? "the registered delivery compass and the reviewed plan documents of the rows this reconciliation appends"
+            : input.operation.kind === "delivery-snapshot"
             ? "the Git ancestry of the recorded delivery checkout this repair reads"
             : "the recorded completion evidence of the rows this transition composes (and the Git proof a completion needs)";
   const problem: RecoveryProblem = {
@@ -1910,7 +2046,7 @@ export async function mutateExecutionWorkflow(
   const workflowId = resolved.read.workflowId;
   const requestHash = workflowOperationRequestHash(context.caller, workflowId, operation);
   const closeDelta = operation.kind === "delivery" && isPlainObject(operation.delivery) && operation.delivery.delivery_close !== undefined;
-  const replayed = operation.kind === "compass-ref" || operation.kind === "delivery-snapshot" || closeDelta
+  const replayed = operation.kind === "compass-ref" || operation.kind === "plan-rows" || operation.kind === "delivery-snapshot" || closeDelta
     ? await readWorkflowOperationReplayBeforeProof<ExecutionState>(context, resolved.read, {
         operationId: resolved.call.operationId,
         requestHash,
@@ -2156,6 +2292,81 @@ function assertCheckoutClaimAvailable(input: {
   }
 }
 
+/** see docs/specs/architecture/store-authority.md
+ * §3 the `plan-rows` append, inside the frame's transaction: the compass the
+ * rows were proven against is re-checked, every requested id is still absent
+ * from this workflow and unowned by an ACTIVE plan lifecycle, and the rows are
+ * inserted in request order through the shared registration helper. Any refusal
+ * throws before the first insert, so the batch is all-or-nothing.
+ */
+function reconcilePlanRows(input: {
+  tx: ExecutionTransaction;
+  workflowId: string;
+  header: Record<string, unknown>;
+  evidence: WorkflowEvidence;
+}): void {
+  const { tx, workflowId, header, evidence } = input;
+  const planRows = evidence.planRows;
+  if (planRows === undefined) {
+    throw invalidWorkflowInput("The plan-rows transition ran without its pinned compass evidence; recovery: mstar iteration run --compass <path> --operation <id>.");
+  }
+  if (header.type !== "iteration") {
+    // reachability: manual — the message names the runtime workflow id, so the advertised mstar status validate argv cannot be static; the operator inspects that workflow with mstar status validate
+    throw invalidWorkflowTransition(
+      `workflow ${workflowId} is no longer an iteration workflow, so it carries no reviewed compass plan set; inspect it with mstar status validate.`,
+      { workflow_id: workflowId, type: header.type },
+    );
+  }
+  if (header.compass_ref !== planRows.compassRef) {
+    // reachability: manual — the message names the runtime workflow id, so the advertised mstar iteration run argv cannot be static; the operator repairs the pointer with mstar workflow compass-ref and reruns mstar iteration run --compass <path> --operation <id>
+    throw invalidWorkflowTransition(
+      `the registered compass of workflow ${workflowId} changed between this reconciliation's proof and its commit; rerun mstar iteration run --compass <path> with a new --operation.`,
+      { workflow_id: workflowId, proven_compass_ref: planRows.compassRef, current_compass_ref: header.compass_ref ?? null },
+    );
+  }
+  const recorded = tx.db.prepare("select plan_id from execution_plans where workflow_id = ? and plan_id = ?");
+  const existingPlanIds = planRows.rows.filter((row) => recorded.get(workflowId, row.id) !== undefined).map((row) => row.id);
+  if (existingPlanIds.length > 0) {
+    // reachability: manual — the message interpolates the existing plan ids into details.existing_plan_ids; the operator inspects the current rows with mstar status validate and reruns mstar iteration run with a new --operation
+    throw invalidWorkflowInput(
+      `workflow ${workflowId} already carries plan row(s) ${existingPlanIds.map((id) => JSON.stringify(id)).join(", ")}; inspect the current rows with mstar status validate, then rerun mstar iteration run --compass <path> with a new --operation.`,
+      { workflow_id: workflowId, existing_plan_ids: existingPlanIds },
+    );
+  }
+  // see packages/engine/src/domains/workflow/execution-registration.ts - the target-ownership rule is one rule read from the
+  // HOLDER side: only a PLAN lifecycle owns an executable plan target, so two
+  // iterations may still carry the same reviewed plan row.
+  const owner = tx.db.prepare(
+    "select p.workflow_id as workflow_id from execution_plans p " +
+      "join execution_registry r on r.workflow_id = p.workflow_id " +
+      "where p.plan_id = ? and p.workflow_id != ? and json_extract(r.entry_json, '$.type') = 'plan' limit 1",
+  );
+  for (const row of planRows.rows) {
+    const holder = owner.get(row.id, workflowId) as { workflow_id?: unknown } | undefined;
+    if (holder === undefined || typeof holder.workflow_id !== "string") continue;
+    // reachability: manual — the message interpolates the holding workflow id; the operator continues that workflow or removes the plan id from the batch and reruns mstar iteration run
+    throw new ExecutionError(
+      "execution.plan-target-conflict",
+      `plan ${JSON.stringify(row.id)} is already executed by ACTIVE workflow ${JSON.stringify(holder.workflow_id)}. ` +
+        "One plan target has one executing workflow; continue that workflow, or remove the plan id from the batch and retry mstar iteration run --compass <path> --operation <id>.",
+      // see docs/specs/architecture/store-authority.md - `owner_workflow_id` is this frame's holder key, so the conflict sidecar's `workflow_id`
+      // stays the addressed workflow.
+      { plan_id: row.id, owner_workflow_id: holder.workflow_id },
+    );
+  }
+  let ordinal = nextExecutionPlanOrdinal(tx.db, workflowId);
+  for (const row of planRows.rows) {
+    insertExecutionPlanRow(tx.db, {
+      workflowId,
+      planId: row.id,
+      ordinal: ordinal++,
+      // see skills/mstar-iteration/references/phase-1-prepare.md - an appended row starts Todo: reconciliation registers reviewed
+      // work, it never infers completion from the compass.
+      row: { id: row.id, title: row.title, file: row.file, status: "Todo", metadata: { iteration_refs: [planRows.compassRef] } },
+    });
+  }
+}
+
 type AppliedWorkflowOperation = {
   receipt: ExecutionRead<ExecutionState>;
   membershipLost: boolean;
@@ -2309,6 +2520,9 @@ function applyWorkflowOperation(input: {
       // that canonical harness-relative pointer, so a repair cannot reintroduce
       // the spelling registration refuses.
       header.compass_ref = requireCompassRefEvidence(evidence).compassRef.relative;
+      break;
+    case "plan-rows":
+      reconcilePlanRows({ tx, workflowId, header, evidence });
       break;
     case "delivery": {
       if (header.type === "iteration") {
