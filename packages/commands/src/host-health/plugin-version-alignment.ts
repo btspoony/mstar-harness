@@ -147,5 +147,5 @@ export function formatPluginVersionDoctorNote(target: HostTarget, cliVersion: st
     const hint = target === "omp" ? `${PLUGIN_UPDATE_HINTS.omp}@${cliVersion}.` : PLUGIN_UPDATE_HINTS[target];
     return `CLI ${cliVersion} is newer than installed plugin ${installed} — ${hint}`;
   }
-  return `Installed plugin ${installed} is newer than CLI ${cliVersion} — update the global CLI: npm i -g @mstar-harness/cli@${installed}.`;
+  return `Installed plugin ${installed} is newer than CLI ${cliVersion} — if published, update the global CLI: npm i -g @mstar-harness/cli@${installed}. For an unpublished checkout, use its local CLI build or reinstall both the plugin and CLI at the same published version (see INSTALL.md).`;
 }
