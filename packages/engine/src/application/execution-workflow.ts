@@ -2349,9 +2349,9 @@ function reconcilePlanRows(input: {
       "execution.plan-target-conflict",
       `plan ${JSON.stringify(row.id)} is already executed by ACTIVE workflow ${JSON.stringify(holder.workflow_id)}. ` +
         "One plan target has one executing workflow; continue that workflow, or remove the plan id from the batch and retry mstar iteration run --compass <path> --operation <id>.",
-      // see packages/engine/src/domains/workflow/execution-registration.ts - `workflow_id` names the holder exactly as registration does; the
-      // conflict sidecar of this frame rewrites that key to the addressed workflow, so the holder is also served on its own key.
-      { plan_id: row.id, workflow_id: holder.workflow_id, holder_workflow_id: holder.workflow_id },
+      // see docs/specs/architecture/store-authority.md - `owner_workflow_id` is this frame's holder key, so the conflict sidecar's `workflow_id`
+      // stays the addressed workflow.
+      { plan_id: row.id, owner_workflow_id: holder.workflow_id },
     );
   }
   let ordinal = nextExecutionPlanOrdinal(tx.db, workflowId);

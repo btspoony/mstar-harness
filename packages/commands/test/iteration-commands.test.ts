@@ -885,6 +885,26 @@ describe("iteration.run: reviewed plan-row reconciliation", () => {
     expect(after.plans).toHaveLength(4);
   });
 
+  test("reconciling in phase-2-execute adds rows as a no-op, and a second growth under the same --operation conflicts", async () => {
+    const fixture = await iterationFixture(REGISTERED_EXTRAS);
+    const ctx = context(fixture.root, "iteration-session");
+    await registeredIteration(fixture, ctx, "op-noop");
+    const phased = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-noop-phase", harness: fixture.harness }, ctx);
+    expect(phased).toMatchObject({ status: "ok", data: { transition: "phase-2-execute", applied: true } });
+
+    addReviewedPlans(fixture, APPENDED);
+    const reconciled = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-noop-reconcile", harness: fixture.harness }, ctx);
+    expect(reconciled).toMatchObject({ status: "ok", data: { applied: false, phase: "phase-2-execute", rowsAdded: APPENDED } });
+
+    // see packages/commands/src/families/workflow.impl.ts - the append id is derived from (workflow, --operation), so the same --operation with
+    // a changed row set is a changed intent and conflicts instead of appending twice.
+    addReviewedPlans(fixture, ["plan-iteration-g", "plan-iteration-h"]);
+    const conflicted = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-noop-reconcile", harness: fixture.harness }, ctx);
+    expect(conflicted).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+    const after = await activeWorkflowState(fixture.harness, "iter-object-first");
+    expect(after.plans.map(({ plan }) => plan.id)).toEqual([fixture.planA, fixture.planB, ...REGISTERED_EXTRAS, ...APPENDED]);
+  });
+
   test("an unchanged row set is a no-op that adds nothing", async () => {
     const fixture = await iterationFixture(REGISTERED_EXTRAS);
     const ctx = context(fixture.root, "iteration-session");

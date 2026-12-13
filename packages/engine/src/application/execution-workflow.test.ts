@@ -6544,7 +6544,7 @@ describe("execution-workflow: \u00A73 the plan-rows reconciliation", () => {
     const ownedBefore = await workflowFootprint(fixture.context);
     const conflicting = await refusalOf(() => workflowMutation(fixture, "op-plan-rows-owner", rowOperation(files, APPENDED)));
     expect(conflicting.code).toBe("execution.plan-target-conflict");
-    expect(conflicting.details).toMatchObject({ plan_id: APPENDED[0], holder_workflow_id: "wf-plan-owner" });
+    expect(conflicting.details).toMatchObject({ plan_id: APPENDED[0], owner_workflow_id: "wf-plan-owner" });
     expect(conflicting.message).toContain('"wf-plan-owner"');
     expect(await workflowFootprint(fixture.context)).toEqual(ownedBefore);
   });

@@ -1934,10 +1934,13 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       // phase or registration id recorded against the smaller row set cannot also append the rows added since.
       const committedOperation = await readOperationReceipt({ harnessDir: root }, input.operation);
       if (committedOperation !== null) {
+        const committedHere = committedOperation.workflowId === iteration;
         return refusalEnvelope({
           command: id, status: "refused", code: "execution.operation-conflict", exitCode: 1,
-          message: `operation '${input.operation}' is already committed for iteration '${iteration}', so it cannot also append ${unreconciled.length} newly reviewed plan row(s)`,
-          details: { operationId: input.operation, workflowId: iteration, unreconciled: unreconciled.map((row) => row.id) },
+          message: committedHere
+            ? `operation '${input.operation}' is already committed for iteration '${iteration}', so it cannot also append ${unreconciled.length} newly reviewed plan row(s)`
+            : `operation '${input.operation}' is already committed for workflow '${committedOperation.workflowId}', so it cannot append the ${unreconciled.length} newly reviewed plan row(s) of iteration '${iteration}'`,
+          details: { operationId: input.operation, workflowId: committedOperation.workflowId, iteration, unreconciled: unreconciled.map((row) => row.id) },
           recovery: "Rerun mstar iteration run --compass <path> with a new --operation id for the grown plan set.",
         });
       }
