@@ -6518,6 +6518,9 @@ describe("execution-workflow: \u00A73 the plan-rows reconciliation", () => {
     );
     expect(duplicate.code).toBe("coordination.invalid-input");
     expect(duplicate.details.existing_plan_ids).toEqual([PLAN_ID]);
+    // see docs/specs/architecture/store-authority.md - the recovery sidecar names the absent header field as a value, never as a serialization artifact.
+    expect(String(duplicate.details.current_value).trim()).toBe("null");
+    expect(JSON.stringify(duplicate.details)).not.toContain("undefined");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
 
     const initialized = await readExecutionState(fixture.context);
