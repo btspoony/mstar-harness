@@ -5780,7 +5780,7 @@ async function snapshotWorld(
 
 describe("execution-workflow: \u00A73 the accepted-snapshot repair", () => {
   test("a newer accepted snapshot replaces the floor, preserves every other fact and unblocks the close", async () => {
-    const { fixture, base, accepted, reviewed, tip } = await snapshotWorld("delivery-snapshot-valid");
+    const { fixture, base, reviewed, tip } = await snapshotWorld("delivery-snapshot-valid");
     const before = (await readExecutionState(fixture.context)).data.workflows[0]!.state as unknown as Record<string, unknown>;
     const planRowsBefore = rows(fixture.context, `select * from execution_plans where workflow_id = '${WORKFLOW_ID}' order by plan_id`);
 
