@@ -27,7 +27,6 @@ import { bootApp, FakeLoaderRegistry, startInfo, type BootResult } from './harne
 import { FALLBACKS_ENTRY_NAME, type LoaderEntryView } from '../src/gates/fallbacks-probe.ts'
 import { packagedAgentsDir } from '../src/gates/_shared.ts'
 import {
-  ADVISORY_LOGGER,
   resetAdvisoryAbortWarn,
   runFallbacksAdvisory,
   setAdvisoryLogger,

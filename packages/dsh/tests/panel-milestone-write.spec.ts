@@ -32,7 +32,6 @@ import {
   MSTAR_MILESTONE_UPDATE_METHOD,
   MSTAR_PANEL_SNAPSHOT_NAMESPACE,
 } from '../src/engine-status-wire.ts'
-import type { TypertContribution } from '@deepseek-ai/dsh-typert-registry'
 
 let booted: BootResult | undefined
 const roots: string[] = []

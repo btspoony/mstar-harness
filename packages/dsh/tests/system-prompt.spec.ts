@@ -38,14 +38,12 @@ import { renderContextSnapshot, renderPrompt } from '@deepseek-ai/dsh-system-pro
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
 import { assembleContextFor, type Agent } from '@deepseek-ai/dsh-agent'
-import * as plugin from '../src/index.ts'
-import { bootApp, fakeChild, FakeLoaderRegistry, seedActiveWorkflow, seedHarness, withSessionView, type BootResult } from './harness.ts'
+import { bootApp, fakeChild, seedActiveWorkflow, seedHarness, withSessionView, type BootResult } from './harness.ts'
 import { PERSONA_INTERPOLATION_HAZARD, stripInterpolationHazard } from '../src/gates/_shared.ts'
 import { updateWorkflowSessionBinding } from '../src/engine-status-store.ts'
 import { HarnessResolver } from '../src/index.ts'
 import {
   ENGINE_STATUS_CONTEXT_NAME,
-  HARNESS_PROMPT_LOGGER,
   HARNESS_RULES_SECTION_NAME,
   HARNESS_RULES_SECTION_ORDER,
   registerHarnessPrompt,

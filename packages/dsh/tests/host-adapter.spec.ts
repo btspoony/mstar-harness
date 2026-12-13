@@ -38,8 +38,8 @@ import type { AssignmentFields } from '@mstar-harness/engine/kernel'
 import type { IntegrationMergeLease } from '@mstar-harness/engine/kernel'
 import type { PreToolDecision, ToolExecution, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { DshHostAdapter, HarnessResolver, type Config } from '../src/index.ts'
-import type { DispatchGateAdvisory, StatusGateAdvisory } from '../src/index.ts'
-import { useCleanControlRoot, bootApp, VALID_STATUS_V2, seedActiveWorkflow, seedHarness, type BootResult } from './harness.ts'
+import type { DispatchGateAdvisory } from '../src/index.ts'
+import { useCleanControlRoot, bootApp, VALID_STATUS_V2, seedActiveWorkflow, type BootResult } from './harness.ts'
 
 useCleanControlRoot()
 import { readAgentFlow } from '../src/gates/agent-flow.ts'
@@ -249,13 +249,6 @@ function makeAdapter(opts: { config?: Config; log?: (level: 'info' | 'warn' | 'e
     config: opts.config ?? {},
     log: opts.log,
   })
-}
-
-/** Collect status-gate advisory emits on the app context. */
-function captureStatusAdvisories(ctx: BootResult['ctx']): StatusGateAdvisory[] {
-  const advisories: StatusGateAdvisory[] = []
-  ctx.on('mstar/status-gate', (payload) => { advisories.push(payload) })
-  return advisories
 }
 
 /** Collect dispatch-gate advisory emits on the app context. */

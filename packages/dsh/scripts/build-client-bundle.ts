@@ -24,7 +24,7 @@
  */
 
 import { build } from 'bun'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, isAbsolute, join, resolve } from 'node:path'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { generateIssueVocabulary } from '../../ui/scripts/generate-issue-vocabulary.ts'
 

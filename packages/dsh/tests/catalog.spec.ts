@@ -41,15 +41,13 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { Context } from '@deepseek-ai/cordis'
-import { initializeStore, openStore, resolveKnowledgeDir } from '@mstar-harness/engine/kernel'
+import { resolveKnowledgeDir } from '@mstar-harness/engine/kernel'
 import {
   appendDshLedgerRow,
-  createExecutionWorkflow,
   readExecutionState,
 } from '@mstar-harness/engine/workflow'
 import { registerProject } from '@mstar-harness/engine/collaboration'
 import { addMilestone } from '@mstar-harness/engine/application/issue'
-import type { ExecutionCaller, ExecutionContext } from '@mstar-harness/engine/kernel'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
 import * as plugin from '../src/index.ts'
@@ -91,85 +89,6 @@ const inboxMessage = (): UserMessage => createUserMessage({
   source: { kind: 'user' },
   content: [{ type: 'text', text: 'hello from the inbox' }],
 })
-
-/* ===========================================================================
- * Execution-authority fixtures (plan S4 / Phase-5 F3): the REAL store through
- * the engine's own producers, and NO root `status.json` — the state a real
- * cutover leaves once the retired registry is gone.
- * ========================================================================== */
-
-const AUTHORITY_TS = '2026-09-21T00:00:00.000Z'
-
-/**
- * Initialize the REAL execution authority (create-only empty-execution
- * initializer) with zero or more registered lifecycles. Each
- * `createExecutionWorkflow` consumes the PREVIOUS receipt's root token, so a
- * second lifecycle walks the registry revisions instead of guessing one.
- */
-async function seedExecutionAuthority(
-  harnessDir: string,
-  workflows: readonly { id: string; planId: string }[],
-): Promise<void> {
-  const handle = await initializeStore({ harnessDir })
-  handle.close()
-  let token = (await readExecutionState({ harnessDir })).token
-  for (const workflow of workflows) {
-    const receipt = await createExecutionWorkflow(
-      {
-        harnessDir,
-        caller: {
-          sessionId: `host-${workflow.id}`,
-          role: 'coordinator',
-          workflowId: workflow.id,
-        } satisfies ExecutionCaller,
-      } satisfies ExecutionContext,
-      {
-        entry: { id: workflow.id, type: 'plan', started_at: AUTHORITY_TS, dir: `workflows/${workflow.id}` },
-        snapshot: {
-          schema_version: 1,
-          id: workflow.id,
-          type: 'plan',
-          status: 'running',
-          started_at: AUTHORITY_TS,
-          updated_at: AUTHORITY_TS,
-          plans: [
-            {
-              id: workflow.planId,
-              title: `${workflow.planId} title`,
-              file: `plans/${workflow.planId}.md`,
-              status: 'Todo',
-            },
-          ],
-          delivery_kind: 'development',
-          branch: { source: `feature/${workflow.id}`, target: 'main' },
-        } as never,
-        expected: token,
-        operationId: `create-${workflow.id}`,
-      },
-    )
-    token = receipt.token
-  }
-}
-
-/**
- * Seal a freshly seeded store for readers (the G2a / store-cutover pattern):
- * one read open+close so later reads do not hit the documented bun-test open
- * flake (a read right after the writer closes can surface `store.corrupt` /
- * `store.busy`, which the authority route correctly treats as fail-closed
- * `store.authority-unavailable`). Without it the store's SHAPE, not the
- * authority ROUTE these cases are about, would decide the verdict.
- */
-async function sealStoreForReaders(harnessDir: string): Promise<void> {
-  const handle = await openStore({ harnessDir }, 'read')
-  handle.close()
-}
-
-/** Unreadable authority through the REAL engine channel: a directory where the
- * database file belongs (`openStore` refuses `store.corrupt`). */
-async function corruptStore(harnessDir: string): Promise<void> {
-  for (const suffix of ['', '-wal', '-shm']) await rm(join(harnessDir, `store.db${suffix}`), { force: true })
-  await mkdir(join(harnessDir, 'store.db'), { recursive: true })
-}
 
 /** The loop's default pre-step decision: enter the step with the inbox messages. */
 const defaultEnter = (messages: UserMessage[]): (() => Promise<PreStepDecision>) =>

@@ -12,7 +12,7 @@ import { HarnessResolver } from '../src/gates/_shared.ts'
 import { awaitWorkflowLedgerIdle, registerWorkflowLedger, setWorkflowLedgerLogger } from '../src/gates/workflow-ledger.ts'
 import { resolveExecutionLedgerTarget } from '../src/gates/workflow-selection.ts'
 import { seedActiveWorkflow, selectedGenerationFor } from './harness.ts'
-import { readWorkflowSessionBinding, updateWorkflowSessionBinding } from '../src/engine-status-store.ts'
+import { readWorkflowSessionBinding } from '../src/engine-status-store.ts'
 it('drains resolver work without relying on the test-runner environment', async () => {
   const prior = process.env.MSTAR_STORE_TEST_RUNNER
   delete process.env.MSTAR_STORE_TEST_RUNNER

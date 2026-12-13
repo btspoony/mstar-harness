@@ -44,7 +44,7 @@ import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { DispatchGateAdvisory, SeamLintAdvisory, SkillLintAdvisory } from '../src/index.ts'
 import { DshHostAdapter, readAgentFlow } from '../src/index.ts'
-import { bootApp, executeToolCall, isCiEnvironment, LOCAL_SKILL_MOUNT_SKIP_REASON, seedActiveWorkflow, seedHarness, usePlainCwd, type BootResult } from './harness.ts'
+import { bootApp, executeToolCall, isCiEnvironment, LOCAL_SKILL_MOUNT_SKIP_REASON, seedActiveWorkflow, usePlainCwd, type BootResult } from './harness.ts'
 
 usePlainCwd()
 import { buildCatalogPayloadWithStore } from '../src/gates/catalog.ts'
@@ -154,10 +154,6 @@ const stepPayload = (messages: UserMessage[]) => ({
   step: 1,
   signal: new AbortController().signal,
 } as never)
-
-/** The last message of an enter decision (the appended rows when present). */
-const lastMessage = (decision: { kind: 'enter'; messages: UserMessage[] }): UserMessage | undefined =>
-  decision.messages.at(-1)
 
 const LEASE_PLAN_ID = 'e2e-lease-plan'
 const LEASE_BRANCH = 'feature/e2e-lease'
