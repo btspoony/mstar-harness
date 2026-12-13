@@ -246,11 +246,6 @@ type Artifacts = Readonly<{
 
 const SPECIALISTS = ["product-manager", "architect", "writing-specialist"] as const;
 
-/** The workflow's session envelope directory (the coordinator-authority evidence). */
-function sessionsDirOf(repo: ControlRepo, workflowId: string): string {
-  return join(repo.harness, "workflows", workflowId, "sessions");
-}
-
 /** The lawful workflow creation the coordinator performs after a reservation. */
 function createWorkflowArtifacts(repo: ControlRepo, sessionId: string, workflowId: string): Artifacts {
   const planIds = [`${workflowId}-plan`];
@@ -698,12 +693,6 @@ function statesOf(harness: Harness): readonly string[] {
 /** A fresh coordinator session for one fixture repository. */
 function newSession(cwd: string): SessionManager {
   return SessionManager.create(cwd, scratchDir("omp-handoff-sessions-"));
-}
-
-/** Promise-like without inline-cast member access: `in` narrowing, then `typeof`. */
-function isPromiseLike(value: unknown): boolean {
-  if (typeof value !== "object" || value === null || !("then" in value)) return false;
-  return typeof value.then === "function";
 }
 
 /* ----------------------------------------------------------------- tests ---- */
