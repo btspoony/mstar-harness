@@ -69,7 +69,6 @@ import {
   assertStoreRuntimeSupported,
   detectStoreRuntime,
   probeCollaborationAuthority,
-  resolveHarnessDir,
 } from "@mstar-harness/engine/kernel";
 import {
   MAX_STATUS_CONTENT_LENGTH,

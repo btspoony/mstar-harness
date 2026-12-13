@@ -10,7 +10,6 @@ import type { Context } from "@opencode/plugin/effect/plugin";
 import type { ToolHooks } from "@opencode/plugin/effect/tool";
 
 import { registerDispatchGate } from "../hooks/mod";
-import { dispatchBefore } from "./dispatch";
 
 // why: The dispatch gate reads the process control root. Keep it on a clean temp
 // Git worktree so the developer's checkout state cannot decide the test.
