@@ -78,6 +78,7 @@ Topic skills, grouped by what they own:
 | `mstar-e2e` | Explicit E2E, browser, device, and installed-deployment verification |
 | `mstar-use-cli` | CLI reference: families, flags, exit and refusal codes |
 | `mstar-engine-legacy` | Engine-absent safety archive; conditional contract fallback |
+| `mstar-feedback` | On-demand export of one task's feedback: task boundary, source-labelled sanitized preview, fresh local save, no publish |
 | `pm` | Host-agnostic PM entry shim |
 | `drt` | Direct entry skill: one bounded unit, ending at a report or an AC evidence report |
 

@@ -121,6 +121,8 @@ The `/amazing-*` and `/codebase-*` commands are the same direct mode. `amazing-*
 
 The `amazing-*` entries read and report and never edit your code; the `codebase-*` entries do. Two boundaries to know: `/amazing-pr-review` posts its findings to GitHub as a comment review when you give it a pull-request number — it never approves, requests changes, or merges — and `/amazing-e2e-check` runs only when you ask for it, with steps that touch a real environment requiring explicit authorization. Arguments, per-entry detail, and owning skills: [`docs/commands.md`](docs/commands.md).
 
+The `mstar-feedback` skill exports the feedback for one completed, failed or interrupted task, with no plan, replay or prior setup. Ask for it like any other skill — for example *"export the feedback for the last task"* — and it fixes the boundary first (asking when two different tasks fit), previews a sanitized Markdown report with each fact labelled observed, derived or not observed, and saves it only when you ask, to a fresh local file outside tracked paths. It publishes nothing: sharing the file is your own action, and no host preloads the skill. Skill table: [`docs/runtime-reference.md`](docs/runtime-reference.md#roles-and-skills).
+
 ## Workflow
 
 ![Layered delivery: from execute to Workflow Close Out — layer PRs run beside execute, only a close-delta layer depends on close, every required layer merges, then whole-chain proof and Workflow Close Out](assets/workflow.svg)
