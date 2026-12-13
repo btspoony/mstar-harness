@@ -238,10 +238,6 @@ function installedPluginEntry(entries: Array<Record<string, unknown>>): Record<s
 async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
   const notes: string[] = [];
   if (scope === "project") {
-    // omp's plugin manager keeps one user-wide root: its `link` and `list`
-    // implementations ignore `--scope` (upstream `handleLink` always calls the
-    // user-root link), so a project-scoped run would mutate user state while
-    // claiming project scope. Refuse instead of pretending the flag worked.
     throw ompRefusal(
       "omp has no project-scoped plugin installation",
       "omp's plugin manager resolves one user-wide root, and both `omp plugin link` and `omp plugin list` ignore --scope",

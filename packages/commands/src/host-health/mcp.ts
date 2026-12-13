@@ -95,7 +95,7 @@ function isCliSpec(value: unknown): boolean {
  * then the `mcp` subcommand. An `npx` buried mid-argv (a different
  * executable's argument) does not launch the server and must not read as
  * aligned. */
-function isNpxMstarLaunch(entry: unknown): boolean {
+function isNpxMstarLaunch(entry: unknown, expectedVersion?: string | null): boolean {
   const e = record(entry);
   if (e === null) return false;
   const argv = [
@@ -104,7 +104,7 @@ function isNpxMstarLaunch(entry: unknown): boolean {
   ];
   if (argv[0] !== "npx") return false;
   const cli = argv.findIndex(isCliSpec);
-  return cli !== -1 && argv.slice(cli + 1).includes("mcp");
+  return cli !== -1 && (!expectedVersion || argv[cli] === `@mstar-harness/cli@${expectedVersion}`) && argv[cli + 1] === "mcp";
 }
 
 /** Structured check of the Codex TOML: the `[mcp_servers.mstar]` table
@@ -336,6 +336,8 @@ export function diagnoseMcpTarget(
   runtime: McpRuntime = actualRuntime(),
   options: {
     configFilePath?: string;
+    ompPluginConfig?: string;
+    expectedCliVersion?: string | null;
     requireNestedV2Shape?: boolean;
     requireFlatV1Shape?: boolean;
     /** Exact, executable recovery commands for the other scope's config file.
@@ -367,8 +369,10 @@ export function diagnoseMcpTarget(
   const { configFile: relativeConfig, format } = HOST_MCP_CONFIGS[target];
   const configPath = options.configFilePath ?? path.join(configRoot, relativeConfig);
   const configDisplay = options.configFilePath ?? relativeConfig;
+  const bundled = target === "omp" && !options.configFilePath ? options.ompPluginConfig : undefined;
 
   if (!fs.existsSync(configPath)) {
+    if (bundled) return diagnoseMcpTarget(target, configRoot, runtime, { ...options, configFilePath: bundled });
     return {
       target,
       status: "unavailable",
@@ -452,8 +456,15 @@ export function diagnoseMcpTarget(
         if (serverRecord === null) {
           errors.push(`MCP config ${configDisplay} has no valid server entries.`);
         } else {
-          const hasMstar = Object.values(serverRecord).some((entry) => isNpxMstarLaunch(entry));
-          if (!hasMstar) errors.push(`MCP config ${configDisplay} has no mstar server entry launching \`npx @mstar-harness/cli mcp\`.`);
+          const entries = Object.values(serverRecord);
+          if (bundled && !Object.hasOwn(serverRecord, "morning-star") && !Object.hasOwn(serverRecord, "mstar")
+            && !entries.some((entry) => isNpxMstarLaunch(entry))) {
+            return diagnoseMcpTarget(target, configRoot, runtime, { ...options, configFilePath: bundled });
+          }
+          if (!entries.some((entry) => isNpxMstarLaunch(entry, options.expectedCliVersion))) {
+            const spec = options.expectedCliVersion ? `@mstar-harness/cli@${options.expectedCliVersion}` : "@mstar-harness/cli";
+            errors.push(`MCP config ${configDisplay} has no mstar server entry launching \`npx -y ${spec} mcp\`. Update the launcher to use this command and restart ${target}.`);
+          }
         }
       }
     }

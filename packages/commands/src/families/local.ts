@@ -725,6 +725,9 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
         const mcpHealth = (() => {
           if (input.target === "dsh") return diagnoseMcpTarget("dsh", resolveDshProfileDir());
           const direct = diagnoseMcpTarget(input.target, os.homedir(), undefined, {
+            ...(input.target === "omp" && result.location !== harnessRepoPath
+              ? { ompPluginConfig: path.join(result.location, "mcp.json"), expectedCliVersion: context.versions.cli }
+              : {}),
             ...(projectOpencodeMcpPath === undefined ? {} : { configFilePath: projectOpencodeMcpPath }),
             ...(v2AmongResolved ? { requireNestedV2Shape: true } : {}),
             ...(v1AmongResolved ? { requireFlatV1Shape: true } : {}),

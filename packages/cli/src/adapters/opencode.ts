@@ -23,9 +23,6 @@ import { probeOpencodeGeneration } from "./opencode-version-probe";
 const UNRESOLVED_GENERATION_ANNOTATION =
  "generation: unresolved (no --opencode-generation flag; no config markers; probes are skipped under --dry-run)";
 
-/**
- * Update only the bundled npx launch, not a user's custom server.
- */
 function pinServer(servers: Record<string, unknown>, version: string, seed: boolean) {
  const spec = `@mstar-harness/cli@${version}`;
  const entry = servers["morning-star"];

@@ -143,7 +143,6 @@ export type Phase2SessionState = Readonly<{
   /** The session's own ACTIVE binding, or `null` when it never adopted one. */
   binding: Phase2BindingRecord | null;
   reminder: ReminderState;
-  /** The observed lifecycle a retained terminal fact ended, or `null`. */
   retired: Readonly<{ workflowId: string; status: string }> | null;
 }>;
 
@@ -423,10 +422,6 @@ async function probeActiveWorkflow(
   try {
     await resumeExecutionSession(executionContextFor({ harnessDir: adopted.harnessRoot }, identity), adopted.session);
   } catch (error) {
-    // A cleanup deletes the coordinator's session row, so the resume refuses
-    // before the authority read can see the end. The engine's retained terminal
-    // evidence decides: a lifecycle that ended is retired, while a stale row on
-    // a still-ACTIVE (or unknown) workflow keeps the engine's own refusal.
     const status = await retainedTerminalStatus(adopted.harnessRoot, binding.workflowId);
     if (status !== null) return retiredProbe(binding.workflowId, status);
     return {
@@ -599,8 +594,6 @@ export default function phase2Orchestration(pi: ExtensionAPI): void {
               message: "this session holds no Phase-2 observation binding",
             } as const)
           : await probeActiveWorkflow(ctx, state.binding, requirePhase2);
-    // Record-before-silence: the first probe that proves the end latches it, so
-    // later turns read no engine state; a newer bind is a later record and wins.
     if (!probe.ok && probe.code === PHASE2_RETIRED_CODE && state.retired === null && state.binding !== null) {
       const status = probe.observed?.status;
       if (isNonEmptyString(status)) {

@@ -187,7 +187,6 @@ describe("phase2 extension ACTIVE authority", () => {
     expect(checkpoint.details.mstarPhase2?.code).toBe("phase2.workflow-retired");
     expect(checkpoint.content[0]!.text).toContain("ended");
     expect(checkpoint.content[0]!.text).not.toContain('re-run {operation:"bind"');
-    // The bind and the durable retirement latch it: no checkpoint was recorded.
     const recorded = host.entries.filter((entry) => entry.type === "custom" && entry.customType === PHASE2_CUSTOM_TYPE);
     expect(recorded).toHaveLength(2);
     expect(recorded[1]!.data).toMatchObject({ kind: "retire", workflowId: WORKFLOW_ID, status: "completed" });
@@ -203,9 +202,6 @@ describe("phase2 extension ACTIVE authority", () => {
       operationId: randomUUID(),
       operation: { kind: "lifecycle", status: "stopped", reason: "closed before cleanup" },
     });
-    // The discard deletes the header, the coordinator session row and every
-    // receipt except its own: the old binding's resume must fail while the
-    // retained discard receipt still proves the lifecycle ended.
     await discardExecutionWorkflow(
       { harnessDir: fixture.harness, caller: { sessionId: "active-coordinator", role: "coordinator", workflowId: WORKFLOW_ID } },
       { workflowId: WORKFLOW_ID, reason: "cleanup", operationId: "cleanup-phase2-observation" },
@@ -215,8 +211,6 @@ describe("phase2 extension ACTIVE authority", () => {
     host.setSnapshot(jobSnapshot([{ id: "job-1", type: "task", status: "running" }], []));
     await host.emit("agent_end");
     expect(host.messages).toEqual([]);
-    // The retained discard receipt proves the end, so the observation latches
-    // its retirement instead of noting a missing session every turn.
     const recorded = host.entries.filter((entry) => entry.type === "custom" && entry.customType === PHASE2_CUSTOM_TYPE);
     expect(recorded).toHaveLength(2);
     expect(recorded[1]!.data).toMatchObject({ kind: "retire", workflowId: WORKFLOW_ID, status: "stopped" });
@@ -228,8 +222,6 @@ describe("phase2 extension ACTIVE authority", () => {
     expect(checkpoint.details.mstarPhase2?.code).toBe("phase2.workflow-retired");
     expect(checkpoint.content[0]!.text).toContain("ended");
 
-    // The retired binding is history for the old id only: the newest bind
-    // supersedes it, so a different ACTIVE lifecycle is still adoptable.
     const nextId = "wf-phase2-successor";
     const store = { harnessDir: fixture.harness };
     const nextSnapshot: WorkflowSnapshot = {
@@ -274,8 +266,6 @@ describe("phase2 extension ACTIVE authority", () => {
       { workflowId: WORKFLOW_ID, reason: "first cleanup", operationId: "discard-first-lifecycle" },
     );
 
-    // The same id is registered again: the header now decides, so the older
-    // discard receipt must not report this ACTIVE lifecycle as ended.
     const store = { harnessDir: fixture.harness };
     const activeSnapshot: WorkflowSnapshot = {
       schema_version: 1,
