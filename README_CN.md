@@ -70,7 +70,7 @@ Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支�
   - CLI：`npx @mstar-harness/cli init --target agy --scope project`
   - 原生：`agy plugin install https://github.com/btspoony/mstar-harness`
 
-从既有的 4.x 安装升级是一次经审查的 cutover，而不是安装器的一步；请遵循 [`docs/migration-5.0.md`](docs/migration-5.0.md)。5.x 安装没有数据步骤：6.0 只退役被取代的命令 id，新旧对照见 [从 5.x 升级](INSTALL.md#upgrading-from-5x)。
+从既有的 4.x 安装升级是一次经审查的 cutover，而不是安装器的一步；请遵循 [`docs/migration-5.0.md`](docs/migration-5.0.md)。5.x 安装的升级方式：先完成在途工作，旧命令对照与升级前后的检查见 [从 5.x 升级](INSTALL.md#upgrading-from-5x)。
 
 ## 使用
 

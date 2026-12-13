@@ -651,7 +651,7 @@ Step-by-step guide, including remote binding, rebind, backup and restore, and th
 
 ## Upgrading from 5.x
 
-6.0 keeps the 5.x data model and retires only superseded command ids: no store schema change, no migration step, and no alias — an old invocation is refused as an unknown command (exit `2`, `command.invalid-input`). Update the CLI, move each host's plugin copy with the per-host refresh in [Upgrading from 3.x](#upgrading-from-3x), then restart or reload the host.
+6.0 removes the command ids the object-first cutover superseded; an old invocation is refused as an unknown command (exit `2`, `command.invalid-input`), and no alias keeps it working. Finish in-flight plans, iterations and sessions on the 5.x CLI before you update — continuing a row across the update is not verified by this release. Then stop every host session and take your own recovery copy of the control checkout's `{HARNESS_DIR}/store.db`: the consistent-copy rules, and the narrower scope of `store backup --out` (the verified image of one `ACTIVE` collaboration lane) with its `store collaboration restore`, are in [Backup and restore](docs/migration-5.0.md#backup-and-restore). Update the CLI, move each host's plugin copy with the per-host refresh in [Upgrading from 3.x](#upgrading-from-3x), then start the host again.
 
 | Retired (5.x) | Current (6.x) |
 | --- | --- |
@@ -668,13 +668,7 @@ Step-by-step guide, including remote binding, rebind, backup and restore, and th
 
 The retired `status` backlog and archive routes have no replacement verb: issues, milestones and projects are read and written through the `issue`, `milestone` and `project` families, and `mstar-harness schema --family <name>` prints any family's current actions.
 
-**Work already in flight keeps its state.** Plans, workflows, worktrees and collaboration data recorded under 5.x are read as-is, so continuing a row does not re-register it: `plan status --plan <id>` and `workflow status --workflow <id>` report where a row stopped and which step is lawful next, and the work continues through `plan progress`, `workflow evidence` and `plan done`. Stop the host's sessions before updating and take a backup first, so a rollback starts from the same bytes:
-
-```bash
-mstar-harness store backup --out <file>
-```
-
-After the update, `doctor --target <host>` confirms the plugin row and MCP launch still match this CLI; a running host keeps the code it loaded until you restart it.
+Verify read-only before writing anything: `mstar-harness harness paths --check`, `plan status --plan <id>`, `workflow status --workflow <id>`, `iteration next --iteration <id>`, `doctor --target <host>`, and `schema --family <name>` or `schema --command <id>` for a family's current actions and fields. Keep the recovery copy until those reads answer for the rows you care about. If one of them refuses, stop there, capture the refusal with `mstar-harness report`, and restore your own copy with every writer stopped rather than editing the store by hand. A running host keeps the code it loaded until you restart it.
 
 ## Report command
 
