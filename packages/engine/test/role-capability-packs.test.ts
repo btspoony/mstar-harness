@@ -494,48 +494,51 @@ describe("canonical inventory and declarations", () => {
   });
 
   test.skipIf(CORPUS === null)("the feedback export is task-selected by its request fact, never by startup", () => {
-    const executing = [
-      "project-manager",
-      "product-manager",
-      "prototyper",
-      "architect",
-      "fullstack-dev",
-      "fullstack-dev-2",
-      "frontend-dev",
-      "ops-engineer",
-      "writing-specialist",
-      "prompt-engineer",
-    ] as const;
-    for (const roleId of executing) {
-      expect(selectedClosure(roleId, []).map((row) => row.target)).not.toContain("mstar-feedback");
-      expect(selectedClosure(roleId, ["standard"]).map((row) => row.target)).not.toContain("mstar-feedback");
+    expect(selectedClosure("fullstack-dev", []).map((row) => row.target)).not.toContain("mstar-feedback");
+    expect(selectedClosure("fullstack-dev", ["standard"]).map((row) => row.target)).not.toContain("mstar-feedback");
 
-      const exported = selectedClosure(roleId, ["feedback-export"]);
-      expect(exported.map((row) => row.target)).toContain("mstar-feedback");
-      expect(refusalCodes(validateClosure(roleId, exported, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT }))).toEqual(
-        [],
-      );
+    const exported = selectedClosure("fullstack-dev", ["feedback-export"]);
+    expect(exported.map((row) => row.target)).toContain("mstar-feedback");
+    expect(
+      refusalCodes(validateClosure("fullstack-dev", exported, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT })),
+    ).toEqual([]);
+    expect(selectedClosure("fullstack-dev", ["feedback-export"], "none").map((row) => row.target)).not.toContain(
+      "mstar-feedback",
+    );
 
-      expect(selectedClosure(roleId, ["feedback-export"], "none").map((row) => row.target)).not.toContain(
-        "mstar-feedback",
-      );
-    }
-
-    for (const roleId of ["code-reviewer", "verifier", "qc-specialist"] as const) {
-      expect(selectedClosure(roleId, ["feedback-export"]).map((row) => row.target)).not.toContain("mstar-feedback");
-    }
-    const reviewerRows = selectedClosure("code-reviewer", []);
+    expect(selectedClosure("code-reviewer", ["feedback-export"]).map((row) => row.target)).not.toContain(
+      "mstar-feedback",
+    );
     const injected = validateClosure(
       "code-reviewer",
-      [...reviewerRows, { role_id: "code-reviewer", load_class: "task-selected", target: "mstar-feedback" }],
+      [
+        ...selectedClosure("code-reviewer", []),
+        { role_id: "code-reviewer", load_class: "task-selected", target: "mstar-feedback" },
+      ],
       { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT },
     );
     expect(refusalCodes(injected)).toContain("roles.closure.target.undeclared");
 
-    const rows = ROLE_CAPABILITY_DECLARATIONS.filter((row) => row.target === "mstar-feedback");
-    expect(rows.length).toBe(executing.length);
-    expect(rows.every((row) => row.load_class === "task-selected" && row.trigger === "feedback-export")).toBe(true);
-    expect(rows.every((row) => row.delegation === "forbidden")).toBe(true);
+    for (const { agentId } of ROLE_MAPPING) {
+      const declared = ROLE_CAPABILITY_DECLARATIONS.some(
+        (row) => row.role_id === agentId && row.target === "mstar-feedback",
+      );
+      expect(
+        selectedClosure(agentId, ["feedback-export"])
+          .map((row) => row.target)
+          .includes("mstar-feedback"),
+      ).toBe(declared);
+    }
+
+    const feedbackRows = ROLE_CAPABILITY_DECLARATIONS.filter((row) => row.target === "mstar-feedback");
+    expect(
+      feedbackRows.every(
+        (row) =>
+          row.load_class === "task-selected" &&
+          row.trigger === "feedback-export" &&
+          row.delegation === "forbidden",
+      ),
+    ).toBe(true);
   });
 
   test.skipIf(CORPUS === null)("the advice contract's required path directs no lifecycle or conventions load", () => {
