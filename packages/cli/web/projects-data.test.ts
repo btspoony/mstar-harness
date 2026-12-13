@@ -111,15 +111,6 @@ const overview = (milestones: OverviewDTO["milestones"]): OverviewDTO => ({
   issueFlow: { state: "read", data: { buckets: [], incompleteHistory: false } },
 });
 
-const overviewEnvelope = (data: OverviewDTO, extra: Record<string, unknown> = {}) => ({
-  data,
-  projection,
-  storeRevision: 41,
-  collaboration: null,
-  execution: null,
-  ...extra,
-});
-
 /** see packages/engine/src/application/store-read.ts - the standalone milestone view's envelope. */
 const milestonesEnvelope = (data: MilestoneRead, extra: Record<string, unknown> = {}) => ({
   data,

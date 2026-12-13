@@ -1862,7 +1862,6 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
 const CONTINUATION_WORKFLOW = "wf-exec-session-continuation";
 const CONTINUATION_PLAN_A = "20260924-continuation-plan-a";
 const CONTINUATION_PLAN_B = "20260924-continuation-plan-b";
-const CONTINUATION_INTEGRATION_BRANCH = "integration/exec-session-continuation";
 const CONTINUATION_COMPASS_REF = `iterations/${CONTINUATION_WORKFLOW}/delivery-compass.md`;
 
 interface ContinuationPlan {
@@ -1985,18 +1984,6 @@ async function continuationFixture(label: string): Promise<ContinuationFixture> 
     integrationPath,
     rootCommit,
   };
-}
-
-async function continuationWorkflowToken(fixture: ContinuationFixture): Promise<string> {
-  const state = await readExecutionAuthority(fixture.context, { workflowId: CONTINUATION_WORKFLOW });
-  if (!("workflows" in state.data)) throw new Error("the workflow read did not return a state");
-  const workflow = state.data.workflows.find((entry) => entry.state.id === CONTINUATION_WORKFLOW);
-  if (workflow === undefined) throw new Error(`workflow ${CONTINUATION_WORKFLOW} is not in the authority register`);
-  return workflow.workflowToken;
-}
-
-async function continuationPlanToken(fixture: ContinuationFixture, planId: string): Promise<string> {
-  return (await readExecutionAuthority(fixture.context, { workflowId: CONTINUATION_WORKFLOW, planId })).token;
 }
 
 async function continuationPlanRow(fixture: ContinuationFixture, planId: string): Promise<ExecutionPlanView> {
