@@ -40,13 +40,6 @@ function fixture(): { root: string; harness: string } {
   return { root, harness };
 }
 
-function diagnosticsOf(envelope: Awaited<ReturnType<typeof executeCommand>>): readonly Record<string, unknown>[] {
-  if (envelope.status === "ok") throw new Error("expected a refusal envelope");
-  const diagnostics = envelope.details?.diagnostics;
-  if (!Array.isArray(diagnostics)) throw new Error("the aggregated refusal must carry structured diagnostics");
-  return diagnostics as readonly Record<string, unknown>[];
-}
-
 describe("workflow.resume --recover input discovery", () => {
   test("reports every independently known missing field and the source alternative", async () => {
     const { root, harness } = fixture();

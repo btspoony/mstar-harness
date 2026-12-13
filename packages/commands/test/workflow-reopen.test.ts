@@ -6,7 +6,6 @@ import { initializeStore, openStore } from "@mstar-harness/engine/kernel";
 import { readExecutionState } from "@mstar-harness/engine/workflow";
 import { getCommandDefinitions } from "../src/index.js";
 import type { InvocationContext } from "../src/types.js";
-import { receiptStable } from "./receipt.js";
 
 const roots: string[] = [];
 afterAll(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }); });
@@ -66,7 +65,7 @@ async function fixture(status: "stopped" | "completed"): Promise<{ root: string;
 
 describe("workflow.reopen — the public verb on a terminal lifecycle", () => {
   test("returns a stopped lifecycle to running through the derived terminal-token CAS", async () => {
-    const { root, harness, attestation } = await fixture("stopped");
+    const { root, harness } = await fixture("stopped");
     const result = await definition("workflow.resume").execute({
       workflow: WORKFLOW_ID,
       harness,
@@ -82,7 +81,7 @@ describe("workflow.reopen — the public verb on a terminal lifecycle", () => {
   });
 
   test("a completed lifecycle refuses with the named code and leaves the header untouched", async () => {
-    const { root, harness, attestation } = await fixture("completed");
+    const { root, harness } = await fixture("completed");
     const result = await definition("workflow.resume").execute({
       workflow: WORKFLOW_ID, harness, reason: "reopen a completed lifecycle", operation: "op-completed-refusal",
     }, invocation(root));
@@ -101,7 +100,7 @@ describe("workflow.reopen — the public verb on a terminal lifecycle", () => {
   });
 
   test("an identical retry with no --expect replays the committed reopen", async () => {
-    const { root, harness, attestation } = await fixture("stopped");
+    const { root, harness } = await fixture("stopped");
     const request = {
       workflow: WORKFLOW_ID,
       harness,

@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import { COLLABORATION_MIGRATIONS, MIGRATIONS, initializeStore, openStore, resolveCollaborationLocation } from "@mstar-harness/engine/kernel";
 import type { ExecutionIdentity } from "@mstar-harness/engine/kernel";
-import { bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, executionContextFor, readExecutionState } from "@mstar-harness/engine/workflow";
+import { bindExecutionSession, createExecutionWorkflow, executionContextFor, readExecutionState } from "@mstar-harness/engine/workflow";
 import { getCommandDefinitions } from "../src/index.js";
 import { workflowCloseRecovery } from "../src/families/status.js";
 import type { InvocationContext } from "../src/types.js";

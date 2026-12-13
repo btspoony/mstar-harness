@@ -5,9 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { mutateExecutionPlan } from "@mstar-harness/engine/application";
 import { initializeCollaborationStore, initializeStore, readCollaborationAuthority, resolveCollaborationLocation, storeDbPath, writeCollaborationBinding } from "@mstar-harness/engine/kernel";
-import type { ExecutionCaller, ExecutionIdentity, ExecutionSessionRef, ExecutionToken, StoreContext, WorkflowEntry, WorkflowSnapshot } from "@mstar-harness/engine/kernel";
+import type { ExecutionIdentity, ExecutionSessionRef, ExecutionToken, StoreContext, WorkflowEntry, WorkflowSnapshot } from "@mstar-harness/engine/kernel";
 import { bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, executionContextFor, readExecutionPlan, readExecutionState } from "@mstar-harness/engine/workflow";
-import type { ExecutionPlanView, ExecutionRead } from "@mstar-harness/engine/workflow";
 import { DatabaseSync } from "node:sqlite";
 import { executeCommand } from "../src/definitions.js";
 import { planFrontMatter } from "../../engine/src/plan-frontmatter.test-support.js";
@@ -24,7 +23,6 @@ const OTHER_ID = "host-coord-other";
 const SOURCE_BRANCH = `feature/${PLAN_ID}`;
 const INTEGRATION_BRANCH = `integration/${WORKFLOW_ID}`;
 const COMPASS_REF = "iterations/iter-20260101-plan/delivery-compass.md";
-const WORKTREE = "/srv/worktrees/sparse-plan";
 
 const PROGRESS = { status: "InProgress", summary: "sparse intent", evidence_paths: [] };
 
@@ -93,7 +91,6 @@ async function buildFixture(label: string): Promise<{
   writeText(join(context.harnessDir, "plans", `${PLAN_ID}.md`), planFrontMatter(PLAN_ID, `# ${PLAN_ID} title\n`));
   writeText(join(context.harnessDir, "plans", `${PLAN2_ID}.md`), planFrontMatter(PLAN2_ID, `# ${PLAN2_ID} title\n`));
 
-  const coordinatorCaller: ExecutionCaller = { sessionId: COORDINATOR_ID, role: "coordinator", workflowId: WORKFLOW_ID };
   const coordinatorIdentity = coordinatorTupleOf(COORDINATOR_ID);
   // The snapshot literal is the engine's own workflow shape; the external type
   // is stricter than the fixture needs, so the cast is local and reasoned.

@@ -473,7 +473,6 @@ describe("review command family", () => {
     const first = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir, date: "2026-01-05", diffFile }, ctx);
     expect(first.status, JSON.stringify(first)).toBe("ok");
     const recordPath = runRecordPath(reviewsDir);
-    const created = JSON.parse(readFileSync(recordPath, "utf8")) as Record<string, unknown>;
     const other = path.join(repo, "other.diff");
     writeFileSync(other, "diff --git a/y b/y\n");
     const result = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir, date: "2026-01-05", diffFile: other }, ctx);

@@ -385,7 +385,7 @@ describe("pr-review command family", () => {
     writeFileSync(findings, JSON.stringify([{ path: "src/a.ts", line: 3, body: "Finding" }]));
     const postedInput: { pr?: number; commitId?: string; body?: string; comments?: readonly unknown[] } = {};
     const fixturePublisher: ReviewPublisher = {
-      async resolve({ pr }) {
+      async resolve() {
         return { ok: true, value: { url: "https://forge.example/acme/proj/pull/42", head: "abcdef0123456", base: "1234567" } };
       },
       async diff() { throw new Error("fixture publisher has no diff"); },

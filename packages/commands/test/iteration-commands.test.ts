@@ -104,7 +104,6 @@ describe("iteration.run", () => {
     const ctx = context(fixture.root, "iteration-session");
     const registered = await executeCommand("iteration.run", { compass: fixture.compassRef, harness: fixture.harness }, ctx);
     if (registered.status !== "ok") throw new Error(`fixture: run failed: ${JSON.stringify(registered)}`);
-    const held = await activeWorkflowState(fixture.harness, "iter-object-first");
     const bound = await executeCommand("workflow.resume", {
       workflow: "iter-object-first", operation: "iteration-bind", harness: fixture.harness,
     }, ctx);
@@ -127,7 +126,6 @@ describe("iteration.run", () => {
     const ctx = context(fixture.root, "iteration-session");
     const registered = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
     if (registered.status !== "ok") throw new Error(`fixture: run failed: ${JSON.stringify(registered)}`);
-    const held = await activeWorkflowState(fixture.harness, "iter-object-first");
     await executeCommand("workflow.resume", { workflow: "iter-object-first", operation: "iteration-bind", harness: fixture.harness }, ctx);
     // see packages/commands/src/families/coordination-checks.impl.ts — an unreadable `## Plans` header makes the gate prove nothing at all.
     const compassPath = join(fixture.harness, fixture.compassRef);
@@ -148,7 +146,6 @@ describe("iteration.run", () => {
     const fixture = await iterationFixture();
     const ctx = context(fixture.root, "iteration-session");
     await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
-    const held = await activeWorkflowState(fixture.harness, "iter-object-first");
     await executeCommand("workflow.resume", { workflow: "iter-object-first", operation: "iteration-bind", harness: fixture.harness }, ctx);
     const boundState = await activeWorkflowState(fixture.harness, "iter-object-first");
     const refused = await executeCommand("iteration.run", {
@@ -207,7 +204,6 @@ describe("iteration.run", () => {
     const ctx = context(fixture.root, "iteration-session");
     const first = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
     if (first.status !== "ok") throw new Error("unreachable");
-    const held = await activeWorkflowState(fixture.harness, "iter-object-first");
     await executeCommand("workflow.resume", { workflow: "iter-object-first", operation: "iteration-bind", harness: fixture.harness }, ctx);
     const before = await activeWorkflowState(fixture.harness, "iter-object-first");
     const retry = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
@@ -221,7 +217,6 @@ describe("iteration.run", () => {
     const fixture = await iterationFixture();
     const ctx = context(fixture.root, "iteration-session");
     await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
-    const held = await activeWorkflowState(fixture.harness, "iter-object-first");
     await executeCommand("workflow.resume", { workflow: "iter-object-first", operation: "iteration-bind", harness: fixture.harness }, ctx);
     const applied = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-to-execute", harness: fixture.harness }, ctx);
     expect(applied).toMatchObject({ status: "ok", data: { transition: "phase-2-execute", applied: true } });
@@ -237,7 +232,6 @@ describe("iteration.run", () => {
     const fixture = await iterationFixture();
     const ctx = context(fixture.root, "iteration-session");
     await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
-    const held = await activeWorkflowState(fixture.harness, "iter-object-first");
     await executeCommand("workflow.resume", { workflow: "iter-object-first", operation: "iteration-bind", harness: fixture.harness }, ctx);
     await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-to-execute", harness: fixture.harness }, ctx);
     const stranger = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-stranger", harness: fixture.harness }, context(fixture.root, "other-session"));
@@ -248,7 +242,6 @@ describe("iteration.run", () => {
     const fixture = await iterationFixture();
     const ctx = context(fixture.root, "iteration-session");
     await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
-    const held = await activeWorkflowState(fixture.harness, "iter-object-first");
     await executeCommand("workflow.resume", { workflow: "iter-object-first", operation: "iteration-bind", harness: fixture.harness }, ctx);
     const store = await openStore({ harnessDir: fixture.harness }, "write");
     try {
@@ -295,7 +288,6 @@ describe("iteration.run", () => {
     expect(first).toMatchObject({ status: "ok", data: { created: true, phase: "phase-1-prepare" } });
     const retry = await executeCommand("iteration.run", request, ctx);
     expect(retry).toMatchObject({ status: "ok", data: { replayed: true, created: false, phase: "phase-1-prepare" } });
-    const held = await activeWorkflowState(fixture.harness, "iter-object-first");
     await executeCommand("workflow.resume", { workflow: "iter-object-first", operation: "iteration-bind", harness: fixture.harness }, ctx);
     const boundRetry = await executeCommand("iteration.run", request, ctx);
     expect(boundRetry).toMatchObject({ status: "ok", data: { replayed: true, phase: "phase-1-prepare" } });
@@ -360,7 +352,6 @@ describe("iteration.run", () => {
     const explicitFixture = await iterationFixture();
     const explicitCtx = context(explicitFixture.root, "iteration-session");
     await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-post-phase", harness: explicitFixture.harness }, explicitCtx);
-    const held = await activeWorkflowState(explicitFixture.harness, "iter-object-first");
     await executeCommand("workflow.resume", { workflow: "iter-object-first", operation: "iteration-bind", harness: explicitFixture.harness }, explicitCtx);
     const phase = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-phase", harness: explicitFixture.harness }, explicitCtx);
     expect(phase).toMatchObject({ status: "ok", data: { transition: "phase-2-execute", applied: true } });
@@ -999,7 +990,6 @@ describe("iteration.status / iteration.next / iteration.push-check", () => {
     const fixture = await iterationFixture();
     const ctx = context(fixture.root, "iteration-session");
     await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
-    const held = await activeWorkflowState(fixture.harness, "iter-object-first");
     await executeCommand("workflow.resume", { workflow: "iter-object-first", operation: "iteration-bind", harness: fixture.harness }, ctx);
     const first = await executeCommand("iteration.next", { iteration: "iter-object-first", harness: fixture.harness }, context(fixture.root));
     if (first.status !== "ok") throw new Error("unreachable");
@@ -1055,7 +1045,6 @@ async function worktreeWorld(): Promise<{ root: string; harness: string; worktre
     deliveryKind: "development", branchBase: "main", branchWork: "feature/worktree", branchTarget: "main", harness,
   } as never, ctx);
   expect(registered).toMatchObject({ status: "ok" });
-  const held = await activeWorkflowState(harness, "plan-wt");
   const bound = await executeCommand("workflow.resume", { workflow: "plan-wt", operation: "wt-bind", harness }, ctx);
   expect(bound).toMatchObject({ status: "ok" });
   return { root, harness, worktree, ctx };

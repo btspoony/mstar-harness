@@ -9,7 +9,6 @@ import { initializeStore, ISSUE_ACTION_NAMES, openStore } from "@mstar-harness/e
 import { admitCommandInput, executeCommand, getCommandDefinitions, getCommandSchemas, getPayloadSchema } from "../src/index.js";
 import { failure as milestoneFailure } from "../src/families/milestone.js";
 import type { CommandEffects, InvocationContext } from "../src/types.js";
-import { z } from "zod";
 
 const HOME_ROOT = mkdtempSync(path.join(nodeOs.tmpdir(), "commands-issue-home-"));
 let homeSpy: { mockRestore(): void } | undefined;
@@ -722,7 +721,6 @@ describe("issue command family", () => {
     const shown = await executeCommand("issue.show", { id: seed.issueId }, context);
     expect(shown).toMatchObject({ status: "ok", data: { projectId: "proj-b", milestoneId: null } });
 
-    const afterMove = await issueState(context);
     const afterPage = await definition("issue.list").execute({}, context);
     if (afterPage.status !== "ok") throw new Error("the moved store answered no issue page");
     const afterRevision = (afterPage.data as { storeRevision: number }).storeRevision;
