@@ -10,17 +10,15 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { Context } from '@deepseek-ai/cordis'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { en as uiEn } from '@mstar-harness/ui'
 import type { IterationListDTO } from '@mstar-harness/engine/application'
 import { bootApp, seedStore, type BootResult } from './harness.ts'
-import { gatewayOk, settleRender, stubGateway } from './gateway-stub.ts'
+import { gatewayOk, stubGateway } from './gateway-stub.ts'
 import {
   PANEL_SNAPSHOT_SERVICE,
   mstarDashboardViewInvocation,
@@ -70,18 +68,6 @@ function liveSession(app: BootResult, id: string, cwd: string): void {
 
 /* ------------------- 1. the invocation is registered and answers ------------------- */
 
-
-/**
- * Settle the seat's chained reads: the digest lands, then the per-view reads it
- * enables (`workflow-detail`, `iterations`), each one render later.
- */
-async function settledSeat(render: () => string): Promise<string> {
-  let markup = ''
-  for (let pass = 0; pass < 4; pass += 1) {
-    markup = await settleRender(render)
-  }
-  return markup
-}
 
 describe('dashboardView — one invocation, every engine view', () => {
   it('registers mstar/dashboardView beside the snapshot read on the same contribution', async () => {

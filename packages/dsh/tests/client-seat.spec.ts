@@ -17,8 +17,6 @@
  */
 
 import { describe, expect, it } from 'bun:test'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -27,7 +25,7 @@ import type { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import type { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { SidebarRightTabDefinition } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { apply } from '../src/client/index.ts'
-import { MSTAR_GUIDE_ORDER, MSTAR_PANEL_ID, MSTAR_PANEL_KIND, mstarPanelDefinition } from '../src/client/panel/definition.ts'
+import { MSTAR_GUIDE_ORDER, MSTAR_PANEL_ID, MSTAR_PANEL_KIND } from '../src/client/panel/definition.ts'
 import { en, NS, zh } from '../src/client/panel/locale.ts'
 import { PanelView } from '../src/client/panel/PanelView.tsx'
 import { anchorSnapshot, bindUseChat, bindUseSessions, SESSION, visibleTabInfo, visibleTabKit } from './gateway-stub.ts'

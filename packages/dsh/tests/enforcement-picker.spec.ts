@@ -10,8 +10,6 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { PanelShell } from '../src/client/panel/panel-shell.tsx'
 import type { PanelSnapshot } from '../src/panel/panel-snapshot.ts'
 
-const PKG_DIR = `${import.meta.dir}/..`
-
 const SNAPSHOT = {
   enforcement: { hard: true, source: 'compass' },
   knowledge: { docCount: 41, categories: ['specs'] },

@@ -31,9 +31,8 @@ import { en as uiEn, zh as uiZh } from '@mstar-harness/ui'
 // overview throws `ReferenceError` without this line.
 Object.assign(globalThis, { __MSTAR_PACKAGE__: 'mstar-harness-dsh', __MSTAR_VERSION__: '0.0.0-test' })
 import { clientExports } from './client-bundles.ts'
-import { bindUseSessions, gatewayOk, SESSION, settleRender, stubGateway, visibleTabKit } from './gateway-stub.ts'
+import { bindUseSessions, SESSION, settleRender, visibleTabKit } from './gateway-stub.ts'
 import { en, NS, zh } from '../src/client/panel/locale.ts'
-import { MstarPanelSnapshotClient } from '../src/client/panel/panel-snapshot-client.ts'
 import { PanelView } from '../src/client/panel/PanelView.tsx'
 import {
   assignableWalkStep,

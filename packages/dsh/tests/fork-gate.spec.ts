@@ -31,7 +31,7 @@
  * registry drives the full pre/post-execute waterfalls.
  */
 import { describe, expect, it, afterEach } from 'bun:test'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'

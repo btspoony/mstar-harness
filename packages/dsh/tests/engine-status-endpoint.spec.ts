@@ -14,14 +14,10 @@
  * served payload is proven to be the emitted one.
  */
 import { afterEach, describe, expect, it, spyOn } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { Context, Service, type Fiber } from '@deepseek-ai/cordis'
+import { Context, type Fiber } from '@deepseek-ai/cordis'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
-import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
-import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
-import { initializeStore, openStore, storeDbPath } from '@mstar-harness/engine/kernel'
+import { storeDbPath } from '@mstar-harness/engine/kernel'
 import * as entry from '../src/index.ts'
 import { readWorkflowSessionBinding } from '../src/engine-status-store.ts'
 // Namespace imports of the two REAL modules the endpoint calls into: the
@@ -35,7 +31,7 @@ import {
   type MstarSelectWorkflowResult,
 } from '../src/engine-status-endpoint.ts'
 import { MSTAR_ENGINE_STATUS_NAMESPACE, SELECT_WORKFLOW_ENDPOINT } from '../src/engine-status-wire.ts'
-import { bootApp, seedActiveWorkflow, seedHarness, seedStore, v2Root, v2Snapshot, v2WorkflowEntry, type BootResult } from './harness.ts'
+import { bootApp, seedActiveWorkflow, seedHarness, v2Root, v2Snapshot, v2WorkflowEntry, type BootResult } from './harness.ts'
 
 let booted: BootResult | undefined
 
@@ -52,25 +48,6 @@ afterEach(async () => {
   boundarySpy?.mockRestore()
   boundarySpy = undefined
 })
-
-/**
- * Minimal `sessionController` seam: the ONE contract the endpoint's persisted
- * fallback reads (`inspect(id)` → an object carrying `header.cwd`). Mounted as
- * a cordis service row so the endpoint's structural `ctx.get(...)` sees a real
- * provided service (a bare `ctx.set` is rejected without a `provide`).
- */
-class FakeSessionController extends Service {
-  /** Test-drivable cold read (the persisted-session fallback). */
-  handler: (sessionId: string) => Promise<unknown> = async () => ({ header: {} })
-
-  constructor(ctx: Context) {
-    super(ctx, 'sessionController')
-  }
-
-  inspect(sessionId: string): Promise<unknown> {
-    return this.handler(sessionId)
-  }
-}
 
 /** Structural view of the endpoint as the gateway dispatches it. */
 interface EndpointView {

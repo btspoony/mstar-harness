@@ -196,10 +196,8 @@ describe('buildClientBundle — the artifact is a pure function of DECLARED inpu
     const { CLIENT_BUNDLE_MODE } = await import('../scripts/build-client-bundle.ts')
     const { mkdtempSync, rmSync } = await import('node:fs')
     const { tmpdir } = await import('node:os')
-    const { createHash } = await import('node:crypto')
     const { spawnSync } = await import('node:child_process')
 
-    const shipped = readFileSync(join(PKG_DIR, 'dist', 'client.js'))
     const outDir = mkdtempSync(join(tmpdir(), 'dsh-client-rebuild-'))
     try {
       const run = spawnSync('bun', [join(PKG_DIR, 'scripts', 'build-client-bundle.ts'), '--out', outDir, '--mode', CLIENT_BUNDLE_MODE], {
