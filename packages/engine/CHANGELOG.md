@@ -6,6 +6,17 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-alpha.1] - 2026-12-13
+
+### Removed
+
+- Removed six unused bindings from the engine tests, found by type-checking the package with `--noUnusedLocals --noUnusedParameters`: the never-read `accepted` slot in the accepted-snapshot test's `snapshotWorld` destructuring, the ignored `projectId` parameter of `openIssue` in `remote-project-identity.test.ts`, the ignored `base` parameters of the three `gates.test.ts` tree builders, and the ignored `context` parameter of `reserveLocalIntent` in `collaboration-store.test.ts`. Every call site is updated; pure deletion with no test behaviour or expectation change.
+- Removed unused test bindings found by type-checking the engine, judgment, omp and opencode packages with `--noUnusedLocals --noUnusedParameters`: dead imports and destructured slots across eleven engine test files, plus the zero-call `localLauncher`, `scratchDir` and `coordinationOf`/`operation` helpers and the unused `models` binding (the `createExtensionModelQuery` call stays). Also dropped the unused `dirname` import in `scripts/lint-engine-deps.ts`. Every remaining call site is unchanged; pure deletion with no test behaviour or expectation change.
+
+- Version alignment with harness **6.0.0-alpha.1**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-alpha.1**.
+
 ## [6.0.0-alpha.0] - 2026-12-13
 
 ### Breaking

@@ -1,6 +1,16 @@
 # @mstar-harness/opencode-v2 Changelog
 
 
+## [6.0.0-alpha.1] - 2026-12-13
+
+### Removed
+
+- Removed unused declarations from the hooks entry and the OpenCode V2 tests, found with `tsc --noUnusedLocals --noUnusedParameters`: the never-imported `resolveHarnessDir` in `hooks/src/mstar-write-gate.ts`, the dead `ENFORCEMENT_LINE` constant in `hooks/src/store-cutover.test.ts`, the unused `PermissionRule`/`ProjectedAgent` type imports in `assets.test.ts`, the never-called `dispatchBefore` import in `gates/dispatch-gate.test.ts`, and the shadowed duplicate `session`/`tool` stubs in `entry.test.ts` (the later stubs already win at runtime). Pure deletion: no hook behaviour, test behaviour or expectation change.
+
+- Version alignment with harness **6.0.0-alpha.1**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-alpha.1**.
+
 ## [6.0.0-alpha.0] - 2026-12-13
 
 ### Added
