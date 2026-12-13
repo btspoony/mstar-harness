@@ -114,13 +114,15 @@ all-or-nothing.
 - **Receipt-first replay is the engine verb's guarantee.** `plan-rows` joins `compass-ref`, a close
   delta and `delivery-snapshot` on the before-proof replay route: an identical operation id is answered
   from its receipt before any compass or plan document is read, so the replay survives those documents
-  being deleted. The command route is narrower: `mstar iteration run` re-reads the compass and derives
-  every declared row document before it can compute the diff to append, and a deleted document either
-  replays the matching registration or surfaces its own missing-document refusal — so a retry through
-  the command still needs the compass and the plan documents in place. A changed row set under the same
-  operation id fails the request hash (`execution.operation-conflict`); a different operation id
-  re-enters admission and refuses `coordination.invalid-input` with `details.existing_plan_ids` when a
-  row is already carried (the command diffs first, so its ordinary retry appends nothing).
+  being deleted. The command route splits on intent: an exact retry carrying the committed
+  `--operation` can still be answered by `replayedRegistration` from the retained registration intent —
+  a missing compass or a missing declared plan document replays the recorded registration instead of
+  refusing. As soon as the command must re-derive or advance the intent — no operation id, newly added
+  rows, or a readable document whose facts changed — the compass and the plan documents must be present.
+  A changed row set under the same operation id fails the request hash
+  (`execution.operation-conflict`); a different operation id re-enters admission and refuses
+  `coordination.invalid-input` with `details.existing_plan_ids` when a row is already carried (the
+  command diffs first, so its ordinary retry appends nothing).
 - **Two transactions, one safe crash window.** Append and phase transition commit separately: a crash
   between them leaves the appended `Todo` rows registered and the phase untouched, and a retry
   converges. A blocked gate after a successful append keeps the rows and discloses `rowsAdded`; no
@@ -146,7 +148,7 @@ a recovery):
 | Terminal discard | an identical retry replays its receipt; a different operation id → `workflow.discard-unknown` |
 | Terminal delivery repair | its full receipt replays under the same operation id; another id re-enters the repair admission (`already-recorded` / `unrepairable`) |
 | Plan verbs | `coordination.workflow-not-running`; a Done row's `complete` → `requireCompletableStatus`; RUNNING workflows are never pruned, so receipt-first replay always answers |
-| Plan rows (reconciliation) | the engine verb replays an identical operation id from its receipt before any compass/document read, even after they are deleted (a `mstar iteration run` retry still needs the compass and row documents readable); changed rows under that id → `execution.operation-conflict`; another id whose rows are already carried → `coordination.invalid-input` (`existing_plan_ids`) |
+| Plan rows (reconciliation) | the engine verb replays an identical operation id from its receipt before any compass/document read, even after they are deleted; `mstar iteration run` still answers an exact committed-`--operation` retry from the retained registration intent when a compass or row document is gone, but re-deriving or advancing the intent needs them present; changed rows under that id → `execution.operation-conflict`; another id whose rows are already carried → `coordination.invalid-input` (`existing_plan_ids`) |
 | Bind / recovery / session | terminal or unregistered refusals; the recovery chain reads only current-epoch live bindings |
 | Registration | original root token → `execution.stale-token` first; same id with a different reviewed intent → `execution.operation-conflict`; current token → `execution.not-empty` (create-only identity) |
 
@@ -240,6 +242,7 @@ Re-running the same discard operation id replays that receipt; a new operation i
 - "A reconciled compass row is completion evidence" — the append registers `Todo` work and seals its
   input; `Done` still comes only from the plan verb evidence.
 - "Receipt-first replay needs its evidence documents" — the engine's before-proof verbs answer an
-  identical retry before any document read, so a deleted compass or plan does not resurrect the proof;
-  a command wrapper that re-derives the intent from documents (`mstar iteration run` scans the compass
-  and every declared row document first) still requires them.
+  identical retry before any document read, so a deleted compass or plan does not resurrect the proof.
+  A command wrapper re-derives the intent from documents and needs them then; `mstar iteration run`
+  still replays an exact committed-`--operation` retry from the retained registration intent when the
+  compass or a row document is gone.
