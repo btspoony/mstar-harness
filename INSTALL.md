@@ -37,7 +37,7 @@ node node_modules/@mstar-harness/cli/dist/mstar-harness.js init
 
 `init` never prompts, so `--yes` is optional: it only suppresses the `Scope not provided; defaulting to project` notice.
 
-`init` reads and writes no `.gitignore`: host-specific install paths (`.cursor/plugins/morning-star-harness`, `.codex/agents/*.toml`, `.agents/skills/<name>`, `.zcode/plugin-checkout`) stay untracked until you ignore them yourself. Add the entries you want by hand, or run `npx @mstar-harness/cli harness scaffold` to append the canonical `.mstar/` harness snippet.
+`init` reads and writes no `.gitignore`: host-specific install paths (`.cursor/plugins/morning-star-harness`, `.codex/agents/*.toml`, `.agents/skills/<name>`, `.zcode/plugin-checkout`) stay untracked until you ignore them yourself. Add the entries you want by hand, or run `npx @mstar-harness/cli harness init` to create the harness tree and append the canonical `.mstar/` snippet.
 
 The native command installs the plugin only and bypasses this CLI entirely — use it when `init` is blocked. Run `npx @mstar-harness/cli@latest init …` when the CLI that runs must itself be the newest release. The published binary is `mstar-harness`; the short alias `mstar` exists only where this package is installed, and an unrelated npm package claims the same name — use the long form when in doubt.
 
@@ -648,6 +648,33 @@ The complete list of 4.x entry changes is the release's entry in [CHANGELOG.md](
 A combined store at an earlier generation (the last 4.9.x CLI refuses it only after the fence; the current CLI refuses it before) is not published by this build at all. Use the bridge line — published `5.0.0`, `5.0.1` or `5.1.0` — for the upgrade and the cutover, then this build to adopt and upgrade the lane, and finish with `store init` — plain when no file-era input remains, otherwise `store init --discard-legacy`, which retires the remaining inputs beside the published lane: [the versioned runbook](docs/migration-5.0.md#bridge-from-a-legacy-combined-store).
 
 Step-by-step guide, including remote binding, rebind, backup and restore, and the recovery path for the refusal classes the migration can produce: [docs/migration-5.0.md](docs/migration-5.0.md).
+
+## Upgrading from 5.x
+
+6.0 keeps the 5.x data model and retires only superseded command ids: no store schema change, no migration step, and no alias — an old invocation is refused as an unknown command (exit `2`, `command.invalid-input`). Update the CLI, move each host's plugin copy with the per-host refresh in [Upgrading from 3.x](#upgrading-from-3x), then restart or reload the host.
+
+| Retired (5.x) | Current (6.x) |
+| --- | --- |
+| `harness scaffold` | `harness init` |
+| `path resolve` / `path check` | `harness paths` / `harness paths --check` |
+| `plan show` / `plan complete` / `plan bind` | `plan status` / `plan done` / `plan run` |
+| `session recover` | `session run` |
+| `workflow register` | `plan run` for one plan, `iteration run` for an iteration |
+| `workflow phase` / `workflow execution-policy` | phase writes ride `iteration run --operation`; the policy is declared in the compass |
+| `iteration register` / `iteration gate` / `iteration push-cadence` | `iteration run` / `iteration next` / `iteration push-check` |
+| `pr-review <…>` | `review seats` / `run` / `prepare` / `size` / `tally` / `verify`, and `pr review post` to publish a prepared review |
+| `audit scaffold` / `audit secret-scan` / `audit supply-chain` | `audit report` / `audit scan secret-scan` / `audit scan supply-chain` |
+| `worktree check` | `worktree verify` |
+
+The retired `status` backlog and archive routes have no replacement verb: issues, milestones and projects are read and written through the `issue`, `milestone` and `project` families, and `mstar-harness schema --family <name>` prints any family's current actions.
+
+**Work already in flight keeps its state.** Plans, workflows, worktrees and collaboration data recorded under 5.x are read as-is, so continuing a row does not re-register it: `plan status --plan <id>` and `workflow status --workflow <id>` report where a row stopped and which step is lawful next, and the work continues through `plan progress`, `workflow evidence` and `plan done`. Stop the host's sessions before updating and take a backup first, so a rollback starts from the same bytes:
+
+```bash
+mstar-harness store backup --out <file>
+```
+
+After the update, `doctor --target <host>` confirms the plugin row and MCP launch still match this CLI; a running host keeps the code it loaded until you restart it.
 
 ## Report command
 

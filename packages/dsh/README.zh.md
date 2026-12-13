@@ -167,7 +167,7 @@ engine 自己的路线（`resolveExecutionReadRoute`）决定由哪个权威作�
 
 1. 某个 plan 行登记的 worktree 包含会话 cwd；
 2. 某个生命周期的集成 worktree 包含会话 cwd；
-3. 会话的显式选择（面板选择或 `mstar plan bind`）；
+3. 会话的显式选择（面板选择或原生 `mstar_plan_bind` 工具）；
 4. 操作点名的 plan 行——Assignment 的 `Plan Path` / `SDD dir`、`--plan` 参数（plan 行只属于一个生命周期，因此即使 cwd 命中多个，点名也足以确定归属）；
 5. 唯一活跃条目。
 
@@ -275,7 +275,7 @@ mstar 技能通过 dsh skill-filesystem 提供者以**单一规范挂载**接入
 目前恰好有**三个**工具满足该规则：
 
 - **`mstar_plan_bind`** —— 规则 1。它既绑定引擎 coordinator 行，*也*持久化本插件自己的持久状态：control 根 `store.db` 中本会话的 `executionBinding` 槽，以及 workflow ledger 归因解析器与 `mstar_execution_clear` 读取的进程内采纳收据。形态：共享 `plan.bind` 参数按已发布 schema 机械镜像（身份来自 `exec.agent.id`），引擎拒绝原样返回，已知叶席位在准入前 fail-closed 拒绝。MCP `action: "bind"` 路线只绑定引擎行、到此为止——两条路线**并不**等价。
-- **`mstar_audit_validate`** —— 规则 2。评审报告凭据扫描（`mstar-audit` Hard Rule 4，即 `mstar audit scaffold` 背后的校验器）；`mstar_audit` 家族只发布 `scaffold` / `secret-scan` / `supply-chain`，都不校验已存在的报告文件。
+- **`mstar_audit_validate`** —— 规则 2。评审报告凭据扫描（`mstar-audit` Hard Rule 4，即 `mstar audit report` 背后的校验器）；`mstar_audit` 家族只发布 `report` / `scan`，都不校验已存在的报告文件。
 - **`mstar_execution_clear`** —— 规则 2。它清除同一个 dsh 本地 `executionBinding` 槽，而 MCP 路线没有可承载的共享 `execution.clear` 命令。它完全不带参数：身份来自 `exec.agent.id`，因此只能触达调用者自己的绑定，并保留用户的工作流选择与排除下限；已知叶席位在读取 store 之前 fail-closed 拒绝。其拒绝（`execution.clear.no-harness` / `no-binding` / `store-refused`）都点名原因与恢复路径。
 
 其余运行时命令全部走 MCP——`store.*` 命令只在 CLI，其 action 只以自身的 shell 命令具名拒绝，不会执行；旧的 `mstar_<family>_<action>` 工具名不会以别名复活：用家族 + `action` 调用，并用 `mcp__mstar__mstar_schema`（`family: <name>`，或单个叶子契约的 `command: <command-id>`）读取家族真实的 action 与字段。未知或缺失的 `action` 会以该家族真实的 action 列表拒绝，缺失必填字段则以上下文共享的聚合消息点名每个缺失字段——校验、拒绝聚合与 payload 组合仍归共享命令层，未变。这个表面上的身份、准入与 fail-closed 叶席位拒绝遵循 ADR `docs/adr/implemented/architecture/2026-10-19-dsh-native-identity-channels.md`。
@@ -289,8 +289,8 @@ bundle 补丁只插入**一行** `mstar-mcp`，而这一行就是整个宿主的
 **control 根是「声明」出来的，绝不推断。** 它按一条有序规则解析，启动 cwd 从不是候选——那个目录属于**宿主**，它说不出调用方属于哪个工作区，采用它会把写入落到不相干的项目上：
 
 1. 被准入的调用通过工具的 `harness` 字段指名根——绝对 `<main worktree>/.mstar`；没有启动 pin 或环境变量来选择根；
-2. 契约不读取任何根的**无根命令类**以空根运行——`harness.scaffold`（建立根本身就是它的操作），以及 `schema`、`path.resolve`、`host.*`、`doctor` 与 `lint` / `skill.lint` / `qc.validate-report` 之类的只读校验器：它们只按显式输入作答，因此从不解析隐式 harness 路径；
-3. 否则该调用以 `[mcp.control-root-unresolved]` 被拒绝，并点名原因与恢复——把 `mstar path resolve` 的 `controlHarnessDir` 作为该次调用的 `harness`。
+2. 契约不读取任何根的**无根命令类**以空根运行——`harness.init`（建立根本身就是它的操作），以及 `schema`、`harness.paths`、`host.*`、`doctor` 与 `lint` / `skill.lint` / `qc.validate-report` 之类的只读校验器：它们只按显式输入作答，因此从不解析隐式 harness 路径；
+3. 否则该调用以 `[mcp.control-root-unresolved]` 被拒绝，并点名原因与恢复——把 `mstar harness paths` 的 `controlHarnessDir` 作为该次调用的 `harness`。
 
 这次调用实际使用的那个根会把调用工作区锚定在其父目录，因此由 cwd 派生的路径落在那份 harness 下，而不是启动 cwd。凡是根不另有来源的工具，其**声明**的根选择器都是**必填**——用 `harness` 指明根的命令就是该字段，`sdd.workspace` 则是 `controlRoot`——模型无法漏掉解析所需的这唯一事实，`tools/list` 也绝不会把解析器拒绝省去的字段公布为可选。只读校验器（`review.seats`、`worktree.qc-alignment`、`lint`、`skill.lint`、`roles.validate`、`design-md.validate`、`compound.validate`、`dispatch.validate`、`qc.validate-report`）的相对路径参数按**已声明的工作区**解析，因此 `--workspace /caller` 读的是 `/caller` 下的文件，而不是宿主检出的；未声明工作区时相对路径一律被拒绝。
 
