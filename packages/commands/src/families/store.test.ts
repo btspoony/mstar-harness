@@ -270,7 +270,7 @@ test("store.collaboration.withdraw declares its required flags and publishes a c
     expect(resolveCollaborationLocation({ harnessDir: harness, checkoutRoot: repo }).mode).toBe("local");
     expect(existsSync(observation)).toBe(true);
 
-    // The still-published selector refuses before anything is written.
+    // see docs/specs/architecture/collaboration-authority.md — a still-published selector refuses before anything is written.
     const out = join(root, "withdrawal.json");
     const stillPublished = await executeCommand(
       "store.collaboration.withdraw",

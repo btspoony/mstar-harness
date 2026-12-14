@@ -599,7 +599,7 @@ export type SelectorWithdrawalReceipt = Readonly<{
     generation: number | null;
   }>;
   outbox: Readonly<{ unsettledIntents: number; proof: "zero-unsettled" | "no-remote-binding" }>;
-  /** note: The files this receipt retires, named BEFORE the first removal: the record outlives them. */
+  /** see docs/specs/architecture/collaboration-authority.md — the files this receipt retires, named before the first removal so the record outlives them. */
   removes: readonly string[];
 }>;
 
@@ -637,7 +637,7 @@ function unsettledOutboxIntents(db: StoreDb): number {
       )
       .get(id) as OutboxRow | undefined;
   const settledConflict = (conflict: OutboxRow): boolean => {
-    // The cache's settle rule: a resolvedBy chain reaching a confirmed repair that HOLDS its receipt.
+    // see packages/engine/src/kernel/collaboration-store.ts (conflictRepairSettled) — the cache's settle rule: a resolvedBy chain reaching a confirmed repair that holds its receipt.
     if (conflict.state !== "conflict" || !receipts) return false;
     const visited = new Set<string>();
     let parent = conflict;
@@ -669,7 +669,7 @@ function unsettledOutboxIntents(db: StoreDb): number {
   return rows.filter((row) => !settledConflict(row)).length;
 }
 
-/** note: The recorded checkout binding, validated to the SAME contract `readCollaborationBinding` enforces. */
+/** see packages/engine/src/kernel/collaboration-store.ts (readCollaborationBinding) — the recorded checkout binding, validated to that same contract. */
 type RecordedBinding = Readonly<{
   version: 2 | 3;
   repoKey: string;
@@ -682,7 +682,7 @@ type RecordedBinding = Readonly<{
 
 const BINDING_SELECTOR_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-/** note: The oldest collaboration schema carrying `remote_outbox`/`remote_outbox_receipts` (v3). */
+/** see packages/engine/src/kernel/collaboration-store.ts (COLLABORATION_MIGRATIONS) — the oldest collaboration schema carrying `remote_outbox` and `remote_outbox_receipts`. */
 const CACHE_OUTBOX_SCHEMA_VERSION = 3;
 /**
  * note: The newest collaboration generation THIS build declares — the same ceiling
@@ -759,7 +759,7 @@ function recordedBinding(context: StoreContext, repoKey: string): RecordedBindin
   };
 }
 
-/** A verified remote cache holding zero unsettled intents, or the refusal naming what blocks the proof. */
+/** see docs/specs/architecture/collaboration-authority.md — a verified remote cache holding zero unsettled intents, or the refusal naming what blocks the proof. */
 async function assertRemoteCacheSettled(
   repoKey: string,
   binding: RecordedBinding,
@@ -831,7 +831,7 @@ async function assertRemoteCacheSettled(
       }
       return unsettledOutboxIntents(db);
     } catch (error) {
-      // A deliberate refusal keeps its own cause and recovery; anything else is the same unproven fact.
+      // see docs/specs/architecture/collaboration-authority.md — a deliberate refusal keeps its own cause and recovery; anything else is the same unproven fact.
       if (error instanceof CollaborationIdentityError) throw error;
       withdrawalRefused(
         `The cache at ${dbPath} cannot be read as the ACTIVE remote lane this checkout's binding names ` +
@@ -845,7 +845,7 @@ async function assertRemoteCacheSettled(
   }
 }
 
-/** Publish the receipt create-only: an existing file is never replaced, so one withdrawal keeps one record. */
+/** see docs/specs/architecture/collaboration-authority.md — publish the receipt create-only: an existing file is never replaced, so one withdrawal keeps one record. */
 function publishWithdrawalReceipt(out: string, receipt: SelectorWithdrawalReceipt): void {
   const target = resolve(out);
   const dir = dirname(target);
@@ -963,8 +963,8 @@ export async function clearSelectorObservation(
       ...(binding !== null && binding.version === 3 ? [join(context.harnessDir, COLLABORATION_BINDING_FILE)] : []),
     ],
   };
-  // why: the receipt lands first, so the evidence outlives the files it names; a removal failure
-  // then refuses naming a record that already exists rather than leaving an unrecorded change.
+  // see docs/specs/architecture/collaboration-authority.md — the receipt lands first, so the evidence outlives the files
+  // it names; a removal failure then refuses naming a record that already exists rather than leaving an unrecorded change.
   publishWithdrawalReceipt(request.out, receipt);
   for (const path of receipt.removes) {
     try {
