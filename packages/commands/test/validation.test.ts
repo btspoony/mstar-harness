@@ -259,6 +259,29 @@ describe("validation command family", () => {
     expect(skipped).toMatchObject({ status: "ok" });
   });
 
+  test("--control-clean judges the Git main worktree, so a linked checkout's tracked change does not fail it", async () => {
+    const root = tempRoot();
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
+    writeFileSync(path.join(root, ".gitignore"), ".mstar/\n");
+    writeFileSync(path.join(root, "README.md"), "fixture\n");
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-q", "-m", "initial"], { cwd: root });
+    mkdirSync(path.join(root, ".mstar"), { recursive: true });
+    const linked = path.join(tempRoot(), "linked");
+    execFileSync("git", ["worktree", "add", "-q", "-b", "feature/linked", linked], { cwd: root });
+    // invariant: the verdict is the main checkout's own `git status`, so work a
+    // linked feature/delivery checkout carries is that checkout's business -
+    // only a committable change in the main worktree refuses every caller.
+    writeFileSync(path.join(linked, "README.md"), "linked edit\n");
+    const harness = path.join(root, ".mstar");
+    expect(await definition("worktree.verify").execute({ controlClean: true, harness }, context(root))).toMatchObject({ status: "ok" });
+    writeFileSync(path.join(root, "README.md"), "main edit\n");
+    expect(await definition("worktree.verify").execute({ controlClean: true, harness }, context(root))).toMatchObject({
+      status: "refused",
+      code: "worktree.main.tracked-changes",
+    });
+  });
+
   test("--control-clean refuses an invocation shared with the L1/L2 selectors", async () => {
     const cwd = tempRoot();
     execFileSync("git", ["init", "-q", "-b", "main"], { cwd });

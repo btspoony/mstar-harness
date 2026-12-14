@@ -186,6 +186,7 @@ One workflow-wide exclusion authorizing one plan feature branch merge into the d
 ## Direct coordinator operations — sole runtime field home
 
 The selected workflow has one primary coordinator. Every row operation explicitly addresses workflow and plan; coordinator references carry no per-plan scope. The ACTIVE store is the only execution route. Never clone process state into a feature checkout.
+Exclusivity is per workflow, not per store: one `{HARNESS_DIR}/store.db` may serve concurrent coordinators of different workflows (each binding its own `execution_sessions` row), while a second session addressing an already-held workflow is refused `coordination.identity-mismatch` and writes nothing — bounded work that needs no coordinator seat runs under direct mode (`mstar roles direct --role <role-id>`) instead of contending for one.
 
 ### Authority, CAS and receipts
 
