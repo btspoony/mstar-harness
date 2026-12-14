@@ -16,7 +16,7 @@ const commandNames = fs
   .filter((name) => name.endsWith(".md"))
   .map((name) => name.slice(0, -".md".length));
 
-const legacyProduct = `---
+const productFrontmatter = `---
 name: product-manager
 description: "Product Manager - requirements analysis, product planning, market/user research, and product-facing documentation."
 subagent: true
@@ -29,7 +29,12 @@ tools:
   - run_command
 ---
 
-You are the Morning Star \`product-manager\` role.
+`;
+const legacyProductShells: Array<{ label: string; text: string }> = [
+  { label: "one-line drt binding", text: `${productFrontmatter}Use the drt skill and act as product-manager.\n` },
+  {
+    label: "host-quirks routing shell",
+    text: `${productFrontmatter}You are the Morning Star \`product-manager\` role.
 This Antigravity custom agent file is a thin routing shell, not the full role prompt.
 
 Mandatory first steps:
@@ -40,7 +45,9 @@ Mandatory first steps:
 
 Execute the assigned product work in this session and return Completion Report v2.
 Do not spawn other roles unless the Assignment explicitly says \`Delegation: allowed (...)\`.
-`;
+`,
+  },
+];
 
 function createFixture(prefix = "agy-agent-test-") {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -267,7 +274,34 @@ describe("agy regular agent installation and doctor", () => {
   }
 
   for (const scope of ["global", "project"] as const) {
-    test(`${scope}: retires the recognized product shell, preserves customized files and is repeat-safe`, () => {
+    for (const variant of legacyProductShells) {
+      test(`${scope}: retires the managed product shell (${variant.label})`, () => {
+        const f = createFixture();
+        try {
+          const dest = scope === "global"
+            ? path.join(f.root, ".gemini", "config", "agents")
+            : path.join(f.root, "project", ".agents", "agents");
+          fs.mkdirSync(dest, { recursive: true });
+          const target = path.join(dest, "product-manager.md");
+          fs.writeFileSync(target, variant.label === "one-line drt binding" ? variant.text : variant.text.replace(/\n/g, "\r\n"));
+          expect(runAdapter(f.root, scope, true).errors?.join(" ")).toContain("Retired managed product agent is still selectable");
+          expect(runAdapter(f.root, scope, false, true).notes?.join(" ")).toContain("Would retire managed product agent");
+          expect(fs.existsSync(target)).toBe(true);
+          const result = runAdapter(f.root, scope);
+          expect(result.failure).toBeUndefined();
+          expect(result.notes?.join(" ")).toContain("Retired managed product agent");
+          expect(fs.existsSync(target)).toBe(false);
+          const backup = fs.readdirSync(dest).find((name) => name.startsWith("product-manager.md.") && name.endsWith(".bak"));
+          expect(backup).toBeDefined();
+          expect(fs.readFileSync(path.join(dest, backup!), "utf8")).toContain("name: product-manager");
+          expect(runAdapter(f.root, scope).failure).toBeUndefined();
+          expect(runAdapter(f.root, scope, true).errors?.join(" ")).not.toContain("product agent");
+        } finally {
+          f.cleanup();
+        }
+      });
+    }
+    test(`${scope}: preserves a customized or symlinked product shell`, () => {
       const f = createFixture();
       try {
         const dest = scope === "global"
@@ -275,23 +309,10 @@ describe("agy regular agent installation and doctor", () => {
           : path.join(f.root, "project", ".agents", "agents");
         fs.mkdirSync(dest, { recursive: true });
         const target = path.join(dest, "product-manager.md");
-        fs.writeFileSync(target, legacyProduct);
-        expect(runAdapter(f.root, scope, true).errors?.join(" ")).toContain("Retired managed product agent is still selectable");
-        expect(runAdapter(f.root, scope, false, true).notes?.join(" ")).toContain("Would retire managed product agent");
-        expect(fs.existsSync(target)).toBe(true);
-        const result = runAdapter(f.root, scope);
-        expect(result.failure).toBeUndefined();
-        expect(result.notes?.join(" ")).toContain("Retired managed product agent");
-        expect(fs.existsSync(target)).toBe(false);
-        const backup = fs.readdirSync(dest).find((name) => name.startsWith("product-manager.md.") && name.endsWith(".bak"));
-        expect(backup).toBeDefined();
-        expect(fs.readFileSync(path.join(dest, backup!), "utf8")).toContain("You are the Morning Star `product-manager` role.");
-        expect(runAdapter(f.root, scope).failure).toBeUndefined();
-        expect(runAdapter(f.root, scope, true).errors?.join(" ")).not.toContain("product agent");
-
-        const customized = `${legacyProduct}\n<!-- user customization -->\n`;
+        const customized = `${legacyProductShells[0]!.text}\n<!-- user customization -->\n`;
         fs.writeFileSync(target, customized);
         expect(runAdapter(f.root, scope).notes?.join(" ")).toContain("Retired product agent has unknown ownership");
+        expect(runAdapter(f.root, scope, true).errors?.join(" ")).toContain("migrate");
         expect(fs.readFileSync(target, "utf8")).toBe(customized);
         fs.unlinkSync(target);
         const unrelated = path.join(f.root, "custom-product.md");
@@ -310,7 +331,7 @@ describe("agy regular agent installation and doctor", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-product-retire-"));
     try {
       const target = path.join(dir, "product-manager.md");
-      fs.writeFileSync(target, legacyProduct);
+      fs.writeFileSync(target, legacyProductShells[1]!.text);
       const swap = path.join(dir, "swapped.md");
       fs.writeFileSync(swap, "# replaced after inspection\n");
       const rename = fs.renameSync;

@@ -112,11 +112,15 @@ export function validateCodexAgentFile(source: string, target: string, scope: st
 
 const LEGACY_QA_SHELL = /^name = "qa-engineer"\r?\ndescription = "Morning Star QA Engineer: (?:tiered L4 acceptance \(DoD mapping, residual verify, report-only\); dispatched when PM sets QA gate mandatory\.|test planning, automated tests, verification evidence, and acceptance validation\.)"\r?\ndeveloper_instructions = """\r?\nYou are the Morning Star `qa-engineer` role\.\r?\nThis Codex custom agent file is a thin routing shell, not the full role prompt\.\r?\n\r?\nMandatory first steps:\r?\n1\. Load `mstar-harness-core`\.\r?\n2\. Load `mstar-host`; detect Codex and read `references\/codex\.md`\.\r?\n3\. Load `mstar-roles` and read `references\/qa-engineer\.md`\.\r?\n\r?\nExecute the assigned QA scope personally and return Completion Report v2 with reproducible evidence\.\r?\nDo not spawn dev or QC roles unless the Assignment explicitly says `Delegation: allowed \(\.\.\.\)`\.\r?\n"""\r?\n?$/;
 
-// Former product shells shipped before PM took product ownership. Only these
-// exact texts count as managed; any other bytes under the same name are a
-// user or foreign file and stay untouched.
+// Former product shells this installer shipped before PM took product
+// ownership: the one-line drt binding and the two verbose routing shells (the
+// `references/codex.md` form and the later `host-quirks.md` § codex form).
+// see docs/adr/implemented/process/2026-12-14-product-capabilities-in-pm.md
 const LEGACY_PRODUCT_SHELLS = new Set(
   [
+    `name = "product-manager"
+description = "Morning Star Product Manager: requirements, product planning, user research, and product-facing documents."
+developer_instructions = "Use the drt skill and act as product-manager."`,
     `name = "product-manager"
 description = "Morning Star Product Manager: requirements, product planning, user research, and product-facing documents."
 developer_instructions = """
@@ -133,7 +137,18 @@ Do not spawn other roles unless the Assignment explicitly says \`Delegation: all
 """`,
     `name = "product-manager"
 description = "Morning Star Product Manager: requirements, product planning, user research, and product-facing documents."
-developer_instructions = "Use the drt skill and act as product-manager."`,
+developer_instructions = """
+You are the Morning Star \`product-manager\` role.
+This Codex custom agent file is a thin routing shell, not the full role prompt.
+
+Mandatory first steps:
+1. Load \`mstar-harness-core\`.
+2. Load \`mstar-host\`; detect Codex and read \`references/host-quirks.md\` (\u00a7 \`codex\`).
+3. Load \`mstar-roles\` and read \`references/product-manager.md\`.
+
+Execute the assigned product work in this session and return Completion Report v2.
+Do not spawn other roles unless the Assignment explicitly says \`Delegation: allowed (...)\`.
+"""`,
   ].map((text) => text.replace(/\r\n/g, "\n").trimEnd()),
 );
 
@@ -142,9 +157,7 @@ function isLegacyProductShell(text: string): boolean {
 }
 
 type RetiredShell = {
-  /** Human label used in notes, e.g. "QA agent". */
   label: string;
-  /** True only for bytes this installer once wrote under that agent name. */
   managed: (text: string) => boolean;
 };
 

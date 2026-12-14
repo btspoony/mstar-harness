@@ -151,9 +151,9 @@ export function ensureAgyAgentFiles(sourceDir: string, targetDir: string, dryRun
   return notes;
 }
 
-// Former product shell shipped before PM took product ownership. Only these
-// exact texts count as managed; any other bytes under the same name are a
-// user or foreign file and stay untouched.
+// Former product shell this installer shipped before PM took product
+// ownership: the one-line drt binding and the verbose routing shell.
+// see docs/adr/implemented/process/2026-12-14-product-capabilities-in-pm.md
 const LEGACY_PRODUCT_SHELLS = new Set(
   [
     `---
@@ -232,7 +232,6 @@ export function retireAgyProductAgent(target: string, dryRun: boolean): string[]
   const backup = `${target}.${randomUUID()}${BACKUP_SUFFIX}`;
   try {
     fs.closeSync(fs.openSync(backup, "wx", 0o600));
-    // Rename captures the actual directory entry even if it changed after inspection.
     fs.renameSync(target, backup);
   } catch (error) {
     throw new Error(`Could not retire product agent ${target}; inspect any reserved backup at ${backup}, check the directory and permissions, then re-run init: ${error instanceof Error ? error.message : String(error)}`);
