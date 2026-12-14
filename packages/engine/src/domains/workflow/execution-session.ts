@@ -65,6 +65,7 @@ export function executionContextFor(
     sessionId: isNonEmptyString(identity.sessionId) ? identity.sessionId : "",
     workflowId: identity.workflowId,
     role: identity.role,
+    source: identity.source,
   };
   validateExecutionIdentity({ ...identity, sessionId: caller.sessionId }, scopeOf(identity), options);
   if (caller.sessionId !== "") assertSafeSessionId(caller.sessionId);

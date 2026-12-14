@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { CoordinationError } from "../../kernel/coordination-primitives.js";
+import { initializeStore, openStore, type StoreDb } from "../../kernel/store-db.js";
 import type { ExecutionDiscardFacts, ExecutionDiscardRefusal } from "./execution-discard.js";
-import { discardRefusal, repairTerminalDeliveryEvidence } from "./execution-discard.js";
+import { discardExecutionWorkflow, discardRefusal, repairTerminalDeliveryEvidence } from "./execution-discard.js";
+import { executionContextFor } from "./execution-session.js";
 import type { ExecutionContext } from "./execution-store.js";
 import type { PlanRow } from "./status.js";
 import type { WorkflowSnapshot } from "./workflow.js";
@@ -267,6 +272,106 @@ describe("discardRefusal: prepared composite intent", () => {
       ),
     );
     expect(missing.some((entry) => entry.startsWith("delivery.compound"))).toBe(true);
+  });
+});
+
+describe("discardExecutionWorkflow: delete set, receipt count and attestation host", () => {
+  const WF = "wf-discard-rows";
+  const SESSION = "coordinator-host";
+
+  /** A stopped header, its coordinator row and one workflow-keyed row in every table the discard owns. */
+  async function fixture(): Promise<{ harnessDir: string; context: ExecutionContext; db: StoreDb; close(): void }> {
+    const harnessDir = mkdtempSync(join(tmpdir(), "mstar-discard-rows-"));
+    const store = await initializeStore({ harnessDir });
+    store.close();
+    const handle = await openStore({ harnessDir }, "write");
+    const at = "2026-12-01T00:00:00.000Z";
+    handle.db
+      .prepare(
+        "insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values (?, 3, ?, ?, ?, ?)",
+      )
+      .run(WF, SESSION, JSON.stringify({ schema_version: 1, id: WF, type: "plan", status: "stopped", started_at: at, updated_at: at }), at, at);
+    handle.db
+      .prepare(
+        "insert into execution_sessions(workflow_id, role, session_id, epoch, revision, state, bound_at) values (?, 'coordinator', ?, ?, 1, 'suspended', ?)",
+      )
+      .run(WF, SESSION, handle.epoch, at);
+    handle.db.prepare("insert into dsh_ledger_events(workflow_id, event_id, event_json, recorded_at) values (?, 'e1', '{}', ?)").run(WF, at);
+    handle.db.prepare("insert into dsh_accepted_identities(workflow_id, event_id, digest, accepted_at) values (?, 'e1', 'd', ?)").run(WF, at);
+    handle.db.prepare("insert into dsh_scan_bounds(workflow_id, session_id, next, stream) values (?, ?, 4, null)").run(WF, SESSION);
+    handle.db
+      .prepare("insert into projection_plans(generation, workflow_id, plan_id, status, progress, phase, done_at, input_pin_commit) values (1, ?, 'p1', 'Todo', null, null, null, null)")
+      .run(WF);
+    handle.db
+      .prepare("insert into projection_leases(generation, workflow_id, plan_id, kind, holder, worktree_path, expires_at) values (1, ?, 'p1', 'execution', ?, null, null)")
+      .run(WF, SESSION);
+    const intent = handle.db.prepare(
+      "insert into execution_collaboration_intents(execution_store_id, execution_epoch, operation_id, kind, request_hash, " +
+        "workflow_id, plan_id, actor, expected_token, reserved_revision, target_json, frozen_payload, phase, created_at, updated_at) " +
+        "values ((select store_id from store_meta where id = 1), ?, ?, 'residual-add', 'h', ?, null, 'fixture', 't', 1, '{}', '{}', ?, ?, ?)",
+    );
+    // A prepared reservation naming THIS workflow in the CURRENT epoch is what
+    // `workflow.discard-composite-open` refuses on, so the delete set's own
+    // `prepared` filter is proved with a superseded-epoch row the refusal read
+    // (current epoch only) does not see; another workflow's prepared row and
+    // this one's settled history prove the rest of the split.
+    intent.run(handle.epoch + 1, "intent-prepared-old", WF, "prepared", at, at);
+    intent.run(handle.epoch, "intent-prepared-other", "wf-elsewhere", "prepared", at, at);
+    intent.run(handle.epoch, "intent-confirmed", WF, "confirmed", at, at);
+    intent.run(handle.epoch, "intent-declined", WF, "declined", at, at);
+    const receipt = handle.db.prepare(
+      "insert into execution_operations(epoch, operation_id, request_hash, store_id, workflow_id, plan_id, result_json, committed_at) " +
+        "values (?, ?, 'h', (select store_id from store_meta where id = 1), ?, null, ?, ?)",
+    );
+    receipt.run(handle.epoch, "prior-close", WF, "{}", at);
+    receipt.run(handle.epoch, "prior-bind", WF, "{}", at);
+    // An earlier DISCARD anchor: it survives a later lifecycle's prune as the
+    // replay anchor an old retry resolves before the header read.
+    receipt.run(handle.epoch, "prior-discard-anchor", WF, JSON.stringify({ data: { discarded: { workflowId: WF } } }), at);
+    const context = executionContextFor({ harnessDir }, { source: "host", sessionId: SESSION, workflowId: WF, role: "coordinator" });
+    return { harnessDir, context, db: handle.db, close: () => handle.close() };
+  }
+
+  function count(db: StoreDb, sql: string, ...params: unknown[]): number {
+    const row = db.prepare(sql).get(...params) as { n?: unknown } | undefined;
+    return typeof row?.n === "number" ? row.n : 0;
+  }
+
+  test("deletes the workflow-keyed host state, projections and prepared intents, and derives the counts and host", async () => {
+    const f = await fixture();
+    try {
+      const receipt = await discardExecutionWorkflow(f.context, { workflowId: WF, reason: "cleanup", operationId: "discard-rows" });
+
+      // The prune's own change count is the reported receipt count: exactly the
+      // two ordinary receipts, never the earlier discard anchor and never this one.
+      expect(receipt.data.discarded).toEqual({ plans: 0, sessions: 1, inputs: 0, receipts: 2 });
+      const operations = f.db.prepare("select operation_id from execution_operations order by operation_id").all() as Array<{ operation_id: string }>;
+      expect(operations.map((row) => row.operation_id)).toEqual(["discard-rows", "prior-discard-anchor"]);
+
+      for (const table of ["dsh_ledger_events", "dsh_accepted_identities", "dsh_scan_bounds", "projection_plans", "projection_leases"]) {
+        expect(count(f.db, `select count(*) as n from ${table} where workflow_id = ?`, WF)).toBe(0);
+      }
+      // The per-table split: prepared reservations go, confirmed/declined rows stay
+      // as cross-authority replay history, and another workflow's prepared row is
+      // not this lifecycle's to delete.
+      const intents = f.db.prepare("select operation_id, phase from execution_collaboration_intents order by operation_id").all() as Array<{
+        operation_id: string;
+        phase: string;
+      }>;
+      expect(intents).toEqual([
+        { operation_id: "intent-confirmed", phase: "confirmed" },
+        { operation_id: "intent-declined", phase: "declined" },
+        { operation_id: "intent-prepared-other", phase: "prepared" },
+      ]);
+
+      // `execution_sessions` records no host column: the disposed session that IS
+      // the caller carries the caller's own acquisition source.
+      const stopped = receipt.recovery?.resolvedFrom.find((entry) => entry.path === "attestation.stoppedSessions");
+      expect(stopped?.source).toBe(`${SESSION} (host)`);
+    } finally {
+      f.close();
+      rmSync(f.harnessDir, { recursive: true, force: true });
+    }
   });
 });
 
