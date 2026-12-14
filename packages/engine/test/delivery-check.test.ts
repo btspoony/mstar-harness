@@ -1025,6 +1025,11 @@ describe("retention decision counterfactuals", () => {
     expect(retentionDecision(facts({ currentHead: "a".repeat(40) }))).toEqual({ kind: "clean" });
   });
 
+  test("delivery-checkout-identity: a failed surviving-ref read after a moved head reports refs-unreadable, not a missing survivor", () => {
+    expect(retentionDecision(facts({ currentHead: "b".repeat(40), survivor: "", refsDetail: "git for-each-ref exited 1" }))).toMatchObject({ kind: "retain", guard: "refs-unreadable" });
+    expect(retentionDecision(facts({ currentHead: "b".repeat(40), survivor: "", refsDetail: "" }))).toMatchObject({ kind: "retain", guard: "head-moved" });
+  });
+
   test("delivery-checkout-unreachable-commit: a head no surviving ref holds is retained, a held head is not", () => {
     expect(retentionDecision(facts({ survivor: "" }))).toMatchObject({ kind: "retain", guard: "refs-unreachable" });
     expect(retentionDecision(facts({ survivor: "refs/heads/main" }))).toEqual({ kind: "clean" });
@@ -1243,6 +1248,39 @@ describe("checkout reflog evidence", () => {
       expect(checkout).toBeDefined();
       expect(existsSync(checkout!)).toBe(true);
       forceCleanup(repo, checkout!);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a reflog expired or cleared during the run retains with the reflog recovery", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-reflog-expired-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const result = await deliveryTreeCheck(input(repo, `git -c user.email=fixture@example.invalid -c user.name=fixture commit --allow-empty -q -m hidden && git reset --hard -q HEAD~1 && git reflog expire --expire=now --all`));
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      expect(result.violations[0]!.message).toContain("HEAD reflog lost commit");
+      expect(result.violations[0]!.fix).toContain("reflog show HEAD");
+      expect(result.violations[0]!.fix).not.toContain("Keep that commit");
+      const checkout = /temporary checkout (\S+) was preserved/.exec(result.violations[0]!.message)?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
+      forceCleanup(repo, checkout!);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("an unchanged checkout reflog still cleans up", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-reflog-unchanged-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const result = await deliveryTreeCheck(input(repo, "echo scratch > scratch.txt"));
+      expect(result).toEqual({ ok: true, violations: [] });
+      expect(worktreeCount(repo)).toBe(1);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -338,7 +338,11 @@ export function retentionDecision(facts: RetentionFacts): RetentionDecision {
   if (facts.root === "") return retain("root-unreadable");
   if (facts.root !== facts.checkout) return retain("root-mismatch");
   if (facts.currentHead === "") return retain("head-unreadable");
-  if (facts.currentHead !== facts.head) return retain(facts.survivor === "" ? "head-moved" : "head-moved-covered");
+  if (facts.currentHead !== facts.head) {
+    // A failed surviving-ref read leaves reachability unproven either way; never guess "no surviving ref".
+    if (facts.refsDetail !== "") return retain("refs-unreadable");
+    return retain(facts.survivor === "" ? "head-moved" : "head-moved-covered");
+  }
   if (facts.refsDetail !== "") return retain("refs-unreadable");
   if (facts.survivor === "") return retain("refs-unreachable");
   if (facts.statusDetail !== "") return retain("status-unreadable");
@@ -444,6 +448,14 @@ async function postCleanReachability(gitPath: string, repo: string, env: NodeJS.
     return {
       reason: `its HEAD reflog could not be re-read after cleanup (${after.detail})`,
       recovery: `Run git -C ${shellQuote(checkout)} reflog show HEAD to see why the checkout reflog cannot be read, check any commit the run recorded, then ${removeStep}. ${preserved}`,
+    };
+  }
+  const lost = [...baseline.commits].filter((commit) => !after.commits.has(commit));
+  if (lost.length > 0) {
+    // A reflog that shrank or was expired during the run cannot prove the run's commits reachable.
+    return {
+      reason: `its HEAD reflog lost commit(s) ${lost.slice(0, 5).join(", ")} that it held before the run, so the run's reachability cannot be proven`,
+      recovery: `Run git -C ${shellQuote(checkout)} reflog show HEAD to inspect the expired or cleared checkout reflog, keep the checkout for inspection, then ${removeStep} once the run's commits are proven reachable. ${preserved}`,
     };
   }
   const recorded = [...after.commits].filter((commit) => !baseline.commits.has(commit));
