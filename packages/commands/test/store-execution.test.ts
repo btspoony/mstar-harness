@@ -101,7 +101,7 @@ describe("store and execution command surface", () => {
       "store.composite-abandon",
       "store.collaboration.plan", "store.collaboration.apply", "store.collaboration.activate", "store.collaboration.restore",
       "store.collaboration.adopt",
-      "store.collaboration.migrate-export",
+      "store.collaboration.migrate-export", "store.collaboration.withdraw",
       "store.collaboration.remote.status", "store.collaboration.remote.bind", "store.collaboration.remote.observe",
       "store.collaboration.remote.adopt-issue",
       "store.collaboration.remote.migrate-admit", "store.collaboration.remote.migrate-dispatch",
