@@ -9,6 +9,18 @@
 ```text
 mstar worktree cleanup --workflow <id> [--harness <path>] [--apply] [--remote] [--worktree <path>] [--all-workflows] [--verbose]
 ```
+## Checkout lifecycle inventory
+| Kind | Creator | Recorded owner | Phase trigger | Lifetime | Recovery |
+|------|---------|----------------|---------------|----------|----------|
+| **source**（per-plan feature worktree） | PM 在可写派发前 `git worktree add -b <working_branch> <path>`（L1/L2，见 `SKILL.md`） | 行 `metadata.worktree_path` + `metadata.working_branch` | Phase 2 可写派发 | 到该行 `Done`；同轮由 `mstar worktree cleanup` 回收（时序车道 1） | 先 dry-run；非 Done 行 / checked-out 分支 / 无 merge 证据都拒绝，属正确行为；归属只来自记录行与源元数据 |
+| **review** | `mstar review prepare`（`setupReviewWorktree`）建 linked checkout，再由 `mstar worktree register --purpose review` 记录 | workflow `operation_checkouts[]`（`purpose: review`） | QC 派发前 | `active` 直到 `--status released` | 同 verb 重记录即 reactivate（省略 `--purpose` 沿用记录），`--status released` 释放；active 记录与移动后的 residue 都由 cleanup 保留 |
+| **final-tree** | `mstar worktree verify --delivery-check <json>`（engine `deliveryTreeCheck`）：临时目录 `mkdtemp` + `git worktree add --detach <final-head>` | **无记录**——临时 helper | layer 发布门：建/推进 layer ref 前的最终 PR 树 install/build/test | 单次检查，结束即移除 | 探测失败时保留 checkout，violation 给出 inspect → `git worktree remove --force` → 删临时目录；这是该检查自身的恢复口径，不是本节的删除契约 |
+| **fix** | `mstar worktree register --purpose review-fix` | `operation_checkouts[]`（`review-fix`） | 审查发现修复（PR loop fix boundary） | 同 review | 同 review |
+| **propagation** | `mstar worktree register --purpose propagation` | `operation_checkouts[]`（`propagation`） | delivery line 更新向上层传播：每个受影响上层恰好一个 pusher，在该 PR 的 push cadence 下用隔离 checkout | 同 review | 同 review |
+| **delivery** | Phase 2 入口在记录的 delivery line 上 `git worktree add --detach`，再由 `mstar worktree register --delivery` 记录 | workflow `delivery_worktree_path`（detached 于 `delivery.head_ref` / `delivery.base_sha` / `branch.base`） | Phase 2 入口 | 贯穿 Phase 2 合并与 Phase 3 收口，直到 terminal close **且** merge 已证明后由 Workflow Close Out 回收（时序车道 2） | 重记录要求仍 detached 于记录的 delivery line；非终结 workflow 的 delivery checkout 跨**所有** lifecycle 受保护，不得靠推进/终结父 lifecycle 绕过 |
+| **close** | **无独立检出**：Phase 3 在 delivery worktree 内运行，产物 commit 到 delivery 线 | 复用 delivery 记录 | 全部 plan `Done` 后的 Phase 3 入口 | 同 delivery checkout，直到 terminal close | close-state 只查本地 state：`mstar iteration next --phase 6 --workflow <id>`（不验证 merged、不检查物理清理）；失败按报告修复后重跑 |
+
+`mstar worktree register` 的 operation purpose 枚举固定为 `review | review-fix | propagation | validation`；`validation` 是调用方自持的校验检出，与 final-tree 检查不是同一件事（后者不落记录）。**K/P/R（职责映射，不是新分支前缀；本仓库没有也不得引入 `K/…`、`P/…`、`R/…` ref）：K = Keep** —— 稳定 control/baseline，主 worktree 与其 `main_worktree_branch`，从不切换、永不回收（main worktree 与 default/`branch.base` ref 恒 keep）；**P = Plan** —— 活跃实现，某 plan 的 source 检出与其 `working_branch`（行 `metadata`），行 `Done` 后同轮回收，非 Done 行跨 lifecycle 受保护；**R = Review** —— 已接受/待接受的 layer ref `iteration-stack/<workflow-id>/sNN`（ref 名自带 owner，无 `planId`），merge 证据对 `branch.target` 评估，只在 terminal close 后并与 compass `PR stack` 行核对过 ref 与 head 才回收。review / fix / propagation / delivery 检出不参与该分类，按 checkout 记录释放与保留，不获得任何 ref 级豁免。
 
 - dry-run 逐候选打印 `verdict | kind | ref | reason` 后结束；`--apply` 只执行当前 `remove` 行——apply 的 `decisions` 串连各 pass 的重规划行，同一 ref 以最后一行为准（被删的 ref 终行必是 `remove`）。Exit：0 = 合法 dry-run / eligible 移除全部成功；1 = 探测/变更失败；2 = usage。失败行**永不扩大范围**；受保护/拒绝行保持可见。
 - **候选范围（默认 scoped）**：默认候选只来自**选中 workflow 的记录归属**（ACTIVE：store 执行行元数据；或已验证的 `--worktree` 断言）；`--all-workflows` 恢复**全量扫**（含未记录 ref 与所有 workflow 的候选）。`--worktree <path>` 可重复：既收窄 worktree 候选集，也是**操作者所有权断言**——必须匹配记录的生命周期分支与同仓 checkout 身份，不能认领其他 lifecycle 的 worktree；带 `--worktree` 时本地分支候选进一步收窄到与保留断言 owner 精确同属的分支（无命中的断言 owner ⇒ 无分支候选，**没有**全量回退；missing / 越界的断言路径只产出一条 note，不构造目标）。
