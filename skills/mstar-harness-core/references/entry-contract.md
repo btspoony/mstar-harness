@@ -18,7 +18,7 @@ Direct dispatches no second seat and never claims Done. An AC without evidence f
 | Field | Meaning |
 |-------|---------|
 | `Mode` | `lead` \| `direct · read-only` \| `direct · writable` \| `direct · verification` \| `direct · coordination` |
-| `View` | role id; `none` for coordination |
+| `View` | role id; `none` for coordination and for a role-less standalone direct task pack |
 | `Boot` | chain below or declared standalone boot |
 | `Authority` | full lifecycle / scoped writes / authorized checks / bounded communication |
 | `Exit` | lifecycle completion or the direct sub-kind's artifact |

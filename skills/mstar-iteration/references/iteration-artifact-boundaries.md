@@ -61,15 +61,14 @@
 
 - **per-plan**：每个迭代 plan `Done` 后 → **`mstar-knowledge`** capture；迭代行在 delivery worktree 写 tracked `{KNOWLEDGE_DIR}` / `CONCEPTS.md`，有 tracked 变更时立即推进该 plan 的 layer ref（无变更的 reasoned `skipped` 不提交），独立 plan 在 delivery branch 写并随 PR 交付。
 - **Phase 3**：只提升 specs/ADR（**`mstar-doc-corpus`**：specs 准入/骨架、ADR 记录契约）；不重复 knowledge 盘点。本轨写入 delivery worktree，随 close commit 交付。
-- **iteration-start §1.6**：product / architect **不得**向 `{KNOWLEDGE_DIR}/` **新增**；误写由 writing-specialist 迁回 **package**。
+- **iteration-start §1.6**：Phase 1 编辑角色（architect / writing-specialist）**不得**向 `{KNOWLEDGE_DIR}/` **新增**；误写由 writing-specialist 迁回 **package**。
 
 ## §1.6 selected-role editing scope
 
-Selection/reassessment and include/omit rationale → `phase-1-prepare.md` §1.6. Prototype-stage participation is optional and its contributions are reused; it does not force a formal product/architect round or replace one when selected.
+Selection/reassessment and include/omit rationale → `phase-1-prepare.md` §1.6. Prototype-stage participation is optional and its contributions are reused; it does not force a formal architect round or replace one when selected. PM owns product editing directly.
 
 | Role | Edit scope when invoked | Prohibited | Marker duty |
 |------|-------------------------|------------|-------------|
-| **product-manager (selected as needed)** | Compass, plans and relevant package guides/specs; align product criteria with the retained prototype | New `{KNOWLEDGE_DIR}/` documents | Clear owned product scope/priority/acceptance markers |
 | **architect (selected as needed)** | Same package/documents, technical specs/contracts in particular; consume prototype feasibility decisions | New `{KNOWLEDGE_DIR}/` documents | Clear owned architecture/contract/design markers |
 | **writing-specialist (mandatory, last)** | Current edited documents, package corpus hygiene and directly related existing knowledge references | Compound promotion or replacing unresolved specialist design work | Clear owned writing/hygiene markers; check all markers/questions, return missing specialist work for PM re-selection |
 

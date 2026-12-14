@@ -10,7 +10,7 @@ The plan is the spec. Everything the executor needs must be in the file or reach
 
 ## Prepare-writing bar (Phase 1 editing roles)
 
-The Phase 1 editing roles (`product-manager` → `architect` → `writing-specialist`) carry the mirror-image obligation of the principle above: **they are the ones who write the context carrier.** The PM draft and the compass are the artifact a fresh session reads, and a dispatched Phase 1 role works from disk — never from the PM's conversation. A decision that lives only in that conversation is invisible to the role, which will re-derive it wrong.
+The Phase 1 editing roles (`architect` → `writing-specialist`, plus PM's own product drafts) carry the mirror-image obligation of the principle above: **they are the ones who write the context carrier.** The PM draft and the compass are the artifact a fresh session reads, and a dispatched Phase 1 role works from disk — never from the PM's conversation. A decision that lives only in that conversation is invisible to the role, which will re-derive it wrong.
 
 So the draft is held to the same self-containment standard as a plan:
 

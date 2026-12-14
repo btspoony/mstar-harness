@@ -35,7 +35,7 @@ Per-host runtime traps, payloads, hooks, and delivery limits not inferable from 
 ## opencode
 
 - **Generation split (V1 vs V2):** **V1** (`@mstar-harness/opencode`, `@opencode-ai/plugin` 1.19.6) uses `task` with singular `subagent`; its `tool.execute.before` returns `Promise<void>` (**warn-only** — logs `hardBlocked: true` on authority writes without aborting execution, decision-only association). **V2** (`@mstar-harness/opencode-v2`, `@opencode/plugin` 2.4.2) renames the dispatch tool to `subagent` with `{agent, description, prompt}`, enforces real `Tool.Error` refusals on `write` / `edit` / `subagent` (excluding `patch`, `shell`, and Code Mode), activates caller-scoped anti-recursion via readonly `event.agent`, and uses plural config keys (`plugins`, `agents.<role>.model`, `mcp.servers`).
-- **Role-mention hygiene:** write plain role ids (`product-manager`) in prose without stacking prefix mentions so OpenCode does not auto-append `task` / `subagent` boilerplate lines.
+- **Role-mention hygiene:** write plain role ids (`architect`) in prose without stacking prefix mentions so OpenCode does not auto-append `task` / `subagent` boilerplate lines.
 
 ## omp
 

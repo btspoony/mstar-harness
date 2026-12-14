@@ -35,7 +35,7 @@ A `direct` entry owns its unit: its View session completes the work and ends und
 - 只有 **`project-manager`** 可以决定增加/并行 subagent；承接方**默认不得二次分派**。
 - **`execute_as: <role-id>`** = 承接方**亲自**完成本单，**不是**再起同名 subagent 或嵌套同角色绑定字段的 Task（禁止**递归误派**）。
 - 额外代理仅以 **`delegation: allowed (...)`** 为准；未显式写时视为 **`delegation: forbidden`**。
-- Assignment 正文中的 role 引用：默认 **plain id**（`product-manager`）。个别宿主会把堆叠的角色提及扩写成系统行——该宿主的 mention hygiene 规则见其 **`mstar-host` reference**。
+- Assignment 正文中的 role 引用：默认 **plain id**（`architect`）。个别宿主会把堆叠的角色提及扩写成系统行——该宿主的 mention hygiene 规则见其 **`mstar-host` reference**。
 - 承接方若判断必须增加 subagent，应先回报 **`Blocked`** 请 PM 重分派。
 - Per-task informal review, when PM explicitly allows it, must not use `qc-specialist*`; use `code-reviewer` (generic fallback only when that role agent is absent on the host). Formal QC remains `mstar-review-qc`; acceptance remains PM-owned.
 
@@ -96,16 +96,16 @@ When **`execution_mode: sdd`** (`mstar-sdd`):
 
 ## Specialist review-and-edit dispatch
 
-当 PM 派发**文档编辑类**专业角色（如 product-manager、architect、writing-specialist）直接修订 harness 产物时：
+当 PM 派发**文档编辑类**专业角色（如 architect、writing-specialist）直接修订 harness 产物时：
 
 - PM 写初稿；各角色通过宿主 invoke **直接编辑**目标文件（**不**另写仅评论式 `reports/` 替代修订）。
 - **Development preparation** → `mstar-prepare` and the PM's Goal checkpoints for standalone and iteration trials. Contributions inform formal iteration review selection (`mstar-iteration/references/phase-1-prepare.md` §1.2.5); they are not review receipts or permission to bypass host Plan restrictions. The §1.6 editing chain below is iteration-only.
-- **Phase 1 role selection** (§1.6): PM selects product-manager / architect by complexity and remaining product/technical gaps, recording include/skip reasons and reusing prototype contributions. The selected subset runs sequentially in product-manager → architect order, followed by **mandatory writing-specialist last**. Each selected role must actually be invoked; skipped roles get no completion receipt and leave no role-owned markers or unresolved blocking questions. Reassess selection if drafting reveals new gaps; material design changes return to prototype review.
+- **Phase 1 role selection** (§1.6): PM owns product editing directly and selects `architect` by technical complexity and remaining gaps, recording include/skip reasons and reusing prototype contributions. An included `architect` round runs before the **mandatory writing-specialist last** round. Each selected role must actually be invoked; a skipped role gets no completion receipt and leaves no role-owned markers or unresolved blocking questions. Reassess selection if drafting reveals new gaps; material design changes return to prototype review.
 - **`Inputs` (Phase 1 review-and-edit Assignment)**: include approved/current prototype path and disposition, reusable prototype-stage contributions, draft and compass paths, direction decisions (or exact compass `## Decisions` pointer), owned open questions (or exact `## Open Questions` pointer), non-goal reasons and that role's owned marker list (`TODO(owner: …)`). Draft depth and marker vocabulary → **`mstar-iteration/references/phase-1-prepare.md`** §1.3; removal/reassignment counts belong in the role's Completion Report per §1.6. Do not make the recipient reconstruct PM-only context.
 - **1 Assignment ⇒ 1 invoke**。
 - **Phase 1 Review & Edit** (§1.6) edits the **`{ITERATION_DIR}/<iteration-id>/` package** and linked plans. No start-chain additions to `{KNOWLEDGE_DIR}` or global `{SPECS_DIR}`; per-plan capture and Phase 3 corpus promotion remain with `mstar-knowledge` / `mstar-doc-corpus`.
 - 其他彼此独立、无先后依赖的文档编辑任务：可并行（同条消息发满 N），见 **`mstar-host`** § `1. Delegation & Role Binding`。
-- PM 线程代做全部专业编辑 = **反模式**（`mstar-iteration` §1.6、`mstar-roles/references/_shared/leaf-executor-core.md`「Shared anti-recursion NEVER」）。
+- PM 线程代做 specialist-owned 编辑（architect 规范文档、实现） = **反模式**（`mstar-iteration` §1.6、`mstar-roles/references/_shared/leaf-executor-core.md`「Shared anti-recursion NEVER」）；PM-owned 产品文档不在此列。
 - PM merge / lock follows the final writer return and revised files. Do not create the delivery checkout or push a layer ref before the selected chain completes; Phase 1 commits no package artifacts.
 
 ## 反模式（派发）
