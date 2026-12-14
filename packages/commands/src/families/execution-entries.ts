@@ -169,7 +169,7 @@ function coordinationOf(workflow: Workflows[number], planId: string): Record<str
 }
 
 /** The repair each close-check violation code names; one argv per distinct cause. see packages/engine/src/domains/workflow/iteration.ts */
-function closeCheckNext(codes: readonly string[], workflow: string, scope: NavigationScope): string[][] | undefined {
+function closeCheckNext(codes: readonly string[], workflow: string): string[][] | undefined {
   const steps: string[][] = [];
   const add = (argv: string[]): void => {
     if (!steps.some((seen) => seen.join(" ") === argv.join(" "))) steps.push(argv);
@@ -186,7 +186,7 @@ function closeCheckNext(codes: readonly string[], workflow: string, scope: Navig
       add(["mstar", "status", "validate"]);
     }
   }
-  return steps.length === 0 ? undefined : scopedNext(steps, scope);
+  return steps.length === 0 ? undefined : steps;
 }
 
 /**
@@ -218,7 +218,8 @@ async function closeCheckVerdict(
     ...(entry.fix === undefined ? {} : { recovery: entry.fix }),
   }));
   const codes = [...new Set(violations.map((entry) => entry.code))];
-  return refusalEnvelope({
+  const next = closeCheckNext(codes, workflow);
+  return withNavigation(refusalEnvelope({
     command: id,
     status: "refused",
     code: "workflow.close-check-failed",
@@ -226,8 +227,9 @@ async function closeCheckVerdict(
     message: `post-merge close check failed for workflow ${workflow}: ${codes.join(", ")}`,
     recovery: "Resolve every listed violation, then rerun mstar workflow status --workflow <workflow-id> --close-check.",
     details: { workflow_id: workflow, violations },
-    next: closeCheckNext(codes, workflow, scope),
-  });
+  }), next === undefined
+    ? { terminal: { reason: "external-action-required", detail: "resolve the listed close-check violations; no single local argv repairs every violation" } }
+    : { next }, scope);
 }
 
 /** The terminal identity row an unregistered lifecycle still publishes in one authority read. see packages/engine/src/domains/workflow/execution-store.ts */

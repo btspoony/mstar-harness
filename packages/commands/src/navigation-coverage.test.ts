@@ -8,7 +8,7 @@ import { initializeStore } from "@mstar-harness/engine/kernel";
 import { executeCommand, getCommandDefinitions } from "./definitions.js";
 import { unexpectedThrowFailure } from "./families/family-refusal.js";
 import { statusRead, withNavigation } from "./families/navigation.js";
-import { OUTCOME_CLASSIFICATION, validateOutcomeClassification } from "./navigation-coverage.js";
+import { OUTCOME_CLASSIFICATION, validateOutcomeClassification, withClassifiedNavigation } from "./navigation-coverage.js";
 import type { CommandEnvelope, InvocationContext } from "./types.js";
 import { planFrontMatter } from "../../engine/src/plan-frontmatter.test-support.js";
 
@@ -143,6 +143,10 @@ describe("live outcome inventory", () => {
       ...OUTCOME_CLASSIFICATION,
       "synthetic.extra": { ok: "caller-decides", refused: "caller-decides" },
     })).toThrow(/synthetic\.extra/);
+    expect(() => withClassifiedNavigation(
+      { version: 1, command: "synthetic.unclassified", status: "refused", code: "synthetic.refused", exitCode: 1, message: "no" },
+      { cwd: process.cwd() },
+    )).toThrow(/unclassified command outcome/);
   });
 
   test("schema outcomes publish their classified terminal reasons", async () => {

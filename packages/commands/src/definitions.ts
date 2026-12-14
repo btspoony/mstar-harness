@@ -27,6 +27,7 @@ import { getDashboardCommandDefinitions } from "./families/dashboard.js";
 import { getLocalCommandDefinitions } from "./families/local.js";
 import { getReportCommandDefinitions } from "./families/report.js";
 import { getCommandSchemas, getSchemaCommandDefinitions } from "./families/schema.js";
+import { validateOutcomeClassification, wrapCommandNavigation } from "./navigation-coverage.js";
 export {
   CommandDefinitionError,
   admitCommandInput,
@@ -74,8 +75,15 @@ const catalogWithoutSchema: CommandDefinition[] = [
 // canonical catalogue, so it receives the live array after the other families
 // are in place. Nothing here is async: discovery stays synchronous.
 catalogWithoutSchema.push(...getSchemaCommandDefinitions(catalogWithoutSchema));
-const canonicalDefinitions: readonly CommandDefinition[] = catalogWithoutSchema;
-validateCommandDefinitions(canonicalDefinitions);
+const catalogue: readonly CommandDefinition[] = catalogWithoutSchema;
+validateCommandDefinitions(catalogue);
+validateOutcomeClassification(catalogue);
+// The delivered plan/workflow cohort owns its state-derived navigation directly;
+// every other family attaches its explicit classified outcome at the boundary.
+const canonicalDefinitions: readonly CommandDefinition[] = catalogue.map((definition) =>
+  definition.id.startsWith("plan.") || definition.id.startsWith("workflow.") || definition.id === "worktree.register"
+    ? definition
+    : wrapCommandNavigation(definition));
 /**
  * The continuation scope forwards a flag-supplied identity only to the verbs
  * `SESSION_SELECTOR_VERBS` names, so that set and the catalog must agree in both

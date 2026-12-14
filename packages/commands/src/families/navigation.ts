@@ -45,7 +45,7 @@ export function withNavigation<T extends CommandEnvelope>(
     return {
       ...base,
       details: { ...cleanDetails, navigation: { reason: outcome.terminal.reason, detail: outcome.terminal.detail } },
-    } as T;
+    } as unknown as T;
   }
   if (outcome.next.length === 0) throw new Error("withNavigation: next must contain at least one argv");
   const scoped = scopedNext(outcome.next, scope);
@@ -54,7 +54,7 @@ export function withNavigation<T extends CommandEnvelope>(
       ...base,
       ...(Object.keys(cleanDetails).length === 0 ? {} : { details: cleanDetails }),
       next: scoped,
-    } as T;
+    } as unknown as T;
   }
   return {
     ...base,
@@ -65,7 +65,7 @@ export function withNavigation<T extends CommandEnvelope>(
         detail: `the named harness root ${JSON.stringify(scope.harness ?? "")} does not resolve`,
       },
     },
-  } as T;
+  } as unknown as T;
 }
 
 /**
