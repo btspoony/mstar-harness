@@ -240,19 +240,6 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     argv: [["mstar", "store", "backup", "--out", "<path>", "--harness", "<harness>"]],
     prose: "Take a verified backup of the active store, then rerun the refused command.",
   }),
-  // A restore whose collaboration authority is gone cannot be repaired by taking a
-  // backup first: `store backup` needs that authority, so its own retry is the same
-  // refusal. The lawful step is to re-establish the lane from its recorded backup.
-  // see packages/engine/src/application/store-activation.ts (backupRepositoryStores)
-  "store.restore-without-authority": () => ({
-    action: { kind: "terminal", reason: "collaboration-authority-absent" },
-    prose: "No collaboration authority exists in this checkout, so no backup can be taken and the refused restore cannot be retried as-is. Restore the recorded repository backup with mstar store collaboration restore --harness <abs> --backup <abs-manifest> --operator <name> --attestation <abs-json> from the release that published it, or initialize a fresh lane with mstar store upgrade --operator <name> --harness <abs> when the recorded backup is intentionally abandoned.",
-  }),
-  // A manifest this build refuses is not repaired by planning another one: `plan`
-  // re-reads the same combined source and the `apply` retry lands on the same
-  // conflict. The cause is a manifest written by another release, so the repair is
-  // to re-plan with the release that wrote it.
-  // see packages/engine/src/domains/collaboration/collaboration-cutover.ts
   "collab.cutover-conflict": () => ({
     action: { kind: "terminal", reason: "cutover-manifest-foreign" },
     prose: "The supplied cutover manifest was not written by this build, so re-planning it here reproduces the same conflict. Run mstar store collaboration plan --harness <abs> --out <abs-manifest> with the release that wrote the combined source, review its output, then apply and activate that manifest.",
@@ -283,7 +270,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   "collab.adopt": ({ details }) => ({
     // The observed generation is what the refusal carries, so the retry names the
     // authority that actually exists instead of a token the operator must guess.
-    argv: [["mstar", "store", "collaboration", "adopt", "--harness", text(details?.harness, "<harness>"), "--expect-store", text(details?.store_id, "<store-id>")]],
+    argv: [["mstar", "store", "collaboration", "adopt", "--harness", text(details?.harness, "<abs>"), "--expect-store", text(details?.store_id, "<store-id>")]],
     prose: "Adopt the published collaboration authority binding with the absolute harness and published store id, then rerun the refused command.",
   }),
   "remote.bind": ({ details }) => {
