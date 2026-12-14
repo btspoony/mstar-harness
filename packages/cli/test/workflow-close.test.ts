@@ -1337,3 +1337,141 @@ async function rewriteCompletionAcceptanceToQa(fixture: Fixture): Promise<void> 
     handle.close();
   }
 }
+
+/* ------------------------------------------------------------------------ *
+ * `workflow status --close-check` — the terminal-aware close projection
+ * ------------------------------------------------------------------------ */
+
+/** Leave a held integration lease on a closed workflow, the residue a crash or
+ * a foreign writer leaves behind; see packages/engine/src/domains/workflow/iteration.ts. */
+async function plantHeldLease(fixture: Fixture): Promise<void> {
+  const handle = await openStore(fixture.context, "write");
+  try {
+    const meta = handle.db.prepare("select authority_epoch from store_meta where id = 1").get();
+    const epoch = typeof meta === "object" && meta !== null && "authority_epoch" in meta ? Number(meta.authority_epoch) : NaN;
+    if (!Number.isInteger(epoch)) throw new Error("fixture: store_meta.authority_epoch is unreadable");
+    handle.db.prepare("insert into execution_integration_leases(workflow_id, revision, owner_epoch, lease_json) values (?, 1, ?, ?)").run(
+      WORKFLOW_ID,
+      epoch,
+      JSON.stringify({
+        holder: COORDINATOR_ID, claimed_at: "2026-09-01T00:00:00.000Z", plan_id: PLAN_ID,
+        source_branch: "feature/close", target_branch: "main",
+      }),
+    );
+  } finally {
+    handle.close();
+  }
+}
+
+/** Turn the closed lifecycle's stored plan row into an unfinished one; the close itself never leaves that state. */
+async function holdPlanRow(fixture: Fixture): Promise<void> {
+  const handle = await openStore(fixture.context, "write");
+  try {
+    handle.db.prepare("update execution_plans set state_json = json_set(state_json, '$.status', 'InReview') where workflow_id = ? and plan_id = ?")
+      .run(WORKFLOW_ID, PLAN_ID);
+  } finally {
+    handle.close();
+  }
+}
+
+function closeCheckArgs(fixture: Fixture): string[] {
+  return ["workflow", "status", "--workflow", WORKFLOW_ID, "--close-check", "--harness", fixture.harness];
+}
+
+describe("mstar workflow status --close-check — the terminal-aware close verdict", () => {
+  test("a completed, unregistered lifecycle with no lease passes without a session", async () => {
+    const fixture = await closedFixture("mstar-close-check-clean");
+    const row = await storedRow(fixture);
+    // No identity channel: the check is a leaf-readable read, not a lifecycle write.
+    const checked = runCli(closeCheckArgs(fixture), { cwd: fixture.root });
+    expect(checked.exitCode, checked.stdout).toBe(0);
+    expect(jsonOf(checked)).toMatchObject({ command: "workflow.status", status: "ok" });
+    expect(dataOf(checked).closeCheck).toEqual({ ok: true, violations: [] });
+    expect(JSON.stringify(jsonOf(checked))).not.toContain("workflowToken");
+    // Read-only: the retained header and the lease table are unchanged.
+    expect(await storedRow(fixture)).toEqual(row);
+    expect(await executionInventory(fixture)).toMatchObject({ workflows: 1, registry: 0 });
+  }, 30_000);
+
+  test("a registered, nonterminal lifecycle refuses with its exact PHASE6_* facts", async () => {
+    const fixture = await activeFixture("mstar-close-check-running");
+    await registerAndBind(fixture);
+    const row = await storedRow(fixture);
+
+    const checked = runCli(closeCheckArgs(fixture), { cwd: fixture.root });
+    expect(checked.exitCode).toBe(1);
+    const refusal = envelope(checked);
+    expect(refusal).toMatchObject({ status: "refused", code: "workflow.close-check-failed", exitCode: 1 });
+    const details = refusal.details as { workflow_id?: unknown; violations?: Array<{ code?: unknown; severity?: unknown; message?: unknown }> };
+    expect(details.workflow_id).toBe(WORKFLOW_ID);
+    const codes = (details.violations ?? []).map((entry) => entry.code);
+    expect(codes).toContain("PHASE6_ROOT_ENTRY_PRESENT");
+    expect(codes).toContain("PHASE6_NOT_TERMINAL");
+    expect((details.violations ?? []).every((entry) => typeof entry.severity === "string" && typeof entry.message === "string")).toBe(true);
+    expect(refusal.message).toContain("PHASE6_ROOT_ENTRY_PRESENT");
+    const next = jsonOf(checked).next as string[][] | undefined;
+    expect(next?.some((argv) => argv.includes("workflow") && argv.includes("close") && argv.includes(WORKFLOW_ID))).toBe(true);
+    // No write and no lease release: the running header and the register stand.
+    expect(await storedRow(fixture)).toEqual(row);
+    expect(await servedRoot(fixture)).toHaveLength(1);
+  }, 30_000);
+
+  test("a completed lifecycle whose plan row is unfinished refuses with PHASE6_PLAN_ROW_NOT_DONE", async () => {
+    const fixture = await closedFixture("mstar-close-check-row");
+    await holdPlanRow(fixture);
+
+    const checked = runCli(closeCheckArgs(fixture), { cwd: fixture.root });
+    expect(checked.exitCode).toBe(1);
+    const refusal = envelope(checked);
+    expect(refusal.code).toBe("workflow.close-check-failed");
+    const codes = ((refusal.details?.violations ?? []) as Array<{ code?: unknown }>).map((entry) => entry.code);
+    expect(codes).toContain("PHASE6_PLAN_ROW_NOT_DONE");
+    const next = jsonOf(checked).next as string[][] | undefined;
+    expect(next?.some((argv) => argv.includes("plan") && argv.includes("status") && argv.includes(WORKFLOW_ID))).toBe(true);
+  }, 30_000);
+
+  test("a held integration lease on the closed lifecycle refuses with PHASE6_DANGLING_LEASE", async () => {
+    const fixture = await closedFixture("mstar-close-check-lease");
+    await plantHeldLease(fixture);
+
+    const checked = runCli(closeCheckArgs(fixture), { cwd: fixture.root });
+    expect(checked.exitCode).toBe(1);
+    const refusal = envelope(checked);
+    expect(refusal.code).toBe("workflow.close-check-failed");
+    const codes = ((refusal.details?.violations ?? []) as Array<{ code?: unknown }>).map((entry) => entry.code);
+    expect(codes).toContain("PHASE6_DANGLING_LEASE");
+    const next = jsonOf(checked).next as string[][] | undefined;
+    // The lease repair is the audited recovery, never a plain close.
+    expect(next?.some((argv) => argv.includes("resume") && argv.includes("--recover"))).toBe(true);
+    expect(next?.some((argv) => argv.includes("status") && argv.includes("validate"))).toBe(true);
+    // The lease row is untouched by the read.
+    const handle = await openStore(fixture.context, "read");
+    try {
+      const leases = handle.db.prepare("select lease_json from execution_integration_leases where workflow_id = ?").all(WORKFLOW_ID);
+      expect(leases).toHaveLength(1);
+      expect(String((leases[0] as { lease_json?: unknown }).lease_json)).not.toContain("released");
+    } finally {
+      handle.close();
+    }
+  }, 30_000);
+
+  test("the live help and schema name the probe, and --plan is a usage refusal", async () => {
+    const fixture = await activeFixture("mstar-close-check-surface");
+    const help = runCli(["workflow", "status", "--help"], { cwd: fixture.root }).stdout;
+    expect(help).toContain("--close-check");
+    const schema = runCli(["schema", "--command", "workflow.status"], { cwd: fixture.root });
+    expect(schema.exitCode, schema.stdout).toBe(0);
+    const input = dataOf(schema).descriptor as { input?: { properties?: Record<string, unknown> } };
+    expect(input.input?.properties).toHaveProperty("closeCheck");
+    // The retired selector never selects a narrower close check.
+    const combined = runCli(["workflow", "status", "--workflow", WORKFLOW_ID, "--plan", PLAN_ID, "--close-check", "--harness", fixture.harness], { cwd: fixture.root });
+    expect(combined.exitCode).toBe(2);
+    expect(envelope(combined)).toMatchObject({ status: "usage", code: "command.invalid-input" });
+    expect(message(combined)).toContain("--close-check");
+    // Without the flag the published status carries no close-check field.
+    await registerAndBind(fixture);
+    const plain = runCli(["workflow", "status", "--workflow", WORKFLOW_ID, "--harness", fixture.harness], { cwd: fixture.root });
+    expect(plain.exitCode, plain.stdout).toBe(0);
+    expect(dataOf(plain)).not.toHaveProperty("closeCheck");
+  }, 30_000);
+});
