@@ -364,7 +364,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "runs a task implementer process under the inherited origin",
     protectedRisk: "a task process launched with no inherited origin, or with a corrupted one, minting a second identity",
     recovery: { registrationId: "sdd.exec.run-origin-missing" },
-    testSelector: "packages/commands/test/process.test.ts::sdd exec refuses an invalid execution context before spawning",
+    testSelector: "packages/cli/test/sdd-cli.test.ts::a launch with no inherited origin refuses before the child starts and names its recovery",
   },
   {
     id: "review.run",
@@ -472,7 +472,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "creates the plan's SDD directory tree",
     protectedRisk: "an SDD directory created outside the plan's control root or over a symlinked escape",
     recovery: { registrationId: "sdd.check-context.refused" },
-    testSelector: "packages/cli/test/sdd-cli.test.ts::plain non-Git dir fails closed (exit 1, nothing created)",
+    testSelector: "packages/cli/test/sdd-cli.test.ts::artifact escape is blocked before write (exit 1)",
   },
   {
     id: "sdd.task-brief",
@@ -481,7 +481,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "writes a task brief into the SDD directory",
     protectedRisk: "a brief written over a destination the plan context refuses, or for a task the plan does not declare",
     recovery: { registrationId: "sdd.check-context.refused" },
-    testSelector: "packages/commands/test/sdd.test.ts::task brief preserves missing-task exit 3 and writes nothing",
+    testSelector: "packages/cli/test/sdd-cli.test.ts::source kind from the control checkout fails the gate (exit 1, no write)",
   },
   {
     id: "sdd.review-package",
@@ -490,7 +490,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "writes the review package and its diff into the SDD directory",
     protectedRisk: "a package written outside the plan's artifact boundary, or an empty range published as a review",
     recovery: { registrationId: "sdd.check-context.refused" },
-    testSelector: "packages/cli/test/sdd-cli.test.ts::bound review-package refuses an artifact outside the plan (exit 1, nothing written)",
+    testSelector: "packages/cli/test/sdd-cli.test.ts::source action from the control cwd is still refused for the nested feature (exit 1)",
   },
   {
     id: "sdd.checkpoint",
@@ -508,7 +508,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "rewrites the resume checkpoint for a run",
     protectedRisk: "a checkpoint rewritten from an unreadable or foreign ledger, losing the run's recorded progress",
     recovery: { registrationId: "resume.ledger-unreadable" },
-    testSelector: "packages/commands/src/families/sdd.test.ts::records a started boundary under the resolved SDD directory",
+    testSelector: "packages/commands/src/families/sdd.test.ts::refuses to resume on an unreadable progress ledger and preserves the checkpoint",
   },
   {
     id: "audit.report",
