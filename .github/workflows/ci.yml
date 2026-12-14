@@ -1085,6 +1085,14 @@ jobs:
       - name: Lint refusal quality
         run: bun run lint:refusal-quality
 
+      # The generated code x state matrix EXECUTES every registered recovery
+      # against a disposable fixture store: it reaches each producing state
+      # through the engine's own operations, then runs the published argv. The
+      # CLI build above is its entry point, so this needs no further setup.
+      # see scripts/generate-refusal-recovery-matrix.ts
+      - name: Execute the refusal recovery matrix
+        run: bun run matrix:refusal-recovery
+
       # Every elevated gate names a recovery the refusal-recovery registry
       # registers, and a test the tree actually declares. A gate whose repair or
       # proof does not exist fails here with its command id.
@@ -1097,14 +1105,6 @@ jobs:
 
       - name: Lint engine dependency boundaries
         run: bun run lint:engine-deps
-
-      # The generated code x state matrix EXECUTES every registered recovery
-      # against a disposable fixture store: it reaches each producing state
-      # through the engine's own operations, then runs the published argv. The
-      # CLI build above is its entry point, so this needs no further setup.
-      # see scripts/generate-refusal-recovery-matrix.ts
-      - name: Execute the refusal recovery matrix
-        run: bun run matrix:refusal-recovery
 
       # Code comments: the RATCHET, changed lines only (comments.md § Ratchet).
       # The diff against the merge base selects the files, and `--diff-base`
