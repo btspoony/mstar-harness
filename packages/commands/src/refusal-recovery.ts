@@ -9,6 +9,7 @@
  * prove it against the live grammar instead of a hand-maintained copy of it.
  */
 import { REFUSAL_RECOVERIES, recoveryFor, type RecoveryIntent, type RecoveryStep } from "@mstar-harness/engine/kernel";
+import { shellQuote } from "@mstar-harness/engine/workflow";
 import { shellWord } from "./envelope.js";
 import { scopedArgv, type NavigationScope } from "./families/navigation.js";
 
@@ -153,14 +154,60 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     argv: [["git", "-C", "<repo-root>", "merge", "-q", "--no-ff", "--no-edit", "<branch>"]],
     prose: "Merge the branch so it is no longer unmerged, then rerun mstar worktree cleanup --workflow <workflow-id>.",
   }),
-  "cleanup.git-branch": () => ({
-    argv: [["git", "-C", "<repo-root>", "branch", "<branch>", "<commit>"]],
-    prose: "Publish the unreferenced commit on a surviving branch so it is no longer lost, then rerun mstar worktree cleanup --workflow <workflow-id>.",
-  }),
-  "cleanup.git-recorded-head": () => ({
-    argv: [["git", "-C", "<path>", "checkout", "-q", "--detach", "<recorded-head>"]],
-    prose: "Restore the checkout to its recorded released head, then rerun mstar worktree cleanup --workflow <workflow-id>.",
-  }),
+  "cleanup.git-branch": ({ details }) => {
+    const repoRoot = text(details?.repo_root, "<repo-root>");
+    const branch = text(details?.branch, "<branch>");
+    const commit = typeof details?.commit === "string" ? details.commit : "<commit>";
+    const path = text(details?.path, "<path>");
+    if (commit === "") {
+      return {
+        argv: [["git", "-C", path, "rev-parse", "--verify", "HEAD"]],
+        prose: `detached checkout "${path}" HEAD could not be read, so cleanup retained it; verify it with git -C ${shellQuote(path)} rev-parse --verify HEAD, then rerun mstar worktree cleanup.`,
+      };
+    }
+    return {
+      argv: [["git", "-C", repoRoot, "branch", branch, commit]],
+      prose: `detached checkout "${path}" holds commit ${commit} that no surviving ref contains, so cleanup retained it; publish it on a surviving ref (git -C ${shellQuote(repoRoot)} branch ${branch} ${commit}) or merge it into the target branch, then rerun mstar worktree cleanup.`,
+    };
+  },
+  // see packages/commands/src/families/process.ts (changedCheckoutSequence) — the moved checkout's real recorded
+  // tuple and lifecycle state decide the recovery; the retried cleanup addresses the selected workflow.
+  "cleanup.git-recorded-head": ({ details, state }) => {
+    const path = text(details?.path, "<path>");
+    const head = text(details?.recorded_head, "<recorded-head>");
+    const workflow = text(details?.workflow_id, "<workflow-id>");
+    const selected = text(details?.selected_workflow, workflow);
+    const branch = typeof details?.branch === "string" && details.branch !== "" ? details.branch : null;
+    const harness = typeof details?.harness === "string" && details.harness !== "" ? details.harness : undefined;
+    const harnessArgument = harness === undefined ? "" : ` --harness ${shellQuote(harness)}`;
+    const quotedPath = shellQuote(path);
+    const quotedWorkflow = shellQuote(workflow);
+    const retry = `mstar worktree cleanup --workflow ${shellQuote(selected)}${harnessArgument}`;
+    const restore = branch === null
+      ? `restore the recorded detached head with (git -C ${quotedPath} checkout --detach ${shellQuote(head)})`
+      : `restore the recorded branch by checking it out with (git -C ${quotedPath} checkout ${shellQuote(branch)}); the claim clears only when that branch still sits at ${head}, and checking it out restores the branch without moving it`;
+    const tuple = branch === null ? `detached head ${head}` : `branch ${branch} at head ${head}`;
+    const cause = `checkout "${path}" moved since workflow ${workflow} released it, so cleanup retained it as a reused checkout; `;
+    const argv = branch === null
+      ? [["git", "-C", path, "checkout", "-q", "--detach", head]]
+      : [["git", "-C", path, "checkout", "-q", branch]];
+    if (state === "completed") {
+      const discard = `mstar workflow cleanup --workflow ${quotedWorkflow} --reason <text>${harnessArgument}`;
+      return {
+        argv,
+        prose: `${cause}a completed lifecycle is never reopened, so its released record at ${tuple} cannot be reactivated; ${restore}, then rerun ${retry}; its terminal execution rows are housekeeping, not a way to reclaim this checkout: discard them only while another current owner already holds it (${discard}), and select the workflow whose current claims cover its path for any cleanup after that, never the discarded one`,
+      };
+    }
+    const release = `release it with mstar worktree register --workflow ${quotedWorkflow} --path ${quotedPath} --purpose <purpose> --status released --reason <text>${harnessArgument}`;
+    const reactivate = `reactivate it with mstar worktree register --workflow ${quotedWorkflow} --path ${quotedPath} --purpose <purpose> --status active --reason <text>${harnessArgument}, then ${release}`;
+    const reopen = state === "stopped" || state === "failed"
+      ? `reopen that lifecycle with mstar workflow resume --workflow ${quotedWorkflow} --reason <text>${harnessArgument}, then `
+      : "";
+    return {
+      argv,
+      prose: `${cause}${reopen}${reactivate}, then rerun ${retry}; if that activation is refused because an unfinished plan claims the checkout's current branch, ${restore} instead — a released claim clears once the live branch and tip match the record, without a lifecycle write`,
+    };
+  },
   "worktree.verify-terminal": () => ({
     action: { kind: "terminal", reason: "platform-unsupported" },
     prose: "The final-tree delivery check is unsupported on this platform and no checkout was created; preserve the final head and rerun the check on a supported POSIX runner.",
