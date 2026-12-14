@@ -73,6 +73,7 @@ export const RECOVERY_INTENTS = [
   "sync.apply-take-run",
   "pr.merge-gate",
   "pr.review.post",
+  "linear.rebind-own-project",
   "harness.paths",
   "plan.run",
   "workflow.resume-recover",
@@ -350,6 +351,7 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   sharedGuard("sync.run-held", "packages/commands/src/families/issue-sync.ts", "sync-run", "sync.apply-take-run"),
   sharedGuard("pr.merge-gate.unresolved", "packages/commands/src/families/pr.impl.ts", "merge-gate", "pr.merge-gate"),
   sharedGuard("pr.review.post.wrong-target", "packages/commands/src/families/pr-review.impl.ts", "review-target", "pr.review.post"),
+  sharedGuard("linear.rebind-refused", "packages/engine/src/domains/collaboration/project.ts", "provider-rebind", "linear.rebind-own-project"),
 ];
 
 /*

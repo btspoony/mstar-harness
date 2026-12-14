@@ -224,6 +224,13 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     argv: [["mstar", "pr", "merge-gate", "--pr", "<pr>"]],
     prose: "Resolve the pull-request merge condition, then rerun the merge gate.",
   }),
+  "linear.rebind-own-project": () => ({
+    argv: [
+      ["mstar", "project", "register", "--project", "<new-project-id>", "--title", "<title>", "--operation", "<register-operation-id>", "--harness", "<harness>"],
+      ["mstar", "project", "bind", "--project", "<new-project-id>", "--provider", "linear", "--remote-project", "<remote-project>", "--operation", "<bind-operation-id>", "--harness", "<harness>"],
+    ],
+    prose: "A store project mirrors one external project. Bind the intended remote project to its own store project instead of re-pointing this one; check which project already holds the remote id with mstar project show --project <project-id>.",
+  }),
   "pr.review.post": () => ({
     argv: [["mstar", "pr", "review", "post", "--pr", "<pr>", "--body-file", "<body-file>"]],
     prose: "Address the review target, then post with the corrected pull-request body.",

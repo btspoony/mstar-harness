@@ -973,6 +973,41 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       };
     },
   },
+  "linear.rebind-refused": {
+    "provider-rebind": async (state) => {
+      // An isolated mirror checkout with an enabled linear block and its own store.
+      const base = realpathSync(mkdtempSync(join(state.scratch, "rebind-")));
+      const repo = join(base, "repo");
+      mkdirSync(repo, { recursive: true });
+      git(["init", "-q", "-b", "main"], repo);
+      git(["config", "user.name", "Matrix Fixture"], repo);
+      git(["config", "user.email", "matrix@example.invalid"], repo);
+      git(["remote", "add", "origin", `https://github.com/acme/rebind-${Math.random().toString(36).slice(2, 8)}.git`], repo);
+      writeFileSync(join(repo, ".mstarc"), "[linear]\nenabled=true\nmode=mirror\nworkspace=acme\nteam=ENG\n[collaboration]\nmode=mirror\n");
+      const harness = join(repo, ".mstar");
+      mkdirSync(harness, { recursive: true });
+      const mustOk = (args: readonly string[]) => {
+        const answer = cli(args, repo);
+        if (answer.status !== "ok") throw new Error(`matrix: ${args[0]} refused: ${answer.code}: ${answer.message ?? ""}`);
+        return answer;
+      };
+      mustOk(["store", "init", "--harness", harness]);
+      mustOk(["project", "register", "--project", "proj-a", "--title", "Roadmap", "--operation", "matrix-rebind-reg-a", "--harness", harness]);
+      mustOk(["project", "bind", "--project", "proj-a", "--provider", "linear", "--remote-project", "Team Roadmap", "--operation", "matrix-rebind-bind-a", "--harness", harness]);
+      const carrier = cli(["project", "bind", "--project", "proj-a", "--provider", "linear", "--remote-project", "Other Roadmap", "--operation", "matrix-rebind-bind-wrong", "--harness", harness], repo);
+      return {
+        carrier, seen: carrier.code === "linear.rebind-refused",
+        facts: {
+          "<new-project-id>": "proj-b", "<title>": "Other", "<remote-project>": "Other Roadmap",
+          "<register-operation-id>": "matrix-rebind-reg-b", "<bind-operation-id>": "matrix-rebind-bind-b", "<harness>": harness,
+        },
+        cleared: () => {
+          const shown = cli(["project", "show", "--project", "proj-b", "--harness", harness], repo);
+          return shown.status === "ok" && JSON.stringify(shown.data ?? {}).includes("Other Roadmap");
+        },
+      };
+    },
+  },
   "execution.session-unavailable": {
     "session-binding": async (state) => {
       const carrier = cli(["workflow", "resume", "--workflow", state.workflowId, "--harness", state.harness], state.root, { MSTAR_HOST_SESSION_ID: "matrix-intruder" });
