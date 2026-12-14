@@ -65,7 +65,7 @@ describe("gate registry validation", () => {
   test("refuses two records for one command, so the tier is never ambiguous", () => {
     expect(() => validateGateRegistry([definition("a.read")], [
       read("a.read"),
-      { id: "a.read", risk: "reversible-local-write", receipt: "filesystem" },
+      { id: "a.read", risk: "reversible-local-write", receipt: "collaboration_operations" },
     ])).toThrow(/duplicate gate record/);
   });
 
@@ -78,7 +78,7 @@ describe("gate registry validation", () => {
   test("refuses a reversible local write that names no known receipt", () => {
     expect(() => validateGateRegistry([definition("b.write")], [
       { id: "b.write", risk: "reversible-local-write", receipt: "somewhere" } as unknown as GateRecord,
-    ])).toThrow(/must name the receipt/);
+    ])).toThrow(/must name the operation receipt/);
   });
 
   test("accepts every declared receipt surface", () => {
@@ -87,6 +87,29 @@ describe("gate registry validation", () => {
         { id: "b.write", risk: "reversible-local-write", receipt },
       ])).not.toThrow();
     }
+  });
+
+  test("refuses a plain file write presented as an audited receipt", () => {
+    // AC-3: a reversible local write proves one transaction and one receipt. A
+    // file the handler wrote is not a receipt, so it is refused rather than
+    // accepted as weaker proof.
+    for (const fake of ["filesystem", "file", "directory", "stdout"]) {
+      let failure: unknown;
+      try {
+        validateGateRegistry([definition("b.write")], [
+          { id: "b.write", risk: "reversible-local-write", receipt: fake } as unknown as GateRecord,
+        ]);
+      } catch (error) {
+        failure = error;
+      }
+      expect(failure, fake).toBeInstanceOf(GateRegistryError);
+      expect((failure as Error).message).toContain("must name the operation receipt");
+    }
+  });
+
+  test("does not offer a file surface among the audited receipts", () => {
+    expect(GATE_RECEIPT_SURFACES).not.toContain("filesystem");
+    expect([...GATE_RECEIPT_SURFACES]).toEqual(["execution_operations", "collaboration_operations"]);
   });
 
   test("refuses an elevated gate missing any one of its five facts, naming the command", () => {

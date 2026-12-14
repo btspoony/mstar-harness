@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
-import { validateGateRegistry, type GateRecord } from "@mstar-harness/engine/kernel";
+import { GATE_RECEIPT_SURFACES, validateGateRegistry, type GateRecord } from "@mstar-harness/engine/kernel";
 import { getCommandDefinitions } from "./definitions.js";
 import { getCommandSchemas } from "./families/schema.js";
 import { GATE_RECORDS } from "./gate-registry.js";
@@ -30,6 +30,34 @@ describe("live gate registry", () => {
       const requiredExpect = descriptor!.cli.options.some((option) => option.key === "expect" && option.required);
       expect(requiredExpect, `${record.id} requires --expect`).toBe(false);
     }
+  });
+
+  test("classifies the three provider-bound remote reads as ceremony-free reads", () => {
+    // Their answer informs a later decision; it performs no mutation, so it is a
+    // read and must not be elevated merely because an operator acts on it.
+    const remoteReads = [
+      "store.collaboration.remote.status",
+      "store.collaboration.remote.outbox-pending",
+      "store.collaboration.remote.outbox-show",
+    ];
+    const schemas = getCommandSchemas(definitions);
+    for (const id of remoteReads) {
+      expect(GATE_RECORDS[id], id).toMatchObject({ id, risk: "read" });
+      const descriptor = schemas.find((schema) => schema.id === id);
+      expect(descriptor, id).toBeDefined();
+      expect(descriptor!.requirements.filter((entry) => entry.tokenKind !== undefined), id).toEqual([]);
+      expect(descriptor!.cli.options.some((option) => option.key === "expect" && option.required), id).toBe(false);
+    }
+  });
+
+  test("proves every reversible local write with an operation receipt, never a file", () => {
+    const reversible = records.filter((record) => record.risk === "reversible-local-write");
+    expect(reversible.length).toBeGreaterThan(0);
+    for (const record of reversible) {
+      expect(GATE_RECEIPT_SURFACES, record.id).toContain((record as Extract<GateRecord, { risk: "reversible-local-write" }>).receipt);
+    }
+    // A file the handler wrote is not a transaction receipt (AC-3).
+    expect(GATE_RECEIPT_SURFACES).not.toContain("filesystem");
   });
 
   test("gives every elevated command a complete, resolvable gate", () => {

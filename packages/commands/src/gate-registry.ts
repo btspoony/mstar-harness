@@ -196,36 +196,6 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     testSelector: "packages/commands/test/store-remote-outbox.test.ts::each remote/outbox verb publishes its --input document through the real schema command",
   },
   {
-    // The three provider-bound reads are elevated with their family: their
-    // answer is what an operator acts on when an outbound intent is still
-    // unsettled, so the read is a gate input rather than an ordinary inquiry.
-    id: "store.collaboration.remote.status",
-    risk: "destructive-or-privileged",
-    owner: "project-manager",
-    trigger: "reports the remote authority binding and its recorded state",
-    protectedRisk: "an operator treating a stale or foreign binding as the current authority",
-    recovery: { registrationId: "remote.scope-mismatch" },
-    testSelector: "packages/commands/test/store-remote-outbox.test.ts::each remote/outbox verb publishes its --input document through the real schema command",
-  },
-  {
-    id: "store.collaboration.remote.outbox-pending",
-    risk: "destructive-or-privileged",
-    owner: "project-manager",
-    trigger: "lists the durable intents that are still unsettled",
-    protectedRisk: "an unsettled provider intent treated as settled because the list was misread",
-    recovery: { registrationId: "remote.intent-not-found" },
-    testSelector: "packages/commands/test/store-remote-outbox.test.ts::an unconfirmed send blocks the next dispatch and is abandoned only with recorded proof",
-  },
-  {
-    id: "store.collaboration.remote.outbox-show",
-    risk: "destructive-or-privileged",
-    owner: "project-manager",
-    trigger: "reads one recorded outbound intent",
-    protectedRisk: "a conflicted or confirmed intent misread as dispatchable",
-    recovery: { registrationId: "remote.operation-conflict" },
-    testSelector: "packages/commands/test/store-remote-outbox.test.ts::a malformed or stale document refuses without mutating the recorded intent",
-  },
-  {
     id: "store.collaboration.remote.observe",
     risk: "destructive-or-privileged",
     owner: "project-manager",
@@ -417,11 +387,13 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
 ];
 
 /**
- * Writes that stay reversible locally: each records its own receipt in the
- * execution or collaboration lane, or writes a create-only document inside
- * this checkout, so the effect is audited without a gate of its own.
+ * Writes that stay reversible locally: each records its own operation receipt in
+ * the execution or collaboration lane, so the effect is committed once under one
+ * operation id and replays without a second audit row. A command whose only
+ * proof would be a file it wrote is NOT here: a file is not an audit record, so
+ * it carries the protected tier instead (see FILE_WRITERS below).
  */
-const REVERSIBLE_WRITES: readonly (readonly [string, "execution_operations" | "collaboration_operations" | "filesystem"])[] = [
+const REVERSIBLE_WRITES: readonly (readonly [string, "execution_operations" | "collaboration_operations"])[] = [
   ["plan.prepare", "execution_operations"],
   ["plan.progress", "execution_operations"],
   ["plan.issue-add", "collaboration_operations"],
@@ -447,17 +419,115 @@ const REVERSIBLE_WRITES: readonly (readonly [string, "execution_operations" | "c
   ["milestone.assign", "collaboration_operations"],
   ["project.update", "collaboration_operations"],
   ["issue-sync.pending", "collaboration_operations"],
-  ["store.init", "filesystem"],
-  ["store.backup", "filesystem"],
-  ["store.collaboration.plan", "filesystem"],
-  ["workflow-note.append", "filesystem"],
-  ["sdd.workspace", "filesystem"],
-  ["sdd.task-brief", "filesystem"],
-  ["sdd.review-package", "filesystem"],
-  ["sdd.checkpoint", "filesystem"],
-  ["sdd.resume", "filesystem"],
-  ["audit.report", "filesystem"],
-  ["harness.init", "filesystem"],
+];
+
+/**
+ * Writers whose only durable effect is a file (or a directory tree) they create
+ * or truncate. They are protected, not reversible: a plain file write records no
+ * operation receipt, so it cannot satisfy the reversible tier's transaction and
+ * audit obligation (AC-3). Each entry names the gate the handler actually
+ * enforces and the test that proves it.
+ */
+const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privileged" }>[] = [
+  {
+    id: "store.init",
+    risk: "destructive-or-privileged",
+    owner: "ops-engineer",
+    trigger: "creates the store file and its ACTIVE authority",
+    protectedRisk: "a second store created over an existing workspace, discarding the authority the checkout already holds",
+    recovery: { registrationId: "store.already-exists" },
+    testSelector: "packages/commands/test/store-execution.test.ts::initializes despite symlinked project residuals, previews migration and backs up an explicitly named fixture store",
+  },
+  {
+    id: "store.backup",
+    risk: "destructive-or-privileged",
+    owner: "ops-engineer",
+    trigger: "writes a backup manifest to a create-only destination",
+    protectedRisk: "an existing recovery point overwritten by a later, possibly damaged, copy",
+    recovery: { registrationId: "collaboration.backup-incomplete" },
+    testSelector: "packages/engine/src/application/store-activation.test.ts::a backup carries the identity, schema and execution state",
+  },
+  {
+    id: "store.collaboration.plan",
+    risk: "destructive-or-privileged",
+    owner: "ops-engineer",
+    trigger: "publishes a cutover manifest to a create-only report destination",
+    protectedRisk: "a reviewed manifest silently replaced by a later plan of a different source state",
+    recovery: { registrationId: "collaboration.cutover-required" },
+    testSelector: "packages/commands/src/families/store.test.ts::a report destination is create-only: an existing file is never truncated, even by the read-only plan verb",
+  },
+  {
+    id: "workflow-note.append",
+    risk: "destructive-or-privileged",
+    owner: "project-manager",
+    trigger: "appends one note frame to the retained workflow-notes ledger",
+    protectedRisk: "a note appended under a stale epoch or foreign scope, or a retained ledger overwritten by a concurrent compaction",
+    recovery: { registrationId: "execution-ledgers.target-untrusted" },
+    testSelector: "packages/commands/test/execution-ledgers-commands.test.ts::append writes the record, appends again on an identical retry, and never echoes a foreign scope",
+  },
+  {
+    id: "sdd.workspace",
+    risk: "destructive-or-privileged",
+    owner: "project-manager",
+    trigger: "creates the plan's SDD directory tree",
+    protectedRisk: "an SDD directory created outside the plan's control root or over a symlinked escape",
+    recovery: { registrationId: "sdd.context.sdd-dir-escape" },
+    testSelector: "packages/commands/test/sdd.test.ts::workspace creates the plan SDD directory",
+  },
+  {
+    id: "sdd.task-brief",
+    risk: "destructive-or-privileged",
+    owner: "project-manager",
+    trigger: "writes a task brief into the SDD directory",
+    protectedRisk: "a brief written over a destination the plan context refuses, or for a task the plan does not declare",
+    recovery: { registrationId: "sdd.context.artifact-outside-plan" },
+    testSelector: "packages/commands/test/sdd.test.ts::task brief preserves missing-task exit 3 and writes nothing",
+  },
+  {
+    id: "sdd.review-package",
+    risk: "destructive-or-privileged",
+    owner: "project-manager",
+    trigger: "writes the review package and its diff into the SDD directory",
+    protectedRisk: "a package written outside the plan's artifact boundary, or an empty range published as a review",
+    recovery: { registrationId: "sdd.context.artifact-outside-plan" },
+    testSelector: "packages/commands/test/sdd.test.ts::review package contains actual commits, stat and unified diff",
+  },
+  {
+    id: "sdd.checkpoint",
+    risk: "destructive-or-privileged",
+    owner: "project-manager",
+    trigger: "records a task boundary in the run ledger",
+    protectedRisk: "a boundary recorded over an unsettled operation, or for a task the run does not address",
+    recovery: { registrationId: "resume.ambiguous-operation" },
+    testSelector: "packages/commands/src/families/sdd.test.ts::refuses a started boundary while an operation is unsettled, with a settle route",
+  },
+  {
+    id: "sdd.resume",
+    risk: "destructive-or-privileged",
+    owner: "project-manager",
+    trigger: "rewrites the resume checkpoint for a run",
+    protectedRisk: "a checkpoint rewritten from an unreadable or foreign ledger, losing the run's recorded progress",
+    recovery: { registrationId: "resume.ledger-unreadable" },
+    testSelector: "packages/commands/src/families/sdd.test.ts::records a started boundary under the resolved SDD directory",
+  },
+  {
+    id: "audit.report",
+    risk: "destructive-or-privileged",
+    owner: "project-manager",
+    trigger: "writes the audit run report into its run directory",
+    protectedRisk: "an audit report written into a directory the caller did not declare, over evidence it did not produce",
+    recovery: { registrationId: "audit.report" },
+    testSelector: "packages/commands/test/audit.test.ts::scaffold writes the run report into the declared --dir override",
+  },
+  {
+    id: "harness.init",
+    risk: "destructive-or-privileged",
+    owner: "ops-engineer",
+    trigger: "creates the harness directory tree and its default project",
+    protectedRisk: "a harness scaffolded over an existing checkout, or a declaration file rewritten with the wrong ignore policy",
+    recovery: { registrationId: "path.harness-not-found" },
+    testSelector: "packages/commands/test/local.test.ts::author.declared ignore policy is retained during scaffold",
+  },
 ];
 
 /**
@@ -482,6 +552,9 @@ const READS: readonly string[] = [
   "milestone.status",
   "planboard.check",
   "project.show",
+  "store.collaboration.remote.status",
+  "store.collaboration.remote.outbox-pending",
+  "store.collaboration.remote.outbox-show",
   "sdd.check-context",
   "audit.scan",
   "dispatch.validate",
@@ -517,4 +590,5 @@ export const GATE_RECORDS: Readonly<Record<string, GateRecord>> = Object.fromEnt
   ...READS.map((id): [string, GateRecord] => [id, { id, risk: "read" }]),
   ...REVERSIBLE_WRITES.map(([id, receipt]): [string, GateRecord] => [id, { id, risk: "reversible-local-write", receipt }]),
   ...ELEVATED.map((record): [string, GateRecord] => [record.id, record]),
+  ...FILE_WRITERS.map((record): [string, GateRecord] => [record.id, record]),
 ]);

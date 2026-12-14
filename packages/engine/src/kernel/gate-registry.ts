@@ -4,13 +4,18 @@
  *
  * The tier is DECLARED per command, never inferred from `effects`: an effect
  * list says what a handler touches, not what an operator risks by admitting
- * it. Two consequences follow, and both are checks below rather than prose:
+ * it. Three obligations follow, and all three are checks below rather than
+ * prose:
  *
- * - a `read` record whose command requires an execution token, or publishes one
- *   in its requirements, is refused: a read that asks for the token a write
- *   needs presents unused mutation ceremony as a read requirement;
- * - a `destructive-or-privileged` record must state its owner, trigger,
- *   protected risk, recovery registration and executable test.
+ * - a `read` requires no execution token, mutation preflight or review seat, so
+ *   a read record whose command requires an `--expect`, or publishes an
+ *   execution-token requirement, is refused;
+ * - a `reversible-local-write` names the ONE transactional receipt that audits
+ *   it (`execution_operations` or `collaboration_operations`). A bare file write
+ *   is not an audit record, so a command that cannot prove such a receipt is
+ *   not admissible at this tier;
+ * - a `destructive-or-privileged` record states its owner, trigger, protected
+ *   risk, recovery registration and executable test.
  *
  * This module classifies; it authorizes nothing. The engine's guards,
  * CAS/suspension checks and transaction boundaries stay the enforcement
@@ -24,11 +29,13 @@ export const OPERATION_RISKS = ["read", "reversible-local-write", "destructive-o
 export type OperationRisk = (typeof OPERATION_RISKS)[number];
 
 /**
- * What already audits a reversible local write: the execution or collaboration
- * operation receipt the write records, or the create-only file the handler
- * writes inside this checkout.
+ * The operation-receipt table that audits a reversible local write. Both are
+ * the engine's own transaction receipts: a write at this tier proves its effect
+ * was committed once, under one operation id, and replays without a second
+ * audit row. A plain file write is deliberately absent — it is not an audit
+ * record, and a command that only writes files belongs to a protected tier.
  */
-export const GATE_RECEIPT_SURFACES = ["execution_operations", "collaboration_operations", "filesystem"] as const;
+export const GATE_RECEIPT_SURFACES = ["execution_operations", "collaboration_operations"] as const;
 export type GateReceiptSurface = (typeof GATE_RECEIPT_SURFACES)[number];
 
 /**
@@ -39,7 +46,11 @@ export type GateReceiptSurface = (typeof GATE_RECEIPT_SURFACES)[number];
  */
 export type GateRecord = Readonly<{ id: string } & (
   | { risk: "read" }
-  | { risk: "reversible-local-write"; receipt: GateReceiptSurface }
+  | {
+      risk: "reversible-local-write";
+      /** The receipt table that audits this write; the proof obligation of AC-3. */
+      receipt: GateReceiptSurface;
+    }
   | {
       risk: "destructive-or-privileged";
       owner: string;
@@ -175,8 +186,10 @@ export function validateGateRegistry(
     if (record.risk === "reversible-local-write" && !RECEIPT_SET.has(record.receipt)) {
       throw new GateRegistryError(
         definition.id,
-        `${definition.id}: a reversible local write must name the receipt that audits it (one of: ` +
-          `${GATE_RECEIPT_SURFACES.join(", ")}); received ${JSON.stringify(record.receipt)}.`,
+        `${definition.id}: a reversible local write must name the operation receipt that audits it (one of: ` +
+          `${GATE_RECEIPT_SURFACES.join(", ")}); received ${JSON.stringify(record.receipt)}. A file write is not ` +
+          `an audit record: classify a command that cannot prove a receipt as destructive-or-privileged and give ` +
+          `its gate the facts that tier requires.`,
       );
     }
     if (record.risk === "destructive-or-privileged") {
