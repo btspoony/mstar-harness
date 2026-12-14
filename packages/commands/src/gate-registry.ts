@@ -301,7 +301,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "completes a plan row with its delivery evidence",
     protectedRisk: "a row marked Done whose acceptance criteria or delivery evidence are unproven",
     recovery: { registrationId: "plan.done-ambiguous" },
-    testSelector: "packages/commands/test/plan.test.ts::plan.done publishes a lossless engine-compatible evidence shape",
+    testSelector: "packages/commands/test/plan.test.ts::plan.done-ambiguous public-API regression: two terminal owners and owning-workflow recovery",
   },
   {
     id: "workflow.resume",
