@@ -1,8 +1,9 @@
 /**
  * skill-callout-contract.test.ts — pins the assertions `standalone-smoke.ts`
  * runs over the skill corpus: a callout is a blockquote that carries the
- * shared-contract pointer, the contract owns the engine-absent fallback, and
+ * shared-contract pointer, the contract owns the engine-required contract, and
  * a zero-callout scan fails instead of passing on no hits.
+ * see scripts/standalone-smoke.ts
  */
 import { describe, expect, test } from "bun:test";
 import {
@@ -59,7 +60,7 @@ describe("standalone-smoke callout assertions", () => {
     expect(checkCalloutPresence(48)).toEqual([]);
   });
 
-  test("the contract doc must own the section and the engine-absent fallback", () => {
+  test("the contract doc must own the section and the engine-required contract", () => {
     expect(checkContractDoc(ENGINE_CHECK_CONTRACT_DOC, `${ENGINE_CHECK_CONTRACT_HEADING}\n\n${ENGINE_CHECK_FALLBACK_NEEDLE}.`)).toEqual(
       [],
     );
@@ -67,7 +68,7 @@ describe("standalone-smoke callout assertions", () => {
       `${ENGINE_CHECK_CONTRACT_DOC} is missing the "${ENGINE_CHECK_CONTRACT_HEADING}" section`,
     ]);
     expect(checkContractDoc(ENGINE_CHECK_CONTRACT_DOC, ENGINE_CHECK_CONTRACT_HEADING)).toEqual([
-      `${ENGINE_CHECK_CONTRACT_DOC} does not state the engine-absent fallback ("${ENGINE_CHECK_FALLBACK_NEEDLE}")`,
+      `${ENGINE_CHECK_CONTRACT_DOC} does not state the engine-required contract ("${ENGINE_CHECK_FALLBACK_NEEDLE}")`,
     ]);
   });
 

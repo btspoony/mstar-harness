@@ -37,7 +37,7 @@ Check what already exists and note its condition:
 | `{ITERATION_DIR}/README.md` | Exists? Any past iteration artifacts? | `absent` / `present` |
 | `{SPECS_DIR}/` or `designs/` | Any specs or ADRs? | `absent` / `present` |
 | `docs/` | Any architecture docs, design notes? | Count and note relevance |
-| Store-backed execution authority (only when the harness exists) | Query `mstar status validate` / `mstar plan status` for workflow/plan history (retained `status.json` / snapshots are migration sources only, never an execution probe). | `absent` / `present` |
+| Store-backed execution authority (after `mstar harness init` + `mstar store init`) | Query `mstar status validate` / `mstar plan status` for workflow/plan history (retained `status.json` / snapshots are migration sources only, never an execution probe). | `absent` / `present` |
 
 Report findings to the user: what exists, what's missing, what's stale.
 
@@ -143,7 +143,7 @@ Apply `## Workflow — Maintain` logic: keep accurate docs, update stale referen
 
 Opt in only when the project wants lifecycle tracking (plans, iterations, issue capture); the default standalone outcome needs none of it, the Phase 2–5 artifacts being a complete bootstrap committed with no `{HARNESS_DIR}` and no store.
 
-With **no active store**, scaffold per **`mstar-conventions`**（`.mstar/` + subdirectories via `mstar harness init`）then create the authority with `mstar store init`（scaffold writes no `status.json`；without an ACTIVE store there is no execution authority and work uses conversation tracking）. With an **active store already present**, initialize nothing — `mstar store init` refuses against an existing store.
+With **no active store**, scaffold per **`mstar-conventions`**（`.mstar/` + subdirectories via `mstar harness init`）then create the authority with `mstar store init`（scaffold writes no `status.json`；without an ACTIVE store there is no execution authority and managed execution is refused）. With an **active store already present**, initialize nothing — `mstar store init` refuses against an existing store.
 
 Either way, before Phase 7, make sure every bootstrap artifact sits where discovery reads it: `STRATEGY.md` and `CONCEPTS.md` at the repository root, knowledge docs under the resolved `{KNOWLEDGE_DIR}`. There is no registration step; `listDocuments` / `getDocument` see these files directly.
 

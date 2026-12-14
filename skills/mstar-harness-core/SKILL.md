@@ -10,9 +10,7 @@ description: "Lifecycle and authorization authority. Use for lifecycle, authoriz
 ## 与其它 `mstar-*` skill 的加载契约
 
 - 本 skill 持有 lifecycle / authorization、状态机、Done、门禁、路由与 Boot；identity / preset 归 **`mstar-roles`**。
-- 专题声明 core-first；精确豁免为 `mstar-coding-behavior`、`mstar-doc-corpus`、`mstar-solution-options`、`mstar-feedback` 与 inbound-only `mstar-engine-legacy`。standalone task pack（`mstar-wish`）走 **`references/entry-contract.md` § Standalone task-pack boot**，需要 lifecycle / authorization / role / host 时交接 lead。每任务只加载 **1–3** 个专题；`none` 保留 identity、shared-leaf authorization、anti-recursion 与 evidence obligations。
-- **加载条件（`mstar-engine-legacy`）**：engine 激活或宿主含 engine 时**不加载**；仅 engine-absent 宿主确认执行边界时读取。状态走对话追踪，不重建文件路径；字段历史留在运行时侧。
-
+- 专题声明 core-first；精确豁免为 `mstar-coding-behavior`、`mstar-doc-corpus`、`mstar-solution-options` 与 `mstar-feedback`。standalone task pack（`mstar-wish`）走 **`references/entry-contract.md` § Standalone task-pack boot**，需要 lifecycle / authorization / role / host 时交接 lead。每任务只加载 **1–3** 个专题；`none` 保留 identity、shared-leaf authorization、anti-recursion 与 evidence obligations。
 ## Standalone harness（`mstar-*` 自洽）
 
 规则 → **`references/execution-contract.md` § Standalone harness**；新增 skill / command / 加载依赖时读取。
@@ -70,7 +68,6 @@ Explore 替代、只读辅助与转包 → **`references/routing-and-long-task.m
 | `mstar-feedback` | 单任务反馈导出 |
 | `mstar-iteration` | 迭代生命周期 |
 | `mstar-dispatch-gates` | 派发、反递归 |
-| `mstar-engine-legacy` | engine-absent 边界 |
 | `mstar-sdd` | SDD 交接、审查 |
 | `mstar-branch-worktree` | 分支、worktree |
 | `mstar-conventions` | 路径、产物 |

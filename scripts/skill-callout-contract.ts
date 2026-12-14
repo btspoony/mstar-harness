@@ -26,8 +26,8 @@ export const ENGINE_CHECK_CONTRACT_HEADING = "## Engine check callouts";
 export const ENGINE_CHECK_CONTRACT_POINTER =
   "Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.";
 
-/** The clause that makes the contract's engine-absent fallback checkable. */
-export const ENGINE_CHECK_FALLBACK_NEEDLE = "the owning skill's text stays authoritative";
+/** The clause that makes the contract's engine-required meaning checkable. */
+export const ENGINE_CHECK_FALLBACK_NEEDLE = "managed execution requires a reachable engine";
 
 /** One run of consecutive blockquote lines (`>` at the start of the trimmed
  * line). `end` is the last line index of the run, `text` those lines joined. */
@@ -102,14 +102,14 @@ export function checkCalloutPresence(callouts: number): string[] {
     : [`found 0 Engine-check callouts — the marker or the scan is broken, not the corpus`];
 }
 
-/** The contract doc must own the section and state the engine-absent fallback. */
+/** The contract doc must own the section and state the engine-required meaning. */
 export function checkContractDoc(rel: string, text: string): string[] {
   const failures: string[] = [];
   if (!text.includes(ENGINE_CHECK_CONTRACT_HEADING)) {
     failures.push(`${rel} is missing the "${ENGINE_CHECK_CONTRACT_HEADING}" section`);
   }
   if (!text.includes(ENGINE_CHECK_FALLBACK_NEEDLE)) {
-    failures.push(`${rel} does not state the engine-absent fallback ("${ENGINE_CHECK_FALLBACK_NEEDLE}")`);
+    failures.push(`${rel} does not state the engine-required contract ("${ENGINE_CHECK_FALLBACK_NEEDLE}")`);
   }
   return failures;
 }

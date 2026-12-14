@@ -23,6 +23,8 @@ tags:
 
 > **Applicability clarification (2026-09-07):** This records v3 thinning, not measured efficacy on current models. Engine installation alone does not establish enforcement: evaluate each rule, host and action, including observed inputs and refusal channel. Preserve fallback where enforcement is absent or insufficient; planned trigger refinements require implementation and evidence. Repository AGENTS.md bilingual policy supersedes the historical equal-line-count rule.
 
+> **Superseded (2026-12-14):** the conditional `mstar-engine-legacy` sink described below is retired — managed execution requires a reachable engine, so the archive skill, its load-condition note and the engine-free fallback no longer exist. Decision and migration boundary → `docs/adr/implemented/architecture/2026-12-14-engine-required-legacy-retirement.md`. The rest of this record stands as the v3 thinning history it documents.
+
 ## Context
 
 Before v3.0.0 the skill corpus carried ~11k lines with heavy duplication: machine-contract prose (field tables, lease protocols, per-host restatements, checklists) that the TS engine already enforces at runtime. Model capability growth made thin judgment-only skills viable (compass ruling 6: thinning via a conditional `mstar-engine-legacy` sink; the final product goal is thin judgment skills + machine-enforced lifecycle state). The retirement inventory (`workflow-lifecycle-local-survey.md`, its retirement-inventory section) became the SSOT: every row lands as exactly one of retire / rewrite / keep.
