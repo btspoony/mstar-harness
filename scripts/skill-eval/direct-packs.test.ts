@@ -274,6 +274,21 @@ describe("migrated writable direct packs", () => {
     }
   });
 
+  test("the arch-governance card names both rounds recoveries before its triggered reference and procedure", () => {
+    const corpus = readShippedPackCorpus(SKILLS_ROOT);
+    const card = corpus.files["skills/mstar-coding-behavior/references/command-entries/codebase-arch-governance.md"] ?? "";
+    const procedureAt = card.search(/^##\s+Workflow\b/m);
+    const referenceAt = card.search(/references\/direct\/architecture-governance\.md/);
+    expect(procedureAt).toBeGreaterThan(-1);
+    expect(referenceAt).toBeGreaterThan(-1);
+    for (const recovery of ["omit `rounds`", "positive integer"]) {
+      const at = card.indexOf(recovery);
+      expect(at, recovery).toBeGreaterThanOrEqual(0);
+      expect(at, recovery).toBeLessThan(referenceAt);
+      expect(at, recovery).toBeLessThan(procedureAt);
+    }
+  });
+
   test("each writable reference opens only on its declared token and stays inside its skill", () => {
     for (const pack of WRITABLE_PACKS) {
       const card = corpus.files[`skills/${pack.skill}/${pack.card}`] ?? "";

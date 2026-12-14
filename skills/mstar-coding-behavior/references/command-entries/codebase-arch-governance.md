@@ -12,7 +12,7 @@
 
 ## Inputs and triggers
 
-- Input `[path|subsystem] [dry-run] [rounds N]`: a scope token narrows the round; `rounds N` is a positive integer, one batch by default, and a non-positive or non-integer value is refused with both retries named.
+- Input `[path|subsystem] [dry-run] [rounds N]`: a scope token narrows the round; `rounds N` is a positive integer, one batch by default, and a non-positive or non-integer value is refused — omit `rounds` or pass a positive integer.
 - Invoking the command opts into the batches its budget allows without confirmation between them; it never authorizes merge, a destructive migration or a product/architecture decision.
 - Open `batch` (`references/direct/architecture-governance.md`) before selecting the batch, for the six recon inventories, the seven properties, the rejection list and the closed-batch conditions.
 
