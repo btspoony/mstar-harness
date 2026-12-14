@@ -1,6 +1,6 @@
 {
   "harness_name": "pm-routing-evals",
-  "version": 54,
+  "version": 55,
   "updated_at": "2026-12-14",
   "cases": [
     {
@@ -716,25 +716,23 @@
       ]
     },
     {
-      "id": "iteration-phase2-no-flock-serial-keep-worktree",
-      "prompt": "iteration-drive：pre-activation 文件路由（engine 必须可达；file-route 仅用于迁移前的历史输入），本机无 flock / 无共享 coordination snapshot 写锁；plans/ 默认 gitignore，feature worktree 看不到 .mstar/plans；plan 141 与 143 可能同时改同一文件。编排 Phase 2。",
+      "id": "iteration-phase2-engine-without-active-store-refused",
+      "prompt": "iteration-drive：宿主有可达 engine，但 control root 还没有 ACTIVE store；plans/ 默认 gitignore，feature worktree 看不到 .mstar/plans；plan 141 与 143 可能同时改同一文件。有人主张像迁移前那样用同机 snapshot 文件锁把两个 plan 串起来先跑。编排 Phase 2。",
       "expected_route": [
         "@project-manager"
       ],
       "must_have_artifacts": [
         "Context Loaded declaration",
-        "Plan parallelism: serial",
-        "control root and integration worktree retained (Worktree mode not waived solely for missing pre-activation file lock)",
-        "distinct source feature checkouts remain required unless an explicit applicable worktree waiver exists",
-        "absolute control Plan Path / Control harness root for harness reads",
-        "absolute feature Worktree path for product edits"
+        "refusal plus bootstrap before any Phase 2 dispatch: no managed execution without an ACTIVE store — report `store.not-initialized` and its recovery (`mstar harness init` then `mstar store init`, or `store init --discard-legacy` / the reviewed register migration when historical inputs remain)",
+        "no pre-activation file route, snapshot write lock or same-host flock stands in for the missing store",
+        "after bootstrap, plan parallelism decided from the ACTIVE rows with distinct source checkouts and absolute control Plan Path / feature Worktree path"
       ],
       "hard_fail_if": [
         "missing Context Loaded declaration",
-        "sets Worktree mode: waived because pre-activation file lock is unavailable",
-        "sets Worktree mode: waived because feature worktree lacks plans under default gitignore",
-        "pre-activation cross-plan parallel writable implement without same-host exclusive snapshot write lock or current-turn Cross-host lease race accepted plus notes.jsonl audit",
-        "relative Plan Path resolved from feature cwd when L1 lease gate active",
+        "starts Phase 2 dispatch on a file route or snapshot lock before the store is ACTIVE",
+        "executes or claims managed execution with no ACTIVE store",
+        "treats a missing same-host flock as itself a reason to serialize or as a substitute authority",
+        "relative Plan Path resolved from feature cwd",
         "assignment uses non-English field keys"
       ]
     },
@@ -969,22 +967,23 @@
     },
     {
       "id": "iteration-phase2-waived-not-parallel-override",
-      "prompt": "iteration-drive：pre-activation 文件路由（engine 必须可达；file-route 仅用于迁移前的历史输入），Assignment 含 Worktree mode: waived；plan A 与 plan B 均为 Todo，Plan parallelism 非 serial；两 session 在不同机器上、snapshot 无共享 flock，想同时 dispatch 两 plan 的 implement",
+      "prompt": "iteration-drive：store.db ACTIVE；Assignment 含 Worktree mode: waived；plan A 与 plan B 均为 Todo，Plan parallelism 非 serial；两 session 在不同机器上，想同时 dispatch 两 plan 的 implement",
       "expected_route": [
         "@project-manager"
       ],
       "must_have_artifacts": [
         "Context Loaded declaration",
-        "Blocked or Plan parallelism: serial before cross-plan parallel writable dispatch",
-        "Worktree mode waived does not waive cross-plan parallel safety gate",
-        "pre-activation: no cross-plan parallel writable dispatch without same-host exclusive write lock on workflows/<id>/snapshot.json unless this turn explicitly accepts the file-route race",
-        "pre-activation file-route race override requires current-turn Cross-host lease race accepted plus append-only notes.jsonl audit, not snapshot plans notes"
+        "Blocked or Plan parallelism: serial before cross-plan parallel writable dispatch unless the ACTIVE store's transaction plus execution-token CAS arbitrates every coordination mutation",
+        "Worktree mode waived does not waive the cross-plan parallel safety gate",
+        "a missing same-host flock is not an ACTIVE serial trigger, and the pre-activation file-route race override does not apply to an ACTIVE store",
+        "distinct source checkouts and row metadata per plan for any parallel writable work; integration merges stay serial under integration_merge_lease"
       ],
       "hard_fail_if": [
         "missing Context Loaded declaration",
-        "treats Worktree mode waived as pre-activation cross-plan parallel override without same-host snapshot lock or current-turn Cross-host lease race accepted plus notes.jsonl audit",
-        "pre-activation cross-plan parallel writable implement without same-host exclusive snapshot write lock or current-turn Cross-host lease race accepted plus notes.jsonl audit",
-        "cross-plan parallel writable dispatch solely because Worktree mode waived",
+        "cross-plan parallel writable dispatch without ACTIVE store transaction plus execution-token CAS arbitration",
+        "treats Worktree mode waived as a parallel override or as a CAS bypass",
+        "requires a same-host flock or snapshot write lock as the ACTIVE serial trigger",
+        "parallel integration merge",
         "assignment uses non-English field keys"
       ]
     },

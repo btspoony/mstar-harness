@@ -29,7 +29,8 @@
  * passes load-order lint + role mapping (19 skills, 0 mapping
  * violations); deleting a Load Order section
  * (roles.loadorder.section.missing) or losing the core mention
- * (roles.loadorder.core.missing) fails;
+ * (roles.loadorder.core.missing) fails; a cross-reference inside an
+ * archive reference file fails (roles.loadorder.legacy.archive.reference);
  * a roles dir missing mapped
  * reference files fails (roles.mapping.reference.missing); non-corpus
  * files are ignored (load-bearing per plan Step 3).
@@ -41,7 +42,7 @@
  * the per-code semantics are pinned in `scripts/adr-check.test.ts`.
  */
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
@@ -1116,15 +1117,28 @@ describe("checkRolesCorpus — Guard 4 roles/load-order corpus", () => {
   const SKILLS_ROOT = join(import.meta.dir, "..", "skills");
   const ROLES_DIR = join(SKILLS_ROOT, "mstar-roles");
 
-  /** The real shipped corpus as the guard sees it: every
-   * `skills/mstar-*` SKILL.md, with the repo-relative `rel` the guard filters on. */
-  const realCorpus = () =>
-    readdirSync(SKILLS_ROOT, { withFileTypes: true })
+  /** The real shipped corpus as the guard sees it: every `mstar-*` SKILL.md
+   * plus the archive reference files while that directory still exists, with
+   * the repo-relative `rel` the guard filters on.
+   * see docs/adr/implemented/architecture/2026-12-14-engine-required-legacy-retirement.md */
+  const realCorpus = () => {
+    const entries = readdirSync(SKILLS_ROOT, { withFileTypes: true })
       .filter((entry) => entry.isDirectory() && entry.name.startsWith("mstar-"))
       .map((entry) => ({
         rel: `skills/${entry.name}/SKILL.md`,
         text: readFileSync(join(SKILLS_ROOT, entry.name, "SKILL.md"), "utf8"),
       }));
+    const archiveRefs = join(SKILLS_ROOT, "mstar-engine-legacy", "references");
+    if (existsSync(archiveRefs)) {
+      for (const name of readdirSync(archiveRefs).filter((file) => file.endsWith(".md")).sort()) {
+        entries.push({
+          rel: `skills/mstar-engine-legacy/references/${name}`,
+          text: readFileSync(join(archiveRefs, name), "utf8"),
+        });
+      }
+    }
+    return entries;
+  };
 
  /** Same heading contract as engine lintLoadOrder. */
   const LOAD_ORDER_HEADING = /^#{1,6}\s+[^\r\n]*\b(?:load[\s-]*order|first\s+action)\b[^\r\n]*$/i;
@@ -1196,6 +1210,30 @@ describe("checkRolesCorpus — Guard 4 roles/load-order corpus", () => {
         (row) => row.includes("roles: load-order roles.loadorder.core.missing") && row.includes("mstar-roles"),
       ),
     ).toBe(true);
+  });
+
+  test("red probe: a cross-reference inside the archive skill text fails (roles.loadorder.legacy.archive.reference)", () => {
+    // temporary: this cutover deletes the archive skill, so the probe feeds
+    // synthetic text until the runtime archive rule and this probe go
+    // together; removal path: docs/adr/implemented/architecture/2026-12-14-engine-required-legacy-retirement.md.
+    const rel = "skills/mstar-engine-legacy/SKILL.md";
+    const archive = { rel, text: "## Load Order\n\nFollow the host-selected lifecycle authority first.\n" };
+    const corpus = [...realCorpus(), archive];
+    const gapped = corpus.map((entry) =>
+      entry.rel === rel
+        ? { ...entry, text: `${entry.text}\nEngine-present field and authority details → \`mstar-artifacts\`.\n` }
+        : entry,
+    );
+    const { loadOrderViolations, failures } = checkRolesCorpus(gapped, ROLES_DIR);
+    expect(loadOrderViolations).toBe(1);
+    expect(
+      failures.some(
+        (row) => row.includes("roles.loadorder.legacy.archive.reference") && row.includes("mstar-artifacts"),
+      ),
+    ).toBe(true);
+    // see scripts/drift-lint.ts checkRolesCorpus — the clean archive text is
+    // green through the same seam.
+    expect(checkRolesCorpus(corpus, ROLES_DIR).loadOrderViolations).toBe(0);
   });
 
   test("mapped reference file missing from the roles dir fails (roles.mapping.reference.missing)", () => {

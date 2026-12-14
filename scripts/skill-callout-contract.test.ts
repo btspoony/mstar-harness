@@ -3,6 +3,7 @@
  * runs over the skill corpus: a callout is a blockquote that carries the
  * shared-contract pointer, the contract owns the engine-required contract, and
  * a zero-callout scan fails instead of passing on no hits.
+ * see scripts/standalone-smoke.ts
  */
 import { describe, expect, test } from "bun:test";
 import {
