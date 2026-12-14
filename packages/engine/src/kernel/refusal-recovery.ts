@@ -92,6 +92,7 @@ export const RECOVERY_INTENTS = [
   // become typed terminal actions: one repair each, no fake argv.
   "collab.cutover-conflict",
   "collab.cutover-required",
+  "store.restore-without-authority",
 ] as const;
 
 export type RecoveryIntent = (typeof RECOVERY_INTENTS)[number];
@@ -348,6 +349,9 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // see packages/commands/src/families/execution-entries.ts (plan done replay)
   sharedGuard("plan.done-ambiguous", "packages/commands/src/families/execution-entries.ts", "plan-ownership", "plan.done-owning"),
   sharedGuard("collaboration.backup-incomplete", "packages/commands/src/families/store.ts", "backup", "store.backup"),
+  // A restore refused because the checkout lost its collaboration authority cannot
+  // be repaired by taking a backup: the backup needs that same authority.
+  sharedGuard("collaboration.not-initialized", "packages/commands/src/families/store.ts", "collaboration-lane", "store.restore-without-authority"),
   sharedGuard("collaboration.cutover-conflict", "packages/commands/src/families/store.ts", "cutover", "collab.cutover-conflict"),
   sharedGuard("collaboration.cutover-not-quiescent", "packages/commands/src/families/store.ts", "cutover", "sync.apply-run"),
   sharedGuard("collaboration.cutover-required", "packages/commands/src/families/store.ts", "cutover", "collab.cutover-required"),

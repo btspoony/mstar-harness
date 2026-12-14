@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { recoveryAction, recoveryArgv, renderRecovery } from "../src/refusal-recovery.js";
 
 /**
- * The six cells whose retry provably lands on the refusal that published it.
+ * The seven cells whose retry provably lands on the refusal that published it.
  * Each publishes ONE typed terminal action and no argv, so no operator is taught
  * to repeat an invalid command. The guidance names the fact that must change.
  */
@@ -17,6 +17,12 @@ const CONVERTED = [
     code: "collaboration.cutover-conflict",
     reason: "cutover-manifest-foreign",
     guidance: /with the release that wrote the combined source/,
+    details: {},
+  },
+  {
+    code: "collaboration.not-initialized",
+    reason: "collaboration-authority-absent",
+    guidance: /No collaboration authority exists in this checkout/,
     details: {},
   },
   {
