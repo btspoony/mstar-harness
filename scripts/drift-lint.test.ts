@@ -25,12 +25,10 @@
  * runtime identity) fails the corpus, and removing a real load-order
  * heading fails it — each restored to green through the same seam.
  * - checkRolesCorpus (guard 4) — roles/load-order corpus smoke: the real
- * corpus (every SKILL.md plus the archive's `references/*.md` when present)
- * passes load-order lint + role mapping (19 skills, 0 mapping
- * violations); deleting a Load Order section
+ * corpus (every SKILL.md) passes load-order lint + role mapping (19 skills,
+ * 0 mapping violations); deleting a Load Order section
  * (roles.loadorder.section.missing) or losing the core mention
- * (roles.loadorder.core.missing) fails;
- * a roles dir missing mapped
+ * (roles.loadorder.core.missing) fails; a roles dir missing mapped
  * reference files fails (roles.mapping.reference.missing); non-corpus
  * files are ignored (load-bearing per plan Step 3).
  * - readDeclaredBins (F-S2) — Guard 1's manifest read is guard-or-clear:
@@ -1116,8 +1114,7 @@ describe("checkRolesCorpus — Guard 4 roles/load-order corpus", () => {
   const SKILLS_ROOT = join(import.meta.dir, "..", "skills");
   const ROLES_DIR = join(SKILLS_ROOT, "mstar-roles");
 
-  /** The real shipped corpus as the guard sees it: every
-   * `skills/mstar-*` SKILL.md, with the repo-relative `rel` the guard filters on. */
+  // see scripts/drift-lint.ts (checkRolesCorpus) — the real shipped corpus is every sibling SKILL.md, with the repo-relative `rel` the guard filters on.
   const realCorpus = () =>
     readdirSync(SKILLS_ROOT, { withFileTypes: true })
       .filter((entry) => entry.isDirectory() && entry.name.startsWith("mstar-"))
