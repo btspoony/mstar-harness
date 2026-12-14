@@ -108,9 +108,13 @@ export function failure(id: string, error: unknown, context?: InvocationContext)
           : id === "worktree.cleanup"
             ? "Correct the reported ownership, merge-evidence, checkout, or worktree-state blocker before cleanup. Run mstar worktree cleanup --workflow <workflow-id>."
             : `Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar review prepare --path <worktree-path> --branch <branch>.`,
+        // The registry owns both forms of the one repair: `renderRecovery` is the
+        // sentence below and `recoveryArgv` is that same registration as executable
+        // argv. The branch is explicit so the argv is visible where it is published.
         ...(code === "prreview.setup.rollback-incomplete" && details !== undefined
-          ? { next: (recoveryArgv(code, details) ?? []).map((one) => [...one]) }
-          : {})});
+          ? { next: recoveryArgv(code, details) as string[][] | undefined }
+          : {}),
+      });
 }
 
 /** A child launch only ever reads the origin its lead published; it never mints
