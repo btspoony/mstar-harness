@@ -137,8 +137,8 @@ After writing, validate the YAML frontmatter:
 
 Check whether the project already leads a future agent to `{KNOWLEDGE_DIR}`.
 
-1. **Seeded path.** A scaffolded repository carries `.agents/skills/corpus-discovery/SKILL.md` at its main worktree root: a read-only retrieval skill written by `mstar harness init`, needing no CLI, store or plugin (contract → `docs/specs/architecture/document-corpus.md` § The seeded read-side retrieval skill). When that file exists, discoverability is already satisfied — do not edit a root instruction file for this step. Automatic loading is host-dependent and evidence-bounded in that contract section, so treat the seed as a readable Git convention rather than a guaranteed mount.
-2. **Root instruction file.** Without the seed, check whether the project's `AGENTS.md` or `CLAUDE.md` mentions `{KNOWLEDGE_DIR}`. If not, propose the smallest addition that surfaces the knowledge store. Example:
+1. **Seeded path.** A scaffolded repository carries `.agents/skills/corpus-discovery/SKILL.md` at its main worktree root: a read-only retrieval skill written by `mstar harness init`, needing no CLI, store or plugin (contract → `docs/specs/architecture/document-corpus.md` § The seeded read-side retrieval skill, including its evidence-bounded host support). Treat the seed as an additional readable path. It satisfies this step only when project `.agents/skills` loading is observed for the active host in that contract's evidence; where loading is installer-only or unverified, the seed does not replace a root pointer.
+2. **Root instruction file.** Check whether the project's `AGENTS.md` or `CLAUDE.md` mentions `{KNOWLEDGE_DIR}`. If not, propose the smallest addition that surfaces the knowledge store — including when the seed exists but step 1 did not satisfy discoverability. Example:
 
 ```markdown
 - `.agents/knowledge/` — captured solutions and reusable patterns
