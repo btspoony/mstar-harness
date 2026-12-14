@@ -61,7 +61,7 @@ Physical cleanup (delivery worktree / local branch / remote branch deletion) is 
 
 The close-state gate checks **local state only** (valid terminal shape + no dangling lease + root entry unregistered; for a completed `type: plan` workflow, every owned row Done); it does **not** verify remote merged evidence and does **not** check whether physical cleanup happened.
 
-> **Engine check:** run `mstar iteration next --phase 6 --workflow <id>` (engine `evaluatePostMergeCloseFromExecutionAuthority`) — a read-only close-state probe over the local post-merge close state (valid terminal shape + no dangling lease + root entry unregistered; stable codes `PHASE6_*`; an invalid or unreadable root is not proof that the entry is unregistered). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** run `mstar workflow status --workflow <id> --close-check` (engine `evaluatePostMergeCloseFromExecutionAuthority`) — a read-only close-state probe over the local post-merge close state (valid terminal shape + no dangling lease + root entry unregistered; stable codes `PHASE6_*`; an invalid or unreadable root is not proof that the entry is unregistered). On refusal (`workflow.close-check-failed`), do not proceed — fix and re-run. The retired `iteration next` `--phase` / `--workflow` close-probe spelling and the removed `iteration gate` command are usage refusals. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## Standalone plans and abandonment
 
@@ -71,7 +71,7 @@ The close-state gate checks **local state only** (valid terminal shape + no dang
 
 ## Evidence
 
-Close is complete when the ACTIVE `mstar workflow close` applied/replay receipt is retained, terminal `completed` + `ended_at` and the same-transaction unregister are confirmed, `mstar status validate` (no explicit file path) confirms the current DB root register does not contain the id, and `mstar iteration next --phase 6 --workflow <id>` exits 0 with no dangling lease and consistent narrative projections. A current ACTIVE read does not return unregistered workflow history, so root absence alone is not terminal proof. Record `workflow-close` complete on Morning Star's own progress board/store once verified.
+Close is complete when the ACTIVE `mstar workflow close` applied/replay receipt is retained, terminal `completed` + `ended_at` and the same-transaction unregister are confirmed, `mstar status validate` (no explicit file path) confirms the current DB root register does not contain the id, and `mstar workflow status --workflow <id> --close-check` exits 0 with no dangling lease and consistent narrative projections. A current ACTIVE read does not return unregistered workflow history, so root absence alone is not terminal proof. Record `workflow-close` complete on Morning Star's own progress board/store once verified.
 
 ## References
 
