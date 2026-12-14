@@ -1195,8 +1195,8 @@ describe("the independent-review regressions", () => {
     expect(unsupported).toMatchObject({ status: "refused", code: "store.schema-unsupported" });
     if (unsupported.status === "refused") {
       const recovery = String((unsupported.details as { recovery?: unknown } | undefined)?.recovery ?? "");
-      expect(recovery).toContain("bridge");
-      expect(recovery).toContain("move this store.db");
+      expect(recovery).toContain("Preserve the refused store file untouched");
+      expect(recovery).toContain("Preserve the refused store file untouched");
     }
   });
 

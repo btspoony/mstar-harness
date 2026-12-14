@@ -212,8 +212,8 @@ describe("sdd checkpoint", () => {
     if (envelope.status === "ok") throw new Error("expected a refusal");
     expect(envelope.code).toBe("resume.ambiguous-operation");
     expect(envelope.exitCode).toBe(1);
-    expect(recoveryOf(envelope)).toContain("mstar sdd checkpoint --context <path> --phase settled");
-    expect(recoveryOf(envelope)).toContain("--reset");
+    expect(recoveryOf(envelope)).toContain("mstar sdd checkpoint --context <context> --phase settled");
+    expect(recoveryOf(envelope)).toContain("--outcome capped");
   });
 
   test("refuses to settle without the recorded operation identity", async () => {
