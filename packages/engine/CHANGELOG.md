@@ -6,6 +6,28 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-alpha.2] - 2026-12-14
+
+### Breaking
+
+- **Managed execution now requires a reachable engine.** The engine-absent archive skill `mstar-engine-legacy` is deleted with its conditional-load exemption, the conversation-tracking execution fallback and the manual `.mstarc` path-resolution route. The two absences stay distinct, in this order: a host with no reachable engine has no managed path at all, so it first makes one reachable — and a host-hook engine import counts for managed availability but carries no CLI, so bootstrap also needs an executable launch form: an installed `mstar-harness`, `npx @mstar-harness/cli`, or `node node_modules/@mstar-harness/cli/dist/mstar-harness.js`, with no global install required — and only then runs the bootstrap ladder (`mstar harness init`, `mstar store init`, or `store init --discard-legacy` / the reviewed register migration when historical inputs remain), because no check can run to raise a refusal in the meantime; a host that already has a reachable engine but no ACTIVE store is refused `store.not-initialized`, and that refusal's recovery is the same ladder. Persisted-data migration, the collaboration lane's `store upgrade` and the 5.0 runbook are unchanged.
+- **Major engine export removal.** `LEGACY_ARCHIVE_SKILL`, `mergeLegacyArchiveReferences` and `collectLegacyArchiveReferenceTexts` leave `@mstar-harness/engine/lint` in this release together with the exact-name load-order exemption they fed and the archive lint rule it supported, so a stale import fails at build time instead of reading a deleted skill.
+- **Policy supersession recorded.** The 2026-11-10 skill-corpus errata item that kept the archive as an inbound-only boundary is superseded by `docs/adr/implemented/architecture/2026-12-14-engine-required-legacy-retirement.md`; the errata record, archived ADRs and assembled changelogs keep their bytes. The ablation inventory and the routing fixtures now assert the engine-required contract, and no measured token saving is claimed.
+
+### Added
+
+- **Explicit selector-observation withdrawal.** A checkout that recorded `collaboration-selector-observation.json` kept refusing `collaboration.stale-binding` after its canonical origin stopped publishing `refs/heads/mstar-collaboration-authority`, with no supported way out. The CLI-only `mstar store collaboration withdraw --harness <abs> --operator <name> --reason <text> --out <abs-receipt>` now clears it: a live lookup must prove the origin reachable and the ref absent, the observation must belong to this repository, and the create-only receipt is published BEFORE the first removal, so the evidence outlives the files it names. A still-published selector, an unreachable origin, a foreign observation, a malformed binding and a cache with any unsettled outbox intent all refuse `collaboration.withdrawal-refused` and remove nothing; a v3 remote binding is retired only behind a proven zero-intent cache, and a v2 binding is retained.
+- **Mode and observation coverage wording now matches the code.** The collaboration authority spec and boundary knowledge state that the *resolved* mode — the declared value or the `local` default — is what a published selector is compared against, and that a confirmation failing after the first probe still records the commit it saw.
+
+### Removed
+
+- **Dead v1 execution importer removed from `@mstar-harness/engine/workflow`.** The `convertLegacyV1Tree` / `MIGRATE_STATUS_FILE` / duplicate-and-compass refusal exports leave in 6.0.0 together with their `migrate.ts` module, test and `migrate-real` fixture tree; execution state is never imported, so no route consumed them. A legacy execution input (`status.json` and workflow snapshots) retires through `mstar store init --discard-legacy`, and register data moves through `mstar store migrate`, `mstar store activate` and `mstar store retire`. `mstar store upgrade` is not an execution surface: it advances an admitted older collaboration lane's schema ladder, publishes the lane for this scope when none exists, and never imports or upgrades execution state. `NOTES_LEDGER_FILE` now lives in `execution-ledgers.ts`, its only consumer, and stays exported from the same package path.
+- Removed unused source bindings found by type-checking the judgment and omp packages with `--noUnusedLocals --noUnusedParameters`: the four judgment contract validators now run their side-effect-only `sources`, `evidence`, `tasks` and `recipients` walks with `forEach` instead of collecting never-read arrays, and the omp readiness check no longer computes the never-read `expectedCompass` path. The validation calls themselves are unchanged, as is every rejection rule. No runtime behaviour or public export changes.
+
+- Version alignment with harness **6.0.0-alpha.2**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-alpha.2**.
+
 ## [6.0.0-alpha.1] - 2026-12-13
 
 ### Removed

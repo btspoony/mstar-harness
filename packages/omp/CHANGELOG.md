@@ -6,6 +6,20 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-alpha.2] - 2026-12-14
+
+### Changed
+
+- Raised the omp host baseline to @oh-my-pi/pi-coding-agent 19.6.0 in the root and @mstar-harness/omp devDependencies, and moved the optional omp peer to ^19.6.0 so the packaged-plugin smoke test validates against the host range the package declares. bun.lock re-resolves the @oh-my-pi/* stack to 19.6.0. No adapter change was required. 19.6.0 removes the `read` tool's `rev` parameter; this package does not use it.
+
+### Removed
+
+- Removed unused source bindings found by type-checking the judgment and omp packages with `--noUnusedLocals --noUnusedParameters`: the four judgment contract validators now run their side-effect-only `sources`, `evidence`, `tasks` and `recipients` walks with `forEach` instead of collecting never-read arrays, and the omp readiness check no longer computes the never-read `expectedCompass` path. The validation calls themselves are unchanged, as is every rejection rule. No runtime behaviour or public export changes.
+
+- Version alignment with harness **6.0.0-alpha.2**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-alpha.2**.
+
 ## [6.0.0-alpha.1] - 2026-12-13
 
 ### Removed
