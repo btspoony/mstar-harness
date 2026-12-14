@@ -89,6 +89,12 @@ function promotionMissing(refusal: ExecutionDiscardRefusal | undefined): string[
   return refusal.details.missing;
 }
 
+/** The refusal's own prose: the repair it names is the runnable next step. */
+function notTerminalMessage(refusal: ExecutionDiscardRefusal | undefined): string {
+  notTerminalDetails(refusal);
+  return refusal?.message ?? "";
+}
+
 function compositeDetails(refusal: ExecutionDiscardRefusal | undefined) {
   if (refusal?.code !== "workflow.discard-composite-open") {
     throw new Error(`expected workflow.discard-composite-open, got ${refusal?.code ?? "no refusal"}`);
@@ -116,6 +122,33 @@ describe("discardRefusal: terminal status", () => {
       discardRefusal(facts({ header: header({ status: "paused" }), preparedCompositeOperations: ["op-1"] })),
     );
     expect(details.status).toBe("paused");
+  });
+
+  // The three arms of one refusal: `!terminal` still owes the close, while a
+  // terminal header owes only the registry residue and clears it by replaying
+  // its OWN recorded outcome.
+  // see packages/engine/src/application/execution-workflow.ts (residueRepair)
+  test("a non-terminal header keeps the lifecycle-close repair", () => {
+    const message = notTerminalMessage(discardRefusal(facts({ header: header({ status: "running" }) })));
+    expect(message).toContain(`mstar workflow close --workflow ${WORKFLOW}`);
+    expect(message).not.toContain("--outcome");
+  });
+
+  test("a completed header holding a registry row replays its close without an outcome", () => {
+    const message = notTerminalMessage(
+      discardRefusal(facts({ header: header({ status: "completed" }), registryPresent: true })),
+    );
+    expect(message).toContain(`mstar workflow close --workflow ${WORKFLOW}\``);
+    expect(message).not.toContain("--outcome");
+  });
+
+  test("a failed or stopped header holding a registry row replays its own terminal outcome", () => {
+    for (const status of ["failed", "stopped"] as const) {
+      const message = notTerminalMessage(
+        discardRefusal(facts({ header: header({ status }), registryPresent: true })),
+      );
+      expect(message).toContain(`mstar workflow close --workflow ${WORKFLOW} --outcome ${status} --reason <text>`);
+    }
   });
 });
 

@@ -275,6 +275,20 @@ async function insertWorkflow(
   }
 }
 
+/** The registry residue a crashed close leaves on an already-terminal header; see packages/engine/src/domains/workflow/execution-discard.ts (discardRefusal) */
+async function insertRegistryRow(harnessDir: string, workflow: string, status: string): Promise<void> {
+  const store = await openStore({ harnessDir }, "write");
+  try {
+    const at = "2026-10-01T00:00:00.000Z";
+    store.db.prepare("insert or replace into execution_registry(workflow_id, entry_json) values (?, ?)").run(
+      workflow,
+      JSON.stringify({ id: workflow, type: "plan", status, started_at: at, dir: `workflows/${workflow}` }),
+    );
+  } finally {
+    store.close();
+  }
+}
+
 /** A plan row as the store holds it; see packages/engine/src/domains/workflow/execution-discard.ts (readDiscardRows) */
 async function insertPlanRow(harnessDir: string, workflow: string, planId: string, status: string): Promise<void> {
   const store = await openStore({ harnessDir }, "write");
@@ -1700,6 +1714,42 @@ describe("workflow navigation enumeration", () => {
         assert: (envelope) => {
           expect(envelope).toMatchObject({ code: "workflow.cleanup-not-terminal" });
           expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "close"]);
+          // A non-terminal header still owes the close itself: no outcome is restated.
+          expect(envelope.next?.[0]).not.toContain("--outcome");
+        },
+      },
+      {
+        command: "workflow.cleanup",
+        scenario: "completed header holding a registry residue",
+        run: async () => {
+          await insertWorkflow(world.harness, { id: "wf-residue-completed", status: "completed", type: "iteration", ended_at: "2026-10-01T01:00:00.000Z" });
+          await insertRegistryRow(world.harness, "wf-residue-completed", "completed");
+          return executeCommand("workflow.cleanup", {
+            workflow: "wf-residue-completed", reason: "fixture discard of a residue", harness: world.harness,
+          }, world.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ code: "workflow.cleanup-not-terminal", details: { status: "completed", registry_present: true } });
+          // The residue repair is the SAME terminal outcome replayed, which drops the row.
+          // see packages/engine/src/application/execution-workflow.ts (residueRepair)
+          expect(envelope.next?.[0]).toEqual(["mstar", "workflow", "close", "--workflow", "wf-residue-completed", "--harness", world.harness]);
+        },
+      },
+      {
+        command: "workflow.cleanup",
+        scenario: "stopped header holding a registry residue",
+        run: async () => {
+          await insertWorkflow(world.harness, { id: "wf-residue-stopped", status: "stopped", type: "iteration", ended_at: "2026-10-01T01:00:00.000Z" });
+          await insertRegistryRow(world.harness, "wf-residue-stopped", "stopped");
+          return executeCommand("workflow.cleanup", {
+            workflow: "wf-residue-stopped", reason: "fixture discard of a residue", harness: world.harness,
+          }, world.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ code: "workflow.cleanup-not-terminal", details: { status: "stopped", registry_present: true } });
+          expect(envelope.next?.[0]).toEqual([
+            "mstar", "workflow", "close", "--workflow", "wf-residue-stopped", "--outcome", "stopped", "--reason", "<text>", "--harness", world.harness,
+          ]);
         },
       },
       {
@@ -1850,6 +1900,8 @@ describe("workflow navigation enumeration", () => {
       ["workflow.resume", "malformed attestation document"],
       ["workflow.resume", "unreadable attestation document"],
       ["workflow.cleanup", "running workflow"],
+      ["workflow.cleanup", "completed header holding a registry residue"],
+      ["workflow.cleanup", "stopped header holding a registry residue"],
       ["workflow.cleanup", "ok from the store's own root"],
       ["workflow.cleanup", "ok from an invocation outside the store root"],
       ["workflow.cleanup", "header already discarded"],

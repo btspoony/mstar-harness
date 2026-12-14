@@ -184,6 +184,16 @@ export async function workflowRefusedNext(
   // none of them is a generic retry of the same verb.
   // see packages/engine/src/domains/workflow/execution-discard.ts (discardRefusal)
   if (code === "workflow.discard-not-terminal" || code === "workflow.cleanup-not-terminal") {
+    // A terminal header leaves only its registry row: the runnable repair is the
+    // same terminal outcome replayed, which restates it and drops the row. A
+    // non-terminal header still owes the lifecycle close itself.
+    // see packages/engine/src/application/execution-workflow.ts (residueRepair)
+    const status = details?.status;
+    if (details?.registry_present === true && (status === "completed" || status === "failed" || status === "stopped")) {
+      return scopedNext([status === "completed"
+        ? ["mstar", "workflow", "close", "--workflow", workflow]
+        : ["mstar", "workflow", "close", "--workflow", workflow, "--outcome", status, "--reason", "<text>"]], scope);
+    }
     return scopedNext([["mstar", "workflow", "close", "--workflow", workflow, "--reason", "<text>"]], scope);
   }
   if (code === "workflow.discard-promotion-missing") {
@@ -471,7 +481,11 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
           "adoption settles; the settlement must come from an observer other than the identity being settled."
         : code.startsWith("workflow.discard-")
           ? code === "workflow.discard-not-terminal"
-            ? "Finish the lifecycle through `mstar workflow close --workflow <id> --reason <text>`, then retry the discard once the header is terminal and unregistered."
+            ? details?.registry_present === true && (details?.status === "completed" || details?.status === "failed" || details?.status === "stopped")
+              ? details.status === "completed"
+                ? "The header is completed and only the ACTIVE execution_registry row still names it: replay its own close with `mstar workflow close --workflow <id>` to drop that row, then retry the discard."
+                : "The header is already terminal and only the ACTIVE execution_registry row still names it: replay its own close with `mstar workflow close --workflow <id> --outcome <status> --reason <text>` to drop that row, then retry the discard."
+              : "Finish the lifecycle through `mstar workflow close --workflow <id> --reason <text>`, then retry the discard once the header is terminal and unregistered."
             : code === "workflow.discard-promotion-missing"
               ? promotionBlockIsRepairable
                 ? "Record the missing development delivery block with `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>` (positive header revision CAS), then retry the discard."

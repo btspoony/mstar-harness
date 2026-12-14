@@ -116,11 +116,20 @@ export function discardRefusal(facts: ExecutionDiscardFacts): ExecutionDiscardRe
       reasons.push(`its header is '${header.status}', not the terminal 'completed', 'failed' or 'stopped'`);
     }
     if (facts.registryPresent) reasons.push("an ACTIVE execution_registry row still names it");
+    // A non-terminal header still owes the lifecycle close itself. An already
+    // terminal one owes only the registry residue, and the close that clears it
+    // is the SAME terminal outcome replayed: the residue repair restates it and
+    // drops the row.
+    // see packages/engine/src/application/execution-workflow.ts (residueRepair)
+    const repair = !terminal
+      ? `finish the lifecycle through \`mstar workflow close --workflow ${header.id}\`, then retry.`
+      : header.status === "completed"
+        ? `replay its own close with \`mstar workflow close --workflow ${header.id}\` to clear that residue, then retry.`
+        : `replay its own close with \`mstar workflow close --workflow ${header.id} --outcome ${String(header.status)} ` +
+          "--reason <text> to clear that residue, then retry.";
     return {
       code: "workflow.discard-not-terminal",
-      message:
-        `Workflow '${header.id}' cannot be discarded: ${reasons.join(" and ")} - finish the lifecycle through ` +
-        `\`mstar workflow close --workflow ${header.id}\`, then retry.`,
+      message: `Workflow '${header.id}' cannot be discarded: ${reasons.join(" and ")} - ${repair}`,
       details: { workflow_id: header.id, status: String(header.status), registry_present: facts.registryPresent },
     };
   }
