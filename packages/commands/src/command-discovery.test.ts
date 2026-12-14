@@ -5,6 +5,7 @@ import {
   CommandSchemaSelectionError,
   getSchemaCommandDefinitions,
   selectCommandSchema,
+  type CommandSchemaSelection,
 } from "./families/schema.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "./types.js";
 
@@ -57,9 +58,12 @@ async function usageMessage(envelope: CommandEnvelope): Promise<string> {
   return envelope.message;
 }
 
-type SchemaCommandData =
-  | { kind: "command"; descriptor: { id: string; description: string; effects: readonly string[]; requirements: readonly { name: string; ownership: string; route: string; help?: string; tokenKind?: "root" | "workflow" | "plan" | "revision" | "none" }[]; payloadSchemas: Record<string, unknown> } }
-  | { kind: "family"; family: string; members: readonly { id: string; description: string }[] };
+/**
+ * The selection the schema command returns, read from the production union so a
+ * newly published selection fact (the maintenance `profile`, a transport) is a
+ * type error here instead of a stale local copy the tests silently outlive.
+ */
+type SchemaCommandData = CommandSchemaSelection;
 
 describe("command discovery", () => {
   test("unknown command id returns grouped valid selectors without nested schemas", () => {
