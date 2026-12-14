@@ -16,7 +16,7 @@ import {
   REFUSAL_RECOVERIES, contextKey, validateRefusalRecoveryRegistry,
   type RefusalRecoveryRegistration,
 } from "../packages/engine/src/kernel/refusal-recovery.js";
-import { recoveryAction, recoveryArgv } from "../packages/commands/src/refusal-recovery.js";
+import { recoveryActionForStep, recoveryArgvForStep } from "../packages/commands/src/refusal-recovery.js";
 import { argvFailure, extractCliGrammar, type CliGrammar } from "./lint-refusal-quality";
 import { matrixCases, undrivenRows } from "./generate-refusal-recovery-matrix";
 
@@ -90,8 +90,10 @@ export function gateFindings(input: GateInputs): readonly RecoveryFinding[] {
         status: step.producingContext.kind === "lifecycle-state" ? step.producingContext.state : undefined,
       };
       for (const key of step.requires ?? []) details[key] ??= ["/repo/wt"];
-      const argv = recoveryArgv(registration.code, details);
-      const action = recoveryAction(registration.code, details);
+      // Resolve from the step under test, never a global code lookup: an injected
+      // synthetic registration must be judged on its own repair.
+      const argv = recoveryArgvForStep(step, details);
+      const action = recoveryActionForStep(step, details);
       if (argv === undefined && action === undefined) {
         findings.push({ code: registration.code, context, problem: "prose-only",
           correction: `${where}: publish argv or a typed structured action; prose alone is not executable.` });

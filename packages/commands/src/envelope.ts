@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { CommandCommitState, CommandErrorCategory, CommandFailureFacts } from "@mstar-harness/engine/kernel";
 import type { CommandEnvelope } from "./types.js";
 import { owningSkillFor } from "./owning-skills.js";
-import { renderRecovery } from "./refusal-recovery.js";
+import { recoveryAction, recoveryNext, renderRecovery } from "./refusal-recovery.js";
 
 export type RefusalDiagnostic = Readonly<{
   path?: string;
@@ -151,12 +151,13 @@ export function refusalEnvelope(input: RefusalInput): CommandEnvelope<never> {
   // recovery source, and the caller's sentence only survives for codes it does
   // not cover.
   // see packages/commands/src/refusal-recovery.ts (renderRecovery)
-  const recovery = (input.status === "refused" ? renderRecovery(input.code, input.details) : undefined)
+  const recovery = ((input.status === "refused" || input.status === "usage") ? renderRecovery(input.code, input.details) : undefined)
     ?? input.recovery
     ?? (input.status === "usage"
       ? `Run ${helpRoute} and correct the flagged input.${skill === undefined ? "" : ` Owning skill: ${skill}.`}`
       : undefined);
-  const { diagnostics, details, rejected, next } = input;
+  const { diagnostics, details, rejected, next: inputNext } = input;
+  const next: string[][] | undefined = inputNext?.map((one) => [...one]);
   const { next: _retiredNext, ...detailFields } = details ?? {};
   const summary = input.status === "usage" && diagnostics !== undefined && diagnostics.length > 1
     ? diagnosticSummary(diagnostics)
@@ -182,11 +183,22 @@ export function refusalEnvelope(input: RefusalInput): CommandEnvelope<never> {
       ...(next === undefined ? {} : { next }),
     };
   }
+  // One owner for the executable continuation: a covered code's argv (or a
+  // terminal action's named step) is published here, never re-derived per call
+  // site.
+  // see packages/commands/src/refusal-recovery.ts (recoveryNext)
+  const registryNext: string[][] | undefined = next
+    ?? (recovery === undefined ? undefined : recoveryNext(input.code, details))
+    ?? (input.status === "usage" ? terminalNext(input.code, details) : undefined);
+  function terminalNext(code: string, values: Record<string, unknown> | undefined): string[][] | undefined {
+    const action = recoveryAction(code, values);
+    return action?.kind === "terminal" && action.next !== undefined ? action.next.map((one) => [...one]) : undefined;
+  }
   return {
     version: 1, command: input.command, status: "usage", code: input.code, exitCode: 2,
     message, details: envelopeDetails,
     ...failure,
-    ...(next === undefined ? {} : { next }),
+    ...(registryNext === undefined ? {} : { next: registryNext }),
   };
 }
 

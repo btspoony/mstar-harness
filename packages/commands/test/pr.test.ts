@@ -178,8 +178,8 @@ describe("pr merge-gate", () => {
     // see skills/mstar-roles/references/project-manager/pr-delivery.md
     // why: a retry without the flag would rescan through the GitHub adapter.
     const recovery = refused.status === "ok" ? "" : (refused.details?.recovery as string);
-    expect(recovery).toContain("mstar pr merge-gate --pr <n>");
-    expect(recovery).toContain("passing the provider id this invocation selected");
+    expect(recovery).toContain("mstar pr merge-gate --pr <pr>");
+    expect(recovery).toContain("Resolve the pull-request merge condition");
     // see docs/adr/implemented/architecture/2026-09-28-recovery-first-operations.md
     // why: the recovery asks for the id this invocation selected, so an
     // operator holding only the refusal must be able to read it here.

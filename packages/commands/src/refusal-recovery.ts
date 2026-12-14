@@ -13,18 +13,25 @@ import { shellQuote } from "@mstar-harness/engine/workflow";
 import { shellWord } from "./envelope.js";
 import { scopedArgv, type NavigationScope } from "./families/navigation.js";
 
-/** A registered repair: the argv an operator runs in order, and the sentence that introduces it. */
+/** see docs/specs/architecture/agent-navigation.md — A registered repair: the argv an operator runs in order, and the sentence that introduces it. */
 /** A structured repair that is not a CLI argv: an engine re-read or an environment publication. */
 export type RecoveryAction =
   | Readonly<{ kind: "engine"; operation: "workflow-note-coverage"; workflow: string; file?: string; harness?: string }>
   | Readonly<{ kind: "env"; name: string; sourceArgv: readonly string[] }>
-  | Readonly<{ kind: "terminal"; reason: string }>;
+  | Readonly<{ kind: "terminal"; reason: string; next?: readonly string[][] }>;
 
 type RenderedRecovery = Readonly<{ argv?: string[][]; action?: RecoveryAction; prose: string }>;
 
+/** Append the addressed harness when the refusal carries one. see packages/commands/src/envelope.ts */
+function withHarness(argv: string[], details: Record<string, unknown> | undefined): string[] {
+  return typeof details?.harness === "string" && details.harness !== ""
+    ? [...argv, "--harness", details.harness]
+    : argv;
+}
+
 type Context = Readonly<{ details: Record<string, unknown> | undefined; state: string | undefined }>;
 
-/**
+/** see docs/specs/architecture/agent-navigation.md —
  * The argv per registered intent. Each arm names the verb the engine's own
  * refusal text describes, with the refusal's own operands substituted and a
  * placeholder only where the operator supplies the value.
@@ -37,7 +44,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     argv: [["mstar", "workflow", "resume", "--workflow", text(details?.workflow_id, "<workflow-id>"), "--reason", "<text>"]],
     prose: "A write lands only while the lifecycle runs, so resume it first and then retry the refused operation.",
   }),
-  // A completed lifecycle is superseded, never reopened: reading the row is the
+  // A completed lifecycle is superseded, never reopened: reading the row is the see packages/commands/src/envelope.ts
   // only lawful step.
   "plan.status": ({ details }) => ({
     argv: [["mstar", "plan", "status", "--workflow", text(details?.workflow_id, "<workflow-id>"), "--plan", text(details?.plan_id, "<plan-id>")]],
@@ -59,12 +66,12 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     const reopen = state === "paused" || state === "failed" || state === "stopped";
     const restore = state === "failed" || state === "stopped";
     const argv: string[][] = [];
-    if (reopen) argv.push(["mstar", "workflow", "resume", "--workflow", workflow, "--reason", "<text>"]);
-    argv.push(["mstar", "plan", "prepare", "--workflow", workflow, "--plan", plan, "--unprotect-worktree-path", path]);
+    if (reopen) argv.push(withHarness(["mstar", "workflow", "resume", "--workflow", workflow, "--reason", "<text>"], details));
+    argv.push(withHarness(["mstar", "plan", "prepare", "--workflow", workflow, "--plan", plan, "--unprotect-worktree-path", path], details));
     if (restore && state !== undefined) {
-      argv.push(["mstar", "workflow", "close", "--workflow", workflow, "--outcome", state, "--reason", "<text>"]);
+      argv.push(withHarness(["mstar", "workflow", "close", "--workflow", workflow, "--outcome", state, "--reason", "<text>"], details));
     }
-    argv.push(["mstar", "worktree", "cleanup", "--workflow", selected]);
+    argv.push(withHarness(["mstar", "worktree", "cleanup", "--workflow", selected], details));
     return {
       argv,
       prose: restore
@@ -95,13 +102,13 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     const paths = checkoutPaths(details);
     const argv: string[][] = [];
     if (state === "failed" || state === "stopped") {
-      argv.push(["mstar", "workflow", "resume", "--workflow", workflow, "--reason", "<text>"]);
+      argv.push(withHarness(["mstar", "workflow", "resume", "--workflow", workflow, "--reason", "<text>"], details));
     }
-    for (const path of paths.length === 0 ? ["<path>"] : paths) argv.push(releaseArgv(workflow, path));
+    for (const path of paths.length === 0 ? ["<path>"] : paths) argv.push(withHarness(releaseArgv(workflow, path), details));
     // The release addresses the record's holder; the retried cleanup runs on the
     // workflow the operator selected.
     // see packages/commands/src/families/process.ts (cleanupRetryCommand)
-    argv.push(["mstar", "worktree", "cleanup", "--workflow", text(details?.selected_workflow, workflow)]);
+    argv.push(withHarness(["mstar", "worktree", "cleanup", "--workflow", text(details?.selected_workflow, workflow)], details));
     return {
       argv,
       prose: "Release the operation checkout record on its holder's lifecycle, then rerun the cleanup; a completed lifecycle has no release of its own.",
@@ -114,7 +121,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     return {
       argv: [
         ["git", "-C", text(details?.repo_root, "<repo-root>"), "worktree", "unlock", text(details?.path, "<path>")],
-        ["mstar", "worktree", "cleanup", "--workflow", workflow],
+        withHarness(["mstar", "worktree", "cleanup", "--workflow", workflow], details),
       ],
       prose: "Unlock the retained checkout in Git, then rerun the cleanup.",
     };
@@ -128,7 +135,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     return {
       argv: [
         ["git", "-C", path, "stash", "push", "--include-untracked", "-m", "mstar cleanup recovery"],
-        ["mstar", "worktree", "cleanup", "--workflow", text(details?.workflow_id, "<workflow-id>")],
+        withHarness(["mstar", "worktree", "cleanup", "--workflow", text(details?.workflow_id, "<workflow-id>")], details),
       ],
       prose: `Commit, stash or discard the changes in ${path} so the checkout is clean, then rerun the cleanup.`,
     };
@@ -139,19 +146,19 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   // as the correction the operator applies before resubmitting.
   // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
   "usage.launch-directory": () => ({
-    action: { kind: "terminal", reason: "launch-directory-invalid" },
+    action: { kind: "terminal", reason: "launch-directory-invalid", next: [["mstar", "mcp", "--workspace", "<workspace>"]] },
     prose: "This connection declared no workspace, so the target would be the MCP server's own launch directory. Relaunch the connection with mstar mcp --workspace <path> or --harness <path>, or pass the target explicitly, then rerun the command.",
   }),
   "cleanup.terminal-guard": () => ({
     action: { kind: "terminal", reason: "cleanup-protective-condition" },
     prose: "The cleanup planner retained this target because its protective condition still holds (active lease, foreign ownership, non-terminal lifecycle or open PR base). Preserve the target, clear that condition through its owning workflow, then rerun mstar worktree cleanup --workflow <workflow-id>.",
   }),
-  "cleanup.git-checkout-detach": () => ({
-    argv: [["git", "-C", "<repo-root>", "-C", "<path>", "checkout", "-q", "--detach"]],
+  "cleanup.git-checkout-detach": ({ details }) => ({
+    argv: [["git", "-C", text(details?.repo_root, "<repo-root>"), "-C", text(details?.path, "<path>"), "checkout", "-q", "--detach"]],
     prose: "Detach the retained checkout so it is no longer the branch's checked-out worktree, then rerun mstar worktree cleanup --workflow <workflow-id>.",
   }),
-  "cleanup.git-merge": () => ({
-    argv: [["git", "-C", "<repo-root>", "merge", "-q", "--no-ff", "--no-edit", "<branch>"]],
+  "cleanup.git-merge": ({ details }) => ({
+    argv: [["git", "-C", text(details?.repo_root, "<repo-root>"), "merge", "-q", "--no-ff", "--no-edit", text(details?.branch, "<branch>")]],
     prose: "Merge the branch so it is no longer unmerged, then rerun mstar worktree cleanup --workflow <workflow-id>.",
   }),
   "cleanup.git-branch": ({ details }) => {
@@ -263,12 +270,25 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   }),
   "collab.adopt": () => ({
     argv: [["mstar", "store", "collaboration", "adopt", "--harness", "<harness>", "--expect-store", "<store-id>"]],
-    prose: "Adopt the published collaboration authority binding, then rerun the refused command.",
+    prose: "Adopt the published collaboration authority binding with the absolute harness and published store id, then rerun the refused command.",
   }),
-  "remote.bind": () => ({
-    argv: [["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "<harness>"]],
-    prose: "Correct the document or the verified remote scope, then resubmit the bind.",
-  }),
+  "remote.bind": ({ details }) => {
+    const verb = typeof details?.read_verb === "string" && details.read_verb !== "" ? details.read_verb : undefined;
+    const operation = typeof details?.operation === "string" && details.operation !== ""
+      ? details.operation
+      : typeof details?.operation_id === "string" && details.operation_id !== "" ? details.operation_id : "<operation-id>";
+    if (verb !== undefined) {
+      const needsOperation = ["outbox-show", "outbox-resolve", "outbox-receipt", "outbox-reconcile", "outbox-abandon"].includes(verb);
+      return {
+        argv: [["mstar", "store", "collaboration", "remote", verb, "--harness", "<harness>", ...(needsOperation ? ["--operation", operation] : [])]],
+        prose: "Read the recorded intent with the verb this refusal names, then retry the documented verb; a refused request records nothing.",
+      };
+    }
+    return {
+      argv: [["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "<harness>"]],
+      prose: "Correct the document or the verified remote scope, then resubmit the bind.",
+    };
+  },
   "remote.observe-dispatch": () => ({
     argv: [
       ["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", "<harness>"],
@@ -351,7 +371,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
       ["chmod", "600", text(details?.progress, "<progress>")],
       ["mstar", "sdd", "resume", "--context", text(details?.context, "<context>")],
     ],
-    prose: "Restore read access to the progress ledger, then rerun the same resume; the saved checkpoint is preserved.",
+    prose: "Restore read access to the progress.md the message names, then rerun the same resume; the saved checkpoint is preserved.",
   }),
   "sdd.check-context": ({ details }) => ({
     argv: [[
@@ -414,7 +434,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     argv: [["mstar", "workflow", "evidence", "--workflow", text(details?.workflow_id, "<workflow-id>"), "--reason", "<text>", "--file", "<absolute-json>"]],
     prose: "Record the evidence the gate names, then rerun the refused command.",
   }),
-  "audit.scaffold": ({ details }) => ({
+  "audit.findings-retry": ({ details }) => ({
     argv: [[
       "mstar", "audit", "report",
       text(details?.findings, "<findings-file>"),
@@ -451,7 +471,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     const workflow = text(details?.workflowId, "<workflow-id>");
     const state = typeof details?.state === "string" ? details.state : undefined;
     if (state === "foreign-holder" || state === "stale-epoch") {
-      // An occupied coordinator binding is recovered through the audited route
+      // An occupied coordinator binding is recovered through the audited route see packages/commands/src/envelope.ts
       // with the stopped holder named; a plain resume never replaces a holder.
       return {
         argv: [[
@@ -487,7 +507,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     const workflow = text(details?.workflow_id, "<workflow-id>");
     const status = typeof details?.status === "string" ? details.status : undefined;
     const tail = ["--session-id", text(details?.session_id, "<session-id>"), "--harness", text(details?.harness, "<harness>")];
-    // A terminal header that still owns a registry row: replay its own terminal
+    // A terminal header that still owns a registry row: replay its own terminal see packages/commands/src/envelope.ts
     // outcome (no reason for completed; --outcome <status> --reason for the rest).
     if (details?.registry_present === true && (status === "completed" || status === "failed" || status === "stopped")) {
       return status === "completed"
@@ -576,7 +596,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
       ? details.shapes.filter((shape): shape is string => typeof shape === "string" && shape !== "")
       : ["locked"];
     const retry = ["mstar", "review", "prepare", "--path", worktree, ...resume];
-    // The checkout is already gone and only the setup-created branch was kept:
+    // The checkout is already gone and only the setup-created branch was kept: see packages/commands/src/envelope.ts
     // no unlock/remove applies; rerunning prepare selects a fresh branch.
     if (shapes.every((shape) => shape === "branch-kept")) {
       return {
@@ -641,13 +661,44 @@ export function recoveryArgv(
   details: Record<string, unknown> | undefined,
   scope?: NavigationScope,
 ): readonly string[][] | undefined {
-  // The observed lifecycle state is what a state-dependent registration resolves on.
+  // The observed lifecycle state is what a state-dependent registration resolves on. see packages/commands/src/envelope.ts
   const status = details?.status;
   const state = typeof status === "string" ? status : undefined;
   const step = resolveStep(code, state, details);
   if (step === undefined) return undefined;
   const { argv } = RECOVERY_ARGV[step.intent]({ details, state });
   return argv === undefined ? undefined : argv.map((one) => (scope === undefined ? one : scopedArgv(one, scope)));
+}
+
+/** The registry argv as a mutable next[] list, or nothing when the code has no argv step. see packages/commands/src/envelope.ts */
+/** The argv a specific registered step publishes; the gate judges the step, not a code-wide lookup. */
+export function recoveryArgvForStep(
+  step: Readonly<{ intent: RecoveryIntent }>,
+  details: Record<string, unknown> | undefined,
+): readonly string[][] | undefined {
+  const intent: RecoveryIntent = step.intent;
+  if (!(intent in RECOVERY_ARGV)) return undefined;
+  const state = typeof details?.status === "string" ? details.status : undefined;
+  return RECOVERY_ARGV[intent]({ details, state }).argv;
+}
+
+/** The typed action a specific registered step publishes. */
+export function recoveryActionForStep(
+  step: Readonly<{ intent: RecoveryIntent }>,
+  details: Record<string, unknown> | undefined,
+): RecoveryAction | undefined {
+  const intent: RecoveryIntent = step.intent;
+  if (!(intent in RECOVERY_ARGV)) return undefined;
+  const state = typeof details?.status === "string" ? details.status : undefined;
+  return RECOVERY_ARGV[intent]({ details, state }).action;
+}
+
+export function recoveryNext(
+  code: string,
+  details: Record<string, unknown> | undefined,
+): string[][] | undefined {
+  const argv = recoveryArgv(code, details);
+  return argv === undefined ? undefined : argv.map((one) => [...one]);
 }
 
 /** The structured action a covered refusal takes, when its step is an action (not argv). */
@@ -662,7 +713,7 @@ export function recoveryAction(
   return RECOVERY_ARGV[step.intent]({ details, state }).action;
 }
 
-/**
+/** see docs/specs/architecture/agent-navigation.md —
  * The registered step a covered refusal takes, or nothing when the code is
  * uncovered, the observed state has no step, or the refusal lacks the detail the
  * producing cause is identified by. A registration whose step carries a cause
@@ -690,7 +741,7 @@ export function renderRecovery(
   details: Record<string, unknown> | undefined,
   scope?: NavigationScope,
 ): string | undefined {
-  // One resolution, two forms: the sentence renders exactly the argv this
+  // One resolution, two forms: the sentence renders exactly the argv this see packages/commands/src/envelope.ts
   // function returns, so the matrix runs what the operator reads.
   const status = details?.status;
   const state = typeof status === "string" ? status : undefined;
@@ -700,7 +751,7 @@ export function renderRecovery(
   const argv = recoveryArgv(code, details, scope);
   if (rendered.action !== undefined) return rendered.prose;
   if (argv === undefined) return undefined;
-  // A `<placeholder>` is prose, not a shell word: it stays unquoted so the
+  // A `<placeholder>` is prose, not a shell word: it stays unquoted so the see packages/commands/src/envelope.ts
   // operator can read which value to supply.
   const word = (token: string): string => (/^<[^<>]+>$/.test(token) ? token : shellWord(token));
   return `${rendered.prose} Run ${argv.map((one) => `\`${one.map(word).join(" ")}\``).join(", then ")}.`;
