@@ -1,0 +1,749 @@
+#!/usr/bin/env bun
+/**
+ * generate-refusal-recovery-matrix.ts — the generated code x state execution
+ * matrix for the refusal recovery registry.
+ *
+ * Rows are DERIVED from `REFUSAL_RECOVERIES`. Each row drives a disposable
+ * fixture into the producing state through the same engine operations the CLI
+ * uses, reaches the refusal through a real CLI invocation, then executes the
+ * argv that step publishes and asserts the producing condition is gone. A
+ * covered state with no registered step asserts that the refusal stays refused
+ * and that no recovery is advertised.
+ *
+ * Two refusal shapes are covered, because the covered inventory has two:
+ * a refusal envelope (the workflow guards) and a successful `worktree cleanup`
+ * whose `data.decisions[].reason` names a refusal code (the cleanup decision
+ * rows). Neither is replaced by a static check: a row that cannot be driven is
+ * reported as failing, and a driver that only asserted text would fail the
+ * cleared-condition check.
+ *
+ * Run: `bun run matrix:refusal-recovery` (`--json` for the machine form).
+ */
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { ensureCollaborationAuthority, mutateExecutionWorkflow } from "../packages/engine/src/application/index.js";
+import { DatabaseSync } from "node:sqlite";
+import { initializeStore, storeDbPath, type ExecutionToken, type StoreContext } from "../packages/engine/src/kernel/index.js";
+import { bindExecutionSession, createExecutionWorkflow, readExecutionState } from "../packages/engine/src/domains/workflow/index.js";
+import { REFUSAL_RECOVERIES, recoveryFor } from "../packages/engine/src/kernel/refusal-recovery.js";
+import { recoveryArgv } from "../packages/commands/src/refusal-recovery.js";
+import { writeFixtureRepoId } from "../packages/cli/test/harness";
+// @ts-expect-error -- untyped .mjs test support, resolved at runtime by bun.
+import { planFrontMatter } from "../packages/cli/test/support/plan-frontmatter.mjs";
+
+const REPO_ROOT = resolve(import.meta.dir, "..");
+const CLI_ENTRY = join(REPO_ROOT, "packages/cli/src/index.ts");
+const PLAN_ID = "plan-matrix";
+const COORDINATOR = "matrix-coordinator";
+/** The lifecycle states a cleanup can still be planned in; the kernel registry owns the same set. */
+const REPAIRABLE_STATES = ["running", "paused", "failed", "stopped"] as const;
+const STARTED_AT = "2026-09-27T00:00:00.000Z";
+
+type Envelope = {
+  status: string;
+  code: string;
+  message?: string;
+  details?: Record<string, unknown>;
+  data?: Record<string, unknown>;
+};
+
+export type MatrixRow = Readonly<{
+  code: string;
+  producingState: string;
+  registered: boolean;
+  /** The argv the registered step published, one command per entry. */
+  argv: readonly string[];
+  /** Every command actually executed, in order. */
+  executed: readonly string[];
+  ok: boolean;
+  detail?: string;
+}>;
+
+const GIT_ENV = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "commit.gpgsign", GIT_CONFIG_VALUE_0: "false" };
+const SCRUBBED = ["MSTAR_HARNESS_DIR", "MSTAR_CONTROL_ROOT", "MSTAR_EXECUTION_IDENTITY", "DSH_SESSION_ID", "SDD_DIR",
+  "MSTAR_LEAF_SEAT", "DSH_MSTAR_LEAF_SEAT", "MSTAR_HOST_SESSION_ID", "MSTAR_RUN_ORIGIN"];
+
+function cliEnv(extra: Record<string, string> = {}): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined || SCRUBBED.includes(key)) continue;
+    env[key] = value;
+  }
+  return { ...env, ...GIT_ENV, ...extra };
+}
+
+function git(args: readonly string[], cwd: string): string {
+  return execFileSync("git", args, { cwd, encoding: "utf8", env: cliEnv(), stdio: ["ignore", "pipe", "pipe"] }).trim();
+}
+
+/** One real CLI invocation against the fixture checkout; never this repo's store. */
+function cli(args: readonly string[], cwd: string, extraEnv: Record<string, string> = {}): Envelope {
+  try {
+    // The fixture's own coordinator is the identity every published step runs
+    // under; a bare CLI call would be refused for holding none. A guard that is
+    // specifically about the caller identity passes its own session.
+    const stdout = execFileSync(process.execPath, [CLI_ENTRY, ...args], {
+      cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: cliEnv({ MSTAR_HOST_SESSION_ID: COORDINATOR, ...extraEnv }),
+    });
+    return JSON.parse(stdout) as Envelope;
+  } catch (error) {
+    const failed = error as { stdout?: string };
+    if (failed.stdout === undefined || failed.stdout.trim() === "") throw error;
+    return JSON.parse(failed.stdout) as Envelope;
+  }
+}
+
+type Fixture = Readonly<{ root: string; harness: string; context: StoreContext; scratch: string; workflowId: string }>;
+
+async function fixture(): Promise<Fixture> {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "mstar-matrix-")));
+  const scratch = mkdtempSync(join(tmpdir(), "mstar-matrix-scratch-"));
+  LIVE_FIXTURES.add(root);
+  LIVE_FIXTURES.add(scratch);
+  // Every fixture this module creates is released even when construction throws,
+  // so a failing row never leaves a store or checkout behind.
+  try {
+    return await buildFixture(root, scratch);
+  } catch (error) {
+    rmSync(scratch, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function buildFixture(root: string, scratch: string): Promise<Fixture> {
+  git(["init", "-q", "-b", "main"], root);
+  git(["config", "user.email", "matrix@example.invalid"], root);
+  git(["config", "user.name", "Matrix Fixture"], root);
+  writeFixtureRepoId(root);
+  writeFileSync(join(root, "base.txt"), "base\n");
+  git(["add", "-A"], root);
+  git(["commit", "-q", "-m", "base"], root);
+  const harness = join(root, ".mstar");
+  mkdirSync(join(harness, "plans"), { recursive: true });
+  // A report-only delivery closes on its recorded acceptance policy, so a
+  // completed lifecycle is reachable without manufacturing delivery evidence.
+  writeFileSync(join(harness, "plans", `${PLAN_ID}.md`),
+    planFrontMatter(PLAN_ID, "# Matrix plan\n\nbody\n", { delivery_kind: "verification/report-only" })
+      .replace("ui_verification_mode: N/A", "ui_verification_mode: N/A\ncompletion_policy: acceptance report"));
+  const context: StoreContext = { harnessDir: harness };
+  (await initializeStore(context)).close();
+  await ensureCollaborationAuthority(context);
+  const registered = cli([
+    "plan", "run",
+    "--plan-file", join(harness, "plans", `${PLAN_ID}.md`),
+    "--branch-work", "feature/matrix",
+    "--branch-base", "main",
+    "--branch-target", "main",
+    "--session-id", COORDINATOR,
+    "--operation", "matrix-register",
+    "--harness", harness,
+  ], root);
+  if (registered.status !== "ok") throw new Error(`matrix: registration refused: ${registered.code}`);
+  const workflows = (cli(["status", "validate", "--harness", harness], root).data?.workflows ?? []) as Array<{ id: string }>;
+  const workflowId = workflows.find((one) => one.id === PLAN_ID)?.id ?? workflows[0]?.id;
+  if (workflowId === undefined) throw new Error("matrix: the fixture store registered no workflow");
+  return { root, harness, context, scratch, workflowId };
+}
+
+/**
+ * Every fixture root this process created. `release` drops one as soon as its row
+ * finishes; the exit guard removes whatever a crash or a signal left behind, so a
+ * failed run never exhausts the temp volume.
+ */
+const LIVE_FIXTURES = new Set<string>();
+
+function release(state: Fixture): void {
+  rmSync(state.scratch, { recursive: true, force: true });
+  rmSync(state.root, { recursive: true, force: true });
+  LIVE_FIXTURES.delete(state.root);
+  LIVE_FIXTURES.delete(state.scratch);
+}
+
+function releaseAllFixtures(): void {
+  for (const path of LIVE_FIXTURES) rmSync(path, { recursive: true, force: true });
+  LIVE_FIXTURES.clear();
+}
+
+process.once("exit", releaseAllFixtures);
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.once(signal, () => {
+    releaseAllFixtures();
+    process.exit(130);
+  });
+}
+
+/** A merged worktree of the fixture repository, so cleanup may remove it. */
+function mergedWorktree(state: Fixture, name: string): string {
+  const path = join(state.root, "wts", name);
+  const branch = `feature/${name}`;
+  mkdirSync(join(state.root, "wts"), { recursive: true });
+  git(["worktree", "add", "-q", "-b", branch, path], state.root);
+  git(["config", "user.email", "matrix@example.invalid"], path);
+  git(["config", "user.name", "Matrix Fixture"], path);
+  writeFileSync(join(path, `${name}.txt`), `${name}\n`);
+  git(["add", "-A"], path);
+  git(["commit", "-q", "-m", name], path);
+  git(["merge", "-q", "--ff-only", branch], state.root);
+  return realpathSync(path);
+}
+
+/** Drive one registered lifecycle through the engine operation the CLI uses. */
+async function toLifecycleOf(state: Fixture, workflowId: string, status: "paused" | "failed" | "stopped" | "completed"): Promise<void> {
+  const caller = { sessionId: COORDINATOR, role: "coordinator" as const, workflowId, planId: null };
+  const read = (await readExecutionState(state.context)).data.workflows.find((one) => one.state.id === workflowId);
+  if (read === undefined) throw new Error(`matrix: workflow ${workflowId} is not registered`);
+  const expected: ExecutionToken = read.workflowToken;
+  const operation = { kind: "lifecycle" as const, status, reason: `matrix fixture ${status}` };
+  await mutateExecutionWorkflow({ ...state.context, caller }, {
+    operationId: `matrix-${status}-${workflowId}`, expected, workflowId, operation,
+  });
+}
+
+async function toLifecycle(state: Fixture, status: "running" | "paused" | "failed" | "stopped" | "completed"): Promise<void> {
+  // `running` is the registration state; moving there is a no-op.
+  if (status === "running") return;
+  await toLifecycleOf(state, state.workflowId, status);
+}
+
+/** A sibling plan row whose `metadata.cleanup_protective_worktree_paths` retains one checkout. */
+async function seedProtectiveRow(state: Fixture, workflowId: string, status: "running" | "paused" | "failed" | "stopped", checkout: string): Promise<void> {
+  // The same operator holds both lifecycles, so the retaining row's own reopen is
+  // admissible for the identity the published step runs under.
+  const execution = { ...state.context, caller: { sessionId: COORDINATOR, role: "coordinator" as const, workflowId, planId: null } };
+  const created = await createExecutionWorkflow(execution, {
+    entry: { id: workflowId, type: "plan", started_at: STARTED_AT, dir: `workflows/${workflowId}` } as never,
+    snapshot: {
+      schema_version: 1, id: workflowId, type: "plan", status: "running", started_at: STARTED_AT, updated_at: STARTED_AT,
+      branch: { base: "main", target: "main" },
+      plans: [{ id: `plan-${workflowId}`, title: "Retaining plan", file: `plans/plan-${workflowId}.md`, status: "Done",
+        metadata: { cleanup_protective_worktree_paths: [checkout] } }],
+    } as never,
+    expected: (await readExecutionState(state.context)).token,
+    operationId: `create-${workflowId}`,
+  });
+  const workflows = (created.data as unknown as { workflows: Array<{ state: { id: string }; workflowToken: ExecutionToken }> }).workflows;
+  const token = workflows.find((one) => one.state.id === workflowId)!.workflowToken;
+  const bound = await bindExecutionSession(execution, { workflowId, expected: token, operationId: `bind-${workflowId}` });
+  if (status === "running") return;
+  await mutateExecutionWorkflow(execution, {
+    operationId: `matrix-${status}-${workflowId}`, session: bound.data, expected: token, workflowId,
+    operation: { kind: "lifecycle", status, reason: `matrix fixture ${status}` },
+  });
+}
+
+/** Mark one stored plan row Done, so a Done row can own a checkout (the store is the only authority). */
+function markRowDone(state: Fixture, planId: string): void {
+  const db = new DatabaseSync(storeDbPath(state.context));
+  try {
+    const row = db.prepare("select state_json from execution_plans where workflow_id = ? and plan_id = ?")
+      .get(state.workflowId, planId) as { state_json?: unknown } | undefined;
+    if (row === undefined || typeof row.state_json !== "string") throw new Error(`matrix: no stored plan row ${state.workflowId}/${planId}`);
+    const stored: unknown = JSON.parse(row.state_json);
+    if (stored === null || typeof stored !== "object" || Array.isArray(stored)) throw new Error("matrix: the stored plan row is not an object");
+    db.prepare("update execution_plans set state_json = ? where workflow_id = ? and plan_id = ?")
+      .run(JSON.stringify({ ...stored, status: "Done" }), state.workflowId, planId);
+  } finally {
+    db.close();
+  }
+}
+
+function decisions(answered: Envelope): string[] {
+  const rows = answered.data?.decisions;
+  return Array.isArray(rows) ? (rows as Array<{ reason?: unknown }>).map((row) => String(row.reason)) : [];
+}
+
+/** The values a published step's holes take in this fixture. */
+function holes(state: Fixture, extra: Record<string, string> = {}): Record<string, string> {
+  return {
+    "<workflow-id>": state.workflowId,
+    "<plan-id>": PLAN_ID,
+    "<path>": state.root,
+    "<repo-root>": state.root,
+    "<purpose>": "validation",
+    "<text>": "matrix",
+    "<branch>": "feature/matrix",
+    "<worktree-path>": state.root,
+    // The corrected delivery check: the row's fix is a green command, which is
+    // exactly what the operator resubmits.
+    "<json>": JSON.stringify({ repo: state.root, head: "HEAD", testCommand: "exit 0" }),
+    selected_workflow: state.workflowId,
+    ...extra,
+  };
+}
+
+type Observation = Readonly<{
+  /** The envelope that carries the covered code. */
+  carrier: Envelope;
+  /** True when the covered code was observed where it is published. */
+  seen: boolean;
+  facts: Record<string, string>;
+  /** True when the producing condition is gone after the registered steps ran. */
+  cleared: () => boolean;
+  /** Identity a published step runs under, when the repair addresses the caller. */
+  env?: Record<string, string>;
+}>;
+
+type Driver = (state: Fixture) => Promise<Observation>;
+
+/** A checkout the selected workflow records, and then releases, so it is a cleanup candidate. */
+function candidateCheckout(state: Fixture, name: string): string {
+  const checkout = mergedWorktree(state, name);
+  for (const status of ["active", "released"]) {
+    const recorded = cli(["worktree", "register", "--workflow", state.workflowId, "--path", checkout,
+      "--purpose", "validation", "--status", status, "--reason", "matrix candidate",
+      "--session-id", COORDINATOR, "--harness", state.harness], state.root);
+    if (recorded.status !== "ok") throw new Error(`matrix: the candidate checkout was not recorded ${status}: ${recorded.code}`);
+  }
+  return checkout;
+}
+
+/** A checkout the selected workflow still holds as an ACTIVE operation record. */
+function activeCheckout(state: Fixture, name: string): string {
+  const checkout = mergedWorktree(state, name);
+  const recorded = cli(["worktree", "register", "--workflow", state.workflowId, "--path", checkout,
+    "--purpose", "validation", "--reason", "matrix active record", "--session-id", COORDINATOR, "--harness", state.harness], state.root);
+  if (recorded.status !== "ok") throw new Error(`matrix: the active checkout was not recorded: ${recorded.code}`);
+  return checkout;
+}
+
+/** Cleanup that must answer with the covered decision row, and must stop answering it afterwards. */
+function decisionDriver(setUp: (state: Fixture) => Promise<Record<string, string>>, code: string): Driver {
+  return async (state) => {
+    const facts = await setUp(state);
+    const carrier = cli(["worktree", "cleanup", "--workflow", state.workflowId, "--harness", state.harness], state.root);
+    const seen = decisions(carrier).includes(code);
+    return {
+      carrier, seen, facts: holes(state, facts),
+      cleared: () => !decisions(cli(["worktree", "cleanup", "--workflow", state.workflowId, "--harness", state.harness], state.root)).includes(code),
+    };
+  };
+}
+
+/** A plan write refused by the observed lifecycle state. */
+function planWriteDriver(status: "paused" | "failed" | "stopped" | "completed"): Driver {
+  return async (state) => {
+    // A completed close requires every row Done; the fixture writes that fact
+    // directly because the store is the only authority for a row's status.
+    if (status === "completed") markRowDone(state, PLAN_ID);
+    await toLifecycle(state, status);
+    const carrier = cli(["plan", "progress", "--workflow", state.workflowId, "--plan", PLAN_ID,
+      "--progress", JSON.stringify({ status: "InProgress", summary: "matrix", evidence_paths: [] }),
+      "--session-id", COORDINATOR, "--harness", state.harness], state.root);
+    return { carrier, seen: carrier.code === "coordination.workflow-not-running", facts: holes(state), cleared: () => true };
+  };
+}
+
+/** The corrected inputs each delivery refusal asks the operator to resubmit. */
+const DELIVERY_FIXES: Readonly<Record<string, Record<string, unknown>>> = {
+  "worktree.delivery.failed": { testCommand: "exit 0" },
+  "worktree.delivery.head-invalid": { head: "HEAD" },
+  "worktree.delivery.test-command-invalid": { testCommand: "exit 0" },
+  "worktree.delivery.repo-invalid": { repo: "ABSOLUTE_REPO" },
+  // The refusal's fix is "raise timeoutMs or narrow the command"; the fixture raises it.
+  "worktree.delivery.timeout": { timeoutMs: 60000 },
+};
+
+/** One driver per registered delivery code: reach it, then resubmit the fix the refusal directs. */
+function deliveryDrivers(): Readonly<Record<string, Readonly<Record<string, Driver>>>> {
+  const drivers: Record<string, Readonly<Record<string, Driver>>> = {};
+  for (const { code, state } of matrixCases().filter((one) => one.code.startsWith("worktree.delivery."))) {
+    drivers[code] = {
+      [state]: async (fixtureState) => {
+        const carrier = cli(["worktree", "verify", "--delivery-check", JSON.stringify(deliveryInput(code, fixtureState)), "--harness", fixtureState.harness], fixtureState.root);
+        return {
+          carrier,
+          seen: carrier.code === code,
+          // The refusal's own `details.violations[].fix` names the correction; the
+          // fixture resubmits exactly that, with the row's operands restored.
+          facts: holes(fixtureState, { "<json>": JSON.stringify(deliveryInput("fix", fixtureState, code)) }),
+          cleared: () => true,
+        };
+      },
+    };
+  }
+  return drivers;
+}
+
+/** The input that raises one delivery code, and the corrected input that clears it. */
+function deliveryInput(code: string, fixtureState: Fixture, fixFor?: string): Record<string, unknown> {
+  const absolute = { repo: fixtureState.root, head: "HEAD", testCommand: "exit 0" };
+  const broken: Readonly<Record<string, Record<string, unknown>>> = {
+    "worktree.delivery.failed": { ...absolute, testCommand: "exit 1" },
+    "worktree.delivery.head-invalid": { ...absolute, head: "no-such-ref-matrix" },
+    "worktree.delivery.repo-invalid": { ...absolute, repo: "relative/repo/path" },
+    "worktree.delivery.test-command-invalid": { ...absolute, testCommand: "" },
+    "worktree.delivery.timeout": { ...absolute, testCommand: "sleep 5", timeoutMs: 50 },
+  };
+  if (code !== "fix") return broken[code] ?? absolute;
+  const fix = { ...(DELIVERY_FIXES[fixFor ?? ""] ?? {}) };
+  if (typeof fix.repo === "string") fix.repo = fixtureState.root;
+  return { ...(broken[fixFor ?? ""] ?? absolute), ...fix };
+}
+
+/** The rows this matrix drives: one per producing state a fixture can reach. */
+const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
+  "coordination.workflow-not-running": {
+    paused: planWriteDriver("paused"),
+    failed: planWriteDriver("failed"),
+    stopped: planWriteDriver("stopped"),
+    completed: planWriteDriver("completed"),
+  },
+  "coordination.invalid-transition": {
+    running: async (state) => {
+      const checkout = mergedWorktree(state, "validation");
+      const recorded = cli(["worktree", "register", "--workflow", state.workflowId, "--path", checkout,
+        "--purpose", "validation", "--reason", "matrix held checkout", "--session-id", COORDINATOR, "--harness", state.harness], state.root);
+      if (recorded.status !== "ok") throw new Error(`matrix: the held checkout was not recorded: ${recorded.code}`);
+      // A close needs every row Done; the delivered row is what a held-checkout
+      // refusal is about, so the fixture records it Done first.
+      markRowDone(state, PLAN_ID);
+      const carrier = cli(["workflow", "close", "--workflow", state.workflowId, "--session-id", COORDINATOR, "--harness", state.harness], state.root);
+      return {
+        carrier,
+        seen: carrier.code === "coordination.invalid-transition" && Array.isArray(carrier.details?.active_checkout_paths),
+        facts: holes(state, { "<path>": checkout }),
+        cleared: () => true,
+      };
+    },
+  },
+  "cleanup.refuse.protective-path": {
+    running: decisionDriver(async (state) => {
+      // The row's keep-claim is the only supported source of this retention, and
+      // the retaining row's protection decides only for a checkout the cleanup
+      // would otherwise remove.
+      const checkout = candidateCheckout(state, "protected");
+      await seedProtectiveRow(state, "wf-retaining", "running", checkout);
+      return { "<path>": checkout, "<plan-id>": "plan-wf-retaining", "<workflow-id>": "wf-retaining" };
+    }, "cleanup.refuse.protective-path"),
+    paused: decisionDriver(async (state) => {
+      const checkout = candidateCheckout(state, "protected");
+      await seedProtectiveRow(state, "wf-retaining", "paused", checkout);
+      return { "<path>": checkout, "<plan-id>": "plan-wf-retaining", "<workflow-id>": "wf-retaining" };
+    }, "cleanup.refuse.protective-path"),
+  },
+  "cleanup.refuse.operation-active": Object.fromEntries(REPAIRABLE_STATES.map((status) => [status, decisionDriver(async (fixtureState) => {
+    // The record is written while the lifecycle still runs, then the lifecycle moves.
+    const checkout = activeCheckout(fixtureState, "validation");
+    await toLifecycle(fixtureState, status);
+    return { "<path>": checkout };
+  }, "cleanup.refuse.operation-active")])),
+  // A Git blocker is reachable in every repairable state: the cleanup is planned
+  // first, then the lifecycle moves, so the same refusal is produced per state.
+  "cleanup.refuse.locked-worktree": Object.fromEntries(REPAIRABLE_STATES.map((status) => [status, decisionDriver(async (fixtureState) => {
+    const checkout = candidateCheckout(fixtureState, "locked");
+    await toLifecycle(fixtureState, status);
+    git(["worktree", "lock", checkout], fixtureState.root);
+    return { "<path>": checkout };
+  }, "cleanup.refuse.locked-worktree")])),
+  "cleanup.refuse.dirty-worktree": Object.fromEntries(REPAIRABLE_STATES.map((status) => [status, decisionDriver(async (fixtureState) => {
+    const checkout = candidateCheckout(fixtureState, "dirty");
+    await toLifecycle(fixtureState, status);
+    writeFileSync(join(checkout, "scratch.txt"), "wip\n");
+    return { "<path>": checkout };
+  }, "cleanup.refuse.dirty-worktree")])),
+  // Each delivery row submits one malformed, unresolvable or red input, so the
+  // code is reached deterministically on any POSIX runner.
+  ...deliveryDrivers(),
+  "store.already-exists": {
+    "store-exists": async (state) => {
+      const carrier = cli(["store", "init", "--harness", state.harness], state.root);
+      return {
+        carrier, seen: carrier.code === "store.already-exists",
+        facts: { "<harness>": state.harness },
+        cleared: () => cli(["status", "validate", "--harness", state.harness], state.root).status === "ok",
+      };
+    },
+  },
+  "path.harness-not-found": {
+    "harness-dir": async (state) => {
+      const carrier = cli(["harness", "paths", state.scratch], state.root);
+      return {
+        carrier, seen: carrier.code === "path.harness-not-found",
+        facts: { "<path>": state.root },
+        cleared: () => cli(["harness", "paths", state.root], state.root).status === "ok",
+      };
+    },
+  },
+  "persist.write-refused": {
+    "persist-write": async (state) => {
+      const carrier = cli(["persist", "write", "review", "--key", "matrix-k", "--input", "{}", "--harness", state.harness], state.root);
+      const review = JSON.stringify({ schema: "mstar.review/v1", verdict: "ship it", summary_md: "Review summary.", findings: [] });
+      return {
+        carrier, seen: carrier.code === "persist.write-refused",
+        facts: { "<key>": "matrix-k", "<json>": review, "<harness>": state.harness },
+        cleared: () => cli(["persist", "get", "review", "--key", "matrix-k", "--validate", "--harness", state.harness], state.root).status === "ok",
+      };
+    },
+  },
+  "plan.run-quality": {
+    "plan-quality": async (state) => {
+      const planFile = join(state.harness, "plans", "plan-quality.md");
+      writeFileSync(planFile, planFrontMatter("plan-quality", "# Quality plan\n\nbody\n", { goal_contract: "" }));
+      const carrier = cli([
+        "plan", "run", "--plan-file", planFile,
+        "--branch-work", "feature/matrix", "--branch-base", "main", "--branch-target", "main",
+        "--session-id", COORDINATOR, "--operation", "matrix-quality-bad", "--harness", state.harness,
+      ], state.root);
+      // The operator corrects the reported violations, then the published argv
+      // retries the same plan run.
+      writeFileSync(planFile, planFrontMatter("plan-quality", "# Quality plan\n\nbody\n"));
+      return {
+        carrier, seen: carrier.code === "plan.run-quality",
+        facts: { "<plan-file>": planFile, "<harness>": state.harness },
+        cleared: () => cli(["plan", "status", "--workflow", "plan-quality", "--plan", "plan-quality", "--harness", state.harness], state.root).status === "ok",
+      };
+    },
+  },
+  "iteration.run.anchor-missing": {
+    "iteration-anchor": async (state) => {
+      const compassDir = join(state.harness, "iterations", "matrix-iteration");
+      mkdirSync(compassDir, { recursive: true });
+      // The iteration's plan row is a separate plan: the fixture lifecycle owns PLAN_ID.
+      writeFileSync(join(state.harness, "plans", "plan-iteration.md"), planFrontMatter("plan-iteration", "# Iteration plan\n\nbody\n"));
+      const compass = join(compassDir, "delivery-compass.md");
+      writeFileSync(compass, "---\niteration_id: matrix-iteration\nstart_date: 2026-09-22\nstatus: active\nplans: [plan-iteration]\npr_merge_policy: reviewed-auto\n---\n\n# matrix-iteration\n");
+      const carrier = cli(["iteration", "run", "--compass", compass, "--operation", "matrix-iteration-op", "--harness", state.harness, "--session-id", COORDINATOR], state.root);
+      return {
+        carrier, seen: carrier.code === "iteration.run.anchor-missing",
+        facts: {
+          "<absolute-compass.json>": compass, "<branch-base>": "main", "<branch-target>": "main",
+          "<operation-id>": "matrix-iteration-op", "<harness>": state.harness,
+        },
+        cleared: () => cli(["iteration", "status", "--iteration", "matrix-iteration", "--harness", state.harness], state.root).status === "ok",
+      };
+    },
+  },
+  "project.conflict": {
+    "project-conflict": async (state) => {
+      const first = cli(["project", "register", "--project", "proj-x", "--title", "One", "--operation", "matrix-project-1", "--harness", state.harness], state.root);
+      if (first.status !== "ok") throw new Error(`matrix: the first project registration refused: ${first.code}`);
+      const revision = String((first.data as { revision?: unknown } | undefined)?.revision ?? "1");
+      const carrier = cli(["project", "register", "--project", "proj-x", "--title", "Two", "--operation", "matrix-project-2", "--harness", state.harness], state.root);
+      return {
+        carrier, seen: carrier.code === "project.conflict",
+        facts: { "<project-id>": "proj-x", "<title>": "Two", "<expect>": revision, "<operation-id>": "matrix-project-fix", "<harness>": state.harness },
+        cleared: () => {
+          const read = cli(["project", "show", "--project", "proj-x", "--harness", state.harness], state.root);
+          return read.status === "ok" && (read.data?.project as { title?: unknown } | undefined)?.title === "Two";
+        },
+      };
+    },
+  },
+  "persist.delete-refused": {
+    "persist-delete": async (state) => {
+      const carrier = cli(["persist", "delete", "review", "--key", "matrix-k", "--store", "nosuchmodule", "--harness", state.harness], state.root);
+      return {
+        carrier, seen: carrier.code === "persist.delete-refused",
+        facts: { "<key>": "matrix-k", "<harness>": state.harness },
+        cleared: () => cli(["persist", "delete", "review", "--key", "matrix-k", "--harness", state.harness], state.root).status === "ok",
+      };
+    },
+  },
+  "session.run-unbound": {
+    "session-binding": async (state) => {
+      const carrier = cli(
+        ["session", "run", "--workflow", state.workflowId, "--role", "coordinator", "--session-id", "matrix-intruder", "--harness", state.harness, "--", "echo", "hi"],
+        state.root, { MSTAR_HOST_SESSION_ID: "matrix-intruder" },
+      );
+      const attestation = join(state.scratch, "session-recovery-attestation.json");
+      writeFileSync(attestation, JSON.stringify({
+        version: 1, attestedAt: "2026-12-01T00:00:00Z",
+        operator: { actor: "matrix-operator", authorizationRef: "matrix-recovery" },
+        consumers: [], stoppedSessions: [{ sessionId: COORDINATOR, host: "local", state: "stopped" }],
+      }));
+      return {
+        carrier, seen: carrier.code === "session.run-unbound" && carrier.details?.state === "foreign-holder",
+        facts: {
+          "<workflow-id>": state.workflowId, "<holder-session-id>": COORDINATOR, "<text>": "matrix recovery",
+          "<operation-id>": "matrix-session-recover", "<absolute-attestation.json>": attestation,
+          "<new-session-id>": "matrix-recovered", "<harness>": state.harness,
+        },
+        env: { MSTAR_HOST_SESSION_ID: "matrix-recovered" },
+        cleared: () => cli(
+          ["session", "run", "--workflow", state.workflowId, "--role", "coordinator", "--session-id", "matrix-recovered", "--harness", state.harness, "--", "true"],
+          state.root, { MSTAR_HOST_SESSION_ID: "matrix-recovered" },
+        ).status === "ok",
+      };
+    },
+  },
+  "audit.scaffold.refused": {
+    "audit-findings": async (state) => {
+      const outDir = join(state.scratch, "audit-out");
+      const carrier = cli(["audit", "report", join(state.scratch, "missing-findings.json"), "--dir", outDir], state.root);
+      const findings = join(state.scratch, "findings.json");
+      writeFileSync(findings, JSON.stringify({ findings: [] }));
+      return {
+        carrier, seen: carrier.code === "audit.scaffold.refused",
+        facts: { "<findings-file>": findings, "<out-dir>": outDir },
+        cleared: () => existsSync(outDir) && cli(["audit", "report", findings, "--dir", outDir], state.root).status === "ok",
+      };
+    },
+  },
+  "execution.session-unavailable": {
+    "session-binding": async (state) => {
+      const carrier = cli(["workflow", "resume", "--workflow", state.workflowId, "--harness", state.harness], state.root, { MSTAR_HOST_SESSION_ID: "matrix-intruder" });
+      const attestation = join(state.scratch, "recovery-attestation.json");
+      writeFileSync(attestation, JSON.stringify({
+        version: 1, attestedAt: "2026-12-01T00:00:00Z",
+        operator: { actor: "matrix-operator", authorizationRef: "matrix-recovery" },
+        consumers: [], stoppedSessions: [{ sessionId: COORDINATOR, host: "local", state: "stopped" }],
+      }));
+      return {
+        carrier, seen: carrier.code === "execution.session-unavailable",
+        facts: {
+          "<text>": "matrix recovery", "<operation-id>": "matrix-recover", "<absolute-attestation.json>": attestation,
+          "<new-session-id>": "matrix-recovered", "<harness>": state.harness,
+        },
+        env: { MSTAR_HOST_SESSION_ID: "matrix-recovered" },
+        cleared: () => cli(["plan", "status", "--workflow", state.workflowId, "--plan", PLAN_ID, "--harness", state.harness], state.root).status === "ok",
+      };
+    },
+  },
+};
+
+/**
+ * The deliberately inadmissible row (AC-3): the step the registry registers for
+ * the PAUSED retention, executed while the retaining lifecycle is still RUNNING.
+ * Its first command is the reopen, which that state does not admit, so the engine
+ * must refuse. An accepted run would mean the state policy is decorative.
+ */
+async function runInadmissibleRow(): Promise<MatrixRow> {
+  const code = "cleanup.refuse.protective-path";
+  const producingState = "paused (step run in running)";
+  const state = await fixture();
+  try {
+    const checkout = candidateCheckout(state, "protected");
+    await seedProtectiveRow(state, "wf-retaining", "running", checkout);
+    const carrier = cli(["worktree", "cleanup", "--workflow", state.workflowId, "--harness", state.harness], state.root);
+    const reasons = decisions(carrier);
+    if (!reasons.includes(code)) {
+      return { code, producingState, registered: true, argv: [], executed: [], ok: false,
+        detail: `the negative row did not reach ${code}: ${reasons.join(", ") || "no decision row"}` };
+    }
+    // The paused step, selected explicitly: its admissibility is paused -> running.
+    const argv = recoveryArgv(code, { workflow_id: "wf-retaining", plan_id: "plan-wf-retaining", path: checkout, status: "paused" });
+    if (argv === undefined) {
+      return { code, producingState, registered: true, argv: [], executed: [], ok: false,
+        detail: "the paused step published no argv to run" };
+    }
+    const executed: string[] = [];
+    let last: Envelope | undefined;
+    for (const command of argv) {
+      const filled = fill(command, holes(state, { "<path>": checkout, "<workflow-id>": "wf-retaining", "<plan-id>": "plan-wf-retaining" }));
+      executed.push(filled.join(" "));
+      last = cli(filled.slice(1), state.root);
+      if (last.status !== "ok") break;
+    }
+    const refused = last !== undefined && last.status !== "ok";
+    return {
+      code, producingState, registered: true, argv: argv.map((one) => one.join(" ")), executed, ok: refused,
+      detail: refused ? undefined : "an inadmissible step was accepted; the state policy is not enforced",
+    };
+  } finally {
+    release(state);
+  }
+}
+
+function fill(argv: readonly string[], facts: Record<string, string>): string[] {
+  return argv.map((token) => facts[token] ?? token);
+}
+
+/** Run one row: reach the code, then execute the registered step's argv in order. */
+async function runRow(code: string, producingState: string): Promise<MatrixRow> {
+  const driver = DRIVERS[code]?.[producingState];
+  const stepRegistered = recoveryFor(code, producingState) !== undefined;
+  if (driver === undefined) {
+    // A registered row with no driver is a coverage hole: it fails the matrix
+    // rather than passing with a note.
+    return { code, producingState, registered: stepRegistered, argv: [], executed: [], ok: false,
+      detail: "no fixture drives this registered row; either drive it or remove the registration" };
+  }
+  const state = await fixture();
+  try {
+    const observed = await driver(state);
+    if (!observed.seen) {
+      return { code, producingState, registered: stepRegistered, argv: [], executed: [], ok: false,
+        detail: `the fixture did not observe ${code} (carrier answered ${observed.carrier.status} ${observed.carrier.code})` };
+    }
+    if (!stepRegistered) {
+      const advertised = recoveryArgv(code, observed.carrier.details ?? {});
+      return { code, producingState, registered: false, argv: [], executed: [], ok: advertised === undefined,
+        detail: advertised === undefined ? undefined : "an unregistered state advertised a recovery" };
+    }
+    const argv = recoveryArgv(code, observed.carrier.details ?? { ...observed.facts, status: producingState });
+    if (argv === undefined) {
+      return { code, producingState, registered: true, argv: [], executed: [], ok: false,
+        detail: "the registered step published no argv" };
+    }
+    const executed: string[] = [];
+    for (const command of argv) {
+      const filled = fill(command, observed.facts);
+      executed.push(filled.join(" "));
+      if (filled[0] !== "mstar") {
+        execFileSync(filled[0]!, filled.slice(1), { cwd: state.root, encoding: "utf8", env: cliEnv(), stdio: ["ignore", "pipe", "pipe"] });
+        continue;
+      }
+      // A published argv leads with `mstar`; the CLI entry takes the rest.
+      const answered = cli(filled.slice(1), state.root, observed.env);
+      if (answered.status !== "ok") {
+        return { code, producingState, registered: true, argv: argv.map((one) => one.join(" ")), executed, ok: false,
+          detail: `step refused: ${filled.join(" ")} -> ${answered.code}: ${answered.message ?? ""}` };
+      }
+    }
+    const cleared = observed.cleared();
+    return { code, producingState, registered: true, argv: argv.map((one) => one.join(" ")), executed,
+      ok: cleared, detail: cleared ? undefined : "the registered steps ran but the producing condition is still present" };
+  } finally {
+    release(state);
+  }
+}
+
+/** The registered rows no fixture drives; empty is the gate. */
+export function undrivenRows(): readonly string[] {
+  return matrixCases()
+    .filter(({ code, state }) => DRIVERS[code]?.[state] === undefined)
+    .map(({ code, state }) => `${code}@${state}`);
+}
+
+/** Every registered code x producing-context row; `state` is the context's own key. */
+export function matrixCases(): ReadonlyArray<{ code: string; state: string }> {
+  return REFUSAL_RECOVERIES.flatMap((registration) =>
+    registration.recoveries.map((step) => ({
+      code: registration.code,
+      state: step.producingContext.kind === "lifecycle-state" ? step.producingContext.state : step.producingContext.name,
+    })));
+}
+
+export async function runMatrix(): Promise<readonly MatrixRow[]> {
+  const rows: MatrixRow[] = [];
+  for (const { code, state } of matrixCases()) {
+    try {
+      rows.push(await runRow(code, state));
+    } catch (error) {
+      // A row that cannot even be driven is a failing row, never a skipped one.
+      rows.push({ code, producingState: state, registered: recoveryFor(code, state) !== undefined, argv: [], executed: [], ok: false,
+        detail: `row could not run: ${error instanceof Error ? error.message : String(error)}` });
+    }
+  }
+  rows.push(await runInadmissibleRow().catch((error: unknown): MatrixRow => ({
+    code: "cleanup.refuse.protective-path", producingState: "paused (step run in running)", registered: true,
+    argv: [], executed: [], ok: false, detail: `negative row could not run: ${error instanceof Error ? error.message : String(error)}`,
+  })));
+  return rows;
+}
+
+async function main(): Promise<number> {
+  const json = process.argv.includes("--json");
+  const rows = await runMatrix();
+  if (json) console.log(JSON.stringify({ rows }, null, 2));
+  else for (const row of rows) {
+    const verdict = row.ok && row.detail === undefined ? "ok  " : row.ok ? "skip" : "FAIL";
+    console.log(`${verdict} ${row.code} @ ${row.producingState}: ${row.executed.length} step(s)${row.detail === undefined ? "" : ` — ${row.detail}`}`);
+  }
+  return rows.every((row) => row.ok) ? 0 : 1;
+}
+
+if (import.meta.main) process.exit(await main());

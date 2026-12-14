@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { CommandCommitState, CommandErrorCategory, CommandFailureFacts } from "@mstar-harness/engine/kernel";
 import type { CommandEnvelope } from "./types.js";
 import { owningSkillFor } from "./owning-skills.js";
+import { renderRecovery } from "./refusal-recovery.js";
 
 export type RefusalDiagnostic = Readonly<{
   path?: string;
@@ -152,9 +153,15 @@ export function withoutRetiredDetails(details: Record<string, unknown> | undefin
 export function refusalEnvelope(input: RefusalInput): CommandEnvelope<never> {
   const helpRoute = input.helpRoute ?? `mstar ${input.command.replaceAll(".", " ")} --help`;
   const skill = input.skill ?? owningSkillFor(input.command);
-  const recovery = input.recovery ?? (input.status === "usage"
-    ? `Run ${helpRoute} and correct the flagged input.${skill === undefined ? "" : ` Owning skill: ${skill}.`}`
-    : undefined);
+  // A covered code publishes the registry's own step: the registration is the
+  // recovery source, and the caller's sentence only survives for codes it does
+  // not cover.
+  // see packages/commands/src/refusal-recovery.ts (renderRecovery)
+  const recovery = (input.status === "refused" ? renderRecovery(input.code, input.details) : undefined)
+    ?? input.recovery
+    ?? (input.status === "usage"
+      ? `Run ${helpRoute} and correct the flagged input.${skill === undefined ? "" : ` Owning skill: ${skill}.`}`
+      : undefined);
   const { diagnostics, details, rejected, next } = input;
   const detailFields = withoutRetiredDetails(details);
   const summary = input.status === "usage" && diagnostics !== undefined && diagnostics.length > 1
