@@ -27,7 +27,7 @@ import path from "node:path";
 // every navigation suite; the scenarios below are unchanged by the move.
 import {
   cleanupFixture, envelope, fillHoles, fixtureStore, readTokens, registerFixtureWorkflow, runCli, sessionRef,
-} from "./fixture-navigation.test-support.js";
+} from "../test/support/fixture-navigation.js";
 import { getCommandDefinitions } from "@mstar-harness/commands";
 import { validateCommandOutcome } from "./mcp/outcome.js";
 import { PROBES as CORE_PROBES } from "./navigation-fixtures/fixture-matrix.test-support.js";

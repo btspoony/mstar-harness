@@ -13,7 +13,7 @@ import { getCommandDefinitions } from "@mstar-harness/commands";
 import type { CommandEnvelope } from "../../../commands/src/types.js";
 import { openStore } from "@mstar-harness/engine/kernel";
 import { createExecutionWorkflow, executionContextFor, readExecutionAuthority } from "@mstar-harness/engine/workflow";
-import { envelope, fillHoles, runCli } from "../fixture-navigation.test-support.js";
+import { envelope, fillHoles, runCli } from "../../test/support/fixture-navigation.js";
 import { defineGroupMatrix } from "../../test/support/navigation-group-matrix.js";
 import {
   PROBES as CORE_PROBES,

@@ -33,7 +33,7 @@ import {
   type CliResult,
   type Envelope,
   type Fixture,
-} from "../fixture-navigation.test-support.js";
+} from "../../test/support/fixture-navigation.js";
 import type { Fixture as MatrixFixture, Probe } from "./fixture-matrix.test-support.js";
 
 export const GROUP_IDS = [
