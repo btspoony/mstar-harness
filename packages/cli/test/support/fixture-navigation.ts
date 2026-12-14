@@ -13,13 +13,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { writeFixtureRepoId } from "../test/harness";
+import { writeFixtureRepoId } from "../harness";
 // The one shared plan renderer is a plain .mjs used by the bun-test suites; this
 // module is inside the CLI's tsc project, which types no test support.
 // @ts-expect-error -- untyped .mjs test support, resolved at runtime by bun.
-import { planFrontMatter } from "../test/support/plan-frontmatter.mjs";
+import { planFrontMatter } from "./plan-frontmatter.mjs";
 
-export const CLI_ENTRY = path.join(path.dirname(fileURLToPath(import.meta.url)), "index.ts");
+export const CLI_ENTRY = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "index.ts");
 
 export type CliResult = { status: number; stdout: string; stderr: string };
 
