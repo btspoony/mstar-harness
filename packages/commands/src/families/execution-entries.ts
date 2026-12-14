@@ -276,7 +276,7 @@ const workflowCloseInput = z.object({
 
 const workflowCleanupInput = z.object({
   workflow: z.string().min(1).optional(),
-  reason: z.string().min(1),
+  reason: z.string().min(1).refine((value) => value.trim() !== "", "must be a non-empty string"),
   harness: z.string().optional(),
   operation: z.string().min(1).optional(),
 }).strict();
