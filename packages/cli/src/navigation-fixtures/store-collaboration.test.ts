@@ -174,6 +174,8 @@ type NavigationFixture = Readonly<{
   workflowId: string;
   run(args: readonly string[]): CliResult;
   cleanup(): void;
+  /* The operands a recovery must name for this fixture's own store. */
+  recoveryFacts(kind?: string): Record<string, string>;
 }>;
 
 function fillHolesFixture(fixture: NavigationFixture): Fixture {
@@ -183,6 +185,28 @@ function fillHolesFixture(fixture: NavigationFixture): Fixture {
     harness: fixture.harness,
     planFile: fixture.planFile,
     workflowId: fixture.workflowId,
+  };
+}
+
+/**
+ * The operands a recovery must name for THIS fixture. A local fixture whose
+ * binding was deleted still has a live authority, and its id is readable from
+ * the store it owns — so the adoption retry names the generation that exists
+ * instead of a token.
+ */
+function localRecoveryFacts(fixture: Pick<NavigationFixture, "root" | "harness">): Record<string, string> {
+  // A probe may delete the binding, so the generation is read from the binding
+  // the fixture published at build time — the store it actually owns.
+  let id: string | undefined;
+  try {
+    const binding = JSON.parse(readFileSync(path.join(fixture.harness, "collaboration-binding.json"), "utf8")) as { storeId?: unknown };
+    if (typeof binding.storeId === "string" && binding.storeId !== "") id = binding.storeId;
+  } catch { /* a fixture without a published binding names no generation */ }
+  return {
+    "<harness>": fixture.harness,
+    "<path>": fixture.root,
+    "<new-harness>": path.join(fixture.root, ".mstar-fresh"),
+    ...(id === undefined ? {} : { "<store-id>": id }),
   };
 }
 
@@ -204,7 +228,7 @@ function proveOutcome(
     // The corrected operands this fixture can actually produce: a recovery names
     // the state it wants repaired, and only the probe knows the valid document,
     // store generation or destination for that state.
-    slots?: Record<string, string>;
+    slots?: Record<string, string> | ((argv: readonly string[]) => Record<string, string>);
   }> = {},
 ): Envelope {
   const result = fixture.run(args);
@@ -232,8 +256,9 @@ function proveOutcome(
       }
       // Resolve this argv from the fixture's own facts, then run it; a nested
       // continuation is resolved the same way.
-      const fill = (one: readonly string[]): string[] =>
-        fillHoles(one, fillHolesFixture(fixture), options.slots);
+      const slots = options.slots;
+      const fill = (one: readonly string[]): string[] => fillHoles(one, fillHolesFixture(fixture),
+        typeof slots === "function" ? slots(one) : slots);
       assertContinuationsOk(fill(argv), (one) => envelope(fixture.run(fill(one)).stdout) as {
         status: string; code: string; message?: string; next?: string[][];
       });
@@ -270,6 +295,12 @@ function makeLocalFixture(prefix: string): NavigationFixture {
     planFile: base.planFile,
     workflowId: base.workflowId,
     run: (args) => withHome(home, () => runCli(args, base.root)),
+    // The id is captured while the binding exists, so a probe that deletes it
+    // still names the live generation its recovery must adopt.
+    recoveryFacts: (() => {
+      const facts = localRecoveryFacts(base);
+      return () => facts;
+    })(),
     cleanup: () => {
       cleanupFixture(base);
       rmSync(home, { recursive: true, force: true });
@@ -295,6 +326,7 @@ function makeEmptyLocalFixture(prefix: string): NavigationFixture {
     planFile,
     workflowId: "plan",
     run: (args) => withHome(home, () => runCli(args, root)),
+    recoveryFacts: () => localRecoveryFacts({ root, harness }),
     cleanup: () => {
       rmSync(root, { recursive: true, force: true });
       rmSync(home, { recursive: true, force: true });
@@ -545,6 +577,18 @@ function makeIssueSyncFixture(prefix: string): NavigationFixture {
   return fixture;
 }
 
+/**
+ * The document a recovery's `--input` must carry, read from the verb the
+ * recovery itself publishes: `observe` takes an observation, `adopt-issue` an
+ * adoption, the outbox receipt verbs a receipt, and everything else a bind.
+ */
+function recoveryDocumentKind(argv: readonly string[]): "bind" | "observe" | "adopt" | "receipt" {
+  if (argv.includes("observe")) return "observe";
+  if (argv.includes("adopt-issue")) return "adopt";
+  if (argv.includes("outbox-receipt") || argv.includes("outbox-reconcile")) return "receipt";
+  return "bind";
+}
+
 type RemoteFixture = NavigationFixture & {
   repo: string;
   bare: string;
@@ -555,7 +599,7 @@ type RemoteFixture = NavigationFixture & {
   remote(args: readonly string[]): CliResult;
   writeJson(name: string, value: unknown): string;
   /* The operands a recovery for THIS fixture must name to be lawful. */
-  recoveryFacts(): Record<string, string>;
+  recoveryFacts(kind?: "bind" | "observe" | "adopt" | "receipt"): Record<string, string>;
   bindSetup(): void;
   observeSetup(expectRevision?: number): Envelope;
 };
@@ -639,15 +683,30 @@ function makeRemoteFixture(prefix: string, options: { publish?: boolean } = {}):
     root, harness, home, scratch: repo, planFile: path.join(harness, "plan.md"), workflowId: "plan",
     repo, bare, commit, generation, scope, check, run, writeJson,
     remote: (args) => run(["store", "collaboration", "remote", ...args]),
-    recoveryFacts: () => {
-      const bind = writeJson("recovery-bind", { version: 1, selectorCommit: commit, generation, checks: [check] });
-      const binding = JSON.parse(readFileSync(path.join(harness, "collaboration-binding.json"), "utf8")) as { storeId?: unknown };
+    // A recovery's `--input` names the document THAT repair consumes, so the probe
+    // states which one it is; each is built from this fixture's own real facts.
+    recoveryFacts: (kind = "bind") => {
+      const binding = (() => {
+        try {
+          return JSON.parse(readFileSync(path.join(harness, "collaboration-binding.json"), "utf8")) as { storeId?: unknown };
+        } catch { return {} as { storeId?: unknown }; }
+      })();
+      const document = ((): unknown => {
+        if (kind === "bind") return { version: 1, selectorCommit: commit, generation, checks: [check] };
+        if (kind === "observe") {
+          return { version: 1, selectorCommit: commit, generation, check, expectRevision: 0, snapshot: snapshot() };
+        }
+        if (kind === "adopt") return ADOPTION_DOCUMENT(new Date(Date.now() - 10_000).toISOString());
+        const permit = enqueueAndDispatch(fixture, randomUUID());
+        return receiptDocument(fixture, permit, { kind: "unconfirmed", reason: "no-response" });
+      })();
       return {
-        "<input>": bind,
+        "<input>": writeJson(`recovery-${kind}`, document),
         "<harness>": harness,
         "<store-id>": typeof binding.storeId === "string" ? binding.storeId : "",
         "<project-id>": REMOTE_IDS.projectId,
         "<provider-issue-id>": REMOTE_IDS.providerIssueId,
+        "<operation-id>": randomUUID(),
       };
     },
     bindSetup: () => {
@@ -863,7 +922,7 @@ const PROOFS: readonly CommandProof[] = [
         rmSync(path.join(fixture.harness, "collaboration-binding.json"), { force: true });
         proveOutcome(fixture, "store.upgrade", [
           "store", "upgrade", "--operator", "fixture-operator", "--harness", fixture.harness,
-        ], "refused", { code: "collaboration.stale-binding" });
+        ], "refused", { slots: fixture.recoveryFacts(), code: "collaboration.stale-binding" });
       } finally {
         fixture.cleanup();
       }
@@ -1055,7 +1114,7 @@ const PROOFS: readonly CommandProof[] = [
       try {
         proveOutcome(fixture, "store.collaboration.plan", [
           "store", "collaboration", "plan", "--harness", fixture.harness,
-        ], "refused", { code: "collaboration.cutover-required" });
+        ], "refused", { slots: fixture.recoveryFacts(), code: "collaboration.cutover-required" });
       } finally {
         fixture.cleanup();
       }
@@ -1091,7 +1150,7 @@ const PROOFS: readonly CommandProof[] = [
         writeJsonFile(manifest, document);
         proveOutcome(fixture, "store.collaboration.apply", [
           "store", "collaboration", "apply", "--harness", fixture.harness, "--manifest", manifest,
-        ], "refused");
+        ], "refused", { slots: fixture.recoveryFacts() });
       } finally {
         fixture.cleanup();
       }
@@ -1196,7 +1255,7 @@ const PROOFS: readonly CommandProof[] = [
           "--backup", tamperedPath,
           "--operator", "fixture-operator",
           "--attestation", attestation,
-        ], "refused");
+        ], "refused", { slots: fixture.recoveryFacts() });
       } finally {
         fixture.cleanup();
       }
@@ -1318,7 +1377,7 @@ const PROOFS: readonly CommandProof[] = [
       try {
         proveOutcome(fixture, "store.collaboration.remote.status", [
           "store", "collaboration", "remote", "status", "--harness", fixture.harness,
-        ], "refused", { slots: fixture.recoveryFacts() });
+        ], "refused", { slots: (argv) => fixture.recoveryFacts(recoveryDocumentKind(argv)) });
       } finally {
         fixture.cleanup();
       }
@@ -1347,7 +1406,7 @@ const PROOFS: readonly CommandProof[] = [
         });
         proveOutcome(fixture, "store.collaboration.remote.bind", [
           "store", "collaboration", "remote", "bind", "--harness", fixture.harness, "--input", input,
-        ], "refused", { slots: fixture.recoveryFacts() });
+        ], "refused", { slots: (argv) => fixture.recoveryFacts(recoveryDocumentKind(argv)) });
       } finally {
         fixture.cleanup();
       }
@@ -1399,7 +1458,7 @@ const PROOFS: readonly CommandProof[] = [
         });
         proveOutcome(fixture, "store.collaboration.remote.observe", [
           "store", "collaboration", "remote", "observe", "--harness", fixture.harness, "--input", input,
-        ], "refused", { code: "remote.denied", slots: fixture.recoveryFacts() });
+        ], "refused", { code: "remote.denied", slots: (argv) => fixture.recoveryFacts(recoveryDocumentKind(argv)) });
       } finally {
         fixture.cleanup();
       }
@@ -1435,7 +1494,7 @@ const PROOFS: readonly CommandProof[] = [
           "--issue", "88888888-8888-4888-8888-888888888888",
           "--operation", randomUUID(),
           "--input", input,
-        ], "refused", { slots: fixture.recoveryFacts() });
+        ], "refused", { slots: (argv) => fixture.recoveryFacts(recoveryDocumentKind(argv)) });
       } finally {
         fixture.cleanup();
       }
@@ -1474,7 +1533,7 @@ const PROOFS: readonly CommandProof[] = [
           "--project", REMOTE_IDS.projectId,
           "--input", changed,
           "--from", "0",
-        ], "refused", { code: "remote.input-invalid", slots: remote.recoveryFacts() });
+        ], "refused", { code: "remote.input-invalid", slots: (argv) => remote.recoveryFacts(recoveryDocumentKind(argv)) });
       } finally {
         remote.cleanup();
         local.cleanup();
@@ -1513,7 +1572,7 @@ const PROOFS: readonly CommandProof[] = [
           "store", "collaboration", "remote", "migrate-dispatch",
           "--harness", remote.harness,
           "--operation", randomUUID(),
-        ], "refused", { slots: remote.recoveryFacts() });
+        ], "refused", { slots: (argv) => remote.recoveryFacts(recoveryDocumentKind(argv)) });
       } finally {
         remote.cleanup();
       }
@@ -1625,7 +1684,7 @@ const PROOFS: readonly CommandProof[] = [
           "store", "collaboration", "remote", "migrate-receipt",
           "--harness", remote.harness,
           "--input", input,
-        ], "refused", { slots: remote.recoveryFacts() });
+        ], "refused", { slots: (argv) => remote.recoveryFacts(recoveryDocumentKind(argv)) });
       } finally {
         remote.cleanup();
         local.cleanup();
@@ -1661,7 +1720,7 @@ const PROOFS: readonly CommandProof[] = [
           "store", "collaboration", "remote", "outbox-pending",
           "--harness", fixture.harness,
           "--project", "other-project",
-        ], "refused", { slots: fixture.recoveryFacts() });
+        ], "refused", { slots: (argv) => fixture.recoveryFacts(recoveryDocumentKind(argv)) });
       } finally {
         fixture.cleanup();
       }
@@ -1690,7 +1749,7 @@ const PROOFS: readonly CommandProof[] = [
           "store", "collaboration", "remote", "outbox-show",
           "--harness", fixture.harness,
           "--operation", randomUUID(),
-        ], "refused", { code: "remote.intent-not-found", slots: fixture.recoveryFacts() });
+        ], "refused", { code: "remote.intent-not-found", slots: (argv) => fixture.recoveryFacts(recoveryDocumentKind(argv)) });
       } finally {
         fixture.cleanup();
       }
@@ -1719,7 +1778,7 @@ const PROOFS: readonly CommandProof[] = [
           "store", "collaboration", "remote", "outbox-dispatch",
           "--harness", fixture.harness,
           "--operation", randomUUID(),
-        ], "refused", { code: "remote.intent-not-found", slots: fixture.recoveryFacts() });
+        ], "refused", { code: "remote.intent-not-found", slots: (argv) => fixture.recoveryFacts(recoveryDocumentKind(argv)) });
       } finally {
         fixture.cleanup();
       }
@@ -1757,7 +1816,7 @@ const PROOFS: readonly CommandProof[] = [
           "store", "collaboration", "remote", "outbox-receipt",
           "--harness", fixture.harness,
           "--input", input,
-        ], "refused", { slots: fixture.recoveryFacts() });
+        ], "refused", { slots: (argv) => fixture.recoveryFacts(recoveryDocumentKind(argv)) });
       } finally {
         fixture.cleanup();
       }
@@ -1803,7 +1862,7 @@ const PROOFS: readonly CommandProof[] = [
           "store", "collaboration", "remote", "outbox-reconcile",
           "--harness", fixture.harness,
           "--input", input,
-        ], "refused", { code: "remote.dispatch-refused", slots: fixture.recoveryFacts() });
+        ], "refused", { code: "remote.dispatch-refused", slots: (argv) => fixture.recoveryFacts(recoveryDocumentKind(argv)) });
       } finally {
         fixture.cleanup();
       }
@@ -1875,7 +1934,7 @@ const PROOFS: readonly CommandProof[] = [
           "--harness", fixture.harness,
           "--operation", operation,
           "--input", resolutionInput,
-        ], "refused", { code: "remote.operation-conflict", slots: fixture.recoveryFacts() });
+        ], "refused", { code: "remote.operation-conflict", slots: (argv) => fixture.recoveryFacts(recoveryDocumentKind(argv)) });
       } finally {
         fixture.cleanup();
       }
@@ -1906,7 +1965,7 @@ const PROOFS: readonly CommandProof[] = [
           "--harness", fixture.harness,
           "--operation", randomUUID(),
           "--reason", "fixture abandonment",
-        ], "refused", { slots: fixture.recoveryFacts() });
+        ], "refused", { slots: (argv) => fixture.recoveryFacts(recoveryDocumentKind(argv)) });
       } finally {
         fixture.cleanup();
       }

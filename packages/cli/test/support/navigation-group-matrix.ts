@@ -70,9 +70,9 @@ function executeNext(f: Fixture, argv: readonly string[]): void {
  * reached `ok`.
  */
 function ownsOperands(f: Fixture, argv: readonly string[]): boolean {
+  const owned = [f.root, f.harness, f.scratch];
   return argv.every((token) => !token.startsWith("/")
-    || token === f.root || token === f.harness
-    || token.startsWith(`${f.root}/`) || token.startsWith(`${f.harness}/`));
+    || owned.some((base) => token === base || token.startsWith(`${base}/`)));
 }
 
 /** Register a fail-closed fixture matrix for one group; every id needs both ok and refused probes. */
