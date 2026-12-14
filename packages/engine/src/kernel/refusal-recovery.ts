@@ -258,6 +258,11 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // same scaffold with the corrected findings file.
   // see packages/commands/src/families/audit.impl.ts (executeAudit scaffold)
   sharedGuard("audit.scaffold.refused", "packages/commands/src/families/audit.impl.ts", "audit-findings", "audit.scaffold"),
+  // A cleanup blocker outside the planned retention reasons (for example the
+  // invocation's repository cannot resolve its main worktree): the repair is the
+  // same cleanup from the repository the message names.
+  // see packages/commands/src/families/process.ts (cleanupRefused)
+  sharedGuard("worktree.cleanup.refused", "packages/commands/src/families/process.ts", "cleanup-apply", "worktree.cleanup"),
 ];
 
 /*
