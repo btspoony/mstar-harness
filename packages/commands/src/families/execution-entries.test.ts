@@ -532,6 +532,7 @@ describe("workflow.status is the leaf-readable workflow read", () => {
     expect(codes).toContain("PHASE6_ROOT_ENTRY_PRESENT");
     expect(codes).toContain("PHASE6_NOT_TERMINAL");
     expect((details.violations ?? []).every((entry) => typeof entry.severity === "string" && typeof entry.message === "string")).toBe(true);
+    if (checked.status === "ok") throw new Error("expected workflow.close-check-failed refusal");
     expect(checked.message).toContain("PHASE6_ROOT_ENTRY_PRESENT");
     const next = checked.next ?? [];
     expect(next.some((argv) => argv.join(" ") === `mstar workflow close --workflow ${PLAN} --reason <text> --harness ${world.harness}`)).toBe(true);
@@ -556,6 +557,7 @@ describe("workflow.status is the leaf-readable workflow read", () => {
     await runPlan(world);
     const checked = await executeCommand("workflow.status", { workflow: PLAN, plan: PLAN, closeCheck: true, harness: world.harness }, { ...context(false), cwd: world.base });
     expect(checked).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    if (checked.status === "ok") throw new Error("expected command.invalid-input usage");
     expect(checked.message).toContain("--close-check");
   });
 });
