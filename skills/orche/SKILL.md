@@ -7,8 +7,8 @@ description: "Pure coordination between agent sessions: resolve the host's agent
 
 ## Entry
 
-- Mode: `direct · coordination`; View: none; Exit: communication report. One seat. **Communication only.**
-- Authority: resolve an address, send one message, read the answer, keep memory. The carrier's skill, `--help` or schema gives exact commands. No plan, Assignment, Done, approval, tracked edit or commit.
+- Mode: `direct · coordination`; View: none; Exit: communication report. One seat.
+- Authority: **Communication only.** resolve an address, send one message, read the answer, keep memory. The carrier's skill, `--help` or schema gives exact commands. No plan, Assignment, Done, approval, tracked edit or commit.
 - Escalation: implementation, planning, approval or lifecycle state routes to the owning `pm` session or the user; `orche` never absorbs it.
 - Closure: `skill=orche; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host; memory=relevant-only; references/omp.md=host-omp; references/herdr-core.md=host-herdr-core; references/dsh.md=host-dsh; references/report.md=report`
 
