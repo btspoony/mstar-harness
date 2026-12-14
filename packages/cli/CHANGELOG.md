@@ -6,6 +6,22 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-alpha.3] - 2026-12-14
+
+### Fixed
+
+- Applied the recorded per-table discard set: workflow cleanup/discard now also deletes the workflow-keyed `dsh_ledger_events`, `dsh_accepted_identities` and `dsh_scan_bounds` host-state rows plus the `projection_plans`/`projection_leases` read projections, and deletes only `prepared` `execution_collaboration_intents` rows — `confirmed`/`declined` rows stay as cross-authority replay history, stated in `store-authority.md`.
+- Recorded why terminal delivery repair needs no activation attestation: the repair ends no lifecycle, so an `ActivationAttestation` here would publish an empty stop list as though it had; the operation receipt plus the coordinator identity and positive header revision CAS are the provenance, and the unit suite asserts no attestation path is resolved.
+- Replaced the prose help-copy assertions on `workflow.resume`/`workflow.cleanup`/`workflow.evidence` with flag and schema behaviour checks, so the close suite no longer pins user-facing wording.
+- Derived each disposed session's attestation `host` from the caller's own identity source, recording `unknown` for a historical row instead of hard-coding `local`.
+- `discarded.receipts` is now the change count of the pruning delete itself, removing the redundant pre-delete `count(*)` scan over unindexed `execution_operations`.
+- A `workflow.discard-not-terminal` refusal for an already-terminal header that still holds an ACTIVE `execution_registry` row now names replaying that outcome's own close as the runnable next step; a non-terminal header keeps the lifecycle close.
+- `mstar workflow cleanup --reason` rejects a whitespace-only value as a usage error (exit 2, `command.invalid-input`) while a real justification still validates.
+
+- Version alignment with harness **6.0.0-alpha.3**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-alpha.3**.
+
 ## [6.0.0-alpha.2] - 2026-12-14
 
 - Version alignment with harness **6.0.0-alpha.2**.

@@ -6,6 +6,48 @@
 
 ## [Unreleased]
 
+## [6.0.0-alpha.3] - 2026-12-14
+
+### Added
+
+- 提交本仓库自己生成的 **`corpus-discovery` seed**：在 `da395f99` 的临时 detached clone 中运行 `mstar harness init`，只把生成的 `.agents/skills/corpus-discovery/SKILL.md` 复制回来，仓库因此自己践行它发布的读侧检索契约。该 seed 作为普通 Git 文件跟踪、位于 `.mstar/` 之外，且 `writeIfAbsent` 保证后续 scaffold 不会覆盖它。
+- 新增**不依赖插件的 `corpus-discovery` 检索技能**：scaffold 现在通过 `writeIfAbsent` 在仓库主 worktree 根写入 `.agents/skills/corpus-discovery/SKILL.md`，因此没有安装 Morning Star 的仓库也能让编码 agent 用纯文件与 Git 读取定位并应用其 knowledge、specs、ADR 与 `CONCEPTS.md` 内容。正文为静态文本、识别 `.mstarc`、限制在 40–60 行且小于 2.5 KB，并且只做检索——不依赖 CLI、store 或插件，也不复制任何书写 schema 或模板。
+- 在 `docs/specs/architecture/document-corpus.md` 记录该 seeded 读侧契约、非书写边界与证据有界的宿主支持；`mstar-knowledge` Capture 的 Discoverability 步骤把 seeded 技能视为额外的免插件可读路径——仅当活跃宿主已观察到项目 `.agents/skills` 加载时才满足，否则仍在用户同意下提议最小 root 指令指针。
+- 在 `store-authority.md` 敲定**按 workflow 的 coordinator 席位**：`execution_sessions` 按 `workflow_id` 独占，`bindExecutionSession` 以信封码 `execution.session-unavailable` 拒绝并把记录的席位原因放在 `details.recoveryFacts`（有记录持有者时同时给出其身份与 epoch），不需要席位的活走 `direct` 模式（`mstar roles direct --role <role-id>`）。同时写明实际 SQLite 并发契约（按调用方 `busy_timeout`、WAL 前代际检查、WAL/`synchronous=FULL`/`foreign_keys=ON`、`BEGIN IMMEDIATE`），并记录 `mstar worktree verify --control-clean` 是忽略 `.mstar/**` 与 linked checkout 改动的仓库级 main-worktree 判定。
+- 在 `mstar-host/references/host-quirks.md` 与 `docs/specs/architecture/overview.md` 的宿主层中记录**各宿主 headless 面与其断言命令**（`omp`、`opencode`、`codex`）：不存在单独的 headless 入口路径，会话用 `mstar doctor --target <host>`、`mstar host skill-root --host <host> --skill <name>` 与 `mstar roles direct --role <id> --host <host>` 断言已安装的面，print-mode 实际加载明确标注为未验证。
+- 在 `mstar-dispatch-gates` 发布 **leaf 可执行命令契约**：无 coordinator 席位的 leaf 可执行全集减去 `isSeatDefinition` 集，因此 `workflow-note.append` 刻意 CLI 放行、MCP/dsh 拒绝；该契约由命令语料测试钉住，新增 coordinator 动词不会悄悄进入 leaf 可达集。
+- omp 插件 doctor 的 `SKILL_SMOKE` 对齐已发布的 `drt` 入口技能；受治理文档（`packages/omp/README.md`、`skills/mstar-host/references/host-quirks.md`、`INSTALL.md`）中的标量宿主版本改为指向对应 `package.json` manifest 的引用。
+- 为三个受治理的书面文档面新增**版本钉住规则** `lint.specs.version-pin`、`lint.adr.version-pin` 与 `lint.markdown.version-pin`：叙述性文档应指向持有该版本的 manifest（`package.json#engines`、`rust-toolchain.toml` / `Cargo.toml#rust-version`、`go.mod`、`pyproject.toml`），而不是复制精确版本、caret/tilde 区间、发布线、已解析补丁版本或工具链下限。仅归档 ADR 历史（`archived-adr`）与带 `version-pin-exempt: observed-environment` 标记的文档豁免，且两者都以提示形式上报而非静默丢弃。四类上下文刻意排除——`§`/条款引用、标准自身编号（`WCAG`、`RFC`、`ISO`）、手工编号标题的首个编号、以及文档自身的 `version` 字段——精度来自上下文识别而非放宽基线。规则复用既有 ADR、specs、Markdown 单遍扫描，不新增第二遍遍历。
+- 新增显式遗留迁移集 `scripts/version-pin-baseline.json`：每条既有声明一行 `{ file, line, claim, category }`，按仓库相对文件、声明文本与类别匹配。行号只记录不作身份，因此句子移位仍保留状态，而声明改动即视为新增；同一文档重复自身已记录的声明文本会被放行，这是不以行号作身份的既定代价。lint 把这些行报为 `version-pin-migration` 提示并放行，集合之外的声明仍失败。迁移一条声明就在同一次变更里删掉对应行，因此集合只会收缩——绝不静默赦免。
+- 在 CI 中接入**纯文档语料 lint** 步骤，通过 workspace CLI 运行 `adr`、`specs` 与 `markdown`（不使用已发布的 npm 版本，也不新增 Rust 或产物构建）。`markdown` 分支只接受一个目录，因此 CI 分别运行 `docs`、`skills` 与 `packages`；根目录单文件（`README.md`、`INSTALL.md`、`AGENTS.md`、`DESIGN.md`）不在门禁内，其基线行作为有据可查的审计快照。并在 `mstar-doc-corpus`、`mstar-use-cli/references/checks-and-lints.md`、`docs/specs/architecture/document-corpus.md` 与 `docs/reusable-lint-workflow.md` 中记录规则码、豁免类别与迁移姿态（含消费方 `checks: adr,specs,markdown` 用法）。
+
+### Changed
+
+- 在 `skills/mstar-branch-worktree/references/worktree-cleanup.md` 记录**检出生命周期**：source、review、final-tree、fix、propagation、delivery、close 七类检出的创建者/记录归属/阶段触发/存活期/恢复口径清单，并把 K/P/R 职责映射写清为映射，而不是新的分支前缀。
+- 同一 reference 记录**公开调用与其边界**——`mstar worktree register` 的记录/reactivate/释放、`mstar plan prepare --protect-worktree-path` / `--unprotect-worktree-path`、`mstar worktree cleanup`——连同正常循环检查点、撤回/恢复顺序、recorded-checkout 保留规则 4 及其机器码，以及操作者必知的五条限制。把不存在的 `cleanup.refuse.facts-changed` 引用替换为实际发布的 `worktree.cleanup.refused` 过期租约拒绝，并让 `mstar-iteration`、`mstar-branch-worktree` 的 call site 指回这个唯一正文。
+- 将 `@deepseek-ai/dsh-*` peer 与 devDependency 通道从 `0.3.0-rc.1` 升到 `0.3.0-rc.2`，根 `package.json` 的 `@deepseek-ai/dsh-client-ui-plugin-manager` override 同步到 `0.3.0-rc.2`；cordis（`~4.2.0`）与 schemastery（`^3.20.0`）本次不变。
+- `dsh-llm-fallbacks` 两处 pin（`packages/dsh` devDependency 与 CLI `mstar.dshLlmFallbacks`）保持 `0.9.0`，其已发布 peer 范围 `^0.3.0-rc.1` 接受 `0.3.0-rc.2`。
+- rc.2 的 CUA bundle 退役、新增 `cua-mcp` profile 与 `agent-loop.agents` 放宽均不触达本包，无需源码或测试组合适配。
+
+### Fixed
+
+- 按已记录的逐表清单执行 discard：workflow cleanup/discard 现在同时删除 workflow 键下的 `dsh_ledger_events`、`dsh_accepted_identities`、`dsh_scan_bounds` 主机态行以及 `projection_plans`/`projection_leases` 读投影，并且只删 `prepared` 状态的 `execution_collaboration_intents` 行——`confirmed`/`declined` 行保留为跨授权重放历史，已在 `store-authority.md` 写明。
+- 记录终态交付修复为何不需要激活证明：该修复不结束任何生命周期，在这里写 `ActivationAttestation` 会把空停机列表当成真的停过；来源由操作回执、coordinator 身份与正的头版本 CAS 共同构成，单元测试断言不解析任何证明路径。
+- 把 `workflow.resume`/`workflow.cleanup`/`workflow.evidence` 中复述帮助文案的断言换成 flag 与 schema 行为断言，close 套件不再钉住面向用户的措辞。
+- 被清理会话的证明 `host` 改为从调用方自身身份来源推导，历史行记录 `unknown`，不再硬编码 `local`。
+- `discarded.receipts` 改为取清理删除本身的影响行数，去掉对无索引 `execution_operations` 的一次多余删除前 `count(*)` 扫描。
+- 对已进入终态、但仍留有 ACTIVE `execution_registry` 行的 header，`workflow.discard-not-terminal` 拒绝现在给出「重放该终态自身的 close」作为可执行的下一步；非终态 header 仍指向生命周期 close。
+- `mstar workflow cleanup --reason` 对纯空白值按用法错误处理（exit 2，`command.invalid-input`），真实理由仍正常通过。
+- 单个无法读取的语料文档不再让 dashboard 的 workflow 与 iteration 视图整体拒绝：发现阶段把失败隔离到该文档自身，iteration 列表照常返回其余条目，只有指向该文档的详情页报告 `store.read-corpus-unavailable`。workflow 列表由投影支撑，因此继续返回其保留的 `stale` 代际——从未发布过时则返回不带行的 `unavailable`——而不是拒绝。`overview` 与 `runtime` 仍然完全不读取文档，`documentToken` 覆盖存活文档并包含每处隔离失败的一条指纹。
+
+### Removed
+
+- 删除 `packages/ui` 测试树中 `--noUnusedLocals --noUnusedParameters` 仍报告的死绑定：`src/screens/landing.test.tsx` 与 `src/view-model/screens.test.ts` 中从未读取的 `iteration` fixture 辅助函数（连同其 `IterationDTO` 导入），以及 `primitives.test.tsx` 视口配色规则中未使用的逐组件循环变量——该规则现在对唯一一张生成的组件样式表断言一次。未改任何生产代码、公开导出或原有覆盖行为。
+
+### 版本对齐
+
+- 提升 monorepo 根、`@mstar-harness/opencode`、`@mstar-harness/opencode-v2`、`@mstar-harness/cli`、`@mstar-harness/engine`、`@mstar-harness/dsh`、Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode 插件清单、便携式 Agent Plugins 清单及三份 marketplace 清单：**→ 6.0.0-alpha.3**。
+
 ## [6.0.0-alpha.2] - 2026-12-14
 
 ### Breaking

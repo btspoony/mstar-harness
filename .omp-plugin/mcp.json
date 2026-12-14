@@ -2,7 +2,7 @@
   "mcpServers": {
     "morning-star": {
       "command": "npx",
-      "args": ["-y", "@mstar-harness/cli@6.0.0-alpha.2", "mcp", "--trust-caller-session-id"]
+      "args": ["-y", "@mstar-harness/cli@6.0.0-alpha.3", "mcp", "--trust-caller-session-id"]
     }
   }
 }

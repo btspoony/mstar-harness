@@ -6,6 +6,18 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-alpha.3] - 2026-12-14
+
+### Changed
+
+- Upgraded the `@deepseek-ai/dsh-*` peer and devDependency corridor from `0.3.0-rc.1` to `0.3.0-rc.2`, and the root `@deepseek-ai/dsh-client-ui-plugin-manager` override to `0.3.0-rc.2`. Cordis (`~4.2.0`) and schemastery (`^3.20.0`) are unchanged by this release.
+- Kept both `dsh-llm-fallbacks` pins — `packages/dsh` devDependency and the CLI `mstar.dshLlmFallbacks` — at `0.9.0`; its published peer range `^0.3.0-rc.1` accepts `0.3.0-rc.2`.
+- The rc.2 CUA bundle retirement, the new `cua-mcp` profile, and the `agent-loop.agents` relaxation do not reach this package; no source or test-composition adaptation was required.
+
+- Version alignment with harness **6.0.0-alpha.3**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-alpha.3**.
+
 ## [6.0.0-alpha.2] - 2026-12-14
 
 - Version alignment with harness **6.0.0-alpha.2**.

@@ -6,6 +6,19 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-alpha.3] - 2026-12-14
+
+### Added
+
+- Settled the **per-workflow coordinator seat** in `store-authority.md`: `execution_sessions` is exclusive per `workflow_id`, and `bindExecutionSession` refuses with envelope `execution.session-unavailable` carrying the recorded seat cause in `details.recoveryFacts` — naming the recorded holder and its epoch where one exists — with `direct` mode (`mstar roles direct --role <role-id>`) as the fallback for work needing no seat. Stated the shipped SQLite concurrency contract (caller-honoured `busy_timeout`, pre-WAL generation check, WAL/`synchronous=FULL`/`foreign_keys=ON`, `BEGIN IMMEDIATE`) and documented `mstar worktree verify --control-clean` as a repository-global main-worktree verdict that ignores `.mstar/**` and any linked-checkout work.
+- Documented the **headless surface and its assertion commands** per host (`omp`, `opencode`, `codex`) in `mstar-host/references/host-quirks.md` and the host-surface layer of `docs/specs/architecture/overview.md`: there is no separate headless entry path, a session asserts the installed surface with `mstar doctor --target <host>`, `mstar host skill-root --host <host> --skill <name>` and `mstar roles direct --role <id> --host <host>`, and live print-mode loading stays explicitly unverified.
+- Published the **leaf command contract** in `mstar-dispatch-gates`: a leaf without a coordinator seat may run every command except the `isSeatDefinition` set, which is why `workflow-note.append` is deliberately CLI-permitted but MCP/dsh-refused, and the contract is pinned by the command-corpus suite so a new coordinator verb cannot silently become leaf-reachable.
+- Aligned the omp plugin doctor's `SKILL_SMOKE` with the shipped `drt` entry skill, and replaced scalar host-version pins in governed docs (`packages/omp/README.md`, `skills/mstar-host/references/host-quirks.md`, `INSTALL.md`) with pointers to the owning `package.json` manifests.
+
+- Version alignment with harness **6.0.0-alpha.3**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-alpha.3**.
+
 ## [6.0.0-alpha.2] - 2026-12-14
 
 ### Changed
