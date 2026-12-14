@@ -282,7 +282,8 @@ const SELECTOR_OBSERVED_ABSENT_RECOVERY =
 const SELECTOR_BINDING_ABSENT_RECOVERY =
   `Re-publish the reviewed ${AUTHORITY_REF} at the canonical origin, then re-run; this checkout's recorded remote ` +
   `binding keeps the fence, so a mode change alone does not clear it and the reviewed and observe verbs cannot bind ` +
-  `a ref the origin does not publish`;
+  `a ref the origin does not publish; when the canonical origin genuinely no longer publishes it, clear that ` +
+  `observation deliberately with mstar store collaboration withdraw --harness <abs> --operator <name> --reason <text> --out <abs>`;
 
 const SELECTOR_OBSERVED_UNAVAILABLE_RECOVERY =
   `Restore Git access to the canonical origin and re-run; this checkout keeps the observation it recorded, so a mode ` +
@@ -904,7 +905,8 @@ export async function clearSelectorObservation(
     withdrawalRefused(
       `The canonical origin still publishes ${AUTHORITY_REF} at ${lookup.commit}, so no observation of this repository is ` +
         `confirmed absent and nothing was withdrawn`,
-      `Keep operating under the published selector and re-run; publish the reviewed ${AUTHORITY_REF} only when the origin genuinely publishes none`,
+      `Continue under that published selector and re-run; re-publish or repair the reviewed ${AUTHORITY_REF} instead of ` +
+        `withdrawing, because a withdrawal is admitted only when the origin publishes none`,
     );
   }
   if (lookup.state === "unavailable") {
