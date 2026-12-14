@@ -167,9 +167,26 @@ example `target: skills/my-skill`. The workflow lints exactly that file.
 ## Documentation-only repositories
 
 A repository that only wants its documentation judged does not need a build
-step. Set `checks: adr,specs,markdown` and `profile: mstar`; the workflow lints
-the ADR tree, the specs tree, and the Markdown under `target` with the CLI it
-installs, and never runs a project build.
+step. Set `checks: adr,specs,markdown`, `profile: mstar`, and a `target` for the
+`markdown` check (for example `target: docs`) — `target` is optional for `adr`
+and `specs`, which resolve their corpora, but the `markdown` arm walks the
+directory it is given:
+
+```yaml
+jobs:
+  lint:
+    uses: btspoony/mstar-harness/.github/workflows/lint.yml@v5
+    with:
+      checks: adr,specs,markdown
+      profile: mstar
+      target: docs
+      version: 5.0.2
+```
+
+The workflow lints the ADR tree, the specs tree, and the Markdown under
+`target` with the CLI it installs, and never runs a project build. Add one
+`markdown` source per tree only by running the check once per tree yourself;
+a single caller job gates the one `target` it names.
 
 The three checks share the `lint.*.version-pin` rule: a narrative document must
 not copy a version a manifest owns (an exact pin, a caret/tilde range, a cohort
@@ -198,10 +215,13 @@ claim texts passes, which is the deliberate cost of not keying on lines.
 Migrating a claim deletes its row in the same change, so the set only shrinks.
 A row that no longer matches any claim in a document the current target reads is
 **stale** and fails with `lint.version-pin-baseline-stale`: a claim that was
-migrated and then reintroduced cannot ride an old row. Rows for files the target
-does not read are not judged, so per-tree invocations stay independent and each
-one passes on its own. A repository without the file has an empty set, so every
-pin fails — which is the intended starting state.
+migrated and then reintroduced cannot ride an old row. All three checks apply it
+— `adr`, `specs`, and the `markdown` arm over every source its target reads —
+and a document the run skips (a released changelog, `.changes/**`, a source the
+target does not include) is not judged for staleness either. Rows for files
+outside the target are therefore still not judged, so per-tree invocations stay
+independent and each one passes on its own. A repository without the file has an
+empty set, so every pin fails — which is the intended starting state.
 
 Name one directory per `markdown` invocation: the arm takes a single target, so
 a repository gating several trees runs it once per tree (this repository runs

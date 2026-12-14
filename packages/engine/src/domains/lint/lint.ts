@@ -2252,7 +2252,10 @@ export function lintSpecsTree(dir: string, options: LintProfileOptions = {}): Ga
         ),
       );
     }
-    return { ok: violations.length === 0, violations };
+    // see packages/engine/src/kernel/core.ts `GateResult.exemptions` - the notices this
+    // walk already collected still ride the result: a missing index is one finding
+    // about the tree, and it must not drop why a document went unjudged.
+    return { ok: violations.length === 0, violations, ...(exempted.length === 0 ? {} : { exemptions: exempted }) };
   }
 
   const indexText = readFileSync(index.path, "utf8");

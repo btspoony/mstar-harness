@@ -3243,6 +3243,15 @@ describe("lintSpecsDoc", () => {
     expect(uncovered.exemptions).toHaveLength(1);
   });
 
+  // see packages/engine/src/kernel/core.ts `GateResult.exemptions` — a tree-level
+  // finding (a missing index) must not swallow the notices the walk collected.
+  test("a missing index keeps the exemption notices the walk already found", () => {
+    const marked = `${SPEC_COMPLETE}\n<!-- version-pin-exempt: observed-environment -->\n\nHost ran codex-cli 0.172.0.\n`;
+    const result = withTree({ "architecture/marked.md": marked }, lintSpecsTree);
+    expect(codes(result)).toEqual(["lint.specs.index-missing"]);
+    expect(result.exemptions).toEqual([expect.objectContaining({ file: "architecture/marked.md", message: expect.stringContaining("observed-environment") })]);
+  });
+
   // see packages/engine/src/domains/lint/version-pin.ts `staleVersionPinRows` — a
   // row this document no longer backs is dead, so a migrated-then-reintroduced
   // claim cannot ride it; rows for OTHER documents are another target's business.

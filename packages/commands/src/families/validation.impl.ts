@@ -7,7 +7,7 @@ import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir,
 import type { GateResult } from "@mstar-harness/engine/kernel";
 import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintSpecsDoc, lintSpecsTree, lintStrategySections, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaYaml, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile, PlanEvidenceBaselines } from "@mstar-harness/engine/lint";
-import { VERSION_PIN_BASELINE_PATH, readVersionPinBaseline, scanVersionPins, versionPinFix, versionPinMessage, versionPinMigrationNotice, versionPinRepoPath, type VersionPinBaseline } from "@mstar-harness/engine/lint";
+import { VERSION_PIN_BASELINE_PATH, VERSION_PIN_BASELINE_STALE_CODE, readVersionPinBaseline, scanVersionPins, staleVersionPinRows, versionPinFix, versionPinMessage, versionPinMigrationNotice, versionPinRepoPath, versionPinStaleFix, versionPinStaleMessage, type VersionPinBaseline } from "@mstar-harness/engine/lint";
 import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, ROLE_MAPPING, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure, selectedTargetsResolve } from "@mstar-harness/engine/lint";
 import type { AssignmentDispatch } from "@mstar-harness/engine/lint";
 import type { DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
@@ -694,7 +694,10 @@ function lintDocLayer(
       repoPath: versionPinRepoPath(versionPins.checkoutRoot, canonicalPath(target)),
       ...(versionPins.archivedPrefix === undefined ? {} : { archivedPrefix: versionPins.archivedPrefix }),
     });
-    const markers = (gate.exemptions ?? []).map((notice) => `${notice.message} @${notice.line}`);
+    // see packages/commands/src/families/validation.ts `fileRatchet` - a document the diff does
+    // not touch is not selected, so its notices are not this run's news either:
+    // the row stays (the caller named it) and carries nothing.
+    const markers = namedUntouched ? [] : (gate.exemptions ?? []).map((notice) => `${notice.message} @${notice.line}`);
     return [{ file: target, violations: namedUntouched ? [] : gate.violations, ...(markers.length === 0 ? {} : { markers }) }];
   }
   if (isDir) {
@@ -801,9 +804,11 @@ function lintDocLayer(
       ok: false as const, severity: "medium" as const, code: failure.code, message: failure.message, fix: failure.recovery,
       ...(failure.line === undefined ? {} : { line: failure.line }),
     }));
-  const markers = tree.exemptions
-    .filter((notice) => notice.file === rel)
-    .map((notice) => `${notice.message} @${notice.line}`);
+  // see packages/commands/src/families/validation.ts `fileRatchet` - a named record the diff
+  // does not touch keeps its row but carries no notice: it was not selected.
+  const markers = namedUntouched
+    ? []
+    : tree.exemptions.filter((notice) => notice.file === rel).map((notice) => `${notice.message} @${notice.line}`);
   return [{ file: target, violations: namedUntouched ? [] : violations, ...(markers.length === 0 ? {} : { markers }) }];
 }
 
@@ -1644,11 +1649,12 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             if (/^(?:.*\/)?CHANGELOG(?:_CN)?\.md$/i.test(source) || source.startsWith(".changes/")) continue;
             const row = rows.get(source);
             if (row === undefined) continue;
-            for (const finding of scanVersionPins(text, {
+            const findings = scanVersionPins(text, {
               path: source,
               ...(versionPins.archivedPrefix === undefined ? {} : { archivedPrefix: versionPins.archivedPrefix }),
               ...(versionPins.baseline.length === 0 ? {} : { baseline: versionPins.baseline }),
-            })) {
+            });
+            for (const finding of findings) {
               if (finding.exemption !== "none") {
                 markers.get(source)!.push(`version-pin-exempt: ${finding.exemption} @${finding.line}: ${finding.claim}`);
                 continue;
@@ -1666,6 +1672,20 @@ export async function executeValidation(id: string, input: Input, context: Invoc
                 line: finding.line,
                 message: versionPinMessage(finding),
                 fix: versionPinFix(finding),
+              });
+            }
+            // see packages/engine/src/domains/lint/version-pin.ts `staleVersionPinRows` — the
+            // same per-target rule the specs and ADR arms run: a row this source no
+            // longer backs is dead, so a reintroduced claim cannot ride it. Only
+            // sources this target reads are judged, so per-tree runs stay independent.
+            for (const entry of staleVersionPinRows(source, findings, versionPins.baseline)) {
+              row.push({
+                ok: false,
+                severity: "medium",
+                code: VERSION_PIN_BASELINE_STALE_CODE,
+                line: entry.line,
+                message: versionPinStaleMessage(entry),
+                fix: versionPinStaleFix(),
               });
             }
           }

@@ -936,6 +936,21 @@ function lintCodes(envelope: CommandEnvelope): string[] {
   });
 }
 
+/** The files whose row carries a violation with `code`, narrowed from the
+ * envelope the same way `lintCodes` reads it.
+ * see packages/commands/src/families/validation.ts `lintOne` */
+function lintFilesWithCode(envelope: CommandEnvelope, code: string): string[] {
+  const rows: unknown = envelope.details?.results ?? (envelope.status === "ok" && envelope.data !== null && typeof envelope.data === "object" && "results" in envelope.data ? envelope.data.results : undefined);
+  if (!Array.isArray(rows)) return [];
+  return rows.flatMap((row: unknown) => {
+    if (row === null || typeof row !== "object" || !("file" in row) || typeof row.file !== "string") return [];
+    if (!("violations" in row) || !Array.isArray(row.violations)) return [];
+    const hit = row.violations.some((violation: unknown) =>
+      violation !== null && typeof violation === "object" && "code" in violation && violation.code === code);
+    return hit ? [row.file] : [];
+  });
+}
+
 /** see packages/commands/test/validation.test.ts — a temp checkout: `git init`,
  * one base commit, then the caller's edits. */
 async function withRepo(files: Record<string, string>, run: (dir: string) => Promise<void>): Promise<void> {
@@ -1357,13 +1372,57 @@ describe("lint --type markdown", () => {
       expect(tree.status).toBe("refused");
       expect(JSON.stringify(tree.details)).toContain("lint.version-pin-baseline-stale");
       expect(JSON.stringify(tree.details)).toContain("other.md");
-      expect(JSON.stringify(tree.details)).not.toContain('"nsh-core = \\"0.8\\"" - the claim was migrated');
+      // see scripts/version-pin-baseline.json - `store.md` still backs its row, so the only
+      // stale finding names the sibling.
+      expect(lintFilesWithCode(tree, "lint.version-pin-baseline-stale"))
+        .toEqual([join(dir, "docs/specs/architecture/other.md")]);
 
       // see scripts/version-pin-baseline.json - naming only the backing document leaves the sibling unjudged.
       const scoped = await runLintInRepo(dir, { target: "docs/specs/architecture/store.md", type: "specs" });
       expect(scoped).toMatchObject({ status: "ok", exitCode: 0 });
       expect(JSON.stringify(scoped)).toContain("version-pin-migration");
       expect(JSON.stringify(scoped)).not.toContain("version-pin-baseline-stale");
+    });
+  });
+
+  // see packages/commands/src/families/validation.ts `lintDocLayer` — the markdown arm
+  // runs the same per-target staleness rule, so a row left behind after a migration
+  // fails here too and a reintroduced claim cannot ride it.
+  test("the markdown arm fails a stale row for a source it reads and ignores an unread one", async () => {
+    await withRepo({
+      "docs/guide.md": "# Guide\n\nNeeds no version here.\n",
+      "scripts/version-pin-baseline.json": `${JSON.stringify([
+        { file: "docs/guide.md", line: 5, claim: "Node >=24.18.0", category: "toolchain-floor" },
+        { file: "docs/elsewhere.md", line: 3, claim: "4.x", category: "cohort" },
+      ], null, 2)}\n`,
+    }, async (dir) => {
+      const stale = await runLintInRepo(dir, { target: "docs", type: "markdown" });
+      expect(stale.status).toBe("refused");
+      expect(lintFilesWithCode(stale, "lint.version-pin-baseline-stale"))
+        .toEqual([join(dir, "docs", "guide.md")]);
+      // see packages/engine/src/domains/lint/version-pin.ts - an unread target judges no rows.
+      const unrelated = await runLintInRepo(dir, { target: "scripts", type: "markdown" });
+      expect(unrelated).toMatchObject({ status: "ok", exitCode: 0 });
+    });
+  });
+
+  // see packages/commands/src/families/validation.ts `fileRatchet` — a named document the
+  // diff does not touch keeps its row and carries no notice.
+  test("a ratchet-suppressed named document prints no notice", async () => {
+    const spec = `${SPEC}\nHeld at \`nsh-core = "0.8"\`.\n`;
+    await withRepo({
+      "docs/specs/README.md": "# Specs\n\n| Page | Topic |\n|---|---|\n| [store](architecture/store.md) | store |\n",
+      "docs/specs/architecture/store.md": spec,
+      "other/readme.md": "# untouched\n",
+      "scripts/version-pin-baseline.json": `${JSON.stringify([
+        { file: "docs/specs/architecture/store.md", line: 23, claim: 'nsh-core = "0.8"', category: "exact-pin" },
+      ], null, 2)}\n`,
+    }, async (dir) => {
+      // see packages/commands/src/families/validation.ts `fileRatchet` - an unrelated diff leaves it unselected.
+      writeFileSync(join(dir, "other/readme.md"), "# untouched\n\nedited\n");
+      const result = await runLintInRepo(dir, { target: "docs/specs/architecture/store.md", type: "specs", diffBase: "HEAD" });
+      expect(result).toMatchObject({ status: "ok", exitCode: 0 });
+      expect(JSON.stringify(result)).not.toContain("version-pin-migration");
     });
   });
 

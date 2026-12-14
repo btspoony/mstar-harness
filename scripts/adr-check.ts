@@ -17,6 +17,7 @@ import {
   lintAdrTree,
   readVersionPinBaseline,
   type AdrBucket,
+  type AdrLintFailure,
 } from "../packages/engine/src/domains/lint/index.ts";
 
 export const ADR_BUCKETS = ENGINE_ADR_BUCKETS;
@@ -35,7 +36,8 @@ export type AdrFailureCode =
   | "adr.name-shape"
   | "adr.implemented-superseded"
   | "adr.fence-unclosed"
-  | "adr.version-pin";
+  | "adr.version-pin"
+  | "adr.version-pin-baseline-stale";
 
 export type AdrFailure = {
   /** Repo-relative path, e.g. `docs/adr/implemented/...`. */
@@ -66,14 +68,22 @@ export function checkAdrTree(repoRoot: string): AdrCheckResult {
     records: tree.records,
     failures: tree.failures.map((failure) => ({
       file: `${ADR_ROOT}/${failure.file}`,
-      // `lint.adr.<code>` (the engine's namespace) → `adr.<code>` (Guard 12's).
-      code: failure.code.replace(/^lint\.adr\./, "adr.") as AdrFailureCode,
+      // see packages/engine/src/domains/lint/lint.ts `AdrLintFailure` - the engine's
+      // `lint.<...>` namespace becomes Guard 12's `adr.<code>`, including the stale
+      // baseline code, which carries no `lint.adr.` prefix of its own.
+      code: guardCode(failure.code),
       message: `${ADR_ROOT}/${failure.message}`,
       recovery: failure.recovery,
     })),
     migrations: tree.exemptions.filter((notice) => notice.message.startsWith("version-pin-migration")).length,
     exemptions: tree.exemptions.filter((notice) => notice.message.startsWith("version-pin-exempt")).length,
   };
+}
+
+/** see packages/engine/src/domains/lint/lint.ts `AdrLintFailure` - the engine code a Guard 12 failure is published under. */
+function guardCode(code: AdrLintFailure["code"]): AdrFailureCode {
+  if (code === "lint.version-pin-baseline-stale") return "adr.version-pin-baseline-stale";
+  return code.replace(/^lint\.adr\./, "adr.") as AdrFailureCode;
 }
 
 /** Guard 12 footer fragment: `Guard 12 ADR format N records, M failures` plus
