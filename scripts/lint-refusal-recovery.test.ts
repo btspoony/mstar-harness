@@ -43,7 +43,7 @@ describe("the refusal recovery coverage gate", () => {
       code: "fixture.prose-only", family: "shared-guard" as const, sources: ["scripts/lint-refusal-recovery.ts"],
       recoveries: [{
         producingContext: preconditionContext("fixture"),
-        intent: "ledger.coverage-recover" as const,
+        intent: "unknown.never-rendered" as never,
         admissibleContexts: [preconditionContext("fixture")],
       }],
     };
@@ -64,5 +64,23 @@ describe("the refusal recovery coverage gate", () => {
       undriven: [...live.undriven, `${REFUSAL_RECOVERIES[0]!.code}@${REFUSAL_RECOVERIES[0]!.recoveries[0]!.producingContext.kind === "lifecycle-state" ? REFUSAL_RECOVERIES[0]!.recoveries[0]!.producingContext.state : ""}`],
     });
     expect(findings.some((one) => one.problem === "missing-matrix-row")).toBe(true);
+  });
+});
+
+describe("gateFindings resolves the step under test, not a global code lookup", () => {
+  test("a synthetic registration carrying a real intent is not falsely prose-only", () => {
+    const inputs: GateInputs = {
+      declaredCodes: [], matrixRows: [], undriven: [], grammar,
+    };
+    const findings = gateFindings({
+      ...inputs,
+      registrations: [{
+        code: "fixture.step-resolution", family: "checkout-lifecycle" as const, sources: ["scripts/lint-refusal-recovery.ts"],
+        recoveries: [{ producingContext: { kind: "lifecycle-state" as const, state: "running" as const }, intent: "workflow.resume" as const, admissibleContexts: [{ kind: "lifecycle-state" as const, state: "running" as const }] }],
+      }],
+      matrixRows: [{ code: "fixture.step-resolution", state: "running" }],
+    });
+    // A global lookup by code would find no registration and report prose-only.
+    expect(findings.some((one) => one.problem === "prose-only")).toBe(false);
   });
 });

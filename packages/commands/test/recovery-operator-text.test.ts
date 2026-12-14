@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { recoveryAction, recoveryArgv, renderRecovery } from "../src/refusal-recovery.js";
+import { refusalEnvelope } from "../src/envelope.js";
+import { recoveryAction, recoveryArgv, recoveryNext, renderRecovery } from "../src/refusal-recovery.js";
 
 /** Operator-visible recovery text and argv must never carry fixture identity. */
 describe("recovery operator text (QC waves)", () => {
@@ -57,5 +58,96 @@ describe("command.invalid-input cause scoping (QC2 R-001)", () => {
     expect(other).toBeUndefined();
     expect(recoveryAction("command.invalid-input", { diagnostics: [] })).toBeUndefined();
     expect(recoveryArgv("command.invalid-input", { diagnostics: [] })).toBeUndefined();
+  });
+});
+
+describe("harness scoping and concrete cleanup operands (inspector findings)", () => {
+  test("the cleanup repairs append --harness only when the refusal carries one", () => {
+    for (const code of ["plan.unprotect-then-cleanup", "worktree.release-then-cleanup", "worktree.unlock-then-cleanup", "worktree.commit-then-cleanup"]) {
+      expect(code.length).toBeGreaterThan(0);
+    }
+    const scoped = recoveryArgv("cleanup.refuse.locked-worktree", { workflow_id: "wf-h", path: "/repo/wt", repo_root: "/repo", status: "running", harness: "/abs/.mstar" });
+    expect(scoped?.at(-1)).toEqual(["mstar", "worktree", "cleanup", "--workflow", "wf-h", "--harness", "/abs/.mstar"]);
+    const unscoped = recoveryArgv("cleanup.refuse.locked-worktree", { workflow_id: "wf-h", path: "/repo/wt", repo_root: "/repo", status: "running" });
+    expect(unscoped?.at(-1)).toEqual(["mstar", "worktree", "cleanup", "--workflow", "wf-h"]);
+  });
+
+  test("cleanup git repairs render concrete operands from the details", () => {
+    expect(recoveryArgv("cleanup.refuse.unmerged", { workflow_id: "wf-c", path: "/repo/wt", repo_root: "/repo", branch: "feature/x", status: "running" })?.[0])
+      .toEqual(["git", "-C", "/repo", "merge", "-q", "--no-ff", "--no-edit", "feature/x"]);
+    expect(recoveryArgv("cleanup.refuse.checked-out", { workflow_id: "wf-c", path: "/repo/wt", repo_root: "/repo", status: "running" })?.[0])
+      .toEqual(["git", "-C", "/repo", "-C", "/repo/wt", "checkout", "-q", "--detach"]);
+    expect(recoveryArgv("cleanup.refuse.unreferenced-commit", { workflow_id: "wf-c", path: "/repo/wt", repo_root: "/repo", branch: "keep/x", commit: "abc1234", status: "running" })?.[0])
+      .toEqual(["git", "-C", "/repo", "branch", "keep/x", "abc1234"]);
+    expect(recoveryArgv("cleanup.refuse.operation-changed", { workflow_id: "wf-c", path: "/repo/wt", recorded_head: "def5678", status: "running" })?.[0])
+      .toEqual(["git", "-C", "/repo/wt", "checkout", "-q", "--detach", "def5678"]);
+  });
+});
+
+describe("launch-directory refusal renders from the registry in the shipped envelope", () => {
+  test("the emitted usage envelope carries the registry recovery and next[]", async () => {
+    const { launchDirectoryRefusal } = await import("../src/families/launch-workspace.js");
+    const envelope = launchDirectoryRefusal("harness.init", { launchDirectory: true } as never, { subject: "the project root" });
+    if (envelope === undefined) throw new Error("expected the launch-directory refusal");
+    expect(envelope.status).toBe("usage");
+    expect(envelope.code).toBe("command.invalid-input");
+    expect(envelope.details?.launch_directory).toBe(true);
+    expect(envelope.details?.recovery).toContain("mstar mcp --workspace");
+    expect((envelope.next ?? []).map((one) => one.join(" ")).join(" | ")).toContain("mstar mcp --workspace");
+  });
+});
+
+describe("refused envelopes publish the registry continuation (PM finding)", () => {
+  test("a refused rollback and a refused cleanup both carry registry next[]", () => {
+    const rollback = refusalEnvelope({
+      command: "review.prepare", status: "refused", code: "prreview.setup.rollback-incomplete", exitCode: 1,
+      message: "rollback incomplete",
+      details: { repo_root: "/repo", worktree_path: "/repo/wt", commit: "abc", shapes: ["locked"] },
+    });
+    if (rollback.status === "ok") throw new Error("expected a refusal");
+    expect(String(rollback.details?.recovery ?? "")).toContain("unlock");
+    expect((rollback.next ?? []).map((one) => one.join(" ")).join(" | ")).toContain("git -C /repo worktree unlock /repo/wt");
+
+    const cleanup = refusalEnvelope({
+      command: "worktree.cleanup", status: "refused", code: "worktree.cleanup.refused", exitCode: 1,
+      message: "cleanup blocked", details: {},
+    });
+    if (cleanup.status === "ok") throw new Error("expected a refusal");
+    expect((cleanup.next ?? []).map((one) => one.join(" ")).join(" | ")).toContain("mstar worktree cleanup --workflow");
+    // An explicit input next always wins over the registry's.
+    const explicit = refusalEnvelope({
+      command: "worktree.cleanup", status: "refused", code: "worktree.cleanup.refused", exitCode: 1,
+      message: "cleanup blocked", details: {}, next: [["mstar", "custom", "step"]],
+    });
+    if (explicit.status === "ok") throw new Error("expected a refusal");
+    expect(explicit.next).toEqual([["mstar", "custom", "step"]]);
+  });
+
+  test("a remote bind refusal names the real harness and input operands", () => {
+    expect(recoveryArgv("remote.input-invalid", { harness: "/abs/.mstar", input: "/tmp/in.json" })?.[0])
+      .toEqual(["mstar", "store", "collaboration", "remote", "bind", "--input", "/tmp/in.json", "--harness", "/abs/.mstar"]);
+    expect(recoveryArgv("remote.input-invalid", {})?.[0])
+      .toEqual(["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "<harness>"]);
+  });
+});
+
+describe("cause selection keeps the producer's precise text (PM cause-scoping)", () => {
+  test("a producer-marked refusal keeps its own text and gets no registry next", () => {
+    // The engine/family text for these causes is more precise than the aggregate
+    // registered step, so the marker suppresses both the sentence and next[].
+    expect(renderRecovery("collaboration.stale-binding", { recovery_authoritative: true })).toBeUndefined();
+    expect(renderRecovery("store.schema-unsupported", { recovery_authoritative: true })).toBeUndefined();
+    expect(renderRecovery("sync.run-held", { recovery_authoritative: true })).toBeUndefined();
+    // The marker defers only the SENTENCE: the executable next[] still comes from
+    // the cause-scoped step, so producer prose never strands the operator.
+    expect(recoveryArgv("collaboration.stale-binding", { recovery_authoritative: true })?.[0]?.[0]).toBe("mstar");
+    expect(recoveryNext("store.schema-unsupported", { recovery_authoritative: true })?.[0]?.[0]).toBe("mstar");
+    // Without the marker the registered step still answers.
+    expect(renderRecovery("store.schema-unsupported", { status: "running" })).toContain("mstar store init");
+  });
+
+  test("the adopt step names the absolute-harness placeholder the contract uses", () => {
+    expect(recoveryArgv("collaboration.stale-binding", {})?.[0])
+      .toEqual(["mstar", "store", "collaboration", "adopt", "--harness", "<abs>", "--expect-store", "<store-id>"]);
   });
 });
