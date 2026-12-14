@@ -197,15 +197,79 @@ export function gateFindings(
     });
     return findings;
   }
-  if (!declaredTestNames(io.read(file)).has(testName)) {
+  const source = io.read(file);
+  if (!declaredTestNames(source).has(testName)) {
     findings.push({
       commandId: record.id,
       field: "testSelector",
       found: record.testSelector,
       correction: `${record.id}: ${file} declares no test named ${JSON.stringify(testName)}. Rename the selector to the test that actually proves this gate.`,
     });
+    return findings;
+  }
+  // The declared test must prove THIS gate: its bounded body carries the
+  // recovery code (or a constant/fixture identifier declaring it).
+  const body = declaredTestBody(source, testName) ?? "";
+  if (!testBodyAssertsCode(source, body, registrationId)) {
+    findings.push({
+      commandId: record.id,
+      field: "testSelector",
+      found: record.testSelector,
+      correction:
+        `${record.id}: the selected test ${JSON.stringify(testName)} in ${file} does not assert the gate's recovery code ` +
+        `"${registrationId}". Point testSelector at the refusal test that asserts that code.`,
+    });
   }
   return findings;
+}
+
+const TEST_DECLARATION = /^(?:test|it)\s*\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`)\s*,/;
+
+/**
+ * The bounded body of one anchored test declaration: from its line to the next
+ * declaration line (or EOF). Bound to the declaration, so a code literal that
+ * appears in another test of the same file never satisfies this gate.
+ */
+export function declaredTestBody(source: string, name: string): string | undefined {
+  const lines = source.split("\n");
+  let inBlockComment = false;
+  let start = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i]!.trimStart();
+    if (inBlockComment) {
+      if (trimmed.includes("*/")) inBlockComment = false;
+      continue;
+    }
+    if (trimmed.startsWith("/*")) {
+      if (!trimmed.includes("*/")) inBlockComment = true;
+      continue;
+    }
+    if (trimmed.startsWith("//")) continue;
+    const match = TEST_DECLARATION.exec(trimmed);
+    if (match === null) continue;
+    if (start !== -1) return lines.slice(start, i).join("\n");
+    const raw = match[1] ?? match[2] ?? match[3] ?? "";
+    if (raw.replace(/\\(.)/g, "$1") === name) start = i;
+  }
+  return start === -1 ? undefined : lines.slice(start).join("\n");
+}
+
+/**
+ * Does the bounded test body assert this gate's recovery code? The body must
+ * carry the code literal, or a constant/fixture identifier the same source
+ * declares with that literal.
+ */
+export function testBodyAssertsCode(source: string, body: string, code: string): boolean {
+  const quoted = [`"${code}"`, `'${code}'`, `\`${code}\``];
+  if (quoted.some((literal) => body.includes(literal))) return true;
+  for (const literal of quoted) {
+    const declaration = new RegExp(`(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*(?::[^=]+)?=\\s*${literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "g");
+    for (const match of source.matchAll(declaration)) {
+      const identifier = match[1]!;
+      if (new RegExp(`\\b${identifier.replace(/\$/g, "\\$")}\\b`).test(body)) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -230,7 +294,7 @@ export function declaredTestNames(source: string): ReadonlySet<string> {
       continue;
     }
     if (trimmed.startsWith("//")) continue;
-    const match = /^(?:test|it)\s*\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`)\s*,/.exec(trimmed);
+    const match = TEST_DECLARATION.exec(trimmed);
     if (match === null) continue;
     const raw = match[1] ?? match[2] ?? match[3] ?? "";
     names.add(raw.replace(/\\(.)/g, "$1"));

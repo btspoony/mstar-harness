@@ -45,7 +45,10 @@ function gate(
 
 const io = {
   exists: (path: string) => path === "present.test.ts",
-  read: (path: string) => (path === "present.test.ts" ? 'test("the named proof", () => {});' : ""),
+  read: (path: string) =>
+    (path === "present.test.ts"
+      ? 'test("the named proof", () => {\n  expect(result).toMatchObject({ code: "coordination.invalid-transition" });\n});'
+      : ""),
 };
 
 describe("the gate registry checker", () => {
@@ -91,7 +94,7 @@ describe("the gate registry checker", () => {
       'test.todo("todo only");',
       'it.skip("skipped it", () => {});',
       'test("longer name that starts with target", () => {});',
-      'test("declared for real", () => {});',
+      'test("declared for real", () => { expect(x).toBe("coordination.invalid-transition"); });',
     ].join("\n");
     const names = declaredTestNames(source);
     expect(names.has("declared for real")).toBe(true);
@@ -132,7 +135,7 @@ describe("the gate registry checker", () => {
       "a.gate": gate("a.gate", { recovery: { registrationId: "unregistered.a" } }),
       "m.read": { id: "m.read", risk: "read" },
     };
-    const findings = checkGateRegistry(records, registered);
+    const findings = checkGateRegistry(records, registered).filter((one) => one.field === "recovery.registrationId");
     expect(findings.map((one) => one.commandId)).toEqual(["a.gate", "z.gate"]);
     // Reads carry no gate obligation, so they never appear.
     expect(findings.some((one) => one.commandId === "m.read")).toBe(false);
@@ -285,12 +288,32 @@ describe("the live registry", () => {
     }
   });
 
-  test("the recovery join is the only outstanding blocker", () => {
-    // Every testSelector already resolves, so no gate is hiding a second defect
-    // behind the red join: registering the remaining codes turns the checker green
-    // with no further work. If a selector ever breaks, this fails while the join
-    // is still red, instead of surfacing only after the last registration lands.
+  test("registering every named code clears every recovery-join finding", () => {
+    // The join is checked independently of the selector proof: with all codes
+    // registered there is no recovery.registrationId finding left. Selector↔code
+    // mismatches are a separate, reported obligation.
     const everything = new Set(elevatedRecords().map((record) => record.recovery.registrationId));
-    expect(checkGateRegistry(undefined, everything)).toEqual([]);
+    expect(checkGateRegistry(undefined, everything).filter((one) => one.field === "recovery.registrationId")).toEqual([]);
+  });
+
+  test("refuses a selected test that asserts an unrelated refusal, not the gate's code", () => {
+    const unrelated = {
+      exists: (path: string) => path === "u.test.ts",
+      read: () => 'test("wrong refusal", () => { expect(r).toMatchObject({ code: "someone.elses-code" }); });',
+    };
+    const finding = gateFindings(gate("a.gate", { testSelector: "u.test.ts::wrong refusal" }), registered, unrelated)[0]!;
+    expect(finding.field).toBe("testSelector");
+    expect(finding.correction).toContain("does not assert the gate's recovery code");
+  });
+
+  test("accepts a test body that asserts the gate's code through a declared constant", () => {
+    const viaConstant = {
+      exists: (path: string) => path === "k.test.ts",
+      read: () => [
+        'const GATE_CODE = "coordination.invalid-transition";',
+        'test("constant proof", () => { expect(r).toMatchObject({ code: GATE_CODE }); });',
+      ].join("\n"),
+    };
+    expect(gateFindings(gate("a.gate", { testSelector: "k.test.ts::constant proof" }), registered, viaConstant)).toEqual([]);
   });
 });
