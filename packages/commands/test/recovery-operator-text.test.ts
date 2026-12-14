@@ -63,8 +63,20 @@ describe("command.invalid-input cause scoping (QC2 R-001)", () => {
 
 describe("harness scoping and concrete cleanup operands (inspector findings)", () => {
   test("the cleanup repairs append --harness only when the refusal carries one", () => {
-    for (const code of ["plan.unprotect-then-cleanup", "worktree.release-then-cleanup", "worktree.unlock-then-cleanup", "worktree.commit-then-cleanup"]) {
-      expect(code.length).toBeGreaterThan(0);
+    // Each of the four cleanup repairs names --harness only when the refusal does.
+    // see packages/commands/src/refusal-recovery.ts (withHarness)
+    const base = { workflow_id: "wf-h", plan_id: "plan-h", path: "/repo/wt", repo_root: "/repo",
+      active_checkout_paths: ["/repo/wt"] };
+    // Each code is resolved in a state that registers its step.
+    for (const [code, status] of [["cleanup.refuse.protective-path", "paused"],
+      ["cleanup.refuse.operation-active", "failed"], ["cleanup.refuse.locked-worktree", "running"],
+      ["cleanup.refuse.dirty-worktree", "running"]] as const) {
+      const details = { ...base, status };
+      const withH = (recoveryArgv(code, { ...details, harness: "/abs/.mstar" }) ?? []).map((one) => one.join(" ")).join(" | ");
+      const without = (recoveryArgv(code, details) ?? []).map((one) => one.join(" ")).join(" | ");
+      expect(without, code).not.toBe("");
+      expect(withH, code).toContain("--harness /abs/.mstar");
+      expect(without, code).not.toContain("--harness");
     }
     const scoped = recoveryArgv("cleanup.refuse.locked-worktree", { workflow_id: "wf-h", path: "/repo/wt", repo_root: "/repo", status: "running", harness: "/abs/.mstar" });
     expect(scoped?.at(-1)).toEqual(["mstar", "worktree", "cleanup", "--workflow", "wf-h", "--harness", "/abs/.mstar"]);
