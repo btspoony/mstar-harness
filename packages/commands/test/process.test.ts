@@ -4,6 +4,7 @@ import { chmodSync, existsSync, fstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import os from "node:os";
 import path from "node:path";
 import { getCommandDefinitions, spawnProcess } from "../src/index.js";
+import { renderRecovery } from "../src/refusal-recovery.js";
 import { failure } from "../src/families/process.js";
 import { getSddCommandDefinitions } from "../src/families/sdd.js";
 import { mutateExecutionWorkflow } from "@mstar-harness/engine/application";
@@ -1255,6 +1256,14 @@ describe("process command family", () => {
     expect(() => git(["show-ref", "--verify", `refs/heads/${branch}`], ctx.cwd)).toThrow();
     expect(existsSync(foreignWorktree)).toBe(true);
     expect(git(["show-ref", "--verify", "refs/heads/foreign/unclaimed"], ctx.cwd)).toBeTruthy();
+    const refusal = cleanupRows(result.data).find((row) => row.verdict === "refuse");
+    expect(refusal).toBeDefined();
+    const refusalNote = renderRecovery(refusal!.reason, {
+      workflow_id: "wf-smoke", selected_workflow: "wf-smoke", status: "running", path: realpathSync(foreignWorktree),
+      branch: refusal!.ref, repo_root: realpathSync(ctx.cwd),
+    });
+    expect(cleanupNotes(result.data), cleanupNotes(result.data).join(" || ")).toContain(refusalNote);
+    expect(refusalNote!.split("mstar worktree cleanup").length - 1).toBe(1);
   });
   test("cleanup apply preserves branch/worktree without merged evidence", async () => {
     const { ctx, worktree, branch } = await cleanupFixture(false);
@@ -1263,6 +1272,11 @@ describe("process command family", () => {
     expect(existsSync(worktree)).toBe(false);
     expect(git(["show-ref", "--verify", `refs/heads/${branch}`], ctx.cwd)).toBeTruthy();
     expect((result.data as { decisions: { reason: string }[] }).decisions.some(({ reason }) => reason === "cleanup.refuse.unmerged")).toBe(true);
+    const unmergedNote = renderRecovery("cleanup.refuse.unmerged", {
+      workflow_id: "wf-smoke", selected_workflow: "wf-smoke", status: "running", branch, path: path.join(ctx.cwd, "worktrees", "done"), repo_root: realpathSync(ctx.cwd),
+    });
+    expect(cleanupNotes(result.data), cleanupNotes(result.data).join(" || ")).toContain(unmergedNote);
+    expect(unmergedNote!.split("mstar worktree cleanup").length - 1).toBe(1);
   });
 
   test("a missing gh fails the probe closed on layer refs only; unrelated candidates still clean up", async () => {
@@ -1282,6 +1296,11 @@ describe("process command family", () => {
       .join("\n");
     expect(rows).toContain("refuse | local-branch | iteration-stack/wf-smoke/s01 | cleanup.refuse.open-pr-base");
     expect(rows).toContain("remove | local-branch | feature/done | cleanup.remove.merged");
+    const openPrNote = renderRecovery("cleanup.refuse.open-pr-base", {
+      workflow_id: "wf-smoke", selected_workflow: "wf-smoke", status: "running", branch: "iteration-stack/wf-smoke/s01", repo_root: realpathSync(ctx.cwd),
+    });
+    expect(cleanupNotes(result.data), cleanupNotes(result.data).join(" || ")).toContain(openPrNote);
+    expect(openPrNote!.split("mstar worktree cleanup").length - 1).toBe(1);
     // see skills/mstar-branch-worktree/references/worktree-cleanup.md — the
     // launch failure is reported, not hidden behind the refusal code: the
     // note names the missing tool and the recovery.
@@ -1674,10 +1693,12 @@ describe("process command family", () => {
     // removal, so the retention itself must carry the recovery; the bare machine code alone leaves no way out.
     const lockedRow = rows.find((row) => row.reason === "cleanup.refuse.locked-worktree")!;
     const notes = ((result.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
-    const note = notes.find((candidate) => candidate.includes(`checkout "${lockedRow.ref}" is locked`));
-    expect(note, notes.join(" || ")).toBeDefined();
-    expect(note, note!).toContain(`worktree unlock ${lockedRow.ref}`);
-    expect(note, note!).toContain("git -C ");
+    const expected = renderRecovery("cleanup.refuse.locked-worktree", {
+      workflow_id: "wf-smoke", selected_workflow: "wf-smoke", status: "running", path: lockedRow.ref, repo_root: realpathSync(ctx.cwd),
+    });
+    const note = notes.find((candidate) => candidate === expected);
+    expect(note, notes.join(" || ")).toBe(expected);
+    expect(note!.split("mstar worktree cleanup").length - 1).toBe(1);
     expect(existsSync(worktree)).toBe(true);
     expect(git(["show-ref", "--verify", `refs/heads/${branch}`], ctx.cwd)).toBeTruthy();
 
@@ -1700,10 +1721,13 @@ describe("process command family", () => {
     // that path, so the retention itself must carry a recovery admissible in that state; a bare machine code leaves no way out.
     const dirtyRow = rows.find((row) => row.reason === "cleanup.refuse.dirty-worktree")!;
     const notes = ((result.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
-    const note = notes.find((candidate) => candidate.includes(`checkout "${dirtyRow.ref}" is not clean`));
-    expect(note, notes.join(" || ")).toBeDefined();
-    expect(note, note!).toContain("commit or stash its changes");
-    expect(note, note!).toContain("rerun mstar worktree cleanup");
+    const expected = renderRecovery("cleanup.refuse.dirty-worktree", {
+      workflow_id: "wf-smoke", selected_workflow: "wf-smoke", status: "running", path: dirtyRow.ref, repo_root: realpathSync(ctx.cwd),
+    });
+    const note = notes.find((candidate) => candidate === expected);
+    expect(note, notes.join(" || ")).toBe(expected);
+    expect(note!).toContain("Commit, stash or discard");
+    expect(note!.split("mstar worktree cleanup").length - 1).toBe(1);
     expect(existsSync(worktree)).toBe(true);
     expect(git(["show-ref", "--verify", `refs/heads/${branch}`], ctx.cwd)).toBeTruthy();
 
@@ -1751,13 +1775,16 @@ describe("process command family", () => {
     const dryRows = (dry.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
     expect(dryRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "refuse", reason: "cleanup.refuse.operation-active" }));
     const dryNotes = ((dry.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
-    const note = dryNotes.find((candidate) => candidate.includes("active operation record for workflow wf-op"));
-    expect(note, dryNotes.join(" || ")).toBeDefined();
-    const reopenAt = note!.indexOf(`mstar workflow resume --workflow ${q("wf-op")} --reason <text> --harness ${q(harness)}`);
-    const releaseAt = note!.indexOf(`mstar worktree register --workflow ${q("wf-op")} --path ${q(checkoutRef)} --purpose <purpose> --status released --reason <text> --harness ${q(harness)}`);
+    const expected = renderRecovery("cleanup.refuse.operation-active", {
+      workflow_id: "wf-op", selected_workflow: "wf-op", status: "stopped", path: checkoutRef, active_checkout_paths: [checkoutRef], repo_root: realpathSync(ctx.cwd),
+    });
+    const note = dryNotes.find((candidate) => candidate === expected);
+    expect(note, dryNotes.join(" || ")).toBe(expected);
+    const reopenAt = note!.indexOf(`mstar workflow resume --workflow wf-op --reason <text>`);
+    const releaseAt = note!.indexOf(`mstar worktree register --workflow wf-op --purpose <purpose> --path ${checkoutRef} --status released --reason <text>`);
     expect(reopenAt, `the retention must name "mstar workflow resume"; note: ${note}`).toBeGreaterThanOrEqual(0);
     expect(releaseAt, `the release must follow the reopen step; note: ${note}`).toBeGreaterThan(reopenAt);
-    expect(note, note!).toContain(retryOf("wf-op", harness));
+    expect(note!.split("mstar worktree cleanup").length - 1).toBe(1);
 
     // see packages/commands/src/families/process.ts (cleanupWorktrees) — perform the sequence the retention named.
     const recover = { ...ctx, sessionId: "coordinator-op" };
@@ -1783,13 +1810,16 @@ describe("process command family", () => {
     const dryRows = (dry.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
     expect(dryRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "refuse", reason: "cleanup.refuse.operation-active" }));
     const dryNotes = ((dry.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
-    const note = dryNotes.find((candidate) => candidate.includes("active operation record for workflow wf-op"));
-    expect(note, dryNotes.join(" || ")).toBeDefined();
-    const reopenAt = note!.indexOf(`mstar workflow resume --workflow ${q("wf-op")} --reason <text> --harness ${q(harness)}`);
-    const releaseAt = note!.indexOf(`mstar worktree register --workflow ${q("wf-op")} --path ${q(checkoutRef)} --purpose <purpose> --status released --reason <text> --harness ${q(harness)}`);
+    const expected = renderRecovery("cleanup.refuse.operation-active", {
+      workflow_id: "wf-op", selected_workflow: "wf-op", status: "failed", path: checkoutRef, active_checkout_paths: [checkoutRef], repo_root: realpathSync(ctx.cwd),
+    });
+    const note = dryNotes.find((candidate) => candidate === expected);
+    expect(note, dryNotes.join(" || ")).toBe(expected);
+    const reopenAt = note!.indexOf(`mstar workflow resume --workflow wf-op --reason <text>`);
+    const releaseAt = note!.indexOf(`mstar worktree register --workflow wf-op --purpose <purpose> --path ${checkoutRef} --status released --reason <text>`);
     expect(reopenAt, `the retention must name "mstar workflow resume"; note: ${note}`).toBeGreaterThanOrEqual(0);
     expect(releaseAt, `the release must follow the reopen step; note: ${note}`).toBeGreaterThan(reopenAt);
-    expect(note, note!).toContain(retryOf("wf-op", harness));
+    expect(note!.split("mstar worktree cleanup").length - 1).toBe(1);
 
     const recover = { ...ctx, sessionId: "coordinator-op" };
     const reopened = await definition("workflow.resume").execute({ workflow: "wf-op", reason: "reopen to release a cleanup retention", harness } as never, recover);
@@ -1812,11 +1842,14 @@ describe("process command family", () => {
     const dry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness }, ctx);
     expect(dry.status, JSON.stringify(dry)).toBe("ok");
     const dryNotes = ((dry.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
-    const note = dryNotes.find((candidate) => candidate.includes("active operation record for workflow wf-op"));
-    expect(note, dryNotes.join(" || ")).toBeDefined();
-    expect(note).toContain(`mstar worktree register --workflow ${q("wf-op")} --path ${q(checkoutRef)} --purpose <purpose> --status released --reason <text> --harness ${q(harness)}`);
+    const expected = renderRecovery("cleanup.refuse.operation-active", {
+      workflow_id: "wf-op", selected_workflow: "wf-op", status: "running", path: checkoutRef, active_checkout_paths: [checkoutRef], repo_root: realpathSync(ctx.cwd),
+    });
+    const note = dryNotes.find((candidate) => candidate === expected);
+    expect(note, dryNotes.join(" || ")).toBe(expected);
+    expect(note).toContain(`mstar worktree register --workflow wf-op --purpose <purpose> --path ${checkoutRef} --status released --reason <text>`);
     expect(note).not.toContain("mstar workflow resume");
-    expect(note).toContain(retryOf("wf-op", harness));
+    expect(note!.split("mstar worktree cleanup").length - 1).toBe(1);
   });
 
   test("a lifecycle holding an active operation checkout cannot be completed through the public writer", async () => {
@@ -1836,9 +1869,12 @@ describe("process command family", () => {
     const dryRows = (dry.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
     expect(dryRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "refuse", reason: "cleanup.refuse.operation-active" }));
     const dryNotes = ((dry.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
-    const note = dryNotes.find((candidate) => candidate.includes("active operation record for workflow wf-op"));
-    expect(note, dryNotes.join(" || ")).toBeDefined();
-    expect(note, note!).toContain(`mstar worktree register --workflow ${q("wf-op")} --path ${q(checkoutRef)} --purpose <purpose> --status released`);
+    const expected = renderRecovery("cleanup.refuse.operation-active", {
+      workflow_id: "wf-op", selected_workflow: "wf-op", status: "running", path: checkoutRef, active_checkout_paths: [checkoutRef], repo_root: realpathSync(ctx.cwd),
+    });
+    const note = dryNotes.find((candidate) => candidate === expected);
+    expect(note, dryNotes.join(" || ")).toBe(expected);
+    expect(note!).toContain(`mstar worktree register --workflow wf-op --purpose <purpose> --path ${checkoutRef} --status released`);
     expect(existsSync(checkout)).toBe(true);
   });
 
@@ -2591,10 +2627,15 @@ describe("process command family", () => {
     const dryRows = (dry.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
     expect(dryRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "refuse", reason: "cleanup.refuse.protective-path" }));
     const dryNotes = ((dry.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
-    expect(dryNotes.some((note) => note.includes("cleanup_protective_worktree_paths") && note.includes("plan plan-op of workflow wf-op"))).toBe(true);
+    const expected = renderRecovery("cleanup.refuse.protective-path", {
+      workflow_id: "wf-op", plan_id: "plan-op", selected_workflow: "wf-op", status: "running", path: checkoutRef, repo_root: realpathSync(ctx.cwd),
+    });
+    const note = dryNotes.find((candidate) => candidate === expected);
+    expect(note, dryNotes.join(" || ")).toBe(expected);
+    expect(note!.split("mstar worktree cleanup").length - 1).toBe(1);
     // see packages/engine/src/application/execution-coordination.ts (protectionEdit) — the retention names the exact
     // prepare call that clears the claim, so the retained checkout is never a dead end.
-    expect(dryNotes).toContainEqual(expect.stringContaining(`mstar plan prepare --workflow ${q("wf-op")} --plan ${q("plan-op")} --unprotect-worktree-path ${q(checkoutRef)} --harness ${q(harness)}`));
+    expect(note!).toContain(`mstar plan prepare --workflow wf-op --plan plan-op --unprotect-worktree-path ${checkoutRef}`);
     const applied = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness, apply: true }, ctx);
     expect(applied.status, JSON.stringify(applied)).toBe("ok");
     expect(existsSync(checkout)).toBe(true);
@@ -2612,13 +2653,16 @@ describe("process command family", () => {
     const dryRows = (dry.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
     expect(dryRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "refuse", reason: "cleanup.refuse.protective-path" }));
     const dryNotes = ((dry.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
-    const note = dryNotes.find((candidate) => candidate.includes("cleanup_protective_worktree_paths") && candidate.includes("plan plan-op of workflow wf-op"));
-    expect(note, dryNotes.join(" || ")).toBeDefined();
-    const resumeAt = note!.indexOf(`mstar workflow resume --workflow ${q("wf-op")} --reason <text> --harness ${q(harness)}`);
-    const releaseAt = note!.indexOf(`mstar plan prepare --workflow ${q("wf-op")} --plan ${q("plan-op")} --unprotect-worktree-path ${q(checkoutRef)} --harness ${q(harness)}`);
+    const expected = renderRecovery("cleanup.refuse.protective-path", {
+      workflow_id: "wf-op", plan_id: "plan-op", selected_workflow: "wf-op", status: "paused", path: checkoutRef, repo_root: realpathSync(ctx.cwd),
+    });
+    const note = dryNotes.find((candidate) => candidate === expected);
+    expect(note, dryNotes.join(" || ")).toBe(expected);
+    const resumeAt = note!.indexOf(`mstar workflow resume --workflow wf-op --reason <text>`);
+    const releaseAt = note!.indexOf(`mstar plan prepare --workflow wf-op --plan plan-op --unprotect-worktree-path ${checkoutRef}`);
     expect(resumeAt, `the retention must name the resume step; note: ${note}`).toBeGreaterThanOrEqual(0);
     expect(releaseAt, `the release must follow the resume step; note: ${note}`).toBeGreaterThan(resumeAt);
-    expect(note, note!).toContain(retryOf("wf-op", harness));
+    expect(note!.split("mstar worktree cleanup").length - 1).toBe(1);
 
     // see packages/commands/src/families/process.ts (cleanupWorktrees) — perform the sequence the retention named.
     const recover = { ...ctx, sessionId: "coordinator-op" };

@@ -10,7 +10,7 @@ import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, CommandRequirement, InvocationContext } from "../types.js";
 import { refusalEnvelope } from "../envelope.js";
-import { recoveryArgv } from "../refusal-recovery.js";
+import { recoveryArgv, renderRecovery } from "../refusal-recovery.js";
 import type { ProcessResult } from "../effects/process.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
 import { executeReviewVerb } from "./pr-review.impl.js";
@@ -1287,61 +1287,103 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       ? `detached checkout "${record.path}" HEAD could not be read, so cleanup retained it; verify it with git -C ${shellQuote(record.path)} rev-parse --verify HEAD, then rerun mstar worktree cleanup.`
       : `detached checkout "${record.path}" holds commit ${head} that no surviving ref contains, so cleanup retained it; publish it on a surviving ref (git -C ${shellQuote(main.root)} branch <branch-name> ${head}) or merge it into the target branch, then rerun mstar worktree cleanup.`);
   }
+  const plan = planWorktreeCleanup(selected, facts);
+  const decisionFacts = (row: CleanupDecision, workflowId = input.workflow, planId?: string): Record<string, unknown> => {
+    const record = row.kind === "worktree" ? records.find((wt) => pathKey(wt.path) === pathKey(row.ref)) : undefined;
+    const branchName = row.kind === "worktree" ? undefined : shortBranchName(row.ref);
+    const attached = record ?? (branchName === undefined ? undefined : records.find((wt) => wt.branch !== null && wt.branch === branchName));
+    const branch = row.kind === "worktree" ? record?.branch ?? undefined : branchName;
+    return {
+      workflow_id: workflowId,
+      selected_workflow: input.workflow,
+      ...(planId === undefined ? {} : { plan_id: planId }),
+      status: snapshots.find((snapshot) => snapshot.id === workflowId)?.status,
+      path: attached?.path ?? (row.kind === "worktree" ? row.ref : main.root),
+      repo_root: main.root,
+      ...(branch === undefined ? {} : { branch }),
+      ...(row.kind === "worktree" ? { active_checkout_paths: [row.ref] } : {}),
+      harness,
+    };
+  };
+  // see packages/commands/src/refusal-recovery.ts (renderRecovery) — every registered cleanup decision note is the
+  // registry's own operator text with this decision's concrete facts; an unregistered state keeps its retention note.
+  for (const row of plan) {
+    if (row.verdict !== "refuse" || !row.reason.startsWith("cleanup.refuse.")) continue;
+    const record = row.kind === "worktree" ? records.find((wt) => pathKey(wt.path) === pathKey(row.ref)) : undefined;
+    if (row.reason === "cleanup.refuse.protective-path") {
+      const protections = (record?.operation?.protective ?? []).filter((claim) => claim.revisable);
+      if (protections.length > 0) {
+        for (const claim of protections) {
+          const rendered = renderRecovery(row.reason, decisionFacts(row, claim.workflowId, claim.planId));
+          if (rendered !== undefined) probeNotes.push(rendered);
+        }
+        continue;
+      }
+    }
+    if (row.reason === "cleanup.refuse.operation-active") {
+      const active = record?.operation?.active ?? [];
+      let rendered = false;
+      for (const workflowId of active) {
+        const note = renderRecovery(row.reason, decisionFacts(row, workflowId));
+        if (note === undefined) continue;
+        rendered = true;
+        probeNotes.push(note);
+      }
+      if (rendered) continue;
+      if (active.length > 0 && record !== undefined) {
+        probeNotes.push(`checkout "${record.path}" still holds an active operation record for workflow ${active.join(", ")}, so cleanup retained it; ${operationReleaseSequence(active[0]!, record.path, snapshots, harnessArgument, input.workflow)}.`);
+        continue;
+      }
+    }
+    if (row.reason === "cleanup.refuse.operation-changed" || row.reason === "cleanup.refuse.unreferenced-commit") continue;
+    const facts = decisionFacts(row);
+    const rendered = renderRecovery(row.reason, facts);
+    if (rendered !== undefined) {
+      probeNotes.push(rendered);
+      continue;
+    }
+    if (row.reason === "cleanup.refuse.locked-worktree") {
+      probeNotes.push(`checkout "${row.ref}" is locked, so cleanup retained it; unlock it with git -C ${main.root} worktree unlock ${row.ref}, then rerun mstar worktree cleanup.`);
+    } else if (row.reason === "cleanup.refuse.dirty-worktree") {
+      probeNotes.push(`checkout "${row.ref}" is not clean, so cleanup retained it; commit or stash its changes (or discard them), then rerun mstar worktree cleanup.`);
+    }
+  }
   // see skills/mstar-branch-worktree/references/worktree-cleanup.md — each retention names the row or workflow that
   // owns it AND the sequence that clears it in the claiming lifecycle's own state: a plan operation is admitted only on
   // a running lifecycle, so a paused claim is resumed before its row is released, and a recorded operation checkout is
   // released only by a non-terminal holder, so a stopped or failed one is reopened first. A protection is reported as the
   // cause only while it decides; a closed lifecycle's claim retains nothing and is attributed after the plan decides
   // whether the checkout stays at all, naming the reopen only for stopped or failed because completed never reopens.
+  for (const record of records) {
+    const operation = record.operation;
+    if (operation === undefined || operation.changed.length === 0) continue;
+    const cohort = currentRecordsByPath.get(pathKey(record.path)) ?? [];
+    for (const entry of cohort) {
+      if (entry.state !== "released" || (entry.head === record.tip && entry.branch === record.branch)) continue;
+      probeNotes.push(`checkout "${record.path}" moved since workflow ${entry.workflowId} released it, so cleanup retained it as a reused checkout; ${changedCheckoutSequence(entry.workflowId, record.path, entry, snapshots, harnessArgument, input.workflow)}.`);
+    }
+  }
   const attributions: Array<{ path: string; note: string }> = [];
   for (const record of records) {
     const operation = record.operation;
     if (operation === undefined) continue;
-    const cohort = currentRecordsByPath.get(pathKey(record.path)) ?? [];
-    const protections = operation.protective.filter((claim) => claim.revisable);
-    if (protections.length > 0) {
-      const lead = protections[0]!;
-      const resume = snapshots.find((snapshot) => snapshot.id === lead.workflowId)?.status === "paused"
-        ? `resume that lifecycle with mstar workflow resume --workflow ${shellQuote(lead.workflowId)} --reason <text>${harnessArgument}, then `
-        : "";
-      probeNotes.push(`checkout "${record.path}" is listed in metadata.cleanup_protective_worktree_paths by ${protections.map((claim) => `plan ${claim.planId ?? "(unnamed)"} of workflow ${claim.workflowId}`).join(", ")}, so cleanup retained it; ${resume}${protectiveReleaseCommand(lead.workflowId, lead.planId, record.path, harnessArgument)}, then rerun ${cleanupRetryCommand(input.workflow, harnessArgument)}.`);
-    } else if (operation.active.length > 0) probeNotes.push(`checkout "${record.path}" still holds an active operation record for workflow ${operation.active.join(", ")}, so cleanup retained it; ${operationReleaseSequence(operation.active[0]!, record.path, snapshots, harnessArgument, input.workflow)}.`);
-    else if (operation.changed.length > 0) {
-      for (const entry of cohort) {
-        if (entry.state !== "released" || (entry.head === record.tip && entry.branch === record.branch)) continue;
-        probeNotes.push(`checkout "${record.path}" moved since workflow ${entry.workflowId} released it, so cleanup retained it as a reused checkout; ${changedCheckoutSequence(entry.workflowId, record.path, entry, snapshots, harnessArgument, input.workflow)}.`);
-      }
-    }
-    else if (operation.protective.length > 0) {
-      // see packages/commands/src/families/process.ts (cleanupOwner) — a closed row keeps its claimant position for the
-      // ownership check but is never deletion authority; only a lifecycle that can reopen has a release to name, and a
-      // completed row that shares its workflow's claims keeps that workflow in the refusal rather than clearing it.
-      const closedClaims = claimsFor("path", record.path);
-      for (const claim of operation.protective) {
-        const status = snapshots.find((snapshot) => snapshot.id === claim.workflowId)?.status;
-        // see packages/commands/src/families/process.ts (protectiveRetentionNote) — only the same row's own worktree claim
-        // survives the reopened lifecycle as a non-terminal protection; an operation record left behind does not require
-        // the second close, so it never earns that step in the note.
-        const mixed = closedClaims.some((candidate) => candidate.workflowId === claim.workflowId && candidate.kind !== "protective");
-        const rowWorktreeClaim = closedClaims.some((candidate) => candidate.workflowId === claim.workflowId && candidate.planId === claim.planId && candidate.kind === "worktree");
-        attributions.push({
-          path: record.path,
-          note: protectiveRetentionNote(claim.workflowId, claim.planId, status, mixed, rowWorktreeClaim, record.path, harnessArgument, input.workflow),
-        });
-      }
-    }
-  }
-  const plan = planWorktreeCleanup(selected, facts);
-  // see packages/engine/src/domains/workflow/cleanup.ts (planWorktreeCleanup rule 10) — a locked or dirty checkout
-  // refuses before any removal is attempted, so the recovery the removal proof (assertRemovalIdentity) would print is
-  // never reached on this path; the operator reads the cause and a recovery admissible in that state here instead of a
-  // bare machine code.
-  for (const row of plan) {
-    if (row.kind !== "worktree") continue;
-    if (row.reason === "cleanup.refuse.locked-worktree") {
-      probeNotes.push(`checkout "${row.ref}" is locked, so cleanup retained it; unlock it with git -C ${main.root} worktree unlock ${row.ref}, then rerun mstar worktree cleanup.`);
-    } else if (row.reason === "cleanup.refuse.dirty-worktree") {
-      probeNotes.push(`checkout "${row.ref}" is not clean, so cleanup retained it; commit or stash its changes (or discard them), then rerun mstar worktree cleanup.`);
+    if (operation.protective.some((claim) => claim.revisable) || operation.active.length > 0 || operation.changed.length > 0) continue;
+    if (operation.protective.length === 0) continue;
+    // see packages/commands/src/families/process.ts (cleanupOwner) — a closed row keeps its claimant position for the
+    // ownership check but is never deletion authority; only a lifecycle that can reopen has a release to name, and a
+    // completed row that shares its workflow's claims keeps that workflow in the refusal rather than clearing it.
+    const closedClaims = claimsFor("path", record.path);
+    for (const claim of operation.protective) {
+      const status = snapshots.find((snapshot) => snapshot.id === claim.workflowId)?.status;
+      // see packages/commands/src/families/process.ts (protectiveRetentionNote) — only the same row's own worktree claim
+      // survives the reopened lifecycle as a non-terminal protection; an operation record left behind does not require
+      // the second close, so it never earns that step in the note.
+      const mixed = closedClaims.some((candidate) => candidate.workflowId === claim.workflowId && candidate.kind !== "protective");
+      const rowWorktreeClaim = closedClaims.some((candidate) => candidate.workflowId === claim.workflowId && candidate.planId === claim.planId && candidate.kind === "worktree");
+      attributions.push({
+        path: record.path,
+        note: protectiveRetentionNote(claim.workflowId, claim.planId, status, mixed, rowWorktreeClaim, record.path, harnessArgument, input.workflow),
+      });
     }
   }
   // see skills/mstar-branch-worktree/references/worktree-cleanup.md — an older released record is history, not ownership,
