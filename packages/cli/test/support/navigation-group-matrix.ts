@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { envelope, fillHoles, runCli } from "../../src/fixture-navigation.test-support.js";
 import {
-  assertOutcomeNavigation, cleanupAll, newFixture, type Fixture, type Probe,
+  assertOutcomeNavigation, cleanupAll, isUnreachableOutcome, newFixture, type Fixture, type Probe,
 } from "../../src/navigation-fixtures/fixture-matrix.test-support.js";
 
 function nextSlots(f: Fixture): Record<string, string> {
@@ -42,7 +42,17 @@ export function defineGroupMatrix(groupName: string, ids: readonly string[], pro
         test(`${id} ${kind} executes emitted next[] or proves terminal`, async () => {
           const f = await newFixture();
           try {
-            const outcome = await probes[id]![kind](f);
+            const probe = probes[id]![kind];
+            if (isUnreachableOutcome(probe)) {
+              if (probe.source.trim() === "") throw new Error(`${id}.${kind}: unreachable outcome needs a concrete source reason`);
+              const observed = await probe.observe(f);
+              expect(observed.status, `${id}.${kind}: declared unreachable, observed ${observed.status}`).toBe(probe.observedStatus);
+              expect(observed.status).not.toBe(kind);
+              expect(observed.next).toBeUndefined();
+              expect(observed.details?.navigation).toBeUndefined();
+              return;
+            }
+            const outcome = await probe(f);
             assertOutcomeNavigation(outcome, id, kind);
             if (outcome.next !== undefined) {
               for (const argv of outcome.next) executeNext(f, argv);
