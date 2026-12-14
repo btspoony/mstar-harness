@@ -13,6 +13,7 @@ import {
   describeFinding,
   elevatedRecords,
   gateFindings,
+  missingRegistrations,
   registeredRecoveryCodes,
 } from "./lint-gate-registry";
 
@@ -96,6 +97,21 @@ describe("the gate registry checker", () => {
     expect(findings.some((one) => one.commandId === "m.read")).toBe(false);
   });
 
+  test("missing registrations group by code, never one entry per command", () => {
+    // The recovery plan adds one registration per shared guard, so the to-do list
+    // must be the distinct codes, each naming every gate that waits on it.
+    const records: Readonly<Record<string, GateRecord>> = {
+      "a.gate": gate("a.gate", { recovery: { registrationId: "shared.guard" } }),
+      "b.gate": gate("b.gate", { recovery: { registrationId: "shared.guard" } }),
+      "c.gate": gate("c.gate", { recovery: { registrationId: "coordination.invalid-transition" } }),
+      "d.gate": gate("d.gate", { recovery: { registrationId: "other.guard" } }),
+    };
+    const missing = missingRegistrations(records, registered);
+    expect(missing.map((one) => one.registrationId)).toEqual(["other.guard", "shared.guard"]);
+    expect(missing.find((one) => one.registrationId === "shared.guard")!.commandIds).toEqual(["a.gate", "b.gate"]);
+    expect(missing.some((one) => one.registrationId === "coordination.invalid-transition")).toBe(false);
+  });
+
   test("registered codes are derived from the registry, never pinned", () => {
     expect(registeredRecoveryCodes().size).toBeGreaterThan(0);
     expect(registeredRecoveryCodes([{ code: "only.one" }]).has("only.one")).toBe(true);
@@ -140,27 +156,33 @@ describe("load-time validation stays the one authority for registry shape", () =
 });
 
 describe("the live registry", () => {
-  test("every joined gate's registered step publishes argv the live grammar accepts", () => {
-    // AC-5's executable half: a joined gate's repair must be real argv, not prose.
-    const grammar = extractCliGrammar();
+  test("every joined gate resolves to a live registration with at least one context", () => {
+    // The join is by code only, so this assertion holds across a registration
+    // shape change (the recovery plan's producing-context union). Executing the
+    // argv itself belongs to the recovery matrix, which runs every registered
+    // code x context from CI; re-deriving it here would be a second proof.
     const codes = registeredRecoveryCodes();
     const joined = elevatedRecords().filter((record) => codes.has(record.recovery.registrationId));
     expect(joined.length).toBeGreaterThan(0);
     for (const record of joined) {
       const registration = REFUSAL_RECOVERIES.find((one) => one.code === record.recovery.registrationId);
       expect(registration, record.id).toBeDefined();
-      const steps = registration!.stateIndependent === true ? registration!.recoveries.slice(0, 1) : registration!.recoveries;
-      for (const step of steps) {
-        const argv = recoveryArgv(registration!.code, {
-          workflow_id: "wf-g", plan_id: "plan-g", path: "/repo/wt", repo_root: "/repo",
-          status: step.producingState, active_checkout_paths: ["/repo/wt"],
-        });
-        expect(argv, `${registration!.code}@${step.producingState}`).toBeDefined();
-        for (const one of argv!) {
-          if (one[0] !== "mstar") continue;
-          expect(argvFailure(one, grammar), `${registration!.code}@${step.producingState}: ${one.join(" ")}`).toBeUndefined();
-        }
-      }
+      expect(registration!.recoveries.length, record.id).toBeGreaterThan(0);
+    }
+  });
+
+  test("a joined registration publishes argv the live grammar accepts", () => {
+    // One representative context proves the commands-layer argv seam still emits
+    // grammar-valid mstar commands for a joined code.
+    const grammar = extractCliGrammar();
+    const argv = recoveryArgv("coordination.invalid-transition", {
+      workflow_id: "wf-g", path: "/repo/wt", repo_root: "/repo",
+      status: "running", active_checkout_paths: ["/repo/wt"],
+    });
+    expect(argv).toBeDefined();
+    for (const one of argv!) {
+      if (one[0] !== "mstar") continue;
+      expect(argvFailure(one, grammar), one.join(" ")).toBeUndefined();
     }
   });
 

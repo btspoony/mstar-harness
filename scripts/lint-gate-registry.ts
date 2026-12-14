@@ -127,7 +127,32 @@ export function describeFinding(finding: GateFinding): string {
   return `lint:gate-registry: ${finding.commandId} [${finding.field}] ${finding.found}`;
 }
 
+/**
+ * The distinct recovery codes the elevated gates name that the live registry does
+ * not register, each with the commands that name it. This is the recovery plan's
+ * to-do list: one entry per registration to add, never one per command.
+ * `--missing` prints it so the two plans share one derived inventory.
+ */
+export function missingRegistrations(
+  records: Readonly<Record<string, GateRecord>> = GATE_RECORDS,
+  registered: ReadonlySet<string> = registeredRecoveryCodes(),
+): readonly Readonly<{ registrationId: string; commandIds: readonly string[] }>[] {
+  const byCode = new Map<string, string[]>();
+  for (const record of elevatedRecords(records)) {
+    if (registered.has(record.recovery.registrationId)) continue;
+    byCode.set(record.recovery.registrationId, [...(byCode.get(record.recovery.registrationId) ?? []), record.id]);
+  }
+  return [...byCode.entries()]
+    .map(([registrationId, commandIds]) => ({ registrationId, commandIds }))
+    .sort((left, right) => left.registrationId.localeCompare(right.registrationId));
+}
+
 function main(): number {
+  if (process.argv.includes("--missing")) {
+    const missing = missingRegistrations();
+    console.log(JSON.stringify({ registered: [...registeredRecoveryCodes()].sort(), missing }, null, 2));
+    return missing.length === 0 ? 0 : 1;
+  }
   // The recovery registry must be internally valid before its codes are used as
   // the join's authority; a malformed registration is the recovery plan's defect,
   // reported here rather than silently weakening every gate that names it.
