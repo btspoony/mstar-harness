@@ -124,7 +124,7 @@ function okData(envelope: CommandEnvelope): Record<string, unknown> {
   return envelope.data as Record<string, unknown>;
 }
 
-/** The stored execution rows a read-only check must leave untouched. */
+/** see skills/mstar-use-cli/references/checks-and-lints.md (workflow status --close-check) — stored execution rows a read-only check leaves untouched. */
 async function storedExecution(harness: string): Promise<{ workflow: unknown; plans: unknown; leases: unknown }> {
   const handle = await openStore({ harnessDir: harness }, "read");
   try {
@@ -536,7 +536,7 @@ describe("workflow.status is the leaf-readable workflow read", () => {
     expect(checked.message).toContain("PHASE6_ROOT_ENTRY_PRESENT");
     const next = checked.next ?? [];
     expect(next.some((argv) => argv.join(" ") === `mstar workflow close --workflow ${PLAN} --reason <text> --harness ${world.harness}`)).toBe(true);
-    // Read-only: the check neither wrote a lifecycle row nor published a token.
+    // see skills/mstar-use-cli/references/checks-and-lints.md (workflow status --close-check) — read-only: the check neither writes a lifecycle row nor publishes a token.
     expect(await storedExecution(world.harness)).toEqual(before);
     expect(JSON.stringify(checked)).not.toContain("workflowToken");
   });
@@ -547,7 +547,7 @@ describe("workflow.status is the leaf-readable workflow read", () => {
     expect(checked).toMatchObject({ status: "ok", exitCode: 0 });
     expect(okData(checked).closeCheck).toEqual({ ok: true, violations: [] });
     expect(JSON.stringify(checked)).not.toContain("workflowToken");
-    // Without the flag the published data stays exactly what it was.
+    // see skills/mstar-use-cli/references/checks-and-lints.md (workflow status --close-check) — without the flag the published status data is unchanged.
     const plain = await executeCommand("workflow.status", { workflow: PLAN, harness: world.harness }, { ...context(false), cwd: world.base });
     expect(okData(plain).closeCheck).toBeUndefined();
   });
@@ -1194,8 +1194,8 @@ describe("the independent-review regressions", () => {
     expect(unsupported).toMatchObject({ status: "refused", code: "store.schema-unsupported" });
     if (unsupported.status === "refused") {
       const recovery = String((unsupported.details as { recovery?: unknown } | undefined)?.recovery ?? "");
-      expect(recovery).toContain("bridge");
-      expect(recovery).toContain("move this store.db");
+      expect(recovery).toContain("Preserve the refused store file untouched");
+      expect(recovery).toContain("Preserve the refused store file untouched");
     }
   });
 

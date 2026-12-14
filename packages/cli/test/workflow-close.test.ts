@@ -1338,9 +1338,7 @@ async function rewriteCompletionAcceptanceToQa(fixture: Fixture): Promise<void> 
   }
 }
 
-/* ------------------------------------------------------------------------ *
- * `workflow status --close-check` — the terminal-aware close projection
- * ------------------------------------------------------------------------ */
+// see skills/mstar-use-cli/references/checks-and-lints.md (workflow status --close-check) — the terminal-aware close projection.
 
 /** Leave a held integration lease on a closed workflow, the residue a crash or
  * a foreign writer leaves behind; see packages/engine/src/domains/workflow/iteration.ts. */
@@ -1363,7 +1361,7 @@ async function plantHeldLease(fixture: Fixture): Promise<void> {
   }
 }
 
-/** Turn the closed lifecycle's stored plan row into an unfinished one; the close itself never leaves that state. */
+/** see packages/engine/src/domains/workflow/iteration.ts (evaluatePostMergeCloseFromExecutionAuthority) — turn a closed lifecycle's stored plan row unfinished; close never leaves that state. */
 async function holdPlanRow(fixture: Fixture): Promise<void> {
   const handle = await openStore(fixture.context, "write");
   try {
@@ -1382,13 +1380,13 @@ describe("mstar workflow status --close-check — the terminal-aware close verdi
   test("a completed, unregistered lifecycle with no lease passes without a session", async () => {
     const fixture = await closedFixture("mstar-close-check-clean");
     const row = await storedRow(fixture);
-    // No identity channel: the check is a leaf-readable read, not a lifecycle write.
+    // see skills/mstar-use-cli/references/checks-and-lints.md (workflow status --close-check) — leaf-readable read without an identity channel, not a lifecycle write.
     const checked = runCli(closeCheckArgs(fixture), { cwd: fixture.root });
     expect(checked.exitCode, checked.stdout).toBe(0);
     expect(jsonOf(checked)).toMatchObject({ command: "workflow.status", status: "ok" });
     expect(dataOf(checked).closeCheck).toEqual({ ok: true, violations: [] });
     expect(JSON.stringify(jsonOf(checked))).not.toContain("workflowToken");
-    // Read-only: the retained header and the lease table are unchanged.
+    // see skills/mstar-use-cli/references/checks-and-lints.md (workflow status --close-check) — read-only: the retained header and the lease table are unchanged.
     expect(await storedRow(fixture)).toEqual(row);
     expect(await executionInventory(fixture)).toMatchObject({ workflows: 1, registry: 0 });
   }, 30_000);
@@ -1411,7 +1409,7 @@ describe("mstar workflow status --close-check — the terminal-aware close verdi
     expect(refusal.message).toContain("PHASE6_ROOT_ENTRY_PRESENT");
     const next = jsonOf(checked).next as string[][] | undefined;
     expect(next?.some((argv) => argv.includes("workflow") && argv.includes("close") && argv.includes(WORKFLOW_ID))).toBe(true);
-    // No write and no lease release: the running header and the register stand.
+    // see skills/mstar-use-cli/references/checks-and-lints.md (workflow status --close-check) — no write and no lease release: the running header and the register stand.
     expect(await storedRow(fixture)).toEqual(row);
     expect(await servedRoot(fixture)).toHaveLength(1);
   }, 30_000);
@@ -1443,10 +1441,10 @@ describe("mstar workflow status --close-check — the terminal-aware close verdi
     expect(codes).toContain("PHASE6_DANGLING_LEASE");
     expect(violations.find((entry) => entry.code === "PHASE6_DANGLING_LEASE")?.recovery).toContain("--recover");
     const next = jsonOf(checked).next as string[][] | undefined;
-    // The lease repair is the audited recovery, never a plain close.
+    // see packages/commands/src/families/execution-entries.ts (closeCheckNext) — the lease repair is the audited recovery, never a plain close.
     expect(next?.some((argv) => argv.includes("resume") && argv.includes("--recover"))).toBe(true);
     expect(next?.some((argv) => argv.includes("status") && argv.includes("validate"))).toBe(true);
-    // The lease row is untouched by the read.
+    // see skills/mstar-use-cli/references/checks-and-lints.md (workflow status --close-check) — the lease row is untouched by the read.
     const handle = await openStore(fixture.context, "read");
     try {
       const leases = handle.db.prepare("select lease_json from execution_integration_leases where workflow_id = ?").all(WORKFLOW_ID);
@@ -1465,12 +1463,12 @@ describe("mstar workflow status --close-check — the terminal-aware close verdi
     expect(schema.exitCode, schema.stdout).toBe(0);
     const input = dataOf(schema).descriptor as { input?: { properties?: Record<string, unknown> } };
     expect(input.input?.properties).toHaveProperty("closeCheck");
-    // The retired selector never selects a narrower close check.
+    // see skills/mstar-use-cli/references/checks-and-lints.md (workflow status --close-check) — --plan is a usage refusal, never a narrowly selected close check.
     const combined = runCli(["workflow", "status", "--workflow", WORKFLOW_ID, "--plan", PLAN_ID, "--close-check", "--harness", fixture.harness], { cwd: fixture.root });
     expect(combined.exitCode).toBe(2);
     expect(envelope(combined)).toMatchObject({ status: "usage", code: "command.invalid-input" });
     expect(message(combined)).toContain("--close-check");
-    // Without the flag the published status carries no close-check field.
+    // see skills/mstar-use-cli/references/checks-and-lints.md (workflow status --close-check) — without the flag the published status carries no close-check field.
     await registerAndBind(fixture);
     const plain = runCli(["workflow", "status", "--workflow", WORKFLOW_ID, "--harness", fixture.harness], { cwd: fixture.root });
     expect(plain.exitCode, plain.stdout).toBe(0);

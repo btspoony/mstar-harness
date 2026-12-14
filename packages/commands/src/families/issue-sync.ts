@@ -83,9 +83,11 @@ function envelope(id: string, data: unknown): CommandEnvelope {
   return { version: 1, command: id, status: "ok", code: id + ".ok", exitCode: 0, data };
 }
 
-function refused(code: string, message: string, recovery?: string): Error {
+function refused(code: string, message: string, recovery?: string, details?: Record<string, unknown>): Error {
   const error = Object.assign(new Error("[" + code + "] " + message), { code });
-  return recovery === undefined ? error : Object.assign(error, { recovery });
+  return recovery === undefined && details === undefined
+    ? error
+    : Object.assign(error, { ...(recovery === undefined ? {} : { recovery }), ...(details === undefined ? {} : { details }) });
 }
 
 /**
@@ -641,6 +643,10 @@ function assertApplyOwnsHeldRun(
         "`mstar issue-sync apply --project <project-id> --results <file|-> --adopt <localId>=<issueUrl|externalId>` names it in the same " +
         "invocation, and `mstar issue-sync ingest --project <project-id> --records <file|->` associates the issue by its marker first. " +
         "`--take-run` is not the repair here: it would bypass the ownership check that refused this batch",
+      // This cause's text is the precise one; the registry's take-run step is a
+      // different cause of the same code, so the family's own text is authoritative.
+      // see packages/engine/src/kernel/refusal-recovery.ts (sync.run-held)
+      { recovery_authoritative: true },
     );
   }
 }

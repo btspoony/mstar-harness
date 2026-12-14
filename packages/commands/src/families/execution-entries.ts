@@ -170,23 +170,21 @@ function coordinationOf(workflow: Workflows[number], planId: string): Record<str
 
 /** The repair each close-check violation code names; one argv per distinct cause. see packages/engine/src/domains/workflow/iteration.ts */
 function closeCheckNext(codes: readonly string[], workflow: string, scope: NavigationScope): string[][] | undefined {
-  const steps: string[][] = [];
-  const add = (argv: string[]): void => {
-    if (!steps.some((seen) => seen.join(" ") === argv.join(" "))) steps.push(argv);
-  };
-  for (const code of codes) {
-    if (code === "PHASE6_ROOT_ENTRY_PRESENT" || code === "PHASE6_NOT_TERMINAL") {
-      add(["mstar", "workflow", "close", "--workflow", workflow, "--reason", "<text>"]);
-    } else if (code === "PHASE6_DANGLING_LEASE") {
-      add(["mstar", "status", "validate"]);
-      add(["mstar", "workflow", "resume", "--workflow", workflow, "--recover", "--prior-session", "<holder>", "--reason", "<text>", "--attestation", "<absolute-json>", "--operation", "<id>"]);
-    } else if (code === "PHASE6_PLAN_ROW_NOT_DONE") {
-      add(["mstar", "plan", "status", "--workflow", workflow, "--plan", "<plan-id>"]);
-    } else if (code === "PHASE6_INVALID_ROOT" || code === "PHASE6_INVALID_SNAPSHOT") {
-      add(["mstar", "status", "validate"]);
-    }
-  }
-  return steps.length === 0 ? undefined : scopedNext(steps, scope);
+  const close = codes.includes("PHASE6_ROOT_ENTRY_PRESENT") || codes.includes("PHASE6_NOT_TERMINAL");
+  const lease = codes.includes("PHASE6_DANGLING_LEASE");
+  const plan = codes.includes("PHASE6_PLAN_ROW_NOT_DONE");
+  const invalid = codes.includes("PHASE6_INVALID_ROOT") || codes.includes("PHASE6_INVALID_SNAPSHOT");
+  if (!close && !lease && !plan && !invalid) return undefined;
+  return scopedNext([
+    lease || invalid
+      ? ["mstar", "status", "validate"]
+      : close
+        ? ["mstar", "workflow", "close", "--workflow", workflow, "--reason", "<text>"]
+        : ["mstar", "plan", "status", "--workflow", workflow, "--plan", "<plan-id>"],
+    ...(lease ? [["mstar", "workflow", "resume", "--workflow", workflow, "--recover", "--prior-session", "<holder>", "--reason", "<text>", "--attestation", "<absolute-json>", "--operation", "<id>"]] : []),
+    ...(close && (lease || invalid) ? [["mstar", "workflow", "close", "--workflow", workflow, "--reason", "<text>"]] : []),
+    ...(plan && (lease || invalid || close) ? [["mstar", "plan", "status", "--workflow", workflow, "--plan", "<plan-id>"]] : []),
+  ], scope);
 }
 
 /**
@@ -207,7 +205,7 @@ async function closeCheckVerdict(
   try {
     gate = await evaluatePostMergeCloseFromExecutionAuthority({ harnessDir }, workflow);
   } catch (error) {
-    // A non-ACTIVE or unreadable authority keeps the status read's own refusal.
+    // see skills/mstar-use-cli/references/checks-and-lints.md (workflow status --close-check) — a non-ACTIVE or unreadable authority keeps the status read's own refusal.
     return refused(id, "workflow.status-authority-unreadable", error instanceof Error ? error.message : String(error), "Correct the store or runtime condition with mstar status validate, then retry mstar workflow status --workflow <id> --close-check.");
   }
   if (gate.ok) return { closeCheck: { ok: true, violations: [] } };
@@ -952,8 +950,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         const parsed = workflowStatusInput.safeParse(raw);
         if (!parsed.success) return usage(id, parsed.error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; "));
         const input = parsed.data;
-        // The close verdict is workflow-scoped, so a row selector is a usage error
-        // rather than a silently narrowed check.
+        // see skills/mstar-use-cli/references/checks-and-lints.md (workflow status --close-check) — the close verdict is workflow-scoped, so --plan is a usage refusal.
         if (input.closeCheck === true && input.plan !== undefined) return usage(id, "--close-check reads the whole workflow's close state: omit --plan");
         const resolved = await root(context, input.harness, id);
         if ("status" in resolved) return resolved;
