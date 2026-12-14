@@ -126,7 +126,7 @@ export function discardRefusal(facts: ExecutionDiscardFacts): ExecutionDiscardRe
       : header.status === "completed"
         ? `replay its own close with \`mstar workflow close --workflow ${header.id}\` to clear that residue, then retry.`
         : `replay its own close with \`mstar workflow close --workflow ${header.id} --outcome ${String(header.status)} ` +
-          "--reason <text> to clear that residue, then retry.";
+          "--reason <text>` to clear that residue, then retry.";
     return {
       code: "workflow.discard-not-terminal",
       message: `Workflow '${header.id}' cannot be discarded: ${reasons.join(" and ")} - ${repair}`,
