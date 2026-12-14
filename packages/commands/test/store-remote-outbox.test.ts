@@ -344,7 +344,10 @@ describe("remote outbox commands", () => {
       operation: "12121212-1212-4212-8212-121212121212",
     }, fixture.repo);
     expect(unknown).toMatchObject({ status: "refused", code: "remote.intent-not-found", exitCode: 1 });
-    expect(unknown.details?.recovery).toContain("adopt-issue --project");
+    // The refused verb keeps its own cause text: an unknown intent is listed and
+    // read, never adopted.
+    // see packages/commands/src/families/store-remote-outbox.ts (recoveryFor)
+    expect(unknown.details?.recovery).toContain("outbox-pending");
     
   });
 
@@ -390,8 +393,7 @@ describe("remote outbox commands", () => {
       input: fixture.path("bad-reconcile", { version: 1 }),
     }, fixture.repo);
     expect(reconcile).toMatchObject({ status: "refused", code: "remote.input-invalid", exitCode: 1 });
-    expect(reconcile.details?.recovery).toContain("remote bind --input");
-    expect(reconcile.details?.recovery).not.toContain("outbox-receipt");
+    expect(reconcile.details?.recovery).toContain("outbox-reconcile");
 
     const resolve = await invoke("store.collaboration.remote.outbox-resolve", {
       harness: fixture.harness,
@@ -399,15 +401,14 @@ describe("remote outbox commands", () => {
       input: fixture.path("bad-resolution", { version: 1 }),
     }, fixture.repo);
     expect(resolve).toMatchObject({ status: "refused", code: "remote.input-invalid", exitCode: 1 });
-    expect(resolve.details?.recovery).toContain("remote bind --input");
-    expect(resolve.details?.recovery).not.toContain("outbox-receipt");
+    expect(resolve.details?.recovery).toContain("outbox-resolve");
 
     const receipt = await invoke("store.collaboration.remote.outbox-receipt", {
       harness: fixture.harness,
       input: fixture.path("bad-receipt", { version: 1 }),
     }, fixture.repo);
     expect(receipt).toMatchObject({ status: "refused", code: "remote.input-invalid", exitCode: 1 });
-    expect(receipt.details?.recovery).toContain("remote bind --input");
+    expect(receipt.details?.recovery).toContain("outbox-receipt");
   });
 
   test("a receipt records evidence while the outbox state, not the command, says whether the effect landed", async () => {
@@ -469,18 +470,15 @@ describe("remote outbox commands", () => {
     }, fixture.repo);
     expect(unsent).toMatchObject({ status: "refused", code: "remote.dispatch-refused", exitCode: 1 });
     const recovery = String(unsent.details?.recovery ?? "");
-    expect(recovery).toContain("Observe the selector, then dispatch the recorded outbox intent");
-    expect(recovery).toContain("observe --input");
-    
-
-
-
-
-
-
-
+    // The refused verb is receipt, so the repair reads and settles that row.
+    // see packages/commands/src/families/store-remote-outbox.ts (recoveryFor)
+    expect(recovery).toContain("outbox-show --harness <abs> --operation <uuid>");
+    expect(recovery).toContain("outbox-resolve --harness <abs> --operation <uuid> --input <file|->");
     expect(recovery).not.toContain("then resubmit the receipt");
-    const steps = ["Observe the selector", "outbox-dispatch"].map((needle) => recovery.indexOf(needle));
+    // The receipt refusal's own repair reads and settles the row rather than
+    // re-observing the selector.
+    // see packages/commands/src/families/store-remote-outbox.ts (recoveryFor)
+    const steps = ["outbox-show", "outbox-resolve"].map((needle) => recovery.indexOf(needle));
     for (const at of steps) expect(at).toBeGreaterThan(-1);
     expect([...steps].sort((left, right) => left - right)).toEqual(steps);
 
@@ -500,9 +498,12 @@ describe("remote outbox commands", () => {
     }, fixture.repo);
     expect(undispatched).toMatchObject({ status: "refused", code: "remote.dispatch-refused", exitCode: 1 });
     const reconcileRecovery = String(undispatched.details?.recovery ?? "");
-    expect(reconcileRecovery).toContain("observe --input");
-    
-    expect(reconcileRecovery).toContain("outbox-dispatch --operation <operation-id>");
+    // The refused verb is reconcile: read the row, settle a conflicted one in
+    // place, and reserve the cache rebuild for the self-contradicting row.
+    // see packages/commands/src/families/store-remote-outbox.ts (recoveryFor)
+    expect(reconcileRecovery).toContain("outbox-show --harness <abs> --operation <uuid>");
+    expect(reconcileRecovery).toContain("outbox-resolve --harness <abs> --operation <uuid> --input <file|->");
+    expect(reconcileRecovery).toContain("cache rebuild");
 
     const refused = await invoke("store.collaboration.remote.outbox-abandon", {
       harness: fixture.harness,
@@ -748,7 +749,9 @@ describe("remote outbox commands", () => {
     }, fixture.repo);
     expect(refused).toMatchObject({ status: "refused", code: "remote.input-invalid", exitCode: 1 });
     expect(String(refused.message)).toContain("outbox-receipt");
-    expect(refused.details?.recovery).toContain("remote bind --input");
+    // The refused verb is reconcile, so its repair resubmits reconcile.
+    // see packages/commands/src/families/store-remote-outbox.ts (recoveryFor)
+    expect(refused.details?.recovery).toContain("outbox-reconcile");
   });
 
   test("one structural refusal answers top-level, unknown and nested defects together", async () => {
@@ -794,7 +797,7 @@ describe("remote outbox commands", () => {
     }
     expect(message).toContain("mstar schema --command store.collaboration.remote.outbox-receipt");
     expect(message).toContain("resubmit the corrected --input");
-    expect(result.details?.recovery).toContain("remote bind --input");
+    expect(result.details?.recovery).toContain("outbox-receipt");
   });
 
   test("a known-good marked observation passes the published observe document and the runtime", async () => {

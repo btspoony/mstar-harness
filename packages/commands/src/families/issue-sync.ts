@@ -164,7 +164,10 @@ function failure(id: string, error: unknown): CommandEnvelope<never> {
       recovery: RECOVERY.usage,
     });
   }
-  const facts = engineErrorFacts(error);
+  // This family owns the precise per-cause text (the engine's own string, then its
+  // per-code map), so the shared registry must not pre-empt it.
+  // see packages/commands/src/families/family-refusal.ts (engineErrorFacts)
+  const facts = engineErrorFacts(error, { registryFallback: false });
   const code = facts.code ?? id + ".internal-error";
   if (facts.code === undefined) {
     return {

@@ -6,7 +6,7 @@
 export type SchemaTarget = { exec(sql: string): void };
 
 export type HistoricalCombinedSchemaOptions = Readonly<{
-  /** Add a deferred FK probe to the fence ledger so its first commit fails unconfirmed. */
+  /** see docs/specs/architecture/agent-navigation.md — Add a deferred FK probe to the fence ledger so its first commit fails unconfirmed. */
   deferredFenceBlocker?: boolean;
 }>;
 

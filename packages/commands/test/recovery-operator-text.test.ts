@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { refusalEnvelope } from "../src/envelope.js";
 import { recoveryAction, recoveryArgv, recoveryNext, renderRecovery } from "../src/refusal-recovery.js";
 
-/** Operator-visible recovery text and argv must never carry fixture identity. */
+/** see docs/specs/architecture/agent-navigation.md — Operator-visible recovery text and argv must never carry fixture identity. */
 describe("recovery operator text (QC waves)", () => {
   test("no rendered recovery or argv leaks matrix fixture identity", () => {
     const samples: Array<[string, Record<string, unknown>]> = [
@@ -52,8 +52,8 @@ describe("recovery operator text (QC waves)", () => {
 
 describe("command.invalid-input cause scoping (QC2 R-001)", () => {
   test("launch-directory guidance appears only with the cause marker", () => {
-    expect(renderRecovery("command.invalid-input", { launch_directory: true })).toContain("mstar mcp --workspace <path>");
-    // Another command.invalid-input cause carries no marker: no MCP relaunch advice.
+    expect(renderRecovery("command.invalid-input", { launch_directory: true })).toContain("mstar mcp --workspace <absolute path>");
+    // Another command.invalid-input cause carries no marker: no MCP relaunch advice. see docs/specs/architecture/agent-navigation.md
     const other = renderRecovery("command.invalid-input", { diagnostics: [{ path: "plan", message: "bad" }] });
     expect(other).toBeUndefined();
     expect(recoveryAction("command.invalid-input", { diagnostics: [] })).toBeUndefined();
