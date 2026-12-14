@@ -126,7 +126,7 @@ export function discardRefusal(facts: ExecutionDiscardFacts): ExecutionDiscardRe
       : header.status === "completed"
         ? `replay its own close with \`mstar workflow close --workflow ${header.id}\` to clear that residue, then retry.`
         : `replay its own close with \`mstar workflow close --workflow ${header.id} --outcome ${String(header.status)} ` +
-          "--reason <text> to clear that residue, then retry.";
+          "--reason <text>` to clear that residue, then retry.";
     return {
       code: "workflow.discard-not-terminal",
       message: `Workflow '${header.id}' cannot be discarded: ${reasons.join(" and ")} - ${repair}`,
@@ -389,6 +389,7 @@ export async function discardExecutionWorkflow(
         // column), so the only source this build can prove is the caller's own
         // one; a historical row without a recorded host keeps the explicit
         // `unknown` fallback rather than claiming `local`.
+        // see docs/specs/architecture/store-authority.md § Terminal discard and terminal delivery repair
         stoppedSessions: disposedSessionIds.map((sessionId) => ({
           sessionId,
           host: sessionId === callerSessionId ? caller.source ?? "unknown" : "unknown",

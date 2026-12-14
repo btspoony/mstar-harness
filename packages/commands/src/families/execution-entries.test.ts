@@ -567,6 +567,7 @@ describe("workflow.resume, close and cleanup compose the existing operations", (
     const blank = await executeCommand("workflow.cleanup", { workflow: PLAN, reason: "   ", harness: world.harness }, { ...context(), cwd: world.base });
     expect(blank).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
     // The blank refusal deleted nothing: the real reason still finds and deletes the terminal rows.
+    // see docs/specs/architecture/store-authority.md § Terminal discard and terminal delivery repair
     const real = await executeCommand("workflow.cleanup", { workflow: PLAN, reason: "fixture cleanup", harness: world.harness }, { ...context(), cwd: world.base });
     expect(okData(real)).toMatchObject({ workflowId: PLAN, deleted: true });
     expect(await workflowIds(world.harness)).toEqual([]);

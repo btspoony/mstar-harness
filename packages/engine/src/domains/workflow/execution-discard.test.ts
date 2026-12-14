@@ -89,7 +89,8 @@ function promotionMissing(refusal: ExecutionDiscardRefusal | undefined): string[
   return refusal.details.missing;
 }
 
-/** The refusal's own prose: the repair it names is the runnable next step. */
+/** The refusal's own prose: the repair it names is the runnable next step.
+ * see docs/specs/architecture/object-first-command-surface.md § Recovery and navigation */
 function notTerminalMessage(refusal: ExecutionDiscardRefusal | undefined): string {
   notTerminalDetails(refusal);
   return refusal?.message ?? "";
@@ -312,7 +313,8 @@ describe("discardExecutionWorkflow: delete set, receipt count and attestation ho
   const WF = "wf-discard-rows";
   const SESSION = "coordinator-host";
 
-  /** A stopped header, its coordinator row and one workflow-keyed row in every table the discard owns. */
+  /** A stopped header, its coordinator row and one workflow-keyed row in every table the discard owns.
+   * see docs/specs/architecture/store-authority.md § Terminal discard and terminal delivery repair */
   async function fixture(): Promise<{ harnessDir: string; context: ExecutionContext; db: StoreDb; close(): void }> {
     const harnessDir = mkdtempSync(join(tmpdir(), "mstar-discard-rows-"));
     const store = await initializeStore({ harnessDir });
@@ -348,6 +350,7 @@ describe("discardExecutionWorkflow: delete set, receipt count and attestation ho
     // `prepared` filter is proved with a superseded-epoch row the refusal read
     // (current epoch only) does not see; another workflow's prepared row and
     // this one's settled history prove the rest of the split.
+    // see docs/specs/architecture/store-authority.md § Terminal discard and terminal delivery repair
     intent.run(handle.epoch + 1, "intent-prepared-old", WF, "prepared", at, at);
     intent.run(handle.epoch, "intent-prepared-other", "wf-elsewhere", "prepared", at, at);
     intent.run(handle.epoch, "intent-confirmed", WF, "confirmed", at, at);
@@ -360,6 +363,7 @@ describe("discardExecutionWorkflow: delete set, receipt count and attestation ho
     receipt.run(handle.epoch, "prior-bind", WF, "{}", at);
     // An earlier DISCARD anchor: it survives a later lifecycle's prune as the
     // replay anchor an old retry resolves before the header read.
+    // see docs/specs/architecture/store-authority.md § Terminal discard and terminal delivery repair
     receipt.run(handle.epoch, "prior-discard-anchor", WF, JSON.stringify({ data: { discarded: { workflowId: WF } } }), at);
     const context = executionContextFor({ harnessDir }, { source: "host", sessionId: SESSION, workflowId: WF, role: "coordinator" });
     return { harnessDir, context, db: handle.db, close: () => handle.close() };
@@ -377,6 +381,7 @@ describe("discardExecutionWorkflow: delete set, receipt count and attestation ho
 
       // The prune's own change count is the reported receipt count: exactly the
       // two ordinary receipts, never the earlier discard anchor and never this one.
+      // see docs/specs/architecture/store-authority.md § Terminal discard and terminal delivery repair
       expect(receipt.data.discarded).toEqual({ plans: 0, sessions: 1, inputs: 0, receipts: 2 });
       const operations = f.db.prepare("select operation_id from execution_operations order by operation_id").all() as Array<{ operation_id: string }>;
       expect(operations.map((row) => row.operation_id)).toEqual(["discard-rows", "prior-discard-anchor"]);
@@ -387,6 +392,7 @@ describe("discardExecutionWorkflow: delete set, receipt count and attestation ho
       // The per-table split: prepared reservations go, confirmed/declined rows stay
       // as cross-authority replay history, and another workflow's prepared row is
       // not this lifecycle's to delete.
+      // see docs/specs/architecture/store-authority.md § Terminal discard and terminal delivery repair
       const intents = f.db.prepare("select operation_id, phase from execution_collaboration_intents order by operation_id").all() as Array<{
         operation_id: string;
         phase: string;
@@ -399,6 +405,7 @@ describe("discardExecutionWorkflow: delete set, receipt count and attestation ho
 
       // `execution_sessions` records no host column: the disposed session that IS
       // the caller carries the caller's own acquisition source.
+      // see docs/specs/architecture/store-authority.md § Terminal discard and terminal delivery repair
       const stopped = receipt.recovery?.resolvedFrom.find((entry) => entry.path === "attestation.stoppedSessions");
       expect(stopped?.source).toBe(`${SESSION} (host)`);
     } finally {
@@ -412,7 +419,8 @@ describe("repairTerminalDeliveryEvidence: repair provenance", () => {
   const WF = "wf-repair-provenance";
   const SESSION = "coordinator-host";
 
-  /** A completed development plan header whose delivery block the close never wrote, and its one Done row. */
+  /** A completed development plan header whose delivery block the close never wrote, and its one Done row.
+   * see docs/specs/architecture/store-authority.md § Terminal discard and terminal delivery repair */
   async function fixture(): Promise<{ harnessDir: string; context: ExecutionContext; db: StoreDb; close(): void }> {
     const harnessDir = mkdtempSync(join(tmpdir(), "mstar-repair-provenance-"));
     const store = await initializeStore({ harnessDir });

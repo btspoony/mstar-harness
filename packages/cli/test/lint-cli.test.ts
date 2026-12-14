@@ -699,7 +699,7 @@ Check result: exit 0; changed scope line found.
       expect(lintViolationCodes(migrated)).toEqual([]);
       expect(lintResults(migrated)[0]?.markers.join("\n")).toContain("version-pin-migration");
 
-      // A pin the set does not record is new, so it fails even beside a baselined one.
+      // see scripts/version-pin-baseline.json - an unrecorded pin fails beside a baselined one.
       writeFileSync(join(dir, "guide.md"), "# Guide\n\n## Floors\n\nNeeds Node >=24.18.0 or bun@1.9.0.\n");
       execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
       const refused = runCli(["lint", dir, "--type", "markdown"], { cwd: dir });

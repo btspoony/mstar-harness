@@ -240,6 +240,7 @@ export type ExecutionCaller = {
    * Where the identity was acquired. It is attribution, never authorization, and
    * is never part of a request hash: a discard records it as the disposed
    * caller's attestation host because `execution_sessions` stores no host column.
+   * see docs/specs/architecture/store-authority.md § Terminal discard and terminal delivery repair
    */
   source?: "host" | "local";
 };

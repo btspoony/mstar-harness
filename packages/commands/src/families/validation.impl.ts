@@ -7,7 +7,7 @@ import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir,
 import type { GateResult } from "@mstar-harness/engine/kernel";
 import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintSpecsDoc, lintSpecsTree, lintStrategySections, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaYaml, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile, PlanEvidenceBaselines } from "@mstar-harness/engine/lint";
-import { readVersionPinBaseline, scanVersionPins, versionPinFix, versionPinMessage, versionPinMigrationNotice, type VersionPinBaseline } from "@mstar-harness/engine/lint";
+import { VERSION_PIN_BASELINE_PATH, VERSION_PIN_BASELINE_STALE_CODE, readVersionPinBaseline, scanVersionPins, staleVersionPinRows, versionPinFix, versionPinMessage, versionPinMigrationNotice, versionPinRepoPath, versionPinStaleFix, versionPinStaleMessage, type VersionPinBaseline } from "@mstar-harness/engine/lint";
 import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, ROLE_MAPPING, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure, selectedTargetsResolve } from "@mstar-harness/engine/lint";
 import type { AssignmentDispatch } from "@mstar-harness/engine/lint";
 import type { DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
@@ -531,6 +531,39 @@ function corpusRefusal(
   };
 }
 
+/**
+ * The directory that owns `scripts/version-pin-baseline.json`, found by walking up
+ * from the invocation directory. A filesystem walk, deliberately: a non-code lint
+ * owes ZERO Git probes (a code lint owes exactly one), so the baseline root can
+ * never be resolved with `git rev-parse`. `start` is returned unchanged when no
+ * ancestor carries the artifact — the reader then answers an empty set, which is
+ * the intended state for a repository that never migrated.
+ *
+ * see packages/engine/src/domains/lint/version-pin.ts `VERSION_PIN_BASELINE_PATH` */
+function findBaselineRoot(start: string): string {
+  let dir = canonicalPath(start);
+  for (;;) {
+    if (existsSync(path.join(dir, VERSION_PIN_BASELINE_PATH))) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) return canonicalPath(start);
+    dir = parent;
+  }
+}
+
+/**
+ * The archived-history directory of the ADR tree, as a repo-relative prefix, so a
+ * `.mstarc` `adr_dir` that is not `docs/adr` still classifies its frozen records.
+ * Resolution reuses `trackedDirCandidates` + `resolveAdrDir` — the same chain the
+ * corpus walk uses — and reads no file, so the markdown arm stays one walk.
+ *
+ * see packages/engine/src/domains/lint/version-pin.ts `archivedPrefix` */
+function resolveAdrDirForBaseline(checkoutRoot: string): string | undefined {
+  const fact = trackedDirCandidates(path.join(checkoutRoot, ".mstar"), "adrDir", checkoutRoot);
+  const dir = resolveAdrDir(path.join(checkoutRoot, ".mstar"), { create: false, repoRoot: checkoutRoot, fact });
+  const rel = path.relative(checkoutRoot, dir).split(path.sep).join("/");
+  return rel === "" || rel.startsWith("..") ? undefined : rel;
+}
+
 /** The file-level ratchet a document type reads: every `+++ b/<path>` header is
  * a key of the diff map, so a touched file has one and an untouched file does
  * not. `under` answers whether any changed path sits below a directory.
@@ -613,8 +646,9 @@ function lintDocLayer(
   profile: LintProfile,
   /** see packages/commands/src/families/validation.ts `lintDocLayer` — the checkout a message's display path is relative to, so both profiles spell a document the same way. */
   displayRoot: string,
-  /** The explicit legacy version-pin set and the checkout its rows resolve against. */
-  versionPins: { baseline: VersionPinBaseline; checkoutRoot: string },
+  /** see scripts/version-pin-baseline.json - the legacy set, its checkout root, and the
+   * archived-history prefix a `.mstarc` `adr_dir` implies. */
+  versionPins: { baseline: VersionPinBaseline; checkoutRoot: string; archivedPrefix?: string },
   ratchet?: { readonly root: string; readonly key: (file: string) => string; readonly keys: () => Iterable<string>; readonly file: (file: string) => boolean; readonly under: (dir: string) => boolean },
 ): DocRow[] | undefined {
   if (type === "specs" && isDir) {
@@ -635,9 +669,15 @@ function lintDocLayer(
         ? ratchet.under(target)
         : ratchet.file(path.join(target, violation.file)));
     // see packages/engine/src/kernel/core.ts `GateResult.exemptions` - a document
-    // the rule left unjudged says so on its row, never in silence.
+    // the rule left unjudged says so on its row, never in silence. Under a ratchet
+    // the notice obeys the same predicate as a finding: a document the diff does
+    // not touch is not selected, so its exemption is not this run's news either.
     const rows = treeRows(target, kept.map((violation) => ({ file: violation.file, violation })));
-    return withMarkers(rows, target, gate.exemptions);
+    return withMarkers(rows, target, ratchet === undefined
+      ? gate.exemptions
+      : gate.exemptions?.filter((notice) => notice.file === undefined
+        ? ratchet.under(target)
+        : ratchet.file(path.join(target, notice.file))));
   }
   // see packages/commands/src/families/validation.ts `lintDocLayer` — a document
   // the caller NAMED always keeps its row: only a walk filters, so "checked and
@@ -645,12 +685,28 @@ function lintDocLayer(
   // usage refusal is not bypassed by an untouched file.
   const namedUntouched = !isDir && ratchet !== undefined && !ratchet.file(target);
   if (type === "specs") {
-    const gate = lintSpecsDoc(readFileSync(target, "utf8"), target, { profile, baseline: versionPins.baseline, checkoutRoot: versionPins.checkoutRoot });
-    const markers = (gate.exemptions ?? []).map((notice) => `${notice.message} @${notice.line}`);
+    // see scripts/version-pin-baseline.json - `target` is absolute, so the row is compared
+    // against the canonical checkout-relative spelling; without it a legacy claim refuses.
+    const gate = lintSpecsDoc(readFileSync(target, "utf8"), target, {
+      profile,
+      baseline: versionPins.baseline,
+      checkoutRoot: versionPins.checkoutRoot,
+      repoPath: versionPinRepoPath(versionPins.checkoutRoot, canonicalPath(target)),
+      ...(versionPins.archivedPrefix === undefined ? {} : { archivedPrefix: versionPins.archivedPrefix }),
+    });
+    // see packages/commands/src/families/validation.ts `fileRatchet` - a document the diff does
+    // not touch is not selected, so its notices are not this run's news either:
+    // the row stays (the caller named it) and carries nothing.
+    const markers = namedUntouched ? [] : (gate.exemptions ?? []).map((notice) => `${notice.message} @${notice.line}`);
     return [{ file: target, violations: namedUntouched ? [] : gate.violations, ...(markers.length === 0 ? {} : { markers }) }];
   }
   if (isDir) {
-    const tree = lintAdrTree(target, { profile, baseline: versionPins.baseline, checkoutRoot: versionPins.checkoutRoot });
+    const tree = lintAdrTree(target, {
+      profile,
+      baseline: versionPins.baseline,
+      checkoutRoot: versionPins.checkoutRoot,
+      ...(versionPins.archivedPrefix === undefined ? {} : { archivedPrefix: versionPins.archivedPrefix }),
+    });
     const failures = tree.failures;
     // see packages/engine/src/domains/lint/lint.ts — a bucket/class failure names a DIRECTORY,
     // so it is touched when any changed file lives under it; a record failure
@@ -700,7 +756,14 @@ function lintDocLayer(
         ...(failure.line === undefined ? {} : { line: failure.line }),
       },
     })));
-    return withMarkers(rows, target, tree.exemptions);
+    // see packages/commands/src/families/validation.ts `fileRatchet` — a record's
+    // exemption notice obeys the same selection as its findings, so an untouched
+    // record never adds a row of its own.
+    return withMarkers(rows, target, ratchet === undefined
+      ? tree.exemptions
+      : tree.exemptions.filter((notice) => notice.file === undefined
+        ? ratchet.under(target)
+        : ratchet.file(path.join(target, notice.file))));
   }
   // why: under `generic` a named ADR file earns only the fence check — the
   // `{bucket}/{class}/` usage refusal and the record contract are this
@@ -730,16 +793,22 @@ function lintDocLayer(
   ) {
     throw new SddScriptError(`usage: lint <file> --type adr — ${target} is not a record at {ADR_DIR}/{bucket}/{class}/<record>.md`, 2);
   }
-  const tree = lintAdrTree(root, { baseline: versionPins.baseline, checkoutRoot: versionPins.checkoutRoot });
+  const tree = lintAdrTree(root, {
+    baseline: versionPins.baseline,
+    checkoutRoot: versionPins.checkoutRoot,
+    ...(versionPins.archivedPrefix === undefined ? {} : { archivedPrefix: versionPins.archivedPrefix }),
+  });
   const violations = tree.failures
     .filter((failure: AdrLintFailure) => failure.file === rel)
     .map((failure) => ({
       ok: false as const, severity: "medium" as const, code: failure.code, message: failure.message, fix: failure.recovery,
       ...(failure.line === undefined ? {} : { line: failure.line }),
     }));
-  const markers = tree.exemptions
-    .filter((notice) => notice.file === rel)
-    .map((notice) => `${notice.message} @${notice.line}`);
+  // see packages/commands/src/families/validation.ts `fileRatchet` - a named record the diff
+  // does not touch keeps its row but carries no notice: it was not selected.
+  const markers = namedUntouched
+    ? []
+    : tree.exemptions.filter((notice) => notice.file === rel).map((notice) => `${notice.message} @${notice.line}`);
   return [{ file: target, violations: namedUntouched ? [] : violations, ...(markers.length === 0 ? {} : { markers }) }];
 }
 
@@ -1487,9 +1556,19 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         // surfaces share ONE explicit legacy set, read once from the checkout that
         // owns it; a repository without the artifact has an empty set, so a new pin
         // always fails. A malformed artifact throws, so a broken baseline can never
-        // silently disable the gate it documents.
-        const baselineRoot = probeCheckoutRoot(context.cwd) ?? annotationRoot;
-        const versionPins = { baseline: readVersionPinBaseline(baselineRoot), checkoutRoot: baselineRoot };
+        // silently disable the gate it documents. `annotationRoot` is the invocation
+        // cwd unless `--annotations` is passed, which is a subdirectory for a named
+        // file, so the owner is found by walking up to `scripts/version-pin-baseline.json`.
+        // why: a filesystem walk, not a Git probe — a non-code lint owes ZERO spawns
+        // and a code lint owes exactly one (the comment-pointer root). Asking Git
+        // here would break both counts.
+        const baselineRoot = findBaselineRoot(annotationRoot);
+        const adrRoot = resolveAdrDirForBaseline(baselineRoot);
+        const versionPins = {
+          baseline: readVersionPinBaseline(baselineRoot),
+          checkoutRoot: baselineRoot,
+          ...(adrRoot === undefined ? {} : { archivedPrefix: `${adrRoot}/archived` }),
+        };
         if (forced === "specs" || forced === "adr") {
           // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — Document layers: a directory is the tree check, a file is one document.
           const rows = lintDocLayer(forced, abs, isDir, profile as LintProfile, annotationRoot, versionPins, ratchet);
@@ -1570,7 +1649,12 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             if (/^(?:.*\/)?CHANGELOG(?:_CN)?\.md$/i.test(source) || source.startsWith(".changes/")) continue;
             const row = rows.get(source);
             if (row === undefined) continue;
-            for (const finding of scanVersionPins(text, { path: source, ...(versionPins.baseline.length === 0 ? {} : { baseline: versionPins.baseline }) })) {
+            const findings = scanVersionPins(text, {
+              path: source,
+              ...(versionPins.archivedPrefix === undefined ? {} : { archivedPrefix: versionPins.archivedPrefix }),
+              ...(versionPins.baseline.length === 0 ? {} : { baseline: versionPins.baseline }),
+            });
+            for (const finding of findings) {
               if (finding.exemption !== "none") {
                 markers.get(source)!.push(`version-pin-exempt: ${finding.exemption} @${finding.line}: ${finding.claim}`);
                 continue;
@@ -1588,6 +1672,20 @@ export async function executeValidation(id: string, input: Input, context: Invoc
                 line: finding.line,
                 message: versionPinMessage(finding),
                 fix: versionPinFix(finding),
+              });
+            }
+            // see packages/engine/src/domains/lint/version-pin.ts `staleVersionPinRows` — the
+            // same per-target rule the specs and ADR arms run: a row this source no
+            // longer backs is dead, so a reintroduced claim cannot ride it. Only
+            // sources this target reads are judged, so per-tree runs stay independent.
+            for (const entry of staleVersionPinRows(source, findings, versionPins.baseline)) {
+              row.push({
+                ok: false,
+                severity: "medium",
+                code: VERSION_PIN_BASELINE_STALE_CODE,
+                line: entry.line,
+                message: versionPinStaleMessage(entry),
+                fix: versionPinStaleFix(),
               });
             }
           }
