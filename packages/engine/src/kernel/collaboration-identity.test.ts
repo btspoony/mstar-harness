@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1074,6 +1074,73 @@ describe("selector observation withdrawal", () => {
     expect(existsSync(observation)).toBe(false);
     expect(readReceipt(out)).toMatchObject({ observation: { state: "withdrawn", selectorCommit: commit } });
     expect(resolveAt(repo).mode).toBe("local");
+  });
+
+  test("an observation the withdrawal cannot read refuses with its own reachable recovery", async () => {
+    // see docs/specs/architecture/collaboration-authority.md — withdrawing is the supported exit for a stale
+    // observation, so an unreadable one must not dead-end in the fence's generic refusal; the ordinary fence
+    // reader is asserted unchanged in its own case below.
+    const origin = makeSelectorOrigin();
+    origin.publish(selectorPayload({ mode: "local", projects: [], generation: 3 }));
+    const repo = remoteRepo(origin.bare, "local");
+    expect(resolveAt(repo).mode).toBe("local");
+    const observation = join(repo, ".mstar", "collaboration-selector-observation.json");
+    // see packages/engine/src/kernel/collaboration-identity.ts (observedSelector) — a directory at that name is
+    // present but is not the recorded file, so the read fails rather than reporting an absent observation.
+    rmSync(observation, { force: true });
+    mkdirSync(observation, { recursive: true });
+    git(origin.bare, "update-ref", "-d", SELECTOR_REF);
+
+    const out = withdrawalOut(repo);
+    const refused = await withdrawAt(repo, out).then(
+      () => new Error("expected a withdrawal refusal"),
+      (error: unknown) => error,
+    );
+    const failure = refused as CollaborationIdentityError;
+    expect(failure.code).toBe("collaboration.withdrawal-refused");
+    expect(failure.message).toContain("does not read as one recorded observation");
+    // see docs/specs/architecture/collaboration-authority.md — the verb must stay actionable, so a refusal
+    // without recovery is the defect this pins.
+    expect(typeof failure.recovery === "string" && failure.recovery.trim().length > 0).toBe(true);
+    expect(failure.recovery).toContain("mstar store collaboration withdraw");
+    expect(existsSync(out)).toBe(false);
+    expect(statSync(observation).isDirectory()).toBe(true);
+  });
+
+  test("a malformed observation refuses the withdrawal and leaves it byte-identical", async () => {
+    const origin = makeSelectorOrigin();
+    origin.publish(selectorPayload({ mode: "local", projects: [], generation: 3 }));
+    const repo = remoteRepo(origin.bare, "local");
+    expect(resolveAt(repo).mode).toBe("local");
+    const observation = join(repo, ".mstar", "collaboration-selector-observation.json");
+    const malformed = '{"version":1,"repoKey":"github.com/acme/widgets","selectorCommit":"not-a-commit"}\n';
+    writeFileSync(observation, malformed);
+    git(origin.bare, "update-ref", "-d", SELECTOR_REF);
+
+    const out = withdrawalOut(repo);
+    const refused = await withdrawAt(repo, out).then(
+      () => new Error("expected a withdrawal refusal"),
+      (error: unknown) => error,
+    );
+    const failure = refused as CollaborationIdentityError;
+    expect(failure.code).toBe("collaboration.withdrawal-refused");
+    expect(failure.recovery?.trim()).toBeTruthy();
+    expect(readFileSync(observation, "utf8")).toBe(malformed);
+    expect(existsSync(out)).toBe(false);
+  });
+
+  test("the ordinary fence reader still reports its own stale-binding refusal", async () => {
+    // see docs/specs/architecture/collaboration-authority.md — the withdrawal's translation is scoped to its
+    // boundary, so resolution keeps the fence's own code.
+    const origin = makeSelectorOrigin();
+    origin.publish(selectorPayload({ mode: "local", projects: [], generation: 3 }));
+    const repo = remoteRepo(origin.bare, "local");
+    expect(resolveAt(repo).mode).toBe("local");
+    writeFileSync(join(repo, ".mstar", "collaboration-selector-observation.json"), "{not json");
+    git(origin.bare, "update-ref", "-d", SELECTOR_REF);
+    const fenced = refusal(() => resolveAt(repo));
+    expect(fenced.code).toBe("collaboration.stale-binding");
+    expect(fenced.message).toContain("is malformed");
   });
 
   test("an already-absent observation reports idempotently and removes nothing", async () => {

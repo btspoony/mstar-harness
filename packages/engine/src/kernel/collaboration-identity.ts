@@ -525,6 +525,30 @@ function observedSelector(context: StoreContext): SelectorObservation | null {
   };
 }
 
+/**
+ * see docs/specs/architecture/collaboration-authority.md — the withdrawal boundary reads the observation
+ * through the ordinary fence, but an unreadable or malformed file is THIS verb's own refusal: withdrawing
+ * is the one supported action that resolves a stale observation, so its refusal must stay reachable
+ * instead of dead-ending in the fence's generic `collaboration.stale-binding` with no recovery. The catch
+ * is narrow by construction: `observedSelector` consults its own file and nothing else, and every other
+ * error is rethrown untouched.
+ */
+function withdrawalObservation(context: StoreContext): SelectorObservation | null {
+  try {
+    return observedSelector(context);
+  } catch (error) {
+    if (error instanceof CollaborationIdentityError && error.code === "collaboration.stale-binding") {
+      withdrawalRefused(
+        `The selector observation at ${join(context.harnessDir, SELECTOR_OBSERVATION_FILE)} does not read as one recorded ` +
+          `observation, so no withdrawal was admitted and nothing was modified`,
+        `Repair that observation file so it records repoKey and selectorCommit, or move it aside; then re-run ` +
+          `mstar store collaboration withdraw --harness <abs> --operator <name> --reason <text> --out <abs>`,
+      );
+    }
+    throw error;
+  }
+}
+
 function recordObservedSelector(context: StoreContext, seen: SelectorObservation): void {
   const path = join(context.harnessDir, SELECTOR_OBSERVATION_FILE);
   const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
@@ -916,7 +940,7 @@ export async function clearSelectorObservation(
       "Restore Git access to the canonical origin, confirm it publishes no such ref, then re-run the same store collaboration withdraw command",
     );
   }
-  const seen = observedSelector(context);
+  const seen = withdrawalObservation(context);
   if (seen !== null && seen.repoKey !== identity.repoKey) {
     withdrawalRefused(
       `The selector observation beside this harness belongs to repository ${seen.repoKey}, not ${identity.repoKey}, so it ` +
