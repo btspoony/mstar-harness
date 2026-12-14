@@ -196,8 +196,13 @@ describe("mstar roles direct — thin direct startup closure", () => {
     expect(data.closure.some(({ target, chapter }) => target === "mstar-verification" && chapter === "Execution")).toBe(false);
     const visual = start("--request-kind", "goal-verification", "--trigger", "design-system");
     const visualData = cliEnvelope(visual, "ok", "roles.direct.ok").data as { closure: Array<{ target: string; chapter?: string }> };
+    expect(visualData.closure).toEqual(data.closure);
     expect(visualData.closure.some(({ target, chapter }) => target === "mstar-verification" && chapter === "Evaluation")).toBe(true);
     expect(visualData.closure.map(({ target }) => target)).not.toContain("mstar-design-system");
+    const noneVisual = start("--request-kind", "goal-verification", "--trigger", "design-system", "--preset", "none");
+    const noneData = cliEnvelope(noneVisual, "ok", "roles.direct.ok").data as { closure: Array<{ target: string; chapter?: string }> };
+    expect(noneData.closure.map(({ target }) => target)).toContain("references/verifier-methods.md");
+    expect(noneData.closure.map(({ target }) => target)).not.toContain("mstar-verification");
     for (const args of [["--mode", "writable"], ["--mode", "verification"], ["--trigger", "repo-write"]]) {
       cliEnvelope(start("--role", "verifier", ...args), "refused", "roles.direct.verifier.read-only");
     }
