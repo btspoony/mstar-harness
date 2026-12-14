@@ -1,0 +1,154 @@
+/**
+ * fixture-navigation.test-support.ts — the shared CLI fixture seam for the
+ * navigation, gate-registry and refusal-recovery suites.
+ *
+ * Test-only module: it spawns the built CLI against a disposable fixture store
+ * and never touches this checkout's store. Extracted from
+ * `discovery-walkthrough.test.ts` unchanged, so every consumer drives the same
+ * store, identity, token and hole-filling conventions instead of a second copy.
+ * `node`/`bun` builtins only, no production imports.
+ */
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { writeFixtureRepoId } from "../test/harness";
+// The one shared plan renderer is a plain .mjs used by the bun-test suites; this
+// module is inside the CLI's tsc project, which types no test support.
+// @ts-expect-error -- untyped .mjs test support, resolved at runtime by bun.
+import { planFrontMatter } from "../test/support/plan-frontmatter.mjs";
+
+export const CLI_ENTRY = path.join(path.dirname(fileURLToPath(import.meta.url)), "index.ts");
+
+export type CliResult = { status: number; stdout: string; stderr: string };
+
+/** see packages/cli/test/harness.ts (cliEnv): the ambient identity channels are
+ * scrubbed, so a case that wants a caller pins `hostSession` instead. */
+export function runCli(args: readonly string[], cwd: string, hostSession?: string): CliResult {
+  const env = { ...process.env };
+  delete env.MSTAR_HARNESS_DIR;
+  delete env.MSTAR_CONTROL_ROOT;
+  delete env.MSTAR_EXECUTION_IDENTITY;
+  delete env.DSH_SESSION_ID;
+  delete env.SDD_DIR;
+  delete env.MSTAR_LEAF_SEAT;
+  delete env.DSH_MSTAR_LEAF_SEAT;
+  delete env.MSTAR_HOST_SESSION_ID;
+  if (hostSession !== undefined) env.MSTAR_HOST_SESSION_ID = hostSession;
+  try {
+    const stdout = execFileSync(process.execPath, [CLI_ENTRY, ...args], {
+      cwd,
+      env,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    return { status: 0, stdout, stderr: "" };
+  } catch (error) {
+    const e = error as { status?: number; stdout?: string; stderr?: string };
+    return { status: e.status ?? 1, stdout: e.stdout ?? "", stderr: e.stderr ?? "" };
+  }
+}
+
+export type Envelope = {
+  status: string;
+  code: string;
+  message: string;
+  details?: Record<string, unknown>;
+  data: Record<string, unknown>;
+  next?: string[][];
+};
+
+export function envelope(stdout: string): Envelope {
+  return JSON.parse(stdout);
+}
+
+export type Fixture = { root: string; scratch: string; harness: string; planFile: string; workflowId: string };
+
+/** A throwaway Git checkout with its own ACTIVE store and one registerable plan document. */
+export function fixtureStore(prefix: string, workflowId = "p-walk"): Fixture {
+  const root = mkdtempSync(path.join(tmpdir(), prefix));
+  const scratch = mkdtempSync(path.join(tmpdir(), `${prefix}scratch-`));
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
+  writeFixtureRepoId(root);
+  const harness = path.join(root, ".mstar");
+  mkdirSync(path.join(harness, "plans"), { recursive: true });
+  const planFile = path.join(harness, "plans", `${workflowId}.md`);
+  writeFileSync(planFile, planFrontMatter(workflowId, "# Walk plan\n\nbody\n"));
+  const initialized = envelope(runCli(["store", "init", "--harness", harness], scratch).stdout);
+  if (initialized.status !== "ok") throw new Error(`fixture store init refused: ${initialized.code}`);
+  return { root, scratch, harness, planFile, workflowId };
+}
+
+export function cleanupFixture(fixture: Fixture): void {
+  rmSync(fixture.scratch, { recursive: true, force: true });
+  rmSync(fixture.root, { recursive: true, force: true });
+}
+
+export function registerFixtureWorkflow(fixture: Fixture, session: string, operation = `op-register-${fixture.workflowId}`): Envelope {
+  const registered = envelope(
+    runCli([
+      "plan", "run",
+      "--plan-file", fixture.planFile,
+      "--branch-work", "feature/walk",
+      "--branch-base", "main",
+      "--branch-target", "main",
+      "--session-id", session,
+      "--operation", operation,
+      "--harness", fixture.harness,
+    ], fixture.root).stdout,
+  );
+  if (registered.status !== "ok") throw new Error(`fixture registration refused: ${registered.code}`);
+  return registered;
+}
+
+export function sessionRef(registered: Envelope): string {
+  const binding = registered.data.binding as { data?: unknown } | undefined;
+  return "exec-session-v1:" + Buffer.from(JSON.stringify(binding?.data), "utf8").toString("base64url");
+}
+
+export interface Tokens {
+  root: string;
+  workflow: string;
+  plan: string;
+}
+
+/** see packages/commands/src/families/status.ts (status.validate): the root token
+ * and each workflow token are published at data.token and data.workflows[].token,
+ * each plan token at data.authority.workflows[].planTokens[<planId>]. */
+export function readTokens(fixture: Fixture): Tokens {
+  const read = envelope(runCli(["status", "validate"], fixture.root).stdout);
+  if (read.status !== "ok") throw new Error(`fixture status read refused: ${read.code}`);
+  const workflows = read.data.workflows as Array<{ id: string; token: string }>;
+  const workflow = workflows.find((entry) => entry.id === fixture.workflowId)?.token;
+  const authority = read.data.authority as { workflows: Array<{ planTokens: Record<string, string> }> };
+  const plan = authority.workflows[0]?.planTokens[fixture.workflowId];
+  if (workflow === undefined || plan === undefined) throw new Error("the fixture store published no workflow/plan token");
+  return { root: read.data.token as string, workflow, plan };
+}
+
+/** The placeholders every published command in this plan uses, plus one written attestation. */
+export function fillHoles(argv: readonly string[], fixture: Fixture, extra: Record<string, string> = {}): string[] {
+  const attestation = path.join(fixture.root, "recovery-attestation.json");
+  writeFileSync(attestation, JSON.stringify({
+    version: 1,
+    attestedAt: "2026-12-01T00:00:00Z",
+    operator: { actor: "fixture-operator", authorizationRef: "op-walk-recovery" },
+    consumers: [],
+    stoppedSessions: [{ sessionId: "walk-holder", host: "local", state: "stopped" }],
+  }));
+  const slots: Record<string, string> = {
+    "<workflow-id>": fixture.workflowId,
+    "<plan-id>": fixture.workflowId,
+    "<plan-file>": fixture.planFile,
+    "<text>": "walkthrough",
+    "<id>": "op-continuation",
+    "<new-operation-id>": "op-continuation",
+    "<new-session-id>": "walk-replacement",
+    "<absolute-attestation.json>": attestation,
+    "<holder-session-id>": "walk-holder",
+    "<this-session-id>": "walk-holder",
+    ...extra,
+  };
+  return argv.slice(1).map((token) => slots[token] ?? token);
+}
