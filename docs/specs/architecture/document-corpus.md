@@ -77,7 +77,6 @@ The boundary is retrieval only. The skill locates, reads and cites documents; it
 
 Host support is stated only as strongly as the evidence: Codex project `.agents/skills` overlay loading is observed in this repository's recorded cohort evidence (`docs/specs/tooling/model-cohort-evidence.md`), Antigravity's project `.agents/skills` support is installer-only (`mstar-harness init --target agy`, per `skills/mstar-host/references/host-quirks.md`), and Claude Code, Cursor, OpenCode, OMP and DSH are unverified — none of them may be described as a confirmed consumer. The seed is therefore a portable Git/file convention: its content is readable in any checkout, while automatic host discovery is asserted only where direct evidence exists.
 
-
 This repository commits the seed it generates, `.agents/skills/corpus-discovery/SKILL.md`, as an ordinary Git file outside `{HARNESS_DIR}`: the read-side contract travels with the checkout, and because `writeIfAbsent` never overwrites, that committed copy is author-owned and survives re-scaffolding.
 
 ### Plan and workflow input pins
