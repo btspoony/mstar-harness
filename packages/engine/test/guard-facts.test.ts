@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { COVERED_GUARD_FACTS, guardSources, validateGuardFacts, type GuardFactRecord } from "../src/domains/workflow/guard-facts.js";
+import { COVERED_GUARD_FACTS, guardSources, validateGuardCoverage, validateGuardFacts, type GuardFactRecord } from "../src/domains/workflow/guard-facts.js";
 
 const REPO = join(import.meta.dir, "../../../");
 
@@ -65,5 +65,32 @@ describe("covered-guard registry", () => {
       "packages/commands/src/families/process.ts",
       "packages/engine/src/domains/workflow/delivery-check.ts",
     ]);
+  });
+});
+
+// see packages/engine/src/domains/workflow/guard-facts.ts (validateGuardCoverage) - a synthetic guard the registry
+// cannot resolve is refused with a recovery instead of shrinking the scan set.
+describe("registry coverage gate", () => {
+  test("the committed registry resolves every symbol in its source", () => {
+    const read = (file: string): string | undefined => {
+      try { return readFileSync(join(REPO, file), "utf8"); } catch { return undefined; }
+    };
+    expect(validateGuardCoverage(COVERED_GUARD_FACTS, read)).toEqual([]);
+  });
+
+  test("an unregistered synthetic guard is refused with a recovery", () => {
+    const base = COVERED_GUARD_FACTS[0]!;
+    const problems = validateGuardCoverage([{ ...base, symbol: "syntheticUnregisteredGuard" }], () => "function somethingElse() {}");
+    expect(problems.map(({ code, id }) => ({ code, id }))).toEqual([{ code: "guard-facts.symbol-missing", id: base.id }]);
+    expect(problems[0]!.message).toContain("syntheticUnregisteredGuard");
+    expect(problems[0]!.recovery).toContain("syntheticUnregisteredGuard");
+    expect(problems[0]!.recovery).toContain(base.source);
+  });
+
+  test("an unreadable source is refused as unproven, not skipped", () => {
+    const base = COVERED_GUARD_FACTS[0]!;
+    const problems = validateGuardCoverage([base], () => undefined);
+    expect(problems.map(({ code }) => code)).toEqual(["guard-facts.source-unreadable"]);
+    expect(problems[0]!.recovery).toContain(base.id);
   });
 });

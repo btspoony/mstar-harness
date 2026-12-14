@@ -17,7 +17,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript5";
-import { COVERED_GUARD_FACTS, type GuardFactRecord } from "../packages/engine/src/domains/workflow/guard-facts.ts";
+import { COVERED_GUARD_FACTS, validateGuardCoverage, type GuardFactRecord } from "../packages/engine/src/domains/workflow/guard-facts.ts";
 
 /** The two shapes this lint rejects; each names the correction in `reason`. */
 export type GuardShape = "same-source-comparison" | "absolute-cleanliness";
@@ -329,16 +329,25 @@ export async function main(argv: string[]): Promise<number> {
   }
   const repo = resolve(parsed.repo);
   const plan = registryScanPlan();
+  const readSource = (file: string): string | undefined => {
+    try { return readFileSync(resolve(repo, file), "utf8"); } catch { return undefined; }
+  };
+  const coverage = validateGuardCoverage(COVERED_GUARD_FACTS, readSource);
+  if (coverage.length > 0) {
+    if (parsed.json) {
+      console.log(JSON.stringify({ repo, coverage, diagnostics: [] }, null, 2));
+    } else {
+      for (const problem of coverage) {
+        console.error(`  [${problem.code}] ${problem.id}: ${problem.message}`);
+        console.error(`      Recovery: ${problem.recovery}`);
+      }
+      console.error(`lint:guard-shapes: REFUSED — ${coverage.length} registered guard(s) resolve to no known source declaration`);
+    }
+    return 2;
+  }
   const diagnostics: GuardShapeDiagnostic[] = [];
   for (const entry of plan) {
-    let text: string;
-    try {
-      text = readFileSync(resolve(repo, entry.file), "utf8");
-    } catch (error) {
-      console.error(`lint:guard-shapes: cannot read ${entry.file}: ${error instanceof Error ? error.message : String(error)}`);
-      return 2;
-    }
-    diagnostics.push(...scanSource(entry.file, text, entry.symbols));
+    diagnostics.push(...scanSource(entry.file, readSource(entry.file) ?? "", entry.symbols));
   }
   if (parsed.json) {
     console.log(JSON.stringify({ repo, scanned: plan, diagnostics }, null, 2));

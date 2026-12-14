@@ -172,7 +172,7 @@ describe("lint entry point", () => {
     const selfComparison = "function rollbackIdentityBlocker(a: { head: string }) {\n  return a.head !== a.head;\n}";
     const { exitCode, output } = await run({
       "packages/commands/src/families/process.ts": selfComparison,
-      "packages/engine/src/domains/workflow/delivery-check.ts": "function checkoutRetentionBlocker() { return undefined; }",
+      "packages/engine/src/domains/workflow/delivery-check.ts": "function retentionDecision() { return undefined; }",
     });
     expect(exitCode).toBe(1);
     const report = JSON.parse(output) as { diagnostics: { file: string; line: number; shape: string; reason: string }[] };
@@ -183,13 +183,25 @@ describe("lint entry point", () => {
 
   test("exits clean when the covered symbols carry neither shape", async () => {
     const clean = "function rollbackIdentityBlocker(a: { head: string }, b: { head: string }) {\n  return a.head === b.head;\n}";
-    const delivery = "function checkoutRetentionBlocker() { return undefined; }";
+    const delivery = "function retentionDecision() { return undefined; }";
     const { exitCode, output } = await run({
       "packages/commands/src/families/process.ts": clean,
       "packages/engine/src/domains/workflow/delivery-check.ts": delivery,
     });
     expect(exitCode).toBe(0);
     expect((JSON.parse(output) as { diagnostics: unknown[] }).diagnostics).toEqual([]);
+  });
+
+  test("a registered symbol the source no longer declares refuses with recovery instead of scanning nothing", async () => {
+    const { exitCode, output } = await run({
+      "packages/commands/src/families/process.ts": "function renamedGuard() { return undefined; }",
+      "packages/engine/src/domains/workflow/delivery-check.ts": "function retentionDecision() { return undefined; }",
+    });
+    expect(exitCode).toBe(2);
+    const report = JSON.parse(output) as { coverage: { code: string; id: string; recovery: string }[]; diagnostics: unknown[] };
+    expect(report.diagnostics).toEqual([]);
+    expect(report.coverage.map(({ code, id }) => ({ code, id }))).toEqual([{ code: "guard-facts.symbol-missing", id: "review-rollback-identity" }]);
+    expect(report.coverage[0]?.recovery).toContain("rollbackIdentityBlocker");
   });
 
   test("an unreadable guarded source is a usage error, not a silent pass", async () => {

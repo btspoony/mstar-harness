@@ -111,3 +111,46 @@ export function validateGuardFacts(records: readonly GuardFactRecord[] = COVERED
 export function guardSources(records: readonly GuardFactRecord[] = COVERED_GUARD_FACTS): readonly string[] {
   return [...new Set(records.map((record) => record.source))];
 }
+
+/** A registry record whose guard the source no longer declares, so coverage is unproven. */
+export type GuardCoverageProblem = Readonly<{
+  code: "guard-facts.source-unreadable" | "guard-facts.symbol-missing";
+  id: string;
+  message: string;
+  recovery: string;
+}>;
+
+/**
+ * Registry coverage against the source text: every record's `symbol` must still
+ * be a function declared in its `source`, or the guard it names is unknown and
+ * the scan set would silently shrink. The caller supplies the text so this
+ * module stays import-free.
+ * see packages/engine/src/domains/workflow/guard-facts.ts (COVERED_GUARD_FACTS)
+ */
+export function validateGuardCoverage(
+  records: readonly GuardFactRecord[],
+  readSource: (file: string) => string | undefined,
+): readonly GuardCoverageProblem[] {
+  const problems: GuardCoverageProblem[] = [];
+  for (const record of records) {
+    const text = readSource(record.source);
+    if (text === undefined) {
+      problems.push({
+        code: "guard-facts.source-unreadable",
+        id: record.id,
+        message: `the guarded source ${record.source} cannot be read, so guard ${record.symbol} is unproven`,
+        recovery: `Restore ${record.source} or point record ${record.id} at the file that now holds ${record.symbol}; never scan a set that omits a covered guard.`,
+      });
+      continue;
+    }
+    if (!new RegExp(`\\bfunction\\s+${record.symbol}\\s*\\(`).test(text)) {
+      problems.push({
+        code: "guard-facts.symbol-missing",
+        id: record.id,
+        message: `${record.source} declares no function ${record.symbol}, so the registered guard is unknown`,
+        recovery: `Keep the pure predicate named ${record.symbol} in ${record.source} or update record ${record.id} to the guard that replaced it; register the guard again rather than dropping the check.`,
+      });
+    }
+  }
+  return problems;
+}
