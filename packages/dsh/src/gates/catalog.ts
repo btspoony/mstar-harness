@@ -1,4 +1,4 @@
-/** see packages/dsh/src/gates/catalog.ts - Engine-status pre-step catalog — the ONE unified `mstar-engine` row appended at `agent/pre-step`. * `preStepCatalogListener` delegates through `next()` and appends the unified catalog message (ONE compact lifecycle delta line) to the composed step messages, change-gated per session+workspace: first emission, then a rendered-text change only. The panel projection is compared separately, so a panel-only change still persists the payload without spending a model row on it. The block is a PROJECTION of the payload — the open-item rollup (counts and detail rows), the branch policy, plan row scopes, the knowledge digest, the compass direction and the agent-flow ledger stay payload-only (the panel renders them from the persisted emission), and each dropped fact is read on demand from its own authority: `mstar status tech-debt` for the open-issue rollup, the compass document for direction and branch policy, `{KNOWLEDGE_DIR}` for the knowledge documents. There is no single `status` command that serves them. ONE exception keeps a line: when the issue authority could not be READ at all, the row renders a fixed failure disclosure (`issues: unavailable (…)`), because "no open issues" and "the rollup was never read" are different states and the on-demand command cannot distinguish them for a model that has no reason to run it. Counts never return: a readable authority renders nothing. The version / harness-dir / enforcement watermark stays in the payload and in the always-on system prompt — never in the row text. A workspace with no resolved `{HARNESS_DIR}` composes no row at all. The per-workspace TTL cache (`buildCatalogPayload` / `catalogPayloadFor`, Config `catalogTtlMs`) keeps the hot path a timestamp compare + Map lookup between refreshes. v3 per-lifecycle aggregation : the state + iteration sections aggregate the SELECTED workflow lifecycle (compass v3.0.0 § Catalog selection rule — `resolveReadWorkflow` in `workflow-selection.ts`): the session's scope/cwd/durable pick, else the only active entry, else the latest terminal snapshot by mtime for an EMPTY active registry; N>1 with no binding is the picker error, never first entry. verbatim, `agentFlow` from the selected workflow's native event rows, open issues from the issue authority, and milestone names from the store milestone rollup — never from retired root or workflow files. The direction one-liner and the iteration gate come from the SELECTED snapshot's own `compass_ref` (harness-relative, its frontmatter `iteration_id` matching the snapshot id, `status` active|locked) — never a directory-wide first-active compass scan. Session-scoped catalog identity (D4): the cache key is `harnessDir + session.header.id + cwd + effective hint`, so two sessions in one workspace (even the same cwd) can never share a payload; a session with no stable id is built UNCACHED rather than served another session's selection. The apply-scoped invalidation keeps every current session key per harness dir and evicts them all on a ledger change; a picker commit additionally drops that session's key (and its re-emission digest). Module boundary: no barrel — the entry imports by explicit relative path; the wiring exports (`preStepCatalogListener`, `buildCatalogPayload`, `DEFAULT_CATALOG_TTL_MS`, `CatalogCacheEntry` / `EmissionDigest`, `PreStepCatalogOptions`, `panelDigestOf`, `renderEngineStatusCatalog`, `createCatalogInvalidation` / `CatalogInvalidation`) are entry-internal, and the two renderers/projections — plus the `gateSegment` and `plansSegment` they share with the always-on digest — are exported so both modes are unit-testable. */
+/** see packages/dsh/src/gates/catalog.ts - Engine-status pre-step catalog — the ONE unified `mstar-engine` row appended at `agent/pre-step`. * `preStepCatalogListener` delegates through `next()` and appends the unified catalog message (ONE compact lifecycle delta line) to the composed step messages, change-gated per session+workspace: first emission, then a rendered-text change only. The panel projection is compared separately, so a panel-only change still persists the payload without spending a model row on it. The block is a PROJECTION of the payload — the open-item rollup (counts and detail rows), the branch policy, plan row scopes, the knowledge digest, the compass direction and the agent-flow ledger stay payload-only (the panel renders them from the persisted emission), and each dropped fact is read on demand from its own authority: `mstar status tech-debt` for the open-issue rollup, the compass document for direction and branch policy, `{KNOWLEDGE_DIR}` for the knowledge documents. There is no single `status` command that serves them. ONE exception keeps a line: when the issue authority could not be READ at all, the row renders a fixed failure disclosure (`issues: unavailable (…)`), because "no open issues" and "the rollup was never read" are different states and the on-demand command cannot distinguish them for a model that has no reason to run it. Counts never return: a readable authority renders nothing. The version / harness-dir / enforcement watermark stays in the payload and in the always-on system prompt — never in the row text. A workspace with no resolved `{HARNESS_DIR}` composes no row at all. The per-workspace TTL cache (`buildCatalogPayload` / `catalogPayloadFor`, Config `catalogTtlMs`) keeps the hot path a timestamp compare + Map lookup between refreshes. v3 per-lifecycle aggregation : the state + iteration sections aggregate the SELECTED workflow lifecycle (compass v3.0.0 § Catalog selection rule — `readExecutionWorkflowSource` in `workflow-selection.ts`): the session's scope/cwd/durable pick, else the only ACTIVE entry in the execution authority's registry; N>1 with no binding is the picker error, never first entry. verbatim, `agentFlow` from the selected workflow's native event rows, open issues from the issue authority, and milestone names from the store milestone rollup — never from retired root or workflow files. The direction one-liner and the iteration gate come from the SELECTED snapshot's own `compass_ref` (harness-relative, its frontmatter `iteration_id` matching the snapshot id, `status` active|locked) — never a directory-wide first-active compass scan. Session-scoped catalog identity (D4): the cache key is `harnessDir + session.header.id + cwd + effective hint`, so two sessions in one workspace (even the same cwd) can never share a payload; a session with no stable id is built UNCACHED rather than served another session's selection. The apply-scoped invalidation keeps every current session key per harness dir and evicts them all on a ledger change; a picker commit additionally drops that session's key (and its re-emission digest). Module boundary: no barrel — the entry imports by explicit relative path; the wiring exports (`preStepCatalogListener`, `buildCatalogPayload`, `DEFAULT_CATALOG_TTL_MS`, `CatalogCacheEntry` / `EmissionDigest`, `PreStepCatalogOptions`, `panelDigestOf`, `renderEngineStatusCatalog`, `createCatalogInvalidation` / `CatalogInvalidation`) are entry-internal, and the two renderers/projections — plus the `gateSegment` and `plansSegment` they share with the always-on digest — are exported so both modes are unit-testable. */
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { type Context } from '@deepseek-ai/cordis'
@@ -1062,26 +1062,29 @@ function pathInside(root: string, candidate: string): boolean {
 }
 
 /**
- * The cached iteration-gate catalog row: `evaluatePhaseGate`
- * over the SELECTED workflow snapshot (compass v3.0.0 § Catalog selection
- * rule — the same selection the state section aggregates) + that snapshot's
- * OWN linked delivery compass, projected to the tool result shape
- * (`IterationGateView`). Computed per catalog build and reused within the
- * cache TTL (no disk I/O on the agent-loop hot path between refreshes).
+ * see docs/specs/architecture/store-authority.md § Dashboard view reads — the
+ * cached iteration-gate catalog row: `evaluatePhaseGate` over the SELECTED
+ * lifecycle's state (the same selection the state section aggregates) plus
+ * that lifecycle's OWN linked delivery compass, projected to the tool result
+ * shape (`IterationGateView`). Computed per catalog build and reused within
+ * the cache TTL (no disk I/O on the agent-loop hot path between refreshes).
  *
- * Returns undefined when the row cannot be built: no harness dir,
- * missing status.json, a selection error (v1 root / no snapshots / unbound
- * multi-active), no linked steering compass (`compass_ref` missing, outside
- * the harness, non-steering, or not this lifecycle's own), or an
- * unreadable/unparseable document (advisory degrade — the engine-status
- * catalog still appends; a later tool call can re-evaluate on demand with
- * explicit probes).
+ * Returns undefined when the row cannot be built. The live ACTIVE-store causes
+ * are: no resolved harness dir, no selection at all, a selection error (the
+ * authority's registry holds no active lifecycle, an entry fails
+ * `validateWorkflowEntry`, several lifecycles are active with nothing binding
+ * the session to one), no materialized state for the selection (the authority
+ * was unreadable, so the caller supplied none), no linked steering compass
+ * (`compass_ref` missing, outside the harness, non-steering, or not this
+ * lifecycle's own), or an unparseable document. Every one is an advisory
+ * degrade: the engine-status catalog still appends, and a later tool call can
+ * re-probe on demand.
  * @param harnessDir - the resolved `{HARNESS_DIR}` (null when none found).
  * @param selection - the ONE read-path selection for this build.
- * @param authoritySnapshot - §5 (plan S4) the selected lifecycle's state as the
- *   execution authority materialized it: present exactly on the `execution`
- *   route, where the retired snapshot file is not opened and no `status.json`
- *   needs to exist.
+ * @param authoritySnapshot - the selected lifecycle's own materialized state
+ *   as the ACTIVE execution authority answered it (header fields, plan rows,
+ *   merge lease); absent when the selection is an error or the authority could
+ *   not be read. No coordination document is opened to build the row.
  */
 function iterationGateSource(
   harnessDir: string | null,

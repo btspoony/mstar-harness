@@ -578,7 +578,7 @@ describe("validation command family", () => {
     mkdirSync(rolesDir);
     expect((await definition("roles.validate").execute({ rolesDir, skillsDir: cwd }, context(cwd))).status).toBe("refused");
   });
-  test("roles validation lints the engine-absent archive's reference files and tolerates a missing refs dir", async () => {
+  test("roles validation reports a missing mapped reference dir without crashing", async () => {
     const skillsRoot = path.join(tempRoot(), "skills");
     const rolesDir = path.join(skillsRoot, "mstar-roles");
     mkdirSync(rolesDir, { recursive: true });
@@ -587,28 +587,11 @@ describe("validation command family", () => {
       path.join(skillsRoot, "mstar-fixture", "SKILL.md"),
       "---\nname: mstar-fixture\n---\n\n## Load Order\n\nRead `mstar-harness-core` first.\n",
     );
-    const archive = path.join(skillsRoot, "mstar-engine-legacy");
-    mkdirSync(path.join(archive, "references"), { recursive: true });
-    writeFileSync(
-      path.join(archive, "SKILL.md"),
-      "---\nname: mstar-engine-legacy\n---\n\n## Load Order\n\nFollow the host-selected lifecycle authority first.\n",
+
+    const violations = violationsOf(
+      await definition("roles.validate").execute({ rolesDir, skillsDir: skillsRoot }, context(skillsRoot)),
     );
-    writeFileSync(path.join(archive, "references", "field-history.md"), "Engine-present fields → `mstar-fixture`.\n");
-
-    const input = { rolesDir, skillsDir: skillsRoot };
-    const result = await definition("roles.validate").execute(input, context(skillsRoot));
-    expect(
-      violationsOf(result).some(
-        ({ code, message }) =>
-          code === "roles.loadorder.legacy.archive.reference" && message.includes("mstar-fixture"),
-      ),
-    ).toBe(true);
-
-    // S-1: the references dir is read best-effort — its absence is not a crash
-    // and reports no archive-reference row.
-    rmSync(path.join(archive, "references"), { recursive: true, force: true });
-    const withoutRefs = await definition("roles.validate").execute(input, context(skillsRoot));
-    expect(violationsOf(withoutRefs).some(({ code }) => code === "roles.loadorder.legacy.archive.reference")).toBe(false);
+    expect(violations.some(({ code }) => code === "roles.mapping.reference.missing")).toBe(true);
   });
   test("roles validation scans root-relative directories from a nested invocation and preserves absolute paths", async () => {
     const projectRoot = path.join(tempRoot(), "project");
