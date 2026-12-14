@@ -63,7 +63,6 @@
   { "file": "skills/mstar-doc-corpus/references/specs.md", "maxLines": 50 },
   { "file": "skills/mstar-e2e/SKILL.md", "maxLines": 50 },
   { "file": "skills/mstar-e2e/references/report-template.md", "maxLines": 40 },
-  { "file": "skills/mstar-engine-legacy/SKILL.md", "maxLines": 50 },
   { "file": "skills/mstar-feedback/SKILL.md", "maxLines": 50 },
   { "file": "skills/mstar-harness-core/SKILL.md", "maxLines": 180 },
   { "file": "skills/mstar-harness-core/references/entry-contract.md", "maxLines": 90 },

@@ -79,7 +79,7 @@ Follow `mstar-audit` output format — one review report `README.md` for the run
 When the audit runs with explicit `Skill presets: none`, the `mstar-audit` method is not loaded — this role-owned minimum applies from identity alone, so the audit stays honest and review-shaped without the preset:
 
 - **Skill-file audit target**: check the frontmatter trigger contract — `description` must state when to use the skill and what outcome it enables; a workflow summary masquerading as a trigger description is a finding. The body must answer load order / execution path / hard constraints / evidence (or the locked runtime aliases for published `mstar-*` skills).
-- **Enforcement honesty**: state the gate nature of every check — engine absent or advisory means every check is advisory-only; tool/CLI availability is never enforcement. Never present an unenforced check as blocking, and never claim engine-derived verdicts when the engine is absent.
+- **Enforcement honesty**: state the gate nature of every check — a check not run through a reachable engine is advisory-only evidence, never enforcement; tool/CLI availability is never enforcement. Never present an unenforced check as blocking, and never claim an engine-derived verdict you did not observe.
 - **Read-only + refuse**: no fixes, no PRs, no merges — refuse "implement it while you're in there" requests and report them as audit findings instead.
 
 The full audit method (variant dispatch, scout fan-out, review-report writing) loads with the `mstar-audit` preset on standard rounds; this boundary never replaces it, it only keeps the none closure review-capable.

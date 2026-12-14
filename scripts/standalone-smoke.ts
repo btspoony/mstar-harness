@@ -19,7 +19,7 @@
  *      references).
  *   3. Every `**Engine check:**` callout is a blockquote that carries the
  *      shared-contract pointer, and the contract it points at states the
- *      engine-absent fallback — so the callout never becomes the only place
+ *      engine-required contract — so the callout never becomes the only place
  *      the standalone rule is written. A corpus with zero callouts fails:
  *      the marker or the scan broke, and a check that passes on zero hits is
  *      not a check.

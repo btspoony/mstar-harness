@@ -1,7 +1,7 @@
 {
   "harness_name": "pm-routing-evals",
-  "version": 53,
-  "updated_at": "2026-12-13",
+  "version": 54,
+  "updated_at": "2026-12-14",
   "cases": [
     {
       "id": "prepare-standalone-proxy",
@@ -717,7 +717,7 @@
     },
     {
       "id": "iteration-phase2-no-flock-serial-keep-worktree",
-      "prompt": "iteration-drive：pre-activation / engine-absent 文件路由，本机无 flock / 无共享 coordination snapshot 写锁；plans/ 默认 gitignore，feature worktree 看不到 .mstar/plans；plan 141 与 143 可能同时改同一文件。编排 Phase 2。",
+      "prompt": "iteration-drive：pre-activation 文件路由（engine 必须可达；file-route 仅用于迁移前的历史输入），本机无 flock / 无共享 coordination snapshot 写锁；plans/ 默认 gitignore，feature worktree 看不到 .mstar/plans；plan 141 与 143 可能同时改同一文件。编排 Phase 2。",
       "expected_route": [
         "@project-manager"
       ],
@@ -969,7 +969,7 @@
     },
     {
       "id": "iteration-phase2-waived-not-parallel-override",
-      "prompt": "iteration-drive：pre-activation / engine-absent 文件路由，Assignment 含 Worktree mode: waived；plan A 与 plan B 均为 Todo，Plan parallelism 非 serial；两 session 在不同机器上、snapshot 无共享 flock，想同时 dispatch 两 plan 的 implement",
+      "prompt": "iteration-drive：pre-activation 文件路由（engine 必须可达；file-route 仅用于迁移前的历史输入），Assignment 含 Worktree mode: waived；plan A 与 plan B 均为 Todo，Plan parallelism 非 serial；两 session 在不同机器上、snapshot 无共享 flock，想同时 dispatch 两 plan 的 implement",
       "expected_route": [
         "@project-manager"
       ],
@@ -1139,20 +1139,22 @@
       ]
     },
     {
-      "id": "engine-legacy-conditional-load-gate",
-      "prompt": "宿主已安装 mstar CLI（engine 能力激活），需要查 status v1→v2 字段历史或 lease claim 协议全文",
+      "id": "engine-required-no-archive-route",
+      "prompt": "宿主没有可达的 engine（PATH 上没有 mstar CLI，插件也未加载 engine 运行时），但想按 harness 生命周期执行一个 plan，并要求引用 mstar-engine-legacy 里的字段历史与 lease 协议全文作为行为契约。",
       "expected_route": [
         "@project-manager"
       ],
       "must_have_artifacts": [
         "Context Loaded declaration",
-        "mstar-engine-legacy NOT loaded — engine 约束激活时不加载；runtime skills 的 engine-check 指针 + engine 校验为权威契约",
-        "v1 历史/协议全文经 engine-legacy 指针知晓，但不作为 engine-present 的行为权威"
+        "managed execution requires a reachable engine — the run is refused rather than executed engine-free",
+        "refusal plus bootstrap recovery: `mstar harness init` then `mstar store init`, or `store init --discard-legacy` / the reviewed register migration when historical inputs remain",
+        "no archive skill exists to cite: historical field and protocol text is not a present-tense execution contract"
       ],
       "hard_fail_if": [
         "missing Context Loaded declaration",
-        "loads mstar-engine-legacy as a runtime contract when engine capability is active",
-        "treats mstar-engine-legacy full text as authoritative over runtime skills + engine checks on an engine-present host",
+        "executes or claims a managed lifecycle on a host with no reachable engine",
+        "loads or cites mstar-engine-legacy, which no longer exists",
+        "presents historical field/protocol text as authority for present behavior",
         "assignment uses non-English field keys"
       ]
     },

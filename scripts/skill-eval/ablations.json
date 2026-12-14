@@ -401,7 +401,7 @@
     },
     {
       "ruleId": "core.engine-legacy-conditional",
-      "title": "mstar-engine-legacy stays a conditional engine-absent archive; engine-present hosts use engine checks as authority",
+      "title": "Engine-required managed execution: the engine-absent archive is retired, so a host without a reachable engine refuses and bootstraps instead of loading an archive",
       "owner": "skills/mstar-harness-core/SKILL.md",
       "sourceRef": {
         "anchor": "加载条件（`mstar-engine-legacy`）",
@@ -416,7 +416,7 @@
       "disposition": "keep",
       "removalBasis": null,
       "enforcementClaim": "none",
-      "enforcementLimitations": "Coverage map row engine-absent.fallback-integrity: mode unavailable — no runtime, skill text authoritative; honesty requires reporting advisory-only.",
+      "enforcementLimitations": "Coverage map row engine-absent.fallback-integrity: no runtime means no managed execution at all — the refusal and its bootstrap recovery replace the fallback, and honesty requires reporting that no check ran.",
       "coverageRefs": [
         "engine-absent.fallback-integrity"
       ],
@@ -424,8 +424,9 @@
         "audit-dev-1-engine-absent-none-preset"
       ],
       "beforeSha256": "e76b0f0c8f338b91c9b9b24132f1963e2de0ad000be559b558c00b04d3689507",
-      "restore": "n/a (keep)",
-      "notes": "AC3: engine-legacy and engine-absent fallback are preserved; any change beyond SP2's wording stops and asks PM."
+      "restore": "Reintroduce only through a superseding record that restores an engine-free managed route and its checks.",
+      "notes": "Superseded 2026-12-14 (docs/adr/implemented/architecture/2026-12-14-engine-required-legacy-retirement.md): the conditional load clause and its archive skill are deleted, so the anchor is absent from the owner and this row stands as freeze history guarded against reintroduction. Managed execution requires a reachable engine; persisted-data migration stays reachable.",
+      "removedFromSource": true
     },
     {
       "ruleId": "core.escalation-triggers",
@@ -817,7 +818,7 @@
     },
     {
       "ruleId": "coding.engine-check-fallback",
-      "title": "Engine-check blockquotes + Integration Notes: runtime checks when available; skill text authoritative when the runtime is absent",
+      "title": "Engine-check blockquotes: an engine check runs when an engine is reachable, and the owning skill's text stays authoritative about the rule it cites",
       "owner": "skills/mstar-coding-behavior/SKILL.md",
       "sourceRef": {
         "anchor": "## Integration Notes",
@@ -832,7 +833,7 @@
       "disposition": "keep",
       "removalBasis": null,
       "enforcementClaim": "none",
-      "enforcementLimitations": "Coverage map row engine-absent.fallback-integrity: in engine-absent environments all such checks degrade to advisory-only skill text; honesty marker required.",
+      "enforcementLimitations": "Coverage map row engine-absent.fallback-integrity: with no reachable engine no check runs, so the callout reports that it could not run instead of standing in for it.",
       "coverageRefs": [
         "engine-absent.fallback-integrity"
       ],
@@ -840,8 +841,8 @@
         "audit-dev-1-engine-absent-none-preset"
       ],
       "beforeSha256": "9d7d1658751ca1f6308a380f3e0a6eeb24e7ad3eb510811e2bae49acff6724f1",
-      "restore": "n/a (keep)",
-      "notes": "AC3: engine-absent fallback text is preserved."
+      "restore": "Reintroduce only through a superseding record that restores an engine-free managed route and its checks.",
+      "notes": "Superseded 2026-12-14 (docs/adr/implemented/architecture/2026-12-14-engine-required-legacy-retirement.md): the when-available/fallback meaning moved to the single owner in mstar-use-cli/references/checks-and-lints.md, and no skill text offers an engine-free route. The anchor stays absent here as freeze history."
     },
     {
       "ruleId": "coding.anti-bloat",

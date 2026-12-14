@@ -26,7 +26,7 @@
  * decision matrix there (identity-first, `Skill presets:` none/standard
  * arms, role-owned methods, unknown-preset refusal) plus the conditional
  * core conflict-authority pointer, in place of core-first.
- * - `mstar-engine-legacy` SKILL.md § Decision Rules (inbound-only) — the
+ * - the engine-absent archive skill § Decision Rules (inbound-only) — the
  * engine-absent condition archive never names another `mstar-*` topic:
  * runtime skills may point at the archive, the archive never points at
  * them (`roles.loadorder.legacy.archive.reference`). Callers cover its whole

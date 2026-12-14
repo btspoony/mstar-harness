@@ -87,6 +87,6 @@ Run the requested intent first. If it cannot establish a unique target, root, ca
 
 ## 7. When a precondition cannot be met
 
-- If the CLI itself is absent, the engine-import and prose path declared by the owning topical skill governs. Fail closed with install or upgrade guidance rather than reconstructing a coordinated write by hand.
+- If no engine is reachable, no managed execution path exists: fail closed with install or bootstrap guidance (`mstar harness init` + `mstar store init`, or `store init --discard-legacy` when only execution-era inputs remain) rather than reconstructing a coordinated write by hand or by prose.
 - Never close the gap by editing a coordination document directly: the protected documents refuse it, and where they do not, the write silently bypasses the lock, the token check and the session authorization that the verb would have applied.
 - Never substitute a weaker check for a blocked one. Report the missing precondition — the exact command, root, cwd or token — and let the owner resolve it; a run that could not establish its preconditions has no result to report.

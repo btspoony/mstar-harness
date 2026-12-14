@@ -25,7 +25,7 @@
  * runtime identity) fails the corpus, and removing a real load-order
  * heading fails it — each restored to green through the same seam.
  * - checkRolesCorpus (guard 4) — roles/load-order corpus smoke: the real
- * corpus (every SKILL.md plus the engine-absent archive's `references/*.md`)
+ * corpus (every SKILL.md plus the archive's `references/*.md` when present)
  * passes load-order lint + role mapping (19 skills, 0 mapping
  * violations); deleting a Load Order section
  * (roles.loadorder.section.missing) or losing the core mention
@@ -1118,9 +1118,9 @@ describe("checkRolesCorpus — Guard 4 roles/load-order corpus", () => {
   const ROLES_DIR = join(SKILLS_ROOT, "mstar-roles");
 
   /** The real shipped corpus as the guard sees it: every
-   * `skills/mstar-*` SKILL.md plus the engine-absent archive's
-   * `references/*.md` (the one skill whose reference files the guard reads),
-   * with the repo-relative `rel` the guard filters on. */
+   * `skills/mstar-*` SKILL.md plus the archive's `references/*.md` when that
+   * directory still exists (the one skill whose reference files the guard
+   * reads), with the repo-relative `rel` the guard filters on. */
   const realCorpus = () => {
     const entries = readdirSync(SKILLS_ROOT, { withFileTypes: true })
       .filter((entry) => entry.isDirectory() && entry.name.startsWith("mstar-"))
@@ -1213,9 +1213,12 @@ describe("checkRolesCorpus — Guard 4 roles/load-order corpus", () => {
   });
 
   test("red probe: a cross-reference inside the archive skill text fails (roles.loadorder.legacy.archive.reference)", () => {
+    // Transitional: this cutover deletes skills/mstar-engine-legacy, so the
+    // archive text this probe exercises is synthesized until the runtime
+    // archive rule and this probe are removed together.
     const rel = "skills/mstar-engine-legacy/SKILL.md";
-    const corpus = realCorpus();
-    expect(corpus.find((entry) => entry.rel === rel)).toBeDefined();
+    const archive = { rel, text: "## Load Order\n\nFollow the host-selected lifecycle authority first.\n" };
+    const corpus = [...realCorpus(), archive];
     const gapped = corpus.map((entry) =>
       entry.rel === rel
         ? { ...entry, text: `${entry.text}\nEngine-present field and authority details → \`mstar-artifacts\`.\n` }
@@ -1228,7 +1231,7 @@ describe("checkRolesCorpus — Guard 4 roles/load-order corpus", () => {
         (row) => row.includes("roles.loadorder.legacy.archive.reference") && row.includes("mstar-artifacts"),
       ),
     ).toBe(true);
- // Restore: the shipped archive text is green through the same seam.
+ // Restore: the clean archive text is green through the same seam.
     expect(checkRolesCorpus(corpus, ROLES_DIR).loadOrderViolations).toBe(0);
   });
 
