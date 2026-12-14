@@ -48,7 +48,7 @@ Budgets are UTF-8 bytes (`Buffer.byteLength`), exported as `CLOSURE_LIMITS`: rou
 - `taskpack.inventory.missing|stale|duplicate|malformed|untracked` — a Closure-bearing file without a `pack` row, a `pack` row without its declaration, two rows or two closure lines (including a card copy that differs from its router), a `Closure` value outside the registry vocabulary, a direct row that is neither `pack` nor `tracked exception`;
 - `taskpack.closure.malformed|excluded-set|memory-mode|cross-skill` — the grammar, the fixed excluded set, memory outside `direct · coordination`, a path resolving outside `skill=`;
 - `taskpack.card.constraint` — the card carries its Mode's critical tokens before its procedure (`direct · read-only`: `read-only`; `direct · writable`: `dry-run` and `before the first edit`; `direct · verification`: `authorized`; `direct · coordination`: `Communication only`) and an escalation naming `pm` or `/iteration-start`;
-- `taskpack.budget.router|card|reference|files|bytes` — the ceilings above;
+- `taskpack.budget.router|card|reference|files|bytes` — the ceilings above; a scenario overrun reports `taskpack.budget.files` when the file ceiling is exceeded and `taskpack.budget.bytes` for a byte-only overrun, so when both trip the file code wins deterministically;
 - `taskpack.exception.source` — a `tracked exception` row whose skill does not name `capability-declarations.json` as its dynamic closure source.
 
 ### Shipped graph edge rule

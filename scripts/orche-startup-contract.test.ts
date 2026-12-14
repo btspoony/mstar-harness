@@ -50,8 +50,7 @@ describe("orche pack selection", () => {
   });
 
   test("one host signal selects one page, and no signal is claimed twice", () => {
-    // One row routes the `report` closure token instead of a host page: the
-    // report reference is a closure trigger, not a second host signal.
+    // see skills/orche/SKILL.md — one row routes the `report` closure token instead of a host page.
     const signals = rows
       .filter((row) => row.condition.includes("`host-"))
       .map((row) => {

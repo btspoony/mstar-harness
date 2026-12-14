@@ -10,7 +10,7 @@ export const WISH_CMD_REF_REL = "references/command-entries/amazing-wish.md";
 export const WISH_PROMPT_REF_REL = "references/wish-prompt.md";
 const SKILLS_DIR = join(REPO_ROOT, "skills");
 
-/** The excluded set every standalone pack declares (entry-contract § Standalone task-pack boot). */
+/** see skills/mstar-harness-core/references/entry-contract.md — the excluded set every standalone pack declares. */
 const WISH_EXCLUDED_SKILLS = ["mstar-harness-core", "mstar-roles", "mstar-host"] as const;
 export const WISH_TOKENS = ["empty", "constrained", "past-read-only", "user-requested-reusable-prompt", "cross-product-comparison"] as const;
 
@@ -87,8 +87,6 @@ function parseClosureContract(text: string, owner: string): { contract: WishCont
   if (parsed.closure === null) return { contract: null, violations };
   const { skill, unconditional, excluded, references, memory } = parsed.closure;
   if (memory) violations.push({ code: "wish.contract.malformed", message: `${owner}: memory= is not a read-only pack segment` });
-  // The pack's own scenario vocabulary: the grammar accepts any [a-z0-9-] token,
-  // and this pack declares which ones its scenarios name.
   const seenTokens = new Map<string, string>();
   for (const reference of references) {
     for (const token of reference.tokens) {
