@@ -213,8 +213,7 @@ A corpus a consumer does not have is an ordinary failure, so select only the che
 
 | Agent ID | Responsibility |
 |----------|----------------|
-| `project-manager` | Routing, assignment, phase progression, evidence-backed PM Acceptance and sole Done sign-off |
-| `product-manager` | Requirements, product planning, research |
+| `project-manager` | Routing, assignment, phase progression, product requirements/prioritization/research synthesis, evidence-backed PM Acceptance and sole Done sign-off |
 | `prototyper` | Explore user journeys, build prototypes and derive component test inputs |
 | `verifier` | Challenge goal fit, prototype fidelity and evidence quality, read-only; not QC or sign-off |
 | `architect` | Architecture and technical contracts |
@@ -226,7 +225,7 @@ A corpus a consumer does not have is an ordinary failure, so select only the che
 | `writing-specialist` | Docs, fiction, copy, scripts |
 | `prompt-engineer` | Prompt / skill / rule work |
 
-A **project-manager** runs your session, owns acceptance, and dispatches requirements/architecture, implementation, independent review, audits, operations and writing to their specialist roles. Every role follows the `mstar-*` skills. Acceptance procedure: [`mstar-roles/references/project-manager/acceptance.md`](skills/mstar-roles/references/project-manager/acceptance.md).
+A **project-manager** runs your session, owns product requirements and acceptance, and dispatches architecture, implementation, independent review, audits, operations and writing to their specialist roles. Every role follows the `mstar-*` skills. Acceptance procedure: [`mstar-roles/references/project-manager/acceptance.md`](skills/mstar-roles/references/project-manager/acceptance.md).
 
 ## Command line
 

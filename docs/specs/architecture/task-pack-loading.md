@@ -35,7 +35,7 @@ No separate Boot chain or prose load instruction may bypass this declaration. Cl
 
 ### Registered `/amazing-wish` pack
 
-`commands/amazing-wish.md` is the router. It declares `direct · read-only`, View `product-manager`, and Exit `report`; its target is `skill=mstar-wish`.
+`commands/amazing-wish.md` is the router. It declares `direct · read-only`, View `none`, and Exit `report`; its target is `skill=mstar-wish`.
 
 `skills/mstar-wish/SKILL.md` is the unconditional task card. It carries compact identity and no-second-seat metadata, the eight-step wish method, the delusional/ambitious/conservative comparison, the falsification package, the read-only stop, and the required report sections.
 

@@ -151,6 +151,118 @@ export function ensureAgyAgentFiles(sourceDir: string, targetDir: string, dryRun
   return notes;
 }
 
+// Former product shell this installer shipped before PM took product
+// ownership: the one-line drt binding and the verbose routing shell.
+// see docs/adr/implemented/process/2026-12-14-product-capabilities-in-pm.md
+const LEGACY_PRODUCT_SHELLS = new Set(
+  [
+    `---
+name: product-manager
+description: "Product Manager - requirements analysis, product planning, market/user research, and product-facing documentation."
+subagent: true
+mainAgent: false
+model: inherit
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - run_command
+---
+
+You are the Morning Star \`product-manager\` role.
+This Antigravity custom agent file is a thin routing shell, not the full role prompt.
+
+Mandatory first steps:
+1. Load \`mstar-harness-core\`.
+2. Load \`mstar-host\`; detect \`agy\` and read \`references/host-quirks.md\` (\u00a7 \`agy\`).
+3. Load \`mstar-roles\` and read \`references/product-manager.md\`.
+4. Follow the Assignment's \`delegation\`, \`working_branch\`, and read-only/writable boundaries strictly.
+
+Execute the assigned product work in this session and return Completion Report v2.
+Do not spawn other roles unless the Assignment explicitly says \`Delegation: allowed (...)\`.`,
+    `---
+name: product-manager
+description: "Product Manager - requirements analysis, product planning, market/user research, and product-facing documentation."
+subagent: true
+mainAgent: false
+model: inherit
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - run_command
+---
+
+Use the drt skill and act as product-manager.`,
+  ].map((text) => text.replace(/\r\n/g, "\n").trimEnd()),
+);
+
+function isLegacyProductShell(text: string): boolean {
+  return LEGACY_PRODUCT_SHELLS.has(text.replace(/\r\n/g, "\n").trimEnd());
+}
+
+function inspectRetiredProduct(target: string): "missing" | "managed" | "unknown" {
+  checkParent(target);
+  const stat = statIfPresent(target);
+  if (!stat) return "missing";
+  if (!stat.isFile()) return "unknown";
+  const fd = fs.openSync(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    return isLegacyProductShell(fs.readFileSync(fd, "utf8")) ? "managed" : "unknown";
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function unknownProductNote(target: string): string {
+  return `Retired product agent has unknown ownership: ${target}. Preserved it; review and migrate any custom instructions, then move or remove this file yourself if it should no longer be selectable.`;
+}
+
+/** Retire only a recognizable former product shell; anything else is preserved and reported. */
+export function retireAgyProductAgent(target: string, dryRun: boolean): string[] {
+  let status: "missing" | "managed" | "unknown";
+  try {
+    status = inspectRetiredProduct(target);
+  } catch (error) {
+    throw new Error(`Could not inspect retired product agent ${target}. Check the agent directory and permissions, then re-run init: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (status === "missing") return [];
+  if (status === "unknown") return [unknownProductNote(target)];
+  if (dryRun) return [`Would retire managed product agent outside Antigravity discovery with a backup: ${target}`];
+  const backup = `${target}.${randomUUID()}${BACKUP_SUFFIX}`;
+  try {
+    fs.closeSync(fs.openSync(backup, "wx", 0o600));
+    fs.renameSync(target, backup);
+  } catch (error) {
+    throw new Error(`Could not retire product agent ${target}; inspect any reserved backup at ${backup}, check the directory and permissions, then re-run init: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  try {
+    if (inspectRetiredProduct(backup) !== "managed") {
+      try {
+        fs.linkSync(backup, target);
+        return [`Product agent changed during retirement; restored ${target} and preserved ${backup}. ${unknownProductNote(target)}`];
+      } catch (error) {
+        throw new Error(`Product agent changed during retirement; preserved it at ${backup}, but could not restore ${target}: ${error instanceof Error ? error.message : String(error)}. Review both paths and restore or migrate the backup yourself.`);
+      }
+    }
+  } catch (error) {
+    throw new Error(`Could not confirm retired product agent; preserved captured entry at ${backup}. Review it and ${target} before re-running init: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  return [`Retired managed product agent to ${backup}; preserved its contents outside Antigravity discovery.`];
+}
+
+/** Doctor check for the retired product shell; see `retireAgyProductAgent`. */
+export function validateRetiredAgyProductAgent(target: string, scope: string): string[] {
+  try {
+    const status = inspectRetiredProduct(target);
+    if (status === "missing") return [];
+    if (status === "unknown") return [unknownProductNote(target)];
+    return [`Retired managed product agent is still selectable: ${target}. Run: mstar-harness init --target agy --scope ${scope}`];
+  } catch (error) {
+    return [`Could not inspect retired product agent ${target}: ${error instanceof Error ? error.message : String(error)}. Check the agent directory and permissions, then run: mstar-harness init --target agy --scope ${scope}`];
+  }
+}
+
 /** Validate every Antigravity custom agent markdown file in `sourceDir` against `targetDir`. */
 export function validateAgyAgentFiles(sourceDir: string, targetDir: string, scope: string): string[] {
   const hint = `Run: mstar-harness init --target agy --scope ${scope}`;

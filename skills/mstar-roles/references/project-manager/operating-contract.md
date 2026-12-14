@@ -77,13 +77,13 @@ Use short go/no-go checks before moving phases:
 
 - Do not duplicate full route table in each phase note.
 - "Plan directory maintenance" means indexing/progression, not specialist content authoring.
-- If artifact body belongs to `product-manager`/`architect`, delegation is required unless explicit waiver.
+- If the artifact body is an `architect`-owned normative document or contract, delegation is required unless explicit waiver. Product artifacts (PRD, user stories, prioritization, research synthesis, design intent) are PM-owned.
 
 ### Pre-flight checks
 
 | Gate | Required checks (any NO => fix first or `Blocked`) |
 | --- | --- |
-| Enter `clarify` / lock `specify` | Primary route selected; if product-specify body is needed, delegated output exists or waiver is recorded. |
+| Enter `clarify` / lock `specify` | Primary route selected; PM authors the product-specify body directly (PRD, user stories, prioritization, research synthesis). |
 | Lock `plan` / register `tasks` | If architecture/contracts are in scope, delegated architect output exists or justified exception is recorded; intention gate is explicit. |
 | First `implement` | `Dispatch preconditions (hard block)` hold; owner matches route/task board; invoke exists in invoke-based hosts. |
 | QC dispatch | The selected seats' invokes and alignment fields pass hard checks (tri override: all three). |
@@ -92,7 +92,7 @@ Use short go/no-go checks before moving phases:
 Anti-patterns:
 
 - Treating `A -> B -> C` as timeline only and skipping actual invoke for B/C
-- Writing prepare artifacts in PM thread then claiming whitelist maintenance
+- Writing specialist-owned artifacts (architect normative documents, implementation) in the PM thread then claiming whitelist maintenance
 
 ## Dispatch preconditions (hard block)
 

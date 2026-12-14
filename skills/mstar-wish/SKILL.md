@@ -7,7 +7,7 @@ description: "Use when a product, feature or goal needs a deliberately delusiona
 
 ## Entry
 
-- Mode: `direct · read-only`; View: `product-manager`; Exit: report. One seat: this session completes the unit; work beyond it stops and hands off — `pm` or `/iteration-start`.
+- Mode: `direct · read-only`; View: `none`; Exit: report. One seat: this session completes the unit; work beyond it stops and hands off — `pm` or `/iteration-start`.
 
 ## Load Order
 

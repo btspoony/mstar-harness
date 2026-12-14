@@ -8,7 +8,7 @@ import type { LegacyRetirementRow, MigrationManifest, RepositoryBackupReceipt } 
 import { abandonCompositeReservation } from "@mstar-harness/engine/application/issue";
 import { activateCollaborationCutover, applyCollaborationCutover, planCollaborationCutover, admitRemoteBatchDocument, dispatchRemoteBatch, exportRemoteMigration, recordRemoteBatchReceipt, bindRemoteAuthority, ingestRemoteObservation, prepareRemoteAdoption, readRemoteStatus } from "@mstar-harness/engine/collaboration";
 import type { CutoverManifest } from "@mstar-harness/engine/collaboration";
-import { classifyUnexpectedCommandError, StoreError, assertCollaborationUpgradeReady, initializeStore, openStore, storeDbPath, resolveProcessHarnessDir, adoptCollaborationBinding, upgradeExistingCollaborationStore } from "@mstar-harness/engine/kernel";
+import { classifyUnexpectedCommandError, StoreError, assertCollaborationUpgradeReady, clearSelectorObservation, initializeStore, openStore, storeDbPath, resolveProcessHarnessDir, adoptCollaborationBinding, upgradeExistingCollaborationStore } from "@mstar-harness/engine/kernel";
 import type { ActivationAttestation, StoreContext } from "@mstar-harness/engine/kernel";
 import { SddScriptError } from "@mstar-harness/engine/kernel";
 import { z } from "zod";
@@ -48,7 +48,7 @@ const inputSchema = z.object({
 });
 type StoreInput = z.infer<typeof inputSchema>;
 const verbs = ["init", "upgrade", "migrate", "backup", "activate", "retire", "composite-abandon"] as const;
-const collaborationVerbs = ["plan", "apply", "activate", "restore", "adopt", "migrate-export"] as const;
+const collaborationVerbs = ["plan", "apply", "activate", "restore", "adopt", "migrate-export", "withdraw"] as const;
 const remoteVerbs = ["status", "bind", "observe", "adopt-issue", "migrate-admit", "migrate-dispatch", "migrate-receipt"] as const;
 
 const optionFlags: Record<keyof StoreInput, string> = {
@@ -675,6 +675,16 @@ async function executeCollaboration(id: string, input: StoreInput, invocation: I
       });
       return ok(id, exported);
     }
+    if (verb === "withdraw") {
+      // see packages/engine/src/kernel/collaboration-identity.ts (clearSelectorObservation) — the engine publishes the receipt itself, create-only and before the first removal.
+      const receiptFile = absoluteFile(required(input.out, "--out"), "--out");
+      const receipt = await clearSelectorObservation(context, {
+        operator: required(input.operator, "--operator"),
+        reason: required(input.reason, "--reason"),
+        out: receiptFile,
+      });
+      return ok(id, { ...receipt, receiptFile });
+    }
     throw new SddScriptError(`unknown store collaboration verb ${verb}`, 2);
   } catch (error) {
     return refused(id, error, invocation);
@@ -690,6 +700,7 @@ function collaborationDefinition(verb: (typeof collaborationVerbs)[number]): Com
     restore: ["harness", "backup", "operator", "attestation", "out"],
     adopt: ["harness", "expectStore", "out"],
     "migrate-export": ["harness", "project", "migrationId", "out"],
+    withdraw: ["harness", "operator", "reason", "out"],
   };
   const optionKeys = optionsByVerb[verb];
   const shape = Object.fromEntries(optionKeys.map((key) => [key, true])) as { [Key in keyof StoreInput]?: true };
@@ -699,11 +710,16 @@ function collaborationDefinition(verb: (typeof collaborationVerbs)[number]): Com
       ? "absolute path to the reviewed cutover manifest `store collaboration plan` wrote"
       : "absolute path to the reviewed cutover manifest this activation addresses",
     backup: "absolute path to the repository backup manifest `store backup` published (both verified images must still match it)",
-    operator: "the invoking operator, recorded as the approving actor of this activation or restore",
+    operator: verb === "withdraw"
+      ? "the operator performing this withdrawal, recorded in its receipt as the approving actor"
+      : "the invoking operator, recorded as the approving actor of this activation or restore",
+    reason: "why this checkout no longer belongs to the selector it observed; recorded verbatim in the withdrawal receipt",
     attestation: "absolute path to the operator's full ActivationAttestation JSON (a collaboration fence additionally requires its cutover block)",
     out: verb === "migrate-export"
       ? "absolute path for the migration manifest this export writes; the document is create-only and never overwrites an existing file"
-      : "optional absolute path for the receipt or manifest this verb writes",
+      : verb === "withdraw"
+        ? "absolute path for the withdrawal receipt; the receipt is create-only, never overwrites an existing file, and is published BEFORE anything is removed"
+        : "optional absolute path for the receipt or manifest this verb writes",
     expectStore: "optional store id this adoption must match (refuses any other live authority)",
     project: "the local project id whose issues, history and milestones this export carries",
     migrationId: "caller-owned lowercase UUID that keys every derived operation id; a new id is required for changed content",
@@ -714,6 +730,7 @@ function collaborationDefinition(verb: (typeof collaborationVerbs)[number]): Com
     required:
       key === "harness" ||
       (verb === "migrate-export" && (key === "project" || key === "migrationId" || key === "out")) ||
+      (verb === "withdraw" && (key === "operator" || key === "reason" || key === "out")) ||
       (key === "backup" && verb === "restore"),
     ...(optionHelp[key] === undefined ? {} : { help: optionHelp[key] }),
   }));
@@ -725,6 +742,8 @@ function collaborationDefinition(verb: (typeof collaborationVerbs)[number]): Com
     adopt: "Bind THIS checkout to an already published authority whose recorded lineage proves the exact live store and epoch. Mutates no collaboration data; refuses a missing, ambiguous or mismatched lineage and never overwrites a binding.",
     "migrate-export":
       "Read one project's issues, their five history members and its milestones from ONE deferred collaboration read transaction, then publish the portable manifest `remote migrate-admit` consumes. Exit 0 discloses {manifestDigest, issues, milestones, sourceRevision} only after a create-only publish; an existing --out refuses migration.output-exists and stays byte-identical, and any publish failure removes the temp file and exits non-zero. Identity, timestamps and revision are preserved, and a remote checkout is refused (export BEFORE the remote bind retires the lane).",
+    withdraw:
+      "Clear a selector observation this checkout can no longer confirm, after the canonical origin is proven to publish none: publish a create-only receipt at --out, then remove `collaboration-selector-observation.json`. A still-published selector, an unreachable origin, another repository's observation or any unsettled outbox intent refuses before a byte is removed; a v3 remote binding is retired only behind that proven-zero-intent cache.",
   };
   return {
     id,

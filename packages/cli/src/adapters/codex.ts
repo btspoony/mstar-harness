@@ -7,7 +7,7 @@ import {
   detectCodexPluginVersion as detectCodexPluginVersionFromHealth,
   parseCodexMarketplaceNames,
 } from "@mstar-harness/commands/lazy";
-import { ensureCodexAgentFile, retireCodexQaAgent, validateCodexAgentFile, validateRetiredCodexQaAgent } from "./codex-agent-files";
+import { ensureCodexAgentFile, retireCodexProductAgent, retireCodexQaAgent, validateCodexAgentFile, validateRetiredCodexProductAgent, validateRetiredCodexQaAgent } from "./codex-agent-files";
 import type { AgentAdapter, Scope } from "../types";
 import { resolveProjectRoot } from "../utils";
 import { runCliCommand } from "../exec";
@@ -55,7 +55,6 @@ const CODEX_MARKETPLACE_TIMEOUT_MS = 300_000;
 
 
 const CODEX_AGENT_NAMES = [
-  "product-manager",
   "prototyper",
   "verifier",
   "architect",
@@ -119,6 +118,7 @@ function ensureAgentFiles(scope: Scope, dryRun: boolean) {
     notes.push(...ensureCodexAgentFile(source, filePath, dryRun));
   }
   notes.push(...retireCodexQaAgent(scope === "global" ? globalAgentFilePath("qa-engineer") : projectAgentFilePath("qa-engineer"), dryRun));
+  notes.push(...retireCodexProductAgent(scope === "global" ? globalAgentFilePath("product-manager") : projectAgentFilePath("product-manager"), dryRun));
   return notes;
 }
 
@@ -130,6 +130,7 @@ function validateAgentFiles(scope: Scope) {
     errors.push(...validateCodexAgentFile(source, filePath, scope));
   }
   errors.push(...validateRetiredCodexQaAgent(scope === "global" ? globalAgentFilePath("qa-engineer") : projectAgentFilePath("qa-engineer"), scope));
+  errors.push(...validateRetiredCodexProductAgent(scope === "global" ? globalAgentFilePath("product-manager") : projectAgentFilePath("product-manager"), scope));
   return errors;
 }
 

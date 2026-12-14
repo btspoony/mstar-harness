@@ -6,5 +6,5 @@ A read-only product-wish pass: no source edits, no issue capture, no workflow or
 
 - `[product|goal]` names the subject; `[constraints]` are fixed as hard constraints and never traded for ambition.
 - No argument: the current repository's product is the subject, said so in `Evidence`.
-- The session is the `product-manager` view and takes no second seat. A wish that needs implementation or one implemented plan hands off to the `pm` skill in the active host's spelling (for example `/skill:pm`); multi-plan or iteration work names `/iteration-start`.
+- This is a direct read-only standalone pack with no second seat. A wish that needs implementation or one implemented plan hands off to the `pm` skill in the active host's spelling (for example `/skill:pm`); multi-plan or iteration work names `/iteration-start`.
 - Past read-only: the command entry is consulted first and the report is completed here, then the handoff; no excluded skill is consulted in-pack.

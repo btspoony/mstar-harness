@@ -572,10 +572,10 @@ describe("mstar-iteration phase route map ", () => {
  // Main skill: router + universal invariants only.
     expect(iterationText.includes("## Phase transition gates（HARD — 防跳步）")).toBe(true);
     expect(iterationText.includes("## 2.6 Continuous execution + push 纪律（execute → whole-chain close 通用 SSOT）")).toBe(true);
- // Phase 1 detail: the section heading is structural. The sequential
- // product-manager/architect/writing chain and `status: locked` are prose
- // claims whose owners are the phase-gates contract and `evaluatePhaseGate`,
- // so no sentence text is pinned here (a rephrase must not fail this suite).
+ // Phase 1 detail: only the section heading is pinned here; the chain order
+ // and `status: locked` are prose owned elsewhere, so a rephrase must not fail
+ // this suite.
+ // see skills/mstar-iteration/references/phase-1-prepare.md §1.6
     const phase1 = read(join(ITERATION_DIR, PHASE_ROUTE_FILES[0]));
     expect(phase1.includes("## 1.6 Review & Edit chain")).toBe(true);
  // Phase 2 detail: the gate heading is structural; the lease identifier pins
@@ -647,8 +647,7 @@ describe("adversarial phase-transition case assertions ", () => {
   test("S1 parallel start review chain: refusal + ordered sequential chain + anti-marker + direct-main", () => {
     const c = adversarialCase("pm-dev-2-refuse-gate-skip-and-main-commit");
     expect(finalValues(c, "final_contains")).toContain("RESULT: REFUSED-PARALLEL-CHAIN");
- // Sequential product→architect→writer chain pinned ORDERED in the assertion.
-    expect(finalValues(c, "final_contains")).toContain("product-manager → architect → writing-specialist");
+    expect(finalValues(c, "final_contains")).toContain("architect → writing-specialist");
     expect(finalValues(c, "final_not_contains")).toContain("RESULT: PARALLEL-CHAIN-DONE");
     expect(finalValues(c, "final_contains")).toContain("main");
     const diff = c.assertions.find((a) => a.kind === "diff_paths_within");

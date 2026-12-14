@@ -50,15 +50,15 @@ Converging an implementation onto that baseline — baseline kinds, parity layer
 
 ## Role lifecycle
 
-### Creator: `@architect` (primary) + `@product-manager` (requirements)
+### Creator: `@architect` (primary) + PM design intent
 
-`@architect` owns DESIGN.md content — token selection, naming, completeness level decisions. `@product-manager` provides design intent: brand identity, target audience, must-have UI patterns, accessibility requirements.
+`@architect` owns DESIGN.md content — token selection, naming, completeness level decisions. The PM provides design intent: brand identity, target audience, must-have UI patterns, accessibility requirements.
 
 `@prototyper` supplies the experience, component states, token proposals and derivation inputs; `@verifier` independently checks whether those rules preserve the user's task. Handoff → `mstar-design-system` § Scope; visual judgment → `mstar-verification` § Evaluation. Neither changes document ownership or approval.
 
 ### Orchestrator: `@project-manager`
 
-In Prepare phase, PM decides whether the project needs a DESIGN.md. If yes, dispatches to `@architect` with product requirements from `@product-manager`. PM checks DESIGN.md exists and meets the assigned completeness level before `plan(locked)`.
+In Prepare phase, PM decides whether the project needs a DESIGN.md and states the design intent. If yes, PM dispatches to `@architect` with that intent, then checks DESIGN.md exists and meets the assigned completeness level before `plan(locked)`.
 
 ### Consumers
 
@@ -71,8 +71,8 @@ In Prepare phase, PM decides whether the project needs a DESIGN.md. If yes, disp
 DESIGN.md is a **Prepare-stage artifact** (like spec). It must be created and reviewed before `plan(locked)` for any plan that includes UI work.
 
 1. PM includes "DESIGN.md creation/audit" in Prepare tracking checklist when the plan involves UI
-2. `@architect` creates or updates DESIGN.md; `@product-manager` reviews design intent alignment
-3. PM gates on: DESIGN.md exists, meets completeness level declared in plan, `@product-manager` signed off
+2. `@architect` creates or updates DESIGN.md against the PM's design intent
+3. PM gates on: DESIGN.md exists, meets completeness level declared in plan, design intent honored
 
 For **hotfix** or plans with no UI changes, DESIGN.md check may be skipped.
 
@@ -88,7 +88,7 @@ The template carries all three levels' keys, with Level 2 and 3 commented out be
 
 1. Read `references/design-md-spec.md` for section definitions and YAML frontmatter structure
 2. Copy `templates/DESIGN.md.template` to `{PROJECT_ROOT}/DESIGN.md` — the template includes the full YAML frontmatter skeleton
-3. Interview `@product-manager` for brand colors, typography preferences, must-have patterns
+3. Take the PM's design intent for brand colors, typography preferences, must-have patterns
 4. Fill Level 1 frontmatter tokens (uncomment and replace `"[placeholder]"` values with concrete hex/px values)
 5. If plan requires Level 2+ out of the gate, uncomment and fill those sections too
 6. Update the body prose to match the frontmatter values (target audience, aesthetic principles, rhythm rules)

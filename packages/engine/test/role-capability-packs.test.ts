@@ -390,7 +390,7 @@ describe("canonical inventory and declarations", () => {
   });
 
   test("UI planning selects design guidance without an implementation fact", () => {
-    for (const roleId of ["product-manager", "architect"] as const) {
+    for (const roleId of ["architect"] as const) {
       const targets = selectedClosure(roleId, ["ui"]).map((row) => row.target);
       expect(targets).toContain("mstar-design-md");
     }
@@ -460,7 +460,6 @@ describe("canonical inventory and declarations", () => {
   test.skipIf(CORPUS === null)("the advice contract is task-selected by the owner-choice action, never identity", () => {
     const proposing = [
       "project-manager",
-      "product-manager",
       "prototyper",
       "architect",
       "fullstack-dev",

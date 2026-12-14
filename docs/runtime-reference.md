@@ -29,8 +29,7 @@ The role catalogue:
 
 | Agent ID | Responsibility |
 |----------|----------------|
-| `project-manager` | Routing, assignment, phase progression; sole PM Acceptance and Done sign-off owner |
-| `product-manager` | Requirements, product planning, research |
+| `project-manager` | Routing, assignment, phase progression; product requirements, prioritization, research synthesis and design intent; sole PM Acceptance and Done sign-off owner |
 | `architect` | Architecture and technical contracts |
 | `fullstack-dev` / `fullstack-dev-2` | Backend-led implementation / second parallel track |
 | `frontend-dev` | UI, interaction, frontend performance |

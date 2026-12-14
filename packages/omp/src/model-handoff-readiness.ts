@@ -40,8 +40,8 @@ import { executionBindingOf } from "./coordinator-identity";
 
 /** Iteration compass file name inside `{ITERATION_DIR}/<iteration-id>/`. */
 const COMPASS_FILE = "delivery-compass.md";
-/** Valid Phase 1 reviewer order; optional product/architecture reviews precede the required writer. */
-const SPECIALIST_ROLES = ["product-manager", "architect", "writing-specialist"] as const;
+/** see skills/mstar-iteration/references/iteration-artifact-boundaries.md — the valid Phase 1 reviewer order: the optional architecture review precedes the required writer. */
+const SPECIALIST_ROLES = ["architect", "writing-specialist"] as const;
 /** A native completion reference — the only accepted `resultRef` shape. */
 const NATIVE_RESULT_REF_RE = /^(?:agent|artifact):\/\/\S+$/;
 /** Single safe path component (mirrors the engine's traversal guard). */
@@ -334,7 +334,6 @@ export type Phase1CompletionInput = Readonly<{
   workflowId: string;
   mainWorktreeBranch: string;
   reviews: readonly (
-    | SpecialistReceipt<"product-manager">
     | SpecialistReceipt<"architect">
     | SpecialistReceipt<"writing-specialist">
   )[];
@@ -668,7 +667,6 @@ export async function inspectPhase1Readiness(
     return verdict();
   }
   const iterationArea = join(iterationDir, binding.workflowId);
-  const expectedCompass = canonicalizeNearestExisting(join(iterationDir, binding.workflowId, COMPASS_FILE));
   let baseBranch: string | null = null;
   let deliveryWorktree: string | null = null;
   let deliveryHeadRef: string | null = null;
@@ -971,9 +969,9 @@ export async function inspectPhase1Readiness(
     }
   }
 
-  // The selected reviewers may omit either specialist, but the writing
-  // specialist is required and final. Enforce membership, order and uniqueness
-  // before inspecting any receipt fields or report artifacts.
+  // see skills/mstar-iteration/references/iteration-artifact-boundaries.md — the selected reviewers may omit the
+  // architecture specialist, but the writing specialist is required and final; membership, order and uniqueness are
+  // enforced before any receipt field or report artifact is inspected.
   const reviews = input.reviews;
   if (
     !Array.isArray(reviews) ||
