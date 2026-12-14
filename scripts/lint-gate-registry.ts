@@ -23,8 +23,14 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { GATE_RECORDS } from "../packages/commands/src/gate-registry";
-import { REFUSAL_RECOVERIES, validateRefusalRecoveryRegistry } from "@mstar-harness/engine/kernel";
-import type { GateRecord } from "@mstar-harness/engine/kernel";
+import {
+  REFUSAL_RECOVERIES,
+  contextKey,
+  validateRefusalRecoveryRegistry,
+} from "@mstar-harness/engine/kernel";
+import type { GateRecord, RecoveryStep, RefusalRecoveryRegistration } from "@mstar-harness/engine/kernel";
+import { recoveryAction, recoveryArgv } from "../packages/commands/src/refusal-recovery";
+import { argvFailure, extractCliGrammar } from "./lint-refusal-quality";
 
 export type GateFinding = Readonly<{
   /** The command whose gate is broken. */
@@ -38,6 +44,80 @@ export type GateFinding = Readonly<{
 }>;
 
 const RECOVERY_PLAN = "20261214-refusal-recovery-matrix";
+
+/**
+ * A recovery step whose repair is prose, or whose published argv the CLI would
+ * reject. Keyed by the registration rather than a command: the defect belongs to
+ * the recovery plan, and every gate that names the code inherits it.
+ */
+export type RecoveryShapeFinding = Readonly<{
+  code: string;
+  /** The step's context, so a multi-step registration names the broken one. */
+  context: string;
+  detail: string;
+  correction: string;
+}>;
+
+/** How a step's repair resolves: executable argv, a typed action, or nothing. */
+export type RecoveryResolver = Readonly<{
+  argv: (code: string, details: Record<string, unknown>) => readonly string[][] | undefined;
+  action: (code: string, details: Record<string, unknown>) => unknown;
+}>;
+
+/** The detail keys one step's producing refusal guarantees, plus its state. */
+function stepDetails(registration: RefusalRecoveryRegistration, step: RecoveryStep): Record<string, unknown> {
+  const details: Record<string, unknown> = {};
+  if (step.producingContext.kind === "lifecycle-state") details.status = step.producingContext.state;
+  for (const key of step.requires ?? []) details[key] = "probe";
+  return details;
+}
+
+/**
+ * Every registered step must resolve to executable argv or a typed action, and
+ * every `mstar` command it publishes must pass the live grammar. A step that
+ * resolves to neither is a prose recovery: it tells the operator what to think,
+ * not what to run.
+ */
+export function recoveryShapeFindings(
+  registrations: readonly RefusalRecoveryRegistration[] = REFUSAL_RECOVERIES,
+  resolve: RecoveryResolver = { argv: recoveryArgv, action: recoveryAction },
+  grammar: readonly unknown[] = extractCliGrammar(),
+): readonly RecoveryShapeFinding[] {
+  const findings: RecoveryShapeFinding[] = [];
+  for (const registration of registrations) {
+    for (const step of registration.recoveries) {
+      const details = stepDetails(registration, step);
+      const context = contextKey(step.producingContext);
+      const argv = resolve.argv(registration.code, details);
+      if (argv === undefined || argv.length === 0) {
+        if (resolve.action(registration.code, details) !== undefined) continue;
+        findings.push({
+          code: registration.code,
+          context,
+          detail: "publishes neither executable argv nor a typed action (prose-only recovery)",
+          correction:
+            `${registration.code}@${context}: register a recovery step whose intent maps to argv or a typed action in ` +
+            `packages/commands/src/refusal-recovery.ts. Prose is not a recovery.`,
+        });
+        continue;
+      }
+      for (const command of argv) {
+        if (command[0] !== "mstar") continue;
+        const failure = argvFailure(command, grammar as never);
+        if (failure === undefined) continue;
+        findings.push({
+          code: registration.code,
+          context,
+          detail: `invalid argv ${command.join(" ")}: ${failure}`,
+          correction:
+            `${registration.code}@${context}: publish a command the live CLI grammar accepts; ` +
+            `run \`mstar --help\` for the supported shape.`,
+        });
+      }
+    }
+  }
+  return findings;
+}
 
 /** Every elevated record, in id order, so findings are stable across runs. */
 export function elevatedRecords(
@@ -165,8 +245,16 @@ function main(): number {
     console.error(`lint:gate-registry: ${registryProblems.length} problem(s) in the refusal recovery registry`);
     return 1;
   }
+  // A repair that is prose, or argv the CLI rejects, is a defect in the recovery
+  // registry itself; it is reported before the join so a green join cannot hide it.
+  const shape = recoveryShapeFindings();
+  for (const finding of shape) {
+    console.error(`lint:gate-registry: ${finding.code} [${finding.context}] recovery shape`);
+    console.error(`  found: ${finding.detail}`);
+    console.error(`  fix:   ${finding.correction}`);
+  }
   const findings = checkGateRegistry();
-  if (findings.length === 0) {
+  if (findings.length === 0 && shape.length === 0) {
     console.log(`lint:gate-registry: OK - ${elevatedRecords().length} elevated gates joined to ${registeredRecoveryCodes().size} registered recoveries`);
     return 0;
   }
@@ -175,7 +263,12 @@ function main(): number {
     console.error(`  found: ${finding.found}`);
     console.error(`  fix:   ${finding.correction}`);
   }
-  console.error(`lint:gate-registry: ${findings.length} problem(s) across ${new Set(findings.map((one) => one.commandId)).size} gate(s)`);
+  if (findings.length > 0) {
+    console.error(`lint:gate-registry: ${findings.length} problem(s) across ${new Set(findings.map((one) => one.commandId)).size} gate(s)`);
+  }
+  if (shape.length > 0) {
+    console.error(`lint:gate-registry: ${shape.length} malformed recovery step(s) across ${new Set(shape.map((one) => one.code)).size} registration(s)`);
+  }
   return 1;
 }
 

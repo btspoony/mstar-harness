@@ -5,6 +5,7 @@ import {
   validateGateRegistry,
   type GateCommandShape,
   type GateRecord,
+  type RefusalRecoveryRegistration,
 } from "@mstar-harness/engine/kernel";
 import { recoveryArgv } from "../packages/commands/src/refusal-recovery";
 import { argvFailure, extractCliGrammar } from "./lint-refusal-quality";
@@ -14,7 +15,9 @@ import {
   elevatedRecords,
   gateFindings,
   missingRegistrations,
+  recoveryShapeFindings,
   registeredRecoveryCodes,
+  type RecoveryResolver,
 } from "./lint-gate-registry";
 
 const REGISTERED: Readonly<Record<string, true>> = {
@@ -152,6 +155,52 @@ describe("load-time validation stays the one authority for registry shape", () =
     }
     expect(failure).toBeInstanceOf(GateRegistryError);
     expect((failure as GateRegistryError).commandId).toBe("a.gate");
+  });
+});
+
+describe("recovery shape", () => {
+  const registration = (requires?: readonly string[]): RefusalRecoveryRegistration => ({
+    code: "shared.guard",
+    family: "shared-guard",
+    sources: ["packages/commands/src/families/example.ts"],
+    recoveries: [
+      {
+        producingContext: { kind: "precondition", name: "example-precondition" },
+        intent: "input.correct",
+        admissibleContexts: [{ kind: "precondition", name: "example-precondition" }],
+        ...(requires === undefined ? {} : { requires }),
+      },
+    ],
+  });
+
+  test("refuses a prose-only recovery that publishes neither argv nor an action", () => {
+    const prose: RecoveryResolver = { argv: () => undefined, action: () => undefined };
+    const findings = recoveryShapeFindings([registration()], prose, []);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]!.code).toBe("shared.guard");
+    expect(findings[0]!.context).toBe("precondition:example-precondition");
+    expect(findings[0]!.detail).toContain("prose-only recovery");
+    expect(findings[0]!.correction).toContain("refusal-recovery.ts");
+  });
+
+  test("accepts a step that publishes a typed action instead of argv", () => {
+    const actionOnly: RecoveryResolver = { argv: () => undefined, action: () => ({ kind: "store.activate" }) };
+    expect(recoveryShapeFindings([registration()], actionOnly, [])).toEqual([]);
+  });
+
+  test("refuses argv the live grammar rejects, naming the command", () => {
+    const invalid: RecoveryResolver = {
+      argv: () => [["mstar", "workflow", "definitely-not-a-verb"]],
+      action: () => undefined,
+    };
+    const findings = recoveryShapeFindings([registration()], invalid, extractCliGrammar());
+    expect(findings).toHaveLength(1);
+    expect(findings[0]!.detail).toContain("invalid argv mstar workflow definitely-not-a-verb");
+  });
+
+  test("the live registry publishes no prose recovery and no invalid argv", () => {
+    // The checker's own obligation, asserted live: every registered step resolves.
+    expect(recoveryShapeFindings()).toEqual([]);
   });
 });
 
