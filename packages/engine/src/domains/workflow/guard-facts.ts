@@ -7,7 +7,7 @@
  * to pick its scan set.
  *
  * see docs/knowledge/testing-patterns/fail-closed-recovery-argv-proof.md
- * see .mstar/plans/20261214-guard-counterfactuals.md
+ * see docs/knowledge/testing-patterns/load-bearing-regression-proof.md
  */
 
 /** One covered guard: facts to a blocker, proven by one named test. */
