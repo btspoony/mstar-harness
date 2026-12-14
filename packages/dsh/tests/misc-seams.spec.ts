@@ -294,6 +294,26 @@ describe('lint*Write — known-doc branch (warn gate; hard veto)', () => {
     expect(gate.violations.map((v) => v.code)).toContain('roles.loadorder.core.missing')
   })
 
+  it('roles: registered orche is passed through the load-order gate', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-mstar-roles-'))
+    await seedRolesDir(root)
+    await seedFile(
+      join(root, 'mstar-harness-core', 'references', 'entry-inventory.md'),
+      '# Entry inventory\n\n| Entry | Mode | View | Closure |\n|---|---|---|---|\n| `orche` skill (standalone pack) | `direct · coordination` | `none` | `pack` |\n',
+    )
+    const orche =
+      '---\nname: orche\n---\n# Orche\n\n## Entry\n\n- Mode: `direct · coordination`; View: none.\n\n## Load Order\n\n' +
+      '- Standalone task pack: stop and hand off to the lead entry on lifecycle or authorization needs.\n' +
+      '- Closure: `skill=orche; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host`\n'
+    const orcheFile = join(root, 'orche', 'SKILL.md')
+    await seedFile(orcheFile, orche)
+    const valid = lintRolesWrite('ignored', { target: join(root, 'mstar-roles', 'SKILL.md'), hard: false })
+    expect(valid.violations.map((v) => v.code)).not.toContain('roles.loadorder.standalone.missing')
+    await seedFile(orcheFile, orche.replace('Standalone task pack: ', ''))
+    const missing = lintRolesWrite('ignored', { target: join(root, 'mstar-roles', 'SKILL.md'), hard: false })
+    expect(missing.violations.map((v) => v.code)).toContain('roles.loadorder.standalone.missing')
+  })
+
 })
 
 // ---------------------------------------------------------------------------

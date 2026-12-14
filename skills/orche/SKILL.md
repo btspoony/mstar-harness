@@ -10,13 +10,13 @@ description: "Pure coordination between agent sessions: resolve the host's agent
 - Mode: `direct · coordination`; View: none; Exit: communication report. One seat.
 - Authority: **Communication only.** resolve an address, send one message, read the answer, keep memory. The carrier's skill, `--help` or schema gives exact commands. No plan, Assignment, Done, approval, tracked edit or commit.
 - Escalation: implementation, planning, approval or lifecycle state routes to the owning `pm` session or the user; `orche` never absorbs it.
-- Closure: `skill=orche; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host; memory=relevant-only; references/omp.md=host-omp; references/herdr-core.md=host-herdr-core; references/dsh.md=host-dsh; references/report.md=report`
-
-The Closure line is the only startup loading instruction.
 
 ## Load Order
 
-Host signal → token → one carrier page, plus this card; memory only for a prior alias, handle or question. Read the page's `Carrier authority:` line for exact commands. No carrier API is assumed across hosts.
+- Standalone task pack: stop and hand off to the lead on lifecycle/authorization needs. Host signal → token → one carrier page; memory for a prior alias, handle or question; read the page's `Carrier authority:` line.
+- Closure: `skill=orche; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host; memory=relevant-only; references/omp.md=host-omp; references/herdr-core.md=host-herdr-core; references/dsh.md=host-dsh; references/report.md=report`
+
+The Closure line is the only startup loading instruction.
 
 ## Workflow
 

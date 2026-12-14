@@ -407,6 +407,16 @@ describe("card constraints", () => {
     expect(codes({ skills: { "mstar-wish": authority }, files: authorityFiles })).not.toContain("taskpack.card.constraint");
   });
 
+  test("frontmatter-only read-only does not satisfy the constraint token", () => {
+    const card =
+      "---\nname: mstar-wish\ndescription: \"Read-only report.\"\n---\n# Wish\n\n## Entry\n\n" +
+      "- Mode: `direct · read-only`; Exit: report.\n" +
+      "- Escalation: hand off to `pm`.\n\n" +
+      "## Workflow\n\n1. Report.\n";
+    const files = { ...input().files, "skills/mstar-wish/SKILL.md": card };
+    expect(codes({ skills: { "mstar-wish": card }, files })).toContain("taskpack.card.constraint");
+  });
+
   test("a writable card needs dry-run and before the first edit", () => {
     const writable = CLEAN_CARD.replace("`direct · read-only`", "`direct · writable`");
     expect(codes({ skills: { "mstar-wish": writable }, files: { ...input().files, "skills/mstar-wish/SKILL.md": writable } })).toContain(

@@ -625,8 +625,9 @@ export function lintTaskPacks(input: TaskPackInput): GateResult {
         ),
       );
     } else {
-      const procedure = cardText.search(PROCEDURE_HEADING_RE);
-      const beforeProcedure = procedure === -1 ? cardText : cardText.slice(0, procedure);
+      const withoutFrontmatter = cardText.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "");
+      const procedure = withoutFrontmatter.search(PROCEDURE_HEADING_RE);
+      const beforeProcedure = procedure === -1 ? withoutFrontmatter : withoutFrontmatter.slice(0, procedure);
       const constraintText = beforeProcedure.replace(/^\s*-\s*Mode:.*$/m, "").toLowerCase();
       for (const token of required) {
         if (!constraintText.includes(token.toLowerCase())) {
