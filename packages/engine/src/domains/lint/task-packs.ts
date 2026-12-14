@@ -241,7 +241,12 @@ export function parseClosure(text: string, owner: string): { closure: TaskPackCl
         fail("duplicate excluded= segment");
         continue;
       }
-      closure.excluded = value.split("+").map((name) => name.trim()).filter(Boolean);
+      const names = value.split("+").map((name) => name.trim());
+      if (names.some((name) => name === "")) {
+        fail("excluded= carries an empty segment");
+        continue;
+      }
+      closure.excluded = names;
       continue;
     }
     if (key === "memory") {
@@ -299,6 +304,10 @@ function canonicalClosure(closure: TaskPackClosure): string {
 function insideSkill(skill: string, path: string): boolean {
   if (path === "" || path.startsWith("/") || path.includes("..")) return false;
   return `${skill}/${path}`.startsWith(skill + "/");
+}
+
+function stripEscalationBullet(text: string): string {
+  return text.replace(/^\s*-\s*Escalation:.*$/m, "");
 }
 
 function cardMode(text: string): string | null {
@@ -613,6 +622,9 @@ export function lintTaskPacks(input: TaskPackInput): GateResult {
       }
     }
 
+    const withoutFrontmatter = cardText.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "");
+    const procedure = withoutFrontmatter.search(PROCEDURE_HEADING_RE);
+    const preProcedureText = procedure === -1 ? withoutFrontmatter : withoutFrontmatter.slice(0, procedure);
     const mode = cardMode(cardText);
     const required = mode === null ? null : MODE_CONSTRAINTS[mode];
     if (required === null || required === undefined) {
@@ -625,10 +637,7 @@ export function lintTaskPacks(input: TaskPackInput): GateResult {
         ),
       );
     } else {
-      const withoutFrontmatter = cardText.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "");
-      const procedure = withoutFrontmatter.search(PROCEDURE_HEADING_RE);
-      const beforeProcedure = procedure === -1 ? withoutFrontmatter : withoutFrontmatter.slice(0, procedure);
-      const constraintText = beforeProcedure.replace(/^\s*-\s*Mode:.*$/m, "").toLowerCase();
+      const constraintText = stripEscalationBullet(preProcedureText).replace(/^\s*-\s*Mode:.*$/m, "").toLowerCase();
       for (const token of required) {
         if (!constraintText.includes(token.toLowerCase())) {
           violations.push(
@@ -642,7 +651,7 @@ export function lintTaskPacks(input: TaskPackInput): GateResult {
         }
       }
     }
-    if (!/\bpm\b|\/iteration-start/.test(cardText)) {
+    if (!/\bpm\b|\/iteration-start/.test(preProcedureText)) {
       violations.push(
         violation(
           "medium",

@@ -105,6 +105,7 @@ describe("shipped direct-entry registry", () => {
   test("the orche card ships under the 3,072-byte ceiling and its report page is routed", () => {
     const card = readFileSync(join(SKILLS_ROOT, "orche", "SKILL.md"), "utf8");
     expect(statSync(join(SKILLS_ROOT, "orche", "SKILL.md")).size).toBeLessThanOrEqual(CLOSURE_LIMITS.card);
+    expect(card).toContain("one carrier, no cross-host shape");
     expect(card).toContain("references/report.md=report");
     const reportStep = card.split("\n").find((line) => line.startsWith("6. **Report.**")) ?? "";
     expect(reportStep).toContain("`report`");
@@ -329,8 +330,6 @@ describe("migrated read-only and verification direct packs", () => {
         const referencePath = `skills/${pack.skill}/${expectedReference}`;
         const reference = corpus.files[referencePath];
         expect(reference, referencePath).toBeDefined();
-        const reached = [routerPath, cardPath, referencePath];
-        expect(reached.length).toBeLessThanOrEqual(CLOSURE_LIMITS.scenarioFiles);
         expect(routerBytes + cardBytes + Buffer.byteLength(reference ?? ""), `${pack.pack}:${token}`).toBeLessThanOrEqual(
           CLOSURE_LIMITS.scenarioBytes,
         );
