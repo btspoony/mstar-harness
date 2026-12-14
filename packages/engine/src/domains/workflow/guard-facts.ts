@@ -129,11 +129,6 @@ export function validateGuardFacts(records: readonly GuardFactRecord[] = COVERED
   return problems;
 }
 
-/** The files the guard-shape lint scans: one per source, in first-seen order. */
-export function guardSources(records: readonly GuardFactRecord[] = COVERED_GUARD_FACTS): readonly string[] {
-  return [...new Set(records.map((record) => record.source))];
-}
-
 /** A registry record whose guard the source no longer declares, so coverage is unproven. */
 export type GuardCoverageProblem = Readonly<{
   code: "guard-facts.source-unreadable" | "guard-facts.symbol-missing";

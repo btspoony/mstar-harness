@@ -1035,6 +1035,16 @@ describe("retention decision counterfactuals", () => {
     expect(retentionDecision(facts({ survivor: "refs/heads/main" }))).toEqual({ kind: "clean" });
   });
 
+  test("delivery-checkout-baseline: a collapsed ignored directory over a baseline child stays foreign", () => {
+    const collapsed: CheckoutPath = { path: "cache", kind: "ignored" };
+    const factsWithChild = facts({
+      dirty: [collapsed],
+      baseline: { entries: new Map([["cache/user/x", "ignored"]]), detail: "" },
+    });
+    expect(retentionDecision(factsWithChild)).toEqual({ kind: "retain", guard: "baseline", foreign: [collapsed], owned: [] });
+    expect(retentionDecision(facts({ dirty: [collapsed], baseline: clean }))).toEqual({ kind: "own-artifacts", paths: [collapsed] });
+  });
+
   test("delivery-checkout-baseline: a path the baseline held is foreign and blocks clearing, a run-only path is owned", () => {
     const foreign: CheckoutPath = { path: "foreign.txt", kind: "tracked" };
     const withBaseline = facts({
@@ -1248,6 +1258,19 @@ describe("checkout reflog evidence", () => {
       expect(checkout).toBeDefined();
       expect(existsSync(checkout!)).toBe(true);
       forceCleanup(repo, checkout!);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a run that renames a tracked file is restored on both sides and its checkout is removed", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-rename-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const result = await deliveryTreeCheck(input(repo, "git mv ready.txt renamed.txt"));
+      expect(result).toEqual({ ok: true, violations: [] });
+      expect(worktreeCount(repo)).toBe(1);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
