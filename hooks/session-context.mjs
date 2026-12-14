@@ -12,7 +12,7 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// packages/engine/dist/chunks/index-j8qg30ny.js
+// packages/engine/dist/chunks/index-4n6163ym.js
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -4136,7 +4136,7 @@ var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
 `, GITIGNORE_PROCESS_ENTRIES;
-var init_index_j8qg30ny = __esm(() => {
+var init_index_4n6163ym = __esm(() => {
   CoordinationError2 = class CoordinationError2 extends Error {
     code;
     details;
@@ -6670,7 +6670,7 @@ var init_index_j8qg30ny = __esm(() => {
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-54t0pc35.js
+// packages/engine/dist/chunks/index-h98wzcqg.js
 import { createRequire } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -6678,15 +6678,15 @@ import { closeSync as closeSync2, existsSync as existsSync2, fstatSync as fstatS
 import { basename as basename5, dirname as dirname4, join as join4, resolve as resolve4, sep } from "node:path";
 import { execFileSync as execFileSync3 } from "node:child_process";
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { lstatSync as lstatSync2, mkdirSync as mkdirSync3, readFileSync as readFileSync2, renameSync as renameSync2, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { existsSync as existsSync22, linkSync as linkSync2, lstatSync as lstatSync2, mkdirSync as mkdirSync3, readFileSync as readFileSync2, renameSync as renameSync2, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname as dirname22, join as join22, resolve as resolve22 } from "node:path";
+import { basename as basename22, dirname as dirname22, join as join22, resolve as resolve22 } from "node:path";
 import {
   accessSync,
   closeSync as closeSync22,
   constants,
-  existsSync as existsSync22,
-  linkSync as linkSync2,
+  existsSync as existsSync32,
+  linkSync as linkSync3,
   lstatSync as lstatSync3,
   mkdirSync as mkdirSync22,
   openSync as openSync22,
@@ -6699,7 +6699,7 @@ import {
   writeFileSync as writeFileSync22
 } from "node:fs";
 import { homedir as homedir2, hostname } from "node:os";
-import { basename as basename22, dirname as dirname32, join as join32, relative, resolve as resolve32, sep as sep2 } from "node:path";
+import { basename as basename32, dirname as dirname32, join as join32, relative, resolve as resolve32, sep as sep2 } from "node:path";
 import { setTimeout as sleep2 } from "node:timers/promises";
 function detectStoreRuntime2() {
   const bun = RUNTIME_GLOBAL.Bun;
@@ -7782,10 +7782,10 @@ function assertPrivateStoreFile(dbPath) {
 function assertAdmittedTarget(dbPath) {
   assertPrivateStorePath(dbPath);
   assertRegularTarget(dbPath);
-  if (!existsSync22(dbPath))
+  if (!existsSync32(dbPath))
     return;
   assertPrivateStoreFile(dbPath);
-  const walSidecar = existsSync22(`${dbPath}-wal`);
+  const walSidecar = existsSync32(`${dbPath}-wal`);
   if (walSidecar || walShapedStoreFile2(dbPath)) {
     throw unreadable(dbPath, `it is a WAL-journal store (${walSidecar ? "a -wal sidecar is present" : "its header records WAL"}); the ` + `collaboration lane admits only a completed DELETE-journal store. Stop every writer and checkpoint or ` + `convert the database back to a rollback journal, or recover from a verified backup pair; no journal was ` + `repaired or created`);
   }
@@ -8311,7 +8311,7 @@ async function withWriteLane(context, apply, expected, lane, admission = {}, hol
   const dbPath = location.dbPath;
   const timeout = busyTimeoutMs2();
   assertAdmittedTarget(dbPath);
-  if (!existsSync22(dbPath))
+  if (!existsSync32(dbPath))
     throw notInitialized(dbPath);
   const probe = await connectAt(dbPath, "read", timeout);
   try {
@@ -8325,7 +8325,7 @@ async function withWriteLane(context, apply, expected, lane, admission = {}, hol
   }
   const openedInode = lane === "remote-cache" ? laneInodeOf(dbPath) : null;
   const db = await connectAt(dbPath, "write", timeout, { noCreate: true, keepJournalMode: true }).catch((error) => {
-    if (!existsSync22(dbPath))
+    if (!existsSync32(dbPath))
       throw notInitialized(dbPath);
     throw error;
   });
@@ -9457,8 +9457,8 @@ update remote_observations
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
 `, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, COLLABORATION_CUTOVER_TABLES2, COLLABORATION_SOURCE_DROP_TABLES2, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, REMOTE_CACHE_REBUILD_ROUTE2, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
-var init_index_54t0pc35 = __esm(() => {
-  init_index_j8qg30ny();
+var init_index_h98wzcqg = __esm(() => {
+  init_index_4n6163ym();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
   MIGRATIONS2 = [
@@ -9492,11 +9492,13 @@ var init_index_54t0pc35 = __esm(() => {
   CollaborationIdentityError2 = class CollaborationIdentityError2 extends Error {
     code;
     recovery;
-    constructor(code, message, recovery) {
+    details;
+    constructor(code, message, recovery, details) {
       super(`[${code}] ${message}`);
       this.name = "CollaborationIdentityError";
       this.code = code;
       this.recovery = recovery;
+      this.details = details;
     }
   };
   SAFE_SEGMENT = /^[A-Za-z0-9._+-]+$/;
@@ -9505,8 +9507,8 @@ var init_index_54t0pc35 = __esm(() => {
   SAFE_HOST = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*$/;
   SELECTOR_UNAVAILABLE_RECOVERY = `Restore Git access to the canonical origin and re-run; publish the reviewed ${AUTHORITY_REF2} only when the origin ` + `genuinely publishes none, never as a substitute for a reachable origin. Any state an earlier stage committed stays ` + `as that stage's own receipt records`;
   DEFAULT_STALE_BINDING_RECOVERY = `The selector facts this operation depends on cannot be confirmed: inspect the published selector at the canonical ` + `origin, this checkout's recorded binding in ${COLLABORATION_BINDING_FILE2} beside the control harness, and the ` + `declared [${COLLABORATION_SECTION2}] mode; correct whichever is wrong, then re-run; the operation stopped instead of ` + `continuing under an unconfirmed selector`;
-  SELECTOR_OBSERVED_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF2} at the canonical origin, then re-run; this checkout keeps the observation ` + `it recorded, so a mode change alone does not clear the fence and the reviewed and observe verbs cannot bind a ref ` + `the origin does not publish`;
-  SELECTOR_BINDING_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF2} at the canonical origin, then re-run; this checkout's recorded remote ` + `binding keeps the fence, so a mode change alone does not clear it and the reviewed and observe verbs cannot bind ` + `a ref the origin does not publish`;
+  SELECTOR_OBSERVED_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF2} at the canonical origin, then re-run; this checkout keeps the observation ` + `it recorded, so a mode change alone does not clear the fence and the reviewed and observe verbs cannot bind a ref ` + `the origin does not publish; when the canonical origin genuinely no longer publishes it, clear that observation ` + `deliberately with mstar store collaboration withdraw --harness <abs> --operator <name> --reason <text> --out <abs>`;
+  SELECTOR_BINDING_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF2} at the canonical origin, then re-run; this checkout's recorded remote ` + `binding keeps the fence, so a mode change alone does not clear it and the reviewed and observe verbs cannot bind ` + `a ref the origin does not publish; when the canonical origin genuinely no longer publishes it, clear that ` + `observation deliberately with mstar store collaboration withdraw --harness <abs> --operator <name> --reason <text> --out <abs>`;
   SELECTOR_OBSERVED_UNAVAILABLE_RECOVERY = `Restore Git access to the canonical origin and re-run; this checkout keeps the observation it recorded, so a mode ` + `change alone does not clear the fence, and a publication is justified only once the origin is reachable and ` + `confirmed to publish no ${AUTHORITY_REF2}`;
   SELECTOR_BINDING_UNAVAILABLE_RECOVERY = `Restore Git access to the canonical origin and re-run; this checkout's recorded remote binding keeps the fence, so ` + `a mode change alone does not clear it, and a publication is justified only once the origin is reachable and ` + `confirmed to publish no ${AUTHORITY_REF2}`;
   SELECTOR_SELECTION_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF2} at the canonical origin and re-run; the checked commit is the only ` + `selection this mutation was admitted under, so a mode change or a new bind does not re-admit it`;
@@ -10271,7 +10273,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// packages/engine/dist/chunks/index-202jzf15.js
+// packages/engine/dist/chunks/index-afrbpe6h.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -10379,9 +10381,9 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_202jzf15 = __esm(() => {
-  init_index_j8qg30ny();
-  init_index_54t0pc35();
+var init_index_afrbpe6h = __esm(() => {
+  init_index_4n6163ym();
+  init_index_h98wzcqg();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -10393,10 +10395,10 @@ var init_index_202jzf15 = __esm(() => {
   ]);
 });
 
-// packages/engine/dist/chunks/index-jfxjqyaw.js
+// packages/engine/dist/chunks/index-6xakpa81.js
 var GOAL_CONTRACT_PARTS, GOAL_CONTRACT_PART_LIST, TRACE_COLUMNS, TRACE_COLUMN_LIST, TRACE_SEPARATOR_ROW, TRACE_SEPARATOR_REFUSAL;
-var init_index_jfxjqyaw = __esm(() => {
-  init_index_j8qg30ny();
+var init_index_6xakpa81 = __esm(() => {
+  init_index_4n6163ym();
   GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"];
   GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
   TRACE_COLUMNS = ["ID", "Contract revision", "Goal items", "Evidence type", "Prototype revision", "Definition"];
@@ -10418,17 +10420,17 @@ var init_index_jfxjqyaw = __esm(() => {
   };
 });
 
-// packages/engine/dist/chunks/index-nqysm9ws.js
-var init_index_nqysm9ws = __esm(() => {
-  init_index_j8qg30ny();
+// packages/engine/dist/chunks/index-pww3yfan.js
+var init_index_pww3yfan = __esm(() => {
+  init_index_4n6163ym();
 });
 
-// packages/engine/dist/chunks/index-dq3xah52.js
-var init_index_dq3xah52 = __esm(() => {
-  init_index_j8qg30ny();
+// packages/engine/dist/chunks/index-mj3ctmdw.js
+var init_index_mj3ctmdw = __esm(() => {
+  init_index_4n6163ym();
 });
 
-// packages/engine/dist/chunks/index-grt635mv.js
+// packages/engine/dist/chunks/index-nw3a53eg.js
 import { basename as basename6, isAbsolute as isAbsolute2, join as join33, relative as relative3, resolve as resolve23, sep as sep3 } from "node:path";
 function violation2(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
@@ -11097,13 +11099,13 @@ async function readExecutionAuthority2(context, selection = {}) {
   return { data: view, token, storeId: state.storeId, epoch: state.epoch };
 }
 var OPERATION_CHECKOUT_KEYS, DELIVERY_COMMIT_RE, GitInputPinError2, COMMIT_PATTERN, SHA256_PATTERN, SESSION_DECODER, GIT_CAPTURE_MAX_BYTES2;
-var init_index_grt635mv = __esm(() => {
-  init_index_j8qg30ny();
-  init_index_54t0pc35();
-  init_index_202jzf15();
-  init_index_jfxjqyaw();
-  init_index_nqysm9ws();
-  init_index_dq3xah52();
+var init_index_nw3a53eg = __esm(() => {
+  init_index_4n6163ym();
+  init_index_h98wzcqg();
+  init_index_afrbpe6h();
+  init_index_6xakpa81();
+  init_index_pww3yfan();
+  init_index_mj3ctmdw();
   OPERATION_CHECKOUT_KEYS = [
     "path",
     "purpose",
@@ -11133,13 +11135,13 @@ var init_index_grt635mv = __esm(() => {
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
 var invocation, MAX_OUTPUT_BYTES, MAX_STATUS_CONTENT_LENGTH, STORE_AUTHORITY_FILES, STORE_AUTHORITY_NAMES, fsStoreInstances, NOTE_KEYS, NOTE_KEY_ORDER, MARKER_KEYS, MARKER_KEY_ORDER, DROPPED_KEYS, DROPPED_KEY_ORDER;
 var init_workflow = __esm(() => {
-  init_index_j8qg30ny();
-  init_index_54t0pc35();
-  init_index_202jzf15();
-  init_index_grt635mv();
-  init_index_jfxjqyaw();
-  init_index_nqysm9ws();
-  init_index_dq3xah52();
+  init_index_4n6163ym();
+  init_index_h98wzcqg();
+  init_index_afrbpe6h();
+  init_index_nw3a53eg();
+  init_index_6xakpa81();
+  init_index_pww3yfan();
+  init_index_mj3ctmdw();
   invocation = new AsyncLocalStorage3;
   MAX_OUTPUT_BYTES = 1024 * 1024;
   MAX_STATUS_CONTENT_LENGTH = 2 * 1024 * 1024;

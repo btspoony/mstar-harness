@@ -6,6 +6,37 @@
 
 ## [Unreleased]
 
+## [6.0.0-alpha.2] - 2026-12-14
+
+### Breaking
+
+- **托管执行现在要求可达的 engine。** engine 缺失归档 skill `mstar-engine-legacy` 已删除，同时移除其按名豁免加载、以对话追踪代替执行的回退路径，以及手工 `.mstarc` 路径解析。两种缺失按此顺序保持区分：没有可达 engine 的主机完全没有托管执行路径，因此先让它可达 —— host hook 内的 engine import 满足托管可用性但本身不带 CLI，所以引导还需要一种可执行启动形式：已安装的 `mstar-harness`、`npx @mstar-harness/cli`，或 `node node_modules/@mstar-harness/cli/dist/mstar-harness.js`，且不要求全局安装 —— 然后才运行引导梯子（`mstar harness init`、`mstar store init`，存在历史输入时改用 `store init --discard-legacy` 或已评审的 register 迁移），因为在此期间没有任何 check 能运行并抛出拒绝；已经具备可达 engine 但没有 ACTIVE store 的主机则由 `store.not-initialized` 拒绝，其恢复路径就是同一个梯子。持久化数据迁移、协作车道的 `store upgrade` 与 5.0 运行手册保持不变。
+- **重要的 engine 导出移除。** `LEGACY_ARCHIVE_SKILL`、`mergeLegacyArchiveReferences` 与 `collectLegacyArchiveReferenceTexts` 随其支撑的按名加载豁免及该豁免所服务的归档 lint 规则一并从 `@mstar-harness/engine/lint` 在本次发布中移除，陈旧的导入会在构建期失败，而不会读到已删除的 skill。
+- **策略被正式取代。** 2026-11-10 skill 语料勘误中把归档保留为仅入站边界的条目，由 `docs/adr/implemented/architecture/2026-12-14-engine-required-legacy-retirement.md` 取代；勘误记录、归档 ADR 与已组装 changelog 字节不变。ablation 清单与路由 fixture 改为断言 engine-required 契约，且不主张任何实测 token 节省。
+- **产品能力并入 Project Manager。** `project-manager` 直接负责 PRD、用户故事、优先级、用户/市场调研综合与 DESIGN.md 设计意图输入；产品与市场调研移出必须委派清单，`architect` 规范文档仍需委派。Phase 1 编辑链变为可选 `architect` 轮次加最后必经的 `writing-specialist` 轮次。
+- **移除 `product-manager` 角色。** 其注册、生成的能力行、四套宿主 shell、CLI `ALL_ROLES`/strategic 组成员、Codex 适配器名字、OMP specialist 条目与预算行一并删除；规范角色清单为一个 lead 加十三个 leaf 角色。`verifier` 仍保留独立只读挑战。
+- **`/amazing-wish` 改为 View `none`。** 它作为无角色的独立只读 task pack 解析，`entry-contract.md` 明确 `View: none` 同时覆盖此类 pack 与协调入口。
+- **识别得到的已安装 shell 安全退役。** Codex 与 Agy 安装器只在既有备份步骤之后删除可识别的旧 `product-manager` shell；被定制、外来、符号链接或其他无法确定的文件予以保留并报告可用的手工恢复方式，不改动全局配置。
+
+### Added
+
+- **新增显式的选择器观测撤回。** 已记录 `collaboration-selector-observation.json` 的检出，在规范 origin 不再发布 `refs/heads/mstar-collaboration-authority` 之后会一直以 `collaboration.stale-binding` 拒绝，此前没有受支持的退出方式。现在 CLI 专用的 `mstar store collaboration withdraw --harness <abs> --operator <name> --reason <text> --out <abs-receipt>` 可以清除它：实时查询必须证明 origin 可达且该 ref 不存在，观测必须属于本仓库，且只创建不覆盖的回执在第一次删除之前先行发布，因此证据比它所述的文件更长久。选择器仍在发布、origin 不可达、观测属于其他仓库、绑定格式损坏、缓存仍存在未结算的 outbox 意图，都会以 `collaboration.withdrawal-refused` 拒绝且不删除任何东西；v3 远程绑定只在该缓存被证明零未结算意图后退役，v2 绑定则保留。
+- **模式与观测覆盖的措辞已与代码一致。** 协作权威规范与边界知识现已说明：与已发布选择器比较的是**解析后的模式**（声明值或 `local` 默认值），并且第一次探测之后的确认失败仍会记录它看到的 commit。
+- 新增 `mstar-verification`，分离证据采集与独立评判，提供浏览器、桌面、终端验证实践及可选分项打分。
+- 现有执行角色和 verifier 已接入新方法；旧视觉评判引用与内嵌采集手册已退役，计划采集、E2E 授权和 PM 验收门禁仍归原所有者。
+
+### Changed
+
+- 将 omp 宿主基线升至 @oh-my-pi/pi-coding-agent 19.6.0（根与 @mstar-harness/omp 开发依赖），并把可选 omp peer 升至 ^19.6.0，使打包插件冒烟测试校验的宿主版本范围与包声明一致。bun.lock 将 @oh-my-pi/* 栈重新解析到 19.6.0。无需适配层改动。19.6.0 移除了 `read` 工具的 `rev` 参数；本包未使用该参数。
+
+### Removed
+
+- **从 `@mstar-harness/engine/workflow` 移除无调用方的 v1 执行导入器。** 6.0.0 起 `convertLegacyV1Tree` / `MIGRATE_STATUS_FILE` / 重复与 compass 拒绝相关导出连同其 `migrate.ts` 模块、测试与 `migrate-real` fixture 树一并删除；执行状态从不被导入，因此没有任何路径依赖它们。legacy 执行输入（`status.json` 与 workflow 快照）通过 `mstar store init --discard-legacy` 退役，register 数据走 `mstar store migrate`、`mstar store activate` 与 `mstar store retire`。`mstar store upgrade` 不是执行面：它推进已准入的较旧 collaboration 车道的 schema 阶梯，在该 scope 尚未发布车道时发布车道，且从不导入或升级执行状态。`NOTES_LEDGER_FILE` 迁入其唯一消费方 `execution-ledgers.ts`，仍从同一包路径导出。
+
+### 版本对齐
+
+- 提升 monorepo 根、`@mstar-harness/opencode`、`@mstar-harness/opencode-v2`、`@mstar-harness/cli`、`@mstar-harness/engine`、`@mstar-harness/dsh`、Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode 插件清单、便携式 Agent Plugins 清单及三份 marketplace 清单：**→ 6.0.0-alpha.2**。
+
 ## [6.0.0-alpha.1] - 2026-12-13
 
 ### Added

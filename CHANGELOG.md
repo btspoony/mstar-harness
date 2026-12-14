@@ -8,6 +8,37 @@ Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG
 
 ## [Unreleased]
 
+## [6.0.0-alpha.2] - 2026-12-14
+
+### Breaking
+
+- **Managed execution now requires a reachable engine.** The engine-absent archive skill `mstar-engine-legacy` is deleted with its conditional-load exemption, the conversation-tracking execution fallback and the manual `.mstarc` path-resolution route. The two absences stay distinct, in this order: a host with no reachable engine has no managed path at all, so it first makes one reachable — and a host-hook engine import counts for managed availability but carries no CLI, so bootstrap also needs an executable launch form: an installed `mstar-harness`, `npx @mstar-harness/cli`, or `node node_modules/@mstar-harness/cli/dist/mstar-harness.js`, with no global install required — and only then runs the bootstrap ladder (`mstar harness init`, `mstar store init`, or `store init --discard-legacy` / the reviewed register migration when historical inputs remain), because no check can run to raise a refusal in the meantime; a host that already has a reachable engine but no ACTIVE store is refused `store.not-initialized`, and that refusal's recovery is the same ladder. Persisted-data migration, the collaboration lane's `store upgrade` and the 5.0 runbook are unchanged.
+- **Major engine export removal.** `LEGACY_ARCHIVE_SKILL`, `mergeLegacyArchiveReferences` and `collectLegacyArchiveReferenceTexts` leave `@mstar-harness/engine/lint` in this release together with the exact-name load-order exemption they fed and the archive lint rule it supported, so a stale import fails at build time instead of reading a deleted skill.
+- **Policy supersession recorded.** The 2026-11-10 skill-corpus errata item that kept the archive as an inbound-only boundary is superseded by `docs/adr/implemented/architecture/2026-12-14-engine-required-legacy-retirement.md`; the errata record, archived ADRs and assembled changelogs keep their bytes. The ablation inventory and the routing fixtures now assert the engine-required contract, and no measured token saving is claimed.
+- **Product capabilities moved into the Project Manager.** `project-manager` now owns PRDs, user stories, prioritization, user/market research synthesis and DESIGN.md design-intent input directly; product and market research leave the must-delegate list, and `architect` normative documents stay delegated. The Phase 1 editing chain is an optional `architect` round followed by the mandatory final `writing-specialist` round.
+- **The `product-manager` role is removed.** Its registration, generated capability rows, four host shells, CLI `ALL_ROLES`/strategic group member, Codex adapter name, OMP specialist entry and budget row are gone; the canonical inventory is one lead plus thirteen leaf roles. `verifier` keeps its independent read-only challenge.
+- **`/amazing-wish` is View `none`.** It resolves as a role-less standalone read-only pack, and `entry-contract.md` states that `View: none` covers such packs as well as coordination.
+- **Recognized installed shells retire safely.** The Codex and Agy installers remove only a recognizable former `product-manager` shell after their existing backup step; customized, foreign, symlinked or otherwise ambiguous files are preserved and reported with a supported manual recovery, and no global configuration is mutated.
+
+### Added
+
+- **Explicit selector-observation withdrawal.** A checkout that recorded `collaboration-selector-observation.json` kept refusing `collaboration.stale-binding` after its canonical origin stopped publishing `refs/heads/mstar-collaboration-authority`, with no supported way out. The CLI-only `mstar store collaboration withdraw --harness <abs> --operator <name> --reason <text> --out <abs-receipt>` now clears it: a live lookup must prove the origin reachable and the ref absent, the observation must belong to this repository, and the create-only receipt is published BEFORE the first removal, so the evidence outlives the files it names. A still-published selector, an unreachable origin, a foreign observation, a malformed binding and a cache with any unsettled outbox intent all refuse `collaboration.withdrawal-refused` and remove nothing; a v3 remote binding is retired only behind a proven zero-intent cache, and a v2 binding is retained.
+- **Mode and observation coverage wording now matches the code.** The collaboration authority spec and boundary knowledge state that the *resolved* mode — the declared value or the `local` default — is what a published selector is compared against, and that a confirmation failing after the first probe still records the commit it saw.
+- Added `mstar-verification` with separate evidence-collection and independent-judgment methods, surface practices for browser, desktop and terminal verification, and optional dimensional scoring.
+- Routed existing producer and verifier roles to the new methods, retired the old visual-judgment reference and embedded capture playbook, and kept plan capture, E2E authorization and PM Acceptance gates with their existing owners.
+
+### Changed
+
+- Raised the omp host baseline to @oh-my-pi/pi-coding-agent 19.6.0 in the root and @mstar-harness/omp devDependencies, and moved the optional omp peer to ^19.6.0 so the packaged-plugin smoke test validates against the host range the package declares. bun.lock re-resolves the @oh-my-pi/* stack to 19.6.0. No adapter change was required. 19.6.0 removes the `read` tool's `rev` parameter; this package does not use it.
+
+### Removed
+
+- **Dead v1 execution importer removed from `@mstar-harness/engine/workflow`.** The `convertLegacyV1Tree` / `MIGRATE_STATUS_FILE` / duplicate-and-compass refusal exports leave in 6.0.0 together with their `migrate.ts` module, test and `migrate-real` fixture tree; execution state is never imported, so no route consumed them. A legacy execution input (`status.json` and workflow snapshots) retires through `mstar store init --discard-legacy`, and register data moves through `mstar store migrate`, `mstar store activate` and `mstar store retire`. `mstar store upgrade` is not an execution surface: it advances an admitted older collaboration lane's schema ladder, publishes the lane for this scope when none exists, and never imports or upgrades execution state. `NOTES_LEDGER_FILE` now lives in `execution-ledgers.ts`, its only consumer, and stays exported from the same package path.
+
+### Version alignment
+
+- Bump monorepo root, `@mstar-harness/opencode`, `@mstar-harness/opencode-v2`, `@mstar-harness/cli`, `@mstar-harness/engine`, `@mstar-harness/dsh`, Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode plugin manifests, the portable Agent Plugins manifest, and all three marketplace manifests: **→ 6.0.0-alpha.2**.
+
 ## [6.0.0-alpha.1] - 2026-12-13
 
 ### Added
