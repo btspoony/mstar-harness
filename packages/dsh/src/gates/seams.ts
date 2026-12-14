@@ -27,6 +27,7 @@ import { probeCheckoutRoot } from '@mstar-harness/engine/workflow'
 import {
   assertLightDarkParity,
   lintLoadOrder,
+  lintShippedTaskPacks,
   registeredPackSkills,
   referenceExists,
   validateDesignTokenFrontmatter,
@@ -259,6 +260,7 @@ export function validateRolesState(rolesDir: string, skillsRoot: string = dirnam
     }
   }
   violations.push(...lintLoadOrder(skillTexts, registeredPacks).violations)
+  violations.push(...lintShippedTaskPacks(skillsRoot).violations)
   return violations.length === 0 ? { ok: true, violations } : { ok: false, violations }
 }
 

@@ -185,6 +185,7 @@ import {
   findProvenanceCitations,
   lintFiveQuestion,
   lintLoadOrder,
+  lintShippedTaskPacks,
   registeredPackSkills,
   stripFrontmatter,
   validateCapabilityAsset,
@@ -713,6 +714,10 @@ export function checkRolesCorpus(
   const loadOrder = lintLoadOrder(skillTexts, registeredPacks);
   for (const v of loadOrder.violations) {
     failures.push(`roles: load-order ${v.code} - ${v.message}`);
+  }
+  const shippedPacks = lintShippedTaskPacks(skillsRoot);
+  for (const v of shippedPacks.violations) {
+    failures.push(`roles: task-pack ${v.code} - ${v.message}`);
   }
   const mapping = validateRoleMapping(rolesDir);
   for (const v of mapping.violations) {

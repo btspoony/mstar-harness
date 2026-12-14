@@ -117,7 +117,7 @@ export function parseEntryInventory(text: string): { rows: EntryInventoryRow[]; 
         violation(
           "medium",
           "taskpack.inventory.malformed",
-          `entry inventory row "${plain(cells[0])}" declares Closure "${plain(cells[3])}" \u2014 expected lead, pack, tracked exception or drt`,
+          `entry inventory row "${plain(cells[0])}" declares Closure "${plain(cells[3])}" \u2014 expected lead, pack or tracked exception`,
           "use one of the Registry closure values in the Closure column",
         ),
       );
@@ -810,4 +810,20 @@ export function readShippedPackCorpus(skillsRoot: string): TaskPackInput {
     inventory = "";
   }
   return { inventory, commands, skills, files };
+}
+
+/**
+ * Production entry for both shipped task-pack gates over one skills root.
+ * An absent entry inventory is an isolated fixture with no pack corpus to
+ * judge, so it reports no violations; otherwise the shipped corpus is read
+ * once and both the registration/closure gate and the graph gate run over it.
+ * see docs/specs/architecture/task-pack-loading.md
+ */
+export function lintShippedTaskPacks(skillsRoot: string): GateResult {
+  if (!existsSync(join(skillsRoot, ENTRY_INVENTORY_REL))) return { ok: true, violations: [] };
+  const corpus = readShippedPackCorpus(skillsRoot);
+  const violations: ValidationResult[] = [];
+  violations.push(...lintTaskPacks(corpus).violations);
+  violations.push(...lintShippedSkillGraph(corpus.skills, corpus.commands).violations);
+  return { ok: violations.length === 0, violations };
 }

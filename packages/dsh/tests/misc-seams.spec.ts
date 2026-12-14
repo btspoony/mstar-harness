@@ -19,7 +19,7 @@
 import { describe, expect, it, afterEach } from 'bun:test'
 import { randomBytes } from 'node:crypto'
 import { realpathSync } from 'node:fs'
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { ROLE_MAPPING } from '@mstar-harness/engine/lint'
@@ -292,6 +292,22 @@ describe('lint*Write — known-doc branch (warn gate; hard veto)', () => {
     const gate = lintRolesWrite('ignored', { target: join(root, 'mstar-roles', 'SKILL.md'), hard: false })
     expect(gate.ok).toBe(false)
     expect(gate.violations.map((v) => v.code)).toContain('roles.loadorder.core.missing')
+  })
+
+  it('roles: shipped task-pack corpus violation joins the verdict and an inventory-less fixture is accepted', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-mstar-roles-'))
+    await seedRolesDir(root)
+    const inventoryFile = join(root, 'mstar-harness-core', 'references', 'entry-inventory.md')
+    await seedFile(
+      inventoryFile,
+      '# Entry inventory\n\n| Entry | Mode | View | Closure |\n|---|---|---|---|\n| `broken` skill (standalone pack) | `direct · read-only` | `none` | `pack` |\n',
+    )
+    const broken = lintRolesWrite('ignored', { target: join(root, 'mstar-roles', 'SKILL.md'), hard: false })
+    expect(broken.violations.map((v) => v.code)).toContain('taskpack.inventory.stale')
+    expect(broken.violations.some((v) => v.code === 'taskpack.inventory.stale' && v.message.includes('"broken skill"'))).toBe(true)
+    await rm(inventoryFile, { force: true })
+    const isolated = lintRolesWrite('ignored', { target: join(root, 'mstar-roles', 'SKILL.md'), hard: false })
+    expect(isolated.violations.some((v) => v.code.startsWith('taskpack.'))).toBe(false)
   })
 
   it('roles: registered orche is passed through the load-order gate', async () => {
