@@ -154,6 +154,80 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   // argv provable while naming the exact command the operator reruns.
   // see packages/commands/src/gate-registry.ts (recovery.registrationId)
   // A structured engine action, not a fake CLI verb: coverage is an engine read.
+  "store.backup": () => ({
+    argv: [["mstar", "store", "backup", "--out", "<path>", "--harness", "<harness>"]],
+    prose: "Take a verified backup of the active store, then rerun the refused command.",
+  }),
+  "collab.plan-apply": () => ({
+    argv: [
+      ["mstar", "store", "collaboration", "plan", "--harness", "<harness>", "--out", "<manifest>"],
+      ["mstar", "store", "collaboration", "apply", "--harness", "<harness>", "--manifest", "<manifest>"],
+    ],
+    prose: "Plan and apply the collaboration transition that clears the conflict, then rerun the refused command.",
+  }),
+  "sync.apply-run": () => ({
+    argv: [["mstar", "issue-sync", "apply", "--project", "<project-id>", "--results", "<results-file>", "--run", "<run-id>", "--harness", "<harness>"]],
+    prose: "Apply the settled sync run so the cutover is quiescent, then retry the refused command.",
+  }),
+  "collab.plan-apply-activate": () => ({
+    argv: [
+      ["mstar", "store", "collaboration", "plan", "--harness", "<harness>", "--out", "<manifest>"],
+      ["mstar", "store", "collaboration", "apply", "--harness", "<harness>", "--manifest", "<manifest>"],
+      ["mstar", "store", "collaboration", "activate", "--harness", "<harness>", "--manifest", "<manifest>", "--operator", "<operator>", "--attestation", "<attestation>"],
+    ],
+    prose: "Plan, apply and activate the reviewed collaboration transition, then rerun the refused command.",
+  }),
+  "collab.activate": () => ({
+    argv: [["mstar", "store", "collaboration", "activate", "--harness", "<harness>", "--manifest", "<manifest>", "--operator", "<operator>", "--attestation", "<attestation>"]],
+    prose: "Complete the reviewed activation with its manifest, operator and attestation, then rerun the refused command.",
+  }),
+  "remote.observe": () => ({
+    argv: [["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", "<harness>"]],
+    prose: "Refresh the remote observation for the checked selector, then rerun the refused command.",
+  }),
+  "collab.adopt": () => ({
+    argv: [["mstar", "store", "collaboration", "adopt", "--harness", "<harness>", "--expect-store", "<store-id>"]],
+    prose: "Adopt the published collaboration authority binding, then rerun the refused command.",
+  }),
+  "remote.bind": () => ({
+    argv: [["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "<harness>"]],
+    prose: "Correct the document or the verified remote scope, then resubmit the bind.",
+  }),
+  "remote.observe-dispatch": () => ({
+    argv: [
+      ["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", "<harness>"],
+      ["mstar", "store", "collaboration", "remote", "outbox-dispatch", "--operation", "<operation-id>", "--harness", "<harness>"],
+    ],
+    prose: "Observe the selector, then dispatch the recorded outbox intent.",
+  }),
+  "remote.adopt-issue": () => ({
+    argv: [["mstar", "store", "collaboration", "remote", "adopt-issue", "--project", "<project-id>", "--issue", "<provider-issue-id>", "--operation", "<operation-id>", "--input", "<input>", "--harness", "<harness>"]],
+    prose: "Adopt the provider issue through its recorded intent, then rerun the refused command.",
+  }),
+  "remote.outbox-receipt": () => ({
+    argv: [["mstar", "store", "collaboration", "remote", "outbox-receipt", "--input", "<input>", "--harness", "<harness>"]],
+    prose: "Record the outbox receipt that resolves the operation conflict, then rerun the refused command.",
+  }),
+  "linear.fix-mstarc": () => ({
+    argv: [["cp", "<fixed-mstarc>", "<mstarc>"]],
+    prose: "Repair the repository .mstarc provider binding, then rerun the refused command.",
+  }),
+  "sync.apply-adopt": () => ({
+    argv: [["mstar", "issue-sync", "apply", "--project", "<project-id>", "--results", "<results-file>", "--adopt", "<adopt-pair>", "--harness", "<harness>"]],
+    prose: "Adopt the matching external issue identity, then rerun the refused command.",
+  }),
+  "sync.apply-take-run": () => ({
+    argv: [["mstar", "issue-sync", "apply", "--project", "<project-id>", "--results", "<results-file>", "--take-run", "--harness", "<harness>"]],
+    prose: "Take the held sync run, then rerun the refused command.",
+  }),
+  "pr.merge-gate": () => ({
+    argv: [["mstar", "pr", "merge-gate", "--pr", "<pr>"]],
+    prose: "Resolve the pull-request merge condition, then rerun the merge gate.",
+  }),
+  "pr.review.post": () => ({
+    argv: [["mstar", "pr", "review", "post", "--pr", "<pr>", "--body-file", "<body-file>"]],
+    prose: "Address the review target, then post with the corrected pull-request body.",
+  }),
   "plan.done-owning": ({ details }) => ({
     argv: [[
       "mstar", "plan", "done",
