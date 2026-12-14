@@ -774,10 +774,10 @@ describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
       expect(envelope.message).toContain("MSTAR_RUN_ORIGIN");
       expect(envelope.message).toContain("no operation can add the origin to an already-running lead");
       // see packages/commands/src/families/process.ts (failure) - the recovery states the true boundary and both executable routes.
-      expect(envelope.details?.recovery).toContain("No operation can add an origin to an already-running lead");
-      expect(envelope.details?.recovery).toContain("mstar session run");
-      expect(envelope.details?.recovery).toContain("mstar run origin");
-      expect(envelope.details?.recovery).toContain("restart the standalone launcher");
+      // The recovery now comes from the live registry (env action).
+      expect(envelope.details?.recovery).toContain("Publish a run origin in the launcher environment");
+      expect(envelope.details?.recovery).toContain("mstar run origin --shell");
+      expect(envelope.details?.recovery).toContain("rerun the SDD launch");
       expect(existsSync(probe)).toBe(false);
 
       // see packages/commands/src/families/process.ts (inheritedRunOrigin) — the named recovery republishes the lead's origin.
