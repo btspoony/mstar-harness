@@ -137,7 +137,7 @@ After writing, validate the YAML frontmatter:
 
 Check whether the project already leads a future agent to `{KNOWLEDGE_DIR}`.
 
-1. **Seeded path.** A scaffolded repository carries `.agents/skills/corpus-discovery/SKILL.md` at its main worktree root: a read-only retrieval skill written by `mstar harness init`, needing no CLI, store or plugin (contract → `docs/specs/architecture/document-corpus.md` § The seeded read-side retrieval skill). When that file exists, discoverability is already satisfied — do not edit a root instruction file for this step. Its loading is host-dependent and not uniformly proven: Codex project `.agents/skills` loading is observed, Antigravity is installer-only, other hosts are unverified, so treat the seed as a readable Git convention rather than a guaranteed mount.
+1. **Seeded path.** A scaffolded repository carries `.agents/skills/corpus-discovery/SKILL.md` at its main worktree root: a read-only retrieval skill written by `mstar harness init`, needing no CLI, store or plugin (contract → `docs/specs/architecture/document-corpus.md` § The seeded read-side retrieval skill). When that file exists, discoverability is already satisfied — do not edit a root instruction file for this step. Automatic loading is host-dependent and evidence-bounded in that contract section, so treat the seed as a readable Git convention rather than a guaranteed mount.
 2. **Root instruction file.** Without the seed, check whether the project's `AGENTS.md` or `CLAUDE.md` mentions `{KNOWLEDGE_DIR}`. If not, propose the smallest addition that surfaces the knowledge store. Example:
 
 ```markdown
