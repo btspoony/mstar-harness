@@ -244,8 +244,14 @@ describe("#324 fixture discovery walkthrough", () => {
       expect(blockedClose).toMatchObject({ status: "refused", code: "coordination.invalid-transition" });
       const definition = getCommandDefinitions().find(({ id }) => id === "workflow.close");
       if (definition === undefined) throw new Error("missing workflow.close definition");
-      const projected = validateCommandOutcome(definition, { ...blockedClose, details: { ...blockedClose.details, next: [["mstar", "status", "validate"]] } });
-      expect(projected.next).toEqual(blockedClose.next);
+      const next = [["mstar", "plan", "status", "--workflow", WORKFLOW_ID, "--plan", WORKFLOW_ID]];
+      const projected = validateCommandOutcome(definition, {
+        ...blockedClose,
+        next,
+        details: { ...blockedClose.details, next: [["mstar", "status", "validate"]] },
+      });
+      expect(projected.next).toEqual(next);
+      expect(projected.next!.length).toBeGreaterThan(0);
       expect(projected.details).not.toHaveProperty("next");
       expect(projected.code).toBe(blockedClose.code);
     } finally {
