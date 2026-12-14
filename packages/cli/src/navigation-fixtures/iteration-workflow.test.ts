@@ -13,6 +13,7 @@ import { getCommandDefinitions } from "@mstar-harness/commands";
 import type { CommandEnvelope } from "../../../commands/src/types.js";
 import { openStore } from "@mstar-harness/engine/kernel";
 import { createExecutionWorkflow, executionContextFor, readExecutionAuthority } from "@mstar-harness/engine/workflow";
+import { envelope, fillHoles, runCli } from "../fixture-navigation.test-support.js";
 import { defineGroupMatrix } from "../../test/support/navigation-group-matrix.js";
 import {
   PROBES as CORE_PROBES,
@@ -110,12 +111,27 @@ function wireOf(registered: Result): string {
   return "exec-session-v1:" + Buffer.from(JSON.stringify(binding?.data), "utf8").toString("base64url");
 }
 
+async function bindIteration(f: Fixture, iterationId: string): Promise<void> {
+  await okRun(run(f, "workflow.resume", {
+    workflow: iterationId, operation: `op-bind-${iterationId}`, harness: f.harness,
+  }, { sessionId: "walk-holder" }));
+}
+
 async function registerIteration(f: Fixture, iterationId = "iter-a"): Promise<string> {
   const compass = writeCompass(f, iterationId);
   await okRun(run(f, "iteration.run", {
     compass, operation: `op-register-${iterationId}`, harness: f.harness,
   }, { sessionId: "walk-holder" }));
+  await bindIteration(f, iterationId);
   return compass;
+}
+
+function expectEmittedNextOk(f: Fixture, result: CommandEnvelope): void {
+  for (const argv of result.next ?? []) {
+    const filled = fillHoles(argv, f);
+    const executed = envelope(runCli(filled, f.root, "walk-holder").stdout);
+    expect(executed.status, `${filled.join(" ")} -> ${executed.code}: ${executed.message}`).toBe("ok");
+  }
 }
 
 /** A development plan workflow with its only row Done, bound to runtime-coordinator. */
@@ -181,9 +197,13 @@ async function snapshotWorld(f: Fixture): Promise<{ workflow: string; headRef: s
 
 export const PROBES: Record<string, Probe> = {
   "iteration.run": {
-    ok: async (f) => run(f, "iteration.run", {
-      compass: writeCompass(f, "iter-a"), operation: "op-iter-register", harness: f.harness,
-    }, { sessionId: "walk-holder" }),
+    ok: async (f) => {
+      const registered = await okRun(run(f, "iteration.run", {
+        compass: writeCompass(f, "iter-a"), operation: "op-iter-register", harness: f.harness,
+      }, { sessionId: "walk-holder" }));
+      await bindIteration(f, "iter-a");
+      return registered;
+    },
     refused: async (f) => {
       const dir = join(f.harness, "iterations");
       mkdirSync(dir, { recursive: true });
@@ -213,7 +233,9 @@ export const PROBES: Record<string, Probe> = {
   "iteration.next": {
     ok: async (f) => {
       await registerIteration(f);
-      return run(f, "iteration.next", { iteration: "iter-a", harness: f.harness });
+      const result = await okRun(run(f, "iteration.next", { iteration: "iter-a", harness: f.harness }));
+      expectEmittedNextOk(f, result);
+      return result;
     },
     refused: async (f) => terminal(await run(f, "iteration.next", {
       iteration: "missing", harness: f.harness,
