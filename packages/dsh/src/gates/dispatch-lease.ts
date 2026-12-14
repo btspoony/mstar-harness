@@ -1,7 +1,7 @@
 /**
- * The dispatch LEASE re-verify: before any writable implement dispatch, reread
- * the ACTIVE workflow snapshot and confirm the Assignment dispatches into the
- * plan row's OWN recorded scope (`worktree_path` / `working_branch`).
+ * The dispatch LEASE re-verify: before any writable implement dispatch, read
+ * the ACTIVE execution authority and confirm the Assignment dispatches into
+ * the plan row's OWN recorded scope (`worktree_path` / `working_branch`).
  *
  * Module boundary: one responsibility — the ADDITIVE dsh-only lease checks
  * (`lease.dispatch.*` codes). It emits violations for the caller to fold into
@@ -39,23 +39,21 @@ function leaseViolation(code: string, message: string, fix?: string): Validation
  *
  * Contract (status-and-residuals.md § Pre-dispatch re-verify; v3
  * relocation —): before any
- * writable implement dispatch, reread the ACTIVE workflow snapshot
- * (`workflows/<id>/snapshot.json` — the v1 root `plans[]` home is gone; the
- * root v2 `status.json` supplies the active `workflows[]`) and confirm the
- * session dispatches into the row's own recorded scope — `worktree_path` and
+ * writable implement dispatch, read the ACTIVE execution authority's
+ * lifecycle and its materialized snapshot, then confirm the session
+ * dispatches into the row's own recorded scope — `worktree_path` and
  * `working_branch` must match the Assignment; mismatch or an unrecorded scope
  * → STOP.
  *
  * Degrade-allow cases (no false positives): no harness dir, unresolvable plan
  * id, and non-SDD assignments whose plan row is absent or not InProgress.
- * Unverifiable states (unreadable/missing root status.json, a
- * selection failure — v1/migration-required root, no active workflow — an
- * unreadable/missing snapshot, plan row not registered) are violations ONLY
+ * Unverifiable states (an unreadable execution authority, a selection failure
+ * — no active workflow — or a plan row not registered) are violations ONLY
  * for sdd dispatches (the lease state cannot be confirmed — the status gate
  * already guards the next write); unreadable docs never harden a soft
- * workflow. A missing status.json is NOT a silent fail-open for sdd: the
- * row's recorded scope, and a missing root/snapshot cannot confirm it —
- * `lease.dispatch.unverifiable` fires (advisory in warn, deny under hard).
+ * workflow. An unavailable authority is NOT a silent fail-open for sdd: the
+ * row's recorded scope cannot be confirmed, so `lease.dispatch.unverifiable`
+ * fires (advisory in warn, deny under hard).
  * @param hint - the carrying session's selection hint: it decides WHICH
  *   active lifecycle's snapshot the lease is re-verified against, so a
  *   session that is not bound to the lifecycle holding the plan row stops
@@ -63,8 +61,8 @@ function leaseViolation(code: string, message: string, fix?: string): Validation
  *   does not own.
  * @param source - the dispatch's ONE source resolution, exactly as the
  *   calling gate resolved it BEFORE its first asynchronous step. Passed,
- *   never re-resolved: the lease consumes the same document (or the same
- *   terminal refusal) the core validated, so a source file swapped
+ *   never re-resolved: the lease consumes the same authority read (or the
+ *   same terminal refusal) the core validated, so a store swapped
  *   mid-dispatch cannot split the lease verification from the decision.
  * @param decision - the dispatch's ONE front matter parse and the plan id it
  *   resolved (the adapter made both for workflow selection): the lease reads

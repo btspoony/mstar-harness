@@ -1,12 +1,9 @@
-import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs'
-import { dirname, isAbsolute, join, normalize, relative, sep } from 'node:path'
+import { existsSync, realpathSync, statSync } from 'node:fs'
+import { isAbsolute, join, normalize, relative, sep } from 'node:path'
 import {
-  readJson,
   resolveWorkflowDir,
   resolveHarnessDir,
   validateWorkflowEntry,
-  WORKFLOW_SNAPSHOT_FILE,
-  WORKFLOW_TERMINAL_STATUSES,
 } from '@mstar-harness/engine/kernel'
 import {
   readExecutionAuthority,
@@ -22,7 +19,7 @@ import type {
   ExecutionState,
 } from '@mstar-harness/engine/workflow'
 import type { WorkflowSelectionView } from '../types.ts'
-import { STATUS_FILE, asRecord } from './_shared.ts'
+import { asRecord } from './_shared.ts'
 import type { WorkflowLedgerTarget } from './workflow-ledger.ts'
 // The bind adoption receipt names the session's SELECTED harness root: the
 // binding guard and the exclusion floor read through it too (the same root
@@ -49,74 +46,6 @@ export interface SessionHint {
   sessionId?: string
   selectedWorkflowId?: string
   planId?: string
-}
-
-/**
- * Cache-entry cap for the terminal-status cache  — a
- * long-lived process across many workflow ids never grows it unbounded.
- */
-const TERMINAL_STATUS_CACHE_MAX = 64
-
-/**
- * Module-level terminal-status cache (the mtime-first
- * fast path): snapshot path → `{ mtimeMs, terminal }` — the parsed
- * terminal-status verdict for that file's mtime. The terminal fallback
- * re-walks every workflow dir per catalog refresh; when a snapshot's mtime
- * is unchanged since the last scan, the cached verdict is reused and the
- * full JSON parse is SKIPPED (the steady state: terminal snapshots never
- * change, so the per-TTL reparse is pure waste). The stat is the cheap
- * read; the parse only happens on a real change. Unreadable snapshots are
- * never cached (skipped advisory, as before). A same-mtime in-place
- * rewrite would be served stale until the file is touched — the
- * documented mtime-first tradeoff the finding asks for; terminal
- * snapshots are written once via temp-file + rename (mtime always
- * changes). Deleted snapshots are EVICTED : a dead key must not hold the cap.
- */
-const terminalStatusCache = new Map<string, { mtimeMs: number; terminal: boolean }>()
-
-/**
- * One snapshot's terminal-status verdict, mtime-first :
- * stat the file, reuse the cached verdict when the mtime is unchanged,
- * else parse `status` and cache the verdict for the new mtime. Unreadable
- * snapshots → `undefined` (skipped — advisory, same as the caller's old
- * try/catch skip) and never cached.
- * @returns `{ terminal, mtimeMs }` on a readable snapshot, `undefined` when
- *   the file vanished or its JSON is unreadable.
- */
-function terminalStatusOf(snapshotPath: string): { terminal: boolean; mtimeMs: number } | undefined {
-  let mtimeMs: number
-  try {
-    mtimeMs = statSync(snapshotPath).mtimeMs
-  } catch {
-    // The target vanished — evict the dead key so the cap is not held by
-    // a workflow that no longer exists (f12; the caller's `existsSync`
-    // short-circuit never reaches this function, so the read loop evicts
-    // there too).
-    terminalStatusCache.delete(snapshotPath)
-    return undefined
-  }
-  const cached = terminalStatusCache.get(snapshotPath)
-  if (cached !== undefined && cached.mtimeMs === mtimeMs) return cached
-  let terminal = false
-  try {
-    // `readJson` casts arbitrary parsed JSON — a bare `null`/array/primitive
-    // snapshot has no `status` field: no evidence, exactly like an
-    // unreadable snapshot (skip, never cache a verdict).
-    const snapshot = asRecord(readJson(snapshotPath))
-    if (snapshot === undefined) return undefined
-    const status = snapshot.status
-    terminal = typeof status === 'string' && (WORKFLOW_TERMINAL_STATUSES as readonly string[]).includes(status)
-  } catch {
-    return undefined // unreadable snapshot — skip (advisory), never cached
-  }
-  const verdict = { mtimeMs, terminal }
-  terminalStatusCache.set(snapshotPath, verdict)
-  while (terminalStatusCache.size > TERMINAL_STATUS_CACHE_MAX) {
-    const oldest = terminalStatusCache.keys().next().value
-    if (oldest === undefined) break
-    terminalStatusCache.delete(oldest)
-  }
-  return verdict
 }
 
 /** One `engine`-validated `workflows[]` registry row (the only fields the resolver uses). */
@@ -201,29 +130,6 @@ function validRowScopes(snapshot: Record<string, unknown>): Array<{ worktreePath
   return scopes
 }
 
-/**
- * One active registry entry's snapshot (`undefined` — no automatic evidence —
- * when it is absent, unreadable, or not a JSON object: `readJson` casts
- * arbitrary JSON, so a `null`/array/primitive document is rejected here rather
- * than dereferenced as a record).
- */
-function readSnapshot(harnessDir: string, entry: ActiveEntry): Record<string, unknown> | undefined {
-  const snapshotPath = join(harnessDir, entry.dir, WORKFLOW_SNAPSHOT_FILE)
-  if (!existsSync(snapshotPath)) return undefined
-  try {
-    const snapshot = asRecord(readJson(snapshotPath))
-    if (snapshot === undefined) return undefined
-    if ('control_worktree_path' in snapshot && 'delivery_worktree_path' in snapshot) return undefined
-    if ('control_worktree_path' in snapshot) {
-      const { control_worktree_path, ...rest } = snapshot
-      return { ...rest, delivery_worktree_path: control_worktree_path }
-    }
-    return snapshot
-  } catch {
-    return undefined
-  }
-}
-
 /** The first (only) entry of a single-match map. */
 function soleEntry(matches: Map<string, ActiveEntry>): ActiveEntry | undefined {
   return matches.size === 1 ? matches.values().next().value : undefined
@@ -284,11 +190,10 @@ interface ActiveSetSource {
   snapshotOf(entry: ActiveEntry): Record<string, unknown> | undefined
 }
 
-/** The registry rows of one v2 root document, validated entry by entry
- * (engine `validateWorkflowEntry` + duplicate rejection) — the SAME
- * acceptance for the file route and the DB route, so a bad row is an error
- * rather than a smaller active set on either (never a path outside the
- * harness). */
+/** The registry rows of the execution authority's root document, validated
+ * entry by entry (engine `validateWorkflowEntry` + duplicate rejection), so a
+ * bad row is an error rather than a smaller active set (never a path outside
+ * the harness). */
 function activeEntriesOf(registry: readonly unknown[]): { entries: ActiveEntry[] } | { error: ActiveWorkflowSelection } {
   if (registry.length === 0) {
     return {
@@ -363,124 +268,18 @@ function selectActiveWorkflow(source: ActiveSetSource, hint?: SessionHint): Acti
 }
 
 /**
- * The file-route active set: the root v2 `status.json` registry plus each
- * entry's snapshot, or the document's own error view (missing / unreadable /
- * v1 / non-array registry). Each entry's snapshot is read at most once per
- * call, and only when the binding rule needs it.
- */
-function fileActiveSet(harnessDir: string): { source: ActiveSetSource } | { error: ActiveWorkflowSelection } {
-  const statusPath = join(harnessDir, STATUS_FILE)
-  if (!existsSync(statusPath)) {
-    return {
-      error: {
-        kind: 'error',
-        code: 'status.missing',
-        message: `no ${STATUS_FILE} at ${harnessDir} — the root v2 document is required`,
-      },
-    }
-  }
-  let doc: Record<string, unknown>
-  try {
-    // `readJson` casts arbitrary parsed JSON: a bare `null`/array/primitive
-    // root has no `version`, so it is rejected as unreadable rather than
-    // dereferenced (the resolver NEVER throws out of a ledger/dispatch
-    // listener).
-    const parsed = asRecord(readJson(statusPath))
-    if (parsed === undefined) {
-      return { error: { kind: 'error', code: 'status.unreadable', message: `cannot read ${statusPath}` } }
-    }
-    doc = parsed
-  } catch {
-    return { error: { kind: 'error', code: 'status.unreadable', message: `cannot read ${statusPath}` } }
-  }
-  if (doc.version !== 2) {
-    const harnessArg = `'${harnessDir.replace(/'/g, "'\\''")}'`
-    return {
-      error: {
-        kind: 'error',
-        code: 'status.migration-required',
-        message:
-          `status.json schema version 2 required — got ${JSON.stringify(doc.version)} (v1 or unknown version); ` +
-          `retire execution-only history directly with \`mstar store init --discard-legacy --harness ${harnessArg}\` ` +
-          `(it publishes a fresh collaboration lane, or reuses this checkout's ACTIVE one); inputs that also hold ` +
-          `a project register or an iterations README are collaboration-bearing and need the reviewed register ` +
-          `migration first (\`mstar store migrate --harness ${harnessArg} --out <path>\`, review it, then ` +
-          `\`mstar store migrate --harness ${harnessArg} --apply --manifest <path>\`, then ` +
-          `\`mstar store activate --harness ${harnessArg} --manifest <path> --operator <name>\`), then that same discard`,
-      },
-    }
-  }
-  const registry = doc.workflows
-  if (!Array.isArray(registry)) {
-    return {
-      error: {
-        kind: 'error',
-        code: 'workflow.selection.invalid-registry',
-        message: `status.json workflows[] is not an array: ${JSON.stringify(registry)} — the registry cannot be validated`,
-      },
-    }
-  }
-  const validated = activeEntriesOf(registry)
-  if ('error' in validated) return { error: validated.error }
-  const snapshots = new Map<string, Record<string, unknown> | undefined>()
-  return {
-    source: {
-      entries: validated.entries,
-      snapshotOf: (entry: ActiveEntry): Record<string, unknown> | undefined => {
-        const cached = snapshots.get(entry.dir)
-        if (cached !== undefined || snapshots.has(entry.dir)) return cached
-        const snapshot = readSnapshot(harnessDir, entry)
-        snapshots.set(entry.dir, snapshot)
-        return snapshot
-      },
-    },
-  }
-}
-
-/**
- * Resolve the ACTIVE lifecycle this session writes under (root v2
- * `status.json` `workflows[]` — the list holds non-terminal lifecycles
- * only, removal-at-terminal). This is the ONLY resolver the agent-flow
- * writer / ledger may use: no bound entry → a clear error, never a terminal
- * snapshot, never the root v1 file, and never the registry's first entry.
- *
- * This is the FILE route (primary spec §2.1): the root v2 document is the
- * pre-activation registry. While the harness's execution authority is ACTIVE
- * that registry is retired, so a source consumer asks the route first
- * ({@link readExecutionWorkflowSource}) instead of calling this resolver.
- *
- * EVERY registry entry is validated before N or the candidates are exposed
- * (see {@link activeEntriesOf}). Active-set definition: membership in
- * `workflows[]` — the engine lifecycle enum's non-terminal states are
- * `running` AND `paused`, so a PAUSED lifecycle stays in the active set (it
- * is still the operator's current lifecycle; only a TERMINAL lifecycle is
- * never a write target).
- * @param harnessDir - the resolved `{HARNESS_DIR}`.
- * @param hint - the carrying session's structural identity, when it has one
- *   (omitted ⇒ the automatic rungs and the durable pick miss; unique-active
- *   still works).
- */
-export function resolveActiveWorkflow(harnessDir: string, hint?: SessionHint): ActiveWorkflowSelection {
-  const read = fileActiveSet(harnessDir)
-  return 'error' in read ? read.error : selectActiveWorkflow(read.source, hint)
-}
-
-/**
  * §5 the execution-authority source read of the active-set rule: the ONE
- * place a source consumer decides between the two authority routes.
+ * place a source consumer selects the ACTIVE lifecycle.
  *
- * - `files` — the store predates migration 4, records `legacy`/`staged`, or no
- *   store file exists. The caller keeps its unchanged file readers
- *   ({@link resolveActiveWorkflow}); absence of a store is not an authority
- *   verdict (§2.1), so the pre-activation route is untouched.
  * - `active` — the execution authority is ACTIVE. The state comes from
  *   `readExecutionAuthority` in ONE read transaction and is normalized into
- *   the SAME active-set input the file route builds (registry rows, plan rows
- *   with their own recorded scope, delivery topology), so the binding order
- *   is shared and can never disagree between the routes. The retired
+ *   the active-set input the binding rule consumes (registry rows, plan rows
+ *   with their own recorded scope, delivery topology). The retired
  *   `status.json` / snapshots are NOT read: the DB registry is the whole
  *   active set, its ids are addressed exactly (no newest/unique guess), and a
  *   `workflow.selection.unbound-multi-active` set stays an error.
+ * - `error` — the store answered, but its registry cannot yield one lifecycle
+ *   (no active entry, an invalid entry, an unbound multi-active set).
  * - `unavailable` — the authority exists and cannot be read (corrupt, drifted,
  *   busy, below-floor runtime, missing `node:sqlite` capability). A refusal,
  *   never a fallback to the retired files (§5).
@@ -526,15 +325,14 @@ function planRowOf(view: ExecutionPlanView): Record<string, unknown> {
   return { ...(view.plan as Record<string, unknown>) }
 }
 
-/** One DB lifecycle's materialized state as the snapshot shape the file route
- * produces: the workflow header fields plus its plan rows. §2.2/§E keeps
- * `plans` and the merge lease OUT of the header (they are
+/** One DB lifecycle's materialized state as the snapshot shape the gate
+ * readers consume: the workflow header fields plus its plan rows. §2.2/§E
+ * keeps `plans` and the merge lease OUT of the header (they are
  * `execution_plans` / `execution_integration_leases` rows), so BOTH are
- * re-joined here — the lease under the file route's own key and semantics
- * (PRESENT only while a merge is claimed; a released or never-claimed lease is
- * the file route's absent key), exactly as `workflowSnapshotOf` does for the
- * engine's own rules. A consumer that read the materialized snapshot without
- * it would treat a held merge reservation as unclaimed. */
+ * re-joined here — the lease PRESENT only while a merge is claimed (a released
+ * or never-claimed lease is the absent key), exactly as `workflowSnapshotOf`
+ * does for the engine's own rules. A consumer that read the materialized
+ * snapshot without it would treat a held merge reservation as unclaimed. */
 function executionSnapshotOf(state: ExecutionState, workflowId: string): Record<string, unknown> | undefined {
   const workflow = state.workflows.find((candidate) => candidate.state.id === workflowId)
   if (workflow === undefined) return undefined
@@ -668,12 +466,11 @@ function ledgerTargetDir(root: string, workflowId: string): string | null {
 
 /**
  * Resolve the explicit target consumed by the workflow ledger. Active targets
- * require a canonical C1 binding AND a current SQL session row; the legacy
- * route is served only when the source read says the pre-activation files are
- * authoritative. This resolver is the single selection point of the ledger's
- * explicit route, but it does NOT make resolve→append atomic: F2 holds the
- * maintenance exclusion around its own append, this call runs outside it, so an
- * activation may still complete between the two (recorded residual seam §4.3).
+ * require a canonical C1 binding AND a current SQL session row. This resolver
+ * is the single selection point of the ledger's explicit route, but it does
+ * NOT make resolve→append atomic: F2 holds the maintenance exclusion around
+ * its own append, this call runs outside it, so an activation may still
+ * complete between the two (recorded residual seam §4.3).
  *
  * The harness resolved here is the session's SELECTED harness, not the
  * workspace's: a native bind carrying an explicit `harness` adopts its
@@ -732,92 +529,4 @@ export function activeRowsOf(snapshot: Record<string, unknown>): Record<string, 
   return snapshot.plans
     .map((row) => asRecord(row))
     .filter((row): row is Record<string, unknown> => row !== undefined)
-}
-
-
-/**
- * Resolve the workflow the catalog/panel READ path aggregates (compass
- * v3.0.0 § Catalog selection rule): the SAME binding order as the write
- * path, else the latest terminal snapshot by mtime (history view — only
- * when the active registry is EMPTY), else a clear error. Never reads the
- * root v1 `plans[]` as primary or a fallback, and never consults retired
- * machine event files to infer an active set or writer.
- * @param harnessDir - the resolved `{HARNESS_DIR}`.
- * @param hint - forwarded verbatim to the active-set resolver.
- */
-export function resolveReadWorkflow(harnessDir: string, hint?: SessionHint): WorkflowSelectionView {
-  const active = resolveActiveWorkflow(harnessDir, hint)
-  if (active.kind === 'active') return active
-  // A non-`no-active` error (missing/v1 root, invalid entry, unbound
-  // multi-active) is terminal for the read path too — only the
-  // empty-active-set case falls through to the terminal-snapshot history
-  // view.
-  if (active.kind === 'error' && active.code !== 'workflow.selection.no-active') return active
-
-  const workflowsDir = resolveWorkflowDir(harnessDir, { harnessDir })
-  const harnessArg = `'${harnessDir.replace(/'/g, "'\\''")}'`
-  // `store init` is create-only, so it is named only for a fresh workspace or
-  // beside --discard-legacy — never as the route for an initialized store.
-  // see docs/specs/architecture/store-authority.md
-  const recovery =
-    `a file-era tree retires execution-only history with \`mstar store init --discard-legacy --harness ${harnessArg}\` ` +
-    `(it publishes a fresh collaboration lane, or reuses this checkout's ACTIVE one); inputs that also hold a project ` +
-    `register or an iterations README need the reviewed register migration first (\`mstar store migrate --harness ${harnessArg} --out <path>\`, ` +
-    `review it, then \`mstar store migrate --harness ${harnessArg} --apply --manifest <path>\`, then ` +
-    `\`mstar store activate --harness ${harnessArg} --manifest <path> --operator <name>\`), then that same discard; a fresh workspace initializes ` +
-    `with \`mstar store init --harness ${harnessArg}\`, and an initialized store starts a lifecycle`
-  if (!existsSync(workflowsDir)) {
-    return {
-      kind: 'error',
-      code: 'workflow.selection.no-snapshot',
-      message: `no workflow snapshots under ${workflowsDir} — ${recovery}`,
-    }
-  }
-  let entries
-  try {
-    entries = readdirSync(workflowsDir, { withFileTypes: true })
-  } catch {
-    return {
-      kind: 'error',
-      code: 'workflow.selection.no-snapshot',
-      message: `cannot read ${workflowsDir} — no workflow snapshot selected`,
-    }
-  }
-  let best: { workflowId: string; dir: string; mtimeMs: number } | undefined
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue
-    const snapshotPath = join(workflowsDir, entry.name, WORKFLOW_SNAPSHOT_FILE)
-    if (!existsSync(snapshotPath)) {
-      // Deleted snapshot (or the whole workflow dir) — evict the stale
-      // cache key (f12): this short-circuit never reaches `terminalStatusOf`,
-      // so the dead entry would otherwise hold the cache cap forever while
-      // the workflow stays invisible.
-      terminalStatusCache.delete(snapshotPath)
-      continue
-    }
-    // mtime-first fast path : stat + cache-hit reuse the
-    // terminal verdict without parsing the snapshot JSON (the steady state
-    // for terminal snapshots — the per-TTL reparse was pure waste).
-    const verdict = terminalStatusOf(snapshotPath)
-    if (verdict === undefined || !verdict.terminal) continue
-    if (best === undefined || verdict.mtimeMs > best.mtimeMs) {
-      best = { workflowId: entry.name, dir: join(relative(harnessDir, workflowsDir), entry.name), mtimeMs: verdict.mtimeMs }
-    }
-  }
-  // The dir itself can be deleted (not just the snapshot) — the walk above
-  // never sees a vanished dir, so prune any cached key whose parent dir is
-  // gone (f12; cap semantics unchanged).
-  for (const cachedPath of terminalStatusCache.keys()) {
-    if (!existsSync(join(dirname(cachedPath), WORKFLOW_SNAPSHOT_FILE))) {
-      terminalStatusCache.delete(cachedPath)
-    }
-  }
-  if (best === undefined) {
-    return {
-      kind: 'error',
-      code: 'workflow.selection.no-snapshot',
-      message: `no terminal workflow snapshot under ${workflowsDir} — ${recovery}`,
-    }
-  }
-  return { kind: 'terminal', workflowId: best.workflowId, dir: best.dir }
 }
