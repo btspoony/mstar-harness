@@ -516,7 +516,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     owner: "project-manager",
     trigger: "writes the audit run report into its run directory",
     protectedRisk: "an audit report written into a directory the caller did not declare, over evidence it did not produce",
-    recovery: { registrationId: "audit.report.refused" },
+    recovery: { registrationId: "audit.scaffold.refused" },
     testSelector: "packages/commands/test/audit.test.ts::scaffold writes the run report into the declared --dir override",
   },
   {
