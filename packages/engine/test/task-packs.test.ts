@@ -376,47 +376,21 @@ describe("byte and file budgets", () => {
     expect(codes({ files })).toContain("taskpack.budget.reference");
   });
 
-  test("a scenario closing five files fails the file ceiling", () => {
-    const references = Array.from({ length: 4 }, (_, index) => `references/r${index}.md=shared`).join("; ");
-    const router = CLEAN_ROUTER.replace("references/command-entries/amazing-wish.md=empty", references);
-    const files: Record<string, string> = { "skills/mstar-wish/SKILL.md": CLEAN_CARD };
-    for (let index = 0; index < 4; index++) files[`skills/mstar-wish/references/r${index}.md`] = CLEAN_LEAF;
-    expect(codes({ commands: { "commands/amazing-wish.md": router }, files })).toContain("taskpack.budget.files");
+  test("a grammar-valid maximum scenario passes: router, card and one full reference", () => {
+    const router = pad(CLEAN_ROUTER, CLOSURE_LIMITS.router);
+    const card = pad(CLEAN_CARD, CLOSURE_LIMITS.card);
+    const reference = pad(CLEAN_LEAF, CLOSURE_LIMITS.reference);
+    const files = {
+      "skills/mstar-wish/SKILL.md": card,
+      "skills/mstar-wish/references/command-entries/amazing-wish.md": reference,
+    };
+    expect(codes({ commands: { "commands/amazing-wish.md": router }, files })).toEqual([]);
   });
 
-  test("a scenario closing more than 12,288 bytes within four files fails the byte ceiling", () => {
-    const card = ORCH_CARD.replace(
-      "memory=relevant-only`",
-      "memory=relevant-only; references/a.md=big; references/b.md=big; references/c.md=big`",
-    );
-    const reference = pad(CLEAN_LEAF, CLOSURE_LIMITS.reference);
-    const files: Record<string, string> = {
-      ...input().files,
-      "skills/orche/SKILL.md": card,
-      "skills/orche/references/a.md": reference,
-      "skills/orche/references/b.md": reference,
-      "skills/orche/references/c.md": reference,
-    };
-    const codesFound = codes({ ...withOrche(card), files });
-    expect(codesFound).toContain("taskpack.budget.bytes");
-    expect(codesFound).not.toContain("taskpack.budget.files");
-    expect(codesFound).not.toContain("taskpack.budget.reference");
-  });
-
-  test("a scenario over the file and byte ceilings reports the file code only", () => {
-    const references = ["references/a.md=big", "references/b.md=big", "references/c.md=big"].join("; ");
+  test("one token cannot open more than one reference", () => {
+    const references = ["references/a.md=shared", "references/b.md=shared"].join("; ");
     const router = CLEAN_ROUTER.replace("references/command-entries/amazing-wish.md=empty", references);
-    const reference = pad(CLEAN_LEAF, CLOSURE_LIMITS.reference);
-    const files: Record<string, string> = {
-      "skills/mstar-wish/SKILL.md": CLEAN_CARD,
-      "skills/mstar-wish/references/a.md": reference,
-      "skills/mstar-wish/references/b.md": reference,
-      "skills/mstar-wish/references/c.md": reference,
-    };
-    const codesFound = codes({ commands: { "commands/amazing-wish.md": router }, files });
-    expect(codesFound).toContain("taskpack.budget.files");
-    expect(codesFound).not.toContain("taskpack.budget.bytes");
-    expect(codesFound).not.toContain("taskpack.budget.reference");
+    expect(parseClosure(router, "r").violations.map((violation) => violation.code)).toContain("taskpack.closure.malformed");
   });
 });
 
@@ -532,10 +506,20 @@ describe("shipped skill graph", () => {
     expect(lintShippedSkillGraph({ "mstar-a": "# a\n", "mstar-b": "# b\n" }, { "commands/x.md": closing }).ok).toBe(true);
   });
 
-  test("a router edge completes a cycle with a skill's first read", () => {
+  test("a skill-to-skill Load Order cycle reports the cycle path", () => {
     const result = lintShippedSkillGraph(
       { "mstar-a": skillWithFirst("mstar-a", "mstar-harness-core"), "mstar-harness-core": "## Load Order\n\nRead `mstar-a` first.\n" },
       {},
+    );
+    expect(result.ok).toBe(false);
+    expect(result.violations.map((violation) => violation.code)).toEqual(["graph.cycle"]);
+  });
+
+  test("a Closure skill= command router contributes its router-to-skill edge", () => {
+    const router = "- Closure: `skill=mstar-a; unconditional=SKILL.md`\n";
+    const result = lintShippedSkillGraph(
+      { "mstar-a": "## Load Order\n\nRead `mstar-b` first.\n", "mstar-b": "## Load Order\n\nRead `mstar-a` first.\n" },
+      { "commands/x.md": router },
     );
     expect(result.ok).toBe(false);
     expect(result.violations.map((violation) => violation.code)).toEqual(["graph.cycle"]);
