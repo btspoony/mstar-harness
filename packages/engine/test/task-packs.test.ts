@@ -135,7 +135,9 @@ describe("entry inventory", () => {
 
   test("an unknown Closure value is malformed, a repeated entry is a duplicate", () => {
     const unknown = INVENTORY.replace("| `project-manager` | `lead` |", "| `project-manager` | `sometimes` |");
-    expect(parseEntryInventory(unknown).violations.map((v) => v.code)).toContain("taskpack.inventory.malformed");
+    const malformed = parseEntryInventory(unknown).violations.find((v) => v.code === "taskpack.inventory.malformed");
+    expect(malformed?.message).toContain("expected lead, pack or tracked exception");
+    expect(malformed?.message).not.toContain("or drt");
     const repeated = `${INVENTORY}| \`/amazing-wish\` | \`direct · read-only\` | \`none\` | \`pack\` |\n`;
     expect(parseEntryInventory(repeated).violations.map((v) => v.code)).toContain("taskpack.inventory.duplicate");
   });
@@ -240,6 +242,7 @@ describe("registration gates", () => {
   test("a direct row carrying the retired drt value is untracked", () => {
     const retired = `${INVENTORY}| \`/codebase-comment-cleanup\` | \`direct · writable\` | \`fullstack-dev\` | \`drt\` |\n`;
     expect(codes({ inventory: retired })).toContain("taskpack.inventory.untracked");
+    expect(codes({ inventory: retired })).not.toContain("taskpack.inventory.malformed");
     const shipped = `${INVENTORY}| \`/codebase-comment-cleanup\` | \`direct · writable\` | \`fullstack-dev\` | \`pack\` |\n`;
     expect(codes({ inventory: shipped })).not.toContain("taskpack.inventory.untracked");
   });

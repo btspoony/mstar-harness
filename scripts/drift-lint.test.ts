@@ -1208,6 +1208,28 @@ describe("checkRolesCorpus — Guard 4 roles/load-order corpus", () => {
     }
   });
 
+  test("shipped task-pack corpus violation is reported and an inventory-less fixture is accepted", () => {
+    const root = mkdtempSync(join(tmpdir(), "drift-roles-taskpack-"));
+    try {
+      const skillsRoot = join(root, "skills");
+      const rolesDir = join(skillsRoot, "mstar-roles");
+      mkdirSync(join(skillsRoot, "mstar-harness-core", "references"), { recursive: true });
+      mkdirSync(rolesDir, { recursive: true });
+      const inventoryFile = join(skillsRoot, "mstar-harness-core", "references", "entry-inventory.md");
+      writeFileSync(
+        inventoryFile,
+        "# Entry inventory\n\n| Entry | Mode | View | Closure |\n|---|---|---|---|\n| `broken` skill (standalone pack) | `direct · read-only` | `none` | `pack` |\n",
+      );
+      const broken = checkRolesCorpus([], rolesDir);
+      expect(broken.failures.some((row) => row.includes("roles: task-pack taskpack.inventory.stale") && row.includes('"broken skill"'))).toBe(true);
+      rmSync(inventoryFile, { force: true });
+      const isolated = checkRolesCorpus([], rolesDir);
+      expect(isolated.failures.some((row) => row.includes("roles: task-pack "))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("registered non-mstar pack is collected and its load-order violation is reported", () => {
     const root = mkdtempSync(join(tmpdir(), "drift-roles-orche-"));
     try {
