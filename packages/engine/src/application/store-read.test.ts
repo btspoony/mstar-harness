@@ -828,7 +828,7 @@ describe("document discovery snapshot", () => {
     ).rejects.toMatchObject({ code: "store.read-unstable" });
   });
 
-  test("an unreadable corpus root refuses only the views that ask for documents", async () => {
+  test("a corpus root the document views never scan cannot refuse them", async () => {
     const { context, dir } = await workspace("document-snapshot-root-");
     mkdirSync(join(dir, "docs"), { recursive: true });
     writeFileSync(join(dir, ".mstarc"), "[collaboration]\nmode=local\n[config]\nknowledge_dir=docs/knowledge\n");
@@ -841,29 +841,30 @@ describe("document discovery snapshot", () => {
     expect((await withStoreRead(context, queryDashboard("projects"))).data).toMatchObject({ total: 0 });
     expect((await withStoreRead(context, queryMilestoneNames())).data).toMatchObject({ milestones: [] });
 
-    const failure = await withStoreRead(context, { ...queryDashboard("iterations"), needsProjection: false }).catch(
+    // see packages/engine/src/application/store-read.ts - discovery reads the roots the workflow and
+    // iteration views consume (`plans`, `iterations`), so a broken knowledge root is never addressed.
+    const iterations = await withStoreRead(context, { ...queryDashboard("iterations"), needsProjection: false });
+    expect(iterations.data).toMatchObject({ items: [], total: 0 });
+    expect(iterations.documentToken).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  test("an unreadable document under a consumed root degrades to the survivors, and its own detail reports it", async () => {
+    const { context, harness } = await workspace("document-snapshot-oversize-");
+    writeDocument(harness, "iterations/iter-good/delivery-compass.md", compassDocument("iter-good", []));
+    mkdirSync(join(harness, "iterations", "iter-huge"), { recursive: true });
+    writeFileSync(join(harness, "iterations", "iter-huge", "delivery-compass.md"), Buffer.alloc(MAX_DOCUMENT_BYTES + 1, 0x61));
+
+    const iterations = await withStoreRead(context, { ...queryDashboard("iterations"), needsProjection: false });
+    expect((iterations.data as IterationListDTO).items.map((item) => item.iterationId)).toEqual(["iter-good"]);
+
+    const failure = await withStoreRead(context, { ...queryDashboard("iteration-detail", { id: "iter-huge" }), needsProjection: false }).catch(
       (error: unknown) => error,
     );
     expect(failure).toMatchObject({ code: "store.read-corpus-unavailable" });
-    expect(String((failure as Error).message)).toContain("docs/knowledge");
+    expect(String((failure as Error).message)).toContain("iter-huge/delivery-compass.md");
   });
 
-  test("an oversize corpus file refuses only the views that ask for documents", async () => {
-    const { context, dir } = await workspace("document-snapshot-oversize-");
-    mkdirSync(join(dir, "docs", "knowledge"), { recursive: true });
-    writeFileSync(join(dir, ".mstarc"), "[collaboration]\nmode=local\n[config]\nknowledge_dir=docs/knowledge\n");
-    writeFileSync(join(dir, "docs", "knowledge", "huge.md"), Buffer.alloc(MAX_DOCUMENT_BYTES + 1, 0x61));
-
-    expect((await withStoreRead(context, queryDashboard("issues"))).data).toMatchObject({ total: 0 });
-
-    const failure = await withStoreRead(context, { ...queryDashboard("workflows"), needsProjection: false }).catch(
-      (error: unknown) => error,
-    );
-    expect(failure).toMatchObject({ code: "store.read-corpus-unavailable" });
-    expect(String((failure as Error).message)).toContain("huge.md");
-  });
-
-  test("a refused corpus entry refuses the document view that would answer without it", async () => {
+  test("a refused corpus entry that is not a document still refuses the read", async () => {
     const { context, harness, dir } = await workspace("document-snapshot-entry-");
     mkdirSync(join(harness, "plans"), { recursive: true });
     writeDocument(harness, "plans/plan-x.md", planDocument("plan-x", "Plan X"));
@@ -1441,7 +1442,7 @@ describe("projection views", () => {
     ]);
   });
 
-  test("a broken registered compass pointer refuses instead of serving a same-id discovered compass", async () => {
+  test("a broken registered compass pointer never serves a same-id discovered compass, and its own detail reports it", async () => {
     const { harness, context } = await workspace("registered-compass-broken-");
     writeDocument(harness, "iterations/archive/delivery-compass.md", compassDocument("release-a", []));
     const seeded = await readExecutionState(context);
@@ -1459,7 +1460,12 @@ describe("projection views", () => {
       },
     );
 
-    const failure = await withStoreRead(context, queryDashboard("iterations", { limit: 200 })).catch(
+    // The list serves the survivors: the discovered compass that declares the same iteration is never
+    // substituted for the registered pointer, so the broken iteration contributes no row.
+    const listed = await withStoreRead(context, queryDashboard("iterations", { limit: 200 }));
+    expect((listed.data as IterationListDTO).items).toEqual([]);
+
+    const failure = await withStoreRead(context, queryDashboard("iteration-detail", { id: "release-a" })).catch(
       (error: unknown) => error,
     );
     expect(failure).toMatchObject({ code: "store.read-corpus-unavailable" });

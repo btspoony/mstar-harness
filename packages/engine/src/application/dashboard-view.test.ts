@@ -31,6 +31,8 @@ import { bindRemoteAuthority, ingestRemoteObservation } from "../domains/collabo
 import { completeSnapshot, createRemoteScope, positiveCheck, REMOTE_IDS, submission } from "../remote-scope.fixture.js";
 import { initializeStore, openStore } from "../kernel/store-db.js";
 import { resolvePlanDir } from "../kernel/path.js";
+import { listDocuments } from "../kernel/documents.js";
+import { refreshProjections } from "./projection.js";
 import { queryDashboard, withStoreRead } from "./store-read.js";
 import type { IssueDetail, IssuePage } from "./issue-use-cases.js";
 import type { MilestoneRead } from "./issue-use-cases.js";
@@ -864,6 +866,24 @@ describe("overview read model", () => {
       expect(member.state).toBe("read");
     }
   });
+
+  test("a malformed knowledge corpus cannot refuse the overview, which reads no document at all", async () => {
+    const context = await workspace("overview-corpus-independent-");
+    const dir = dirname(context.harnessDir);
+    writeFileSync(join(dir, ".mstarc"), "[collaboration]\nmode=local\n[config]\nknowledge_dir=docs/knowledge\n");
+    mkdirSync(join(dir, "docs", "knowledge"), { recursive: true });
+    writeFileSync(join(dir, "docs", "knowledge", "broken.md"), ["---", "source: {ITERATION_ID}", "status: active", "---", ""].join("\n"));
+    // The fixture is a genuine corpus failure, so the independence assertion below is not vacuous.
+    const failures: string[] = [];
+    listDocuments(context, { rootKinds: ["knowledge"], onFailure: (failure) => failures.push(failure.code) });
+    expect(failures).toEqual(["document.unreadable"]);
+
+    const envelope = await readDashboardView({ context, view: "overview" });
+    // see docs/specs/architecture/store-authority.md - `overview` requests no documents, so it carries no token.
+    expect(envelope.documentToken).toBeUndefined();
+    expect(envelope.collaboration?.completeness).toBe("complete");
+    expect((envelope.data as OverviewDTO).projects).toMatchObject({ state: "read" });
+  });
 });
 
 describe("runtime read model", () => {
@@ -1001,18 +1021,104 @@ describe("runtime read model", () => {
     const context = await workspace("runtime-broken-corpus-");
     await createPlanWorkflow(context, "p-runtime-corpus", "Todo");
     // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md - An unquoted `{ITERATION_ID}` is a YAML
-    // flow mapping, so the compass does not parse: every document-backed view refuses the whole read.
+    // flow mapping, so the compass does not parse; discovery isolates it instead of refusing the set.
     mkdirSync(join(context.harnessDir, "iterations", "iter-broken"), { recursive: true });
     writeFileSync(
       join(context.harnessDir, "iterations", "iter-broken", "delivery-compass.md"),
       ["---", "iteration_id: {ITERATION_ID}", "status: active", "start_date: 2026-09-01", "---", ""].join("\n"),
     );
 
-    const corpusFailure = await readDashboardView({ context, view: "workflows" }).catch((error: unknown) => error);
-    expect(dashboardFailure(corpusFailure).code).toBe("store.read-corpus-unavailable");
+    // The broken compass blocks the projection capture, so the workflow list answers its honest
+    // unavailable projection instead of refusing the read: no corpus failure reaches the transport.
+    const workflows = await readDashboardView({ context, view: "workflows" });
+    expect(workflows.projection.generation).toBeNull();
+    expect((workflows.data as WorkflowListDTO).items).toEqual([]);
 
     const runtime = (await readDashboardView({ context, view: "runtime" })).data as RuntimeDTO;
     expect(runtime.items.map((item) => item.id)).toEqual(["p-runtime-corpus"]);
+  });
+
+  test("a malformed knowledge document and a malformed sibling plan never refuse the document views", async () => {
+    const context = await workspace("corpus-degradation-");
+    writeCompassDocument(context, { iterationId: "iter-good", status: "active", startDate: "2026-09-01", plans: [] });
+    await createPlanWorkflow(context, "p-good", "InProgress");
+    await createPlanWorkflow(context, "p-broken", "InProgress");
+    // A knowledge document outside the roots the document-backed views consume: never addressed by them.
+    const knowledge = join(context.harnessDir, "..", ".agents", "knowledge");
+    mkdirSync(knowledge, { recursive: true });
+    writeFileSync(join(knowledge, "broken.md"), ["---", "source: {ITERATION_ID}", "status: active", "---", ""].join("\n"));
+    // The same malformed frontmatter in a sibling plan document the workflow view does read.
+    mkdirSync(join(context.harnessDir, "plans"), { recursive: true });
+    writeFileSync(join(context.harnessDir, "plans", "p-broken.md"), ["---", "title: {PLAN_ID}", "---", ""].join("\n"));
+
+    // List views serve the survivors; the malformed knowledge document and plan never refuse them.
+    const workflows = await readDashboardView({ context, view: "workflows" });
+    expect((workflows.data as WorkflowListDTO).items.map((item) => item.id)).toEqual(["p-broken", "p-good"]);
+    expect(workflows.documentToken).toMatch(/^[0-9a-f]{64}$/);
+    const iterations = await readDashboardView({ context, view: "iterations" });
+    expect((iterations.data as IterationListDTO).items.map((item) => item.iterationId)).toEqual(["iter-good"]);
+    // The overview is a collaboration aggregate: it reads no document at all.
+    const overview = await readDashboardView({ context, view: "overview" });
+    expect(overview.documentToken).toBeUndefined();
+    expect(overview.data).toMatchObject({ projectId: null });
+
+    // The healthy record still answers its own detail; the broken plan reports its own error.
+    expect((await readDashboardView({ context, view: "workflow-detail", id: "p-good" })).data).toMatchObject({ id: "p-good" });
+    const failure = await readDashboardView({ context, view: "workflow-detail", id: "p-broken" }).catch((error: unknown) => error);
+    expect(dashboardFailure(failure).code).toBe("store.read-corpus-unavailable");
+    expect(dashboardFailure(failure).message).toContain("plans/p-broken.md");
+  });
+
+  test("a malformed sibling compass degrades the iteration list to the survivors and reports on its own detail", async () => {
+    const context = await workspace("corpus-degradation-compass-");
+    writeCompassDocument(context, { iterationId: "iter-good", status: "active", startDate: "2026-09-01", plans: [] });
+    writeCompassDocument(context, { iterationId: "iter-broken", status: "active", startDate: "2026-09-01", plans: [] });
+    // see docs/specs/architecture/store-authority.md - the workflow list is projection-backed, so the degradation
+    // contract is its retained generation: publish one while the compass still parses, then let it break.
+    const initialized = await readExecutionState(context);
+    await createExecutionWorkflow(
+      { harnessDir: context.harnessDir, caller: { sessionId: "compass-degradation", role: "coordinator", workflowId: "iter-broken" } },
+      {
+        entry: { id: "iter-broken", type: "iteration", started_at: STARTED_AT, dir: "workflows/iter-broken" },
+        snapshot: {
+          schema_version: 1,
+          id: "iter-broken",
+          type: "iteration",
+          status: "running",
+          phase: "phase-2-execute",
+          started_at: STARTED_AT,
+          updated_at: STARTED_AT,
+          branch: { base: "main", target: "main" },
+          plans: [],
+          compass_ref: "iterations/iter-broken/delivery-compass.md",
+        } as never,
+        expected: initialized.token,
+        operationId: "create-iter-broken",
+      },
+    );
+    const published = await refreshProjections(context);
+    expect(published.generation).not.toBeNull();
+    // The row exists from here on; its own document is now unreadable, which is what the details must report.
+    writeFileSync(
+      join(context.harnessDir, "iterations", "iter-broken", "delivery-compass.md"),
+      ["---", "iteration_id: {ITERATION_ID}", "status: active", "start_date: 2026-09-01", "---", ""].join("\n"),
+    );
+
+    const iterations = await readDashboardView({ context, view: "iterations" });
+    expect((iterations.data as IterationListDTO).items.map((item) => item.iterationId)).toEqual(["iter-good"]);
+    expect(iterations.documentToken).toMatch(/^[0-9a-f]{64}$/);
+    const healthyIteration = (await readDashboardView({ context, view: "iteration-detail", id: "iter-good" })).data as IterationDTO;
+    expect(healthyIteration.iterationId).toBe("iter-good");
+
+    const failure = await readDashboardView({ context, view: "iteration-detail", id: "iter-broken" }).catch((error: unknown) => error);
+    expect(dashboardFailure(failure).code).toBe("store.read-corpus-unavailable");
+    expect(dashboardFailure(failure).message).toContain("iter-broken/delivery-compass.md");
+
+    // see packages/engine/src/application/store-read.ts - an iteration workflow's own document is its compass, so the
+    // workflow detail addresses the same failure the iteration detail does.
+    const workflowFailure = await readDashboardView({ context, view: "workflow-detail", id: "iter-broken" }).catch((error: unknown) => error);
+    expect(dashboardFailure(workflowFailure).code).toBe("store.read-corpus-unavailable");
+    expect(dashboardFailure(workflowFailure).message).toContain("iter-broken/delivery-compass.md");
   });
 
   test("a store that was never created refuses rather than answering an empty graph", async () => {

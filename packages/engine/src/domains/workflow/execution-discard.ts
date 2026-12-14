@@ -116,11 +116,20 @@ export function discardRefusal(facts: ExecutionDiscardFacts): ExecutionDiscardRe
       reasons.push(`its header is '${header.status}', not the terminal 'completed', 'failed' or 'stopped'`);
     }
     if (facts.registryPresent) reasons.push("an ACTIVE execution_registry row still names it");
+    // A non-terminal header still owes the lifecycle close itself. An already
+    // terminal one owes only the registry residue, and the close that clears it
+    // is the SAME terminal outcome replayed: the residue repair restates it and
+    // drops the row.
+    // see packages/engine/src/application/execution-workflow.ts (residueRepair)
+    const repair = !terminal
+      ? `finish the lifecycle through \`mstar workflow close --workflow ${header.id}\`, then retry.`
+      : header.status === "completed"
+        ? `replay its own close with \`mstar workflow close --workflow ${header.id}\` to clear that residue, then retry.`
+        : `replay its own close with \`mstar workflow close --workflow ${header.id} --outcome ${String(header.status)} ` +
+          "--reason <text>` to clear that residue, then retry.";
     return {
       code: "workflow.discard-not-terminal",
-      message:
-        `Workflow '${header.id}' cannot be discarded: ${reasons.join(" and ")} - finish the lifecycle through ` +
-        `\`mstar workflow close --workflow ${header.id}\`, then retry.`,
+      message: `Workflow '${header.id}' cannot be discarded: ${reasons.join(" and ")} - ${repair}`,
       details: { workflow_id: header.id, status: String(header.status), registry_present: facts.registryPresent },
     };
   }
@@ -328,18 +337,10 @@ export async function discardExecutionWorkflow(
     )
       .map((row) => row.session_id)
       .filter((sessionId): sessionId is string => typeof sessionId === "string");
-    const discarded = {
+    const discardedRows = {
       plans: countRows(tx, "select count(*) as n from execution_plans where workflow_id = ?", workflowId),
       sessions: countRows(tx, "select count(*) as n from execution_sessions where workflow_id = ?", workflowId),
       inputs: countRows(tx, "select count(*) as n from execution_inputs where workflow_id = ?", workflowId),
-      receipts: countRows(
-        tx,
-        "select count(*) as n from execution_operations where workflow_id = ? and (epoch != ? or operation_id != ?) " +
-          "and json_extract(result_json, '$.data.discarded') is null",
-        workflowId,
-        tx.epoch,
-        operationId,
-      ),
     };
     // Child rows first: execution_inputs references execution_plans, and the
     // registry references the header. The registry residue a terminal header
@@ -352,7 +353,29 @@ export async function discardExecutionWorkflow(
     tx.db.prepare("delete from execution_plans where workflow_id = ?").run(workflowId);
     recordRootMembershipLoss(tx, { workflowId, now });
     tx.db.prepare("delete from execution_workflows where workflow_id = ?").run(workflowId);
+    // The workflow-keyed host-state ledger and the disposable read projections die
+    // with the lifecycle they describe. `execution_collaboration_intents` is a
+    // composite reservation ledger SHARED with the collaboration authority: only
+    // `prepared` reservations are this lifecycle's own and go, while
+    // `confirmed`/`declined` rows stay as cross-authority replay history.
+    // see docs/specs/architecture/store-authority.md
+    tx.db.prepare("delete from dsh_ledger_events where workflow_id = ?").run(workflowId);
+    tx.db.prepare("delete from dsh_accepted_identities where workflow_id = ?").run(workflowId);
+    tx.db.prepare("delete from dsh_scan_bounds where workflow_id = ?").run(workflowId);
+    tx.db.prepare("delete from projection_plans where workflow_id = ?").run(workflowId);
+    tx.db.prepare("delete from projection_leases where workflow_id = ?").run(workflowId);
+    tx.db
+      .prepare(
+        "delete from execution_collaboration_intents where execution_store_id = ? and workflow_id = ? and phase = 'prepared'",
+      )
+      .run(tx.storeId, workflowId);
     tx.db.prepare("update store_meta set revision = revision + 1 where id = 1").run();
+    // The prune IS the receipt delete: its own change count is the receipt count,
+    // so the discard never scans the same unindexed selection twice. It runs
+    // before this operation's own receipt exists, and its `$.data.discarded`
+    // exemption keeps an earlier discard anchor that an old retry still replays.
+    // see packages/engine/src/domains/workflow/execution-store.ts
+    const discarded = { ...discardedRows, receipts: pruneWorkflowOperationReceipts(tx, workflowId, operationId) };
     // The authorization names the session rows this transaction disposed, so a
     // stopped/failed workflow's discard never claims an empty stop list while
     // deleting real coordinator rows.
@@ -362,7 +385,16 @@ export async function discardExecutionWorkflow(
         actor: callerSessionId,
         authorizationRef: operationId,
         attestedAt: now,
-        stoppedSessions: disposedSessionIds.map((sessionId) => ({ sessionId, host: "local", state: "stopped" as const })),
+        // A disposed session row records no host (`execution_sessions` has no such
+        // column), so the only source this build can prove is the caller's own
+        // one; a historical row without a recorded host keeps the explicit
+        // `unknown` fallback rather than claiming `local`.
+        // see docs/specs/architecture/store-authority.md § Terminal discard and terminal delivery repair
+        stoppedSessions: disposedSessionIds.map((sessionId) => ({
+          sessionId,
+          host: sessionId === callerSessionId ? caller.source ?? "unknown" : "unknown",
+          state: "stopped" as const,
+        })),
       }),
     );
     const provenance: ExecutionReceiptRecovery = {
@@ -376,7 +408,13 @@ export async function discardExecutionWorkflow(
       resolvedFrom: [
         { path: "attestation.operator", source: `${attestation.operator.actor} (${attestation.operator.authorizationRef})` },
         { path: "attestation.attestedAt", source: attestation.attestedAt },
-        { path: "attestation.stoppedSessions", source: disposedSessionIds.length === 0 ? "none" : disposedSessionIds.join(", ") },
+        {
+          path: "attestation.stoppedSessions",
+          source:
+            attestation.stoppedSessions.length === 0
+              ? "none"
+              : attestation.stoppedSessions.map((session) => `${session.sessionId} (${session.host})`).join(", "),
+        },
       ],
       warnings: [],
       commitState: "committed",
@@ -391,7 +429,6 @@ export async function discardExecutionWorkflow(
       operationRecovery: provenance,
     };
     writeOperationReceipt(tx, { operationId, requestHash, workflowId, planId: null, receipt, now });
-    pruneWorkflowOperationReceipts(tx, workflowId, operationId);
     const { operationRecovery, ...recorded } = receipt;
     return {
       ...recorded,
@@ -645,6 +682,11 @@ export async function repairTerminalDeliveryEvidence(
       .run(JSON.stringify(nextState), now, workflowId, header.revision);
     tx.db.prepare("update execution_meta set revision = revision + 1, root_updated_at = ? where id = 1").run(now);
     tx.db.prepare("update store_meta set revision = revision + 1 where id = 1").run();
+    // The repair stops nobody: the terminal header is already unregistered and no
+    // coordinator row is revoked, so there is no attestation to resolve from and
+    // `resolvedFrom` stays empty rather than naming paths nothing sourced. The
+    // caller identity, reason and this receipt's instant are the provenance.
+    // see docs/specs/architecture/store-authority.md (terminal delivery repair)
     const provenance: ExecutionReceiptRecovery = {
       outcome: "applied",
       target: { workflowId },

@@ -746,15 +746,42 @@ describe("mstar workflow resume — the explicit operator route back from a term
     expect(await servedRoot(fixture)).toHaveLength(0);
   }, 30_000);
 
-  test("the help lists the fields and states the authorization contract honestly", async () => {
+  test("the help lists the fields and an ordinary resume refuses the attestation override", async () => {
     const fixture = await activeFixture("mstar-reopen-help");
     const text = runCli(["workflow", "resume", "--help"], fixture.root).stdout.replace(/\s+/g, " ");
     for (const flag of ["--workflow <value>", "--reason <value>", "--attestation <value>", "--recover", "--adopt", "--operation <value>", "--session-id <value>"]) {
       expect(text).toContain(flag);
     }
-    expect(text).toContain("attestation");
-    expect(text).toContain("transport-resolved attribution, not authorization");
-    expect(text).toContain("A live foreign holder is never taken over");
+    // The attestation document is a `--recover`/`--adopt` field only: an ordinary
+    // resume refuses it instead of treating self-reported attribution as authority.
+    // see packages/commands/src/families/execution-entries.ts (workflow.resume)
+    const attested = runCli(
+      ["workflow", "resume", "--workflow", WORKFLOW_ID, "--reason", "attested reopen",
+        "--attestation", join(fixture.root, "attestation.json"), "--harness", fixture.harness],
+      { cwd: fixture.root, env: identityEnv() },
+    );
+    expect(attested.exitCode).toBe(2);
+    expect(envelope(attested)).toMatchObject({ status: "usage", code: "command.invalid-input" });
+    expect(message(attested)).toContain("--attestation");
+  }, 30_000);
+
+  test("a foreign coordinator cannot take over the stopped lifecycle's holder row", async () => {
+    const fixture = await activeFixture("mstar-reopen-foreign");
+    await registerAndBind(fixture);
+    expect(runCli(
+      ["workflow", "close", "--workflow", WORKFLOW_ID, "--outcome", "stopped", "--reason", "fixture stop", "--harness", fixture.harness],
+      { cwd: fixture.root, env: identityEnv() },
+    ).exitCode).toBe(0);
+
+    // A live holder belongs to the session that acquired it: another caller's
+    // resume refuses at the bind and leaves that holder row ACTIVE.
+    // see packages/engine/src/domains/workflow/execution-store.ts
+    const foreign = { source: "local", sessionId: "coord-foreign", workflowId: WORKFLOW_ID, role: "coordinator" };
+    const taken = runCli(reopenArgs(fixture), { cwd: fixture.root, env: { MSTAR_EXECUTION_IDENTITY: serializeExecutionValue(foreign) } });
+    expect(taken.exitCode).toBe(1);
+    expect(envelope(taken)).toMatchObject({ status: "refused", code: "execution.session-unavailable" });
+    expect(message(taken)).toContain(COORDINATOR_ID);
+    expect(await storedSessionIds(fixture)).toEqual([{ session_id: COORDINATOR_ID, state: "active" }]);
   }, 30_000);
 });
 
@@ -796,6 +823,16 @@ async function executionInventory(fixture: Fixture): Promise<DiscardInventory> {
       registry: count("select count(*) as n from execution_registry where workflow_id = ?"),
       operations: count("select count(*) as n from execution_operations where workflow_id = ?"),
     };
+  } finally {
+    handle.close();
+  }
+}
+
+/** The addressed workflow's session rows, read through its own store; see packages/engine/src/kernel/store-db.ts. */
+async function storedSessionIds(fixture: Fixture): Promise<Array<{ session_id: unknown; state: unknown }>> {
+  const handle = await openStore(fixture.context, "read");
+  try {
+    return handle.db.prepare("select session_id, state from execution_sessions where workflow_id = ? order by rowid").all(WORKFLOW_ID) as Array<{ session_id: unknown; state: unknown }>;
   } finally {
     handle.close();
   }
@@ -843,9 +880,12 @@ describe("mstar workflow cleanup — promotion-guarded terminal cleanup", () => 
 
     expect(await executionInventory(fixture)).toEqual({ workflows: 0, plans: 0, sessions: 0, inputs: 0, registry: 0, operations: 1 });
     expect(await storedOperationIds(fixture)).toEqual(["discard-1"]);
-    // Long-term authority is untouched by the execution delete.
+    // Long-term authority is untouched by the execution delete: the collaboration
+    // store, the plan document and the checkout keep their own state.
     // see docs/specs/architecture/document-corpus.md
     expect((await readCollaborationAuthority(fixture.context)).storeId).toBe(collaboration.storeId);
+    expect(existsSync(join(fixture.harness, "plans", `${PLAN_ID}.md`))).toBe(true);
+    expect(gitOut(["rev-parse", "HEAD"], fixture.root)).toBe(fixture.baseSha);
   }, 30_000);
 
   test("an identical retry replays the recorded receipt instead of meeting the unknown id", async () => {
@@ -958,7 +998,6 @@ describe("mstar workflow cleanup — promotion-guarded terminal cleanup", () => 
     for (const flag of ["--workflow <value>", "--reason <value>", "--operation <value>"]) {
       expect(help).toContain(flag);
     }
-    expect(help).toContain("deletes no Git, collaboration, planboard or document state");
     const schema = runCli(["schema", "--command", "workflow.cleanup"], fixture.root);
     expect(schema.exitCode, schema.stdout).toBe(0);
     expect(schema.stdout).toContain("workflow.cleanup");
@@ -980,7 +1019,6 @@ describe("mstar workflow cleanup — promotion-guarded terminal cleanup", () => 
     expect(expectRequirements.every((entry) => entry.tokenKind === undefined)).toBe(true);
     const evidenceHelp = runCli(["workflow", "evidence", "--help"], fixture.root).stdout.replace(/\s+/g, " ");
     expect(evidenceHelp).toContain("--expect <value>");
-    expect(evidenceHelp).toContain("positive header revision");
   }, 30_000);
 
   test("a terminal delivery gap is repaired by workflow evidence --reason and then discarded", async () => {
