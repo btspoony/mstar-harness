@@ -29,7 +29,7 @@ Request kinds: `ui`→`frontend-dev`+`ui`; `implementation`→`fullstack-dev`+`r
 
 ## Standalone packs
 
-Registered standalone task packs (`/amazing-wish`, `orche`) keep their own declared closures and never use this role loader; startup is owned by `mstar-harness-core/references/entry-contract.md` § Standalone task-pack boot. A unit that needs lifecycle, role, preset or host semantics stops and hands off.
+Registered standalone task packs keep their own declared closures and never use this role loader; `mstar-harness-core/references/entry-inventory.md` is the authoritative registry of them, and startup is owned by `mstar-harness-core/references/entry-contract.md` § Standalone task-pack boot. A unit that needs lifecycle, role, preset or host semantics stops and hands off.
 
 ## Evidence
 

@@ -24,7 +24,7 @@ The Closure line is the only startup loading instruction.
 2. **Target.** A native address, an alias with its resolved address, or a user-supplied one. Confirm through the channel; never derive an address from a role name.
 3. **Message.** Purpose, missing context, the exact answer.
 4. **Send.** Claim `sent` only when the host shows acceptance.
-5. **Observe.** Classify the outcome at the state the evidence supports.
+5. **Observe.** Classify from the evidence; a timeout is not failure — inspect state before retry, never blind-resend.
 6. **Report.** Open the `report` token for the states, the retry rule and the fields.
 
 ## Decision Rules

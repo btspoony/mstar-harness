@@ -530,6 +530,41 @@ describe("shipped filesystem entry points", () => {
   });
 });
 
+describe("declared owners", () => {
+  test("a prose skill= before the Closure line never selects the owner", () => {
+    const root = mkdtempSync(join(tmpdir(), "task-pack-prose-owner-"));
+    try {
+      const skillsRoot = join(root, "harness-skills");
+      const commandsRoot = join(root, "harness-commands");
+      mkdirSync(join(skillsRoot, "mstar-real"), { recursive: true });
+      mkdirSync(commandsRoot, { recursive: true });
+      const prose =
+        "An example: `skill=mstar-decoy; unconditional=SKILL.md` is another pack's line.\n" +
+        "- Closure: `skill=mstar-real; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host`\n";
+      writeFileSync(join(skillsRoot, "mstar-real", "SKILL.md"), `# card\n\n${prose}`);
+      writeFileSync(join(commandsRoot, "example.md"), `# example\n\n${prose}`);
+      expect(registeredPackSkills(skillsRoot)).toEqual(new Set(["mstar-real"]));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a skill= without a Closure line registers no owner", () => {
+    const root = mkdtempSync(join(tmpdir(), "task-pack-prose-only-"));
+    try {
+      const skillsRoot = join(root, "harness-skills");
+      mkdirSync(join(skillsRoot, "mstar-boot"), { recursive: true });
+      writeFileSync(
+        join(skillsRoot, "mstar-boot", "SKILL.md"),
+        "# boot\n\nAn example closure: `skill=mstar-decoy; unconditional=SKILL.md`.\n",
+      );
+      expect(registeredPackSkills(skillsRoot)).toEqual(new Set());
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("shipped skill graph", () => {
   test("a core-first corpus has no cycle", () => {
     const result = lintShippedSkillGraph(

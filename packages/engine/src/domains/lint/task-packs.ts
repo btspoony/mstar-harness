@@ -70,6 +70,11 @@ function hasClosureLine(text: string): boolean {
   return text.split(/\r?\n/).some((line) => line.replace(/^\s*-\s+/, "").trim().startsWith("Closure:"));
 }
 
+/** see docs/specs/architecture/task-pack-loading.md — the declared owner, never a prose `skill=` example. */
+function declaredOwner(text: string): string | null {
+  return parseClosure(text, "closure").closure?.skill ?? null;
+}
+
 function commandName(rel: string): string | null {
   const match = /^commands\/([a-z0-9-]+)\.md$/.exec(rel);
   return match?.[1] ?? null;
@@ -713,8 +718,8 @@ export function lintShippedSkillGraph(skillTexts: Record<string, string>, comman
     }
   }
   for (const [rel, text] of Object.entries(commandTexts)) {
-    const owner = /`?skill=([a-z0-9-]+)/.exec(text)?.[1];
-    if (owner !== undefined) {
+    const owner = declaredOwner(text);
+    if (owner !== null) {
       if (skills.has(owner)) add(rel, owner);
       continue;
     }
@@ -777,17 +782,15 @@ export function registeredPackSkills(skillsRoot: string): Set<string> {
     for (const entry of readEntries(skillsRoot)) {
       const skillFile = join(skillsRoot, entry.name, "SKILL.md");
       try {
-        const text = readFileSync(skillFile, "utf8");
-        const owner = /`?skill=([a-z0-9-]+)/.exec(text)?.[1];
-        if (owner !== undefined) registered.add(owner);
+        const owner = declaredOwner(readFileSync(skillFile, "utf8"));
+        if (owner !== null) registered.add(owner);
       } catch {
       }
     }
     try {
       for (const entry of readdirSync(commandsRoot)) {
-        const text = readFileSync(join(commandsRoot, entry), "utf8");
-        const owner = /`?skill=([a-z0-9-]+)/.exec(text)?.[1];
-        if (owner !== undefined) registered.add(owner);
+        const owner = declaredOwner(readFileSync(join(commandsRoot, entry), "utf8"));
+        if (owner !== null) registered.add(owner);
       }
     } catch {
     }
@@ -804,8 +807,8 @@ export function registeredPackSkills(skillsRoot: string): Set<string> {
     const file =
       row.form === "command" ? join(commandsRoot, `${row.name}.md`) : join(skillsRoot, row.name, "SKILL.md");
     try {
-      const owner = /`?skill=([a-z0-9-]+)/.exec(readFileSync(file, "utf8"))?.[1];
-      if (owner !== undefined) registered.add(owner);
+      const owner = declaredOwner(readFileSync(file, "utf8"));
+      if (owner !== null) registered.add(owner);
     } catch {
     }
   }
