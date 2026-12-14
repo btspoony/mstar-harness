@@ -154,6 +154,17 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   // argv provable while naming the exact command the operator reruns.
   // see packages/commands/src/gate-registry.ts (recovery.registrationId)
   // A structured engine action, not a fake CLI verb: coverage is an engine read.
+  "env.run-origin": () => ({
+    action: { kind: "env", name: "MSTAR_RUN_ORIGIN", sourceArgv: ["mstar", "run", "origin", "--shell"] },
+    prose: "Publish a run origin in the launcher environment (mstar run origin --shell prints the export line), then rerun the SDD launch.",
+  }),
+  "sdd.resume-ledger": ({ details }) => ({
+    argv: [
+      ["chmod", "600", text(details?.progress, "<progress>")],
+      ["mstar", "sdd", "resume", "--context", text(details?.context, "<context>")],
+    ],
+    prose: "Restore read access to the progress ledger, then rerun the same resume; the saved checkpoint is preserved.",
+  }),
   "sdd.check-context": ({ details }) => ({
     argv: [[
       "mstar", "sdd", "check-context",

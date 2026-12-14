@@ -51,6 +51,8 @@ export const RECOVERY_INTENTS = [
   "sdd.context-repair",
   "ledger.coverage-recover",
   "sdd.check-context",
+  "env.run-origin",
+  "sdd.resume-ledger",
   "harness.paths",
   "plan.run",
   "workflow.resume-recover",
@@ -289,6 +291,14 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // the repair is the same check with the corrected context/target.
   // see packages/commands/src/families/sdd.ts (check-context)
   sharedGuard("sdd.check-context.refused", "packages/commands/src/families/sdd.ts", "sdd-context", "sdd.check-context"),
+  // The SDD child launch needs a run origin in the launcher environment: the
+  // structured repair publishes one from `mstar run origin --shell` and retries.
+  // see packages/commands/src/families/process.ts (sdd.exec)
+  sharedGuard("sdd.exec.run-origin-missing", "packages/commands/src/families/process.ts", "run-origin", "env.run-origin"),
+  // A progress ledger that exists but cannot be read: restore read access and
+  // rerun the same resume; the saved checkpoint is preserved.
+  // see packages/commands/src/families/process.ts (sdd resume)
+  sharedGuard("resume.ledger-unreadable", "packages/commands/src/families/process.ts", "ledger-read", "sdd.resume-ledger"),
 ];
 
 /*

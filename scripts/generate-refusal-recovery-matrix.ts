@@ -285,7 +285,7 @@ export type Observation = Readonly<{
   seen: boolean;
   facts: Record<string, string>;
   /** True when the producing condition is gone after the registered steps ran. */
-  cleared: () => boolean | Promise<boolean>;
+  cleared: (env?: Record<string, string>) => boolean | Promise<boolean>;
   /** Identity a published step runs under, when the repair addresses the caller. */
   env?: Record<string, string>;
 }>;
@@ -767,6 +767,55 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       };
     },
   },
+  "sdd.exec.run-origin-missing": {
+    "run-origin": async (state) => {
+      const featurePath = join(state.scratch, "exec-feature-wt");
+      git(["worktree", "add", "-q", "-b", "feature/matrix", featurePath], state.root);
+      const featureRoot = realpathSync(featurePath);
+      const sddDir = join(state.harness, "sdd", PLAN_ID);
+      mkdirSync(sddDir, { recursive: true });
+      const context = join(sddDir, "context.json");
+      writeFileSync(context, JSON.stringify({
+        planId: PLAN_ID, controlHarnessRoot: state.harness, featureCwd: featureRoot,
+        workingBranch: "feature/matrix", planFile: join(state.harness, "plans", `${PLAN_ID}.md`), sddDir,
+      }));
+      const launch = () => cli(["sdd", "exec", "--context", context, "--", process.execPath, "-e", "process.exit(0)"], featureRoot);
+      const carrier = launch();
+      return {
+        carrier, seen: carrier.code === "sdd.exec.run-origin-missing",
+        facts: {}, env: {},
+        cleared: (env?: Record<string, string>) => {
+          const origin = env?.MSTAR_RUN_ORIGIN;
+          if (origin === undefined || origin === "") return false;
+          return cli(["sdd", "exec", "--context", context, "--", process.execPath, "-e", "process.exit(0)"], featureRoot,
+            { MSTAR_RUN_ORIGIN: origin }).status === "ok";
+        },
+      };
+    },
+  },
+  "resume.ledger-unreadable": {
+    "ledger-read": async (state) => {
+      const featurePath = join(state.scratch, "resume-feature-wt");
+      git(["worktree", "add", "-q", "-b", "feature/matrix", featurePath], state.root);
+      const featureRoot = realpathSync(featurePath);
+      const sddDir = join(state.harness, "sdd", PLAN_ID);
+      mkdirSync(sddDir, { recursive: true });
+      const context = join(sddDir, "context.json");
+      writeFileSync(context, JSON.stringify({
+        planId: PLAN_ID, controlHarnessRoot: state.harness, featureCwd: featureRoot,
+        workingBranch: "feature/matrix", planFile: join(state.harness, "plans", `${PLAN_ID}.md`), sddDir,
+      }));
+      const progress = join(sddDir, "progress.md");
+      writeFileSync(progress, "");
+      chmodSync(progress, 0o000);
+      const carrier = cli(["sdd", "resume", "--context", context], featureRoot);
+      return {
+        carrier, seen: carrier.code === "resume.ledger-unreadable",
+        facts: { "<progress>": progress, "<context>": context },
+        cleared: () => cli(["sdd", "resume", "--context", context], featureRoot).status === "ok",
+      };
+    },
+  },
   "execution.session-unavailable": {
     "session-binding": async (state) => {
       const carrier = cli(["workflow", "resume", "--workflow", state.workflowId, "--harness", state.harness], state.root, { MSTAR_HOST_SESSION_ID: "matrix-intruder" });
@@ -842,7 +891,7 @@ async function runRecoveryAction(
   state: Fixture,
   facts: Record<string, string>,
   executed: string[],
-): Promise<Envelope> {
+): Promise<{ envelope: Envelope; env?: Record<string, string> }> {
   if (action.kind === "engine") {
     const lookup = (token: string | undefined): string | undefined => token === undefined ? undefined : (facts[token] ?? token);
     const input = {
@@ -851,7 +900,7 @@ async function runRecoveryAction(
       ...(action.harness === undefined ? {} : { harness: lookup(action.harness) }),
     };
     executed.push(`engine:${action.operation} ${JSON.stringify(input)}`);
-    return await executeWorkflowNoteCoverage(input, { cwd: state.root } as never) as unknown as Envelope;
+    return { envelope: await executeWorkflowNoteCoverage(input, { cwd: state.root } as never) as unknown as Envelope };
   }
   // An environment publication: the source command prints the export line, and
   // the matrix verifies it parses as an environment value for this child.
@@ -861,9 +910,12 @@ async function runRecoveryAction(
   });
   const match = /export\s+([A-Z0-9_]+)=(.*)/.exec(stdout);
   if (match === null || match[1] !== action.name) {
-    return { status: "refused", code: "env.export-missing", message: stdout.slice(0, 200) };
+    return { envelope: { status: "refused", code: "env.export-missing", message: stdout.slice(0, 200) } };
   }
-  return { status: "ok", code: "env.published" };
+  const raw = match[2]!.trim();
+  const value = (raw.startsWith("'") && raw.endsWith("'")) || (raw.startsWith("\"") && raw.endsWith("\""))
+    ? raw.slice(1, -1) : raw;
+  return { envelope: { status: "ok", code: "env.published" }, env: { [action.name]: value } };
 }
 
 /** Run one row: reach the code, then execute the registered step's argv in order. */
@@ -893,11 +945,11 @@ async function runRow(code: string, producingState: string): Promise<MatrixRow> 
     if (action !== undefined) {
       const executed: string[] = [];
       const ran = await runRecoveryAction(action, state, observed.facts, executed);
-      if (ran.status !== "ok") {
+      if (ran.envelope.status !== "ok") {
         return { code, producingState, registered: true, argv: [], executed, ok: false,
-          detail: `structured action refused: ${executed.join(" ")} -> ${ran.code}: ${ran.message ?? ""}` };
+          detail: `structured action refused: ${executed.join(" ")} -> ${ran.envelope.code}: ${ran.envelope.message ?? ""}` };
       }
-      const cleared = await observed.cleared();
+      const cleared = await observed.cleared(ran.env);
       return { code, producingState, registered: true, argv: [], executed, ok: cleared,
         detail: cleared ? undefined : "the structured action ran but the producing condition is still present" };
     }
