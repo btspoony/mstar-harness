@@ -20,11 +20,11 @@ A task pack separates the model-visible entry from the procedure and variant det
 | Task card | Identity lock, method, decision rules, required report shape, and constraints needed before an action. | At most 3,072 bytes. |
 | Optional reference | Detail opened only by a declared closure trigger. | At most 4,096 bytes each. |
 
-The pack's design targets are a normal closure of at most four files and 12,288 bytes, and an unconditional closure of only the router and task card, at most two files and 4,096 bytes. These are authoring and review targets, not aggregate guarantees produced by the mechanical budget gate.
+The task-pack gates mechanically enforce a normal closure of at most four files and 12,288 bytes, and an unconditional closure of only the router and task card, at most two files and 4,096 bytes. `lintTaskPacks` enforces the per-router, per-card, per-reference, unconditional and per-trigger scenario bounds in UTF-8 bytes and file counts; `lintShippedTaskPacks` runs it over a skills root and also runs the shipped graph gate, so a green production `roles.validate`/roles seam/drift-lint run covers these aggregates.
 
 ### Mechanical size guard
 
-`scripts/skill-budgets.manifest.json` is a mechanical **per-file line ceiling** for shipped skill Markdown. Guard 9 counts lines; it does not measure UTF-8 bytes, the command router, the number of files in a closure, or aggregate pack size. The task card and optional references have manifest entries; `commands/amazing-wish.md` does not. Consequently, the byte targets and four-file aggregate above require explicit review and closure evidence rather than being inferred from a green line-budget check.
+`scripts/skill-budgets.manifest.json` is a mechanical **per-file line ceiling** for shipped skill Markdown: Guard 9 counts lines only, and does not measure UTF-8 bytes, command routers, closure file counts or aggregate pack size. Those byte and aggregate bounds are enforced by the task-pack gates — `lintTaskPacks` for one corpus input and `lintShippedTaskPacks` for a shipped skills root — not by the line-budget guard. The task card and optional references have manifest entries; `commands/amazing-wish.md` does not.
 
 ### Closure contract
 

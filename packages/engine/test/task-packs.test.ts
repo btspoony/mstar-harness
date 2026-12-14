@@ -144,6 +144,20 @@ describe("entry inventory", () => {
 });
 
 describe("registration gates", () => {
+  test("a Closure-bearing skill without the registry is missing, not OK", () => {
+    const result = lintTaskPacks({ inventory: "", commands: {}, skills: { "mstar-wish": CLEAN_CARD }, files: { "skills/mstar-wish/SKILL.md": CLEAN_CARD } });
+    expect(result.violations.map((violation) => violation.code)).toContain("taskpack.inventory.missing");
+  });
+
+  test("a Closure-bearing command router without the registry is missing, not OK", () => {
+    const result = lintTaskPacks({ inventory: "", commands: { "commands/amazing-wish.md": CLEAN_ROUTER }, skills: {}, files: {} });
+    expect(result.violations.map((violation) => violation.code)).toContain("taskpack.inventory.missing");
+  });
+
+  test("an empty isolated fixture without the registry is accepted", () => {
+    expect(lintTaskPacks({ inventory: "", commands: {}, skills: {}, files: {} })).toEqual({ ok: true, violations: [] });
+  });
+
   test("the registered pack with a clean closure passes", () => {
     expect(lintTaskPacks(input())).toEqual({ ok: true, violations: [] });
   });

@@ -1196,15 +1196,18 @@ describe("checkRolesCorpus — Guard 4 roles/load-order corpus", () => {
   });
 
   test("mapped reference file missing from the roles dir fails (roles.mapping.reference.missing)", () => {
-    const dir = mkdtempSync(join(tmpdir(), "drift-roles-"));
+    const root = mkdtempSync(join(tmpdir(), "drift-roles-"));
+    const dir = join(root, "skills", "mstar-roles");
     try {
+      mkdirSync(join(dir, "references"), { recursive: true });
+      writeFileSync(join(dir, "SKILL.md"), readFileSync(join(ROLES_DIR, "SKILL.md"), "utf8"));
       const { mappingViolations, failures } = checkRolesCorpus(realCorpus(), dir);
       expect(mappingViolations).toBeGreaterThan(0);
       expect(
         failures.some((row) => row.includes("roles: mapping roles.mapping.reference.missing")),
       ).toBe(true);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
     }
   });
 

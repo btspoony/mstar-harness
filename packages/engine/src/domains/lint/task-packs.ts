@@ -367,6 +367,28 @@ export function lintTaskPacks(input: TaskPackInput): GateResult {
   const violations: ValidationResult[] = [];
   const inventory = parseEntryInventory(input.inventory);
   violations.push(...inventory.violations);
+  if (input.inventory.trim() === "") {
+    if (Object.values(input.skills).some(hasClosureLine)) {
+      violations.push(
+        violation(
+          "medium",
+          "taskpack.inventory.missing",
+          "a skill declares a Closure but the entry inventory is absent",
+          "restore mstar-harness-core/references/entry-inventory.md or remove the Closure declaration",
+        ),
+      );
+    }
+    if (Object.values(input.commands).some(hasClosureLine)) {
+      violations.push(
+        violation(
+          "medium",
+          "taskpack.inventory.missing",
+          "a command router declares a Closure but the entry inventory is absent",
+          "restore mstar-harness-core/references/entry-inventory.md or remove the Closure declaration",
+        ),
+      );
+    }
+  }
   const rows = new Map(inventory.rows.map((row) => [`${row.form}:${row.name}`, row]));
 
   const packs: Pack[] = [];
@@ -750,7 +772,27 @@ export function lintShippedSkillGraph(skillTexts: Record<string, string>, comman
 export function registeredPackSkills(skillsRoot: string): Set<string> {
   const registered = new Set<string>();
   const inventoryFile = join(skillsRoot, ENTRY_INVENTORY_REL);
-  if (!existsSync(inventoryFile)) return registered;
+  if (!existsSync(inventoryFile)) {
+    for (const entry of readEntries(skillsRoot)) {
+      const skillFile = join(skillsRoot, entry.name, "SKILL.md");
+      try {
+        const text = readFileSync(skillFile, "utf8");
+        const owner = /`?skill=([a-z0-9-]+)/.exec(text)?.[1];
+        if (owner !== undefined) registered.add(owner);
+      } catch {
+      }
+    }
+    try {
+      const commandsRoot = join(skillsRoot, "..", "commands");
+      for (const entry of readdirSync(commandsRoot)) {
+        const text = readFileSync(join(commandsRoot, entry), "utf8");
+        const owner = /`?skill=([a-z0-9-]+)/.exec(text)?.[1];
+        if (owner !== undefined) registered.add(owner);
+      }
+    } catch {
+    }
+    return registered;
+  }
   let text = "";
   try {
     text = readFileSync(inventoryFile, "utf8");
@@ -823,14 +865,20 @@ export function readShippedPackCorpus(skillsRoot: string): TaskPackInput {
 
 /**
  * Production entry for both shipped task-pack gates over one skills root.
- * An absent entry inventory is an isolated fixture with no pack corpus to
- * judge, so it reports no violations; otherwise the shipped corpus is read
- * once and both the registration/closure gate and the graph gate run over it.
+ * An absent entry inventory is accepted only when the root carries no
+ * Closure-bearing skill or command router (an isolated fixture); a corpus
+ * that declares a Closure without its registry reports
+ * `taskpack.inventory.missing`. Otherwise the shipped corpus is read once and
+ * both the registration/closure gate and the graph gate run over it.
  * see docs/specs/architecture/task-pack-loading.md
  */
 export function lintShippedTaskPacks(skillsRoot: string): GateResult {
-  if (!existsSync(join(skillsRoot, ENTRY_INVENTORY_REL))) return { ok: true, violations: [] };
   const corpus = readShippedPackCorpus(skillsRoot);
+  if (!existsSync(join(skillsRoot, ENTRY_INVENTORY_REL)) && corpus.inventory.trim() === "") {
+    const hasPacks =
+      Object.values(corpus.skills).some(hasClosureLine) || Object.values(corpus.commands).some(hasClosureLine);
+    if (!hasPacks) return { ok: true, violations: [] };
+  }
   const violations: ValidationResult[] = [];
   violations.push(...lintTaskPacks(corpus).violations);
   violations.push(...lintShippedSkillGraph(corpus.skills, corpus.commands).violations);
