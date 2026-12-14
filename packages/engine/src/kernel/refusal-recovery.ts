@@ -27,11 +27,19 @@ export const RECOVERY_INTENTS = [
   "plan.status",
   "plan.unprotect-then-cleanup",
   "workflow.resume",
+  "workflow.close-recover",
   "worktree.commit-then-cleanup",
   "worktree.register-release",
   "worktree.release-then-cleanup",
   "worktree.unlock-then-cleanup",
   "worktree.verify-delivery",
+  "worktree.verify-terminal",
+  "usage.launch-directory",
+  "cleanup.terminal-guard",
+  "cleanup.git-checkout-detach",
+  "cleanup.git-merge",
+  "cleanup.git-branch",
+  "cleanup.git-recorded-head",
   "input.correct",
   "store.initialize",
   "store.activate",
@@ -48,12 +56,38 @@ export const RECOVERY_INTENTS = [
   "iteration.run",
   "issue-sync.resume",
   "sdd.context-repair",
+  "ledger.coverage-recover",
+  "sdd.check-context",
+  "env.run-origin",
+  "store.fresh-init",
+  "sdd.resume-ledger",
+  "sdd.settle-operation",
+  "review.run-range",
+  "plan.done-owning",
+  "store.backup",
+  "collab.plan-apply",
+  "sync.apply-run",
+  "collab.plan-apply-activate",
+  "collab.activate",
+  "remote.observe",
+  "collab.adopt",
+  "remote.bind",
+  "remote.observe-dispatch",
+  "remote.adopt-issue",
+  "remote.outbox-receipt",
+  "linear.fix-mstarc",
+  "sync.apply-adopt",
+  "sync.apply-take-run",
+  "pr.merge-gate",
+  "pr.review.post",
+  "linear.rebind-own-project",
   "harness.paths",
   "plan.run",
   "workflow.resume-recover",
   "session.run-recover",
   "worktree.cleanup",
   "review.prepare",
+  "review.prepare-recover",
 ] as const;
 
 export type RecoveryIntent = (typeof RECOVERY_INTENTS)[number];
@@ -142,6 +176,7 @@ export function recoveryOutcome(
     case "worktree.commit-then-cleanup":
     case "worktree.unlock-then-cleanup":
     case "worktree.verify-delivery":
+    case "worktree.verify-terminal":
     case "worktree.cleanup":
     case "review.prepare":
       return [from];
@@ -194,6 +229,11 @@ const DELIVERY_VIOLATIONS = [
   "worktree.delivery.repo-invalid",
   "worktree.delivery.test-command-invalid",
   "worktree.delivery.timeout",
+  "worktree.delivery.cancelled",
+  "worktree.delivery.cleanup-failed",
+  "worktree.delivery.checkout-failed",
+  "worktree.delivery.env-unresolved",
+  "worktree.delivery.options-invalid",
 ] as const;
 
 /** One shared guard registration, produced by one named precondition. */
@@ -258,6 +298,96 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // same scaffold with the corrected findings file.
   // see packages/commands/src/families/audit.impl.ts (executeAudit scaffold)
   sharedGuard("audit.scaffold.refused", "packages/commands/src/families/audit.impl.ts", "audit-findings", "audit.scaffold"),
+  // A cleanup blocker outside the planned retention reasons (for example the
+  // invocation's repository cannot resolve its main worktree): the repair is the
+  // same cleanup from the repository the message names.
+  // see packages/commands/src/families/process.ts (cleanupRefused)
+  sharedGuard("worktree.cleanup.refused", "packages/commands/src/families/process.ts", "cleanup-apply", "worktree.cleanup"),
+  // A review setup whose rollback could not prove its checkout safe to remove
+  // (the retained-resource clause names the unlock/remove steps): clear the
+  // residual, then rerun the same preparation.
+  // see packages/commands/src/families/process.ts (reviewSetupRollback)
+  sharedGuard("prreview.setup.rollback-incomplete", "packages/commands/src/families/process.ts", "review-setup", "review.prepare-recover"),
+  // A store written by a build whose schema this one does not compile: the
+  // refused store stays untouched and work continues on a fresh execution store.
+  // see packages/engine/src/kernel/store-db.ts (validateAppliedMigrations)
+  sharedGuard("store.schema-unsupported", "packages/engine/src/kernel/store-db.ts", "store-schema", "store.fresh-init"),
+  // A discard (and the public cleanup that maps to it) on a lifecycle that has
+  // not reached a terminal status: finish the lifecycle first, then retry.
+  // see packages/engine/src/domains/workflow/execution-discard.ts (discardRefusal)
+  sharedGuard("workflow.discard-not-terminal", "packages/engine/src/domains/workflow/execution-discard.ts", "discard-precondition", "workflow.close-recover"),
+  // The coverage read refused a symlinked, dangling or non-regular target; the
+  // repair is a structured engine re-read against the trusted retained ledger.
+  // see packages/engine/src/domains/workflow/execution-ledgers.ts (readLedgerBytes)
+  sharedGuard("execution-ledgers.target-untrusted", "packages/engine/src/domains/workflow/execution-ledgers.ts", "ledger-target", "ledger.coverage-recover"),
+  // The SDD context gate refused an action seam (an artifact target outside the
+  // plan's control sddDir, or an sddDir that canonicalizes outside the harness):
+  // the repair is the same check with the corrected context/target.
+  // see packages/commands/src/families/sdd.ts (check-context)
+  sharedGuard("sdd.check-context.refused", "packages/commands/src/families/sdd.ts", "sdd-context", "sdd.check-context"),
+  // The SDD child launch needs a run origin in the launcher environment: the
+  // structured repair publishes one from `mstar run origin --shell` and retries.
+  // see packages/commands/src/families/process.ts (sdd.exec)
+  sharedGuard("sdd.exec.run-origin-missing", "packages/commands/src/families/process.ts", "run-origin", "env.run-origin"),
+  // A progress ledger that exists but cannot be read: restore read access and
+  // rerun the same resume; the saved checkpoint is preserved.
+  // see packages/commands/src/families/process.ts (sdd resume)
+  sharedGuard("resume.ledger-unreadable", "packages/commands/src/families/process.ts", "ledger-read", "sdd.resume-ledger"),
+  // A started boundary while another operation is unsettled: settle the
+  // in-flight operation by its own identity, then resume can continue.
+  // see packages/engine/src/domains/workflow/run-resume.ts (resumeCheckpoint)
+  sharedGuard("resume.ambiguous-operation", "packages/engine/src/domains/workflow/run-resume.ts", "in-flight-operation", "sdd.settle-operation"),
+  // A recorded comparison whose ends share no history: choose a range whose two
+  // ends share history and rerun the same review run.
+  // see packages/commands/src/families/review.impl.ts (rangeUsable)
+  sharedGuard("review.run.unusable-range", "packages/commands/src/families/review.impl.ts", "review-range", "review.run-range"),
+  // A plan recorded Done in several terminal workflows: the replay must name
+  // the owning workflow explicitly.
+  // see packages/commands/src/families/execution-entries.ts (plan done replay)
+  sharedGuard("plan.done-ambiguous", "packages/commands/src/families/execution-entries.ts", "plan-ownership", "plan.done-owning"),
+  sharedGuard("collaboration.backup-incomplete", "packages/commands/src/families/store.ts", "backup", "store.backup"),
+  sharedGuard("collaboration.cutover-conflict", "packages/commands/src/families/store.ts", "cutover", "collab.plan-apply"),
+  sharedGuard("collaboration.cutover-not-quiescent", "packages/commands/src/families/store.ts", "cutover", "sync.apply-run"),
+  sharedGuard("collaboration.cutover-required", "packages/commands/src/families/store.ts", "cutover", "collab.plan-apply-activate"),
+  sharedGuard("collaboration.cutover-unconfirmed", "packages/commands/src/families/store.ts", "cutover", "collab.activate"),
+  sharedGuard("collaboration.observation-stale", "packages/commands/src/families/store-remote-outbox.ts", "observation", "remote.observe"),
+  sharedGuard("collaboration.stale-binding", "packages/commands/src/families/issue-sync.ts", "binding", "collab.adopt"),
+  sharedGuard("remote.denied", "packages/commands/src/families/store-remote-outbox.ts", "remote-authority", "remote.bind"),
+  sharedGuard("remote.dispatch-refused", "packages/commands/src/families/store-remote-outbox.ts", "remote-dispatch", "remote.observe-dispatch"),
+  sharedGuard("remote.input-invalid", "packages/commands/src/families/store-remote-outbox.ts", "remote-input", "remote.bind"),
+  sharedGuard("remote.intent-not-found", "packages/commands/src/families/store-remote-outbox.ts", "remote-intent", "remote.adopt-issue"),
+  sharedGuard("remote.operation-conflict", "packages/commands/src/families/store-remote-outbox.ts", "remote-operation", "remote.outbox-receipt"),
+  sharedGuard("remote.revoked", "packages/commands/src/families/store-remote-outbox.ts", "remote-operation", "remote.bind"),
+  sharedGuard("remote.scope-mismatch", "packages/commands/src/families/store-remote-outbox.ts", "remote-scope", "remote.bind"),
+  sharedGuard("linear.binding-incomplete", "packages/commands/src/families/issue-sync.ts", "provider-binding", "linear.fix-mstarc"),
+  sharedGuard("sync.illegal-transition", "packages/commands/src/families/issue-sync.ts", "sync-transition", "sync.apply-adopt"),
+  sharedGuard("sync.run-held", "packages/commands/src/families/issue-sync.ts", "sync-run", "sync.apply-take-run"),
+  sharedGuard("pr.merge-gate.unresolved", "packages/commands/src/families/pr.impl.ts", "merge-gate", "pr.merge-gate"),
+  sharedGuard("pr.review.post.wrong-target", "packages/commands/src/families/pr-review.impl.ts", "review-target", "pr.review.post"),
+  sharedGuard("linear.rebind-refused", "packages/engine/src/domains/collaboration/project.ts", "provider-rebind", "linear.rebind-own-project"),
+  sharedGuard("cleanup.refuse.active-lease", CLEANUP_SOURCE, "active-lease", "cleanup.terminal-guard"),
+  sharedGuard("cleanup.refuse.foreign-worktree", CLEANUP_SOURCE, "foreign-worktree", "cleanup.terminal-guard"),
+  sharedGuard("cleanup.refuse.foreign-branch", CLEANUP_SOURCE, "foreign-branch", "cleanup.terminal-guard"),
+  sharedGuard("cleanup.refuse.non-terminal", CLEANUP_SOURCE, "non-terminal", "cleanup.terminal-guard"),
+  sharedGuard("cleanup.refuse.open-pr-base", CLEANUP_SOURCE, "open-pr-base", "cleanup.terminal-guard"),
+  sharedGuard("cleanup.refuse.checked-out", CLEANUP_SOURCE, "checked-out", "cleanup.git-checkout-detach"),
+  sharedGuard("cleanup.refuse.unmerged", CLEANUP_SOURCE, "unmerged", "cleanup.git-merge"),
+  sharedGuard("cleanup.refuse.unreferenced-commit", CLEANUP_SOURCE, "unreferenced-commit", "cleanup.git-branch"),
+  sharedGuard("cleanup.refuse.operation-changed", CLEANUP_SOURCE, "operation-changed", "cleanup.git-recorded-head"),
+  {
+    // command.invalid-input is generic: the launch-directory guidance applies
+    // only when the refusal carries the producing cause marker.
+    // see packages/commands/src/families/launch-workspace.ts (launchDirectoryRefusal)
+    code: "command.invalid-input",
+    family: "shared-guard",
+    sources: ["packages/commands/src/families/launch-workspace.ts"],
+    recoveries: [{
+      producingContext: preconditionContext("launch-directory"),
+      intent: "usage.launch-directory",
+      admissibleContexts: [preconditionContext("launch-directory")],
+      requires: ["launch_directory"],
+    }],
+  },
 ];
 
 /*
@@ -280,6 +410,15 @@ export const REFUSAL_RECOVERIES: readonly RefusalRecoveryRegistration[] = [
     recoveries: stateIndependent("worktree.verify-delivery"),
     stateIndependent: true,
   })),
+  {
+    // Structurally non-repairable on this platform: guidance-only terminal action.
+    // see packages/engine/src/domains/workflow/delivery-check.ts (platform-unsupported)
+    code: "worktree.delivery.platform-unsupported",
+    family: "delivery-check",
+    sources: [DELIVERY_SOURCE],
+    recoveries: stateIndependent("worktree.verify-terminal"),
+    stateIndependent: true,
+  },
   {
     // A plan write is admitted only on a running lifecycle; the repair follows
     // the observed state. `details.status` carries it.

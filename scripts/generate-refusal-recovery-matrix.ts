@@ -20,15 +20,22 @@
  * Run: `bun run matrix:refusal-recovery` (`--json` for the machine form).
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ensureCollaborationAuthority, mutateExecutionWorkflow } from "../packages/engine/src/application/index.js";
-import { DatabaseSync } from "node:sqlite";
-import { initializeStore, storeDbPath, type ExecutionToken, type StoreContext } from "../packages/engine/src/kernel/index.js";
+import {
+  initializeStore, initializeStoreFixtureWithSchema, MIGRATIONS, type ExecutionToken, type StoreContext,
+} from "../packages/engine/src/kernel/index.js";
 import { bindExecutionSession, createExecutionWorkflow, readExecutionState } from "../packages/engine/src/domains/workflow/index.js";
 import { REFUSAL_RECOVERIES, recoveryFor } from "../packages/engine/src/kernel/refusal-recovery.js";
-import { recoveryArgv } from "../packages/commands/src/refusal-recovery.js";
+import { providerGuardDrivers } from "./fixtures/refusal-recovery/providers.js";
+import { deliveryGuardDrivers } from "./fixtures/refusal-recovery/delivery.js";
+import { cleanupGuardDrivers } from "./fixtures/refusal-recovery/cleanup.js";
+import { launchDirectoryRefusal } from "../packages/commands/src/families/launch-workspace.js";
+import { discardExecutionWorkflow } from "../packages/engine/src/domains/workflow/execution-discard.js";
+import { recoveryAction, recoveryArgv, type RecoveryAction } from "../packages/commands/src/refusal-recovery.js";
+import { executeWorkflowNoteCoverage } from "../packages/commands/src/families/execution-ledgers.js";
 import { writeFixtureRepoId } from "../packages/cli/test/harness";
 // @ts-expect-error -- untyped .mjs test support, resolved at runtime by bun.
 import { planFrontMatter } from "../packages/cli/test/support/plan-frontmatter.mjs";
@@ -41,7 +48,7 @@ const COORDINATOR = "matrix-coordinator";
 const REPAIRABLE_STATES = ["running", "paused", "failed", "stopped"] as const;
 const STARTED_AT = "2026-09-27T00:00:00.000Z";
 
-type Envelope = {
+export type Envelope = {
   status: string;
   code: string;
   message?: string;
@@ -71,7 +78,9 @@ function cliEnv(extra: Record<string, string> = {}): Record<string, string> {
     if (value === undefined || SCRUBBED.includes(key)) continue;
     env[key] = value;
   }
-  return { ...env, ...GIT_ENV, ...extra };
+  // The child shares the process's home resolution so an in-process fixture
+  // authority and the spawned CLI always address the same collaboration store.
+  return { ...env, HOME: homedir(), ...GIT_ENV, ...extra };
 }
 
 function git(args: readonly string[], cwd: string): string {
@@ -95,7 +104,7 @@ function cli(args: readonly string[], cwd: string, extraEnv: Record<string, stri
   }
 }
 
-type Fixture = Readonly<{ root: string; harness: string; context: StoreContext; scratch: string; workflowId: string }>;
+export type Fixture = Readonly<{ root: string; harness: string; context: StoreContext; scratch: string; workflowId: string }>;
 
 async function fixture(): Promise<Fixture> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "mstar-matrix-")));
@@ -234,20 +243,29 @@ async function seedProtectiveRow(state: Fixture, workflowId: string, status: "ru
   });
 }
 
-/** Mark one stored plan row Done, so a Done row can own a checkout (the store is the only authority). */
-function markRowDone(state: Fixture, planId: string): void {
-  const db = new DatabaseSync(storeDbPath(state.context));
-  try {
-    const row = db.prepare("select state_json from execution_plans where workflow_id = ? and plan_id = ?")
-      .get(state.workflowId, planId) as { state_json?: unknown } | undefined;
-    if (row === undefined || typeof row.state_json !== "string") throw new Error(`matrix: no stored plan row ${state.workflowId}/${planId}`);
-    const stored: unknown = JSON.parse(row.state_json);
-    if (stored === null || typeof stored !== "object" || Array.isArray(stored)) throw new Error("matrix: the stored plan row is not an object");
-    db.prepare("update execution_plans set state_json = ? where workflow_id = ? and plan_id = ?")
-      .run(JSON.stringify({ ...stored, status: "Done" }), state.workflowId, planId);
-  } finally {
-    db.close();
-  }
+/** Complete the fixture's plan row through the legal public path (QC + PM acceptance evidence, progress, plan done). */
+function completePlanLegally(state: Fixture, operationSuffix = "legal"): void {
+  const reviewDir = join(state.harness, "sdd", PLAN_ID, "review");
+  mkdirSync(reviewDir, { recursive: true });
+  const qcReport = join(reviewDir, "qc1.md");
+  const qcConsolidated = join(reviewDir, "qc.md");
+  const acceptance = join(state.harness, "sdd", PLAN_ID, "acceptance.md");
+  writeFileSync(qcReport, "# QC 1\ndecision: Approve\n");
+  writeFileSync(qcConsolidated, "# QC consolidated\ndecision: Approve\n");
+  writeFileSync(acceptance, "# PM acceptance\nverdict: pass\n");
+  const head = git(["rev-parse", "HEAD"], state.root);
+  const completion = join(state.scratch, `completion-${operationSuffix}.json`);
+  writeFileSync(completion, JSON.stringify({
+    source_sha: head, review_base: head, review_head: head,
+    qc: { decision: "Approve", reports: [qcReport], consolidated: qcConsolidated },
+    acceptance: { gate: "pm-acceptance", decision: "pass", report: acceptance },
+  }));
+  const progressed = cli(["plan", "progress", "--workflow", state.workflowId, "--plan", PLAN_ID,
+    "--progress", JSON.stringify({ status: "InProgress", summary: "matrix", evidence_paths: [qcReport] }),
+    "--operation", `matrix-progress-${operationSuffix}`, "--session-id", COORDINATOR, "--harness", state.harness], state.root);
+  if (progressed.status !== "ok") throw new Error(`matrix: legal plan progress refused: ${progressed.code}`);
+  const done = cli(["plan", "done", "--plan", PLAN_ID, "--file", completion, "--harness", state.harness], state.root);
+  if (done.status !== "ok") throw new Error(`matrix: legal plan done refused: ${done.code}`);
 }
 
 function decisions(answered: Envelope): string[] {
@@ -274,19 +292,19 @@ function holes(state: Fixture, extra: Record<string, string> = {}): Record<strin
   };
 }
 
-type Observation = Readonly<{
+export type Observation = Readonly<{
   /** The envelope that carries the covered code. */
   carrier: Envelope;
   /** True when the covered code was observed where it is published. */
   seen: boolean;
   facts: Record<string, string>;
   /** True when the producing condition is gone after the registered steps ran. */
-  cleared: () => boolean;
+  cleared: (env?: Record<string, string>) => boolean | Promise<boolean>;
   /** Identity a published step runs under, when the repair addresses the caller. */
   env?: Record<string, string>;
 }>;
 
-type Driver = (state: Fixture) => Promise<Observation>;
+export type Driver = (state: Fixture) => Promise<Observation>;
 
 /** A checkout the selected workflow records, and then releases, so it is a cleanup candidate. */
 function candidateCheckout(state: Fixture, name: string): string {
@@ -325,14 +343,19 @@ function decisionDriver(setUp: (state: Fixture) => Promise<Record<string, string
 /** A plan write refused by the observed lifecycle state. */
 function planWriteDriver(status: "paused" | "failed" | "stopped" | "completed"): Driver {
   return async (state) => {
-    // A completed close requires every row Done; the fixture writes that fact
-    // directly because the store is the only authority for a row's status.
-    if (status === "completed") markRowDone(state, PLAN_ID);
+    // A completed close requires every row Done; complete it through the legal path.
+    if (status === "completed") completePlanLegally(state, "completed");
     await toLifecycle(state, status);
     const carrier = cli(["plan", "progress", "--workflow", state.workflowId, "--plan", PLAN_ID,
       "--progress", JSON.stringify({ status: "InProgress", summary: "matrix", evidence_paths: [] }),
       "--session-id", COORDINATOR, "--harness", state.harness], state.root);
-    return { carrier, seen: carrier.code === "coordination.workflow-not-running", facts: holes(state), cleared: () => true };
+    return {
+      carrier, seen: carrier.code === "coordination.workflow-not-running", facts: holes(state),
+      // Observable: after the published resume, the same plan write is admitted.
+      cleared: status === "completed" ? () => false : () => cli(["plan", "progress", "--workflow", state.workflowId, "--plan", PLAN_ID,
+        "--progress", JSON.stringify({ status: "InProgress", summary: "matrix recheck", evidence_paths: [] }),
+        "--operation", `matrix-recheck-${status}`, "--session-id", COORDINATOR, "--harness", state.harness], state.root).status === "ok",
+    };
   };
 }
 
@@ -353,13 +376,15 @@ function deliveryDrivers(): Readonly<Record<string, Readonly<Record<string, Driv
     drivers[code] = {
       [state]: async (fixtureState) => {
         const carrier = cli(["worktree", "verify", "--delivery-check", JSON.stringify(deliveryInput(code, fixtureState)), "--harness", fixtureState.harness], fixtureState.root);
+        const corrected = JSON.stringify(deliveryInput("fix", fixtureState, code));
         return {
           carrier,
           seen: carrier.code === code,
           // The refusal's own `details.violations[].fix` names the correction; the
           // fixture resubmits exactly that, with the row's operands restored.
-          facts: holes(fixtureState, { "<json>": JSON.stringify(deliveryInput("fix", fixtureState, code)) }),
-          cleared: () => true,
+          facts: holes(fixtureState, { "<json>": corrected }),
+          // Observable: the corrected input is accepted by the same check.
+          cleared: () => cli(["worktree", "verify", "--delivery-check", corrected, "--harness", fixtureState.harness], fixtureState.root).status === "ok",
         };
       },
     };
@@ -397,15 +422,19 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       const recorded = cli(["worktree", "register", "--workflow", state.workflowId, "--path", checkout,
         "--purpose", "validation", "--reason", "matrix held checkout", "--session-id", COORDINATOR, "--harness", state.harness], state.root);
       if (recorded.status !== "ok") throw new Error(`matrix: the held checkout was not recorded: ${recorded.code}`);
-      // A close needs every row Done; the delivered row is what a held-checkout
-      // refusal is about, so the fixture records it Done first.
-      markRowDone(state, PLAN_ID);
+      // A close needs every row Done; complete it through the legal path.
+      completePlanLegally(state, "held-checkout");
       const carrier = cli(["workflow", "close", "--workflow", state.workflowId, "--session-id", COORDINATOR, "--harness", state.harness], state.root);
       return {
         carrier,
         seen: carrier.code === "coordination.invalid-transition" && Array.isArray(carrier.details?.active_checkout_paths),
         facts: holes(state, { "<path>": checkout }),
-        cleared: () => true,
+        // Observable: after the published release and close, the workflow left the active set.
+        cleared: () => {
+          const read = cli(["status", "validate", "--harness", state.harness], state.root);
+          const workflows = (read.data?.workflows ?? []) as Array<{ id: string }>;
+          return read.status === "ok" && !workflows.some((one) => one.id === state.workflowId);
+        },
       };
     },
   },
@@ -492,7 +521,11 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       writeFileSync(planFile, planFrontMatter("plan-quality", "# Quality plan\n\nbody\n"));
       return {
         carrier, seen: carrier.code === "plan.run-quality",
-        facts: { "<plan-file>": planFile, "<harness>": state.harness },
+        facts: {
+          "<plan-file>": planFile, "<harness>": state.harness,
+          "<working-branch>": "feature/matrix", "<branch-base>": "main", "<branch-target>": "main",
+          "<operation-id>": "matrix-quality-retry", "<session-id>": COORDINATOR,
+        },
         cleared: () => cli(["plan", "status", "--workflow", "plan-quality", "--plan", "plan-quality", "--harness", state.harness], state.root).status === "ok",
       };
     },
@@ -510,7 +543,7 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
         carrier, seen: carrier.code === "iteration.run.anchor-missing",
         facts: {
           "<absolute-compass.json>": compass, "<branch-base>": "main", "<branch-target>": "main",
-          "<operation-id>": "matrix-iteration-op", "<harness>": state.harness,
+          "<operation-id>": "matrix-iteration-op", "<harness>": state.harness, "<session-id>": COORDINATOR,
         },
         cleared: () => cli(["iteration", "status", "--iteration", "matrix-iteration", "--harness", state.harness], state.root).status === "ok",
       };
@@ -582,6 +615,422 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       };
     },
   },
+  "worktree.cleanup.refused": {
+    "cleanup-apply": async (state) => {
+      const carrier = cli(["worktree", "cleanup", "--workflow", state.workflowId, "--harness", state.harness], state.scratch);
+      return {
+        carrier, seen: carrier.code === "worktree.cleanup.refused",
+        facts: { "<workflow-id>": state.workflowId, "<harness>": state.harness },
+        cleared: () => cli(["worktree", "cleanup", "--workflow", state.workflowId, "--harness", state.harness], state.root).status === "ok",
+      };
+    },
+  },
+  "prreview.setup.rollback-incomplete": {
+    "review-setup": async (state) => {
+      // A second commit gives the commit-mode review a non-empty changeset.
+      writeFileSync(join(state.root, "review-change.txt"), "change\n");
+      git(["add", "-A"], state.root);
+      git(["commit", "-q", "-m", "review change"], state.root);
+      const head = git(["rev-parse", "HEAD"], state.root);
+      // The post-checkout hook locks the created review checkout, so the setup's
+      // rollback cannot prove it safe to remove and retains it.
+      const hook = join(state.root, ".git", "hooks", "post-checkout");
+      mkdirSync(join(state.root, ".git", "hooks"), { recursive: true });
+      writeFileSync(hook, "#!/bin/sh\ntop=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0\ncase \"$top\" in *review-wt*) git worktree lock \"$top\" --reason fixture-lock >/dev/null 2>&1 || true ;; esac\nexit 0\n");
+      chmodSync(hook, 0o755);
+      const worktree = join(state.root, "review-wt");
+      // A directory at the sidecar path makes the post-add sidecar open fail.
+      mkdirSync(join(state.root, ".review-wt.prreview.json"));
+      const carrier = cli(["review", "prepare", "--path", worktree, "--commit", head], state.root);
+      // The operator clears the unrelated blocker before the published cleanup/retry.
+      rmSync(join(state.root, ".review-wt.prreview.json"), { recursive: true, force: true });
+      return {
+        carrier, seen: carrier.code === "prreview.setup.rollback-incomplete",
+        facts: { "<repo-root>": state.root, "<worktree-path>": worktree, "<commit>": head },
+        cleared: () => existsSync(worktree) && existsSync(join(state.root, ".review-wt.prreview.json")),
+      };
+    },
+  },
+  "store.schema-unsupported": {
+    "store-schema": async (state) => {
+      // A real store published through the schema creator with one declared
+      // future migration: this build does not compile that version.
+      const futureHarness = join(state.root, "future-harness");
+      mkdirSync(futureHarness, { recursive: true });
+      const highest = Math.max(...MIGRATIONS.map((migration) => migration.version));
+      await initializeStoreFixtureWithSchema({ harnessDir: futureHarness }, [
+        ...MIGRATIONS,
+        { version: highest + 1, name: "fixture-future-build", sql: "create table fixture_future_build(marker text)" },
+      ]);
+      const carrier = cli(["status", "validate", "--harness", futureHarness], state.root);
+      // The repair preserves the refused store and initializes a fresh execution
+      // store in a fresh checkout of the same repository (its own .mstarc identity).
+      const freshRoot = join(state.scratch, "fresh-repo");
+      mkdirSync(freshRoot, { recursive: true });
+      git(["init", "-q", "-b", "main"], freshRoot);
+      writeFixtureRepoId(freshRoot);
+      const freshHarness = join(freshRoot, ".mstar");
+      mkdirSync(join(freshHarness, "plans"), { recursive: true });
+      return {
+        carrier, seen: carrier.code === "store.schema-unsupported",
+        facts: { "<new-harness>": freshHarness },
+        cleared: () => cli(["status", "validate", "--harness", freshHarness], state.root).status === "ok",
+      };
+    },
+  },
+  "workflow.discard-not-terminal": {
+    "discard-precondition": async (state) => {
+      // A legal completion: QC + PM acceptance evidence, the row moved to
+      // InProgress, then plan done records the row Done (no row SQL edits).
+      const reviewDir = join(state.harness, "sdd", PLAN_ID, "review");
+      mkdirSync(reviewDir, { recursive: true });
+      const qcReport = join(reviewDir, "qc1.md");
+      const qcConsolidated = join(reviewDir, "qc.md");
+      const acceptance = join(state.harness, "sdd", PLAN_ID, "acceptance.md");
+      writeFileSync(qcReport, "# QC 1\ndecision: Approve\n");
+      writeFileSync(qcConsolidated, "# QC consolidated\ndecision: Approve\n");
+      writeFileSync(acceptance, "# PM acceptance\nverdict: pass\n");
+      const progressed = cli([
+        "plan", "progress", "--workflow", state.workflowId, "--plan", PLAN_ID,
+        "--progress", JSON.stringify({ status: "InProgress", summary: "matrix", evidence_paths: [qcReport] }),
+        "--operation", "matrix-progress", "--harness", state.harness,
+      ], state.root);
+      if (progressed.status !== "ok") throw new Error(`matrix: plan progress refused: ${progressed.code}`);
+      const head = git(["rev-parse", "HEAD"], state.root);
+      const completion = join(state.scratch, "completion.json");
+      writeFileSync(completion, JSON.stringify({
+        source_sha: head, review_base: head, review_head: head,
+        qc: { decision: "Approve", reports: [qcReport], consolidated: qcConsolidated },
+        acceptance: { gate: "pm-acceptance", decision: "pass", report: acceptance },
+      }));
+      const done = cli(["plan", "done", "--plan", PLAN_ID, "--file", completion, "--harness", state.harness], state.root);
+      if (done.status !== "ok") throw new Error(`matrix: plan done refused: ${done.code}`);
+      // The engine-level public discard API refuses a non-terminal lifecycle.
+      const caller = { sessionId: COORDINATOR, role: "coordinator" as const, workflowId: state.workflowId, planId: null };
+      let carrier: Envelope = { status: "ok", code: "unexpected" };
+      try {
+        await discardExecutionWorkflow({ ...state.context, caller }, {
+          workflowId: state.workflowId, reason: "matrix discard", operationId: "matrix-discard",
+        });
+      } catch (error) {
+        const refusal = error as { code?: unknown; message?: unknown; details?: unknown };
+        carrier = {
+          status: "refused",
+          code: typeof refusal.code === "string" ? refusal.code : "unknown",
+          message: typeof refusal.message === "string" ? refusal.message : String(error),
+          ...(refusal.details !== null && typeof refusal.details === "object"
+            ? { details: refusal.details as Record<string, unknown> } : {}),
+        };
+      }
+      return {
+        carrier, seen: carrier.code === "workflow.discard-not-terminal",
+        facts: { "<workflow-id>": state.workflowId, "<text>": "matrix finish", "<harness>": state.harness, "<session-id>": COORDINATOR },
+        cleared: () => {
+          const read = cli(["status", "validate", "--harness", state.harness], state.root);
+          const workflows = (read.data?.workflows ?? []) as Array<{ id: string }>;
+          return read.status === "ok" && !workflows.some((one) => one.id === state.workflowId);
+        },
+      };
+    },
+  },
+  "execution-ledgers.target-untrusted": {
+    "ledger-target": async (state) => {
+      const outside = join(state.scratch, "outside.jsonl");
+      writeFileSync(outside, "{\"text\":\"outside\"}\n");
+      const link = join(state.scratch, "linked.jsonl");
+      symlinkSync(outside, link);
+      const carrier = await executeWorkflowNoteCoverage(
+        { workflow: state.workflowId, file: link, harness: state.harness },
+        { cwd: state.root } as never,
+      ) as unknown as Envelope;
+      const trusted = join(state.scratch, "trusted.jsonl");
+      writeFileSync(trusted, "");
+      return {
+        carrier, seen: carrier.code === "execution-ledgers.target-untrusted",
+        facts: { "<workflow-id>": state.workflowId, "<file>": trusted, "<harness>": state.harness },
+        cleared: async () => {
+          const again = await executeWorkflowNoteCoverage(
+            { workflow: state.workflowId, file: trusted, harness: state.harness },
+            { cwd: state.root } as never,
+          ) as unknown as Envelope;
+          return again.status === "ok";
+        },
+      };
+    },
+  },
+  "sdd.check-context.refused": {
+    "sdd-context": async (state) => {
+      // The feature worktree the context names, on the registered working branch.
+      const featurePath = join(state.scratch, "feature-wt");
+      git(["worktree", "add", "-q", "-b", "feature/matrix", featurePath], state.root);
+      const featureRoot = realpathSync(featurePath);
+      const sddDir = join(state.harness, "sdd", PLAN_ID);
+      mkdirSync(join(state.harness, "sdd"), { recursive: true });
+      const outside = join(state.scratch, "sdd-outside");
+      mkdirSync(outside, { recursive: true });
+      // Fixture one: a declared sddDir that canonicalizes outside the harness.
+      const escapeCtx = join(outside, "escape-context.json");
+      writeFileSync(escapeCtx, JSON.stringify({
+        planId: PLAN_ID, controlHarnessRoot: state.harness, featureCwd: featureRoot,
+        workingBranch: "feature/matrix", planFile: join(state.harness, "plans", `${PLAN_ID}.md`), sddDir: outside,
+      }));
+      const escape = cli(["sdd", "check-context", "--context", escapeCtx, "--kind", "source"], featureRoot);
+      // Fixture two: a real sddDir inside the harness, with an artifact target outside it.
+      mkdirSync(sddDir, { recursive: true });
+      const contextFile = join(state.scratch, "valid-context.json");
+      writeFileSync(contextFile, JSON.stringify({
+        planId: PLAN_ID, controlHarnessRoot: state.harness, featureCwd: featureRoot,
+        workingBranch: "feature/matrix", planFile: join(state.harness, "plans", `${PLAN_ID}.md`), sddDir,
+      }));
+      const artifactOutside = join(outside, "artifact.md");
+      const carrier = cli(["sdd", "check-context", "--context", contextFile, "--kind", "artifact", "--target", artifactOutside], featureRoot);
+      const trustedTarget = join(sddDir, "artifact.md");
+      return {
+        carrier,
+        seen: carrier.code === "sdd.check-context.refused"
+          && carrier.message?.includes("sdd.context.artifact-outside-plan") === true
+          && escape.code === "sdd.check-context.refused"
+          && escape.message?.includes("sdd.context.sdd-dir-escape") === true,
+        facts: { "<context>": contextFile, "<kind>": "artifact", "<target>": trustedTarget },
+        cleared: () => cli(["sdd", "check-context", "--context", contextFile, "--kind", "artifact", "--target", trustedTarget], featureRoot).status === "ok",
+      };
+    },
+  },
+  "sdd.exec.run-origin-missing": {
+    "run-origin": async (state) => {
+      const featurePath = join(state.scratch, "exec-feature-wt");
+      git(["worktree", "add", "-q", "-b", "feature/matrix", featurePath], state.root);
+      const featureRoot = realpathSync(featurePath);
+      const sddDir = join(state.harness, "sdd", PLAN_ID);
+      mkdirSync(sddDir, { recursive: true });
+      const context = join(sddDir, "context.json");
+      writeFileSync(context, JSON.stringify({
+        planId: PLAN_ID, controlHarnessRoot: state.harness, featureCwd: featureRoot,
+        workingBranch: "feature/matrix", planFile: join(state.harness, "plans", `${PLAN_ID}.md`), sddDir,
+      }));
+      const launch = () => cli(["sdd", "exec", "--context", context, "--", process.execPath, "-e", "process.exit(0)"], featureRoot);
+      const carrier = launch();
+      return {
+        carrier, seen: carrier.code === "sdd.exec.run-origin-missing",
+        facts: {}, env: {},
+        cleared: (env?: Record<string, string>) => {
+          const origin = env?.MSTAR_RUN_ORIGIN;
+          if (origin === undefined || origin === "") return false;
+          return cli(["sdd", "exec", "--context", context, "--", process.execPath, "-e", "process.exit(0)"], featureRoot,
+            { MSTAR_RUN_ORIGIN: origin }).status === "ok";
+        },
+      };
+    },
+  },
+  "resume.ledger-unreadable": {
+    "ledger-read": async (state) => {
+      const featurePath = join(state.scratch, "resume-feature-wt");
+      git(["worktree", "add", "-q", "-b", "feature/matrix", featurePath], state.root);
+      const featureRoot = realpathSync(featurePath);
+      const sddDir = join(state.harness, "sdd", PLAN_ID);
+      mkdirSync(sddDir, { recursive: true });
+      const context = join(sddDir, "context.json");
+      writeFileSync(context, JSON.stringify({
+        planId: PLAN_ID, controlHarnessRoot: state.harness, featureCwd: featureRoot,
+        workingBranch: "feature/matrix", planFile: join(state.harness, "plans", `${PLAN_ID}.md`), sddDir,
+      }));
+      const progress = join(sddDir, "progress.md");
+      writeFileSync(progress, "");
+      chmodSync(progress, 0o000);
+      const carrier = cli(["sdd", "resume", "--context", context], featureRoot);
+      return {
+        carrier, seen: carrier.code === "resume.ledger-unreadable",
+        facts: { "<progress>": progress, "<context>": context },
+        cleared: () => cli(["sdd", "resume", "--context", context], featureRoot).status === "ok",
+      };
+    },
+  },
+  "resume.ambiguous-operation": {
+    "in-flight-operation": async (state) => {
+      const featurePath = join(state.scratch, "ambiguous-feature-wt");
+      git(["worktree", "add", "-q", "-b", "feature/matrix", featurePath], state.root);
+      const featureRoot = realpathSync(featurePath);
+      const sddDir = join(state.harness, "sdd", PLAN_ID);
+      mkdirSync(sddDir, { recursive: true });
+      const planFile = join(state.harness, "plans", `${PLAN_ID}.md`);
+      // Task sections the checkpoint/resume read.
+      writeFileSync(planFile, planFrontMatter(PLAN_ID, "## Task 1: first\n\n- one\n\n## Task 2: second\n\n- two\n"));
+      const context = join(sddDir, "context.json");
+      writeFileSync(context, JSON.stringify({
+        planId: PLAN_ID, controlHarnessRoot: state.harness, featureCwd: featureRoot,
+        workingBranch: "feature/matrix", planFile, sddDir,
+      }));
+      writeFileSync(join(sddDir, "progress.md"), "Task 1: pending\n");
+      const first = cli(["sdd", "checkpoint", "--context", context, "--phase", "started"], featureRoot);
+      if (first.status !== "ok") throw new Error(`matrix: the first checkpoint refused: ${first.code}`);
+      const operation = (first.data?.checkpoint as { operation?: { id?: string; task?: number } } | undefined)?.operation;
+      if (operation?.id === undefined || operation.task === undefined) throw new Error("matrix: no started operation recorded");
+      const carrier = cli(["sdd", "checkpoint", "--context", context, "--phase", "started"], featureRoot);
+      return {
+        carrier, seen: carrier.code === "resume.ambiguous-operation",
+        facts: { "<context>": context, "<task>": String(operation.task), "<operation-id>": operation.id },
+        cleared: () => cli(["sdd", "resume", "--context", context], featureRoot).status === "ok",
+      };
+    },
+  },
+  "review.run.unusable-range": {
+    "review-range": async (state) => {
+      // An orphan branch shares no ancestor with main: both ends resolve, but
+      // the three-dot comparison has no basis.
+      const root = state.root;
+      git(["checkout", "-q", "--orphan", "docs-only"], root);
+      writeFileSync(join(root, "docs.md"), "docs\n");
+      git(["add", "-A"], root);
+      git(["commit", "-q", "-m", "docs"], root);
+      git(["checkout", "-q", "main"], root);
+      const diffFile = join(state.scratch, "changes.diff");
+      writeFileSync(diffFile, "diff --git a/x b/x\n");
+      const reviewsDir = join(state.scratch, "review-runs");
+      const carrier = cli(["review", "run", "--target", "diff:main..docs-only", "--diff-file", diffFile, "--reviews-dir", reviewsDir], root);
+      return {
+        carrier, seen: carrier.code === "review.run.unusable-range",
+        facts: { "<target>": "diff:main..main", "<diff-file>": diffFile, "<reviews-dir>": reviewsDir },
+        cleared: () => existsSync(reviewsDir),
+      };
+    },
+  },
+  "plan.done-ambiguous": {
+    "plan-ownership": async (state) => {
+      const root = state.root;
+      const head = git(["rev-parse", "HEAD"], root);
+      // Legal completion evidence for the plan workflow.
+      const reviewDir = join(state.harness, "sdd", PLAN_ID, "review");
+      mkdirSync(reviewDir, { recursive: true });
+      const qcReport = join(reviewDir, "qc1.md");
+      const qcConsolidated = join(reviewDir, "qc.md");
+      const acceptance = join(state.harness, "sdd", PLAN_ID, "acceptance.md");
+      writeFileSync(qcReport, "# QC 1\ndecision: Approve\n");
+      writeFileSync(qcConsolidated, "# QC consolidated\ndecision: Approve\n");
+      writeFileSync(acceptance, "# PM acceptance\nverdict: pass\n");
+      const completion = join(state.scratch, "completion.json");
+      writeFileSync(completion, JSON.stringify({
+        source_sha: head, review_base: head, review_head: head,
+        qc: { decision: "Approve", reports: [qcReport], consolidated: qcConsolidated },
+        acceptance: { gate: "pm-acceptance", decision: "pass", report: acceptance },
+      }));
+      const mustOk = (args: readonly string[], cwd = root, label = args[0]!) => {
+        const result = cli(args, cwd);
+        if (result.status !== "ok") throw new Error(`matrix: ${label} refused: ${result.code}: ${result.message ?? ""}`);
+        return result;
+      };
+      mustOk(["plan", "progress", "--workflow", state.workflowId, "--plan", PLAN_ID,
+        "--progress", JSON.stringify({ status: "InProgress", summary: "matrix", evidence_paths: [qcReport] }),
+        "--operation", "matrix-ownership-progress", "--harness", state.harness], root, "progress 1");
+      mustOk(["plan", "done", "--plan", PLAN_ID, "--file", completion, "--harness", state.harness], root, "plan done 1");
+      mustOk(["workflow", "close", "--workflow", state.workflowId, "--reason", "matrix owner one", "--session-id", COORDINATOR, "--harness", state.harness], root, "close 1");
+      // Second owner: an iteration whose compass lists the same plan.
+      const compassDir = join(state.harness, "iterations", "it-done");
+      mkdirSync(compassDir, { recursive: true });
+      const compass = join(compassDir, "delivery-compass.md");
+      writeFileSync(compass, "---\niteration_id: it-done\nstart_date: 2026-09-22\nstatus: active\niteration_base_branch: main\ntarget_branch: main\nplans: [" + PLAN_ID + "]\npr_merge_policy: reviewed-auto\n---\n\n# it-done\n");
+      mustOk(["iteration", "run", "--compass", compass, "--operation", "it-op", "--harness", state.harness, "--session-id", COORDINATOR], root, "iteration run");
+      mustOk(["workflow", "resume", "--workflow", "it-done", "--operation", "it-resume-op", "--harness", state.harness], root, "iteration resume");
+      // Feature and detached delivery worktrees for the iteration route.
+      const featureWt = join(state.scratch, "it-feature-wt");
+      git(["worktree", "add", "-q", "-b", "feature/it-done", featureWt], root);
+      const featureRoot = realpathSync(featureWt);
+      mustOk(["plan", "prepare", "--workflow", "it-done", "--plan", PLAN_ID, "--worktree-path", featureRoot,
+        "--working-branch", "feature/it-done", "--operation", "it-prepare", "--harness", state.harness], root, "iteration prepare");
+      mustOk(["plan", "progress", "--workflow", "it-done", "--plan", PLAN_ID,
+        "--progress", JSON.stringify({ status: "InProgress", summary: "matrix", evidence_paths: [qcReport] }),
+        "--operation", "it-progress", "--harness", state.harness], root, "iteration progress");
+      const deliveryWt = join(state.scratch, "it-delivery-wt");
+      git(["worktree", "add", "-q", "--detach", deliveryWt, "main"], root);
+      const deliveryRoot = realpathSync(deliveryWt);
+      mustOk(["worktree", "register", "--workflow", "it-done", "--path", deliveryRoot, "--delivery", "--reason", "delivery checkout", "--harness", state.harness], root, "delivery register");
+      const base = git(["rev-parse", "HEAD"], deliveryRoot);
+      // Real change on the feature branch, then a real serial merge in the delivery checkout.
+      git(["config", "user.email", "matrix@example.invalid"], featureRoot);
+      git(["config", "user.name", "Matrix Fixture"], featureRoot);
+      writeFileSync(join(featureRoot, "it-change.txt"), "iteration change\n");
+      git(["add", "-A"], featureRoot);
+      git(["commit", "-q", "-m", "iteration change"], featureRoot);
+      git(["config", "user.email", "matrix@example.invalid"], deliveryRoot);
+      git(["config", "user.name", "Matrix Fixture"], deliveryRoot);
+      git(["merge", "-q", "--no-ff", "feature/it-done", "-m", "serial layer merge"], deliveryRoot);
+      const result = git(["rev-parse", "HEAD"], deliveryRoot);
+      const featureHead = git(["rev-parse", "HEAD"], featureRoot);
+      git(["update-ref", "refs/heads/iteration-stack/it-done/s1", result], deliveryRoot);
+      git(["merge", "-q", "--ff-only", result], root);
+      const completion2 = join(state.scratch, "completion2.json");
+      writeFileSync(completion2, JSON.stringify({
+        source_sha: featureHead, review_base: base, review_head: featureHead,
+        qc: { decision: "Approve", reports: [qcReport], consolidated: qcConsolidated },
+        acceptance: { gate: "pm-acceptance", decision: "pass", report: acceptance },
+      }));
+      mustOk(["plan", "done", "--workflow", "it-done", "--plan", PLAN_ID, "--file", completion2,
+        "--delivery-base-sha", base, "--delivery-result-sha", result, "--delivery-layer-ref", "iteration-stack/it-done/s1",
+        "--harness", state.harness, "--session-id", COORDINATOR], root, "iteration plan done");
+      mustOk(["workflow", "close", "--workflow", "it-done", "--reason", "matrix owner two", "--session-id", COORDINATOR, "--harness", state.harness], root, "close 2");
+      const carrier = cli(["plan", "done", "--plan", PLAN_ID, "--file", completion2, "--harness", state.harness], root);
+      return {
+        carrier, seen: carrier.code === "plan.done-ambiguous",
+        facts: {
+          "<plan-id>": PLAN_ID, "<workflow-id>": state.workflowId,
+          "<completion-file>": completion, "<harness>": state.harness, "<session-id>": COORDINATOR,
+        },
+        cleared: () => cli(["plan", "done", "--plan", PLAN_ID, "--workflow", state.workflowId, "--file", completion, "--harness", state.harness], root).status === "ok",
+      };
+    },
+  },
+  "linear.rebind-refused": {
+    "provider-rebind": async (state) => {
+      // An isolated mirror checkout with an enabled linear block and its own store.
+      const base = realpathSync(mkdtempSync(join(state.scratch, "rebind-")));
+      const repo = join(base, "repo");
+      mkdirSync(repo, { recursive: true });
+      git(["init", "-q", "-b", "main"], repo);
+      git(["config", "user.name", "Matrix Fixture"], repo);
+      git(["config", "user.email", "matrix@example.invalid"], repo);
+      git(["remote", "add", "origin", `https://github.com/acme/rebind-${Math.random().toString(36).slice(2, 8)}.git`], repo);
+      writeFileSync(join(repo, ".mstarc"), "[linear]\nenabled=true\nmode=mirror\nworkspace=acme\nteam=ENG\n[collaboration]\nmode=mirror\n");
+      const harness = join(repo, ".mstar");
+      mkdirSync(harness, { recursive: true });
+      const mustOk = (args: readonly string[]) => {
+        const answer = cli(args, repo);
+        if (answer.status !== "ok") throw new Error(`matrix: ${args[0]} refused: ${answer.code}: ${answer.message ?? ""}`);
+        return answer;
+      };
+      mustOk(["store", "init", "--harness", harness]);
+      mustOk(["project", "register", "--project", "proj-a", "--title", "Roadmap", "--operation", "matrix-rebind-reg-a", "--harness", harness]);
+      mustOk(["project", "bind", "--project", "proj-a", "--provider", "linear", "--remote-project", "Team Roadmap", "--operation", "matrix-rebind-bind-a", "--harness", harness]);
+      const carrier = cli(["project", "bind", "--project", "proj-a", "--provider", "linear", "--remote-project", "Other Roadmap", "--operation", "matrix-rebind-bind-wrong", "--harness", harness], repo);
+      return {
+        carrier, seen: carrier.code === "linear.rebind-refused",
+        facts: {
+          "<new-project-id>": "proj-b", "<title>": "Other", "<remote-project>": "Other Roadmap",
+          "<register-operation-id>": "matrix-rebind-reg-b", "<bind-operation-id>": "matrix-rebind-bind-b", "<harness>": harness,
+        },
+        cleared: () => {
+          const shown = cli(["project", "show", "--project", "proj-b", "--harness", harness], repo);
+          return shown.status === "ok" && JSON.stringify(shown.data ?? {}).includes("Other Roadmap");
+        },
+      };
+    },
+  },
+  "command.invalid-input": {
+    "launch-directory": async (state) => {
+      const context = { launchDirectory: true } as never;
+      const carrier = launchDirectoryRefusal("harness.init", context, { subject: "the launch directory" }) as unknown as Envelope;
+      return {
+        carrier,
+        seen: carrier.status === "usage" && carrier.code === "command.invalid-input"
+          && carrier.details?.launch_directory === true
+          && String(carrier.details?.recovery ?? "").includes("mstar mcp"),
+        facts: {},
+        cleared: () => {
+          // Guidance-only terminal condition: an unpinned launch context stays refused.
+          const again = launchDirectoryRefusal("harness.init", context, { subject: "the launch directory" });
+          return again !== undefined && again.status === "usage" && again.code === "command.invalid-input";
+        },
+      };
+    },
+  },
   "execution.session-unavailable": {
     "session-binding": async (state) => {
       const carrier = cli(["workflow", "resume", "--workflow", state.workflowId, "--harness", state.harness], state.root, { MSTAR_HOST_SESSION_ID: "matrix-intruder" });
@@ -602,6 +1051,9 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       };
     },
   },
+  ...(providerGuardDrivers() as Readonly<Record<string, Readonly<Record<string, Driver>>>>),
+  ...(deliveryGuardDrivers() as Readonly<Record<string, Readonly<Record<string, Driver>>>>),
+  ...(cleanupGuardDrivers() as Readonly<Record<string, Readonly<Record<string, Driver>>>>),
 };
 
 /**
@@ -651,6 +1103,45 @@ function fill(argv: readonly string[], facts: Record<string, string>): string[] 
   return argv.map((token) => facts[token] ?? token);
 }
 
+/** Execute one structured recovery action (engine read or environment publication). */
+async function runRecoveryAction(
+  action: RecoveryAction,
+  state: Fixture,
+  facts: Record<string, string>,
+  executed: string[],
+): Promise<{ envelope: Envelope; env?: Record<string, string> }> {
+  if (action.kind === "engine") {
+    const lookup = (token: string | undefined): string | undefined => token === undefined ? undefined : (facts[token] ?? token);
+    const input = {
+      workflow: lookup(action.workflow) ?? action.workflow,
+      ...(action.file === undefined ? {} : { file: lookup(action.file) }),
+      ...(action.harness === undefined ? {} : { harness: lookup(action.harness) }),
+    };
+    executed.push(`engine:${action.operation} ${JSON.stringify(input)}`);
+    return { envelope: await executeWorkflowNoteCoverage(input, { cwd: state.root } as never) as unknown as Envelope };
+  }
+  if (action.kind === "terminal") {
+    // Guidance-only outcome: the matrix executes no rerun; cleared() proves the
+    // terminal condition and operator guidance are accurate.
+    executed.push(`terminal:${action.reason}`);
+    return { envelope: { status: "ok", code: "terminal.guidance" } };
+  }
+  // An environment publication: the source command prints the export line, and
+  // the matrix verifies it parses as an environment value for this child.
+  executed.push(`env:${action.name} <- ${action.sourceArgv.join(" ")}`);
+  const stdout = execFileSync(process.execPath, [CLI_ENTRY, ...action.sourceArgv.slice(1)], {
+    cwd: state.root, encoding: "utf8", env: cliEnv({ MSTAR_HOST_SESSION_ID: COORDINATOR }),
+  });
+  const match = /export\s+([A-Z0-9_]+)=(.*)/.exec(stdout);
+  if (match === null || match[1] !== action.name) {
+    return { envelope: { status: "refused", code: "env.export-missing", message: stdout.slice(0, 200) } };
+  }
+  const raw = match[2]!.trim();
+  const value = (raw.startsWith("'") && raw.endsWith("'")) || (raw.startsWith("\"") && raw.endsWith("\""))
+    ? raw.slice(1, -1) : raw;
+  return { envelope: { status: "ok", code: "env.published" }, env: { [action.name]: value } };
+}
+
 /** Run one row: reach the code, then execute the registered step's argv in order. */
 async function runRow(code: string, producingState: string): Promise<MatrixRow> {
   const driver = DRIVERS[code]?.[producingState];
@@ -673,7 +1164,20 @@ async function runRow(code: string, producingState: string): Promise<MatrixRow> 
       return { code, producingState, registered: false, argv: [], executed: [], ok: advertised === undefined,
         detail: advertised === undefined ? undefined : "an unregistered state advertised a recovery" };
     }
-    const argv = recoveryArgv(code, observed.carrier.details ?? { ...observed.facts, status: producingState });
+    const executionDetails = observed.carrier.details ?? { ...observed.facts, status: producingState };
+    const action = recoveryAction(code, executionDetails);
+    if (action !== undefined) {
+      const executed: string[] = [];
+      const ran = await runRecoveryAction(action, state, observed.facts, executed);
+      if (ran.envelope.status !== "ok") {
+        return { code, producingState, registered: true, argv: [], executed, ok: false,
+          detail: `structured action refused: ${executed.join(" ")} -> ${ran.envelope.code}: ${ran.envelope.message ?? ""}` };
+      }
+      const cleared = await observed.cleared(ran.env);
+      return { code, producingState, registered: true, argv: [], executed, ok: cleared,
+        detail: cleared ? undefined : "the structured action ran but the producing condition is still present" };
+    }
+    const argv = recoveryArgv(code, executionDetails);
     if (argv === undefined) {
       return { code, producingState, registered: true, argv: [], executed: [], ok: false,
         detail: "the registered step published no argv" };
@@ -693,7 +1197,7 @@ async function runRow(code: string, producingState: string): Promise<MatrixRow> 
           detail: `step refused: ${filled.join(" ")} -> ${answered.code}: ${answered.message ?? ""}` };
       }
     }
-    const cleared = observed.cleared();
+    const cleared = await observed.cleared();
     return { code, producingState, registered: true, argv: argv.map((one) => one.join(" ")), executed,
       ok: cleared, detail: cleared ? undefined : "the registered steps ran but the producing condition is still present" };
   } finally {
@@ -744,6 +1248,28 @@ async function main(): Promise<number> {
     console.log(`${verdict} ${row.code} @ ${row.producingState}: ${row.executed.length} step(s)${row.detail === undefined ? "" : ` — ${row.detail}`}`);
   }
   return rows.every((row) => row.ok) ? 0 : 1;
+}
+
+
+/** Focused public-API proof for the plan.done-ambiguous owning-workflow recovery (used by the risk gate test selector). */
+export async function runPlanDoneAmbiguousProof(): Promise<{ carrierCode: string; recoveryArgv: readonly string[]; recoveryStatus: string; cleared: boolean }> {
+  const state = await fixture();
+  try {
+    const observed = await DRIVERS["plan.done-ambiguous"]!["plan-ownership"]!(state);
+    const details = observed.carrier.details ?? { ...observed.facts, status: "plan-ownership" };
+    const argv = recoveryArgv("plan.done-ambiguous", details) ?? [];
+    const executed: string[] = [];
+    let last: Envelope = observed.carrier;
+    for (const command of argv) {
+      const filled = fill(command, observed.facts);
+      executed.push(filled.join(" "));
+      last = cli(filled.slice(1), state.root, observed.env);
+      if (last.status !== "ok") break;
+    }
+    return { carrierCode: observed.carrier.code ?? "", recoveryArgv: executed, recoveryStatus: last.status, cleared: await observed.cleared() };
+  } finally {
+    release(state);
+  }
 }
 
 if (import.meta.main) process.exit(await main());

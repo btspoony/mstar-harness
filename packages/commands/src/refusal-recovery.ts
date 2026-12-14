@@ -9,11 +9,18 @@
  * prove it against the live grammar instead of a hand-maintained copy of it.
  */
 import { REFUSAL_RECOVERIES, recoveryFor, type RecoveryIntent, type RecoveryStep } from "@mstar-harness/engine/kernel";
+import { shellQuote } from "@mstar-harness/engine/workflow";
 import { shellWord } from "./envelope.js";
 import { scopedArgv, type NavigationScope } from "./families/navigation.js";
 
 /** A registered repair: the argv an operator runs in order, and the sentence that introduces it. */
-type RenderedRecovery = Readonly<{ argv: string[][]; prose: string }>;
+/** A structured repair that is not a CLI argv: an engine re-read or an environment publication. */
+export type RecoveryAction =
+  | Readonly<{ kind: "engine"; operation: "workflow-note-coverage"; workflow: string; file?: string; harness?: string }>
+  | Readonly<{ kind: "env"; name: string; sourceArgv: readonly string[] }>
+  | Readonly<{ kind: "terminal"; reason: string }>;
+
+type RenderedRecovery = Readonly<{ argv?: string[][]; action?: RecoveryAction; prose: string }>;
 
 type Context = Readonly<{ details: Record<string, unknown> | undefined; state: string | undefined }>;
 
@@ -131,6 +138,80 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   // refusal. The registered step therefore carries the violation's own `fix`
   // as the correction the operator applies before resubmitting.
   // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
+  "usage.launch-directory": () => ({
+    action: { kind: "terminal", reason: "launch-directory-invalid" },
+    prose: "This connection declared no workspace, so the target would be the MCP server's own launch directory. Relaunch the connection with mstar mcp --workspace <path> or --harness <path>, or pass the target explicitly, then rerun the command.",
+  }),
+  "cleanup.terminal-guard": () => ({
+    action: { kind: "terminal", reason: "cleanup-protective-condition" },
+    prose: "The cleanup planner retained this target because its protective condition still holds (active lease, foreign ownership, non-terminal lifecycle or open PR base). Preserve the target, clear that condition through its owning workflow, then rerun mstar worktree cleanup --workflow <workflow-id>.",
+  }),
+  "cleanup.git-checkout-detach": () => ({
+    argv: [["git", "-C", "<repo-root>", "-C", "<path>", "checkout", "-q", "--detach"]],
+    prose: "Detach the retained checkout so it is no longer the branch's checked-out worktree, then rerun mstar worktree cleanup --workflow <workflow-id>.",
+  }),
+  "cleanup.git-merge": () => ({
+    argv: [["git", "-C", "<repo-root>", "merge", "-q", "--no-ff", "--no-edit", "<branch>"]],
+    prose: "Merge the branch so it is no longer unmerged, then rerun mstar worktree cleanup --workflow <workflow-id>.",
+  }),
+  "cleanup.git-branch": ({ details }) => {
+    const repoRoot = text(details?.repo_root, "<repo-root>");
+    const branch = text(details?.branch, "<branch>");
+    const commit = typeof details?.commit === "string" ? details.commit : "<commit>";
+    const path = text(details?.path, "<path>");
+    if (commit === "") {
+      return {
+        argv: [["git", "-C", path, "rev-parse", "--verify", "HEAD"]],
+        prose: `detached checkout "${path}" HEAD could not be read, so cleanup retained it; verify it with git -C ${shellQuote(path)} rev-parse --verify HEAD, then rerun mstar worktree cleanup.`,
+      };
+    }
+    return {
+      argv: [["git", "-C", repoRoot, "branch", branch, commit]],
+      prose: `detached checkout "${path}" holds commit ${commit} that no surviving ref contains, so cleanup retained it; publish it on a surviving ref (git -C ${shellQuote(repoRoot)} branch ${branch} ${commit}) or merge it into the target branch, then rerun mstar worktree cleanup.`,
+    };
+  },
+  // see packages/commands/src/families/process.ts (changedCheckoutSequence) — the moved checkout's real recorded
+  // tuple and lifecycle state decide the recovery; the retried cleanup addresses the selected workflow.
+  "cleanup.git-recorded-head": ({ details, state }) => {
+    const path = text(details?.path, "<path>");
+    const head = text(details?.recorded_head, "<recorded-head>");
+    const workflow = text(details?.workflow_id, "<workflow-id>");
+    const selected = text(details?.selected_workflow, workflow);
+    const branch = typeof details?.branch === "string" && details.branch !== "" ? details.branch : null;
+    const harness = typeof details?.harness === "string" && details.harness !== "" ? details.harness : undefined;
+    const harnessArgument = harness === undefined ? "" : ` --harness ${shellQuote(harness)}`;
+    const quotedPath = shellQuote(path);
+    const quotedWorkflow = shellQuote(workflow);
+    const retry = `mstar worktree cleanup --workflow ${shellQuote(selected)}${harnessArgument}`;
+    const restore = branch === null
+      ? `restore the recorded detached head with (git -C ${quotedPath} checkout --detach ${shellQuote(head)})`
+      : `restore the recorded branch by checking it out with (git -C ${quotedPath} checkout ${shellQuote(branch)}); the claim clears only when that branch still sits at ${head}, and checking it out restores the branch without moving it`;
+    const tuple = branch === null ? `detached head ${head}` : `branch ${branch} at head ${head}`;
+    const cause = `checkout "${path}" moved since workflow ${workflow} released it, so cleanup retained it as a reused checkout; `;
+    const argv = branch === null
+      ? [["git", "-C", path, "checkout", "-q", "--detach", head]]
+      : [["git", "-C", path, "checkout", "-q", branch]];
+    if (state === "completed") {
+      const discard = `mstar workflow cleanup --workflow ${quotedWorkflow} --reason <text>${harnessArgument}`;
+      return {
+        argv,
+        prose: `${cause}a completed lifecycle is never reopened, so its released record at ${tuple} cannot be reactivated; ${restore}, then rerun ${retry}; its terminal execution rows are housekeeping, not a way to reclaim this checkout: discard them only while another current owner already holds it (${discard}), and select the workflow whose current claims cover its path for any cleanup after that, never the discarded one`,
+      };
+    }
+    const release = `release it with mstar worktree register --workflow ${quotedWorkflow} --path ${quotedPath} --purpose <purpose> --status released --reason <text>${harnessArgument}`;
+    const reactivate = `reactivate it with mstar worktree register --workflow ${quotedWorkflow} --path ${quotedPath} --purpose <purpose> --status active --reason <text>${harnessArgument}, then ${release}`;
+    const reopen = state === "stopped" || state === "failed"
+      ? `reopen that lifecycle with mstar workflow resume --workflow ${quotedWorkflow} --reason <text>${harnessArgument}, then `
+      : "";
+    return {
+      argv,
+      prose: `${cause}${reopen}${reactivate}, then rerun ${retry}; if that activation is refused because an unfinished plan claims the checkout's current branch, ${restore} instead — a released claim clears once the live branch and tip match the record, without a lifecycle write`,
+    };
+  },
+  "worktree.verify-terminal": () => ({
+    action: { kind: "terminal", reason: "platform-unsupported" },
+    prose: "The final-tree delivery check is unsupported on this platform and no checkout was created; preserve the final head and rerun the check on a supported POSIX runner.",
+  }),
   "worktree.verify-delivery": ({ details }) => {
     const violations = Array.isArray(details?.violations) ? details.violations : [];
     const fixes = violations
@@ -148,6 +229,148 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   // precondition, in the family that raises it. The operand placeholders keep the
   // argv provable while naming the exact command the operator reruns.
   // see packages/commands/src/gate-registry.ts (recovery.registrationId)
+  // A structured engine action, not a fake CLI verb: coverage is an engine read.
+  "store.backup": () => ({
+    argv: [["mstar", "store", "backup", "--out", "<path>", "--harness", "<harness>"]],
+    prose: "Take a verified backup of the active store, then rerun the refused command.",
+  }),
+  "collab.plan-apply": () => ({
+    argv: [
+      ["mstar", "store", "collaboration", "plan", "--harness", "<harness>", "--out", "<manifest>"],
+      ["mstar", "store", "collaboration", "apply", "--harness", "<harness>", "--manifest", "<manifest>"],
+    ],
+    prose: "Plan and apply the collaboration transition that clears the conflict, then rerun the refused command.",
+  }),
+  "sync.apply-run": () => ({
+    argv: [["mstar", "issue-sync", "apply", "--project", "<project-id>", "--results", "<results-file>", "--run", "<run-id>", "--harness", "<harness>"]],
+    prose: "Apply the settled sync run so the cutover is quiescent, then retry the refused command.",
+  }),
+  "collab.plan-apply-activate": () => ({
+    argv: [
+      ["mstar", "store", "collaboration", "plan", "--harness", "<harness>", "--out", "<manifest>"],
+      ["mstar", "store", "collaboration", "apply", "--harness", "<harness>", "--manifest", "<manifest>"],
+      ["mstar", "store", "collaboration", "activate", "--harness", "<harness>", "--manifest", "<manifest>", "--operator", "<operator>", "--attestation", "<attestation>"],
+    ],
+    prose: "Plan, apply and activate the reviewed collaboration transition, then rerun the refused command.",
+  }),
+  "collab.activate": () => ({
+    argv: [["mstar", "store", "collaboration", "activate", "--harness", "<harness>", "--manifest", "<manifest>", "--operator", "<operator>", "--attestation", "<attestation>"]],
+    prose: "Complete the reviewed activation with its manifest, operator and attestation, then rerun the refused command.",
+  }),
+  "remote.observe": () => ({
+    argv: [["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", "<harness>"]],
+    prose: "Refresh the remote observation for the checked selector, then rerun the refused command.",
+  }),
+  "collab.adopt": () => ({
+    argv: [["mstar", "store", "collaboration", "adopt", "--harness", "<harness>", "--expect-store", "<store-id>"]],
+    prose: "Adopt the published collaboration authority binding, then rerun the refused command.",
+  }),
+  "remote.bind": () => ({
+    argv: [["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "<harness>"]],
+    prose: "Correct the document or the verified remote scope, then resubmit the bind.",
+  }),
+  "remote.observe-dispatch": () => ({
+    argv: [
+      ["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", "<harness>"],
+      ["mstar", "store", "collaboration", "remote", "outbox-dispatch", "--operation", "<operation-id>", "--harness", "<harness>"],
+    ],
+    prose: "Observe the selector, then dispatch the recorded outbox intent.",
+  }),
+  "remote.adopt-issue": () => ({
+    argv: [["mstar", "store", "collaboration", "remote", "adopt-issue", "--project", "<project-id>", "--issue", "<provider-issue-id>", "--operation", "<operation-id>", "--input", "<input>", "--harness", "<harness>"]],
+    prose: "Adopt the provider issue through its recorded intent, then rerun the refused command.",
+  }),
+  "remote.outbox-receipt": () => ({
+    argv: [["mstar", "store", "collaboration", "remote", "outbox-receipt", "--input", "<input>", "--harness", "<harness>"]],
+    prose: "Record the outbox receipt that resolves the operation conflict, then rerun the refused command.",
+  }),
+  "linear.fix-mstarc": () => ({
+    argv: [["cp", "<fixed-mstarc>", "<mstarc>"]],
+    prose: "Repair the repository .mstarc provider binding, then rerun the refused command.",
+  }),
+  "sync.apply-adopt": () => ({
+    argv: [["mstar", "issue-sync", "apply", "--project", "<project-id>", "--results", "<results-file>", "--adopt", "<adopt-pair>", "--harness", "<harness>"]],
+    prose: "Adopt the matching external issue identity, then rerun the refused command.",
+  }),
+  "sync.apply-take-run": () => ({
+    argv: [["mstar", "issue-sync", "apply", "--project", "<project-id>", "--results", "<results-file>", "--take-run", "--harness", "<harness>"]],
+    prose: "Take the held sync run, then rerun the refused command.",
+  }),
+  "pr.merge-gate": () => ({
+    argv: [["mstar", "pr", "merge-gate", "--pr", "<pr>"]],
+    prose: "Resolve the pull-request merge condition, then rerun the merge gate.",
+  }),
+  "linear.rebind-own-project": () => ({
+    argv: [
+      ["mstar", "project", "register", "--project", "<new-project-id>", "--title", "<title>", "--operation", "<register-operation-id>", "--harness", "<harness>"],
+      ["mstar", "project", "bind", "--project", "<new-project-id>", "--provider", "linear", "--remote-project", "<remote-project>", "--operation", "<bind-operation-id>", "--harness", "<harness>"],
+    ],
+    prose: "A store project mirrors one external project. Bind the intended remote project to its own store project instead of re-pointing this one; check which project already holds the remote id with mstar project show --project <project-id>.",
+  }),
+  "pr.review.post": () => ({
+    argv: [["mstar", "pr", "review", "post", "--pr", "<pr>", "--body-file", "<body-file>"]],
+    prose: "Address the review target, then post with the corrected pull-request body.",
+  }),
+  "plan.done-owning": ({ details }) => ({
+    argv: [[
+      "mstar", "plan", "done",
+      "--plan", text(details?.plan_id, "<plan-id>"),
+      "--workflow", text(details?.workflow_id, "<workflow-id>"),
+      "--file", text(details?.file, "<completion-file>"),
+      "--session-id", text(details?.session_id, "<session-id>"),
+      "--harness", text(details?.harness, "<harness>"),
+    ]],
+    prose: "Read which workflow owns the plan, then pass the owning workflow to the same plan done replay.",
+  }),
+  "review.run-range": () => ({
+    argv: [[
+      "mstar", "review", "run",
+      "--target", "<target>",
+      "--diff-file", "<diff-file>",
+      "--reviews-dir", "<reviews-dir>",
+    ]],
+    prose: "Choose a review whose two ends share history, then rerun the review run.",
+  }),
+  "sdd.settle-operation": ({ details }) => ({
+    argv: [[
+      "mstar", "sdd", "checkpoint",
+      "--context", text(details?.context, "<context>"),
+      "--phase", "settled",
+      "--task", text(details?.task, "<task>"),
+      "--operation", text(details?.operation, "<operation-id>"),
+      "--outcome", "capped",
+    ]],
+    prose: "Settle the in-flight unit's recorded operation by its own identity, then resume the run.",
+  }),
+  "env.run-origin": () => ({
+    action: { kind: "env", name: "MSTAR_RUN_ORIGIN", sourceArgv: ["mstar", "run", "origin", "--shell"] },
+    prose: "Publish a run origin in the launcher environment (mstar run origin --shell prints the export line), then rerun the SDD launch.",
+  }),
+  "sdd.resume-ledger": ({ details }) => ({
+    argv: [
+      ["chmod", "600", text(details?.progress, "<progress>")],
+      ["mstar", "sdd", "resume", "--context", text(details?.context, "<context>")],
+    ],
+    prose: "Restore read access to the progress ledger, then rerun the same resume; the saved checkpoint is preserved.",
+  }),
+  "sdd.check-context": ({ details }) => ({
+    argv: [[
+      "mstar", "sdd", "check-context",
+      "--context", text(details?.context, "<context>"),
+      "--kind", text(details?.kind, "<kind>"),
+      "--target", text(details?.target, "<target>"),
+    ]],
+    prose: "Align the context document and requested action seam with the resolved SDD execution context, then rerun the check.",
+  }),
+  "ledger.coverage-recover": ({ details }) => ({
+    action: {
+      kind: "engine", operation: "workflow-note-coverage",
+      workflow: text(details?.workflow_id, "<workflow-id>"),
+      ...(typeof details?.file === "string" && details.file !== "" ? { file: details.file } : { file: "<file>" }),
+      ...(typeof details?.harness === "string" && details.harness !== "" ? { harness: details.harness } : { harness: "<harness>" }),
+    },
+    prose: "Point the coverage read at the workflow's trusted retained ledger instead of the refused target, then rerun the coverage read.",
+  }),
   "input.correct": ({ details }) => ({
     argv: [["mstar", "status", "validate", "--harness", text(details?.harness, "<harness>")]],
     prose: "Correct the flagged input value the message names, then rerun the refused command.",
@@ -215,11 +438,11 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     argv: [[
       "mstar", "plan", "run",
       "--plan-file", text(details?.plan_file, "<plan-file>"),
-      "--branch-work", text(details?.branch_work, "feature/matrix"),
-      "--branch-base", text(details?.branch_base, "main"),
-      "--branch-target", text(details?.branch_target, "main"),
-      "--session-id", text(details?.session_id, "matrix-coordinator"),
-      "--operation", text(details?.operation, "plan-run-quality-retry"),
+      "--branch-work", text(details?.branch_work, "<working-branch>"),
+      "--branch-base", text(details?.branch_base, "<branch-base>"),
+      "--branch-target", text(details?.branch_target, "<branch-target>"),
+      "--session-id", text(details?.session_id, "<session-id>"),
+      "--operation", text(details?.operation, "<operation-id>"),
       "--harness", text(details?.harness, "<harness>"),
     ]],
     prose: "Correct the reported plan violations, then retry the same plan run.",
@@ -260,6 +483,28 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
       prose: "No lifecycle is registered for this id: launch under the workflow id first.",
     };
   },
+  "workflow.close-recover": ({ details }) => {
+    const workflow = text(details?.workflow_id, "<workflow-id>");
+    const status = typeof details?.status === "string" ? details.status : undefined;
+    const tail = ["--session-id", text(details?.session_id, "<session-id>"), "--harness", text(details?.harness, "<harness>")];
+    // A terminal header that still owns a registry row: replay its own terminal
+    // outcome (no reason for completed; --outcome <status> --reason for the rest).
+    if (details?.registry_present === true && (status === "completed" || status === "failed" || status === "stopped")) {
+      return status === "completed"
+        ? { argv: [["mstar", "workflow", "close", "--workflow", workflow, ...tail]],
+          prose: "Replay the completed close to clear the leftover registry row, then retry the refused discard." }
+        : { argv: [["mstar", "workflow", "close", "--workflow", workflow, "--outcome", status, "--reason", "<text>", ...tail]],
+          prose: "Replay the recorded terminal outcome to clear the leftover registry row, then retry the refused discard." };
+    }
+    return {
+      argv: [["mstar", "workflow", "close", "--workflow", workflow, "--reason", "<text>", ...tail]],
+      prose: "A non-terminal lifecycle still owes its close: finish it through the close route, then retry the refused discard.",
+    };
+  },
+  "store.fresh-init": () => ({
+    argv: [["mstar", "store", "init", "--harness", "<new-harness>"]],
+    prose: "Preserve the refused store file untouched (publish any collaboration rows with the release that wrote it), then initialize a fresh execution store in a fresh checkout at a new harness; this build never opens or migrates a newer store.",
+  }),
   "workflow.resume-recover": ({ details }) => ({
     argv: [[
       "mstar", "workflow", "resume",
@@ -286,7 +531,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
       "--branch-target-iteration", text(details?.branch_target, "<branch-target>"),
       "--operation", text(details?.operation, "<operation-id>"),
       "--harness", text(details?.harness, "<harness>"),
-      "--session-id", text(details?.session_id, "matrix-coordinator"),
+      "--session-id", text(details?.session_id, "<session-id>"),
     ]],
     prose: "Pass the missing anchor with the documented flag or author it into the compass frontmatter, then rerun the iteration.",
   }),
@@ -309,6 +554,59 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     argv: [["mstar", "review", "prepare", "--path", text(details?.path, "<worktree-path>"), "--branch", text(details?.branch, "<branch>")]],
     prose: "Execute the git command named in each retained-resource clause of the message, then rerun the review setup.",
   }),
+  "review.prepare-recover": ({ details }) => {
+    const repoRaw = details?.repo_root;
+    const wtRaw = details?.worktree_path;
+    const resume = typeof details?.commit === "string" && details.commit !== ""
+      ? ["--commit", details.commit]
+      : typeof details?.branch === "string" && details.branch !== ""
+        ? ["--branch", details.branch]
+        : typeof details?.pr === "string" && details.pr !== ""
+          ? ["--pr", details.pr]
+          : undefined;
+    if (typeof repoRaw !== "string" || repoRaw === "" || typeof wtRaw !== "string" || wtRaw === "" || resume === undefined) {
+      return {
+        action: { kind: "terminal", reason: "review-setup-operands-missing" },
+        prose: "The retained review checkout operands are incomplete; inspect with git worktree list --porcelain and remove nothing until the checkout's path, repository and resume selector are proven.",
+      };
+    }
+    const repo = repoRaw;
+    const worktree = wtRaw;
+    const shapes = Array.isArray(details?.shapes)
+      ? details.shapes.filter((shape): shape is string => typeof shape === "string" && shape !== "")
+      : ["locked"];
+    const retry = ["mstar", "review", "prepare", "--path", worktree, ...resume];
+    if (shapes.includes("dirty") || shapes.includes("moved") || shapes.includes("unproven")) {
+      const argv: string[][] = [];
+      if (shapes.includes("locked")) argv.push(["git", "-C", repo, "worktree", "unlock", worktree]);
+      if (shapes.includes("dirty")) argv.push(["git", "-C", worktree, "stash", "push", "--include-untracked", "-m", "review-setup-rollback"]);
+      if (shapes.includes("moved") || shapes.includes("unproven")) {
+        const head = details?.preserve_head;
+        if (typeof head !== "string" || head === "") {
+          return {
+            action: { kind: "terminal", reason: "review-setup-preserve-head-missing" },
+            prose: "The retained checkout carries work no surviving ref contains; inspect it and publish that commit on a branch before removing the checkout, then rerun the review setup.",
+          };
+        }
+        argv.push(["git", "-C", worktree, "branch", text(details?.preserve_branch, "<preserve-branch>"), head]);
+      }
+      argv.push(["git", "-C", repo, "worktree", "remove", worktree], retry);
+      return { argv, prose: "Preserve the retained review work first, then remove the checkout and rerun the review setup." };
+    }
+    if (shapes.includes("not-root") || shapes.includes("unregistered") || shapes.includes("unknown")) {
+      return {
+        action: { kind: "terminal", reason: "review-setup-retained-inspect" },
+        prose: "The retained path is not proven to be this setup's checkout; inspect it with git worktree list --porcelain and git status --porcelain and remove only your own registration, then rerun the review setup.",
+      };
+    }
+    if (shapes.includes("locked")) {
+      return {
+        argv: [["git", "-C", repo, "worktree", "unlock", worktree], ["git", "-C", repo, "worktree", "remove", worktree], retry],
+        prose: "The retained review checkout is locked; unlock it, remove it, then rerun the review setup.",
+      };
+    }
+    return { argv: [["git", "-C", repo, "worktree", "remove", worktree], retry], prose: "Remove the retained review checkout, then rerun the review setup." };
+  },
 };
 
 function text(value: unknown, fallback: string): string {
@@ -341,7 +639,19 @@ export function recoveryArgv(
   const step = resolveStep(code, state, details);
   if (step === undefined) return undefined;
   const { argv } = RECOVERY_ARGV[step.intent]({ details, state });
-  return argv.map((one) => (scope === undefined ? one : scopedArgv(one, scope)));
+  return argv === undefined ? undefined : argv.map((one) => (scope === undefined ? one : scopedArgv(one, scope)));
+}
+
+/** The structured action a covered refusal takes, when its step is an action (not argv). */
+export function recoveryAction(
+  code: string,
+  details: Record<string, unknown> | undefined,
+): RecoveryAction | undefined {
+  const status = details?.status;
+  const state = typeof status === "string" ? status : undefined;
+  const step = resolveStep(code, state, details);
+  if (step === undefined) return undefined;
+  return RECOVERY_ARGV[step.intent]({ details, state }).action;
 }
 
 /**
@@ -377,11 +687,13 @@ export function renderRecovery(
   const status = details?.status;
   const state = typeof status === "string" ? status : undefined;
   const step = resolveStep(code, state, details);
+  if (step === undefined) return undefined;
+  const rendered = RECOVERY_ARGV[step.intent]({ details, state });
   const argv = recoveryArgv(code, details, scope);
-  if (step === undefined || argv === undefined) return undefined;
-  const { prose } = RECOVERY_ARGV[step.intent]({ details, state });
+  if (rendered.action !== undefined) return rendered.prose;
+  if (argv === undefined) return undefined;
   // A `<placeholder>` is prose, not a shell word: it stays unquoted so the
   // operator can read which value to supply.
   const word = (token: string): string => (/^<[^<>]+>$/.test(token) ? token : shellWord(token));
-  return `${prose} Run ${argv.map((one) => `\`${one.map(word).join(" ")}\``).join(", then ")}.`;
+  return `${rendered.prose} Run ${argv.map((one) => `\`${one.map(word).join(" ")}\``).join(", then ")}.`;
 }

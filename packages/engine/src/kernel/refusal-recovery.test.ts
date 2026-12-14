@@ -105,25 +105,18 @@ describe("the refusal recovery registry", () => {
     expect(recoveryOutcome("worktree.verify-delivery", "running")).toEqual(["running"]);
   });
 
-  test("every registered delivery code is a real one, and the undrivable ones stay outside", () => {
-    // The declared delivery surface is the set of violation codes a deterministic
-    // fixture reaches. The source is the authority on which codes exist, so a
-    // registered code the check does not raise fails here; a code whose only
-    // cause is a signal, platform or missing toolchain is deliberately excluded
-    // because no runner-independent fixture can raise it.
+  test("every raised delivery code is registered, with structured terminal repair for the unsupported platform", () => {
+    // The source is the authority on which delivery codes exist: every literal
+    // violation code delivery-check.ts raises must be registered (derived, never
+    // pinned), and the platform-unsupported terminal outcome carries a typed
+    // terminal action rather than a fake rerun.
     const source = readFileSync(join(REPO_ROOT, "packages/engine/src/domains/workflow/delivery-check.ts"), "utf8");
     const raised = new Set([...source.matchAll(/"(worktree\.delivery\.[a-z-]+)"/g)].map((match) => match[1]!));
     const registered = REFUSAL_RECOVERIES.filter((one) => one.family === "delivery-check").map((one) => one.code);
-    expect(registered.length).toBeGreaterThan(0);
-    for (const code of registered) expect(raised.has(code), code).toBe(true);
-    // The excluded codes are named, so widening the surface is a deliberate edit.
-    for (const code of [
-      "worktree.delivery.cancelled",
-      "worktree.delivery.checkout-failed",
-      "worktree.delivery.cleanup-failed",
-      "worktree.delivery.env-unresolved",
-      "worktree.delivery.platform-unsupported",
-    ]) expect(registered.includes(code), code).toBe(false);
+    expect(raised.size).toBeGreaterThan(0);
+    expect([...registered].sort()).toEqual([...raised].sort());
+    expect(recoveryOutcome("worktree.verify-terminal", "running")).toEqual(["running"]);
+    expect(recoveryFor("worktree.delivery.platform-unsupported", "running")?.intent).toBe("worktree.verify-terminal");
   });
 
   test("the four cleanup decision codes are registered in the states that produce them", () => {

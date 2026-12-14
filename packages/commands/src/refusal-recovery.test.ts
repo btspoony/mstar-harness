@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { REFUSAL_RECOVERIES, recoveryFor } from "@mstar-harness/engine/kernel";
 import { refusalEnvelope } from "./envelope.js";
-import { renderRecovery } from "./refusal-recovery.js";
+import { recoveryAction, renderRecovery } from "./refusal-recovery.js";
 
 /** The commands one rendered recovery publishes, in the order it publishes them. */
 function commands(text: string | undefined): string[] {
@@ -14,13 +14,17 @@ describe("registry-generated refusal recovery text", () => {
     // is never left without a runnable step.
     for (const registration of REFUSAL_RECOVERIES) {
       for (const step of registration.recoveries) {
-        const text = renderRecovery(registration.code, {
+        const details: Record<string, unknown> = {
           workflow_id: "wf-a", plan_id: "plan-a", path: "/repo/wt", active_checkout_paths: ["/repo/wt"],
           status: step.producingContext.kind === "lifecycle-state" ? step.producingContext.state : undefined,
-        });
+        };
+        for (const key of step.requires ?? []) details[key] = true;
+        const text = renderRecovery(registration.code, details);
         const where = step.producingContext.kind === "lifecycle-state" ? step.producingContext.state : step.producingContext.name;
         expect(text, `${registration.code} from ${where}`).toBeDefined();
-        expect(commands(text).length, `${registration.code} from ${where}`).toBeGreaterThan(0);
+        if (recoveryAction(registration.code, details) === undefined) {
+          expect(commands(text).length, `${registration.code} from ${where}`).toBeGreaterThan(0);
+        }
       }
     }
   });
