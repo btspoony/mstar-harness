@@ -21,6 +21,16 @@ function writeFixtureRepoId(root: string): void {
 }
 
 export type Fixture = { root: string; scratch: string; harness: string; planFile: string; planId: string; workflowId: string };
+type SpawnEffect = NonNullable<InvocationContext["effects"]["spawn"]>;
+export const systemSpawn: SpawnEffect = async (request) => {
+  try {
+    const stdout = execFileSync(request.argv[0]!, request.argv.slice(1), { cwd: request.cwd, encoding: "utf8", input: request.stdin });
+    return { exitCode: 0, signal: null, stdout, stderr: "" };
+  } catch (error) {
+    const failure = error as { status?: number | null; stdout?: string; stderr?: string };
+    return { exitCode: failure.status ?? 1, signal: null, stdout: failure.stdout ?? "", stderr: failure.stderr ?? "" };
+  }
+};
 const fixtures: Fixture[] = [];
 export function cleanupAll() { for (const f of fixtures.splice(0)) { rmSync(f.scratch, { recursive: true, force: true }); rmSync(f.root, { recursive: true, force: true }); } }
 
@@ -464,7 +474,7 @@ PROBES["harness.paths"] = {
   refused: (f) => refused(run(f, "harness.paths", {}, { cwd: f.scratch, controlRoot: null })),
 };
 PROBES["doctor"] = {
-  ok: (f) => ok(run(f, "doctor", { target: "omp" }, { cwd: f.root })),
+  ok: (f) => ok(run(f, "doctor", { target: "dsh" }, { cwd: f.root })),
   refused: (f) => refused(run(f, "doctor", { target: "omp" }, { cwd: join(f.root, "missing-dir") })),
 };
 PROBES["plugin.validate"] = {
@@ -498,7 +508,7 @@ PROBES["audit.scan"] = {
     writeFileSync(join(f.root, ".env"), "SECRET=fixture\n");
     execFileSync("git", ["add", ".env"], { cwd: f.root });
     execFileSync("git", ["-c", "user.email=fixture@example.test", "-c", "user.name=Fixture", "commit", "-q", "-m", "add env"], { cwd: f.root });
-    return refused(run(f, "audit.scan", { kind: "secret-scan", path: f.root }, { cwd: f.root }));
+    return refused(run(f, "audit.scan", { kind: "secret-scan", path: f.root }, { cwd: f.root, spawn: systemSpawn }));
   },
 };
 const assignmentText = "---\nexecute_as: fullstack-dev\ndelegation: forbidden\ntask_category: logic\ntask_budget: one round\nworking_branch: feature/walk\n---\n\n## Assignment\n\nBody prose.\n";
