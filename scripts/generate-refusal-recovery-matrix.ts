@@ -30,6 +30,7 @@ import {
 import { bindExecutionSession, createExecutionWorkflow, readExecutionState } from "../packages/engine/src/domains/workflow/index.js";
 import { REFUSAL_RECOVERIES, recoveryFor } from "../packages/engine/src/kernel/refusal-recovery.js";
 import { providerGuardDrivers } from "./fixtures/refusal-recovery/providers.js";
+import { deliveryGuardDrivers } from "./fixtures/refusal-recovery/delivery.js";
 import { discardExecutionWorkflow } from "../packages/engine/src/domains/workflow/execution-discard.js";
 import { recoveryAction, recoveryArgv, type RecoveryAction } from "../packages/commands/src/refusal-recovery.js";
 import { executeWorkflowNoteCoverage } from "../packages/commands/src/families/execution-ledgers.js";
@@ -1029,6 +1030,7 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
     },
   },
   ...(providerGuardDrivers() as Readonly<Record<string, Readonly<Record<string, Driver>>>>),
+  ...(deliveryGuardDrivers() as Readonly<Record<string, Readonly<Record<string, Driver>>>>),
 };
 
 /**
@@ -1094,6 +1096,12 @@ async function runRecoveryAction(
     };
     executed.push(`engine:${action.operation} ${JSON.stringify(input)}`);
     return { envelope: await executeWorkflowNoteCoverage(input, { cwd: state.root } as never) as unknown as Envelope };
+  }
+  if (action.kind === "terminal") {
+    // Guidance-only outcome: the matrix executes no rerun; cleared() proves the
+    // terminal condition and operator guidance are accurate.
+    executed.push(`terminal:${action.reason}`);
+    return { envelope: { status: "ok", code: "terminal.guidance" } };
   }
   // An environment publication: the source command prints the export line, and
   // the matrix verifies it parses as an environment value for this child.

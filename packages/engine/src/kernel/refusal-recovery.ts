@@ -33,6 +33,7 @@ export const RECOVERY_INTENTS = [
   "worktree.release-then-cleanup",
   "worktree.unlock-then-cleanup",
   "worktree.verify-delivery",
+  "worktree.verify-terminal",
   "input.correct",
   "store.initialize",
   "store.activate",
@@ -221,6 +222,11 @@ const DELIVERY_VIOLATIONS = [
   "worktree.delivery.repo-invalid",
   "worktree.delivery.test-command-invalid",
   "worktree.delivery.timeout",
+  "worktree.delivery.cancelled",
+  "worktree.delivery.cleanup-failed",
+  "worktree.delivery.checkout-failed",
+  "worktree.delivery.env-unresolved",
+  "worktree.delivery.options-invalid",
 ] as const;
 
 /** One shared guard registration, produced by one named precondition. */
@@ -374,6 +380,15 @@ export const REFUSAL_RECOVERIES: readonly RefusalRecoveryRegistration[] = [
     recoveries: stateIndependent("worktree.verify-delivery"),
     stateIndependent: true,
   })),
+  {
+    // Structurally non-repairable on this platform: guidance-only terminal action.
+    // see packages/engine/src/domains/workflow/delivery-check.ts (platform-unsupported)
+    code: "worktree.delivery.platform-unsupported",
+    family: "delivery-check",
+    sources: [DELIVERY_SOURCE],
+    recoveries: stateIndependent("worktree.verify-terminal"),
+    stateIndependent: true,
+  },
   {
     // A plan write is admitted only on a running lifecycle; the repair follows
     // the observed state. `details.status` carries it.

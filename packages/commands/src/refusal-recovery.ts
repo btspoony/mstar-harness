@@ -16,7 +16,8 @@ import { scopedArgv, type NavigationScope } from "./families/navigation.js";
 /** A structured repair that is not a CLI argv: an engine re-read or an environment publication. */
 export type RecoveryAction =
   | Readonly<{ kind: "engine"; operation: "workflow-note-coverage"; workflow: string; file?: string; harness?: string }>
-  | Readonly<{ kind: "env"; name: string; sourceArgv: readonly string[] }>;
+  | Readonly<{ kind: "env"; name: string; sourceArgv: readonly string[] }>
+  | Readonly<{ kind: "terminal"; reason: string }>;
 
 type RenderedRecovery = Readonly<{ argv?: string[][]; action?: RecoveryAction; prose: string }>;
 
@@ -136,6 +137,10 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   // refusal. The registered step therefore carries the violation's own `fix`
   // as the correction the operator applies before resubmitting.
   // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
+  "worktree.verify-terminal": () => ({
+    action: { kind: "terminal", reason: "platform-unsupported" },
+    prose: "The final-tree delivery check is unsupported on this platform and no checkout was created; preserve the final head and rerun the check on a supported POSIX runner.",
+  }),
   "worktree.verify-delivery": ({ details }) => {
     const violations = Array.isArray(details?.violations) ? details.violations : [];
     const fixes = violations
