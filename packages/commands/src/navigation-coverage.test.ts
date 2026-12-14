@@ -1,0 +1,237 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { initializeStore } from "@mstar-harness/engine/kernel";
+import { executeCommand, getCommandDefinitions } from "./definitions.js";
+import { unexpectedThrowFailure } from "./families/family-refusal.js";
+import { statusRead, withNavigation } from "./families/navigation.js";
+import { OUTCOME_CLASSIFICATION, validateOutcomeClassification } from "./navigation-coverage.js";
+import type { CommandEnvelope, InvocationContext } from "./types.js";
+import { planFrontMatter } from "../../engine/src/plan-frontmatter.test-support.js";
+
+const roots: string[] = [];
+afterAll(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function invocation(cwd: string, sessionId = "nav-session"): InvocationContext {
+  return {
+    cwd,
+    controlRoot: null,
+    sessionId,
+    versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
+    signal: new AbortController().signal,
+    effects: {
+      readInput: async () => "",
+      spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
+      startDashboard: async () => { throw new Error("unused"); },
+      openBrowser: async () => { throw new Error("unused"); },
+    },
+  };
+}
+
+function tempRoot(prefix: string): string {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  roots.push(root);
+  return root;
+}
+
+function gitHarnessRoot(): string {
+  const root = tempRoot("nav-coverage-harness-");
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root, stdio: "ignore" });
+  mkdirSync(join(root, ".mstar"));
+  return root;
+}
+
+type Fixture = Readonly<{ base: string; harness: string; workflow: string }>;
+
+async function reportFixture(workflowId: string): Promise<Fixture> {
+  const base = tempRoot("nav-coverage-fixture-");
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: base, stdio: "ignore" });
+  execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: base });
+  writeFileSync(join(base, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=fixture-${base.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`);
+  const harness = join(base, ".mstar");
+  mkdirSync(join(harness, "plans"), { recursive: true });
+  const declared = planFrontMatter(workflowId, "# Anchor plan\n", {
+    delivery_kind: "verification/report-only",
+    working_branch: "feature/report",
+    main_worktree_branch: "main",
+  });
+  writeFileSync(
+    join(harness, "plans", `${workflowId}.md`),
+    declared.replace(/^status:/m, "completion_policy: report: plans/plan-anchor-report.md\nstatus:"),
+  );
+  (await initializeStore({ harnessDir: harness })).close();
+  await ensureCollaborationAuthority({ harnessDir: harness });
+  return { base, harness, workflow: workflowId };
+}
+
+function reportPlanInput(fixture: Fixture): Record<string, unknown> {
+  return {
+    planFile: join(fixture.harness, "plans", `${fixture.workflow}.md`),
+    plan: fixture.workflow,
+    deliveryKind: "verification/report-only",
+    completionPolicy: "report: plans/plan-anchor-report.md",
+    harness: fixture.harness,
+  };
+}
+
+function okEnvelope(): CommandEnvelope<unknown> {
+  return { version: 1, command: "synthetic.ok", status: "ok", code: "synthetic.ok", exitCode: 0, data: {} };
+}
+
+function expectOutcomeCell(envelope: CommandEnvelope, cell: (typeof OUTCOME_CLASSIFICATION)[string]["ok"]): void {
+  if (typeof cell === "string") {
+    expect(envelope.next).toBeUndefined();
+    expect(envelope.details?.navigation).toMatchObject({ reason: cell });
+  } else {
+    expect(envelope.next?.[0]).toEqual([...cell]);
+  }
+}
+
+describe("withNavigation policy", () => {
+  test("turns an unresolvable named root into a terminal reason and never publishes an empty next", () => {
+    const root = tempRoot("nav-coverage-empty-");
+    const unresolved = withNavigation(okEnvelope(), { next: [["mstar", "status", "validate"]] }, { cwd: root, harness: "" });
+    expect(unresolved.next).toBeUndefined();
+    expect(unresolved.details?.navigation).toMatchObject({ reason: "root-unresolved" });
+    expect(unresolved.details?.next).toBeUndefined();
+    expect(statusRead({ cwd: root, harness: "" }, ["mstar", "status", "validate"])).toBeUndefined();
+
+    // The defect this policy replaces: a continuation builder that mapped an
+    // unresolved root to [] must never return next: [].
+    expect(() => withNavigation(okEnvelope(), { next: [] }, { cwd: root })).toThrow(/at least one argv/);
+  });
+
+  test("publishes details.navigation without argv and strips the retired details.next key", () => {
+    const envelope = {
+      ...okEnvelope(),
+      next: [["mstar", "plan", "show"]],
+      details: { next: ["mstar", "legacy"], keep: true },
+    } as CommandEnvelope;
+    const terminal = withNavigation(envelope, { terminal: { reason: "caller-decides", detail: "choose from the read output" } }, { cwd: process.cwd() });
+    expect(terminal.next).toBeUndefined();
+    expect(terminal.details).toEqual({
+      keep: true,
+      navigation: { reason: "caller-decides", detail: "choose from the read output" },
+    });
+  });
+
+  test("scopes a resolvable continuation argv with the resolved harness root", () => {
+    const root = gitHarnessRoot();
+    const resolved = withNavigation(okEnvelope(), { next: [["mstar", "status", "validate"]] }, { cwd: root, harness: ".mstar" });
+    expect(resolved.next).toEqual([["mstar", "status", "validate", "--harness", join(root, ".mstar")]]);
+    expect(resolved.details?.navigation).toBeUndefined();
+  });
+});
+
+describe("live outcome inventory", () => {
+  test("classifies the canonical catalogue and refuses an unclassified synthetic family", () => {
+    const definitions = getCommandDefinitions();
+    expect(() => validateOutcomeClassification(definitions)).not.toThrow();
+    const base = definitions[0]!;
+    const synthetic = {
+      ...base,
+      id: "synthetic.family",
+      cli: { ...base.cli, path: ["synthetic", "family"] as const, aliases: [] },
+    };
+    expect(() => validateOutcomeClassification([...definitions, synthetic as typeof base])).toThrow(/synthetic\.family/);
+    expect(() => validateOutcomeClassification(definitions, {
+      ...OUTCOME_CLASSIFICATION,
+      "synthetic.extra": { ok: "caller-decides", refused: "caller-decides" },
+    })).toThrow(/synthetic\.extra/);
+  });
+
+  test("schema outcomes publish their classified terminal reasons", async () => {
+    const ctx = invocation(process.cwd());
+    const ok = await executeCommand("schema", { command: "schema" }, ctx);
+    expect(ok.status).toBe("ok");
+    if (ok.status !== "ok") throw new Error(`schema ok expected, got ${ok.status}`);
+    expect(ok.next).toBeUndefined();
+    expect(ok.details).toMatchObject({ navigation: { reason: OUTCOME_CLASSIFICATION.schema!.ok } });
+
+    const refused = await executeCommand("schema", { command: "absent.command" }, ctx);
+    expect(refused.status).toBe("usage");
+    if (refused.status !== "usage") throw new Error(`schema usage expected, got ${refused.status}`);
+    expectOutcomeCell(refused, OUTCOME_CLASSIFICATION.schema!.refused);
+  });
+
+  test("session.run unregistered refusal names the classified recovery argv", async () => {
+    const root = tempRoot("nav-coverage-session-");
+    const refused = await executeCommand("session.run", {
+      workflow: "wf-missing", role: "coordinator", argv: ["true"],
+    }, invocation(root, "session-identity"));
+    expect(refused).toMatchObject({ status: "refused", code: "session.run-unbound" });
+    expectOutcomeCell(refused, OUTCOME_CLASSIFICATION["session.run"]!.refused);
+  });
+
+  test("an unexpected no-code failure retains all five failure facts", () => {
+    const failure = unexpectedThrowFailure("synthetic.command", new Error("boom"), invocation(process.cwd()));
+    expect(failure).toMatchObject({
+      status: "error",
+      code: "command.internal",
+      category: "internal",
+      cause: "command.internal",
+      commitState: "unknown",
+      retryable: false,
+    });
+    expect((failure as { diagnosticId?: string }).diagnosticId).toEqual(expect.any(String));
+  });
+});
+
+describe("existing navigation defects", () => {
+  test("recovery success publishes its continuation", async () => {
+    const fixture = await reportFixture("recover-nav");
+    const holder = invocation(fixture.base, "holder-session");
+    const registered = await executeCommand("plan.run", reportPlanInput(fixture), holder);
+    expect(registered.status).toBe("ok");
+    for (const status of ["InProgress", "InReview"]) {
+      const stepped = await executeCommand("plan.progress", {
+        workflow: fixture.workflow, plan: fixture.workflow,
+        progress: { status, summary: "fixture step", evidence_paths: [] }, harness: fixture.harness,
+      }, holder);
+      expect(stepped.status).toBe("ok");
+    }
+    for (const file of ["qc.md", "qc-consolidated.md", "acceptance.md"]) {
+      writeFileSync(join(fixture.harness, "plans", file), "# fixture evidence\n");
+    }
+    const evidence = join(fixture.harness, "plans", "completion.json");
+    writeFileSync(evidence, JSON.stringify({
+      qc: { decision: "Approve", reports: [join(fixture.harness, "plans", "qc.md")], consolidated: join(fixture.harness, "plans", "qc-consolidated.md") },
+      acceptance: { gate: "pm-acceptance", decision: "pass", report: join(fixture.harness, "plans", "acceptance.md") },
+    }));
+    const done = await executeCommand("plan.done", {
+      workflow: fixture.workflow, plan: fixture.workflow, file: evidence, operation: "done-recover-nav", harness: fixture.harness,
+    }, holder);
+    expect(done.status).toBe("ok");
+    const recovered = await executeCommand("workflow.resume", {
+      workflow: fixture.workflow, recover: true, priorSession: "holder-session",
+      reason: "fixture recovery", operation: "recover-nav", harness: fixture.harness,
+    }, invocation(fixture.base, "recovery-session"));
+    expect(recovered.status).toBe("ok");
+    expect(recovered.next?.[0]).toEqual([
+      "mstar", "plan", "status", "--workflow", fixture.workflow, "--plan", "<plan-id>", "--harness", fixture.harness,
+    ]);
+  });
+
+  test("terminal adoption reaches its status-specific continuation instead of the reopen bind branch", async () => {
+    const fixture = await reportFixture("adopt-nav");
+    const holder = invocation(fixture.base, "adopt-holder");
+    const registered = await executeCommand("plan.run", reportPlanInput(fixture), holder);
+    expect(registered.status).toBe("ok");
+    const closed = await executeCommand("workflow.close", {
+      workflow: fixture.workflow, outcome: "failed", reason: "fixture terminal", harness: fixture.harness,
+    }, holder);
+    expect(closed.status).toBe("ok");
+    const adopted = await executeCommand("workflow.resume", {
+      workflow: fixture.workflow, adopt: true, reason: "fixture adoption", operation: "adopt-nav", harness: fixture.harness,
+    }, invocation(fixture.base, "adopter-session"));
+    expect(adopted.status).toBe("ok");
+    expect(adopted.next?.[0]).toEqual([
+      "mstar", "workflow", "resume", "--workflow", fixture.workflow, "--reason", "<text>", "--harness", fixture.harness,
+    ]);
+  });
+});
