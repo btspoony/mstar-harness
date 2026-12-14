@@ -208,32 +208,51 @@ export type CheckoutBaseline = Readonly<{
   detail: string;
 }>;
 
-/** Parse `git status --porcelain=v1 -z` output, keeping the kind every path has. */
+/**
+ * Parse `git status --porcelain=v1 -z` output, keeping the kind every path has. A
+ * rename rides its source in the next NUL-separated field; both sides are tracked
+ * so restoring the target also restores the source a run renamed away. A copy's
+ * source still exists, so only the copied target is recorded.
+ * see packages/engine/src/domains/workflow/delivery-check.ts (clearCheckoutArtifacts)
+ */
 function parsePorcelainPaths(stdout: string): CheckoutPath[] {
   const fields = stdout.split("\u0000");
   const paths: CheckoutPath[] = [];
+  const push = (raw: string, kind: CheckoutPathKind): void => {
+    const path = raw.replace(/\/+$/, "");
+    if (path !== "") paths.push({ path, kind });
+  };
   for (let index = 0; index < fields.length; index++) {
     const field = fields[index] ?? "";
     if (field.length < 4) continue;
     const status = field.slice(0, 2);
-    // A rename or copy rides its original path in the next NUL-separated field.
-    if (status.includes("R") || status.includes("C")) index += 1;
-    const path = field.slice(3).replace(/\/+$/, "");
-    if (path === "") continue;
-    paths.push({ path, kind: status === "??" ? "untracked" : status === "!!" ? "ignored" : "tracked" });
+    const source = fields[index + 1];
+    const kind: CheckoutPathKind = status === "??" ? "untracked" : status === "!!" ? "ignored" : "tracked";
+    push(field.slice(3), kind);
+    if (source === undefined || !(status.includes("R") || status.includes("C"))) continue;
+    index += 1;
+    if (status.includes("R")) push(source, "tracked");
   }
   return paths;
 }
 
-/** `true` when the baseline already held this path or a directory containing it. */
+/**
+ * `true` when the baseline already held this path, a directory containing it, or
+ * a child of it: `git status --ignored=matching` collapses an ignored directory to
+ * one `dir/` entry, so cleaning a later expanded child would delete baseline content.
+ * see packages/engine/src/domains/workflow/delivery-check.ts (retentionDecision)
+ */
 function baselineHeld(baseline: CheckoutBaseline, path: string): boolean {
   let current = path;
   for (;;) {
     if (baseline.entries.has(current)) return true;
     const cut = current.lastIndexOf("/");
-    if (cut === -1) return false;
+    if (cut === -1) break;
     current = current.slice(0, cut);
   }
+  const prefix = `${path}/`;
+  for (const entry of baseline.entries.keys()) if (entry.startsWith(prefix)) return true;
+  return false;
 }
 
 /**
@@ -548,7 +567,7 @@ async function checkoutRetentionBlocker(gitPath: string, repo: string, env: Node
       const foreign = pathsOf(decision.foreign);
       const owned = pathsOf(decision.owned);
       const detail = decision.foreign.length === 0
-        ? `it was already dirty before the final command ran; the final command wrote ${owned}`
+        ? `it was already dirty before the final command ran; the paths it held are no longer dirty, so this refusal names only what the run wrote (${owned})`
         : `it was already dirty before the final command ran (${foreign})${decision.owned.length === 0 ? "" : `; the final command also wrote ${owned}`}`;
       return retain(detail, inspectKeep);
     }
