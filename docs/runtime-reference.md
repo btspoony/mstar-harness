@@ -70,6 +70,7 @@ Topic skills, grouped by what they own:
 | `mstar-coding-behavior` | Implementation discipline, diagnosis, review practice |
 | `mstar-design-md` | DESIGN.md design tokens and the UI plan gate |
 | `mstar-design-system` | Baseline-driven parity: baseline kinds, machine fixtures, layer parity, difference triage |
+| `mstar-verification` | Evidence collection and independent product judgment: surface-specific capture, shared evidence mapping, blind review and dimensional rubrics |
 | `mstar-knowledge` | Knowledge capture and maintenance for `{KNOWLEDGE_DIR}`, plus the project-knowledge bootstrap and the `STRATEGY.md` contract |
 | `mstar-skill-authoring` | Skill authoring gate |
 | `mstar-prose` | Prose judged against HEAD: leaked-session narration, keep rules, and where durable rationale goes instead |
