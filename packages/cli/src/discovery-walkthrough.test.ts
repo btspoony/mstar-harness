@@ -199,6 +199,20 @@ describe("#324 fixture discovery walkthrough", () => {
     expect([...new Set(groups)].sort()).toEqual(live);
   });
 
+  test("review prepare publishes and executes the state-derived review budget continuation", () => {
+    const fixture = fixtureStore("mstar-review-prepare-next-");
+    try {
+      const prepared = envelope(runCli(["review", "prepare", "--diff"], fixture.root).stdout);
+      expect(prepared).toMatchObject({ status: "ok", code: "review.prepare.ok" });
+      expect(prepared.next?.[0]).toEqual(["mstar", "review", "budget"]);
+      const filled = fillHoles(prepared.next![0]!, fixture);
+      const budget = envelope(runCli(filled, fixture.root).stdout);
+      expect(budget.status).toBe("ok");
+    } finally {
+      cleanupFixture(fixture);
+    }
+  }, 60000);
+
   test("a lazy CLI family attaches classified navigation to ok and refused outcomes", () => {
     const fixture = fixtureStore("mstar-lazy-navigation-");
     try {

@@ -515,7 +515,7 @@ async function setupReviewWorktree(input: ReviewPrepareInput, invocation: Invoca
         );
       }
     }
-    return ok(command.id, { reviewBranch: null, worktreePath: repoRoot, base: null, mergeBase: null, diffCmd: mode === "diff" ? "(provided changeset)" : "git diff + git diff --cached + ls-files --others", diffFile: null });
+    return { ...ok(command.id, { reviewBranch: null, worktreePath: repoRoot, base: null, mergeBase: null, diffCmd: mode === "diff" ? "(provided changeset)" : "git diff + git diff --cached + ls-files --others", diffFile: null }), next: [["mstar", "review", "budget"]] };
   }
   let baseRef = "";
   let headSpec = input.commit ?? input.branch ?? "";
@@ -649,7 +649,7 @@ async function setupReviewWorktree(input: ReviewPrepareInput, invocation: Invoca
     diffFd = undefined;
     fs.closeSync(sidecarFd);
     sidecarFd = undefined;
-    return ok(command.id, { reviewBranch: mode === "pr" ? reviewBranch : null, worktreePath, base: recordedBase, mergeBase: mergeBase || null, diffCmd, diffFile });
+    return { ...ok(command.id, { reviewBranch: mode === "pr" ? reviewBranch : null, worktreePath, base: recordedBase, mergeBase: mergeBase || null, diffCmd, diffFile }), next: [["mstar", "review", "budget"]] };
   } catch (error) {
     if (diffFd !== undefined) {
       const openStat = fs.fstatSync(diffFd);
