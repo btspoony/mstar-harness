@@ -77,6 +77,17 @@ describe("shipped direct-entry registry", () => {
     }
   });
 
+  test("the task-pack spec describes the aggregate gates as mechanical", () => {
+    const spec = readFileSync(join(REPO_ROOT, "docs/specs/architecture/task-pack-loading.md"), "utf8");
+    const designTargets = spec.split("\n").find((line) => line.startsWith("The task-pack gates mechanically enforce")) ?? "";
+    expect(designTargets).toContain("lintTaskPacks");
+    expect(designTargets).toContain("lintShippedTaskPacks");
+    const guard = spec.split("\n").find((line) => line.startsWith("`scripts/skill-budgets.manifest.json`")) ?? "";
+    expect(guard).toContain("Guard 9");
+    expect(guard).toContain("UTF-8");
+    expect(guard).toContain("lintShippedTaskPacks");
+  });
+
   test("the shipped skill graph is acyclic", () => {
     const corpus = readShippedPackCorpus(SKILLS_ROOT);
     const result = lintShippedSkillGraph(corpus.skills, corpus.commands);
