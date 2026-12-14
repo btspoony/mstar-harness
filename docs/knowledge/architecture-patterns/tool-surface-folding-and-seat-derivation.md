@@ -1,7 +1,7 @@
 ---
 module: packages/cli
 date: 2026-10-21
-last_updated: 2026-10-21
+last_updated: 2026-12-15
 severity: medium
 track: knowledge
 problem_type: architecture_pattern
@@ -30,6 +30,10 @@ The mstar MCP server published one tool per command (113 tools, 189k chars of `t
 5. **A seat is not only "bind".** Anything that builds `{role: "coordinator"}` from a caller-supplied session mints or replaces a seat: `plan.bind`, `plan.complete`, `session.recover`, `session.run` (it mints an identity for a child the caller chooses to launch), `status.workflow-close`, the whole `workflow` family, `workflow-note.append`, `iteration.register`. Operations that merely *exercise* an existing binding (`plan.prepare`, `plan.progress`, `plan.issue-*`) stay leaf-reachable on purpose.
 6. **Never add a peer symbol to a package the release never publishes.** `@mstar-harness/commands` is `private: true` and excluded by `scripts/release-preflight.test.ts`; a dsh import of a new export from it fails at ESM instantiation in an installed deployment, before `apply` runs. Consumption must rely only on exports present in the supported published peer, or the derivation must live in a module the consumer bundles. `bun run build` alone does not catch this — check the built bundle's import set against the published tarball.
 
+7. **Profile selection belongs before descriptor construction, and membership follows the caller.** A transport profile filters the canonical command IDs before schemas or folded tools are built; admission and CLI-only refusals remain unchanged. A maintenance ID is one no executing unit calls, not merely an operator-sounding name: `status.validate` and `lint` stay on the default runtime surface because coordinator and acceptance procedures call them. A coverage test over the canonical catalogue rejects unknown, duplicate, unclassified and CLI-only profile entries.
+8. **Discovery must explain both withholding shapes.** An action hidden from a still-published family tool can refuse by command ID and name the full-profile recovery. A family whose every action is hidden publishes no tool at all, so its members are reachable through canonical schema discovery with an explicit profile marker. Documentation that promises the named refusal for both shapes sends callers to a nonexistent handler.
+9. **Managed launcher rewrites preserve user tails.** When a plugin refreshes only the CLI package version in an existing MCP launcher, keep every argument after `mcp`; otherwise an operator's `--profile full` disappears on restart. Test both `--profile full` and `--profile=full` on each managed writer.
+
 ## Cost of getting these wrong
 
-Each of the six was found by a reviewer, not by the test suite: the local suites were green through two of the escapes. The cheap insurance is a product-behaviour test per guard (mounted connection + real stdio) rather than wiring assertions, and an explicit peer-surface check in the build.
+Each of the six was found by a reviewer, not by the test suite: the local suites were green through two of the escapes. The cheap insurance is a product-behavior test per guard (mounted connection + real stdio) rather than wiring assertions, and an explicit peer-surface check in the build. Profile membership has the same failure mode: a locally complete registry can still hide a command that an executing procedure calls. Derive coverage from the catalogue and exercise the real default and full inventories; static byte counts do not prove model-visible token savings.
