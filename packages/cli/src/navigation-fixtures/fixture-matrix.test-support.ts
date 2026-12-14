@@ -113,7 +113,21 @@ export const addIssue = async (f: Fixture, overrides: Record<string, unknown> = 
   return { ...data, storeRevision: (page.data as { storeRevision: number }).storeRevision };
 };
 
-export type Probe = { ok: (f: Fixture) => Promise<CommandEnvelope>; refused: (f: Fixture) => Promise<CommandEnvelope> };
+export type OutcomeProbe = (f: Fixture) => Promise<CommandEnvelope>;
+/**
+ * A structurally unreachable outcome: the producer has no refusal/ok branch for
+ * this status. The observe function executes the closest real command path and
+ * must return the declared non-target status with no navigation published.
+ */
+export type UnreachableOutcome = Readonly<{
+  unreachable: true;
+  source: string;
+  observedStatus: "usage" | "error";
+  observe: OutcomeProbe;
+}>;
+export type Probe = { ok: OutcomeProbe | UnreachableOutcome; refused: OutcomeProbe | UnreachableOutcome };
+export const isUnreachableOutcome = (probe: OutcomeProbe | UnreachableOutcome): probe is UnreachableOutcome =>
+  typeof probe !== "function" && probe.unreachable === true;
 export const PROBES: Record<string, Probe> = {};
 
 const ok = async (p: Promise<CommandEnvelope>) => { const e = await p; if (e.status !== "ok") throw new Error(`expected ok got ${e.status} ${e.code} ${"message" in e ? e.message : ""}`); return e; };
