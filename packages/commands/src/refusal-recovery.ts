@@ -268,7 +268,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     prose: "Refresh the remote observation for the checked selector, then rerun the refused command.",
   }),
   "collab.adopt": () => ({
-    argv: [["mstar", "store", "collaboration", "adopt", "--harness", "<harness>", "--expect-store", "<store-id>"]],
+    argv: [["mstar", "store", "collaboration", "adopt", "--harness", "<abs>", "--expect-store", "<store-id>"]],
     prose: "Adopt the published collaboration authority binding with the absolute harness and published store id, then rerun the refused command.",
   }),
   "remote.bind": ({ details }) => {
@@ -663,7 +663,9 @@ export function recoveryArgv(
   // The observed lifecycle state is what a state-dependent registration resolves on. see packages/commands/src/envelope.ts
   const status = details?.status;
   const state = typeof status === "string" ? status : undefined;
-  const step = resolveStep(code, state, details);
+  // The executable continuation ignores the producer's prose marker: a precise
+  // sentence still needs a command the operator can run.
+  const step = resolveStep(code, state, details, { deferToProducer: false });
   if (step === undefined) return undefined;
   const { argv } = RECOVERY_ARGV[step.intent]({ details, state });
   return argv === undefined ? undefined : argv.map((one) => (scope === undefined ? one : scopedArgv(one, scope)));
@@ -724,9 +726,17 @@ function resolveStep(
   code: string,
   state: string | undefined,
   details: Record<string, unknown> | undefined,
+  options: { readonly deferToProducer?: boolean } = {},
 ): RecoveryStep | undefined {
   const caused = REFUSAL_RECOVERIES.find((registration) => registration.code === code)
     ?.recoveries.filter((one) => one.requires !== undefined) ?? [];
+  // A producer that reports a cause the registry cannot distinguish marks its
+  // own text authoritative: the family's cause-specific guidance is more precise
+  // than the registered aggregate step, so the SENTENCE defers to it. The
+  // executable next[] is still the registered step's, because a precise sentence
+  // without a runnable command leaves the operator with prose only.
+  // see packages/commands/src/families/store.ts (recovery_authoritative)
+  if (options.deferToProducer !== false && details?.recovery_authoritative === true) return undefined;
   const step: RecoveryStep | undefined = recoveryFor(code, state)
     ?? (state === undefined && caused.length === 1 ? caused[0] : undefined);
   if (step === undefined) return undefined;

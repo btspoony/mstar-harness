@@ -71,6 +71,18 @@ const optionFlags: Record<keyof StoreInput, string> = {
 function ok(id: string, data: unknown): CommandEnvelope {
   return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data };
 }
+/**
+ * Mark a refusal whose own text came from the engine or this family's per-code
+ * map, so the shared registry defers to it: those causes are more precise than
+ * the aggregate step registered for the bare code.
+ */
+function withAuthoritativeRecovery(envelope: CommandEnvelope<never>): CommandEnvelope<never> {
+  if (envelope.status !== "refused") return envelope;
+  const recovery = envelope.details?.recovery;
+  if (typeof recovery !== "string" || recovery.trim() === "") return envelope;
+  return { ...envelope, details: { ...(envelope.details ?? {}), recovery_authoritative: true } };
+}
+
 function refused(id: string, error: unknown, context?: InvocationContext): CommandEnvelope<never> {
   const message = error instanceof Error ? error.message : String(error);
   const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string"
@@ -89,6 +101,9 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
   }
   return error instanceof SddScriptError
     ? refusalEnvelope({ command: id, status: "usage", code: "usage", exitCode: 2, message })
+    // see packages/commands/src/refusal-recovery.ts (resolveStep) — a refusal this
+    // family filled from engine facts or its per-code map keeps that text, so its
+    // details carry the marker the resolver defers on
     // reachability: manual — the repo-identity, cutover-not-quiescent, cutover-unconfirmed and not-initialized branches recover through runtime-selected store verbs, persisted-evidence inspection, or the collaboration-restore route whose required flags directly follow the registered verb name, so the action-word candidate scan cannot parse them; no single statically provable command covers these branches
     : refusalEnvelope({
       command: id,
@@ -165,7 +180,7 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
                           : id === "store.activate"
                             ? "Align the migration manifest and activation state to the same verified store state. Run mstar store activate --manifest <path> --operator <name>."
                             : "Resolve the retirement preconditions and recorded activation evidence named by the diagnostic. Run mstar store retire."),
-      ...(facts.details === undefined ? {} : { details: facts.details }),
+      details: { ...(facts.details ?? {}), recovery_authoritative: true },
     });
 }
 

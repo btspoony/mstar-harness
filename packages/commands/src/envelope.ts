@@ -177,8 +177,12 @@ export function refusalEnvelope(input: RefusalInput): CommandEnvelope<never> {
   // terminal action's named step) is published for BOTH a refused and a usage
   // envelope, and an explicit input next always wins.
   // see packages/commands/src/refusal-recovery.ts (recoveryNext)
+  // The sentence may come from the producer (it marks its own cause-specific
+  // text authoritative), while the runnable continuation is still the registry's:
+  // prose alone would leave the operator without a command to run.
+  // see packages/commands/src/refusal-recovery.ts (resolveStep)
   const registryNext: string[][] | undefined = next
-    ?? (recovery === undefined ? undefined : recoveryNext(input.code, details))
+    ?? recoveryNext(input.code, details)
     ?? terminalNext(input.code, details);
   if (input.status === "refused") {
     return {

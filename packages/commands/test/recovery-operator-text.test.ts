@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { refusalEnvelope } from "../src/envelope.js";
-import { recoveryAction, recoveryArgv, renderRecovery } from "../src/refusal-recovery.js";
+import { recoveryAction, recoveryArgv, recoveryNext, renderRecovery } from "../src/refusal-recovery.js";
 
 /** Operator-visible recovery text and argv must never carry fixture identity. */
 describe("recovery operator text (QC waves)", () => {
@@ -128,5 +128,26 @@ describe("refused envelopes publish the registry continuation (PM finding)", () 
       .toEqual(["mstar", "store", "collaboration", "remote", "bind", "--input", "/tmp/in.json", "--harness", "/abs/.mstar"]);
     expect(recoveryArgv("remote.input-invalid", {})?.[0])
       .toEqual(["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "<harness>"]);
+  });
+});
+
+describe("cause selection keeps the producer's precise text (PM cause-scoping)", () => {
+  test("a producer-marked refusal keeps its own text and gets no registry next", () => {
+    // The engine/family text for these causes is more precise than the aggregate
+    // registered step, so the marker suppresses both the sentence and next[].
+    expect(renderRecovery("collaboration.stale-binding", { recovery_authoritative: true })).toBeUndefined();
+    expect(renderRecovery("store.schema-unsupported", { recovery_authoritative: true })).toBeUndefined();
+    expect(renderRecovery("sync.run-held", { recovery_authoritative: true })).toBeUndefined();
+    // The marker defers only the SENTENCE: the executable next[] still comes from
+    // the cause-scoped step, so producer prose never strands the operator.
+    expect(recoveryArgv("collaboration.stale-binding", { recovery_authoritative: true })?.[0]?.[0]).toBe("mstar");
+    expect(recoveryNext("store.schema-unsupported", { recovery_authoritative: true })?.[0]?.[0]).toBe("mstar");
+    // Without the marker the registered step still answers.
+    expect(renderRecovery("store.schema-unsupported", { status: "running" })).toContain("mstar store init");
+  });
+
+  test("the adopt step names the absolute-harness placeholder the contract uses", () => {
+    expect(recoveryArgv("collaboration.stale-binding", {})?.[0])
+      .toEqual(["mstar", "store", "collaboration", "adopt", "--harness", "<abs>", "--expect-store", "<store-id>"]);
   });
 });
