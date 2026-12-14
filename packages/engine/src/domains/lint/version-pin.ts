@@ -68,9 +68,25 @@ export type VersionPinContext = {
   path?: string;
   /** The ADR bucket a tree walk already resolved; `true` for `archived`. */
   archivedAdr?: boolean;
+  /** The resolved archived-ADR directory as a repo-relative prefix (`.mstarc` may
+   * name any directory), so a consumer's `adr_dir` is honoured without re-deriving
+   * the tree from a path shape. */
+  archivedPrefix?: string;
   /** The explicit legacy set; absent means every unexempted claim is new and fails. */
   baseline?: VersionPinBaseline;
 };
+
+/** Whether `path` sits inside the archived-history directory: the prefix a caller
+ * resolved, or the conventional `<something>adr/archived/` segment. */
+function isArchivedAdrPath(path: string | undefined, prefix: string | undefined, archivedAdr: boolean | undefined): boolean {
+  if (archivedAdr === true) return true;
+  if (path === undefined) return false;
+  if (prefix !== undefined && prefix !== "") {
+    const normalized = prefix.replaceAll("\\", "/").replace(/\/+$/, "");
+    if (path === normalized || path.startsWith(`${normalized}/`)) return true;
+  }
+  return /(^|\/)adr\/archived\//.test(path);
+}
 
 type Rule = {
   category: VersionPinCategory;
@@ -294,7 +310,7 @@ export function scanVersionPins(text: string, context: VersionPinContext = {}): 
   }
 
   const path = context.path?.replaceAll("\\", "/");
-  const exemption: VersionPinExemption = context.archivedAdr === true || (path !== undefined && /(^|\/)adr\/archived\//.test(path))
+  const exemption: VersionPinExemption = isArchivedAdrPath(path, context.archivedPrefix, context.archivedAdr)
     ? "archived-adr"
     : observedEnvironment
       ? "observed-environment"

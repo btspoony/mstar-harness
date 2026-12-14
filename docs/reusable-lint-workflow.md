@@ -182,8 +182,10 @@ copied versions: a `§`/clause reference, a standard's own designation (`WCAG`,
 own `version` field.
 
 Two exemption classes are reported as notices rather than judged: archived ADR
-history under the ADR tree's `archived/` bucket, and a document carrying the
-frozen marker `version-pin-exempt: observed-environment`.
+history — any document inside the resolved ADR tree's `archived/` bucket, found
+from the `.mstarc` `adr_dir` (or the resolved default tree) rather than from a
+literal path segment, so a renamed ADR directory still exempts it — and a
+document carrying the frozen marker `version-pin-exempt: observed-environment`.
 
 There is no silent grandfathering. A repository migrating an existing corpus
 commits the explicit legacy set at `scripts/version-pin-baseline.json` — one

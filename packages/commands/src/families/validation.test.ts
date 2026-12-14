@@ -1273,6 +1273,69 @@ describe("lint --type markdown", () => {
     });
   });
 
+  // see packages/commands/src/families/validation.ts `lintDocLayer` — the named
+  // spec file and the named spec tree both read `scripts/version-pin-baseline.json`
+  // from the CHECKOUT root, not from the invocation cwd, so a grandfathered claim
+  // passes in either form and a new claim fails in either form.
+  test("a named spec file and a named specs tree both honour the baseline", async () => {
+    const pinned = `${SPEC}\nHeld at \`nsh-core = "0.8"\`.\n`;
+    const baseline = `${JSON.stringify([{ file: "docs/specs/architecture/store.md", line: 23, claim: 'nsh-core = "0.8"', category: "exact-pin" }], null, 2)}\n`;
+    await withRepo({
+      "docs/specs/README.md": "# Specs\n\n| Page | Topic |\n|---|---|\n| [store](architecture/store.md) | store |\n",
+      "docs/specs/architecture/store.md": pinned,
+      "scripts/version-pin-baseline.json": baseline,
+    }, async (dir) => {
+      // The file form is the one the CLI resolves against the invocation cwd.
+      const named = await runLintInRepo(dir, { target: "docs/specs/architecture/store.md", type: "specs" });
+      expect(named).toMatchObject({ status: "ok", exitCode: 0 });
+      expect(JSON.stringify(named)).toContain("version-pin-migration");
+      // The tree form groups the same finding onto the document's own row.
+      const tree = await runLintInRepo(dir, { target: "docs/specs", type: "specs" });
+      expect(tree).toMatchObject({ status: "ok", exitCode: 0 });
+      expect(JSON.stringify(tree)).toContain("version-pin-migration");
+
+      // A claim the set does not record is new in both forms.
+      writeFileSync(join(dir, "docs/specs/architecture/store.md"), `${pinned}Then \`other-core = "1.2"\`.\n`);
+      for (const target of ["docs/specs/architecture/store.md", "docs/specs"]) {
+        const refused = await runLintInRepo(dir, { target, type: "specs" });
+        expect([target, refused.status]).toEqual([target, "refused"]);
+        expect([target, JSON.stringify(refused).includes("lint.specs.version-pin")]).toEqual([target, true]);
+      }
+    });
+  });
+
+  // see packages/engine/src/domains/lint/version-pin.ts `archivedPrefix` — archived
+  // history is recognised from the resolved ADR tree, so a non-root markdown target
+  // and a `.mstarc` `adr_dir` both keep their frozen records exempt and reported.
+  test("archived ADR history is exempt from a subdirectory target and a renamed adr_dir", async () => {
+    const archived = (core: string): string => `${ADR.replace("## Problem", "Archived: 2026-02-01 \u2014 replaced\n\n## Problem")}\nHeld at \`${core}\`.\n`;
+    await withRepo({
+      "docs/adr/archived/architecture/2026-01-01-old.md": archived('nsh-core = "0.8"'),
+    }, async (dir) => {
+      // Invoked from a subdirectory, with a relative non-root target.
+      const fromSubdir = await runLintInRepo(join(dir, "docs"), { target: ".", type: "markdown" });
+      expect(fromSubdir).toMatchObject({ status: "ok", exitCode: 0 });
+      expect(JSON.stringify(fromSubdir)).toContain("version-pin-exempt: archived-adr");
+    });
+    await withRepo({
+      ".mstarc": "[config]\nadr_dir=governance/decisions\n",
+      "governance/decisions/archived/architecture/2026-01-01-old.md": archived('nsh-core = "0.8"'),
+    }, async (dir) => {
+      const renamed = await runLintInRepo(dir, { target: ".", type: "markdown" });
+      expect(renamed).toMatchObject({ status: "ok", exitCode: 0 });
+      expect(JSON.stringify(renamed)).toContain("version-pin-exempt: archived-adr");
+      // A live record in the same renamed tree is still refused.
+      const live = join(dir, "governance/decisions/implemented/architecture");
+      mkdirSync(live, { recursive: true });
+      writeFileSync(join(live, "2026-01-02-live.md"), `${ADR}\nHeld at \`live-core = "2.3"\`.\n`);
+      // The markdown arm selects tracked sources, so the fixture is staged.
+      execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
+      const refused = await runLintInRepo(dir, { target: ".", type: "markdown" });
+      expect(refused.status).toBe("refused");
+      expect(JSON.stringify(refused)).toContain("lint.markdown.version-pin");
+    });
+  });
+
   test("wrapping is off by default and reported only under --wrap", async () => {
     const wrapped = "# Guide\n\nA paragraph that runs\nacross two physical lines.\n";
     await withRepo({ "docs/guide.md": wrapped }, async (dir) => {

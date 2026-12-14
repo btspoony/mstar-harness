@@ -1951,6 +1951,9 @@ export type LintProfileOptions = {
   checkoutRoot?: string;
   /** This document's repo-relative spelling, when the caller already holds it. */
   repoPath?: string;
+  /** The resolved archived-ADR directory, repo-relative, so a `.mstarc` `adr_dir`
+   * that is not `docs/adr` still classifies its frozen history as `archived-adr`. */
+  archivedPrefix?: string;
 };
 
 /** Required `{SPECS_DIR}` sections (knowledge-and-designs.md: a spec is the
@@ -2108,7 +2111,11 @@ export function lintSpecsDoc(document: string, name?: string, options: LintProfi
   // see packages/engine/src/domains/lint/version-pin.ts — a baseline row is a
   // migration notice, not a violation; it rides `exemptions` so the run counts
   // and names it instead of passing it silently.
-  for (const finding of scanVersionPins(document, { path: options.repoPath ?? name, ...(options.baseline === undefined ? {} : { baseline: options.baseline }) })) {
+  for (const finding of scanVersionPins(document, {
+    path: options.repoPath ?? name,
+    ...(options.archivedPrefix === undefined ? {} : { archivedPrefix: options.archivedPrefix }),
+    ...(options.baseline === undefined ? {} : { baseline: options.baseline }),
+  })) {
     if (finding.exemption !== "none" || finding.legacy) {
       exemptions.push(versionPinNotice(finding));
       continue;
@@ -2401,7 +2408,7 @@ function checkAdrRecord(
   bucket: AdrBucket,
   push: (failure: AdrLintFailure) => void,
   exempt: (message: string, line: number) => void = () => {},
-  versionPins?: { baseline?: VersionPinBaseline; repoPath: string },
+  versionPins?: { baseline?: VersionPinBaseline; repoPath: string; archivedPrefix?: string },
 ): void {
   if (!ADR_RECORD_NAME.test(basename(path))) {
     push({
@@ -2521,7 +2528,12 @@ function checkAdrRecord(
   // see docs/specs/architecture/document-corpus.md - the bucket this walk already
   // resolved classifies archived history in-band, so an archived record keeps its
   // measured pins and no second path test or traversal is needed.
-  for (const finding of scanVersionPins(text, { path: versionPins?.repoPath ?? relPath, archivedAdr: bucket === "archived", ...(versionPins?.baseline === undefined ? {} : { baseline: versionPins.baseline }) })) {
+  for (const finding of scanVersionPins(text, {
+    path: versionPins?.repoPath ?? relPath,
+    archivedAdr: bucket === "archived",
+    ...(versionPins?.archivedPrefix === undefined ? {} : { archivedPrefix: versionPins.archivedPrefix }),
+    ...(versionPins?.baseline === undefined ? {} : { baseline: versionPins.baseline }),
+  })) {
     if (finding.exemption !== "none" || finding.legacy) {
       const notice = versionPinNotice(finding);
       exempt(notice.message, notice.line);
@@ -2650,7 +2662,11 @@ export function lintAdrTree(dir: string, options: LintProfileOptions = {}): AdrL
           bucket,
           (failure) => result.failures.push(failure),
           (message, line) => result.exemptions.push({ file: relPath, line, message }),
-          { ...(options.baseline === undefined ? {} : { baseline: options.baseline }), repoPath: versionPinRepoPath(options.checkoutRoot, path) },
+          {
+            ...(options.baseline === undefined ? {} : { baseline: options.baseline }),
+            ...(options.archivedPrefix === undefined ? {} : { archivedPrefix: options.archivedPrefix }),
+            repoPath: versionPinRepoPath(options.checkoutRoot, path),
+          },
         );
       }
     }
