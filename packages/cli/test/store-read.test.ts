@@ -256,11 +256,13 @@ describe("dashboard views over a real store", () => {
     expect(token).toMatch(/^[0-9a-f]{64}$/);
     expect((await readDashboardView({ context, view: "iterations" })).documentToken).toBe(token);
 
-    const knowledge = storeDb.resolveKnowledgeDir(context.harnessDir, { create: false });
-    mkdirSync(join(knowledge, "conventions"), { recursive: true });
+    // see packages/engine/src/application/store-read.ts - discovery reads the roots the workflow and
+    // iteration views consume (`plans`, `iterations`), so the edit lands in one of those.
+    const iterations = join(context.harnessDir, "iterations", "iter-token");
+    mkdirSync(iterations, { recursive: true });
     writeFileSync(
-      join(knowledge, "conventions", "token.md"),
-      "---\ntitle: A new knowledge document\ndocument_kind: knowledge\n---\n\n# A new knowledge document\n",
+      join(iterations, "delivery-compass.md"),
+      "---\niteration_id: iter-token\nstatus: active\nstart_date: 2026-09-18\nplans: []\n---\n\n# iter-token delivery compass\n",
     );
 
     const edited = await readDashboardView({ context, view: "iterations" });
