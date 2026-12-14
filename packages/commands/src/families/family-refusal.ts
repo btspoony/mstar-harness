@@ -15,6 +15,7 @@
  */
 
 import { classifyUnexpectedCommandError } from "@mstar-harness/engine/kernel";
+import { renderRecovery } from "../refusal-recovery.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 
 export type EngineErrorFacts = Readonly<{
@@ -54,6 +55,9 @@ export function engineErrorFacts(error: unknown): EngineErrorFacts {
     rawDetails !== null && typeof rawDetails === "object" && !Array.isArray(rawDetails)
       ? (rawDetails as Record<string, unknown>)
       : undefined;
+  // A covered code takes the registered step; `SHARED_RECOVERY` stays for the
+  // codes the registry does not own.
+  // see packages/commands/src/refusal-recovery.ts (renderRecovery)
   const recovery =
     typeof rawRecovery === "string"
       ? rawRecovery
@@ -61,7 +65,7 @@ export function engineErrorFacts(error: unknown): EngineErrorFacts {
         ? details.recovery
         : code === undefined
           ? undefined
-          : SHARED_RECOVERY[code];
+          : renderRecovery(code, details) ?? SHARED_RECOVERY[code];
   return { code, details, recovery };
 }
 

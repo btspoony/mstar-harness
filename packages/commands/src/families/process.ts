@@ -95,15 +95,15 @@ export function failure(id: string, error: unknown, context?: InvocationContext)
         ? "Verify the admitted executable, feature-worktree context, working directory, and child environment. Run mstar sdd exec <command> <args...>."
         : code === "prreview.setup.probe-signaled"
           ? `A signal-terminated optional probe leaves the base unknown, so no fallback base is assumed. Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar review prepare --path <worktree-path> --branch <branch>.`
-          : code === "prreview.setup.rollback-incomplete"
-            // see packages/commands/src/families/process.ts (reviewSetupRollback)
-            ? `Read the retained-resource clauses in the message and execute the git command each one names: unlock the checkout, clean or preserve the changes it reports, make the commit it names reachable, delete the kept review branch, or prune a registration whose directory is gone. Then rerun mstar review prepare --path <worktree-path> --branch <branch>.`
           : id === "worktree.cleanup" && code === "store.corrupt"
           // A malformed stored row is evidence, never something a live edit
           // repairs: preserve the bytes and rebuild the disposable execution
           // store in a clone of the SAME repository.
           // see docs/specs/architecture/store-authority.md
           ? "Preserve the store.db exactly where it is and inspect it with the release that wrote it; execution state is disposable. To continue work, clone the same repository into a fresh directory, create <new-clone-root>/.mstar, adopt the published collaboration authority with mstar store collaboration adopt --harness <new-clone-root>/.mstar --expect-store <store-id> (adoption precedes init, which never adopts an active authority), then run mstar harness init <new-clone-root> and mstar store init --harness <new-clone-root>/.mstar. Leave the original checkout and its store.db untouched. When the store is readable, a terminal workflow's own execution rows are removed without touching anything else with mstar workflow cleanup --workflow <id> --reason <text>, after its promotion is proven."
+          // The registry answers `worktree.cleanup.refused`; every other code this
+          // entry can raise keeps the cleanup sentence.
+          // see packages/commands/src/refusal-recovery.ts (renderRecovery)
           : id === "worktree.cleanup"
             ? "Correct the reported ownership, merge-evidence, checkout, or worktree-state blocker before cleanup. Run mstar worktree cleanup --workflow <workflow-id>."
             : `Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar review prepare --path <worktree-path> --branch <branch>.`});
