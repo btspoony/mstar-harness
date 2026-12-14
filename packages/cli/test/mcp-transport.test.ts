@@ -453,13 +453,17 @@ generated_at: 2026-01-02
         const listed = names.includes(tool) ? publishedActions(tools, tool) : [];
         for (const action of actions) expect([tool, action, listed.includes(action)]).toEqual([tool, action, false]);
       }
-      // Seven families are maintenance-only: their tool is not published at
+      // Five families are maintenance-only: their tool is not published at
       // all, and every other family still is — the tool list is exactly the
-      // families that keep at least one executing action.
+      // families that keep at least one executing action. `mstar_status` and
+      // `mstar_lint` survive on their runtime members.
       const surviving = [...allActions.keys()].filter((tool) => (withheld.get(tool) ?? []).length < allActions.get(tool)!.length);
       expect([...names].sort()).toEqual(surviving.sort());
-      for (const tool of ["mstar_status", "mstar_planboard", "mstar_issue_sync", "mstar_lint", "mstar_design_md", "mstar_skill", "mstar_plugin"]) {
+      for (const tool of ["mstar_issue_sync", "mstar_planboard", "mstar_plugin", "mstar_skill", "mstar_design_md"]) {
         expect([tool, names.includes(tool)]).toEqual([tool, false]);
+      }
+      for (const tool of ["mstar_status", "mstar_lint"]) {
+        expect([tool, names.includes(tool)]).toEqual([tool, true]);
       }
       // CLI-only actions stay published on the runtime profile: their refusal
       // is the named CLI route, not a vanishing tool.
@@ -487,16 +491,58 @@ generated_at: 2026-01-02
     });
   });
 
-  test('a withheld action refuses by name and names `mstar mcp --profile full`', async () => {
+  // The action-level refusal exists only where a hidden action shares its tool
+  // with a published one: `roles.validate`, `status.findings-cleanup` and
+  // `status.tech-debt`. A wholly hidden family publishes no tool at all, so the
+  // SDK's unknown-tool answer plus `mstar_schema` discovery is its route.
+  // `harness` is supplied because an unpinned connection publishes it as a
+  // required field: the hidden-action answer must be the profile refusal, not a
+  // missing-selector admission complaint.
+  test.each([
+    ["mstar_roles", "roles", "validate"],
+    ["mstar_status", "status", "findings-cleanup"],
+    ["mstar_status", "status", "tech-debt"],
+  ] as const)(
+    "a withheld %s/%s action refuses by name and names `mstar mcp --profile full`",
+    async (tool, family, action) => {
+      await withServedProfile(undefined, async (client) => {
+        const id = `${family}.${action}`;
+        const refused = envelope(await client.callTool({ name: tool, arguments: { action, harness: "/nonexistent/.mstar" } }));
+        expect(refused).toMatchObject({ command: id, status: "refused", code: `${id}.profile-hidden`, exitCode: 1 });
+        expect(String(refused.details?.recovery)).toContain("mstar mcp --profile full");
+        expect(refused.message).toContain("full MCP tool profile");
+        // The refusal is the profile's, not the CLI-only boundary's or a typo's.
+        expect(refused.message).not.toContain("CLI-only");
+        expect(refused.details?.helpRoute).toBe(`mstar schema --command ${id}`);
+      });
+      // The sibling runtime action of the surviving tool is still published and
+      // still answers: the hidden-action refusal does not turn the tool off.
+      await withServedProfile(undefined, async (client) => {
+        const { tools } = await client.listTools();
+        expect(publishedActions(tools, tool)).toContain(family === "roles" ? "direct" : "validate");
+        if (family !== "roles") return;
+        const sibling = envelope(await client.callTool({ name: tool, arguments: { action: "direct", facts: true } }));
+        expect(sibling.command).toBe("roles.direct");
+        expect(sibling.code).not.toBe("roles.direct.profile-hidden");
+      });
+    },
+  );
+
+  test("a wholly hidden family publishes no tool; the SDK refuses the name and discovery states the recovery", async () => {
     await withServedProfile(undefined, async (client) => {
-      const refused = envelope(await client.callTool({ name: "mstar_roles", arguments: { action: "validate" } }));
-      expect(refused).toMatchObject({ command: "roles.validate", status: "refused", code: "roles.validate.profile-hidden", exitCode: 1 });
-      expect(String(refused.details?.recovery)).toContain("mstar mcp --profile full");
-      expect(refused.message).toContain("full MCP tool profile");
-      // The sibling runtime action of that family still answers.
-      const sibling = envelope(await client.callTool({ name: "mstar_roles", arguments: { action: "direct", facts: true } }));
-      expect(sibling.command).toBe("roles.direct");
-      expect(sibling.code).not.toBe("roles.direct.profile-hidden");
+      const { tools } = await client.listTools();
+      expect(tools.map((entry) => entry.name)).not.toContain("mstar_planboard");
+      // The SDK rejects the unregistered name itself, so the client throws the
+      // protocol error rather than returning a tool result: no `profile-hidden`
+      // envelope exists for a family that publishes no tool.
+      const unknown = await client.callTool({ name: "mstar_planboard", arguments: { action: "check" } })
+        .then(() => null, (error: unknown) => error);
+      expect(unknown).toBeInstanceOf(Error);
+      expect((unknown as Error).message).toContain("mstar_planboard");
+      expect((unknown as Error).message).not.toContain("profile-hidden");
+      const discovered = envelope(await client.callTool({ name: "mstar_schema", arguments: { action: "schema", family: "planboard" } }));
+      expect(discovered).toMatchObject({ status: "ok", data: { kind: "family", family: "planboard" } });
+      expect((discovered.data as { members: Array<{ profile?: string }> }).members[0]).toMatchObject({ profile: "full" });
     });
   });
 

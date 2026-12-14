@@ -296,6 +296,22 @@ test("profile availability metadata marks maintenance ids on family and leaf sel
     "roles.direct": undefined,
   });
 
+  // The two executing-unit ids the corrected membership keeps on `runtime` must
+  // not advertise a full-profile requirement, on either selection.
+  // see packages/commands/src/tool-profiles.ts (RUNTIME_TOOL_PROFILE)
+  for (const [command, family] of [["status.validate", "status"], ["lint", "lint"]] as const) {
+    expect(await okData(await executeCommand("schema", { command }, context()))).not.toHaveProperty("profile");
+    const selection = (await okData(await executeCommand("schema", { family }, context()))) as Extract<SchemaCommandData, { kind: "family" }>;
+    const member = selection.members.find(({ id }) => id === command);
+    expect([command, member?.profile]).toEqual([command, undefined]);
+  }
+  const sibling = (await okData(await executeCommand("schema", { family: "status" }, context()))) as Extract<SchemaCommandData, { kind: "family" }>;
+  expect(Object.fromEntries(sibling.members.map(({ id, ...rest }) => [id, rest.profile]))).toEqual({
+    "status.validate": undefined,
+    "status.findings-cleanup": "full",
+    "status.tech-debt": "full",
+  });
+
   // Runtime ids and CLI-only ids carry no profile fact: they are published on
   // the default connection, and a CLI-only id names its own transport.
   const runtime = await executeCommand("schema", { command: "plan.prepare" }, context());

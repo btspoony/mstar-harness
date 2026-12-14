@@ -53,7 +53,8 @@ describe("tool profile declaration", () => {
 
   test("covers every MCP-published id exactly once and leaves the CLI-only set alone", () => {
     expect(coverageProblems(CATALOGUE, RUNTIME_TOOL_PROFILE, MAINTENANCE_TOOL_PROFILE)).toEqual([]);
-    expect(MAINTENANCE_TOOL_PROFILE).toHaveLength(12);
+    expect(MAINTENANCE_TOOL_PROFILE).toHaveLength(10);
+    expect(RUNTIME_TOOL_PROFILE).toHaveLength(87);
     expect(new Set([...RUNTIME_TOOL_PROFILE, ...MAINTENANCE_TOOL_PROFILE]).size).toBe(MCP_PUBLISHED.length);
     for (const id of Object.keys(CLI_ONLY_COMMANDS)) {
       expect(toolProfileOf(id)).toBe("cli-only");
@@ -68,23 +69,31 @@ describe("tool profile declaration", () => {
       "issue-sync.apply",
       "issue-sync.ingest",
       "issue-sync.pending",
-      "lint",
       "planboard.check",
       "plugin.validate",
       "roles.validate",
       "skill.lint",
       "status.findings-cleanup",
       "status.tech-debt",
-      "status.validate",
     ]);
+  });
+
+  // Executing-unit procedures call these two: `status.validate` is the
+  // coordinator's CAS read and `lint` the acceptance/close corpus gate, so the
+  // default connection must publish them (plan § Membership).
+  test("the executing-unit corpus read and lint ids stay on the runtime profile", () => {
+    expect(RUNTIME_TOOL_PROFILE).toContain("status.validate");
+    expect(RUNTIME_TOOL_PROFILE).toContain("lint");
+    expect(toolProfileOf("status.validate")).toBe("runtime");
+    expect(toolProfileOf("lint")).toBe("runtime");
   });
 
   test("an id missing from the catalogue, a duplicated id and an unclassified id each fail", () => {
     const absent = coverageProblems(CATALOGUE, [...RUNTIME_TOOL_PROFILE, "plan.not-a-command"], MAINTENANCE_TOOL_PROFILE);
     expect(absent).toEqual(["plan.not-a-command: not a canonical command id"]);
 
-    const duplicated = coverageProblems(CATALOGUE, [...RUNTIME_TOOL_PROFILE, "lint"], MAINTENANCE_TOOL_PROFILE);
-    expect(duplicated).toEqual(["lint: listed in both profiles"]);
+    const duplicated = coverageProblems(CATALOGUE, [...RUNTIME_TOOL_PROFILE, "roles.validate"], MAINTENANCE_TOOL_PROFILE);
+    expect(duplicated).toEqual(["roles.validate: listed in both profiles"]);
 
     const unclassified = coverageProblems(
       CATALOGUE,
@@ -109,7 +118,7 @@ describe("selectToolProfile", () => {
     const { published, hidden } = selectToolProfile(CATALOGUE, "runtime");
     expect(published.map(({ id }) => id)).toEqual(CATALOGUE.map(({ id }) => id).filter((id) => !MAINTENANCE_TOOL_PROFILE.includes(id)));
     expect(hidden.map(({ id }) => id)).toEqual([...MAINTENANCE_TOOL_PROFILE]);
-    expect(published).toHaveLength(CATALOGUE.length - 12);
+    expect(published).toHaveLength(CATALOGUE.length - 10);
   });
 
   test("full publishes the whole catalogue and hides nothing", () => {

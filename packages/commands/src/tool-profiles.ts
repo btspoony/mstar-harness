@@ -31,14 +31,12 @@ export function isToolProfile(value: string): value is ToolProfile {
  * connection recovers them through `mstar mcp --profile full`.
  */
 export const MAINTENANCE_TOOL_PROFILE: readonly string[] = [
-  "status.validate",
   "status.findings-cleanup",
   "status.tech-debt",
   "planboard.check",
   "issue-sync.pending",
   "issue-sync.apply",
   "issue-sync.ingest",
-  "lint",
   "design-md.validate",
   "skill.lint",
   "roles.validate",
@@ -61,6 +59,7 @@ export const RUNTIME_TOOL_PROFILE: readonly string[] = [
   "plan.run",
   "plan.status",
   "plan.done",
+  "status.validate",
   "workflow.status",
   "workflow.resume",
   "workflow.close",
@@ -107,6 +106,7 @@ export const RUNTIME_TOOL_PROFILE: readonly string[] = [
   "sdd.resume",
   "audit.report",
   "audit.scan",
+  "lint",
   "dispatch.validate",
   "worktree.verify",
   "worktree.qc-alignment",

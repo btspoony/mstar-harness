@@ -40,7 +40,7 @@ The plugin's `config` hook injects `mcp.morning-star` — `npx -y @mstar-harness
 }
 ```
 
-The hook refreshes the pinned version spec but keeps every argument after `mcp`, so that tail survives restarts and plugin upgrades. `--profile` changes only which `mstar_*` tools this stdio server registers: `store.*` stays CLI-only on both profiles, and OpenCode's own native tools are unaffected.
+The hook refreshes the pinned version spec but keeps every argument after `mcp`, so that tail survives restarts and plugin upgrades. `--profile` changes only which `mstar_*` tools this stdio server registers: a maintenance action inside a tool the runtime profile still publishes refuses as `<id>.profile-hidden`, a family whose every action is maintenance publishes no tool at all (`mstar_schema --family <family>` lists it), `store.*` stays CLI-only on both profiles, and OpenCode's own native tools are unaffected.
 
 ## What you get
 
