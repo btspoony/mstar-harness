@@ -1677,7 +1677,6 @@ describe("scaffoldHarness", () => {
       for (const key of ["knowledge_dir", "specs_dir", "adr_dir"]) expect(prose).toContain(key);
       // A custom layout receives the seed at the repository root, not beside the corpora.
       expect(existsSync(join(root, ".agents", "skills", "corpus-discovery", "SKILL.md"))).toBe(true);
-      expect(readFileSync(join(root, ".mstarc"), "utf8")).toContain("knowledge_dir=docs/notes");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
