@@ -1,7 +1,7 @@
 ---
 module: collaboration store, execution store, repository identity, host write gates
 date: 2026-11-21
-last_updated: 2026-12-05
+last_updated: 2026-12-14
 problem_type: architecture_pattern
 category: architecture-patterns
 severity: high
@@ -19,13 +19,14 @@ tags:
   - remote-batch
   - issue-batch
 related_components:
-  - packages/engine/src/collaboration-identity.ts
-  - packages/engine/src/collaboration-store.ts
-  - packages/engine/src/collaboration-migration.ts
-  - packages/engine/src/execution-registration.ts
-  - packages/engine/src/issue-batch.ts
-  - packages/engine/src/host-gate-paths.ts
+  - packages/engine/src/kernel/collaboration-identity.ts
+  - packages/engine/src/kernel/collaboration-store.ts
+  - packages/engine/src/domains/collaboration/collaboration-migration.ts
+  - packages/engine/src/domains/workflow/execution-registration.ts
+  - packages/engine/src/domains/issue/issue-batch.ts
+  - packages/engine/src/domains/workflow/host-gate-paths.ts
   - packages/commands/src/families/issue.ts
+  - packages/commands/src/families/store.ts
 ---
 
 # Collaboration authority: a separate repository-scoped store, not a second execution store
@@ -85,9 +86,19 @@ Mode qualifies collaboration authority, never execution authority:
   repo_id`; a path, Git author, `store_id`, or project name is never storage identity. Different origins and
   forks must not converge.
 - **The mode is explicit for every non-default authority.** An absent `[collaboration]` section selects `local`;
-  `mirror` and `remote` are declared, an empty `mode=` refuses `collaboration.mode-required`, and a declared mode that
-  disagrees with the published selector refuses `collaboration.stale-binding`. A published selector is never
-  approximated by a local read.
+  `mirror` and `remote` are declared, and an empty `mode=` refuses `collaboration.mode-required`. Only the resolved
+  mode counts — the declared value, or the `local` default — so an origin-backed checkout that leaves the section out
+  and meets a published selector refuses `collaboration.stale-binding` instead of reading it as its own local lane. A
+  published selector is never approximated by a local read.
+- **A recorded observation is cleared only by an explicit withdrawal.** Once an origin-backed checkout has recorded
+  `collaboration-selector-observation.json`, a later absence of the selector ref is never read as a fresh absence:
+  `local`/`mirror` and an unbound remote checkout refuse `collaboration.stale-binding` until an operator runs
+  `mstar store collaboration withdraw` with `--operator`, `--reason` and a create-only `--out` receipt. The verb is
+  CLI-only, proves the canonical origin is reachable and publishes no selector, proves the observation belongs to this
+  repository, and refuses every unprovable state as `collaboration.withdrawal-refused`: a still-published selector, an
+  unreachable origin, a foreign observation, a malformed binding, and a v3 binding whose cache is not the active lane or
+  still holds an unsettled outbox intent. The receipt lands before the first removal, the observation is removed, and
+  only that proven-settled v3 binding is retired; a `.mstarc` edit alone never clears either file.
 
 ### Database, lifecycle and admission
 
