@@ -533,6 +533,42 @@ describe("validation command family", () => {
     expect(calls).toBe(0);
   });
 
+  // see packages/commands/src/families/validation.ts `findBaselineRoot` — the
+  // version-pin baseline is located by a filesystem walk, never by asking Git, so
+  // a repository carrying one still lints a non-code document with ZERO probes and
+  // a named specs file still matches its repo-relative row.
+  test("a baseline-carrying repo lints a non-code document with zero Git probes", async () => {
+    const cwd = tempRoot();
+    const spec = path.join(cwd, "docs", "specs", "architecture");
+    mkdirSync(spec, { recursive: true });
+    mkdirSync(path.join(cwd, "scripts"), { recursive: true });
+    const file = path.join(spec, "store.md");
+    writeFileSync(
+      file,
+      [
+        "# Store authority", "", "## Scope", "x", "", "## Current state", "x", "",
+        "## Invariants", "x", "", "## Where it lives", "x", "", "## Change obligations", "x", "",
+        'Held at `nsh-core = "0.8"`.', "",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(cwd, "scripts", "version-pin-baseline.json"),
+      `${JSON.stringify([{ file: "docs/specs/architecture/store.md", line: 23, claim: 'nsh-core = "0.8"', category: "exact-pin" }], null, 2)}\n`,
+    );
+    let calls = 0;
+    const unavailable: CommandEffects["spawn"] = async () => {
+      calls += 1;
+      throw Object.assign(new Error("executable not found in $PATH: git"), { code: "process.not-found", exitCode: 127 });
+    };
+    const result = await definition("lint").execute(
+      { target: file, type: "specs", profile: "mstar" },
+      context(cwd, unavailable),
+    );
+    expect(result).toMatchObject({ status: "ok", exitCode: 0 });
+    expect(JSON.stringify(result)).toContain("version-pin-migration");
+    expect(calls).toBe(0);
+  });
+
   test("a code lint falls back to the invocation directory when Git cannot start", async () => {
     const cwd = tempRoot();
     mkdirSync(path.join(cwd, "docs", "adr"), { recursive: true });

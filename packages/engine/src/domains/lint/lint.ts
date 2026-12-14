@@ -43,7 +43,7 @@
  * `medium`; style heuristics (pronouns, workflow-summary shape) are `low`.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { scanVersionPins, versionPinFix, versionPinMessage, versionPinMigrationNotice, versionPinRepoPath, type VersionPinFinding, type VersionPinBaseline } from "./version-pin.js";
+import { VERSION_PIN_BASELINE_STALE_CODE, scanVersionPins, staleVersionPinRows, versionPinFix, versionPinMessage, versionPinMigrationNotice, versionPinRepoPath, versionPinStaleFix, versionPinStaleMessage, type VersionPinFinding, type VersionPinBaseline } from "./version-pin.js";
 import { basename, join, relative, sep } from "node:path";
 import vm from "node:vm";
 import { SOURCE_CODE, SOURCE_COMMENT, maskLiterals, scanSource } from "./comment-scan.js";
@@ -2111,11 +2111,12 @@ export function lintSpecsDoc(document: string, name?: string, options: LintProfi
   // see packages/engine/src/domains/lint/version-pin.ts — a baseline row is a
   // migration notice, not a violation; it rides `exemptions` so the run counts
   // and names it instead of passing it silently.
-  for (const finding of scanVersionPins(document, {
+  const findings = scanVersionPins(document, {
     path: options.repoPath ?? name,
     ...(options.archivedPrefix === undefined ? {} : { archivedPrefix: options.archivedPrefix }),
     ...(options.baseline === undefined ? {} : { baseline: options.baseline }),
-  })) {
+  });
+  for (const finding of findings) {
     if (finding.exemption !== "none" || finding.legacy) {
       exemptions.push(versionPinNotice(finding));
       continue;
@@ -2123,6 +2124,15 @@ export function lintSpecsDoc(document: string, name?: string, options: LintProfi
     violations.push({
       ...violation("medium", "lint.specs.version-pin", `spec ${versionPinMessage(finding)}`, versionPinFix(finding)),
       line: finding.line,
+    });
+  }
+  // see packages/engine/src/domains/lint/version-pin.ts `staleVersionPinRows` — a
+  // row this document no longer backs is dead, so it fails rather than lingering
+  // as a slot a reintroduced claim could ride.
+  for (const entry of staleVersionPinRows(options.repoPath ?? name, findings, options.baseline)) {
+    violations.push({
+      ...violation("medium", VERSION_PIN_BASELINE_STALE_CODE, `spec ${versionPinStaleMessage(entry)}`, versionPinStaleFix()),
+      line: entry.line,
     });
   }
 
@@ -2302,7 +2312,8 @@ export type AdrLintFailure = {
     | "lint.adr.name-shape"
     | "lint.adr.implemented-superseded"
     | "lint.adr.fence-unclosed"
-    | "lint.adr.version-pin";
+    | "lint.adr.version-pin"
+    | "lint.version-pin-baseline-stale";
   message: string;
   recovery: string;
   /** 1-based line of a line-level failure; a whole-record failure carries none. */
@@ -2528,12 +2539,13 @@ function checkAdrRecord(
   // see docs/specs/architecture/document-corpus.md - the bucket this walk already
   // resolved classifies archived history in-band, so an archived record keeps its
   // measured pins and no second path test or traversal is needed.
-  for (const finding of scanVersionPins(text, {
+  const versionPinFindings = scanVersionPins(text, {
     path: versionPins?.repoPath ?? relPath,
     archivedAdr: bucket === "archived",
     ...(versionPins?.archivedPrefix === undefined ? {} : { archivedPrefix: versionPins.archivedPrefix }),
     ...(versionPins?.baseline === undefined ? {} : { baseline: versionPins.baseline }),
-  })) {
+  });
+  for (const finding of versionPinFindings) {
     if (finding.exemption !== "none" || finding.legacy) {
       const notice = versionPinNotice(finding);
       exempt(notice.message, notice.line);
@@ -2545,6 +2557,18 @@ function checkAdrRecord(
       message: `${relPath} ${versionPinMessage(finding)}`,
       recovery: versionPinFix(finding),
       line: finding.line,
+    });
+  }
+  // see packages/engine/src/domains/lint/version-pin.ts `staleVersionPinRows` — an
+  // archived record is scanned too, so its rows are held to the same standard: a
+  // row no live claim backs fails instead of lingering as a rideable slot.
+  for (const entry of staleVersionPinRows(versionPins?.repoPath ?? relPath, versionPinFindings, versionPins?.baseline)) {
+    push({
+      file: relPath,
+      code: VERSION_PIN_BASELINE_STALE_CODE,
+      message: `${relPath} ${versionPinStaleMessage(entry)}`,
+      recovery: versionPinStaleFix(),
+      line: entry.line,
     });
   }
 }

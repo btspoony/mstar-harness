@@ -189,6 +189,38 @@ export function versionPinMigrationNotice(finding: VersionPinFinding): string {
   return `${finding.category} version claim "${finding.claim}" - legacy claim recorded in ${VERSION_PIN_BASELINE_PATH}; migrate it to the machine source and delete the row`;
 }
 
+/** The rule code a stale baseline row reports under. */
+export const VERSION_PIN_BASELINE_STALE_CODE = "lint.version-pin-baseline-stale";
+
+/**
+ * Baseline rows this invocation proves dead: a row whose `(file, claim, category)`
+ * matches no claim the scanned document holds, for a document the target actually
+ * read. Scoped on purpose — rows for files outside the current target are another
+ * invocation's business, so a per-tree CI run never reports its siblings' rows.
+ *
+ * This is what stops a reintroduced claim from riding the baseline: migrating a
+ * claim deletes its row, and if both happen the row matches nothing and fails.
+ */
+export function staleVersionPinRows(
+  file: string | undefined,
+  findings: readonly VersionPinFinding[],
+  baseline: VersionPinBaseline | undefined,
+): VersionPinBaselineEntry[] {
+  if (baseline === undefined || file === undefined) return [];
+  const live = new Set(findings.map((finding) => `${finding.claim}\u0000${finding.category}`));
+  return baseline.filter((entry) => entry.file === file && !live.has(`${entry.claim}\u0000${entry.category}`));
+}
+
+/** One stale-row violation message; the caller prefixes its own document name. */
+export function versionPinStaleMessage(entry: VersionPinBaselineEntry): string {
+  return `baseline row "${entry.claim}" (${entry.category}) at line ${entry.line} matches no claim in this document - the claim was migrated or edited, so its row is dead and a reintroduced claim would ride it`;
+}
+
+/** One recovery wording for a stale row. */
+export function versionPinStaleFix(): string {
+  return `delete that row from ${VERSION_PIN_BASELINE_PATH} - a migrated claim leaves no row behind`;
+}
+
 /** Whether the baseline records this exact claim in this exact document. Both
  * sides are repo-relative (callers normalize with `versionPinRepoPath`), so a pin
  * in one corpus can never inherit a legacy row from a same-named file in another.

@@ -7,7 +7,7 @@ import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir,
 import type { GateResult } from "@mstar-harness/engine/kernel";
 import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintSpecsDoc, lintSpecsTree, lintStrategySections, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaYaml, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile, PlanEvidenceBaselines } from "@mstar-harness/engine/lint";
-import { readVersionPinBaseline, scanVersionPins, versionPinFix, versionPinMessage, versionPinMigrationNotice, versionPinRepoPath, type VersionPinBaseline } from "@mstar-harness/engine/lint";
+import { VERSION_PIN_BASELINE_PATH, readVersionPinBaseline, scanVersionPins, versionPinFix, versionPinMessage, versionPinMigrationNotice, versionPinRepoPath, type VersionPinBaseline } from "@mstar-harness/engine/lint";
 import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, ROLE_MAPPING, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure, selectedTargetsResolve } from "@mstar-harness/engine/lint";
 import type { AssignmentDispatch } from "@mstar-harness/engine/lint";
 import type { DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
@@ -532,6 +532,25 @@ function corpusRefusal(
 }
 
 /**
+ * The directory that owns `scripts/version-pin-baseline.json`, found by walking up
+ * from the invocation directory. A filesystem walk, deliberately: a non-code lint
+ * owes ZERO Git probes (a code lint owes exactly one), so the baseline root can
+ * never be resolved with `git rev-parse`. `start` is returned unchanged when no
+ * ancestor carries the artifact — the reader then answers an empty set, which is
+ * the intended state for a repository that never migrated.
+ *
+ * see packages/engine/src/domains/lint/version-pin.ts `VERSION_PIN_BASELINE_PATH` */
+function findBaselineRoot(start: string): string {
+  let dir = canonicalPath(start);
+  for (;;) {
+    if (existsSync(path.join(dir, VERSION_PIN_BASELINE_PATH))) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) return canonicalPath(start);
+    dir = parent;
+  }
+}
+
+/**
  * The archived-history directory of the ADR tree, as a repo-relative prefix, so a
  * `.mstarc` `adr_dir` that is not `docs/adr` still classifies its frozen records.
  * Resolution reuses `trackedDirCandidates` + `resolveAdrDir` — the same chain the
@@ -650,9 +669,15 @@ function lintDocLayer(
         ? ratchet.under(target)
         : ratchet.file(path.join(target, violation.file)));
     // see packages/engine/src/kernel/core.ts `GateResult.exemptions` - a document
-    // the rule left unjudged says so on its row, never in silence.
+    // the rule left unjudged says so on its row, never in silence. Under a ratchet
+    // the notice obeys the same predicate as a finding: a document the diff does
+    // not touch is not selected, so its exemption is not this run's news either.
     const rows = treeRows(target, kept.map((violation) => ({ file: violation.file, violation })));
-    return withMarkers(rows, target, gate.exemptions);
+    return withMarkers(rows, target, ratchet === undefined
+      ? gate.exemptions
+      : gate.exemptions?.filter((notice) => notice.file === undefined
+        ? ratchet.under(target)
+        : ratchet.file(path.join(target, notice.file))));
   }
   // see packages/commands/src/families/validation.ts `lintDocLayer` — a document
   // the caller NAMED always keeps its row: only a walk filters, so "checked and
@@ -667,7 +692,7 @@ function lintDocLayer(
       profile,
       baseline: versionPins.baseline,
       checkoutRoot: versionPins.checkoutRoot,
-      repoPath: versionPinRepoPath(versionPins.checkoutRoot, target),
+      repoPath: versionPinRepoPath(versionPins.checkoutRoot, canonicalPath(target)),
       ...(versionPins.archivedPrefix === undefined ? {} : { archivedPrefix: versionPins.archivedPrefix }),
     });
     const markers = (gate.exemptions ?? []).map((notice) => `${notice.message} @${notice.line}`);
@@ -729,7 +754,14 @@ function lintDocLayer(
         ...(failure.line === undefined ? {} : { line: failure.line }),
       },
     })));
-    return withMarkers(rows, target, tree.exemptions);
+    // see packages/commands/src/families/validation.ts `fileRatchet` — a record's
+    // exemption notice obeys the same selection as its findings, so an untouched
+    // record never adds a row of its own.
+    return withMarkers(rows, target, ratchet === undefined
+      ? tree.exemptions
+      : tree.exemptions.filter((notice) => notice.file === undefined
+        ? ratchet.under(target)
+        : ratchet.file(path.join(target, notice.file))));
   }
   // why: under `generic` a named ADR file earns only the fence check — the
   // `{bucket}/{class}/` usage refusal and the record contract are this
@@ -1520,13 +1552,14 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         // surfaces share ONE explicit legacy set, read once from the checkout that
         // owns it; a repository without the artifact has an empty set, so a new pin
         // always fails. A malformed artifact throws, so a broken baseline can never
-        // silently disable the gate it documents. `--annotations` off leaves
-        // `annotationRoot` at the invocation cwd, which is a subdirectory for a
-        // named file, so the baseline is resolved from the checkout root that
-        // probe/git answer for EVERY invocation form — otherwise a grandfathered
-        // claim refuses under `lint <spec.md> --type specs`.
-        const baselineRoot = probeCheckoutRoot(context.cwd) ?? (await gitTop(context)) ?? annotationRoot;
-        const adrRoot = probeCheckoutRoot(context.cwd) === null ? undefined : resolveAdrDirForBaseline(baselineRoot);
+        // silently disable the gate it documents. `annotationRoot` is the invocation
+        // cwd unless `--annotations` is passed, which is a subdirectory for a named
+        // file, so the owner is found by walking up to `scripts/version-pin-baseline.json`.
+        // why: a filesystem walk, not a Git probe — a non-code lint owes ZERO spawns
+        // and a code lint owes exactly one (the comment-pointer root). Asking Git
+        // here would break both counts.
+        const baselineRoot = findBaselineRoot(annotationRoot);
+        const adrRoot = resolveAdrDirForBaseline(baselineRoot);
         const versionPins = {
           baseline: readVersionPinBaseline(baselineRoot),
           checkoutRoot: baselineRoot,

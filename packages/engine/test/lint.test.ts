@@ -3242,6 +3242,25 @@ describe("lintSpecsDoc", () => {
     expect(codes(uncovered)).toEqual(["lint.specs.version-pin"]);
     expect(uncovered.exemptions).toHaveLength(1);
   });
+
+  // see packages/engine/src/domains/lint/version-pin.ts `staleVersionPinRows` — a
+  // row this document no longer backs is dead, so a migrated-then-reintroduced
+  // claim cannot ride it; rows for OTHER documents are another target's business.
+  test("a stale row fails for the document it names and never for a sibling", () => {
+    const clean = SPEC_COMPLETE;
+    const baseline = [
+      { file: "docs/specs/architecture/x.md", line: 23, claim: "Node >=24.18.0", category: "toolchain-floor" as const },
+      { file: "docs/specs/architecture/other.md", line: 5, claim: "4.x", category: "cohort" as const },
+    ];
+    const stale = lintSpecsDoc(clean, "docs/specs/architecture/x.md", { baseline });
+    expect(codes(stale)).toEqual(["lint.version-pin-baseline-stale"]);
+    expect(stale.violations[0]!.message).toContain("Node >=24.18.0");
+    expect(stale.violations[0]!.fix).toContain("delete that row");
+
+    // The sibling's row is not this document's staleness, even though x.md reads
+    // its own baseline: only rows naming THIS file are judged.
+    expect(JSON.stringify(stale.violations)).not.toContain("other.md");
+  });
 });
 
 describe("lintSpecsTree", () => {

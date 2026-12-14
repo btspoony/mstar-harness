@@ -196,8 +196,12 @@ identity, not a line number, so a moved sentence keeps its status while an
 edited claim becomes new — and a document that repeats one of its own recorded
 claim texts passes, which is the deliberate cost of not keying on lines.
 Migrating a claim deletes its row in the same change, so the set only shrinks.
-A repository without the file has an empty set, so every pin fails — which is
-the intended starting state.
+A row that no longer matches any claim in a document the current target reads is
+**stale** and fails with `lint.version-pin-baseline-stale`: a claim that was
+migrated and then reintroduced cannot ride an old row. Rows for files the target
+does not read are not judged, so per-tree invocations stay independent and each
+one passes on its own. A repository without the file has an empty set, so every
+pin fails — which is the intended starting state.
 
 Name one directory per `markdown` invocation: the arm takes a single target, so
 a repository gating several trees runs it once per tree (this repository runs

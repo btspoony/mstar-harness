@@ -1336,6 +1336,37 @@ describe("lint --type markdown", () => {
     });
   });
 
+  // see packages/commands/src/families/validation.ts `lintDocLayer` — a stale row
+  // fails only when the current target reads the file it names, so per-tree runs
+  // stay independent and a row for an unread file is never reported.
+  test("a stale baseline row fails for a read file and is silent for an unread one", async () => {
+    const pinned = `${SPEC}\nHeld at \`nsh-core = "0.8"\`.\n`;
+    const baseline = [
+      { file: "docs/specs/architecture/store.md", line: 23, claim: 'nsh-core = "0.8"', category: "exact-pin" },
+      { file: "docs/specs/architecture/other.md", line: 9, claim: "4.x", category: "cohort" },
+    ];
+    await withRepo({
+      "docs/specs/README.md": "# Specs\n\n| Page | Topic |\n|---|---|\n| [store](architecture/store.md) | store |\n| [other](architecture/other.md) | other |\n",
+      "docs/specs/architecture/store.md": pinned,
+      "docs/specs/architecture/other.md": SPEC,
+      "scripts/version-pin-baseline.json": `${JSON.stringify(baseline, null, 2)}\n`,
+    }, async (dir) => {
+      // `other.md` is read by the tree target and no longer holds `4.x`, so its row
+      // is stale; `store.md` still backs its row and stays a migration notice.
+      const tree = await runLintInRepo(dir, { target: "docs/specs", type: "specs" });
+      expect(tree.status).toBe("refused");
+      expect(JSON.stringify(tree.details)).toContain("lint.version-pin-baseline-stale");
+      expect(JSON.stringify(tree.details)).toContain("other.md");
+      expect(JSON.stringify(tree.details)).not.toContain('"nsh-core = \\"0.8\\"" - the claim was migrated');
+
+      // Naming only the backing document leaves the sibling's dead row unjudged.
+      const scoped = await runLintInRepo(dir, { target: "docs/specs/architecture/store.md", type: "specs" });
+      expect(scoped).toMatchObject({ status: "ok", exitCode: 0 });
+      expect(JSON.stringify(scoped)).toContain("version-pin-migration");
+      expect(JSON.stringify(scoped)).not.toContain("version-pin-baseline-stale");
+    });
+  });
+
   test("wrapping is off by default and reported only under --wrap", async () => {
     const wrapped = "# Guide\n\nA paragraph that runs\nacross two physical lines.\n";
     await withRepo({ "docs/guide.md": wrapped }, async (dir) => {
