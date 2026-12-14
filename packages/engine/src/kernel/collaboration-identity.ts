@@ -784,59 +784,60 @@ async function assertRemoteCacheSettled(
     );
   }
   try {
-    // The cache is DERIVED, so a stale or unknown generation is not this checkout's evidence and
-    // an unreadable one proves nothing: both refuse instead of reporting an empty outbox.
-    const schema = ((): number | null => {
-      try {
+    // Every read below proves the same fact, so ONE guard owns them: a schema, a meta row or an
+    // outbox this build cannot read proves nothing about unsettled intents, and an error escaping
+    // here would otherwise be reported as an unexpected internal failure instead of a refusal.
+    // see packages/engine/src/kernel/collaboration-store.ts (assertRemoteCacheIdentity)
+    try {
+      const schema = ((): number | null => {
         if (!tableNamesOn(db).has("schema_version")) return null;
         const row = db.prepare("select max(version) as n from schema_version").get() as { n?: unknown } | undefined;
         return typeof row?.n === "number" && Number.isSafeInteger(row.n) ? row.n : null;
-      } catch {
-        return null;
+      })();
+      if (
+        schema === null ||
+        schema < CACHE_OUTBOX_SCHEMA_VERSION ||
+        schema > DECLARED_COLLABORATION_SCHEMA_VERSION ||
+        !tableNamesOn(db).has("remote_outbox")
+      ) {
+        withdrawalRefused(
+          `The cache at ${dbPath} is not readable at a schema this build declares ` +
+            `(${schema === null ? "no readable schema_version" : `schema ${String(schema)}`}; this build reads ` +
+            `${String(CACHE_OUTBOX_SCHEMA_VERSION)} through ${String(DECLARED_COLLABORATION_SCHEMA_VERSION)}), so zero ` +
+            `unsettled outbox intents cannot be proven`,
+          schema !== null && schema > DECLARED_COLLABORATION_SCHEMA_VERSION
+            ? "Use the build that wrote this cache to settle and retire it, or re-run the reviewed remote bind from that build; then re-run the same store collaboration withdraw command"
+            : "Re-run the reviewed remote bind to replace the derived cache, or restore the cache its binding names, then re-run the same store collaboration withdraw command",
+        );
       }
-    })();
-    if (
-      schema === null ||
-      schema < CACHE_OUTBOX_SCHEMA_VERSION ||
-      schema > DECLARED_COLLABORATION_SCHEMA_VERSION ||
-      !tableNamesOn(db).has("remote_outbox")
-    ) {
-      withdrawalRefused(
-        `The cache at ${dbPath} is not readable at a schema this build declares ` +
-          `(${schema === null ? "no readable schema_version" : `schema ${String(schema)}`}; this build reads ` +
-          `${String(CACHE_OUTBOX_SCHEMA_VERSION)} through ${String(DECLARED_COLLABORATION_SCHEMA_VERSION)}), so zero ` +
-          `unsettled outbox intents cannot be proven`,
-        schema !== null && schema > DECLARED_COLLABORATION_SCHEMA_VERSION
-          ? "Use the build that wrote this cache to settle and retire it, or re-run the reviewed remote bind from that build; then re-run the same store collaboration withdraw command"
-          : "Re-run the reviewed remote bind to replace the derived cache, or restore the cache its binding names, then re-run the same store collaboration withdraw command",
-      );
-    }
-    const meta = db
-      .prepare("select repository_key, mode, store_id, authority_epoch, authority_state from collaboration_meta where id = 1")
-      .get() as
-      | { repository_key?: unknown; mode?: unknown; store_id?: unknown; authority_epoch?: unknown; authority_state?: unknown }
-      | undefined;
-    if (
-      meta === undefined ||
-      meta.repository_key !== repoKey ||
-      meta.mode !== "remote" ||
-      meta.authority_state !== "active" ||
-      meta.store_id !== binding.storeId ||
-      meta.authority_epoch !== binding.epoch
-    ) {
-      withdrawalRefused(
-        `The cache at ${dbPath} is not the ACTIVE remote lane this checkout's binding names ` +
-          `(${repoKey}, store ${binding.storeId} epoch ${String(binding.epoch)}); its bytes are not this checkout's to retire`,
-        "Re-bind this checkout with the reviewed remote bind, or restore the cache its binding names, then re-run the same store collaboration withdraw command",
-      );
-    }
-    try {
+      const meta = db
+        .prepare("select repository_key, mode, store_id, authority_epoch, authority_state from collaboration_meta where id = 1")
+        .get() as
+        | { repository_key?: unknown; mode?: unknown; store_id?: unknown; authority_epoch?: unknown; authority_state?: unknown }
+        | undefined;
+      if (
+        meta === undefined ||
+        meta.repository_key !== repoKey ||
+        meta.mode !== "remote" ||
+        meta.authority_state !== "active" ||
+        meta.store_id !== binding.storeId ||
+        meta.authority_epoch !== binding.epoch
+      ) {
+        withdrawalRefused(
+          `The cache at ${dbPath} is not the ACTIVE remote lane this checkout's binding names ` +
+            `(${repoKey}, store ${binding.storeId} epoch ${String(binding.epoch)}); its bytes are not this checkout's to retire`,
+          "Re-bind this checkout with the reviewed remote bind, or restore the cache its binding names, then re-run the same store collaboration withdraw command",
+        );
+      }
       return unsettledOutboxIntents(db);
     } catch (error) {
+      // A deliberate refusal keeps its own cause and recovery; anything else is the same unproven fact.
+      if (error instanceof CollaborationIdentityError) throw error;
       withdrawalRefused(
-        `The outbox of the cache at ${dbPath} cannot be read (${error instanceof Error ? error.message : String(error)}), so ` +
+        `The cache at ${dbPath} cannot be read as the ACTIVE remote lane this checkout's binding names ` +
+          `(${repoKey}, store ${binding.storeId} epoch ${String(binding.epoch)}): ${error instanceof Error ? error.message : String(error)}; ` +
           `zero unsettled outbox intents cannot be proven`,
-        "Settle the outbox through the verbs its own state lines name, or restore the cache its binding names, then re-run the same store collaboration withdraw command",
+        "Re-run the reviewed remote bind to replace the derived cache, or restore the cache its binding names, then re-run the same store collaboration withdraw command",
       );
     }
   } finally {

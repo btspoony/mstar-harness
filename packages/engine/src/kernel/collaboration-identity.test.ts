@@ -1182,9 +1182,10 @@ describe("selector observation withdrawal", () => {
   });
 
   test("a malformed or foreign binding fails closed instead of being read as no remote binding", async () => {
-    const origin = makeSelectorOrigin();
-    origin.publish(selectorPayload({ generation: 2 }));
-    const cases: readonly Record<string, unknown>[] = [
+    // A withdrawal reads the binding only once the origin is proven absent, so every case below
+    // must face a confirmed-absent origin; otherwise the found-state refusal masks the binding.
+    const absentOrigin = makeSelectorOrigin();
+    const cases: readonly (Record<string, unknown> | string)[] = [
       // every field readCollaborationBinding accepts, one at a time
       { version: 3, state: "active", repoKey: CANONICAL_REPO_KEY, mode: "remote", selectorCommit: "c".repeat(40), generation: 0, storeId: "s", epoch: 1 },
       { version: 3, state: "active", repoKey: CANONICAL_REPO_KEY, mode: "remote", selectorCommit: "not-a-commit", generation: 2, storeId: "s", epoch: 1 },
@@ -1194,31 +1195,31 @@ describe("selector observation withdrawal", () => {
       { version: 4, state: "active", repoKey: CANONICAL_REPO_KEY, mode: "remote", selectorCommit: "c".repeat(40), generation: 2, storeId: "s", epoch: 1 },
       { version: 3, state: "active", repoKey: "github.com/other/repo", mode: "remote", selectorCommit: "c".repeat(40), generation: 2, storeId: "s", epoch: 1 },
       { version: 3, state: "active", repoKey: CANONICAL_REPO_KEY, mode: "remote", selectorCommit: "c".repeat(40), generation: 2, storeId: "s", epoch: 0 },
+      // unreadable JSON is the same unproven binding, not a missing one
+      "{not json",
     ];
     for (const body of cases) {
-      const repo = remoteRepo(origin.bare);
+      const repo = remoteRepo(absentOrigin.bare);
       mkdirSync(join(repo, ".mstar"), { recursive: true });
-      writeFileSync(join(repo, ".mstar", "collaboration-binding.json"), `${JSON.stringify(body, null, 2)}\n`);
+      writeFileSync(
+        join(repo, ".mstar", "collaboration-binding.json"),
+        typeof body === "string" ? body : `${JSON.stringify(body, null, 2)}\n`,
+      );
       const out = withdrawalOut(repo);
       const refused = await withdrawAt(repo, out).then(
         () => new Error(`expected a withdrawal refusal for ${JSON.stringify(body)}`),
         (error: unknown) => error,
       );
-      expect((refused as CollaborationIdentityError).code).toBe("collaboration.withdrawal-refused");
+      const failure = refused as CollaborationIdentityError;
+      // The BINDING is the named cause — never the found-state refusal this test exists to exclude.
+      expect(failure.code).toBe("collaboration.withdrawal-refused");
+      expect(failure.message).toContain("collaboration binding");
+      expect(failure.message).not.toContain("still publishes");
+      const foreign = typeof body === "object" && body.repoKey !== CANONICAL_REPO_KEY;
+      expect(failure.message).toContain(foreign ? "belongs to repository" : typeof body === "string" ? "not readable JSON" : "is malformed");
       expect(existsSync(join(repo, ".mstar", "collaboration-binding.json"))).toBe(true);
       expect(existsSync(out)).toBe(false);
     }
-
-    // The binding is read only once the origin is proven absent, so this case needs the deletion too.
-    git(origin.bare, "update-ref", "-d", SELECTOR_REF);
-    const unreadable = remoteRepo(origin.bare);
-    mkdirSync(join(unreadable, ".mstar"), { recursive: true });
-    writeFileSync(join(unreadable, ".mstar", "collaboration-binding.json"), "{not json");
-    const malformedJson = await withdrawAt(unreadable, withdrawalOut(unreadable)).then(
-      () => new Error("expected a withdrawal refusal"),
-      (error: unknown) => error,
-    );
-    expect((malformedJson as CollaborationIdentityError).message).toContain("not readable JSON");
   });
 
   test("a cache with no schema, a future schema or an unreadable outbox never proves zero intents", async () => {
@@ -1231,6 +1232,8 @@ describe("selector observation withdrawal", () => {
       (db) => db.prepare("insert into schema_version(version, name, checksum, applied_at) values (99, 'future', ?, ?)").run("e".repeat(64), "2026-12-14T00:00:00.000Z"),
       // an outbox whose rows cannot be read
       (db) => db.exec("drop table remote_outbox"),
+      // a meta singleton this build cannot read: the lane identity itself is unprovable
+      (db) => db.exec("drop table collaboration_meta"),
     ];
     for (const damage of damaged) {
       // Each case owns its own origin and cache: the repository key, not the origin, names the lane.
