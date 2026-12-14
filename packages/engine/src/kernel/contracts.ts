@@ -236,6 +236,12 @@ export type ExecutionCaller = {
   sessionId: string;
   role: "coordinator";
   workflowId: string;
+  /**
+   * Where the identity was acquired. It is attribution, never authorization, and
+   * is never part of a request hash: a discard records it as the disposed
+   * caller's attestation host because `execution_sessions` stores no host column.
+   */
+  source?: "host" | "local";
 };
 
 /** Domain call context: addressed store plus trusted caller. */

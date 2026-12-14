@@ -3049,13 +3049,15 @@ export function writeOperationReceipt(
  *
  * see packages/engine/src/domains/workflow/execution-discard.ts
  */
-export function pruneWorkflowOperationReceipts(tx: ExecutionTransaction, workflowId: string, keepOperationId: string): void {
-  tx.db
+export function pruneWorkflowOperationReceipts(tx: ExecutionTransaction, workflowId: string, keepOperationId: string): number {
+  const result = tx.db
     .prepare(
       "delete from execution_operations where workflow_id = ? and (epoch != ? or operation_id != ?) " +
         "and json_extract(result_json, '$.data.discarded') is null",
     )
     .run(workflowId, tx.epoch, keepOperationId);
+  const changed = (result as { changes?: unknown } | undefined)?.changes;
+  return typeof changed === "number" ? changed : 0;
 }
 
 /** §2.3 the authorization one session-authorized plan address resolves to. */

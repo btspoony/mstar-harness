@@ -557,6 +557,21 @@ describe("workflow.resume, close and cleanup compose the existing operations", (
     expect(again).toMatchObject({ status: "refused", code: "workflow.cleanup-unknown" });
   });
 
+  test("cleanup refuses a whitespace-only reason at parse time and accepts a real one", async () => {
+    const world = await fixture();
+    await runPlan(world);
+    const failed = await executeCommand("workflow.close", { workflow: PLAN, outcome: "stopped", reason: "fixture stop", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(okData(failed)).toMatchObject({ status: "stopped" });
+    // see packages/commands/src/families/execution-entries.ts (workflowCleanupInput.reason) - a blank justification
+    // is a usage error, not the engine's coordination.invalid-input refusal.
+    const blank = await executeCommand("workflow.cleanup", { workflow: PLAN, reason: "   ", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(blank).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    // The blank refusal deleted nothing: the real reason still finds and deletes the terminal rows.
+    const real = await executeCommand("workflow.cleanup", { workflow: PLAN, reason: "fixture cleanup", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(okData(real)).toMatchObject({ workflowId: PLAN, deleted: true });
+    expect(await workflowIds(world.harness)).toEqual([]);
+  });
+
   test("a completed close is not a merge authorization and a resumed completed workflow refuses", async () => {
     const world = await fixture();
     await runPlan(world);
