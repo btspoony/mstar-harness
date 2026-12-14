@@ -365,16 +365,14 @@ export const PROBES: Record<string, Probe> = {
   },
 };
 
-if (import.meta.main) {
-  defineGroupMatrix("iteration/workflow navigation fixtures", GROUP_IDS, PROBES);
-  test("group A family inventory matches live definitions without unproven additions", () => {
-    const live = getCommandDefinitions();
-    const liveIds = new Set(live.map((definition) => definition.id));
-    for (const id of GROUP_IDS) expect(liveIds.has(id), `${id} remains live`).toBe(true);
-    const proven = new Set<string>([...Object.keys(CORE_PROBES), ...GROUP_IDS]);
-    const family = live
-      .map((definition) => definition.id)
-      .filter((id) => id.startsWith("iteration.") || id.startsWith("workflow-note."));
-    expect(family.filter((id) => !proven.has(id))).toEqual([]);
-  });
-}
+defineGroupMatrix("iteration/workflow navigation fixtures", GROUP_IDS, PROBES);
+test("group A family inventory matches live definitions without unproven additions", () => {
+  const live = getCommandDefinitions();
+  const liveIds = new Set(live.map((definition) => definition.id));
+  for (const id of GROUP_IDS) expect(liveIds.has(id), `${id} remains live`).toBe(true);
+  const proven = new Set<string>([...Object.keys(CORE_PROBES), ...GROUP_IDS]);
+  const family = live
+    .map((definition) => definition.id)
+    .filter((id) => id.startsWith("iteration.") || id.startsWith("workflow-note."));
+  expect(family.filter((id) => !proven.has(id))).toEqual([]);
+});
