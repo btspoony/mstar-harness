@@ -700,13 +700,17 @@ export function checkRolesCorpus(
   rolesDir: string,
 ): RolesCorpusResult {
   const failures: string[] = [];
+  const skillsRoot = dirname(rolesDir);
+  const registeredPacks = registeredPackSkills(skillsRoot);
   const skillTexts: Record<string, string> = {};
   for (const { rel, text } of files) {
-    const m = rel.match(/^skills\/(mstar-[\w-]+)\/SKILL\.md$/);
+    const m = rel.match(/^skills\/([\w-]+)\/SKILL\.md$/);
     if (!m) continue;
-    skillTexts[m[1]] = text;
+    const name = m[1]!;
+    if (!name.startsWith("mstar-") && !registeredPacks.has(name)) continue;
+    skillTexts[name] = text;
   }
-  const loadOrder = lintLoadOrder(skillTexts, registeredPackSkills(dirname(rolesDir)));
+  const loadOrder = lintLoadOrder(skillTexts, registeredPacks);
   for (const v of loadOrder.violations) {
     failures.push(`roles: load-order ${v.code} - ${v.message}`);
   }
@@ -716,7 +720,7 @@ export function checkRolesCorpus(
   }
   const capability = validateCapabilityDeclarations(ROLE_CAPABILITY_DECLARATIONS, {
     rolesDir,
-    skillsRoot: dirname(rolesDir),
+    skillsRoot,
     requireCanonicalIdentities: true,
   });
   for (const v of capability.violations) {
