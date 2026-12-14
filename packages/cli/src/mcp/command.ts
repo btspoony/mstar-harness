@@ -1,10 +1,12 @@
 import { isAbsolute } from "node:path";
 import { CommanderError, type Command } from "commander";
+import { TOOL_PROFILES, isToolProfile, type ToolProfile } from "@mstar-harness/commands/lazy";
 import type { McpSeat } from "./stdio.js";
 
 interface McpCommandOptions {
   workspace?: string;
   seat?: string;
+  profile?: string;
   trustCallerSessionId?: boolean;
 }
 
@@ -26,6 +28,14 @@ function seatValue(value: string): McpSeat {
   return value;
 }
 
+/** The published tool profiles; an unknown value would silently publish the wrong surface. */
+function profileValue(value: string): ToolProfile {
+  if (!isToolProfile(value)) {
+    throw new CommanderError(2, "commander.invalidArgument", `--profile must be one of ${TOOL_PROFILES.join(", ")}; got ${JSON.stringify(value)}`);
+  }
+  return value;
+}
+
 export function registerMcpCommand(program: Command): void {
   program.command("mcp")
     .description("Run the Morning Star MCP server over stdio")
@@ -40,6 +50,11 @@ export function registerMcpCommand(program: Command): void {
       seatValue,
     )
     .option(
+      "--profile <profile>",
+      `which command ids this connection publishes: "runtime" (default) is the executing surface every leaf and coordinator unit calls, with the maintenance commands withheld; "full" adds them (status findings-cleanup and tech-debt, planboard check, issue-sync pending/apply/ingest, design-md validate, skill lint, roles validate, plugin validate). An action withheld from a still-published tool is refused with this recovery; a family whose every action is withheld publishes no tool, and \`mstar_schema --family <family>\` lists its members with the full-profile requirement.`,
+      profileValue,
+    )
+    .option(
       "--trust-caller-session-id",
       "DANGEROUS, default OFF: trust a caller-declared `sessionId` as an execution identity on this connection. An MCP server is a child process with no host-proven caller identity, so the default connection publishes no session selector and refuses a supplied one; enabling this lets any caller that knows a live coordinator session id act as it. Enable it only for a deployment whose callers are already authenticated by a channel this server owns. The host-proven routes stay available either way: the dsh native tools (workflow resume, audit report validation, execution clear) and the CLI",
     )
@@ -50,6 +65,7 @@ export function registerMcpCommand(program: Command): void {
       await serveMcpStdio({
         workspace: options.workspace,
         ...(options.seat === undefined ? {} : { seat: options.seat as McpSeat }),
+        ...(options.profile === undefined ? {} : { profile: options.profile as ToolProfile }),
         ...(options.trustCallerSessionId === true ? { trustCallerSessionId: true } : {}),
       });
     });

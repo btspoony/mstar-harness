@@ -3,7 +3,7 @@ import { admitCommandInput, cliOnlyRefusalFor, getCommandSchemas, isCliOnlyComma
 import { z } from "zod";
 import type { CommandAdmission, CommandDefinition, CommandEnvelope, CommandSchemaDescriptor, InvocationContext, RefusalDiagnostic } from "@mstar-harness/commands/lazy";
 import { createMcpEffects, type McpEffects } from "./effects.js";
-import { actionOf, definitionForAction, foldFamilyTools, publishedTriple, type FoldedFamilyTool, type FoldMember } from "./fold.js";
+import { actionOf, definitionForAction, familyOf, familyToolName, foldFamilyTools, publishedTriple, type FoldedFamilyTool, type FoldMember } from "./fold.js";
 import { inputFields } from "../schema-branches.js";
 import { surfaceAssignmentRecovery } from "../command-adapter.js";
 import { validateCommandOutcome } from "./outcome.js";
@@ -766,9 +766,34 @@ function undeclaredInputRefusal(
 }
 
 /**
+ * The refusal for an action THIS profile does not publish. The command exists —
+ * it is maintenance, published only on the full tool profile — so a call naming
+ * it must not read as a typo: the refusal names the launcher recovery instead of
+ * sending the caller to a schema lookup that would describe a tool this
+ * connection does not serve.
+ *
+ * see packages/commands/src/tool-profiles.ts (selectToolProfile)
+ */
+export function hiddenActionRefusal(definition: CommandDefinition, toolName: string): CommandEnvelope<never> {
+  return refusalEnvelope({
+    command: definition.id,
+    status: "refused",
+    code: `${definition.id}.profile-hidden`,
+    exitCode: 1,
+    message:
+      `${definition.id} is a maintenance command: it is published only on the full MCP tool profile, and this connection serves the runtime profile. ` +
+      `${toolName} lists no such action, and nothing was executed.`,
+    helpRoute: `mstar schema --command ${definition.id}`,
+    recovery:
+      `Reconnect the server with \`mstar mcp --profile full\` to call ${definition.id}; ` +
+      "the runtime profile keeps the executing surface and hides the maintenance commands.",
+  });
+}
+
+/**
  * The published member of a CLI-only command: its action is listed and its
- * execution refuses, so it publishes no field. Exported so the discovery-cost
- * measurement folds exactly what registration publishes.
+ * execution refuses, so it publishes no field. Exported so
+ * the discovery-cost measurement folds exactly what registration publishes.
  */
 export function cliOnlyFoldMember(definition: CommandDefinition): FoldMember {
   return { definition, input: {}, cliOnly: true };
@@ -780,8 +805,17 @@ export function registerMcpCommands(
   resolveContext: ResolveContext,
   services: Array<{ close(): Promise<void> }> = [],
   onToolsRegistered?: (names: readonly string[]) => void,
+  hidden: readonly CommandDefinition[] = [],
 ): void {
   const connectionEffects = createMcpEffects(services);
+  // The maintenance actions this profile withholds. They fold into no tool (the
+  // caller passed only what it publishes), so the lookup is what keeps a named
+  // call from reading as an unknown action.
+  // see packages/commands/src/tool-profiles.ts (selectToolProfile)
+  const hiddenActions = new Map<string, CommandDefinition>();
+  for (const definition of hidden) {
+    hiddenActions.set(`${familyToolName(familyOf(definition))}\u0000${actionOf(definition.id)}`, definition);
+  }
   // A connection that declared no root cannot fill a root selector from a
   // launcher default, so every command that resolves its root from one must
   // receive it: publishing that selector as required is what stops a model from
@@ -843,7 +877,10 @@ export function registerMcpCommands(
           const action = record?.action;
           const definition = typeof action === "string" ? definitionForAction(family, action) : undefined;
           if (definition === undefined) {
-            return { issues: [{ message: JSON.stringify(unknownActionRefusal(family, action, familyWideInvalidFields(family, input, callerIdentity))) }] };
+            const withheld = typeof action === "string" ? hiddenActions.get(`${family.toolName}\u0000${action}`) : undefined;
+            return { issues: [{ message: JSON.stringify(withheld === undefined
+              ? unknownActionRefusal(family, action, familyWideInvalidFields(family, input, callerIdentity))
+              : hiddenActionRefusal(withheld, family.toolName)) }] };
           }
           // see packages/commands/src/cli-only.ts (cliOnlyRefusalFor) — a
           // CLI-only action refuses before admission: nothing it could read

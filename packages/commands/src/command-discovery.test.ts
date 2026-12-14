@@ -5,6 +5,7 @@ import {
   CommandSchemaSelectionError,
   getSchemaCommandDefinitions,
   selectCommandSchema,
+  type CommandSchemaSelection,
 } from "./families/schema.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "./types.js";
 
@@ -57,9 +58,12 @@ async function usageMessage(envelope: CommandEnvelope): Promise<string> {
   return envelope.message;
 }
 
-type SchemaCommandData =
-  | { kind: "command"; descriptor: { id: string; description: string; effects: readonly string[]; requirements: readonly { name: string; ownership: string; route: string; help?: string; tokenKind?: "root" | "workflow" | "plan" | "revision" | "none" }[]; payloadSchemas: Record<string, unknown> } }
-  | { kind: "family"; family: string; members: readonly { id: string; description: string }[] };
+/**
+ * The selection the schema command returns, read from the production union so a
+ * newly published selection fact (the maintenance `profile`, a transport) is a
+ * type error here instead of a stale local copy the tests silently outlive.
+ */
+type SchemaCommandData = CommandSchemaSelection;
 
 describe("command discovery", () => {
   test("unknown command id returns grouped valid selectors without nested schemas", () => {
@@ -271,6 +275,52 @@ describe("command discovery", () => {
   });
 });
 
+
+test("profile availability metadata marks maintenance ids on family and leaf selections", async () => {
+  // see packages/commands/src/tool-profiles.ts (MAINTENANCE_TOOL_PROFILE) — a
+  // default connection hides these ids, so discovery must state the recovery
+  // instead of listing them as if the tool were callable.
+  const family = await executeCommand("schema", { family: "planboard" }, context());
+  const familyData = (await okData(family)) as Extract<SchemaCommandData, { kind: "family" }>;
+  expect(familyData.members.map(({ id }) => id)).toEqual(["planboard.check"]);
+  expect(familyData.members[0]).toMatchObject({ profile: "full" });
+
+  const leaf = await executeCommand("schema", { command: "planboard.check" }, context());
+  const leafData = (await okData(leaf)) as Extract<SchemaCommandData, { kind: "command" }>;
+  expect(leafData.profile).toBe("full");
+
+  const mixed = await executeCommand("schema", { family: "roles" }, context());
+  const mixedData = (await okData(mixed)) as Extract<SchemaCommandData, { kind: "family" }>;
+  expect(Object.fromEntries(mixedData.members.map(({ id, ...rest }) => [id, rest.profile]))).toEqual({
+    "roles.validate": "full",
+    "roles.direct": undefined,
+  });
+
+  // The two executing-unit ids the corrected membership keeps on `runtime` must
+  // not advertise a full-profile requirement, on either selection.
+  // see packages/commands/src/tool-profiles.ts (RUNTIME_TOOL_PROFILE)
+  for (const [command, family] of [["status.validate", "status"], ["lint", "lint"]] as const) {
+    expect(await okData(await executeCommand("schema", { command }, context()))).not.toHaveProperty("profile");
+    const selection = (await okData(await executeCommand("schema", { family }, context()))) as Extract<SchemaCommandData, { kind: "family" }>;
+    const member = selection.members.find(({ id }) => id === command);
+    expect([command, member?.profile]).toEqual([command, undefined]);
+  }
+  const sibling = (await okData(await executeCommand("schema", { family: "status" }, context()))) as Extract<SchemaCommandData, { kind: "family" }>;
+  expect(Object.fromEntries(sibling.members.map(({ id, ...rest }) => [id, rest.profile]))).toEqual({
+    "status.validate": undefined,
+    "status.findings-cleanup": "full",
+    "status.tech-debt": "full",
+  });
+
+  // Runtime ids and CLI-only ids carry no profile fact: they are published on
+  // the default connection, and a CLI-only id names its own transport.
+  const runtime = await executeCommand("schema", { command: "plan.prepare" }, context());
+  expect(await okData(runtime)).not.toHaveProperty("profile");
+  expect(await okData(runtime)).not.toHaveProperty("transport");
+  const cliOnly = await executeCommand("schema", { command: "store.init" }, context());
+  expect(await okData(cliOnly)).toMatchObject({ transport: "cli" });
+  expect(await okData(cliOnly)).not.toHaveProperty("profile");
+});
 
 test("retired workflow verbs are absent from the command registry", () => {
   const ids = Object.fromEntries(getCommandDefinitions().map((entry) => [entry.id, true]));
