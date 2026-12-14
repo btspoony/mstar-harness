@@ -223,6 +223,8 @@
   {"file":"scripts/skill-eval/README.md","line":591,"claim":"0.144.1","category":"resolved-patch"},
   {"file":"scripts/skill-eval/README.md","line":690,"claim":"3.11.2","category":"resolved-patch"},
   {"file":"skills/mstar-audit/references/agent-artifact-review.md","line":5,"claim":"v0.1.2","category":"resolved-patch"},
+  {"file":"skills/mstar-design-md/references/completeness-checklist.md","line":25,"claim":"0.1.0","category":"resolved-patch"},
+  {"file":"skills/mstar-design-md/references/design-md-spec.md","line":18,"claim":"0.1.0","category":"resolved-patch"},
   {"file":"skills/mstar-host/references/host-quirks.md","line":43,"claim":"24.18.0","category":"resolved-patch"},
   {"file":"skills/mstar-host/SKILL.md","line":48,"claim":"24.18.0","category":"resolved-patch"},
   {"file":"skills/mstar-review-qc/references/review-responsibility-boundaries.md","line":1,"claim":"1.0.0","category":"resolved-patch"},

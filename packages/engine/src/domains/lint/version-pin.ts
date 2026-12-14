@@ -99,7 +99,9 @@ const RULES: readonly Rule[] = [
   { category: "resolved-patch", re: /(?<![\w./-])v?\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?(?![\w]|\.\d)/g },
 ];
 
-const TOOLCHAINS = /^(?:node|nodejs|bun|npm|pnpm|yarn|deno|python3?)$/i;
+/** JS runtimes whose floor lives in `package.json#engines`; every other runtime
+ * has its own manifest branch above, so no Python/Go/Rust name is repeated here. */
+const TOOLCHAINS = /^(?:node|nodejs|bun|npm|pnpm|yarn|deno)$/i;
 const RUST_TOOLCHAINS = /^(?:rustc|rust|cargo)$/i;
 const GO_TOOLCHAINS = /^go$/i;
 const PYTHON_TOOLCHAINS = /^python3?$/i;
@@ -119,32 +121,39 @@ function preferredSource(category: VersionPinCategory, name: string | undefined)
 }
 
 /**
- * Contexts where a digit run is a number, not a copied version — excluded by
- * deliberate exception, so the rule keeps its real-pin precision:
- * - a section or clause reference: `§1.2.5`, `§ 1.2.5`, `RFC 9110 §10.1.5`;
- * - a standard's own designation: `WCAG 2.x`, `ISO 8601`, `EN 301 549`;
- * - a manually numbered heading: `## 1.5.5 <title>` (only the heading's leading
- *   number — a version elsewhere on the heading line is still a claim);
- * - a document's own schema version: `version: 1.0.0`, the frontmatter field
- *   `mstar-design-md` requires.
+ * A standard body's own designation immediately before a number — `WCAG 2.x`,
+ * `IEEE 802.11.x`, `RFC 9110 10.1.5`. Uppercase only (a lowercase `en`/`iso` in
+ * running text is a word, not a standard code), and only for the two categories
+ * whose shape a designation can take: a cohort line and a bare resolved patch.
  */
-const NON_CLAIM_DESIGNATION = /\b(?:WCAG|RFC|ISO|IEC|EN|IEEE|ANSI)\s*$/i;
+const NON_CLAIM_DESIGNATION = /\b(?:WCAG|RFC|ISO|IEC|IEEE|ANSI|EN|NIST|W3C)\s+$/;
 
-/** Whether the span `[from, to)` on `line` sits in one of the excluded contexts. */
-function isNonClaimContext(line: string, from: number, to: number): boolean {
+/** A manually numbered section heading's own number: `## 1.5.5 <title>`. */
+const HEADING_SECTION_NUMBER = /^\d+\.\d+\.\d+$/;
+
+/** A YAML frontmatter `version:` declaration line — the document's own schema
+ * version, the field `mstar-design-md` requires. */
+const FRONTMATTER_VERSION_LINE = /^\s*version\s*:\s*["']?[^"']*["']?\s*$/;
+
+/** Whether the span `[from, to)` on `line` is a number rather than a claim.
+ *
+ * Three deliberate exceptions, each narrowed to the shape it was added for:
+ * - `§`-introduced section/clause references (`§1.2.5`, `RFC 9110 §10.1.5`);
+ * - a standard designation in front of a cohort line or a bare resolved patch;
+ * - a manually numbered heading's leading bare `d.d.d` number (`## 1.5.5 …`).
+ * Plus the document's own schema `version` field, which only an actual
+ * frontmatter declaration line can claim. Ordinary prose (`Supported Node
+ * version: 24.18.0`, `nsh-core version = "0.8"`, a `| version | … |` table row)
+ * is still a pin — a skipped span never suppresses the line's other claims.
+ */
+function isNonClaimContext(line: string, from: number, to: number, category: VersionPinCategory, inFrontmatter: boolean): boolean {
   const before = line.slice(0, from);
   if (/\u00a7\s*$/.test(before)) return true;
-  if (NON_CLAIM_DESIGNATION.test(before)) return true;
+  if ((category === "cohort" || category === "resolved-patch") && NON_CLAIM_DESIGNATION.test(before)) return true;
+  const span = line.slice(from, to).trim();
   const heading = /^ {0,3}#{1,6}[ \t]+/.exec(line);
-  if (heading !== null && from === heading[0].length) return true;
-  // A `version` field is the document's own schema version, in any of the shapes
-  // the corpus writes it: `version: 1.0.0`, `version = "1.0.0"`, the pair as the
-  // claim itself (`"version": "1.0.0"`), or a table row whose first cell names it.
-  // Whatever follows the assignment on the line does not make it a dependency pin.
-  if (/(?:^|[\s`*_])["'`]?version["'`]?\s*[:=]\s*["'`]?$/i.test(before.replace(/\s+$/, ""))) return true;
-  if (/^["'`]?version["'`]?\s*[:=]/i.test(line.slice(from, to))) return true;
-  const cells = /^\s*\|/.test(line) ? line.split("|") : [];
-  if (cells.length > 2 && /^\s*`?version`?\s*$/i.test(cells[1]!)) return true;
+  if (category === "resolved-patch" && heading !== null && from === heading[0].length && HEADING_SECTION_NUMBER.test(span)) return true;
+  if (inFrontmatter && FRONTMATTER_VERSION_LINE.test(line)) return true;
   return false;
 }
 
@@ -224,9 +233,20 @@ export function scanVersionPins(text: string, context: VersionPinContext = {}): 
   const findings: VersionPinFinding[] = [];
   let fence: { char: string; length: number } | null = null;
   let observedEnvironment = false;
+  // A leading `---` block is the document's own frontmatter; its `version:` line is
+  // a schema declaration, not a dependency claim. Tracked here, in the loop that
+  // already walks the text, so no second pass is added.
+  let frontmatterDelimiterSeen = false;
+  let inFrontmatter = false;
 
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index]!;
+    if (/^---\s*$/.test(line) && (index === 0 || inFrontmatter)) {
+      inFrontmatter = !inFrontmatter;
+      frontmatterDelimiterSeen = true;
+      continue;
+    }
+    if (!frontmatterDelimiterSeen && index > 0 && line.trim() !== "") frontmatterDelimiterSeen = true;
     const toggle = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (fence === null) {
       if (toggle !== null) {
@@ -254,7 +274,7 @@ export function scanVersionPins(text: string, context: VersionPinContext = {}): 
         const from = match.index;
         const to = from + match[0].length;
         if (taken.some((span) => from < span.to && span.from < to)) continue;
-        if (isNonClaimContext(line, from, to)) continue;
+        if (isNonClaimContext(line, from, to, rule.category, inFrontmatter)) continue;
         taken.push({ from, to });
         lineFindings.push({
           from,

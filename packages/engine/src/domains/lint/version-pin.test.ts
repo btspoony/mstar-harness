@@ -72,38 +72,52 @@ describe("version-pin scanner", () => {
     }
   });
 
-  test("a standard's own designation is not a claim", () => {
-    for (const text of [
-      "Contrast must meet WCAG 2.x relative-luminance ratio.",
-      "Dates follow ISO 8601 ordering.",
-      "Targets EN 301 549 clause 9.",
-    ]) {
-      expect([text, claims(text)]).toEqual([text, []]);
-    }
+  test("a standard's own designation is not a claim, and a lowercase word is", () => {
+    // Dotted designations reach a rule, so they exercise the exclusion itself.
+    expect(claims("Contrast must meet WCAG 2.x relative-luminance ratio.")).toEqual([]);
+    expect(claims("Link rates follow IEEE 802.11.x at 5 GHz.")).toEqual([]);
+    // `ISO 8601` never matches a rule (no dotted version), so it proves nothing.
+    expect(claims("Dates follow ISO 8601 ordering.")).toEqual([]);
+    // A lowercase word before a real version is prose, not a standard code.
+    expect(claims("Applies to en 4.x builds.")).toEqual([["4.x", "cohort"]]);
+    expect(claims("The ISO 9001 4.x audit ran.")).toEqual([["4.x", "cohort"]]);
   });
 
-  test("a manually numbered heading's leading number is not a claim", () => {
+  test("only a bare section number in a heading's leading position is excluded", () => {
     expect(claims("## 1.5.5 Artifact boundaries")).toEqual([]);
     expect(claims("### 3.0.5 Compass shape normalization")).toEqual([]);
-    // Only the heading's leading number is excluded: a version further along the
-    // heading line is still a claim.
+    // Everything else at the head of a heading is a real claim.
+    expect(claims("## 4.x migration")).toEqual([["4.x", "cohort"]]);
+    expect(claims("## v2.0.5 changes")).toEqual([["v2.0.5", "resolved-patch"]]);
+    expect(claims('## nsh-core = "0.8"')).toEqual([['nsh-core = "0.8"', "exact-pin"]]);
+    expect(claims("## Node >=24.18.0 migration")).toEqual([["Node >=24.18.0", "toolchain-floor"]]);
+    expect(claims("## ^4.2.0 upgrade")).toEqual([["^4.2.0", "range"]]);
+    // A heading's leading number is the only exclusion: a version later on the
+    // same heading line is still a claim.
     expect(claims("## Bumped to 4.2.0 today")).toEqual([["4.2.0", "resolved-patch"]]);
+    // A body line's leading `d.d.d` is not a heading and stays a claim.
+    expect(claims("1.5.5 Artifact boundaries")).toEqual([["1.5.5", "resolved-patch"]]);
   });
 
-  test("a document's own schema version is not a claim", () => {
-    for (const text of [
-      "version: 1.0.0",
-      "---\nversion: 0.1.0\n---",
-      '- [ ] **Frontmatter `version`** \u2014 `version: 0.1.0` declared',
-      'The field is `"version": "1.0.0"`.',
-    ]) {
-      expect([text, claims(text)]).toEqual([text, []]);
-    }
+  test("only a real frontmatter declaration is the document's own schema version", () => {
+    expect(claims("---\nversion: 1.0.0\nname: x\n---\nbody")).toEqual([]);
+    expect(claims("---\nversion: 0.1.0\n---")).toEqual([]);
+    // Prose that merely says "version:" is a dependency claim, not a schema field.
+    expect(claims("Supported Node version: 24.18.0")).toEqual([["24.18.0", "resolved-patch"]]);
+    expect(claims('nsh-core version = "0.8"')).toEqual([['version = "0.8"', "exact-pin"]]);
+    expect(claims("Dependency version: ^4.2.0")).toEqual([["^4.2.0", "range"]]);
+    expect(claims("| version | Node >=24.18.0 |")).toEqual([["Node >=24.18.0", "toolchain-floor"]]);
+    // A `version:` line outside a leading frontmatter block is body prose.
+    expect(claims("---\nname: x\n---\nthen\nversion: 2.0.0")).toEqual([["2.0.0", "resolved-patch"]]);
   });
 
   test("several claims on one line are reported in position order", () => {
-    expect(scanVersionPins('`"@scope/pkg": "~1.2.0"` then `bun@1.4.0`.').map(({ claim }) => claim))
-      .toEqual(['"@scope/pkg": "~1.2.0"', "bun@1.4.0"]);
+    // `zod` sorts after `@scope`, so a claim-text sort reverses the input: this
+    // passes only when the order is the column the reader sees.
+    expect(scanVersionPins("`zod@1.0.0` then `@scope/pkg@2.0.0`.").map(({ claim }) => claim))
+      .toEqual(["zod@1.0.0", "@scope/pkg@2.0.0"]);
+    expect(scanVersionPins("`zod@1.0.0` then `^4.2.0`.").map(({ claim }) => claim))
+      .toEqual(["zod@1.0.0", "^4.2.0"]);
   });
 
   test("a bare resolved patch version is reported", () => {

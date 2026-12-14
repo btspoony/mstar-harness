@@ -69,7 +69,7 @@ Two rows write state under a lock — the lifecycle close and the migration — 
 
 | `--type` | `generic` keeps | `generic` skips (mstar-only) |
 |---|---|---|
-| `code`, `markdown` | every code and markdown rule, markers included, including `lint.markdown.version-pin` (`generic` for governed `docs/`; a claim recorded in `scripts/version-pin-baseline.json` is a `version-pin-migration` notice, not a violation) | nothing |
+| `code`, `markdown` | every code and markdown rule, markers included, including `lint.markdown.version-pin` (`generic` for every governed Markdown tree the target names — this repository gates `docs/`, `skills/` and `packages/`; a claim recorded in `scripts/version-pin-baseline.json` is a `version-pin-migration` notice, not a violation) | nothing |
 | `skill` | `lint.frontmatter.missing` | `lint.frontmatter.name.*`, `.description.*` |
 | `adr` | `lint.adr.fence-unclosed` | bucket/class membership, `status-mismatch`, `archive-line-missing`, `section-missing`, `section-banned`, `name-shape`, `index-forbidden`, `implemented-superseded`, `version-pin`, the `{bucket}/{class}/` file refusal |
 | `specs` | `lint.specs.fence-unclosed`; `link-missing` for a dead index link | `section-missing`, `section-banned`, `name-shape`, `location-invalid`, `index-missing`, `local-path`, `version-pin`; `link-missing` for an unlinked document |
