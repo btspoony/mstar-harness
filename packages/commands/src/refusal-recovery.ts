@@ -164,6 +164,21 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     argv: [["mstar", "store", "collaboration", "plan", "--harness", text(details?.harness, "<harness>")]],
     prose: "Bring this store's collaboration lane to the state the refusal names, then rerun the refused command.",
   }),
+  "project.update": ({ details }) => ({
+    argv: [[
+      "mstar", "project", "update",
+      "--project", text(details?.project_id, "<project-id>"),
+      "--title", text(details?.title, "<title>"),
+      "--expect", text(details?.expect, "<expect>"),
+      "--operation", text(details?.operation, "<operation-id>"),
+      "--harness", text(details?.harness, "<harness>"),
+    ]],
+    prose: "Change the registered identity behind its revision guard, or register a different project id, then rerun the refused command.",
+  }),
+  "persist.delete": ({ details }) => ({
+    argv: [["mstar", "persist", "delete", "review", "--key", text(details?.key, "<key>"), "--harness", text(details?.harness, "<harness>")]],
+    prose: "Correct the store or key the message names, then rerun the delete.",
+  }),
   "project.bind": ({ details }) => ({
     argv: [["mstar", "project", "bind", "--project", text(details?.project, "<project>"), "--provider", text(details?.provider, "<provider>")]],
     prose: "Bind the project to its provider identity, then rerun the refused command.",

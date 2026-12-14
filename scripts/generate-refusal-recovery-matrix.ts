@@ -516,6 +516,32 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       };
     },
   },
+  "project.conflict": {
+    "project-conflict": async (state) => {
+      const first = cli(["project", "register", "--project", "proj-x", "--title", "One", "--operation", "matrix-project-1", "--harness", state.harness], state.root);
+      if (first.status !== "ok") throw new Error(`matrix: the first project registration refused: ${first.code}`);
+      const revision = String((first.data as { revision?: unknown } | undefined)?.revision ?? "1");
+      const carrier = cli(["project", "register", "--project", "proj-x", "--title", "Two", "--operation", "matrix-project-2", "--harness", state.harness], state.root);
+      return {
+        carrier, seen: carrier.code === "project.conflict",
+        facts: { "<project-id>": "proj-x", "<title>": "Two", "<expect>": revision, "<operation-id>": "matrix-project-fix", "<harness>": state.harness },
+        cleared: () => {
+          const read = cli(["project", "show", "--project", "proj-x", "--harness", state.harness], state.root);
+          return read.status === "ok" && (read.data?.project as { title?: unknown } | undefined)?.title === "Two";
+        },
+      };
+    },
+  },
+  "persist.delete-refused": {
+    "persist-delete": async (state) => {
+      const carrier = cli(["persist", "delete", "review", "--key", "matrix-k", "--store", "nosuchmodule", "--harness", state.harness], state.root);
+      return {
+        carrier, seen: carrier.code === "persist.delete-refused",
+        facts: { "<key>": "matrix-k", "<harness>": state.harness },
+        cleared: () => cli(["persist", "delete", "review", "--key", "matrix-k", "--harness", state.harness], state.root).status === "ok",
+      };
+    },
+  },
   "execution.session-unavailable": {
     "session-binding": async (state) => {
       const carrier = cli(["workflow", "resume", "--workflow", state.workflowId, "--harness", state.harness], state.root, { MSTAR_HOST_SESSION_ID: "matrix-intruder" });

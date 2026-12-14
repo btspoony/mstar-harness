@@ -37,6 +37,8 @@ export const RECOVERY_INTENTS = [
   "store.activate",
   "collaboration.bind",
   "project.bind",
+  "project.update",
+  "persist.delete",
   "remote.dispatch",
   "evidence.record",
   "audit.rerun",
@@ -238,6 +240,14 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // explicitly and reruns the same iteration registration.
   // see packages/commands/src/families/workflow.impl.ts (executeIterationRun)
   sharedGuard("iteration.run.anchor-missing", "packages/commands/src/families/workflow.impl.ts", "iteration-anchor", "iteration.run"),
+  // A project id already registered under a different identity: the repair
+  // changes that identity behind its revision guard.
+  // see packages/commands/src/families/project.ts (project register)
+  sharedGuard("project.conflict", "packages/commands/src/families/project.ts", "project-conflict", "project.update"),
+  // A delete the addressed store could not perform: the repair retries the
+  // delete against the resolved store.
+  // see packages/commands/src/families/persist.impl.ts (persist delete)
+  sharedGuard("persist.delete-refused", "packages/commands/src/families/persist.impl.ts", "persist-delete", "persist.delete"),
 ];
 
 /*
