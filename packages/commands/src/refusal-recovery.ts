@@ -154,6 +154,26 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   // argv provable while naming the exact command the operator reruns.
   // see packages/commands/src/gate-registry.ts (recovery.registrationId)
   // A structured engine action, not a fake CLI verb: coverage is an engine read.
+  "plan.done-owning": ({ details }) => ({
+    argv: [[
+      "mstar", "plan", "done",
+      "--plan", text(details?.plan_id, "<plan-id>"),
+      "--workflow", text(details?.workflow_id, "<workflow-id>"),
+      "--file", text(details?.file, "<completion-file>"),
+      "--session-id", "matrix-coordinator",
+      "--harness", text(details?.harness, "<harness>"),
+    ]],
+    prose: "Read which workflow owns the plan, then pass the owning workflow to the same plan done replay.",
+  }),
+  "review.run-range": () => ({
+    argv: [[
+      "mstar", "review", "run",
+      "--target", "<target>",
+      "--diff-file", "<diff-file>",
+      "--reviews-dir", "<reviews-dir>",
+    ]],
+    prose: "Choose a review whose two ends share history, then rerun the review run.",
+  }),
   "sdd.settle-operation": ({ details }) => ({
     argv: [[
       "mstar", "sdd", "checkpoint",
