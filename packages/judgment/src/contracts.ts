@@ -242,7 +242,7 @@ export function validatePack(value: unknown): ReviewDecisionPack {
   if (recipient.phase !== "synthesis") fail("pack.recipient.phase", "only synthesis is enabled");
 
   const ids = new Set<string>();
-  const sources = array(p.sources, "pack.sources", 1).map((item, i) => {
+  array(p.sources, "pack.sources", 1).forEach((item, i) => {
     const path = `pack.sources[${i}]`;
     const source = record(item, path);
     exactKeys(source, ["id", "path", "startLine", "endLine", "contentSha256", "observedInRunId", "basis"], path, ["revision"]);
@@ -262,7 +262,7 @@ export function validatePack(value: unknown): ReviewDecisionPack {
   const state = record(p.state, "pack.state");
   exactKeys(state, ["evidence", "subjects"], "pack.state");
   const evidenceIds = new Set<string>();
-  const evidence = array(state.evidence, "pack.state.evidence", 1).map((item, i) => {
+  array(state.evidence, "pack.state.evidence", 1).forEach((item, i) => {
     const path = `pack.state.evidence[${i}]`;
     const entry = record(item, path);
     exactKeys(entry, ["id", "sourceId", "excerpt"], path);
@@ -291,7 +291,7 @@ export function validatePack(value: unknown): ReviewDecisionPack {
   if (subjects.length !== 2) fail("pack.state.subjects", "A05 requires exactly two ordered subjects");
 
   const taskIds = new Set<string>();
-  const tasks = array(p.tasks, "pack.tasks", 1).map((item, i) => {
+  array(p.tasks, "pack.tasks", 1).forEach((item, i) => {
     const path = `pack.tasks[${i}]`;
     const task = record(item, path);
     exactKeys(task, ["id", "useCase", "subjectIds", "workUnit"], path);
@@ -328,7 +328,7 @@ export function validatePilot(value: unknown): JudgmentPilot {
 
   const useCases = array(p.useCases, "pilot.useCases", 1);
   if (useCases.length !== 1 || useCases[0] !== "JEV-A05") fail("pilot.useCases", "only JEV-A05 is enabled");
-  const recipients = array(p.recipients, "pilot.recipients", 1).map((item, i) => {
+  array(p.recipients, "pilot.recipients", 1).forEach((item, i) => {
     const path = `pilot.recipients[${i}]`;
     const recipient = record(item, path);
     exactKeys(recipient, ["id", "phase"], path);
