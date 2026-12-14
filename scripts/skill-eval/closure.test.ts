@@ -1021,8 +1021,17 @@ describe("A5 ablation inventory (frozen)", () => {
     expect(byId.get("core.engineering-rules")!.disposition).toBe("keep");
     expect(byId.get("coding.upstream-invariants")!.disposition).toBe("keep");
     expect(byId.get("dispatch.caller-scope-156")!.disposition).toBe("keep");
- // Engine-absent fallback stays (AC3).
-    expect(byId.get("core.engine-legacy-conditional")!.disposition).toBe("keep");
+ // The engine-absent fallback is retired, not preserved: its row stays a
+ // user-policy keep on the owner-independent axis, while the removed anchor
+ // and the supersession record are asserted so a reintroduction of the
+ // archive route fails here (docs/adr/implemented/architecture/
+ // 2026-12-14-engine-required-legacy-retirement.md).
+    const engineLegacy = byId.get("core.engine-legacy-conditional")!;
+    expect(engineLegacy.disposition).toBe("keep");
+    expect(engineLegacy.removedFromSource, "engine-absent anchor stays removed").toBe(true);
+    expect(engineLegacy.notes, "engine-absent retirement cites its supersession record").toMatch(
+      /2026-12-14-engine-required-legacy-retirement\.md/,
+    );
   });
 
   test("Task 2 outcome contract: adopted-keep rows record the observed gate outcome; no batch left pending or restored", () => {
