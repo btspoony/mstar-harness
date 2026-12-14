@@ -251,11 +251,9 @@ function sharedGuard(code: string, source: string, name: string, intent: Recover
 }
 
 /**
- * The shared guards the elevated risk gates name (#1080's join). One registration
- * per DISTINCT raised code — the join is many-to-one, so 39 codes cover the gates
- * that name them. Each names the module that raises it and the precondition the
- * refusal reports, so a drift on either side is visible in the source-literal
- * test, and each is driven by an offline fixture in the matrix.
+ * The shared guards the elevated risk gates name (#1080's join) plus the
+ * command-layer guards, all spread into the covered inventory below. Each has a
+ * real offline fixture in the matrix, so no registered row is undriven.
  */
 const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // The store is create-only; once it exists the lawful step is to inspect it,
@@ -389,13 +387,6 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
     }],
   },
 ];
-
-/*
- * The shared guards (#1080) are held OUT of the live table until each has a real
- * offline fixture: a registered row the matrix cannot drive is a decorative
- * entry, which the matrix gate refuses. `sharedGuard()` and the precondition
- * context are the ready shape for them.
- */
 
 
 /**
