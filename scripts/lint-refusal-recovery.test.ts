@@ -16,7 +16,7 @@ const live: GateInputs = {
 describe("the refusal recovery coverage gate", () => {
   test("the live registry passes with no findings and derives the declared surface", () => {
     expect(evaluateLiveRegistry()).toEqual([]);
-    // Derived from the cleanup REASON table and the delivery check, never pinned.
+    // Derived from the cleanup REASON table and the delivery check, never pinned. see docs/specs/architecture/agent-navigation.md
     const declared = declaredCoveredCodes();
     expect(declared.length).toBeGreaterThan(0);
     for (const code of declared) expect(REFUSAL_RECOVERIES.some((one) => one.code === code), code).toBe(true);
@@ -53,7 +53,7 @@ describe("the refusal recovery coverage gate", () => {
     });
     expect(findings.some((one) => one.code === "fixture.prose-only" && one.problem === "prose-only")).toBe(true);
 
-    // A grammar without the registered verbs rejects every mstar argv.
+    // A grammar without the registered verbs rejects every mstar argv. see docs/specs/architecture/agent-navigation.md
     const badFindings = gateFindings({ ...live, grammar: { verbs: new Set<string>(), flagsByVerb: new Map() } });
     expect(badFindings.some((one) => one.problem === "invalid-argv")).toBe(true);
   });

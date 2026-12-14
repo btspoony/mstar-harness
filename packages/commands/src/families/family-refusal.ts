@@ -44,7 +44,7 @@ const SHARED_RECOVERY: Readonly<Record<string, string>> = {
  * string `code`, an optional record `details`, and its recovery text either as
  * a top-level string or under `details.recovery`.
  */
-export function engineErrorFacts(error: unknown): EngineErrorFacts {
+export function engineErrorFacts(error: unknown, options: { readonly registryFallback?: boolean } = {}): EngineErrorFacts {
   const record: Record<string, unknown> | undefined =
     error !== null && typeof error === "object" ? (error as Record<string, unknown>) : undefined;
   const rawCode = record === undefined ? undefined : record.code;
@@ -63,7 +63,7 @@ export function engineErrorFacts(error: unknown): EngineErrorFacts {
       ? rawRecovery
       : typeof details?.recovery === "string"
         ? details.recovery
-        : code === undefined
+        : code === undefined || options.registryFallback === false
           ? undefined
           : renderRecovery(code, details) ?? SHARED_RECOVERY[code];
   return { code, details, recovery };
