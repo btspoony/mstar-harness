@@ -4,6 +4,7 @@ import type { IssuePayloadName, IssuePayloadSpec, PayloadFieldSchema } from "@ms
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { isCliOnlyCommand } from "../cli-only.js";
+import { isMaintenanceTool } from "../tool-profiles.js";
 import type { CommandDefinition, CommandEffect, CommandEnvelope, CommandRequirement } from "../types.js";
 
 export type PayloadSchemaField = { name: string } & PayloadFieldSchema;
@@ -82,10 +83,12 @@ export type CommandFamilyMember = Readonly<{
   id: string;
   description: string;
   transport?: "cli";
+  /** see packages/commands/src/tool-profiles.ts (MAINTENANCE_TOOL_PROFILE) — published only on the maintenance profile (`mstar mcp --profile full`). */
+  profile?: "full";
 }>;
 
 export type CommandSchemaSelection =
-  | Readonly<{ kind: "command"; descriptor: CommandSchemaDescriptor; transport?: "cli" }>
+  | Readonly<{ kind: "command"; descriptor: CommandSchemaDescriptor; transport?: "cli"; profile?: "full" }>
   | Readonly<{ kind: "family"; family: string; members: readonly CommandFamilyMember[] }>
   | Readonly<{ kind: "payload"; schema: PayloadSchemaQuery }>;
 
@@ -243,7 +246,9 @@ export function selectCommandSchema(
     return {
       kind: "command",
       descriptor: commandSchemaDescriptor(definition),
-      ...(isCliOnlyCommand(definition.id) ? { transport: "cli" as const } : {}),
+      ...(isCliOnlyCommand(definition.id)
+        ? { transport: "cli" as const }
+        : isMaintenanceTool(definition.id) ? { profile: "full" as const } : {}),
     };
   }
   if (selector.family !== undefined) {
@@ -252,7 +257,9 @@ export function selectCommandSchema(
       .map((entry) => ({
         id: entry.id,
         description: entry.description,
-        ...(isCliOnlyCommand(entry.id) ? { transport: "cli" as const } : {}),
+        ...(isCliOnlyCommand(entry.id)
+          ? { transport: "cli" as const }
+          : isMaintenanceTool(entry.id) ? { profile: "full" as const } : {}),
       }));
     if (members.length === 0) {
       throw new CommandSchemaSelectionError(

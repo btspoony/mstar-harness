@@ -278,11 +278,30 @@ async function plainForeignCwd(): Promise<{ cwd: string }> {
   return { cwd };
 }
 
-/** Drive one real command call and return the raw MCP tool result. */
-async function callRawTool(resolver: ResolveContext, id: string, args: Record<string, unknown> = {}) {
+/**
+ * Drive one real command call and return the raw MCP tool result.
+ *
+ * The `full` profile by default: this suite publishes ONE named command to
+ * decide its root admission, and the catalogue-wide admission sweeps below
+ * drive ids from both profiles (`design-md.validate`, `skill.lint`,
+ * `plugin.validate`, `status.tech-debt`, `roles.validate`). Which profile
+ * publishes what is `packages/cli/test/mcp-transport.test.ts`'s subject, not
+ * this suite's. The two executing-unit ids the corrected membership keeps on
+ * `runtime` (`status.validate`, `lint`) are exercised on the default server by
+ * the "executing-unit ids" case below.
+ * see packages/commands/src/tool-profiles.ts (MAINTENANCE_TOOL_PROFILE)
+ */
+async function callRawTool(
+  resolver: ResolveContext,
+  id: string,
+  args: Record<string, unknown> = {},
+  profile?: "runtime" | "full",
+) {
   const definition = getCommandDefinitions().find((entry) => entry.id === id);
   if (definition === undefined) throw new Error(`missing command: ${id}`);
-  const server = createMcpServer(resolver, [definition]);
+  const server = profile === undefined
+    ? createMcpServer(resolver, [definition], undefined, undefined, "full")
+    : createMcpServer(resolver, [definition], undefined, undefined, profile);
   const client = new Client({ name: "harness-root-test-client", version: "1.0.0" });
   const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
   try {
@@ -332,7 +351,7 @@ describe("MCP harness root", () => {
       // fixture root. `status.validate` reads the root and publishes no root
       // SELECTOR, so the refusal is the resolver's own (a command that
       // declares one is refused at admission instead, naming the field).
-      const unnamed = await callRawTool(createContextResolver(), "status.validate", {});
+      const unnamed = await callRawTool(createContextResolver(), "status.validate", {}, "runtime");
       const unnamedText = rawText(unnamed);
       expect(unnamed.isError).toBe(true);
       expect(unnamedText).toContain("mcp.control-root-unresolved");
@@ -351,7 +370,7 @@ describe("MCP harness root", () => {
       // why: the same call WITH the explicit root reads that store; the optional
       // selector is an override, not an admission requirement.
       // see packages/commands/src/types.ts (optionalRoot)
-      const named = await callRawTool(createContextResolver(), "status.validate", { harness: fixture.harness });
+      const named = await callRawTool(createContextResolver(), "status.validate", { harness: fixture.harness }, "runtime");
       expect(named.isError).toBe(false);
       const namedEnvelope = rawEnvelope(named);
       expect(namedEnvelope).toMatchObject({ status: "ok" });
@@ -535,7 +554,10 @@ describe("MCP harness root", () => {
     process.chdir(fixture.cwd);
     const definition = getCommandDefinitions().find((entry) => entry.id === "status.tech-debt");
     if (definition === undefined) throw new Error("missing command: status.tech-debt");
-    const server = createMcpServer(createContextResolver(), [definition]);
+    // `status.tech-debt` is withheld on the runtime profile (its sibling
+    // `validate` keeps `mstar_status` published), so this case drives the
+    // profile that publishes it. see packages/commands/src/tool-profiles.ts
+    const server = createMcpServer(createContextResolver(), [definition], undefined, undefined, "full");
     const client = new Client({ name: "harness-root-test-client", version: "1.0.0" });
     const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
     try {
@@ -707,7 +729,7 @@ describe("MCP harness root", () => {
       // refuses with the cause and its recoveries. `status.validate` takes an optional
       // root, so the recovery names the supported routes without naming the field.
       // see packages/cli/src/mcp/stdio.ts (unresolvedControlRootMessage)
-      const rootless = await callRawTool(createContextResolver(), "status.validate", {});
+      const rootless = await callRawTool(createContextResolver(), "status.validate", {}, "runtime");
       const text = rawText(rootless);
       expect(rootless.isError).toBe(true);
       expect(text).toContain("mcp.control-root-unresolved");
@@ -736,7 +758,7 @@ describe("MCP harness root", () => {
       // The launch cwd is the HOST's directory and is never a root candidate:
       // the resolver refuses with the cause and the recoveries instead of
       // letting a command present it as the caller's control root.
-      const result = await callRawTool(createContextResolver(), "status.validate", {});
+      const result = await callRawTool(createContextResolver(), "status.validate", {}, "runtime");
       const text = rawText(result);
       expect(result.isError).toBe(true);
       expect(text).toContain("mcp.control-root-unresolved");
@@ -1254,6 +1276,26 @@ describe("MCP control-root admission class", () => {
     }
   });
 
+  test("the executing-unit corpus read and lint answer on the default runtime profile", async () => {
+    // see packages/commands/src/tool-profiles.ts (RUNTIME_TOOL_PROFILE) — the
+    // corrected membership keeps both ids on the default connection: a
+    // coordinator's `status.validate` CAS read and a close/acceptance `lint`
+    // must not require a `--profile full` reconnect. The whole admission path
+    // (root resolution included) therefore runs on an unmodified server.
+    const harnesses = await twoInitializedHarnesses();
+    const validated = await callRawTool(createContextResolver(), "status.validate", { harness: harnesses.named }, "runtime");
+    expect(validated.isError).toBe(false);
+    expect(rawEnvelope(validated)).toMatchObject({ command: "status.validate", status: "ok" });
+    const checkout = await launchDirectoryCheckout();
+    const linted = await callRawTool(createContextResolver({ workspace: checkout.workspace }), "lint", { target: "app.ts" }, "runtime");
+    expect(linted.isError).toBe(false);
+    expect(rawEnvelope(linted)).toMatchObject({ command: "lint", status: "ok", code: "lint.ok" });
+    // That both are selected BY NAME is the declaration's job
+    // (`packages/commands/src/tool-profiles.test.ts`); the served runtime
+    // inventory and the withheld `status.tech-debt` refusal are
+    // `test/mcp-transport.test.ts`'s.
+  });
+
   test("a root-free command declares whether it takes a path from the invocation directory", () => {
     const rootFree = Object.entries(CONTROL_ROOT_CLASS)
       .filter(([, admitted]) => admitted === "none")
@@ -1429,7 +1471,7 @@ describe("MCP control-root admission class", () => {
       // the launcher named (round 9's rule, kept). The launch checkout holds the
       // SAME clean app.ts, so a resolution that fell back to `process.cwd()`
       // would answer with the launch copy's path.
-      const declared = await callRawTool(createContextResolver({ workspace: fixture.workspace }), "lint", { target: "app.ts" });
+      const declared = await callRawTool(createContextResolver({ workspace: fixture.workspace }), "lint", { target: "app.ts" }, "runtime");
       expect(rawEnvelope(declared)).toMatchObject({ status: "ok", code: "lint.ok" });
       const linted = (rawEnvelope(declared).data as { results: Array<{ file: string }> }).results;
       expect(linted[0]?.file).toBe(path.join(fixture.workspace, "app.ts"));
@@ -1450,7 +1492,7 @@ describe("MCP control-root admission class", () => {
 
       // An absolute path was always legal on the unnamed connection: the caller
       // named the directory itself.
-      const absolute = await callRawTool(createContextResolver(), "lint", { target: path.join(fixture.workspace, "app.ts") });
+      const absolute = await callRawTool(createContextResolver(), "lint", { target: path.join(fixture.workspace, "app.ts") }, "runtime");
       expect(rawEnvelope(absolute)).toMatchObject({ status: "ok", code: "lint.ok" });
       expect((rawEnvelope(absolute).data as { results: Array<{ file: string }> }).results[0]?.file).toBe(path.join(fixture.workspace, "app.ts"));
     } finally {
@@ -1529,7 +1571,7 @@ describe("MCP control-root admission class", () => {
     const resolver = createContextResolver({ workspace });
     writeFileSync(path.join(root, "app.ts"), "export const parity = true;\n", "utf8");
 
-    const linted = rawEnvelope(await callRawTool(resolver, "lint", { target: "app.ts" }));
+    const linted = rawEnvelope(await callRawTool(resolver, "lint", { target: "app.ts" }, "runtime"));
     // The lint family publishes `{ results: [{ file }] }`; name the shape once.
     const lintData = linted.data as { results: Array<{ file: string }> };
     expect([linted.status, lintData.results[0]?.file]).toEqual(["ok", path.join(root, "app.ts")]);
@@ -1730,7 +1772,7 @@ describe("MCP control-root admission class", () => {
 
       // The class is an admission rule, not a bypass: a command that reads the
       // root keeps its named refusal.
-      const rooted = await callRawTool(createContextResolver(), "status.validate", {});
+      const rooted = await callRawTool(createContextResolver(), "status.validate", {}, "runtime");
       expect(rooted.isError).toBe(true);
       expect(rawText(rooted)).toContain("mcp.control-root-unresolved");
     } finally {
@@ -1747,7 +1789,7 @@ describe("MCP control-root admission class", () => {
     delete process.env.MSTAR_HARNESS_DIR;
     process.chdir(fixture.cwd);
     try {
-      const refused = await callRawTool(createContextResolver(), "status.validate", {});
+      const refused = await callRawTool(createContextResolver(), "status.validate", {}, "runtime");
       const text = rawText(refused);
       expect(text).toContain("retry this call with the absolute");
       expect(text).toContain("mstar harness paths");

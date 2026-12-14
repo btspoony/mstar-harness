@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, resolve } from "node:path";
 import { readMainWorktree } from "@mstar-harness/engine/kernel";
-import { loadAllCommandDefinitions } from "@mstar-harness/commands/lazy";
+import { loadAllCommandDefinitions, type ToolProfile } from "@mstar-harness/commands/lazy";
 import { serveStdio, StdioServerTransport, type StdioServerHandle } from "@modelcontextprotocol/server/stdio";
 import type { Transport } from "@modelcontextprotocol/server";
 import { reportSurfaceVersions } from "../utils.js";
@@ -156,6 +156,13 @@ export interface McpStdioOptions {
    */
   seat?: McpSeat;
   /**
+   * Which command ids this connection publishes (`--profile`, default
+   * `runtime`). The runtime profile withholds the maintenance commands; a call
+   * naming one is refused with the launch recovery.
+   * see packages/commands/src/tool-profiles.ts (selectToolProfile)
+   */
+  profile?: ToolProfile;
+  /**
    * Explicit opt-in: trust a caller-declared `sessionId` as an execution
    * identity (`--trust-caller-session-id`, off by default). An MCP server is a
    * child process with no host-proven caller identity, so accepting the value
@@ -307,9 +314,12 @@ export async function serveMcpStdioOver(transport: Transport, options: McpStdioO
   // see packages/commands/src/lazy.ts (loadAllCommandDefinitions): the connection
   // publishes every command, so the canonical catalogue loads here
   const definitions = await loadAllCommandDefinitions();
+  // see packages/commands/src/tool-profiles.ts (selectToolProfile) — selection is
+  // the SERVER's: the whole catalog loads here and the profile decides what this
+  // connection publishes, before any descriptor exists.
   return serveStdio(() => createMcpServer(createContextResolver(options), definitions, (names) => {
     for (const name of names) catalog.add(name);
-  }, options.seat), { legacy: "serve", transport: corrected });
+  }, options.seat, options.profile), { legacy: "serve", transport: corrected });
 }
 
 if (import.meta.main) {
