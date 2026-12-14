@@ -212,18 +212,18 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 ## /amazing-pr-review
 
 ```text
-/amazing-pr-review [pr|branch|scope] [quick|default|deep]
+/amazing-pr-review [pr|branch|scope] [quick]
 ```
 
-**Purpose** — a read-only, evidence-first review of a PR / branch / diff that decides whether a change is safe to ship: one verdict — `ship it` / `needs fixes` / `blocked` computed from the finding tally for a **settled** run (completed without a stop, every required domain opened, the resolved diff basis readable and complete), never chosen, or the single derived override `incomplete` with its cause and unscanned scope on exactly three conditions — the run stopped before synthesis, a required domain seat never opened, or the resolved diff basis could not be read — with a display-only score band (`mergeable` / `good` / `pass` / `fail`) — plus the findings, and a posted GitHub review whenever a PR number is given (posting is mandatory then). Wall-clock overrun is not one of those conditions: a fully covered run past its tier budget publishes its tally-derived verdict and declares the overrun under `- notes:`. It never auto-approves, never requests changes and never merges.
+**Purpose** — a read-only, evidence-first single-seat review of a PR / branch / diff. It returns findings, single-seat verdict evidence and an archived report; it never approves, requests changes, merges, edits source or posts a GitHub Review. State `single-seat direct review - not the tier's independent synthesis`; a request needing independent seats, synthesis or posting stops and names the lead route (`pm` or `/iteration-start`).
 
 **When** — assessing a change you did not author. Do not use it to self-check your own work.
 
-**Tiers** — `quick` (single pass, one seat) / `default` (the no-flag landing tier, two seats) / `deep` (the full three-stage pipeline). An explicit token wins over size- and sensitivity-based inference; two tier tokens together hard-stop and ask the user. Tier contracts and their wall-clock budgets live in `mstar-audit` → `references/pr-review.md`.
+**Tiers** — `quick` is the direct single-seat path. `default` and `deep` require the lead pipeline; this direct entry stops and names `pm` or `/iteration-start` rather than claiming a tier verdict. Two tier tokens together hard-stop and ask the user. Lead-only tier contracts and wall-clock budgets live in `mstar-audit` → `references/pr-review.md`.
 
-**Hosts** — on dsh, the `deep` tier's seats run through the native `workflow` tool while `default` and `quick` keep `subagent`; other hosts keep their own invoke tool.
+**Hosts** — the direct entry owns no seat dispatch. The lead-only `deep` tier uses dsh's native `workflow` tool; that pipeline is not the direct startup path.
 
-**Batch** — one session reviews one PR; remaining PRs from a multi-PR input are reported in the response and the report, and each needs its own invocation. The session runs synthesis and the GitHub post itself, and fans out only read-only `scout` / `explore` seats under an explicit delegation grant; a depth that needs independent multi-seat review stops and names `/iteration-start` or `pm` instead.
+**Batch** — one direct session reviews one PR; remaining PRs from a multi-PR input are reported in the response and the report, and each needs its own invocation. The direct session performs no synthesis or GitHub post and dispatches no seats; independent review and posting belong to the lead pipeline.
 
 **Defined in** — [`commands/amazing-pr-review.md`](../commands/amazing-pr-review.md); direct card → `mstar-audit/references/command-entries/amazing-pr-review.md`; triggered direct pages → `references/direct/finding-format.md` (`report`), `references/direct/pr-review.md` (`method`); lead-only detail, never the startup path → `mstar-audit/references/pr-review.md` (tier resolution, pipeline, worktree isolation, same-target re-review, posting, and the report archive under `{REVIEW_DIR}/<date>-pr<N>/`).
 
