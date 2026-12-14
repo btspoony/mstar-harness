@@ -217,6 +217,7 @@ mstar worktree cleanup --workflow <id> [--harness <path>] [--apply] [--remote] [
 - 分支可能仍被该 Done-child worktree 检出 → apply 内部先移 worktree，再 re-probe / re-plan 删分支（**worktree 移除 ≠ 分支删除**；细则 → 契约本体）。
 - Cleanup never releases exclusion or advances state; direct complete owns that transaction. Ownership remains in row source metadata and retained track Assignments, not presence/absence of historical lease fields. Standalone plans use `branch.target` as evidence base and require terminal close before physical cleanup.
 - **禁止**为让 cleanup 通过而推进/终结父迭代或改执行状态；受保护行保持 `refuse` 是正确行为，不是失败。
+- 记录 / 释放 / 保留 checkout 的公开调用与恢复序列（`mstar worktree register`、`plan prepare --protect-worktree-path` / `--unprotect-worktree-path`、三个 `cleanup.refuse.*` 码）→ 契约本体 `mstar-branch-worktree/references/worktree-cleanup.md`「Public calls」；本文件不复述。
 
 ## 2.5 Dispatch-first（implement 派发约束）
 
