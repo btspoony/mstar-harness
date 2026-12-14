@@ -1877,14 +1877,16 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             }
           }
         }
+        const registeredPacks = registeredPackSkills(skillsRoot);
         const skillTexts: Record<string, string> = {};
         for (const entry of readdirSync(skillsRoot, { withFileTypes: true })) {
-          if (!entry.isDirectory() || !entry.name.startsWith("mstar-")) continue;
+          if (!entry.isDirectory()) continue;
+          if (!entry.name.startsWith("mstar-") && !registeredPacks.has(entry.name)) continue;
           const file = path.join(skillsRoot, entry.name, "SKILL.md");
           if (!existsSync(file)) continue;
           try { skillTexts[entry.name] = readFileSync(file, "utf8"); } catch { /* see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — preserve best-effort CLI behavior */ }
         }
-        const loadOrder = lintLoadOrder(skillTexts, registeredPackSkills(skillsRoot));
+        const loadOrder = lintLoadOrder(skillTexts, registeredPacks);
         violations.push(...loadOrder.violations);
         const seenViolations = new Set<string>();
         const uniqueViolations = violations.filter((row) => {

@@ -245,9 +245,11 @@ export function validateCompoundDoc(doc: string, _path: string, harnessDir: stri
  */
 export function validateRolesState(rolesDir: string, skillsRoot: string = dirname(rolesDir)): GateResult {
   const violations = [...validateRoleMapping(rolesDir).violations]
+  const registeredPacks = registeredPackSkills(skillsRoot)
   const skillTexts: Record<string, string> = {}
   for (const entry of readdirSync(skillsRoot, { withFileTypes: true })) {
-    if (!entry.isDirectory() || !entry.name.startsWith('mstar-')) continue
+    if (!entry.isDirectory()) continue
+    if (!entry.name.startsWith('mstar-') && !registeredPacks.has(entry.name)) continue
     const skillFile = join(skillsRoot, entry.name, 'SKILL.md')
     if (!existsSync(skillFile)) continue
     try {
@@ -256,7 +258,7 @@ export function validateRolesState(rolesDir: string, skillsRoot: string = dirnam
       // skip unreadable sibling — the mapping checks still stand
     }
   }
-  violations.push(...lintLoadOrder(skillTexts, registeredPackSkills(skillsRoot)).violations)
+  violations.push(...lintLoadOrder(skillTexts, registeredPacks).violations)
   return violations.length === 0 ? { ok: true, violations } : { ok: false, violations }
 }
 

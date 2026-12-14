@@ -681,6 +681,38 @@ describe("validation command family", () => {
     )).toBe(true);
     expect(violations.some(({ message }) => message.includes("mstar-wrong"))).toBe(false);
   });
+  test("roles validation passes registered orche through lintLoadOrder", async () => {
+    const skillsRoot = path.join(tempRoot(), "skills");
+    const rolesDir = path.join(skillsRoot, "mstar-roles");
+    mkdirSync(rolesDir, { recursive: true });
+    mkdirSync(path.join(skillsRoot, "orche"), { recursive: true });
+    mkdirSync(path.join(skillsRoot, "mstar-harness-core", "references"), { recursive: true });
+    writeFileSync(
+      path.join(skillsRoot, "mstar-harness-core", "references", "entry-inventory.md"),
+      "# Entry inventory\n\n| Entry | Mode | View | Closure |\n|-------|------|------|---------|\n| `orche` skill (standalone pack) | `direct · coordination` | `none` | `pack` |\n",
+    );
+    const orche =
+      "---\nname: orche\n---\n# Orche\n\n## Entry\n\n- Mode: `direct · coordination`; View: none.\n\n## Load Order\n\n" +
+      "- Standalone task pack: stop and hand off to the lead entry on lifecycle or authorization needs.\n" +
+      "- Closure: `skill=orche; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host`\n";
+    const orcheFile = path.join(skillsRoot, "orche", "SKILL.md");
+    writeFileSync(orcheFile, orche);
+    const valid = violationsOf(
+      await definition("roles.validate").execute(
+        { rolesDir, skillsDir: skillsRoot, scope: "mapping" },
+        context(skillsRoot),
+      ),
+    );
+    expect(valid.some(({ code, message }) => code === "roles.loadorder.standalone.missing" && message.includes('"orche"'))).toBe(false);
+    writeFileSync(orcheFile, orche.replace("Standalone task pack: ", ""));
+    const missing = violationsOf(
+      await definition("roles.validate").execute(
+        { rolesDir, skillsDir: skillsRoot, scope: "mapping" },
+        context(skillsRoot),
+      ),
+    );
+    expect(missing.some(({ code, message }) => code === "roles.loadorder.standalone.missing" && message.includes('"orche"'))).toBe(true);
+  });
   test.skipIf(!existsSync(path.join(REPO_SKILLS, "mstar-roles", "SKILL.md")))("roles direct derives the repo-write fact from a writable mode for selection and the runner", async () => {
     const writable = await definition("roles.direct").execute(
       { skillsDir: REPO_SKILLS, role: "frontend-dev", mode: "writable" },

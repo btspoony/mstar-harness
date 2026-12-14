@@ -394,19 +394,35 @@ describe("lintLoadOrder", () => {
     "real corpus: topics retain core-first except the exact-name standalone exemptions and the roles hub bootstrap",
     () => {
       const corpus = CORPUS as string;
+      const registered = registeredPackSkills(corpus);
       const record: Record<string, string> = {};
       for (const entry of readdirSync(corpus)) {
         const dir = join(corpus, entry);
-        if (!entry.startsWith("mstar-") || !statSync(dir).isDirectory()) continue;
+        if (!statSync(dir).isDirectory()) continue;
+        if (!entry.startsWith("mstar-") && !registered.has(entry)) continue;
         const skillMd = join(dir, "SKILL.md");
         if (existsSync(skillMd)) record[entry] = readFileSync(skillMd, "utf8");
       }
       expect(Object.keys(record).length).toBeGreaterThan(0);
-      const result = lintLoadOrder(record, registeredPackSkills(corpus));
+      expect(Object.keys(record)).toContain("orche");
+      const result = lintLoadOrder(record, registered);
       expect(result.ok).toBe(true);
       expect(result.violations).toEqual([]);
     },
   );
+
+  test.skipIf(CORPUS === null)("corpus orche bounded-boot declaration is enforced", () => {
+    const orcheText = readFileSync(join(CORPUS as string, "orche", "SKILL.md"), "utf8");
+    for (const [label, mutated] of [
+      ["marker", orcheText.replace("Standalone task pack:", "Pack:")],
+      ["closure", orcheText.replace("skill=orche", "skill=orche-copy")],
+      ["excluded", orcheText.replace("excluded=mstar-harness-core+mstar-roles+mstar-host", "excluded=mstar-roles+mstar-host")],
+    ] as const) {
+      expect(mutated, label).not.toBe(orcheText);
+      const result = lintLoadOrder({ orche: mutated }, new Set(["orche"]));
+      expect(violationsOf(result), label).toContain("roles.loadorder.standalone.missing");
+    }
+  });
 
   test("mstar-harness-core itself is exempt (no self-declaration)", () => {
     const result = lintLoadOrder({ "mstar-harness-core": "# Core\nNo load order section here at all.\n" });
