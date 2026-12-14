@@ -56,11 +56,12 @@ export function assertContinuationsOk(
  * shared fixture. AC-2: each one must SUCCEED.
  */
 function executeNext(f: Fixture, argv: readonly string[]): void {
-  // Every emitted argv, nested ones included, resolves through the same slot
-  // table, which strips the program name and fills the fixture's own facts.
-  // `run` resolves every argv it is handed, so a nested continuation the producer
-  // publishes is filled from the same facts before it executes.
-  assertContinuationsOk(argv, (one) => envelope(runCli(fillHoles(one, f, nextSlots(f)), f.root, f.sessionId).stdout));
+  // One recovery is one chain: the memo carries the manifest an `--out` step wrote
+  // into the `--manifest` step that applies it, and `run` resolves every argv
+  // (nested continuations included) from the same fixture facts.
+  const chain = new Map<string, string>();
+  const resolve = (one: readonly string[]): string[] => fillHoles(one, f, nextSlots(f), chain);
+  assertContinuationsOk(argv, (one) => envelope(runCli(resolve(one), f.root, f.sessionId).stdout));
 }
 
 /**

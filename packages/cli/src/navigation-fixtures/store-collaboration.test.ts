@@ -257,9 +257,12 @@ function proveOutcome(
       // Resolve this argv from the fixture's own facts, then run it; a nested
       // continuation is resolved the same way.
       const slots = options.slots;
+      const chain = new Map<string, string>();
       const fill = (one: readonly string[]): string[] => fillHoles(one, fillHolesFixture(fixture),
-        typeof slots === "function" ? slots(one) : slots);
-      assertContinuationsOk(fill(argv), (one) => envelope(fixture.run(fill(one)).stdout) as {
+        typeof slots === "function" ? slots(one) : slots, chain);
+      // The RAW argv is what the shared runner sees, so it is what this probe
+      // records as executed; `run` resolves it from these facts before executing.
+      assertContinuationsOk(argv, (one) => envelope(fixture.run(fill(one)).stdout) as {
         status: string; code: string; message?: string; next?: string[][];
       });
     }

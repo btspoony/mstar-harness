@@ -128,7 +128,17 @@ export function readTokens(fixture: Fixture): Tokens {
 }
 
 /** The placeholders every published command in this plan uses, plus one written attestation. */
-export function fillHoles(argv: readonly string[], fixture: Fixture, extra: Record<string, string> = {}): string[] {
+/**
+ * One recovery is a CHAIN of argv: the manifest an `--out` step writes is the one a
+ * later `--manifest` step applies. `memo` carries those resolved paths across the
+ * chain, so a caller executing argv one at a time keeps them consistent.
+ */
+export function fillHoles(
+  argv: readonly string[],
+  fixture: Fixture,
+  extra: Record<string, string> = {},
+  memo?: Map<string, string>,
+): string[] {
   const attestation = path.join(fixture.root, "recovery-attestation.json");
   writeFileSync(attestation, JSON.stringify({
     version: 1,
@@ -372,7 +382,7 @@ export function fillHoles(argv: readonly string[], fixture: Fixture, extra: Reco
   const destinations = new Set(["--out"]);
   // One recovery is one sequence: the manifest a later `--manifest` names is the
   // one the earlier `--out` step in the SAME chain just planned.
-  const memo = new Map<string, string>();
+  const chain = memo ?? new Map<string, string>();
   let prior = "";
   // A published next[] names the program (`mstar ...`); the CLI entry takes the
   // arguments after it. Both forms resolve to the same runnable tokens.
@@ -386,9 +396,13 @@ export function fillHoles(argv: readonly string[], fixture: Fixture, extra: Reco
       const dir = path.join(fixture.scratch, `recovery-destination-${freshSeq}`);
       mkdirSync(dir, { recursive: true });
       const file = path.join(dir, "manifest.json");
-      memo.set(token, file);
+      chain.set(token, file);
+      // One recovery plans a manifest and then applies THAT manifest: both names
+      // resolve to the single path this chain wrote, never to two different files.
+      chain.set("<out>", file);
+      chain.set("<manifest>", file);
       return file;
     }
-    return memo.get(token) ?? slots[token] ?? token;
+    return chain.get(token) ?? slots[token] ?? token;
   });
 }
