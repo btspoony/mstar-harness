@@ -269,6 +269,10 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // residual, then rerun the same preparation.
   // see packages/commands/src/families/process.ts (reviewSetupRollback)
   sharedGuard("prreview.setup.rollback-incomplete", "packages/commands/src/families/process.ts", "review-setup", "review.prepare-recover"),
+  // A store written by a build whose schema this one does not compile: the
+  // refused store stays untouched and work continues on a fresh execution store.
+  // see packages/engine/src/kernel/store-db.ts (validateAppliedMigrations)
+  sharedGuard("store.schema-unsupported", "packages/engine/src/kernel/store-db.ts", "store-schema", "store.initialize"),
 ];
 
 /*
