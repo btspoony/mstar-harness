@@ -50,8 +50,12 @@ export function defineGroupMatrix(groupName: string, ids: readonly string[], pro
               const observed = await probe.observe(f);
               expect(observed.status, `${id}.${kind}: declared unreachable, observed ${observed.status}`).toBe(probe.observedStatus);
               expect(observed.status).not.toBe(kind);
-              expect(observed.next).toBeUndefined();
-              expect(observed.details?.navigation).toBeUndefined();
+              if (observed.status === "ok" || observed.status === "refused") {
+                assertOutcomeNavigation(observed, id, observed.status);
+              } else {
+                expect(observed.next).toBeUndefined();
+                expect(observed.details?.navigation).toBeUndefined();
+              }
               return;
             }
             const outcome = await probe(f);

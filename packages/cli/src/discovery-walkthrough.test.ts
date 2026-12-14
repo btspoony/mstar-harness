@@ -31,6 +31,7 @@ import {
 import { getCommandDefinitions } from "@mstar-harness/commands";
 import { validateCommandOutcome } from "./mcp/outcome.js";
 import { PROBES as CORE_PROBES } from "./navigation-fixtures/fixture-matrix.test-support.js";
+import "./navigation-fixtures/core.test.js";
 import { GROUP_IDS as ITERATION_WORKFLOW_IDS } from "./navigation-fixtures/iteration-workflow.test.js";
 import { GROUP_IDS as STORE_COLLABORATION_IDS } from "./navigation-fixtures/store-collaboration.test.js";
 import { GROUP_IDS as SDD_REVIEW_PROCESS_IDS } from "./navigation-fixtures/sdd-review-process.test.js";
