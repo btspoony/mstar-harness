@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { getCommandDefinitions } from "./definitions.js";
-import { foldedFamilyToolName } from "./coordinator-seat.js";
+import { familyOf, foldedFamilyToolName, isSeatDefinition } from "./coordinator-seat.js";
 import { coordinatorSeatCommandFor, isCoordinatorSeatCommand } from "./coordinator-seat-index.js";
 
 const seatIds = (): readonly string[] =>
@@ -56,6 +56,29 @@ describe("coordinator-seat derivation", () => {
       "schema",
     ]) {
       expect(isCoordinatorSeatCommand(id)).toBe(false);
+    }
+  });
+
+  // The published leaf contract (`mstar-dispatch-gates` § Leaf command
+  // contract): every action NOT in this table is refused for a leaf. A new
+  // coordinator verb that lands inside a seat family must update this table
+  // and the skill in the same change, so it cannot silently enter the leaf's
+  // reachable set.
+  const LEAF_ACTIONS_BY_FAMILY: Readonly<Record<string, readonly string[]>> = {
+    workflow: ["status"],
+    "workflow-note": [],
+    plan: ["prepare", "progress", "issue-add", "issue-close", "status"],
+    session: [],
+    iteration: ["status", "next", "push-check"],
+    worktree: ["verify", "qc-alignment", "cleanup"],
+  };
+
+  test("publishes the leaf contract as the complement of the seat set over every seat-bearing family", () => {
+    for (const [family, expected] of Object.entries(LEAF_ACTIONS_BY_FAMILY)) {
+      const leaf = getCommandDefinitions()
+        .filter((definition) => familyOf(definition) === family && !isSeatDefinition(definition))
+        .map((definition) => definition.id.slice(definition.id.indexOf(".") + 1));
+      expect({ family, leaf }).toEqual({ family, leaf: expected });
     }
   });
 
