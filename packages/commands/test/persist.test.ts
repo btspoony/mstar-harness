@@ -209,6 +209,23 @@ describe("persist command family", () => {
     const missing = await definition("persist.get").execute({ kind: "json", key: join(root, "missing.json") }, context);
     expect(missing).toMatchObject({ status: "refused", code: "persist.not-found" });
   });
+  test("persist delete refuses with persist.delete-refused when the store delete fails", async () => {
+    const { root, context } = setup();
+    const moduleFile = join(root, "failing-delete-store.ts");
+    writeFileSync(moduleFile, [
+      "export function createArtifactStore() {",
+      "  return {",
+      "    async put() {},",
+      "    async get() { return undefined; },",
+      "    async delete() { throw new Error('store delete failed'); },",
+      "  };",
+      "}",
+    ].join("\n"));
+    process.env.MSTAR_STORE_MODULE = moduleFile;
+    const refused = await definition("persist.delete").execute({ kind: "json", key: join(root, "x.json") }, context);
+    expect(refused).toMatchObject({ status: "refused", code: "persist.delete-refused" });
+  });
+
   test("keys stay inside their kind namespace", async () => {
     const { root, context } = setup();
     const write = definition("persist.write");

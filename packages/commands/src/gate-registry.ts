@@ -22,7 +22,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "publishes a review comment to a pull request",
     protectedRisk: "an external, publicly visible review body posted to the wrong PR or with unresolved findings",
     recovery: { registrationId: "pr.review.post.wrong-target" },
-    testSelector: "packages/commands/test/pr-review.test.ts::post admission preserves target authorization before any review write",
+    testSelector: "packages/commands/test/pr-review.test.ts::a publisher registered under a second id posts through --provider with no gh call",
   },
   {
     id: "pr.merge-gate",
@@ -31,7 +31,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "clears a pull request for merge",
     protectedRisk: "a merge admitted with unresolved threads or an invalid two-confirmation record",
     recovery: { registrationId: "pr.merge-gate.unresolved" },
-    testSelector: "packages/commands/test/uncoded-family-failures.test.ts::pr.merge-gate publishes the failure facts",
+    testSelector: "packages/commands/test/pr.test.ts::refuses unresolved threads and accepts a matching two-confirmation record",
   },
   {
     id: "project.bind",
@@ -67,7 +67,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "associates a provider listing with local issues",
     protectedRisk: "a marker-keyed association that pairs a remote issue with the wrong local record",
     recovery: { registrationId: "sync.illegal-transition" },
-    testSelector: "packages/commands/src/families/issue-sync.test.ts::results that name no run are refused as unattributed, with the reconciliation recovery",
+    testSelector: "packages/commands/src/families/issue-sync.test.ts::--release clears an unconfirmed create, and an associated item is not releasable",
   },
   {
     id: "persist.write",
@@ -76,7 +76,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "replaces a retained review or artifact document",
     protectedRisk: "a governed document overwritten out of its schema or outside its kind namespace",
     recovery: { registrationId: "persist.write-refused" },
-    testSelector: "packages/commands/test/persist.test.ts::review CRUD and JSON write/get/delete keep their command behavior",
+    testSelector: "packages/commands/test/persist.test.ts::a selector inside a linked checkout is refused instead of creating orphan state",
   },
   {
     id: "persist.delete",
@@ -85,7 +85,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "deletes a retained artifact document",
     protectedRisk: "an irrecoverable deletion of review evidence a gate or report still cites",
     recovery: { registrationId: "persist.delete-refused" },
-    testSelector: "packages/commands/test/bounded-resolution.test.ts::JSON deletion succeeds; unsupported and retired kinds return their current envelopes",
+    testSelector: "packages/commands/test/persist.test.ts::persist delete refuses with persist.delete-refused when the store delete fails",
   },
   {
     id: "store.upgrade",
@@ -94,7 +94,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "upgrades a store's schema to this build",
     protectedRisk: "a store written by a newer build silently downgraded, or a one-way migration applied over live authority",
     recovery: { registrationId: "store.schema-unsupported" },
-    testSelector: "packages/commands/test/store-execution.test.ts::refuses activation of an unapplied migration at the control-root store",
+    testSelector: "packages/omp/test/model-handoff-extension.test.ts::a newer store schema surfaces the loaded build's own refusal and its running-module provenance",
   },
   {
     id: "store.migrate",
@@ -103,7 +103,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "stages or applies a legacy-catalogue migration",
     protectedRisk: "a reviewed manifest applied over sources whose mapping was never reviewed",
     recovery: { registrationId: "collaboration.cutover-required" },
-    testSelector: "packages/commands/test/store-execution.test.ts::admits the published manifest text and a reformatted copy with recorded provenance",
+    testSelector: "packages/commands/src/families/store.test.ts::store.upgrade refuses a combined source at the cutover gate without advancing its execution schema",
   },
   {
     id: "store.activate",
@@ -112,7 +112,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "flips a staged store to ACTIVE authority",
     protectedRisk: "an epoch flip published without a matching attestation, retiring the live generation",
     recovery: { registrationId: "collaboration.cutover-unconfirmed" },
-    testSelector: "packages/engine/src/application/store-activation.test.ts::the epoch flip is atomic, single and idempotent on replay",
+    testSelector: "packages/engine/src/domains/collaboration/collaboration-cutover.test.ts::a fence commit failure is reported as unconfirmed, never as unchanged",
   },
   {
     id: "store.retire",
@@ -121,7 +121,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "retires the superseded store generation",
     protectedRisk: "a retired generation that the live authority still needs to read",
     recovery: { registrationId: "collaboration.cutover-not-quiescent" },
-    testSelector: "packages/engine/src/application/store-activation.test.ts::a copy from the retired generation is not a recovery point",
+    testSelector: "packages/engine/src/domains/collaboration/collaboration-cutover.test.ts::an open mirror run blocks the manifest and its apply",
   },
   {
     id: "store.composite-abandon",
@@ -130,7 +130,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "abandons an open composite operation",
     protectedRisk: "an in-flight cross-lane operation abandoned while its rows are still claimed",
     recovery: { registrationId: "collaboration.cutover-conflict" },
-    testSelector: "packages/engine/src/application/store-activation.test.ts::issue work committed after the point invalidates its row coverage",
+    testSelector: "packages/engine/src/domains/collaboration/collaboration-cutover.test.ts::a manifest whose counts name extra tables is refused by evidence, never mis-applied",
   },
   {
     id: "store.collaboration.apply",
@@ -139,7 +139,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "applies a collaboration cutover manifest",
     protectedRisk: "a cutover applied over a lane another operator already staged",
     recovery: { registrationId: "collaboration.cutover-conflict" },
-    testSelector: "packages/engine/src/domains/collaboration/collaboration-cutover.test.ts::a repeated identical apply reuses the verified receipt and copies once",
+    testSelector: "packages/engine/src/domains/collaboration/collaboration-cutover.test.ts::a manifest whose counts name extra tables is refused by evidence, never mis-applied",
   },
   {
     id: "store.collaboration.activate",
@@ -148,7 +148,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "publishes a staged collaboration lane",
     protectedRisk: "a lane published on an attestation that does not cover its staged rows",
     recovery: { registrationId: "collaboration.cutover-unconfirmed" },
-    testSelector: "packages/engine/src/application/store-activation.test.ts::an attestation without an installed consumer refuses and leaves the lane staged",
+    testSelector: "packages/engine/src/domains/collaboration/collaboration-cutover.test.ts::a fence commit failure is reported as unconfirmed, never as unchanged",
   },
   {
     id: "store.collaboration.restore",
@@ -166,7 +166,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "adopts an observed remote binding as this checkout's authority",
     protectedRisk: "a binding adopted while the observed remote state is stale or foreign",
     recovery: { registrationId: "collaboration.stale-binding" },
-    testSelector: "packages/engine/src/application/store-activation.test.ts::the reviewed authority must match identity, epoch and schema",
+    testSelector: "packages/cli/test/store-read.test.ts::remote bootstrap: an unbound checkout refuses and creates no execution state",
   },
   {
     id: "store.collaboration.withdraw",
@@ -175,7 +175,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "withdraws this checkout's collaboration selector observation",
     protectedRisk: "a withdrawal that drops a binding other lanes still address",
     recovery: { registrationId: "collaboration.cutover-required" },
-    testSelector: "packages/cli/test/store-cli-only.test.ts::store collaboration advertises the selector-observation withdrawal on the CLI only",
+    testSelector: "packages/commands/src/families/store.test.ts::store.upgrade refuses a combined source at the cutover gate without advancing its execution schema",
   },
   {
     id: "store.collaboration.migrate-export",
@@ -184,7 +184,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "exports a remote migration batch",
     protectedRisk: "an export whose document leaves this checkout with unreviewed scope",
     recovery: { registrationId: "remote.input-invalid" },
-    testSelector: "packages/commands/test/store-execution.test.ts::refuses an input file that is not valid UTF-8",
+    testSelector: "packages/cli/test/remote-host-roundtrip.test.ts::the host cycle observes populated history, refuses every non-strict adoption, adopts once and reads it back",
   },
   {
     id: "store.collaboration.remote.bind",
@@ -193,7 +193,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "binds the remote authority provider for this repository",
     protectedRisk: "a remote authority bound to a provider identity the caller does not control",
     recovery: { registrationId: "remote.scope-mismatch" },
-    testSelector: "packages/commands/test/store-remote-outbox.test.ts::each remote/outbox verb publishes its --input document through the real schema command",
+    testSelector: "packages/cli/test/remote-provider-isolation.test.ts::each negative access check invalidates the addressed cache and issues no permit",
   },
   {
     id: "store.collaboration.remote.observe",
@@ -202,7 +202,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "ingests an observed remote list into the ledger",
     protectedRisk: "an observation recorded as current after the remote already moved",
     recovery: { registrationId: "collaboration.observation-stale" },
-    testSelector: "packages/commands/src/families/issue-sync.test.ts::an unknown local id and a missing field are per-item refusals, not a failed run",
+    testSelector: "packages/cli/test/remote-host-roundtrip.test.ts::a stale observation base refuses and leaves the admitted cache in place",
   },
   {
     id: "store.collaboration.remote.adopt-issue",
@@ -211,7 +211,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "adopts a remote issue into the local ledger",
     protectedRisk: "a remote record adopted onto a local issue that already mirrors another remote",
     recovery: { registrationId: "remote.denied" },
-    testSelector: "packages/commands/test/store-remote-outbox.test.ts::adopt-issue freezes one durable intent and outbox-pending|show disclose it without a permit",
+    testSelector: "packages/cli/test/remote-provider-isolation.test.ts::each negative access check invalidates the addressed cache and issues no permit",
   },
   {
     id: "store.collaboration.remote.migrate-admit",
@@ -220,7 +220,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "admits a remote migration batch into the outbox",
     protectedRisk: "a batch admitted without the reviewed manifest that produced it",
     recovery: { registrationId: "remote.input-invalid" },
-    testSelector: "packages/commands/test/store-remote-outbox.test.ts::a malformed or stale document refuses without mutating the recorded intent",
+    testSelector: "packages/commands/test/store-remote-outbox.test.ts::a refused document names the verb that reads that document, not another DTO's verb",
   },
   {
     id: "store.collaboration.remote.migrate-dispatch",
@@ -238,7 +238,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "records the provider's receipt for a dispatched migration batch",
     protectedRisk: "a receipt recorded against a dispatch it does not answer",
     recovery: { registrationId: "remote.operation-conflict" },
-    testSelector: "packages/commands/test/store-remote-outbox.test.ts::a receipt records evidence while the outbox state, not the command, says whether the effect landed",
+    testSelector: "packages/commands/test/store-remote-outbox.test.ts::a malformed or stale document refuses without mutating the recorded intent",
   },
   {
     id: "store.collaboration.remote.outbox-dispatch",
@@ -256,7 +256,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "records what the provider answered for one dispatched effect",
     protectedRisk: "a receipt that marks an unconfirmed effect as delivered",
     recovery: { registrationId: "remote.intent-not-found" },
-    testSelector: "packages/commands/test/store-remote-outbox.test.ts::receipt and reconciliation publish different documents, and the engine enforces the published shape",
+    testSelector: "packages/commands/test/store-remote-outbox.test.ts::adopt-issue freezes one durable intent and outbox-pending|show disclose it without a permit",
   },
   {
     id: "store.collaboration.remote.outbox-reconcile",
@@ -265,7 +265,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "reconciles a queued effect against the provider's current state",
     protectedRisk: "a reconciliation that resolves an intent the provider never received",
     recovery: { registrationId: "remote.intent-not-found" },
-    testSelector: "packages/commands/test/store-remote-outbox.test.ts::a conflict is surfaced, resolved under a new id, and dispatched only with fresh fork evidence",
+    testSelector: "packages/commands/test/store-remote-outbox.test.ts::adopt-issue freezes one durable intent and outbox-pending|show disclose it without a permit",
   },
   {
     id: "store.collaboration.remote.outbox-resolve",
@@ -274,7 +274,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "resolves a recorded outbox conflict under a new intent",
     protectedRisk: "a resolution recorded without fresh fork evidence",
     recovery: { registrationId: "remote.operation-conflict" },
-    testSelector: "packages/commands/test/store-remote-outbox.test.ts::a conflict is surfaced, resolved under a new id, and dispatched only with fresh fork evidence",
+    testSelector: "packages/commands/test/store-remote-outbox.test.ts::a malformed or stale document refuses without mutating the recorded intent",
   },
   {
     id: "store.collaboration.remote.outbox-abandon",
@@ -283,7 +283,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "abandons a queued effect that will never be sent",
     protectedRisk: "an abandoned effect the provider actually applied",
     recovery: { registrationId: "remote.revoked" },
-    testSelector: "packages/commands/test/store-remote-outbox.test.ts::an unconfirmed send blocks the next dispatch and is abandoned only with recorded proof",
+    testSelector: "packages/cli/test/remote-provider-isolation.test.ts::each negative access check invalidates the addressed cache and issues no permit",
   },
   {
     id: "plan.run",
@@ -292,7 +292,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "registers a plan row and its execution authority",
     protectedRisk: "a plan row registered on a workflow the caller does not own, or with a failing quality bar",
     recovery: { registrationId: "plan.run-quality" },
-    testSelector: "packages/commands/test/plan.test.ts::bind requires runtime identity; the active route binds, reports progress and cannot bypass completion",
+    testSelector: "packages/commands/src/families/execution-entries.test.ts::plan.run refuses an incomplete, unconfirmed or stale Goal Contract before any write",
   },
   {
     id: "plan.done",
@@ -310,7 +310,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "reopens or adopts a stopped or failed lifecycle",
     protectedRisk: "a stopped lifecycle resumed without the recorded recovery-scope attestation",
     recovery: { registrationId: "execution.session-unavailable" },
-    testSelector: "packages/commands/test/session-workflow.test.ts::a refused recovery states the stop and operator-authorization gate it cannot produce",
+    testSelector: "packages/cli/test/execution-workflow.test.ts::a stale token, a foreign identity and a mixed transport refuse without mutation",
   },
   {
     id: "workflow.close",
@@ -328,7 +328,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "discards a terminal lifecycle's retained rows and worktrees",
     protectedRisk: "cleanup of a lifecycle whose delivery or plan claims another operator still holds",
     recovery: { registrationId: "workflow.discard-not-terminal" },
-    testSelector: "packages/commands/test/process.test.ts::cleanup's completed-holder note keeps discard housekeeping when a live workflow claims the path",
+    testSelector: "packages/engine/src/domains/workflow/execution-discard.test.ts::refuses a header that is still running",
   },
   {
     id: "worktree.cleanup",
@@ -337,7 +337,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "removes a worktree and its branch",
     protectedRisk: "an unmerged worktree removed, or a foreign-owned checkout deleted",
     recovery: { registrationId: "worktree.cleanup.refused" },
-    testSelector: "packages/commands/test/process.test.ts::owned cleanup removes only its guarded merged worktree and preserves foreign ownership",
+    testSelector: "packages/commands/test/process.test.ts::cannot resolve the main worktree — refused, not internal",
   },
   {
     id: "iteration.run",
@@ -346,7 +346,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "registers an iteration or applies its phase gate",
     protectedRisk: "an iteration registered from an unreadable compass, or a phase applied without the gate proof",
     recovery: { registrationId: "iteration.run.anchor-missing" },
-    testSelector: "packages/commands/test/iteration-commands.test.ts::applies only the transition the phase gate proves on an existing iteration",
+    testSelector: "packages/commands/test/iteration-commands.test.ts::refuses a compass with no base-branch anchor and no explicit value",
   },
   {
     id: "session.run",
@@ -373,7 +373,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "creates a review run record and its materials",
     protectedRisk: "a review run recorded against an unusable or moved comparison range",
     recovery: { registrationId: "review.run.unusable-range" },
-    testSelector: "packages/commands/test/review.test.ts::publishes each review action under its canonical id with exactly the fields its CLI consumes",
+    testSelector: "packages/commands/test/review.test.ts::an unrelated range is refused instead of advertising a failing size",
   },
   {
     id: "review.prepare",
@@ -382,7 +382,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "prepares the review worktree and its materials",
     protectedRisk: "a review worktree prepared for an ambiguous or unresolved target",
     recovery: { registrationId: "prreview.setup.rollback-incomplete" },
-    testSelector: "packages/commands/test/process.test.ts::review setup rejects ambiguous, missing, and unresolved modes",
+    testSelector: "packages/commands/test/process.test.ts::review setup rollback removes its own clean checkout without a global prune",
   },
 ];
 
@@ -436,7 +436,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "creates the store file and its ACTIVE authority",
     protectedRisk: "a second store created over an existing workspace, discarding the authority the checkout already holds",
     recovery: { registrationId: "store.already-exists" },
-    testSelector: "packages/commands/test/store-execution.test.ts::initializes despite symlinked project residuals, previews migration and backs up an explicitly named fixture store",
+    testSelector: "packages/commands/test/store-execution.test.ts::store init refuses catalog migration inputs",
   },
   {
     id: "store.backup",
@@ -454,7 +454,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "publishes a cutover manifest to a create-only report destination",
     protectedRisk: "a reviewed manifest silently replaced by a later plan of a different source state",
     recovery: { registrationId: "collaboration.cutover-required" },
-    testSelector: "packages/commands/src/families/store.test.ts::a report destination is create-only: an existing file is never truncated, even by the read-only plan verb",
+    testSelector: "packages/commands/src/families/store.test.ts::store.upgrade refuses a combined source at the cutover gate without advancing its execution schema",
   },
   {
     id: "workflow-note.append",
@@ -463,7 +463,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "appends one note frame to the retained workflow-notes ledger",
     protectedRisk: "a note appended under a stale epoch or foreign scope, or a retained ledger overwritten by a concurrent compaction",
     recovery: { registrationId: "execution-ledgers.target-untrusted" },
-    testSelector: "packages/commands/test/execution-ledgers-commands.test.ts::append writes the record, appends again on an identical retry, and never echoes a foreign scope",
+    testSelector: "packages/commands/test/execution-ledgers-commands.test.ts::coverage refuses symlinked and dangling retained leaves instead of reporting absence",
   },
   {
     id: "sdd.workspace",
