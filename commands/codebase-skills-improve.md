@@ -7,9 +7,9 @@ input: "[path|subsystem] [dry-run]"
 
 ## Entry
 
-- Work mode: `direct · writable`
-- View: `prompt-engineer`
-- Boot: `drt` direct protocol (preset `direct`) → bind `prompt-engineer` with `harness-text` and `skill-authoring` → `mstar-skill-authoring` command entry; no lifecycle core, role hub or host reference.
-- Exit: AC evidence report
+- Mode: `direct · writable`; View: `prompt-engineer`; Exit: AC evidence report.
+- Authority: agent-text edits inside the requested `path|subsystem`; no issue capture, merge, plan file or workflow row.
+- Escalation: multi-plan or iteration work hands off to the `pm` skill or `/iteration-start`.
+- Closure: `skill=mstar-skill-authoring; unconditional=references/command-entries/codebase-skills-improve.md; excluded=mstar-harness-core+mstar-roles+mstar-host; references/direct/agent-text-ablation.md=method`
 
-Procedure → skill `mstar-skill-authoring` → `command-entries/codebase-skills-improve`; fallback: read `skills/mstar-skill-authoring/references/command-entries/codebase-skills-improve.md` from the installed plugin/repo.
+The Closure line is the only loading instruction.

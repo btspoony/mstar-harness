@@ -98,12 +98,12 @@ describe("owned entry closure (/amazing-wish task pack)", () => {
           "references/wish-prompt.md=",
         ),
       ),
-    ).toContain("wish.contract.empty-tokens");
+    ).toContain("taskpack.closure.malformed");
   });
 
   test("an extra unconditional load or unknown reference fails closed", () => {
     const extraUnconditional = routerText.replace("unconditional=SKILL.md;", "unconditional=SKILL.md+references/wish-prompt.md;");
-    expect(codesFor(extraUnconditional, cardText)).toContain("wish.contract.unconditional-reference");
+    expect(codesFor(extraUnconditional, cardText)).toContain("taskpack.closure.malformed");
     expect(codesFor(routerText, cardText.replace("references/command-entries/amazing-wish.md", "references/unknown.md"))).toContain(
       "wish.contract.inventory",
     );

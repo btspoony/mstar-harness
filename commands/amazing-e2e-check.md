@@ -7,9 +7,9 @@ input: "[environment/device] [scenarios]"
 
 ## Entry
 
-- Work mode: `direct · verification`
-- View: `ops-engineer`
-- Boot: `drt` direct protocol (preset `direct`) → bind `ops-engineer` and select `e2e` → `mstar-e2e` verification entry; no lifecycle core, role hub or host reference.
-- Exit: evidence report
+- Mode: `direct · verification`; View: `ops-engineer`; Exit: evidence report.
+- Authority: run only the explicitly authorized named scenarios and write one evidence report; no plan/workflow rows, source edits or commits.
+- Escalation: repair plans, multi-plan work or delivery hand off to the `pm` skill or `/iteration-start`.
+- Closure: `skill=mstar-e2e; unconditional=references/command-entries/amazing-e2e-check.md; excluded=mstar-harness-core+mstar-roles+mstar-host; references/direct/verification.md=method; references/report-template.md=report`
 
-Procedure → skill `mstar-e2e` → `SKILL.md` § `direct verification`; fallback: read `skills/mstar-e2e/SKILL.md` from the installed plugin/repo.
+The Closure line is the only loading instruction.
