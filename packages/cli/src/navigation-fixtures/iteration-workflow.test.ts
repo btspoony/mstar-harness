@@ -134,9 +134,15 @@ function expectEmittedNextOk(f: Fixture, result: CommandEnvelope): void {
   }
 }
 
-/** A development plan workflow with its only row Done, bound to runtime-coordinator. */
+/** A closeable development plan workflow: its only row is Done on a merged plan checkout. */
 async function deliveryPlanWorld(f: Fixture): Promise<{ workflow: string; planId: string }> {
   const workflow = f.planId;
+  const planCheckout = join(f.scratch, "plan-checkout");
+  execFileSync("git", ["worktree", "add", "-q", "-b", "feature/walk", planCheckout, "HEAD"], { cwd: f.root });
+  writeFileSync(join(planCheckout, "delivery.txt"), "delivered\n");
+  execFileSync("git", ["add", "-A"], { cwd: planCheckout });
+  execFileSync("git", ["commit", "-q", "-m", "delivery work"], { cwd: planCheckout });
+  execFileSync("git", ["merge", "-q", "--ff-only", "feature/walk"], { cwd: f.root });
   const storeContext = { harnessDir: f.harness };
   const initialized = await readExecutionAuthority(storeContext);
   const identity = { source: "local" as const, sessionId: "runtime-coordinator", workflowId: workflow, role: "coordinator" as const };
@@ -147,7 +153,10 @@ async function deliveryPlanWorld(f: Fixture): Promise<{ workflow: string; planId
       started_at: "2026-09-26T00:00:00Z", updated_at: "2026-09-26T00:00:00Z",
       delivery_kind: "development",
       branch: { base: "main", work: "feature/walk", target: "main" },
-      plans: [{ id: f.planId, plan_id: f.planId, title: "Plan A", file: `plans/${f.planId}.md`, status: "Done", metadata: { project_id: "_default" } }],
+      plans: [{
+        id: f.planId, plan_id: f.planId, title: "Plan A", file: `plans/${f.planId}.md`, status: "Done",
+        metadata: { project_id: "_default", worktree_path: planCheckout, working_branch: "feature/walk" },
+      }],
     } as never,
     expected: initialized.token,
     operationId: `create-delivery-plan-${workflow}`,
@@ -265,7 +274,7 @@ export const PROBES: Record<string, Probe> = {
   },
   "workflow.delivery-anchors": {
     ok: async (f) => {
-      const world = await boundWorkflow(f, { status: "Done" });
+      const world = await snapshotWorld(f);
       return run(f, "workflow.delivery-anchors", {
         workflow: world.workflow, branchBase: "release/root", reason: "fixture anchor repair", harness: f.harness,
       }, { sessionId: "runtime-coordinator" });
@@ -302,7 +311,7 @@ export const PROBES: Record<string, Probe> = {
   },
   "workflow.compass-ref": {
     ok: async (f) => {
-      const world = await boundWorkflow(f, { status: "Done" });
+      const world = await snapshotWorld(f);
       writeCompass(f, world.workflow);
       return run(f, "workflow.compass-ref", {
         workflow: world.workflow, compass: `iterations/${world.workflow}/delivery-compass.md`,
