@@ -356,7 +356,7 @@ function isCancellation(invocation: InvocationContext, error: unknown): boolean 
  * otherwise the two identities, as the refusal reads them.
  * see packages/commands/src/families/process.ts (rollbackReviewCheckout)
  */
-function rollbackIdentityBlocker(
+export function rollbackIdentityBlocker(
   created: Readonly<{ head: string; branch: string }>,
   registration: Readonly<{ head: string; branch: string }>,
 ): Readonly<{ created: string; observed: string }> | undefined {

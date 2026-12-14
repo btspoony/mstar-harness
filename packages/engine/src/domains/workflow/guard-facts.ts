@@ -39,7 +39,7 @@ export const COVERED_GUARD_FACTS: readonly GuardFactRecord[] = [
   {
     id: "delivery-checkout-locked",
     source: "packages/engine/src/domains/workflow/delivery-check.ts",
-    symbol: "checkoutRetentionBlocker",
+    symbol: "retentionDecision",
     fact: "the temporary checkout carries no Git lock",
     testSelector: {
       file: "packages/engine/test/delivery-check.test.ts",
@@ -50,7 +50,7 @@ export const COVERED_GUARD_FACTS: readonly GuardFactRecord[] = [
   {
     id: "delivery-checkout-identity",
     source: "packages/engine/src/domains/workflow/delivery-check.ts",
-    symbol: "checkoutRetentionBlocker",
+    symbol: "retentionDecision",
     fact: "the directory is still this check's checkout root at the head record",
     testSelector: {
       file: "packages/engine/test/delivery-check.test.ts",
@@ -61,7 +61,7 @@ export const COVERED_GUARD_FACTS: readonly GuardFactRecord[] = [
   {
     id: "delivery-checkout-unreachable-commit",
     source: "packages/engine/src/domains/workflow/delivery-check.ts",
-    symbol: "checkoutRetentionBlocker",
+    symbol: "retentionDecision",
     fact: "a surviving ref still contains the checkout head",
     testSelector: {
       file: "packages/engine/test/delivery-check.test.ts",
@@ -72,7 +72,7 @@ export const COVERED_GUARD_FACTS: readonly GuardFactRecord[] = [
   {
     id: "delivery-checkout-baseline",
     source: "packages/engine/src/domains/workflow/delivery-check.ts",
-    symbol: "checkoutRetentionBlocker",
+    symbol: "retentionDecision",
     fact: "every dirty path is absent from the baseline probe, so the run owns it",
     testSelector: {
       file: "packages/engine/test/delivery-check.test.ts",

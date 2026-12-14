@@ -131,7 +131,7 @@ describe("registry-driven scan set", () => {
   test("scans one entry per guarded source with its registered symbols", () => {
     expect(registryScanPlan()).toEqual([
       { file: "packages/commands/src/families/process.ts", symbols: ["rollbackIdentityBlocker"] },
-      { file: "packages/engine/src/domains/workflow/delivery-check.ts", symbols: ["checkoutRetentionBlocker"] },
+      { file: "packages/engine/src/domains/workflow/delivery-check.ts", symbols: ["retentionDecision"] },
     ]);
   });
 
