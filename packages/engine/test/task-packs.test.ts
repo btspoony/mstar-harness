@@ -47,7 +47,6 @@ const CLEAN_CARD =
 
 const CLEAN_LEAF = "# `amazing-wish` command entry\n\nApplies to `empty`. The deliverable is one report.\n";
 
-/** Pad a text to exactly `size` bytes with markdown filler. */
 function pad(text: string, size: number): string {
   if (Buffer.byteLength(text) > size) throw new Error(`${Buffer.byteLength(text)} > ${size}`);
   return text + "x".repeat(size - Buffer.byteLength(text));
@@ -70,7 +69,6 @@ function codes(overrides: Partial<TaskPackInput> = {}): string[] {
   return lintTaskPacks(input(overrides)).violations.map((violation) => violation.code);
 }
 
-/** A second registered skill-form pack, for the coordination-only rules. */
 const ORCH_CARD =
   "---\nname: orche\n---\n# Orche\n\n## Entry\n\n" +
   "- Mode: `direct · coordination`; View: none. **Communication only.**\n" +
@@ -86,7 +84,6 @@ function withOrche(card = ORCH_CARD): Partial<TaskPackInput> {
   };
 }
 
-/** A skill whose Load Order names another skill's `first` read. */
 function skillWithFirst(name: string, first: string): string {
   return `---\nname: ${name}\n---\n\n## Load Order\n\nRead \`${first}\` first.\n`;
 }
@@ -181,8 +178,7 @@ describe("registration gates", () => {
     expect(codes({ skills: { "mstar-wish": card }, files })).toContain("taskpack.inventory.duplicate");
   });
 
-  // The retired `drt` value is a direct row that is neither `pack` nor `tracked
-  // exception`: Task 3 closes the registry, so no row may carry it.
+  // see docs/specs/architecture/task-pack-loading.md
   test("a direct row carrying the retired drt value is untracked", () => {
     const retired = `${INVENTORY}| \`/codebase-comment-cleanup\` | \`direct · writable\` | \`fullstack-dev\` | \`drt\` |\n`;
     expect(codes({ inventory: retired })).toContain("taskpack.inventory.untracked");
@@ -190,8 +186,7 @@ describe("registration gates", () => {
     expect(codes({ inventory: shipped })).not.toContain("taskpack.inventory.untracked");
   });
 
-  // A direct entry registered as `lead` is neither a bounded pack nor a tracked
-  // exception: the untracked gate reads the row's Mode, not one value.
+  // see docs/specs/architecture/task-pack-loading.md
   test("a direct row registered as lead is untracked", () => {
     const directLead = `${INVENTORY}| \`/codebase-arch-governance\` | \`direct · writable\` | \`fullstack-dev\` | \`lead\` |\n`;
     expect(codes({ inventory: directLead })).toContain("taskpack.inventory.untracked");
@@ -313,8 +308,7 @@ describe("byte and file budgets", () => {
 
 describe("card constraints", () => {
   test("each Mode requires its critical tokens before the procedure", () => {
-    // The Mode declaration itself is the first constraint line; the Mode's own
-    // additional tokens must still appear above the procedure.
+    // see docs/specs/architecture/task-pack-loading.md
     const late = CLEAN_CARD.replace("`direct · read-only`", "`direct · writable`").replace(
       "1. Read-only: no edit, no commit.",
       "1. Edit the report.\n\nDry-run first; before the first edit, publish the AC table.",

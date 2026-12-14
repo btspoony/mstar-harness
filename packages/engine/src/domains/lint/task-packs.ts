@@ -35,26 +35,18 @@ import { extractLoadOrderSection } from "./roles.js";
  * (task-pack loading spec, Pack structure).
  */
 export const CLOSURE_LIMITS = {
-  /** entry router */
   router: 1024,
-  /** unconditional task card */
   card: 3072,
-  /** each triggered reference */
   reference: 4096,
-  /** unconditional closure: router + card */
   unconditionalFiles: 2,
   unconditionalBytes: 4096,
-  /** one trigger token's closure: router + card + the references it opens */
   scenarioFiles: 4,
   scenarioBytes: 12288,
 } as const;
 
-/** The fixed excluded set, in order (entry-contract \u00a7 Standalone task-pack boot). */
+/** see docs/specs/architecture/task-pack-loading.md */
 const EXCLUDED_ORDER = ["mstar-harness-core", "mstar-roles", "mstar-host"] as const;
 
-/** Closure column values. `tracked exception` is the owner-confirmed dynamic
- * closure; `drt` stays known only so the retired value reports `untracked`
- * instead of `malformed`. */
 const CLOSURE_VALUES: readonly string[] = ["lead", "pack", "tracked exception", "drt"];
 
 const TOKEN_RE = /^[a-z0-9-]+$/;
@@ -78,7 +70,6 @@ function hasClosureLine(text: string): boolean {
   return text.split(/\r?\n/).some((line) => line.replace(/^\s*-\s+/, "").trim().startsWith("Closure:"));
 }
 
-/** `commands/<name>.md` \u2192 `<name>`; any other key \u2192 null. */
 function commandName(rel: string): string | null {
   const match = /^commands\/([a-z0-9-]+)\.md$/.exec(rel);
   return match?.[1] ?? null;
@@ -86,18 +77,13 @@ function commandName(rel: string): string | null {
 
 /** Registry rows for one `| Entry | Mode | View | Closure |` table. */
 export type EntryInventoryRow = {
-  /** the cell as written, backticks stripped */
   label: string;
   form: "command" | "skill";
-  /** command name without the leading `/`, or skill directory name */
   name: string;
-  /** the Mode cell as written, backticks stripped */
   mode: string;
-  /** `lead` | `pack` | `tracked exception` | `drt` */
   closure: string;
 };
 
-/** A `direct · …` Mode is a direct entry; every other Mode is lifecycle or routed. */
 function isDirectMode(mode: string): boolean {
   return /^direct\b/.test(mode);
 }
@@ -179,10 +165,8 @@ export type ClosureReference = { path: string; tokens: string[] };
 /** The parsed `Closure:` instruction (task-pack loading spec, Closure contract). */
 export type TaskPackClosure = {
   skill: string;
-  /** the task card, skill-root relative */
   unconditional: string;
   excluded: string[];
-  /** host-owned orchestrator memory, allowed for `direct \u00b7 coordination` only */
   memory: boolean;
   references: ClosureReference[];
 };
@@ -301,7 +285,7 @@ export function parseClosure(text: string, owner: string): { closure: TaskPackCl
   return { closure, violations };
 }
 
-/** Canonical form for comparing a card's repeated closure with its router's. */
+/** see docs/specs/architecture/task-pack-loading.md */
 function canonicalClosure(closure: TaskPackClosure): string {
   return [
     closure.skill,
@@ -312,16 +296,11 @@ function canonicalClosure(closure: TaskPackClosure): string {
   ].join(";");
 }
 
-/**
- * A declared path stays inside the owning skill root: relative, no `..`
- * segment, non-empty.
- */
 function insideSkill(skill: string, path: string): boolean {
   if (path === "" || path.startsWith("/") || path.includes("..")) return false;
   return `${skill}/${path}`.startsWith(skill + "/");
 }
 
-/** The card's declared Mode (`## Entry` \u2192 `Mode:` line), preferring a backticked value. */
 function cardMode(text: string): string | null {
   const line = /^\s*-\s*Mode:\s*(.+)$/m.exec(text)?.[1] ?? "";
   const quoted = /`(direct \u00b7 [a-z]+)`/.exec(line)?.[1];
@@ -329,7 +308,7 @@ function cardMode(text: string): string | null {
   return ["direct \u00b7 read-only", "direct \u00b7 writable", "direct \u00b7 verification", "direct \u00b7 coordination"].find((mode) => line.includes(mode)) ?? null;
 }
 
-/** Critical constraint tokens each Mode carries before its procedure (AC-3 / entry-contract). */
+/** see docs/specs/architecture/task-pack-loading.md — the card carries its Mode's critical tokens before its procedure. */
 const MODE_CONSTRAINTS: Record<string, string[]> = {
   "direct \u00b7 read-only": ["read-only"],
   "direct \u00b7 writable": ["dry-run", "before the first edit"],
@@ -353,7 +332,6 @@ export type TaskPackInput = {
 
 type Pack = {
   form: "command" | "skill";
-  /** command name, or the skill directory for a skill-form pack */
   name: string;
   owner: string;
   closure: TaskPackClosure;
@@ -780,13 +758,11 @@ export function registeredPackSkills(skillsRoot: string): Set<string> {
       const owner = /`?skill=([a-z0-9-]+)/.exec(readFileSync(file, "utf8"))?.[1];
       if (owner !== undefined) registered.add(owner);
     } catch {
-      // a missing declaration is the inventory gate's finding, not a crash
     }
   }
   return registered;
 }
 
-/** Directory entries; none when the directory is unreadable. */
 function readEntries(dir: string): Dirent[] {
   try {
     return readdirSync(dir, { withFileTypes: true });
@@ -812,7 +788,6 @@ export function readShippedPackCorpus(skillsRoot: string): TaskPackInput {
       try {
         files[`skills/${childRel}`] = readFileSync(childDir, "utf8");
       } catch {
-        // guard-or-clear-error: an unreadable skill file is the drift guard's row
       }
     }
   };
@@ -828,7 +803,6 @@ export function readShippedPackCorpus(skillsRoot: string): TaskPackInput {
     try {
       commands[`commands/${entry.name}`] = readFileSync(join(commandsRoot, entry.name), "utf8");
     } catch {
-      // guard-or-clear-error as above
     }
   }
   let inventory = "";

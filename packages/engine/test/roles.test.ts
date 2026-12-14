@@ -686,8 +686,7 @@ describe("lintLoadOrder", () => {
  // --- bounded-boot exception: the registered standalone task pack ------
  // see skills/mstar-harness-core/references/entry-contract.md
 
- // The registry is the entry inventory's pack set, passed by every caller —
- // `registeredPackSkills` reads it; the fixtures below name the same set.
+ // see docs/specs/architecture/task-pack-loading.md
   const REGISTERED_PACKS = new Set(["mstar-wish"]);
   const STANDALONE_PACK =
     "## Load Order\n\n" +
