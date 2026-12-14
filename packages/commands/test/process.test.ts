@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { getCommandDefinitions, spawnProcess } from "../src/index.js";
 import { renderRecovery } from "../src/refusal-recovery.js";
-import { failure } from "../src/families/process.js";
+import { failure, rollbackIdentityBlocker } from "../src/families/process.js";
 import { getSddCommandDefinitions } from "../src/families/sdd.js";
 import { mutateExecutionWorkflow } from "@mstar-harness/engine/application";
 import { initializeStore, openStore } from "@mstar-harness/engine/kernel";
@@ -3067,6 +3067,19 @@ describe("process command family", () => {
       expect(result.message).toContain(`on refs/heads/${name}`);
       expect(existsSync(target)).toBe(true);
     }
+  });
+
+  // see packages/engine/src/domains/workflow/guard-facts.ts (COVERED_GUARD_FACTS) - the fact this guard proves, with the
+  // fact false: only the identity the setup created is accepted, and a detached setup claims the empty branch alone.
+  test("the rollback identity predicate retains exactly the registration that left the created head or branch", () => {
+    const created = { head: "a".repeat(40), branch: "feature/topic" };
+    expect(rollbackIdentityBlocker(created, { head: created.head, branch: `refs/heads/${created.branch}` })).toBeUndefined();
+    expect(rollbackIdentityBlocker({ head: created.head, branch: "" }, { head: created.head, branch: "" })).toBeUndefined();
+    expect(rollbackIdentityBlocker({ head: created.head, branch: "" }, { head: created.head, branch: "refs/heads/attached" })).toBeDefined();
+    const moved = rollbackIdentityBlocker(created, { head: "b".repeat(40), branch: `refs/heads/${created.branch}` });
+    expect(moved).toEqual({ created: expect.stringContaining(created.head), observed: expect.stringContaining("b".repeat(40)) });
+    expect(moved?.observed).toContain("on refs/heads/feature/topic");
+    expect(rollbackIdentityBlocker({ head: "", branch: created.branch }, { head: created.head, branch: `refs/heads/${created.branch}` })).toBeDefined();
   });
 
   test("a cancelled rollback stays a cancellation instead of a retention refusal", async () => {
