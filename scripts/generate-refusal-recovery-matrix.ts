@@ -32,6 +32,7 @@ import { REFUSAL_RECOVERIES, recoveryFor } from "../packages/engine/src/kernel/r
 import { providerGuardDrivers } from "./fixtures/refusal-recovery/providers.js";
 import { deliveryGuardDrivers } from "./fixtures/refusal-recovery/delivery.js";
 import { cleanupGuardDrivers } from "./fixtures/refusal-recovery/cleanup.js";
+import { launchDirectoryRefusal } from "../packages/commands/src/families/launch-workspace.js";
 import { discardExecutionWorkflow } from "../packages/engine/src/domains/workflow/execution-discard.js";
 import { recoveryAction, recoveryArgv, type RecoveryAction } from "../packages/commands/src/refusal-recovery.js";
 import { executeWorkflowNoteCoverage } from "../packages/commands/src/families/execution-ledgers.js";
@@ -1006,6 +1007,23 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
         cleared: () => {
           const shown = cli(["project", "show", "--project", "proj-b", "--harness", harness], repo);
           return shown.status === "ok" && JSON.stringify(shown.data ?? {}).includes("Other Roadmap");
+        },
+      };
+    },
+  },
+  "command.invalid-input": {
+    "launch-directory": async (state) => {
+      const context = { launchDirectory: true } as never;
+      const carrier = launchDirectoryRefusal("harness.init", context, { subject: "the launch directory" }) as unknown as Envelope;
+      return {
+        carrier,
+        seen: carrier.status === "usage" && carrier.code === "command.invalid-input"
+          && String(carrier.details?.recovery ?? "").includes("mstar mcp"),
+        facts: {},
+        cleared: () => {
+          // Guidance-only terminal condition: an unpinned launch context stays refused.
+          const again = launchDirectoryRefusal("harness.init", context, { subject: "the launch directory" });
+          return again !== undefined && again.status === "usage" && again.code === "command.invalid-input";
         },
       };
     },

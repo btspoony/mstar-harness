@@ -137,6 +137,10 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   // refusal. The registered step therefore carries the violation's own `fix`
   // as the correction the operator applies before resubmitting.
   // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
+  "usage.launch-directory": () => ({
+    action: { kind: "terminal", reason: "launch-directory-invalid" },
+    prose: "This connection declared no workspace, so the target would be the MCP server's own launch directory. Relaunch the connection with mstar mcp --workspace <path> or --harness <path>, or pass the target explicitly, then rerun the command.",
+  }),
   "cleanup.terminal-guard": () => ({
     action: { kind: "terminal", reason: "cleanup-protective-condition" },
     prose: "The cleanup planner retained this target because its protective condition still holds (active lease, foreign ownership, non-terminal lifecycle or open PR base). Preserve the target, clear that condition through its owning workflow, then rerun mstar worktree cleanup --workflow <workflow-id>.",
