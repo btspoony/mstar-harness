@@ -23,6 +23,7 @@ import {
   ENTRY_INVENTORY_REL,
   lintShippedSkillGraph,
   lintTaskPacks,
+  parseClosure,
   parseEntryInventory,
   readShippedPackCorpus,
   registeredPackSkills,
@@ -56,13 +57,16 @@ describe("shipped direct-entry registry", () => {
 
   test("registeredPackSkills is the registry: exactly the pack rows' owners", () => {
     const registered = [...registeredPackSkills(SKILLS_ROOT)].sort();
-    const expected = rows
-      .filter((row) => row.closure === "pack")
-      .map((row) => {
-        const file = row.form === "command" ? join(COMMANDS_ROOT, `${row.name}.md`) : join(SKILLS_ROOT, row.name, "SKILL.md");
-        return /`?skill=([a-z0-9-]+)/.exec(readFileSync(file, "utf8"))?.[1] ?? "";
-      })
-      .sort();
+    const expected = [
+      ...new Set(
+        rows
+          .filter((row) => row.closure === "pack")
+          .map((row) => {
+            const file = row.form === "command" ? join(COMMANDS_ROOT, `${row.name}.md`) : join(SKILLS_ROOT, row.name, "SKILL.md");
+            return /`?skill=([a-z0-9-]+)/.exec(readFileSync(file, "utf8"))?.[1] ?? "";
+          }),
+      ),
+    ].sort();
     expect(registered).toEqual(expected);
     expect(registered.length).toBeGreaterThan(0);
   });
@@ -70,11 +74,15 @@ describe("shipped direct-entry registry", () => {
   test("each pack's unconditional closure stays within two files and 4,096 bytes", () => {
     const corpus = readShippedPackCorpus(SKILLS_ROOT);
     for (const row of rows.filter((candidate) => candidate.closure === "pack")) {
-      const router = row.form === "command" ? corpus.commands[`commands/${row.name}.md`] : undefined;
-      const skill = row.form === "skill" ? row.name : /`?skill=([a-z0-9-]+)/.exec(router ?? "")?.[1];
-      expect(skill).toBeDefined();
-      const card = corpus.files[`skills/${skill}/SKILL.md`];
-      expect(card).toBeDefined();
+      const routerPath = row.form === "command" ? `commands/${row.name}.md` : undefined;
+      const router = routerPath === undefined ? undefined : corpus.commands[routerPath];
+      const declaration = row.form === "command" ? (router ?? "") : (corpus.skills[row.name] ?? "");
+      const parsed = parseClosure(declaration, row.label);
+      expect(parsed.violations, row.label).toEqual([]);
+      const skill = parsed.closure?.skill;
+      expect(skill, row.label).toBeDefined();
+      const card = corpus.files[`skills/${skill}/${parsed.closure?.unconditional}`];
+      expect(card, row.label).toBeDefined();
       const total = Buffer.byteLength(card ?? "") + (router === undefined ? 0 : Buffer.byteLength(router));
       expect(total, row.label).toBeLessThanOrEqual(CLOSURE_LIMITS.unconditionalBytes);
       if (router !== undefined) expect(Buffer.byteLength(router), row.label).toBeLessThanOrEqual(CLOSURE_LIMITS.router);
@@ -88,5 +96,150 @@ describe("shipped direct-entry registry", () => {
     expect(card).toContain("references/report.md=report");
     const report = readFileSync(join(SKILLS_ROOT, "orche", "references", "report.md"), "utf8");
     expect(Buffer.byteLength(report)).toBeLessThanOrEqual(CLOSURE_LIMITS.reference);
+  });
+});
+
+type MigratedPack = {
+  pack: string;
+  skill: string;
+  card: string;
+  constraints: string[];
+  scenarios: Record<string, string>;
+};
+
+const MIGRATED_PACKS: MigratedPack[] = [
+  {
+    pack: "amazing-audit",
+    skill: "mstar-audit",
+    card: "references/command-entries/amazing-audit.md",
+    constraints: ["read-only"],
+    scenarios: {
+      scope: "references/direct/codebase-audit.md",
+      report: "references/direct/finding-format.md",
+      "target-model": "references/direct/model-fit-audit.md",
+    },
+  },
+  {
+    pack: "amazing-test-audit",
+    skill: "mstar-audit",
+    card: "references/command-entries/amazing-test-audit.md",
+    constraints: ["read-only"],
+    scenarios: {
+      scope: "references/direct/codebase-audit.md",
+      report: "references/direct/finding-format.md",
+      method: "references/direct/test-audit.md",
+    },
+  },
+  {
+    pack: "amazing-pr-review",
+    skill: "mstar-audit",
+    card: "references/command-entries/amazing-pr-review.md",
+    constraints: ["read-only"],
+    scenarios: {
+      report: "references/direct/finding-format.md",
+      method: "references/direct/pr-review.md",
+    },
+  },
+  {
+    pack: "amazing-e2e-check",
+    skill: "mstar-e2e",
+    card: "references/command-entries/amazing-e2e-check.md",
+    constraints: ["authorized"],
+    scenarios: {
+      method: "references/direct/verification.md",
+      report: "references/report-template.md",
+    },
+  },
+];
+
+const PROCEDURE_HEADING = /^##\s+[^\r\n]*(?:workflow|procedure|method|steps|protocol)[^\r\n]*$/im;
+const FORBIDDEN_PACK_NAMES = ["drt", "mstar-harness-core", "mstar-roles", "mstar-host"];
+
+describe("migrated read-only and verification direct packs", () => {
+  const corpus = readShippedPackCorpus(SKILLS_ROOT);
+
+  test("each pack closure matches its declared trigger tokens and scenario closures", () => {
+    for (const pack of MIGRATED_PACKS) {
+      const routerPath = `commands/${pack.pack}.md`;
+      const router = corpus.commands[routerPath];
+      expect(router, routerPath).toBeDefined();
+      expect(router).not.toMatch(/^\s*-\s*Boot:/m);
+      expect(router).toContain("Closure:");
+      const parsed = parseClosure(router ?? "", routerPath);
+      expect(parsed.violations, routerPath).toEqual([]);
+      const closure = parsed.closure;
+      expect(closure?.skill).toBe(pack.skill);
+      expect(closure?.unconditional).toBe(pack.card);
+      expect(closure?.excluded).toEqual(["mstar-harness-core", "mstar-roles", "mstar-host"]);
+      const declaredTokens = (closure?.references ?? []).flatMap((reference) => reference.tokens).sort();
+      expect(declaredTokens, pack.pack).toEqual(Object.keys(pack.scenarios).sort());
+      const routerBytes = Buffer.byteLength(router ?? "");
+      const cardPath = `skills/${pack.skill}/${pack.card}`;
+      const card = corpus.files[cardPath];
+      expect(card, cardPath).toBeDefined();
+      const cardBytes = Buffer.byteLength(card ?? "");
+      for (const [token, expectedReference] of Object.entries(pack.scenarios)) {
+        const opening = (closure?.references ?? []).filter((reference) => reference.tokens.includes(token));
+        expect(opening.map((reference) => reference.path), `${pack.pack}:${token}`).toEqual([expectedReference]);
+        const referencePath = `skills/${pack.skill}/${expectedReference}`;
+        const reference = corpus.files[referencePath];
+        expect(reference, referencePath).toBeDefined();
+        const reached = [routerPath, cardPath, referencePath];
+        expect(reached.length).toBeLessThanOrEqual(CLOSURE_LIMITS.scenarioFiles);
+        expect(routerBytes + cardBytes + Buffer.byteLength(reference ?? ""), `${pack.pack}:${token}`).toBeLessThanOrEqual(
+          CLOSURE_LIMITS.scenarioBytes,
+        );
+        expect(card, `${pack.pack} names ${token}`).toContain(`\`${token}\``);
+      }
+    }
+  });
+
+  test("no pack file names an excluded skill or loader outside its excluded declaration", () => {
+    for (const pack of MIGRATED_PACKS) {
+      const paths = [
+        `commands/${pack.pack}.md`,
+        `skills/${pack.skill}/${pack.card}`,
+        ...Object.values(pack.scenarios).map((reference) => `skills/${pack.skill}/${reference}`),
+      ];
+      for (const path of paths) {
+        const text = corpus.commands[path] ?? corpus.files[path] ?? "";
+        expect(text.length, path).toBeGreaterThan(0);
+        const checked = text.replace(/excluded=mstar-harness-core\+mstar-roles\+mstar-host/g, "");
+        for (const name of FORBIDDEN_PACK_NAMES) {
+          expect(new RegExp(`\\b${name}\\b`).test(checked), `${path} names ${name}`).toBe(false);
+        }
+        expect(checked, path).not.toMatch(/^\s*-\s*Boot:/m);
+      }
+    }
+  });
+
+  test("each card states its mode constraint before its procedure and names the escalation", () => {
+    for (const pack of MIGRATED_PACKS) {
+      const card = corpus.files[`skills/${pack.skill}/${pack.card}`] ?? "";
+      expect(card, pack.pack).toMatch(/^\s*-\s*Mode:\s*`direct \u00b7 (?:read-only|verification)`/m);
+      const procedureAt = card.search(PROCEDURE_HEADING);
+      expect(procedureAt, `${pack.pack} procedure heading`).toBeGreaterThan(-1);
+      for (const constraint of pack.constraints) {
+        const at = card.toLowerCase().indexOf(constraint.toLowerCase());
+        expect(at, `${pack.pack} states ${constraint}`).toBeGreaterThan(-1);
+        expect(at, `${pack.pack} states ${constraint} before its procedure`).toBeLessThan(procedureAt);
+      }
+      expect(card, pack.pack).toMatch(/\bpm\b|\/iteration-start/);
+    }
+  });
+
+  test("the PR card keeps its read-only boundary and lead-route stop", () => {
+    const card = corpus.files["skills/mstar-audit/references/command-entries/amazing-pr-review.md"] ?? "";
+    expect(card).toContain("never posts a GitHub Review");
+    expect(card).toMatch(/`default`\s*\/\s*`deep`[^\n]*stop[^\n]*(?:pm|\/iteration-start)/i);
+  });
+
+  test("the E2E card keeps explicit-scenario authorization before any run", () => {
+    const card = corpus.files["skills/mstar-e2e/references/command-entries/amazing-e2e-check.md"] ?? "";
+    const authorizationAt = card.toLowerCase().indexOf("authorized");
+    const procedureAt = card.search(PROCEDURE_HEADING);
+    expect(authorizationAt).toBeGreaterThan(-1);
+    expect(authorizationAt).toBeLessThan(procedureAt);
+    expect(card).toMatch(/explicit[^\n]*authorization[^\n]*before any run/i);
   });
 });
