@@ -267,8 +267,8 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     argv: [["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", "<harness>"]],
     prose: "Refresh the remote observation for the checked selector, then rerun the refused command.",
   }),
-  "collab.adopt": () => ({
-    argv: [["mstar", "store", "collaboration", "adopt", "--harness", "<abs>", "--expect-store", "<store-id>"]],
+  "collab.adopt": ({ details }) => ({
+    argv: [["mstar", "store", "collaboration", "adopt", "--harness", text(details?.harness, "<harness>"), "--expect-store", text(details?.store_id, "<store-id>")]],
     prose: "Adopt the published collaboration authority binding with the absolute harness and published store id, then rerun the refused command.",
   }),
   "remote.bind": ({ details }) => {
