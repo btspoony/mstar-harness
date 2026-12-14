@@ -191,6 +191,14 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     argv: [["mstar", "workflow", "evidence", "--workflow", text(details?.workflow_id, "<workflow-id>"), "--reason", "<text>", "--file", "<absolute-json>"]],
     prose: "Record the evidence the gate names, then rerun the refused command.",
   }),
+  "audit.scaffold": ({ details }) => ({
+    argv: [[
+      "mstar", "audit", "report",
+      text(details?.findings, "<findings-file>"),
+      "--dir", text(details?.dir, "<out-dir>"),
+    ]],
+    prose: "Correct the findings file the message names, then rerun the audit report scaffold.",
+  }),
   "audit.rerun": ({ details }) => ({
     argv: [["mstar", "audit", "scan", text(details?.audit_kind, "<audit-kind>"), "--dir", text(details?.dir, "<out-dir>")]],
     prose: "Correct the audit run's inputs or output directory, then rerun the scan.",

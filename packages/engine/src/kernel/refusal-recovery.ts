@@ -42,6 +42,7 @@ export const RECOVERY_INTENTS = [
   "remote.dispatch",
   "evidence.record",
   "audit.rerun",
+  "audit.scaffold",
   "persist.write",
   "pr.rerun",
   "iteration.run",
@@ -253,6 +254,10 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // repair follows the observed state, so the intent branches on details.state.
   // see packages/commands/src/families/session.ts (session run)
   sharedGuard("session.run-unbound", "packages/commands/src/families/session.ts", "session-binding", "session.run-recover"),
+  // The audit report's findings input is missing or unreadable; the repair is the
+  // same scaffold with the corrected findings file.
+  // see packages/commands/src/families/audit.impl.ts (executeAudit scaffold)
+  sharedGuard("audit.scaffold.refused", "packages/commands/src/families/audit.impl.ts", "audit-findings", "audit.scaffold"),
 ];
 
 /*

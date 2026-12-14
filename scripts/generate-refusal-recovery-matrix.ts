@@ -20,7 +20,7 @@
  * Run: `bun run matrix:refusal-recovery` (`--json` for the machine form).
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ensureCollaborationAuthority, mutateExecutionWorkflow } from "../packages/engine/src/application/index.js";
@@ -566,6 +566,19 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
           ["session", "run", "--workflow", state.workflowId, "--role", "coordinator", "--session-id", "matrix-recovered", "--harness", state.harness, "--", "true"],
           state.root, { MSTAR_HOST_SESSION_ID: "matrix-recovered" },
         ).status === "ok",
+      };
+    },
+  },
+  "audit.scaffold.refused": {
+    "audit-findings": async (state) => {
+      const outDir = join(state.scratch, "audit-out");
+      const carrier = cli(["audit", "report", join(state.scratch, "missing-findings.json"), "--dir", outDir], state.root);
+      const findings = join(state.scratch, "findings.json");
+      writeFileSync(findings, JSON.stringify({ findings: [] }));
+      return {
+        carrier, seen: carrier.code === "audit.scaffold.refused",
+        facts: { "<findings-file>": findings, "<out-dir>": outDir },
+        cleared: () => existsSync(outDir) && cli(["audit", "report", findings, "--dir", outDir], state.root).status === "ok",
       };
     },
   },
