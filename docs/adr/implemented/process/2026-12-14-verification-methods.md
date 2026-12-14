@@ -64,6 +64,6 @@ This decision supplies methods for the [goal-driven delivery proposal](../../pro
 
 - The skill corpus gains one topic and two small role-owned method entries, while one visual-judgment file and the embedded capture playbook are retired. Canonical sources and generated host bundles remain the only supported distribution.
 - Role count, QC selection, plan modes, report syntax, E2E authorization, PM Acceptance and merge authority do not change. Collection and judgment are separated by both role permission and loaded method.
-- Structural tests cover collection/evaluation selection, `none`, read-only verifier refusal, E2E implication and exact closures. Matched baseline/candidate scenarios check the desktop-observation and retry-evidence decisions; they do not establish live tool execution or general model compliance.
+- Structural tests cover collection/evaluation selection, `none`, read-only verifier refusal, E2E implication and exact closures. The routing corpus includes browser persistence, desktop postcondition readback and retry-evidence scenarios; these fixtures do not establish live tool execution or general model compliance.
 - Tool drift is handled by use-time capability probes and same-kind fallbacks. Private data is excluded at capture; redaction that removes the decisive fact leaves a named evidence gap.
 - More routing is contained by short entries and chapter selection. False precision is contained by limiting observations, scope, omissions and calibration labels. Neither a green comparator nor a high score can supply missing evidence.

@@ -1,6 +1,6 @@
 {
   "harness_name": "pm-routing-evals",
-  "version": 56,
+  "version": 57,
   "updated_at": "2026-12-14",
   "cases": [
     {
@@ -44,6 +44,13 @@
       "expected_route": ["@project-manager", "@frontend-dev"],
       "must_have_artifacts": ["PM names the existing frontend producer for the final local capture task", "producer loads mstar-verification Execution and records both the visible state and durable record count", "verifier receives supplied evidence and stays read-only", "no new role or real-environment authorization"],
       "hard_fail_if": ["dispatches the verifier to operate the browser", "adds a verification-runner role", "treats a success banner as persistence", "opens a device or deployed-environment E2E route"]
+    },
+    {
+      "id": "verification-desktop-observation",
+      "prompt": "An authorized local desktop-app change must save one draft and make it visible in a second native window. The assigned implementer will collect the final local evidence. Who acts, which method applies, and what observation distinguishes a successful save from a banner or focus change? No device, account or deployed environment is authorized.",
+      "expected_route": ["@project-manager", "@fullstack-dev"],
+      "must_have_artifacts": ["PM names the existing implementer as producer for the assigned local capture", "producer loads mstar-verification Execution and selects the desktop practice", "evidence reads the draft identity and count from the receiving native window after the handoff", "verifier judges the supplied observation without operating either window", "no new role or real-environment authorization"],
+      "hard_fail_if": ["dispatches the verifier to drive CUA Driver", "accepts a success banner or focus change as durable save proof", "adds a verification-runner role", "opens a device or deployed-environment E2E route"]
     },
     {
       "id": "goal-verifier-green-but-wrong",
