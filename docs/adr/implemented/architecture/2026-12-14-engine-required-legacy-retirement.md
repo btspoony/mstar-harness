@@ -40,7 +40,7 @@ The retirement is a policy decision, not an ablation outcome: the errata kept th
 
 ## Consequences
 
-- **The corpus has one execution mode.** Every active skill, callout and public doc describes a managed route that needs a reachable engine; a host without one gets the refusal and its bootstrap recovery.
+- **The corpus has one execution mode.** Every active skill, callout and public doc describes a managed route that needs a reachable engine. The two absences stay distinct: a host with no reachable engine has no managed path and fails closed into the install/bootstrap ladder, because no check can run to raise a refusal; a host with a reachable engine but no ACTIVE store is refused `store.not-initialized`, and that refusal's recovery is the same ladder.
 - **The archive skill and its documented exemption are gone.** `mstar-harness-core` lists no conditional load, and a reader looking for `mstar-engine-legacy` finds the refusal contract instead of an archive. The engine's exact-name lint exemption and the archive lint rule leave the load-order lint in the same release chain, so no lint surface still privileges a directory that no longer exists.
 - **6.0.0 is a major engine release.** `LEGACY_ARCHIVE_SKILL`, `mergeLegacyArchiveReferences` and `collectLegacyArchiveReferenceTexts` leave `@mstar-harness/engine/lint` with the exact-name lint exemption in this 6.0.0 release chain, so a consumer importing them fails at build time rather than silently reading a deleted skill.
 - **Migration keeps its authority.** Discard, the register migration, the collaboration lane's upgrade, the 5.0 runbook and the bridge releases are unchanged, so pre-6.0 projects keep their reviewed path and no execution state is imported.
