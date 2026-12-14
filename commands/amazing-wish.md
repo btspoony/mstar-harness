@@ -7,7 +7,7 @@ input: "[product|goal] [constraints]"
 
 ## Entry
 
-- Mode: `direct · read-only`; View: `product-manager`; Exit: report.
+- Mode: `direct · read-only`; View: `none`; Exit: report.
 - Authority: one conversation report; no edits, issues, plan/workflow rows or commits.
 - Escalation: implementation or multi-plan work hands off to the `pm` skill (active host spelling) or `/iteration-start`.
 - Closure: `skill=mstar-wish; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host; references/command-entries/amazing-wish.md=empty+constrained+past-read-only; references/wish-prompt.md=user-requested-reusable-prompt+cross-product-comparison`

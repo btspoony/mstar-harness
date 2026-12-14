@@ -31,6 +31,24 @@ describe("store collaboration lifecycle surface", () => {
       expect([verb, published.data.descriptor.input.required]).toEqual([verb, required]);
     }
   });
+
+  test("store collaboration advertises the selector-observation withdrawal on the CLI only", () => {
+    const help = runCli(["store", "collaboration", "withdraw", "--help"]);
+    expect(help.exitCode).toBe(0);
+    expect(help.stdout).toContain("Required inputs: harness, operator, reason, out");
+    expect(help.stdout).toContain("create-only");
+
+    const listed = runCli(["store", "collaboration", "--help"]);
+    expect(/\bwithdraw\b/.test(listed.stdout)).toBe(true);
+
+    const descriptor = runCli(["schema", "--command", "store.collaboration.withdraw"]);
+    expect(descriptor.exitCode).toBe(0);
+    const published = JSON.parse(descriptor.stdout) as {
+      data: { transport?: string; descriptor: { input: { required?: string[] } } };
+    };
+    expect(published.data.transport).toBe("cli");
+    expect(published.data.descriptor.input.required).toEqual(["harness", "operator", "reason", "out"]);
+  });
 });
 
 describe("store-level discovery", () => {

@@ -256,7 +256,7 @@ program
     ).choices(["v1", "v2"]),
   )
   .option("--pm-model <model>", "Optional: model for project-manager (advanced override)")
-  .option("--strategic-models <a,b,c>", "Optional: models for architect/product-manager/prompt-engineer")
+  .option("--strategic-models <a,b,c>", "Optional: models for architect/prompt-engineer")
   .option("--dev-models <a,b,c>", "Optional: models for fullstack-dev/fullstack-dev-2/frontend-dev")
   .option("--qc-models <a,b,c>", "Optional: models for qc trio")
   .option("--other-models <a,b,c>", "Optional: models for remaining roles")

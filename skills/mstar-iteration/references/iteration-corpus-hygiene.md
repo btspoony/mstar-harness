@@ -1,6 +1,6 @@
 # Iteration corpus hygiene（writing-specialist · §1.6）
 
-> **When**: Phase 1 §1.6 — mandatory **writing-specialist**, after PM drafts and any selected product/architect edits have landed. If a specialist round reopens, writer closes the revised corpus again.
+> **When**: Phase 1 §1.6 — mandatory **writing-specialist**, after PM's draft, its own product edits and any included `architect` round have landed. If a specialist round reopens, writer closes the revised corpus again.
 > **Boundaries**: `iteration-artifact-boundaries.md` — no new knowledge at start; prototypes remain under `prototypes/`, their confirmed revision the acceptance baseline for visual and behavioral criteria, formal iteration drafts under `guides/` or `specs/`.
 
 ## Scope
@@ -26,7 +26,7 @@
 
 1. Check that compass and affected plans point to the retained prototype path and revision with genuine confirmation/autonomous disposition, and that formal criteria/constraints translate it rather than contradict it. A visual criterion — evidence type `screenshot/video` — names the confirmed revision as its acceptance baseline in its `Prototype revision` cell (the plan's `prototype_revision` / `prototype_confirmation`), which a capture record compares against; a nonvisual criterion (`test`, `trace`, `manual checklist`) keeps `N/A` in that cell and owes no capture; a prototype change after a comparison invalidates that comparison, not the criterion. Material design changes return to `phase-1-prepare.md` §1.2.5; stale approval cannot close the corpus.
 2. Apply the existing metadata rules; README files are optional prose, not required registration tables (`mstar-artifacts` field authority; `mstar-conventions` § Markdown 索引退役). Prototype traceability uses existing `iteration_refs`; never `primary_spec`/`spec_refs`.
-3. Check all §1.3 markers and Open Questions, not only writing-owned ones. An omitted specialist's product/technical gap returns to PM for re-selection, never silent deletion or reassignment to evade a round. §1.6 owns reporting and lock criteria.
+3. Check all §1.3 markers and Open Questions, not only writing-owned ones. An omitted specialist's technical gap returns to PM for re-selection, and a product gap stays PM's own edit; neither is silently deleted or reassigned to evade a round. §1.6 owns reporting and lock criteria.
 
 ## Done signals
 

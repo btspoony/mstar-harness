@@ -319,7 +319,7 @@ describe("execution-omp-readiness — file-credential consumers refuse not-ready
 /** A completion assertion shaped as E2's frozen input. The E1/E2 not-ready gate
  * fires before any of it is consumed, so the references stay inert fixtures. */
 function completionInput(fixture: Fixture): Phase1CompletionInput {
-  const receipt = (role: "product-manager" | "architect" | "writing-specialist") => ({
+  const receipt = (role: "architect" | "writing-specialist") => ({
     role,
     agentId: `${role}-1`,
     resultRef: `agent://${role}-1`,
@@ -329,7 +329,7 @@ function completionInput(fixture: Fixture): Phase1CompletionInput {
     workflowId: WORKFLOW_ID,
     coordinatorSessionPath: join(fixture.harness, "workflows", WORKFLOW_ID, "sessions", `${SESSION_ID}.json`),
     mainWorktreeBranch: "main",
-    reviews: [receipt("product-manager"), receipt("architect"), receipt("writing-specialist")],
+    reviews: [receipt("architect"), receipt("writing-specialist")],
     plans: [{ planId: PLAN_ID, planPath: join(fixture.main, "plans", `${PLAN_ID}.md`), prepareEvidencePath: join(fixture.main, "plans", `${PLAN_ID}.prepare.md`) }],
   };
 }

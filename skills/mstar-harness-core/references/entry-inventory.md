@@ -10,7 +10,7 @@ The entry's own `## Entry` block is authoritative for Mode and View; this invent
 | `/amazing-audit` | `direct · read-only` | `code-reviewer` |
 | `/amazing-test-audit` | `direct · read-only` | `code-reviewer` |
 | `/amazing-pr-review` | `direct · read-only` | `code-reviewer` |
-| `/amazing-wish` (standalone pack) | `direct · read-only` | `product-manager` |
+| `/amazing-wish` (standalone pack) | `direct · read-only` | `none` |
 | `orche` skill (standalone pack) | `direct · coordination` | `none` |
 | `/amazing-e2e-check` | `direct · verification` | `ops-engineer` |
 | `/codebase-comment-cleanup` | `direct · writable` | `fullstack-dev` |

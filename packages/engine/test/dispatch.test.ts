@@ -606,7 +606,7 @@ describe("validateAssignmentFields — review-seat / audit round bounding gate",
     for (const seat of ["qc-specialist", "qc-specialist-2", "qc-specialist-3", "code-reviewer"]) {
       expect(roundFieldViolations(assignment({ execute_as: seat }))).toHaveLength(2);
     }
-    for (const role of ["fullstack-dev", "architect", "ops-engineer", "product-manager", "scout"]) {
+    for (const role of ["fullstack-dev", "architect", "ops-engineer", "scout"]) {
       expect(roundFieldViolations(assignment({ execute_as: role, task_category: "logic" }))).toHaveLength(0);
     }
   });
@@ -739,7 +739,7 @@ describe("Task budget assignment gate", () => {
   });
 
   test("non-audit docs round (Prepare/docs specialist) receives the field requirement", () => {
-    const r = validateAssignmentFields(assignment({ execute_as: "product-manager", task_category: "docs" }));
+    const r = validateAssignmentFields(assignment({ execute_as: "architect", task_category: "docs" }));
     expect(r.violations.map((v) => v.code)).toEqual(["assignment.field.task-budget-missing"]);
   });
 

@@ -23,7 +23,6 @@ Role files own their preset menus. The `project-manager` orchestrator has **requ
 | Agent id | Reference file | Parameterized slots |
 | --- | --- | --- |
 | `project-manager` | `references/project-manager.md` | — |
-| `product-manager` | `references/product-manager.md` | — |
 | `prototyper` | `references/prototyper.md` | — |
 | `verifier` | `references/verifier.md` | — |
 | `architect` | `references/architect.md` | — |
@@ -48,7 +47,6 @@ PM-owned activation; the omission / `none` / named-preset / resume / unknown-pre
 | `fullstack-dev*`, `frontend-dev` | `mstar-coding-behavior`, `mstar-dispatch-gates`, `mstar-branch-worktree` (if repo writes); `mstar-solution-options` on the owner-choice action; plan path symbols from `mstar-conventions` (minimal); `mstar-design-md` when implementing styled UI; `mstar-design-system` when the round converges an existing implementation onto a baseline; `mstar-use-cli` when the round runs or interprets CLI commands |
 | `qc-specialist*` | Presets: `mstar-branch-worktree`, `mstar-artifacts` (review bundle paths), `mstar-coding-behavior` (its § Evidence keep/delete rule and comment-necessity discipline); `mstar-design-md` when reviewing UI; `mstar-design-system` when judging implementation-vs-baseline differences; `mstar-use-cli` when the round runs or interprets CLI commands. Role-owned (never gated): `references/qc-specialist/` workflow/checklist/template (+ lenses on demand) |
 | `architect` | `mstar-phase-gates` (Prepare), `mstar-doc-corpus` (knowledge/specs shape), `mstar-artifacts` (plan artifacts); `mstar-solution-options` on the owner-choice action; `mstar-design-md` (creator + design intent); `mstar-knowledge` (STRATEGY.md creation/maintenance via bootstrap); `mstar-use-cli` when the round runs or interprets CLI commands |
-| `product-manager` | `mstar-phase-gates` (Prepare), `mstar-doc-corpus` (knowledge/specs); `mstar-solution-options` on the owner-choice action; `mstar-design-md` (creator + design intent); `mstar-knowledge` (STRATEGY.md creation/maintenance via bootstrap) |
 | `prototyper` | `mstar-design-system` (prototype handoff), `mstar-design-md` (UI), `mstar-branch-worktree` (writes), `mstar-conventions` (paths), `mstar-solution-options` (owner choice), `mstar-use-cli` (CLI) |
 | `verifier` | Role-owned goal and functional checks; `mstar-design-system` (visual evidence), `mstar-design-md` (UI), `mstar-use-cli` (CLI evidence). Read-only, outside L2/L3 and PM sign-off |
 | `code-reviewer` | `mstar-sdd` (task-review mode); `mstar-audit` (audit mode: full workflow); `mstar-coding-behavior` (its § Evidence keep/delete rule and comment-necessity discipline); `mstar-conventions` (paths); `mstar-use-cli` when the round runs or interprets CLI commands |
@@ -56,7 +54,7 @@ PM-owned activation; the omission / `none` / named-preset / resume / unknown-pre
 | `writing-specialist` | `mstar-prose` when the deliverable's prose is judged against HEAD (on demand, never a default load); `mstar-conventions` (deliverable paths); `mstar-doc-corpus` (knowledge / specs shape), `mstar-artifacts` (plan trees); `mstar-skill-authoring` when the deliverable is a skill body; `mstar-use-cli` when the round runs or interprets CLI commands |
 | `prompt-engineer` | The topic skills it touches when editing harness text, except the implementer-discipline skills it does not load (`mstar-coding-behavior`); `mstar-use-cli` when the round runs or interprets CLI commands |
 
-Use skill names (not absolute filesystem paths) in role references. `mstar-feedback` is task-selected on the `feedback-export` request for the roles that execute bounded units — lead, product-manager, prototyper, architect, the dev family, ops, writing and prompt — and never for the read-only review, QC and verifier seats.
+Use skill names (not absolute filesystem paths) in role references. `mstar-feedback` is task-selected on the `feedback-export` request for the roles that execute bounded units — lead, prototyper, architect, the dev family, ops, writing and prompt — and never for the read-only review, QC and verifier seats.
 
 Role `references/*.md` files include explicit **`NEVER`** sections (anti-recursion, tool misuse, Git discipline). Treat those bullets as **hard gates** alongside `mstar-harness-core`; do not treat them as optional style tips.
 

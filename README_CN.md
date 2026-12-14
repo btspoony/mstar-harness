@@ -214,8 +214,7 @@ jobs:
 
 | Agent ID | 职责 |
 |----------|------|
-| `project-manager` | 路由、分派、阶段推进、证据驱动的 PM Acceptance 与唯一 Done 签署 |
-| `product-manager` | 需求、产品规划、研究 |
+| `project-manager` | 路由、分派、阶段推进、产品需求/优先级/调研综合、证据驱动的 PM Acceptance 与唯一 Done 签署 |
 | `prototyper` | 探索用户路径，制作原型，提取组件测试输入 |
 | `verifier` | 只读核对用户目标、原型还原度与证据充分性，不做 QC、不签署验收 |
 | `architect` | 架构与技术契约 |
@@ -227,7 +226,7 @@ jobs:
 | `writing-specialist` | 文档、小说、文案、脚本 |
 | `prompt-engineer` | prompt / skill / rule |
 
-**project-manager** 在你的会话中运行并负责验收，将需求与架构、实现、独立审查、审计、运维和写作派给对应专业角色。每个角色遵循 `mstar-*` skills。验收流程见 [`mstar-roles/references/project-manager/acceptance.md`](skills/mstar-roles/references/project-manager/acceptance.md)。
+**project-manager** 在你的会话中运行，负责产品需求与验收，将架构、实现、独立审查、审计、运维和写作派给对应专业角色。每个角色遵循 `mstar-*` skills。验收流程见 [`mstar-roles/references/project-manager/acceptance.md`](skills/mstar-roles/references/project-manager/acceptance.md)。
 
 ## 命令行
 

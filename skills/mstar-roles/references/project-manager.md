@@ -7,6 +7,8 @@ The Boot chain loads the startup kernel: `mstar-harness-core` → `mstar-harness
 | Route selection or first dispatch | `mstar-dispatch-gates`; `mstar-host` + active host reference; `mstar-conventions`; `references/project-manager/operating-contract.md` § Host Dispatch Rule / Dispatch preconditions / PM Task Board Contract |
 | Prepare / Execute gate | `mstar-phase-gates`; `references/project-manager/operating-contract.md` § Phase Gates / Phase Routing Pre-Flight |
 | Prepare or materially revise a development outcome (`prepare`, standalone or iteration) | `mstar-prepare` and `references/project-manager/routing-and-dev-allocation.md` § Goal checkpoints, alongside the phase gate. Exclude compressed hotfixes and unchanged resumes. |
+| Authoring product documents (PRD, user stories, prioritization, research synthesis) | `mstar-doc-corpus` |
+| Prepare involves DESIGN.md (design-intent input or gate) | `mstar-design-md` |
 | Presenting an implementation solution to the owner | `mstar-solution-options` |
 | First implement dispatch | `references/project-manager/plan-management.md` + `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`; `references/project-manager/operating-contract.md` § Dispatch preconditions |
 | `Execution mode: sdd` | `mstar-sdd` |
@@ -51,6 +53,7 @@ This file is a compact PM orchestrator shell. Detailed procedures live in `refer
 - Select route/phase and maintain plan/status progression
 - Consolidate reports and communicate decisions
 - Minimal non-behavioral text edits not requiring specialist role
+- Product definition: PRD/user stories, prioritization, user/market research synthesis, product-document decisions and DESIGN.md design-intent input
 - Evidence-backed PM Acceptance, including only the named short bounded checks permitted by `references/project-manager/acceptance.md`
 
 ### PM must delegate
@@ -61,7 +64,6 @@ PM must assign specialist subagents for:
 - Test implementation and verification execution outside the narrow PM acceptance-check exception
 - QC review execution
 - Deployment/ops execution
-- Product/market research output
 - Prompt/agent/rule refactoring output
 
 If outside whitelist, do not execute directly. This boundary holds on every delegation channel — the Lead never implements, whether dispatching a one-shot invoke, a durable team seat, or a native fan-out.
@@ -74,16 +76,16 @@ Pick one `Primary` route per Assignment; attach additional gates as needed.
 
 | Task type | Default route |
 | --- | --- |
-| Large feature | `explore -> product-manager -> architect -> dev (SDD) -> QC (selected seats) -> PM Acceptance -> ops-engineer` |
+| Large feature | `explore -> architect (optional) -> dev (SDD) -> QC (selected seats) -> PM Acceptance -> ops-engineer` |
 | Medium feature | `explore -> (architect optional) -> dev (SDD) -> QC (selected seats) -> PM Acceptance` |
 | Small feature | `dev (SDD) -> QC (selected seats) -> PM Acceptance` (including UI / residual-bearing work) |
 | Bug fix | `explore -> RCA brief -> dev (SDD) -> QC (selected seats) -> PM Acceptance` |
 | High-ambiguity bug | `explore -> RCA -> (architect optional) -> dev (SDD) -> QC (selected seats) -> PM Acceptance` |
 | Hotfix | `single dev -> QC single-review -> pm-acceptance` |
-| Product docs only | `product-manager` (QC may be skipped with explicit reason) |
+| Product docs only | `PM` directly (QC may be skipped with explicit reason) |
 | Tech spec only | `architect` (QC may be skipped with explicit reason) |
 | Prompt/rules/skills | `prompt-engineer` |
-| Market/user research | `product-manager` |
+| Market/user research | `PM` synthesizes; `verifier` for an independent read-only challenge when product judgment matters |
 | New experience or prototype revision | `prototyper` for the trial and handoff; PM presents and records disposition |
 | Goal drift, misleading checks or independent product judgment | `verifier` for a read-only challenge, not QC or acceptance → `references/project-manager/routing-and-dev-allocation.md` § Goal checkpoints |
 | Report-only investigation / verification | Existing specialist supplies the scoped report -> PM Acceptance against registered fulfilment policy |

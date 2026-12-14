@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { retireCodexQaAgent } from "../src/adapters/codex-agent-files";
+import { retireCodexProductAgent, retireCodexQaAgent } from "../src/adapters/codex-agent-files";
 
 const adapterUrl = new URL("../src/adapters/codex.ts", import.meta.url).href;
 const repoAgents = new URL("../../../codex/agents/", import.meta.url).pathname;
@@ -27,6 +27,45 @@ Execute the assigned QA scope personally and return Completion Report v2 with re
 Do not spawn dev or QC roles unless the Assignment explicitly says \`Delegation: allowed (...)\`.
 """
 `;
+
+const productHeader = `name = "product-manager"
+description = "Morning Star Product Manager: requirements, product planning, user research, and product-facing documents."
+`;
+const legacyProductShells: Array<{ label: string; text: string }> = [
+  { label: "one-line drt binding", text: `${productHeader}developer_instructions = "Use the drt skill and act as product-manager."\n` },
+  {
+    label: "codex reference routing shell",
+    text: `${productHeader}developer_instructions = """
+You are the Morning Star \`product-manager\` role.
+This Codex custom agent file is a thin routing shell, not the full role prompt.
+
+Mandatory first steps:
+1. Load \`mstar-harness-core\`.
+2. Load \`mstar-host\`; detect Codex and read \`references/codex.md\`.
+3. Load \`mstar-roles\` and read \`references/product-manager.md\`.
+
+Execute the assigned product work in this session and return Completion Report v2.
+Do not spawn other roles unless the Assignment explicitly says \`Delegation: allowed (...)\`.
+"""
+`,
+  },
+  {
+    label: "host-quirks routing shell",
+    text: `${productHeader}developer_instructions = """
+You are the Morning Star \`product-manager\` role.
+This Codex custom agent file is a thin routing shell, not the full role prompt.
+
+Mandatory first steps:
+1. Load \`mstar-harness-core\`.
+2. Load \`mstar-host\`; detect Codex and read \`references/host-quirks.md\` (§ \`codex\`).
+3. Load \`mstar-roles\` and read \`references/product-manager.md\`.
+
+Execute the assigned product work in this session and return Completion Report v2.
+Do not spawn other roles unless the Assignment explicitly says \`Delegation: allowed (...)\`.
+"""
+`,
+  },
+];
 
 function fixture(prefix = "codex-agent-test-") {
   fs.mkdirSync(path.resolve(".tmp"), { recursive: true });
@@ -244,6 +283,78 @@ describe("Codex regular agent installation", () => {
         expect(run(f.root, scope, true).errors.join(" ")).toContain("regular file");
         fs.rmdirSync(target);
         expect(run(f.root, scope, true).errors.join(" ")).toContain("Missing");
+      } finally { f.cleanup(); }
+    });
+  }
+  for (const scope of ["global", "project"]) {
+    for (const variant of legacyProductShells) {
+      test(`${scope}: retires the managed product shell (${variant.label})`, () => {
+        const f = fixture();
+        try {
+          const dest = path.join(f.root, scope === "project" ? "project" : "", ".codex/agents");
+          fs.mkdirSync(dest, { recursive: true });
+          const target = path.join(dest, "product-manager.toml");
+          fs.writeFileSync(target, variant.label === "one-line drt binding" ? variant.text : variant.text.replace(/\n/g, "\r\n"));
+          expect(run(f.root, scope, true).errors.join(" ")).toContain("Retired managed product agent is still selectable");
+          expect(run(f.root, scope, false, true).notes.join(" ")).toContain("Would retire managed product agent");
+          expect(fs.existsSync(target)).toBe(true);
+          const result = run(f.root, scope);
+          expect(result.notes.join(" ")).toContain("Retired managed product agent");
+          expect(fs.existsSync(target)).toBe(false);
+          const backup = fs.readdirSync(dest).find((name) => name.startsWith("product-manager.toml.") && name.endsWith(".bak"));
+          expect(backup).toBeDefined();
+          expect(Bun.TOML.parse(fs.readFileSync(path.join(dest, backup!), "utf8")).name).toBe("product-manager");
+          expect(run(f.root, scope).failure).toBeUndefined();
+          expect(run(f.root, scope, true).errors.join(" ")).not.toContain("product agent");
+        } finally { f.cleanup(); }
+      });
+    }
+    test(`${scope}: preserves a customized or symlinked product shell`, () => {
+      const f = fixture();
+      try {
+        const dest = path.join(f.root, scope === "project" ? "project" : "", ".codex/agents");
+        fs.mkdirSync(dest, { recursive: true });
+        const target = path.join(dest, "product-manager.toml");
+        const customized = `${legacyProductShells[0]!.text}# user customization\n`;
+        fs.writeFileSync(target, customized);
+        expect(run(f.root, scope).notes.join(" ")).toContain("Retired product agent has unknown ownership");
+        expect(run(f.root, scope, true).errors.join(" ")).toContain("migrate");
+        expect(fs.readFileSync(target, "utf8")).toBe(customized);
+        fs.unlinkSync(target);
+        const unrelated = path.join(f.root, "other-product.toml");
+        fs.writeFileSync(unrelated, 'name = "user-product"\n');
+        fs.symlinkSync(unrelated, target);
+        expect(run(f.root, scope).notes.join(" ")).toContain("Retired product agent has unknown ownership");
+        expect(fs.lstatSync(target).isSymbolicLink()).toBe(true);
+        expect(fs.readFileSync(unrelated, "utf8")).toBe('name = "user-product"\n');
+      } finally { f.cleanup(); }
+    });
+    test(`${scope}: retires a product shell captured after a swap instead of destroying it`, () => {
+      const f = fixture();
+      try {
+        const dest = path.join(f.root, scope === "project" ? "project" : "", ".codex/agents");
+        fs.mkdirSync(dest, { recursive: true });
+        const target = path.join(dest, "product-manager.toml");
+        fs.writeFileSync(target, legacyProductShells[1]!.text);
+        const swap = path.join(f.root, "swapped.toml");
+        fs.writeFileSync(swap, 'name = "custom-agent"\ndeveloper_instructions = "Keep my instructions"\n');
+        const rename = fs.renameSync;
+        let swapped = false;
+        try {
+          fs.renameSync = ((source, destination) => {
+            if (!swapped && source === target) {
+              swapped = true;
+              fs.writeFileSync(target, fs.readFileSync(swap));
+            }
+            return rename(source, destination);
+          }) as typeof fs.renameSync;
+          const notes = retireCodexProductAgent(target, false);
+          expect(notes.join(" ")).toContain("restored");
+        } finally { fs.renameSync = rename; }
+        const backup = fs.readdirSync(dest).find((name) => name.startsWith("product-manager.toml.") && name.endsWith(".bak"));
+        expect(backup).toBeDefined();
+        expect(fs.readFileSync(path.join(dest, backup!), "utf8")).toContain("Keep my instructions");
+        expect(fs.existsSync(target)).toBe(true);
       } finally { f.cleanup(); }
     });
   }

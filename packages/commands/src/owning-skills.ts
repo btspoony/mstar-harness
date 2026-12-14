@@ -60,6 +60,8 @@ const COMMAND_OWNING_SKILL: Readonly<Record<string, string>> = {
   "worktree.cleanup": "mstar-iteration",
   "worktree.register": "mstar-branch-worktree",
   "store.collaboration.migrate-export": "mstar-remote-collaboration",
+  // see skills/mstar-remote-collaboration/SKILL.md — leaving remote collaboration is that skill's own documented exit procedure.
+  "store.collaboration.withdraw": "mstar-remote-collaboration",
   "store.composite-abandon": "mstar-artifacts",
   "store.migrate": "mstar-project-governance",
 };

@@ -171,17 +171,6 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
     { target: "mstar-solution-options", trigger: "owner-choice" },
     { target: "mstar-feedback", trigger: "feedback-export" },
   ],
-  "product-manager": [
-    ...CORE_STANDARD,
-    { target: "mstar-phase-gates", trigger: "phase-gate" },
-    { target: "mstar-conventions", trigger: "standard" },
-    { target: "mstar-doc-corpus", trigger: "standard" },
-    { target: "mstar-artifacts", trigger: "standard" },
-    { target: "mstar-branch-worktree", trigger: "repo-write" },
-    { target: "mstar-design-md", trigger: "ui" },
-    { target: "mstar-solution-options", trigger: "owner-choice" },
-    { target: "mstar-feedback", trigger: "feedback-export" },
-  ],
   prototyper: [
     ...CORE_STANDARD,
     { target: "mstar-branch-worktree", trigger: "repo-write" },

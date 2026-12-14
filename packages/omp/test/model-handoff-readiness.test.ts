@@ -32,7 +32,7 @@ import type {
 import { executionBindingOf } from "../src/coordinator-identity";
 import { planFrontMatter } from "./plan-frontmatter";
 
-const SPECIALISTS = ["product-manager", "architect", "writing-specialist"] as const;
+const SPECIALISTS = ["architect", "writing-specialist"] as const;
 const SCRATCH: string[] = [];
 /** The module resolves the harness through the engine's documented precedence. */
 const HARNESS_ENV = process.env.MSTAR_HARNESS_DIR;
@@ -236,22 +236,16 @@ Plan body.
     mainWorktreeBranch: "main",
     reviews: [
       {
-        role: "product-manager",
-        agentId: "fixture-pm-agent",
-        resultRef: "agent://fixture-pm-agent",
-        reportPath: reportPaths[0]!,
-      },
-      {
         role: "architect",
         agentId: "fixture-architect-agent",
         resultRef: "agent://fixture-architect-agent",
-        reportPath: reportPaths[1]!,
+        reportPath: reportPaths[0]!,
       },
       {
         role: "writing-specialist",
         agentId: "fixture-writer-agent",
         resultRef: "artifact://fixture-writer-agent",
-        reportPath: reportPaths[2]!,
+        reportPath: reportPaths[1]!,
       },
     ],
     plans: [{ planId, planPath, prepareEvidencePath }],
@@ -375,7 +369,7 @@ describe("E2 phase 1 readiness on the ACTIVE route", () => {
     expect(readiness.binding.executionBinding?.session.sessionId).toBe(f.sessionId);
     // The envelope path is not part of an ACTIVE checkpoint's input at all.
     expect(f.input.coordinatorSessionPath).toBeUndefined();
-    const [, architect, writer] = f.input.reviews;
+    const [architect, writer] = f.input.reviews;
     for (const reviews of [[writer], [architect, writer]]) {
       const selected = await inspectPhase1Readiness(f.binding, { ...f.input, reviews });
       expect(selected.ready).toBe(true);
