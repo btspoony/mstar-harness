@@ -611,9 +611,7 @@ describe("the component layer obeys the token rules", () => {
   });
 
   test("no component sheet selects a scheme from the viewport", () => {
-    for (const name of ["StatusDot", "DataTable", "Nav", "FilterBar"]) {
-      expect(componentSheet()).not.toContain("prefers-color-scheme");
-    }
+    expect(componentSheet()).not.toContain("prefers-color-scheme");
   });
 
   test("product layout reflow is always an UNNAMED container query", () => {

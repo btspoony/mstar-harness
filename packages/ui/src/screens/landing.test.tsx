@@ -10,7 +10,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { IterationDTO, ProjectListDTO, WorkflowDTO } from "@mstar-harness/engine/application";
+import type { ProjectListDTO, WorkflowDTO } from "@mstar-harness/engine/application";
 
 import type { OverviewDTO } from "@mstar-harness/engine/application";
 import { copyFor } from "../locale/index.ts";
@@ -73,26 +73,6 @@ const workflow = (over: Partial<WorkflowDTO> = {}): WorkflowDTO => ({
   badges: [],
   ...over,
 });
-
-const iteration = (over: Partial<IterationDTO> = {}): IterationDTO =>
-  ({
-    iterationId: "iter-20261025-frontend-unification",
-    catalog: null,
-    compass: {
-      iterationId: "iter-20261025-frontend-unification",
-      summary: "one product, two hosts",
-      milestones: [],
-      startedAt: "2026-10-25T01:10:00.000Z",
-      endedAt: null,
-      status: "locked",
-    },
-    workflow: null,
-    plans: [],
-    documents: [],
-    badges: [],
-    gateStep: 2,
-    ...over,
-  }) as IterationDTO;
 
 const milestones = (count: number) => ({
   projectId: "engine",

@@ -10,7 +10,6 @@
 import { describe, expect, test } from "bun:test";
 import type { MilestoneRead } from "@mstar-harness/engine/kernel";
 import type {
-  IterationDTO,
   OverviewDTO,
   ProjectListDTO,
   WorkflowDTO,
@@ -68,27 +67,6 @@ const workflow = (over: Partial<WorkflowDTO> = {}): WorkflowDTO => ({
   badges: [],
   ...over,
 });
-
-const iteration = (over: Partial<IterationDTO> = {}): IterationDTO =>
-  ({
-  iterationId: "iter-20261025-frontend-unification",
-  catalog: null,
-  compass: {
-    iterationId: "iter-20261025-frontend-unification",
-    summary: "one product, two hosts",
-    milestones: [],
-    startedAt: "2026-10-25T01:10:00.000Z",
-    endedAt: null,
-    status: "locked",
-  },
-  workflow: { id: "issue-project-move", status: "running", phase: "phase-2-execute", activeRegistration: true },
-  plans: [],
-  documents: [],
-  badges: [],
-  // The engine's own member (contract §3): 1..4, or null when there is no compass.
-  gateStep: 2,
-  ...over,
-}) as IterationDTO & { gateStep: 2 };
 
 const milestoneRead = (milestoneCount: number): MilestoneRead => ({
   projectId: "engine",
