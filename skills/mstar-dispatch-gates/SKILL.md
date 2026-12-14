@@ -15,6 +15,16 @@ Read `mstar-harness-core` first. Same-repo worktree and QC/PM Acceptance checkou
 - **Direct invocation**（`code-reviewer` / `ops-engineer` 无 PM Assignment 时）：调用方请求即 Assignment，`execute_as` 为该角色，未写 `delegation: allowed` 即 forbidden，本节「回报 PM」改为回报调用方 → **`mstar-roles/references/_shared/leaf-executor-core.md`** § Direct invocation。
 - 完整红线清单（doc-level 并行拆分 ≠ N 个 subagent、Handoff / 路由措辞 ≠ invoke、同角色 / 兄弟角色、仅 PM 可分派）→ **`mstar-roles/references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER + § Non-Recursive Dispatch Rule (shared shape)。
 
+## Leaf 可执行命令契约（leaf 无 coordinator 席位）
+
+一个没有 coordinator 席位的 leaf 能跑的命令集 = `getCommandDefinitions()` 全集 **减去** `packages/commands/src/coordinator-seat.ts` 的 `isSeatDefinition(def)` 为真的命令。席位集只有一处定义，CLI `--seat leaf` 连接与镜像它的宿主 `tools/pre-execute` 守卫都从它派生，因此不要在文档或代码里另抄一份拒绝名单；新增一条 coordinator 动作时先改那一处。
+
+席位集按族（`family → action`）覆盖：`workflow` 整族（除 `workflow.status`）、`workflow-note.append`、`plan.run` / `plan.done`、`session.run`、`iteration.run`、`worktree.register`。因此 leaf 在这些族里只剩：`workflow.status`；`plan.prepare` / `plan.progress` / `plan.issue-add` / `plan.issue-close` / `plan.status`；`iteration.status` / `iteration.next` / `iteration.push-check`；`worktree.verify` / `worktree.qc-alignment` / `worktree.cleanup`。其余族（`issue`、`milestone`、`store`、`sdd`、`audit`、`review`、`status`、`persist`、`project`、`issue-sync`、`planboard`、`roles`、`host`、`schema`、`lint`、`doctor` 等）不是席位族，leaf 全程可达。
+
+**一个刻意的 CLI/MCP 分歧：** `workflow-note.append` 在 CLI 上对 leaf 放行（`packages/commands/src/identity-supplies.ts` 的 `withLeafSeat` 故意不给它盖章，否则会拒绝一个 leaf 本就允许的写入），但在 MCP `--seat leaf` 连接与宿主 `tools/pre-execute` 守卫上被拒绝（它属于席位动作表）。这是已经定下的形态，不是待修的缺口；不要为了"对齐"而改任一守卫。改动前先读 `coordinator-seat.ts` 的模块注释与 `identity-supplies.ts` 的 `withLeafSeat` 文档。
+
+契约由 `packages/commands/src/coordinator-seat.test.ts` 的 corpus 断言钉住：席位族集合由 `getCommandDefinitions().filter(isSeatDefinition)` 现算，逐族重新求 `!isSeatDefinition(def)` 必须等于该测试里的 `LEAF_ACTIONS_BY_FAMILY`（键集也是现算的，所以新增一个席位族会直接失败），另有一条断言列出全部仍可声明 `--session-id` 的 leaf 命令，所以新增的 coordinator 动词无论落进席位族还是非席位族，都不能悄悄进入 leaf 可达集。
+
 ## Direct owner boundary
 
 A `direct` entry owns its unit: its View session completes the work and ends under **`mstar-harness-core/references/entry-contract.md`**, and it dispatches no second role seat. A leaf receiving a command that declares a `direct` View executes under that View only when the entry's `## Entry` block names it; otherwise the leaf refuses and reports the mismatch instead of adopting the role.

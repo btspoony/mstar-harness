@@ -3182,7 +3182,8 @@ export async function bindExecutionSession(
           `the recorded holder and obtain explicit operator authorization before the audited recovery (the recovery asserts the stop ` +
           `on the operator's authorization), then from a distinct replacement session run mstar workflow resume --workflow ` +
           `${bind.workflowId} --prior-session ${JSON.stringify(live.ref.sessionId)} --reason <text> --operation <id> ` +
-          `--session-id <new-session-id>.`,
+          `--session-id <new-session-id>. Work that does not need this workflow to continue runs under direct mode instead: ` +
+          `mstar roles direct --role <role-id>.`,
         semantics:
           `Ownership is not replaceable by a bind: the holder's own live reference resumes it, and recoverExecutionCoordinator ` +
           `replaces it only with the holder's stop/reload attestation.`,
@@ -3316,10 +3317,12 @@ function sessionBindRefusal(input: {
     needed:
       input.holder === null
         ? `the supported route for a workflow with no recorded coordinator row: recoverExecutionCoordinator with priorSessionId: null, ` +
-          `a non-empty reason and a valid activation attestation, or \u2014 while the workflow is still unbound \u2014 a bind by the creating identity`
+          `a non-empty reason and a valid activation attestation, or \u2014 while the workflow is still unbound \u2014 a bind by the creating identity; ` +
+          `bounded work that needs no coordinator seat runs under direct mode with mstar roles direct --role <role-id>`
         : `the supported coordinator recovery: run recoverExecutionCoordinator naming the RECORDED coordinator ` +
           `${JSON.stringify(input.holder)} (epoch ${input.holderEpoch}) with its stop/reload attestation, or resume that holder's own ` +
-          `live reference while it is current`,
+          `live reference while it is current; bounded work that needs no coordinator seat runs under direct mode with ` +
+          `mstar roles direct --role <role-id>`,
     withheldEffect:
       "the session binding and its revision: authority was withheld, so no row, revision or receipt changed under this operation",
     availableWork:

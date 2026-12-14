@@ -1995,6 +1995,56 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
     }
   });
 
+  test("a second coordinator of a held workflow is refused with a direct-mode fallback, and other workflows keep binding", async () => {
+    const fixture = await createdWorkflow("session-shared-root", "host-a");
+    const { context, workflowToken, epoch } = fixture;
+    const coordinator = sessionCaller("wf-1", "host-a");
+    await bindExecutionSession(domainContext(context, coordinator), sessionBind("wf-1", workflowToken, "bind-a"));
+    // see docs/specs/architecture/store-authority.md § Coordinator seat and store concurrency — one store, one seat per workflow.
+    const second = await createExecutionWorkflow(domainContext(context, sessionCaller("wf-2", "host-b")), {
+      ...creationInput("wf-2", [planRow("p-3")]),
+      expected: (await readExecutionState(context)).token,
+      operationId: "create-wf-2",
+    });
+    const secondToken = second.data.workflows.find((entry) => entry.state.id === "wf-2")!.workflowToken;
+    const boundSecond = await bindExecutionSession(
+      domainContext(context, sessionCaller("wf-2", "host-b")),
+      sessionBind("wf-2", secondToken, "bind-b"),
+    );
+    expect(boundSecond.data).toEqual({ storeId: fixture.storeId, epoch, workflowId: "wf-2", role: "coordinator", sessionId: "host-b" });
+    expect(sessionRows(context)).toEqual([
+      { workflow_id: "wf-1", role: "coordinator", session_id: "host-a", epoch, revision: 1, state: "active" },
+      { workflow_id: "wf-2", role: "coordinator", session_id: "host-b", epoch, revision: 1, state: "active" },
+    ]);
+
+    // see docs/specs/architecture/store-authority.md § Coordinator seat and store concurrency — a held workflow refuses a second identity.
+    const before = executionFootprint(context);
+    const heldToken = (await readExecutionState(context)).data.workflows.find((entry) => entry.state.id === "wf-1")!.workflowToken;
+    const refusal: unknown = await bindExecutionSession(
+      domainContext(context, sessionCaller("wf-1", "host-b")),
+      sessionBind("wf-1", heldToken, "bind-contend"),
+    ).then(
+      (): never => {
+        throw new Error("the bind unexpectedly succeeded");
+      },
+      (error: unknown) => error,
+    );
+    // see docs/specs/architecture/store-authority.md § Coordinator seat and store concurrency — the envelope code is execution.session-unavailable and the recorded seat cause sits in recoveryFacts.
+    expect(refusal).toMatchObject({
+      code: "execution.session-unavailable",
+      details: {
+        needed: expect.stringContaining("mstar roles direct --role <role-id>"),
+        holder: "host-a",
+        holder_epoch: epoch,
+        recoveryFacts: { unresolved: [{ code: "coordination.identity-mismatch" }] },
+      },
+    });
+    if (!(refusal instanceof Error)) throw new Error("the bind did not refuse with an Error");
+    expect(refusal.message).toContain("direct mode");
+    expect(refusal.message).toContain("mstar roles direct --role <role-id>");
+    expect(executionFootprint(context)).toEqual(before);
+  });
+
   test("bind refusals state the state and the next command, with the ownership rule in details", async () => {
     const fixture = await createdWorkflow("session-message-first");
     const { context, epoch, workflowToken } = fixture;

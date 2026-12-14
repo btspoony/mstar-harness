@@ -65,5 +65,5 @@ Correct output shows `mstar host detect --signals <comma-list>` printing `host: 
 
 | When | Open |
 |---|---|
-| Checking per-host entry spellings, invoke payload traps, hook parameters, or runtime exceptions | `references/host-quirks.md` |
+| Checking per-host entry spellings, invoke payload traps, hook parameters, runtime exceptions, or the headless surface and its assertion commands | `references/host-quirks.md` |
 | Operating in any host Plan mode (`EnterPlanMode`, `CreatePlan`, `/plan`, `--mode plan`, `SwitchMode`), including `mstar-iteration` Phase 1 | `references/plan-mode-bridge.md` |
