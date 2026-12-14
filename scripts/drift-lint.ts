@@ -25,10 +25,8 @@
  * turning the manual corpus smoke into a permanent CI guard.
  * 4. roles/load-order corpus ( * every `mstar-*` SKILL.md under `skills` must declare
  * `mstar-harness-core` in a Load Order / First action section (engine
- * `lintLoadOrder`; the engine-absent archive is exempt by exact name and is
- * instead linted inbound-only over its whole text face, `SKILL.md` +
- * `references/*.md`) and the mstar-roles mapping / parameter tables
- * must resolve against the on-disk `references/<role>.md` layout
+ * `lintLoadOrder`) and the mstar-roles mapping / parameter tables must
+ * resolve against the on-disk `references/<role>.md` layout
  * (engine `validateRoleMapping` on `skills/mstar-roles`).
  * 5. skills corpus — five-question runtime smoke (audit finding 5;
  * classifier wiring per the shared lint-classifier):
