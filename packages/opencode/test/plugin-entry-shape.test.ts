@@ -60,4 +60,43 @@ describe("OpenCode plugin module entry", () => {
       enabled: true,
     });
   });
+  // Same keep-tail rule as the CLI's pinServer (packages/cli/src/adapters/opencode.ts):
+  // the operator's launcher arguments after `mcp` are not the plugin's to rewrite.
+  test.each([["--profile", "full"], ["--profile=full"]])(
+    "config hook refreshes the version spec but keeps the launcher tail (%s)",
+    async (...tail: string[]) => {
+      const hooks = await pluginModule.server();
+      const config: Parameters<NonNullable<typeof hooks.config>>[0] = {
+        mcp: {
+          "morning-star": {
+            type: "local",
+            command: ["npx", "-y", "@mstar-harness/cli@0.0.0", "mcp", ...tail],
+            enabled: true,
+          },
+        },
+      };
+
+      await hooks.config?.(config);
+
+      expect(config.mcp?.["morning-star"]).toEqual({
+        type: "local",
+        command: ["npx", "-y", `@mstar-harness/cli@${version}`, "mcp", ...tail],
+        enabled: true,
+      });
+    },
+  );
+  test("a foreign morning-star command is replaced by the canonical launcher", async () => {
+    const hooks = await pluginModule.server();
+    const config: Parameters<NonNullable<typeof hooks.config>>[0] = {
+      mcp: { "morning-star": { type: "local", command: ["node", "/opt/other.js"], enabled: false } },
+    };
+
+    await hooks.config?.(config);
+
+    expect(config.mcp?.["morning-star"]).toEqual({
+      type: "local",
+      command: ["npx", "-y", `@mstar-harness/cli@${version}`, "mcp"],
+      enabled: true,
+    });
+  });
 });

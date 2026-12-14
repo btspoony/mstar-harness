@@ -705,6 +705,21 @@ export function validateDispatchAssignment(
   }
 }
 
+/**
+ * Same keep-tail rule as the CLI's `pinServer`
+ * (packages/cli/src/adapters/opencode.ts): a managed launcher keeps every
+ * argument after `mcp`, so an operator-set `--profile full` survives a plugin
+ * upgrade. A missing or foreign entry is seeded with the canonical launcher.
+ */
+function mcpLauncherCommand(existing: JsonObject | undefined, cliVersion: string): string[] {
+  const canonical = ["npx", "-y", `@mstar-harness/cli@${cliVersion}`, "mcp"];
+  const command = existing?.command;
+  if (!Array.isArray(command) || command[0] !== "npx") return canonical;
+  const specIndex = command[1] === "-y" ? 2 : 1;
+  if (command[specIndex + 1] !== "mcp" || !/^@mstar-harness\/cli(?:@[^/]+)?$/.test(String(command[specIndex]))) return canonical;
+  return [...canonical, ...command.slice(specIndex + 2)];
+}
+
 export const MorningStarHarnessPlugin: Plugin = async () => {
   return {
     config: async (config: JsonObject) => {
@@ -715,9 +730,10 @@ export const MorningStarHarnessPlugin: Plugin = async () => {
         mcp?: Record<string, JsonObject>;
       };
       runtimeConfig.mcp ??= {};
+      const cliVersion = JSON.parse(fs.readFileSync(path.join(packageRoot, "package.json"), "utf8")).version;
       runtimeConfig.mcp["morning-star"] = {
         type: "local",
-        command: ["npx", "-y", `@mstar-harness/cli@${JSON.parse(fs.readFileSync(path.join(packageRoot, "package.json"), "utf8")).version}`, "mcp"],
+        command: mcpLauncherCommand(runtimeConfig.mcp["morning-star"], cliVersion),
         enabled: true,
       };
       runtimeConfig.skills = runtimeConfig.skills || {};

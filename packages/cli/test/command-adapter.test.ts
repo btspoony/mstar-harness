@@ -1411,6 +1411,21 @@ describe("opencode adapter — generation selection", () => {
     expect(server.enabled).toBe(false);
   });
 
+  // The managed writers only own the version spec and the `mcp` subcommand: a
+  // `--profile full` tail an operator added is the same keep-tail rule the
+  // plugin `config` hook applies (both argument spellings).
+  test.each([["--profile", "full"], ["--profile=full"]])(
+    "init keeps an existing launcher tail (%s) under both generations",
+    async (...tail: string[]) => {
+      for (const generation of ["v1", "v2"] as const) {
+        const server = { type: "local", command: ["npx", "-y", "@mstar-harness/cli@0.0.0", "mcp", ...tail] };
+        const rows = { "morning-star": server };
+        const written = await mutate({ mcp: generation === "v1" ? rows : { servers: rows } }, {}, { generation });
+        expect(server.command).toEqual(["npx", "-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp", ...tail]);
+      }
+    },
+  );
+
   test("the seeded MCP server command is a copy: mutating a written entry leaves later writes intact", async () => {
     const readSeededCommand = async (): Promise<unknown> => {
       const written = await mutate({}, {}, { dryRun: false, generation: "v2", probeRunner: runnerV2 });

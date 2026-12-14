@@ -28,6 +28,20 @@ That command executes the CLI's Node-shebang bin, so it needs **Node >=24.18.0**
 
 **OpenCode 2.x hosts:** this package targets the OpenCode 1.x plugin API (`@opencode-ai/plugin` 1.19.6) — on OpenCode 2.x install [`@mstar-harness/opencode-v2`](../opencode-v2/README.md) instead. The installer selects the generation from your host version (`opencode --version`); pass `--opencode-generation <v1|v2>` to override.
 
+## MCP server
+
+The plugin's `config` hook injects `mcp.morning-star` — `npx -y @mstar-harness/cli@<version> mcp` — at runtime, so `opencode.json` needs no MCP entry (`mcp.json` here is the matching template). The connection starts on the default `runtime` tool profile, the executing surface a leaf or coordinator unit calls. To publish the maintenance commands too, extend the command array in `opencode.json`:
+
+```json
+{
+  "mcp": {
+    "morning-star": { "type": "local", "enabled": true, "command": ["npx", "-y", "@mstar-harness/cli@latest", "mcp", "--profile", "full"] }
+  }
+}
+```
+
+The hook refreshes the pinned version spec but keeps every argument after `mcp`, so that tail survives restarts and plugin upgrades. `--profile` changes only which `mstar_*` tools this stdio server registers: `store.*` stays CLI-only on both profiles, and OpenCode's own native tools are unaffected.
+
 ## What you get
 
 | Path in package | Contents |
