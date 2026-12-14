@@ -25,7 +25,7 @@ Host signal → token → one carrier page, plus this card; memory only for a pr
 3. **Message.** Purpose, the context the target lacks, the exact answer requested.
 4. **Send.** Claim `sent` only when the host shows acceptance.
 5. **Observe.** Classify the outcome at the state the evidence supports.
-6. **Report.** `references/report.md` carries the states, the retry rule and the fields.
+6. **Report.** Open the `report` token for the states, the retry rule and the fields.
 
 ## Decision Rules
 

@@ -1,6 +1,6 @@
 # Entry inventory
 
-The entry's own `## Entry` block is authoritative for Mode and View; this inventory is the discovery list and the one registry of loading closures. `Closure` is `lead`, `pack` (a bounded direct task pack declares its own `Closure:` line), or `tracked exception` (a dynamic closure with its declared source). A direct row carrying any other value is `taskpack.inventory.untracked`.
+The entry's own `## Entry` block is authoritative for Mode and View; this inventory is the discovery list and the one registry of loading closures. `Closure` is `lead`, `pack` (a bounded direct task pack declares its own `Closure:` line), or `tracked exception` (a dynamic closure whose owning skill's `SKILL.md` names its source; the row carries no source). A direct row carrying any other value is `taskpack.inventory.untracked`.
 
 | Entry | Mode | View | Closure |
 |-------|------|------|---------|

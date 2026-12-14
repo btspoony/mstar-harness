@@ -8,7 +8,7 @@ This page describes the current standalone direct-entry task-pack contract and i
 
 ### Registry
 
-`skills/mstar-harness-core/references/entry-inventory.md` § Entry inventory is the one registry. Its `Closure` column holds `lead` (lifecycle entry, no pack), `pack` (a bounded direct task pack that declares its own `Closure:` line) or `tracked exception` (a dynamic closure whose declared source is `mstar-roles/references/capability-declarations.json`). Every direct row is therefore a bounded pack or a tracked exception; a direct row carrying any other value is `taskpack.inventory.untracked`, which is why the retired `drt` value no longer registers an entry. A command-form pack declares its closure in `commands/<name>.md`; a skill-form pack declares it in `skills/<name>/SKILL.md`. No other file lists packs: `lintLoadOrder(skillTexts, registeredPacks)` receives the skill names derived from the registry, and `registeredPackSkills(skillsRoot)` is the only reader.
+`skills/mstar-harness-core/references/entry-inventory.md` § Entry inventory is the one registry. Its `Closure` column holds `lead` (lifecycle entry, no pack), `pack` (a bounded direct task pack that declares its own `Closure:` line) or `tracked exception` (a dynamic closure whose owning skill's `SKILL.md` names `mstar-roles/references/capability-declarations.json` as its source; the row carries no source). Every direct row is therefore a bounded pack or a tracked exception; a direct row carrying any other value is `taskpack.inventory.untracked`, which is why the retired `drt` value no longer registers an entry. A command-form pack declares its closure in `commands/<name>.md`; a skill-form pack declares it in `skills/<name>/SKILL.md`. No other file lists packs: `lintLoadOrder(skillTexts, registeredPacks)` receives the skill names derived from the registry, and `registeredPackSkills(skillsRoot)` is the only reader.
 
 ### Pack structure
 
@@ -49,7 +49,7 @@ Budgets are UTF-8 bytes (`Buffer.byteLength`), exported as `CLOSURE_LIMITS`: rou
 - `taskpack.closure.malformed|excluded-set|memory-mode|cross-skill` — the grammar, the fixed excluded set, memory outside `direct · coordination`, a path resolving outside `skill=`;
 - `taskpack.card.constraint` — the card carries its Mode's critical tokens before its procedure (`direct · read-only`: `read-only`; `direct · writable`: `dry-run` and `before the first edit`; `direct · verification`: `authorized`; `direct · coordination`: `Communication only`) and an escalation naming `pm` or `/iteration-start`;
 - `taskpack.budget.router|card|reference|files|bytes` — the ceilings above; a scenario overrun reports `taskpack.budget.files` when the file ceiling is exceeded and `taskpack.budget.bytes` for a byte-only overrun, so when both trip the file code wins deterministically;
-- `taskpack.exception.source` — a `tracked exception` row whose skill does not name `capability-declarations.json` as its dynamic closure source.
+- `taskpack.exception.source` — a `tracked exception` row whose owning skill's `SKILL.md` does not name `capability-declarations.json` as its dynamic closure source.
 
 ### Shipped graph edge rule
 
@@ -64,7 +64,7 @@ Also-Read tables, `→` pointers, "Optional by action" lists, `excluded=` segmen
 
 The registered `pack` rows are `/amazing-wish`, `/amazing-audit`, `/amazing-test-audit`, `/amazing-pr-review`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve` and `orche`. `/amazing-wish` is a command-form pack whose card is `skills/mstar-wish/SKILL.md`; `orche` is a skill-form pack whose own `SKILL.md` is the card, with its communication report in `references/report.md` behind the `report` token.
 
-`drt` is the one `tracked exception`: its closure is selected at run time from `mstar-roles/references/capability-declarations.json`, so it ships no `Closure:` line and no bounded file set. The row's declared source is checked by `taskpack.exception.source`; the dynamic selection itself is validated by the role-capability asset checks.
+`drt` is the one `tracked exception`: its closure is selected at run time from `mstar-roles/references/capability-declarations.json`, so it ships no `Closure:` line and no bounded file set. Its owning `skills/drt/SKILL.md` names that source, checked by `taskpack.exception.source`; the dynamic selection itself is validated by the role-capability asset checks.
 
 The migrated direct commands share one command-form shape: the owning skill (`mstar-audit`, `mstar-e2e`, `mstar-coding-behavior`, `mstar-skill-authoring`), `unconditional=references/command-entries/<name>.md`, the fixed excluded set, and one triggered reference per detail page. The card is the self-contained direct entry; lead `SKILL.md` bodies and method references stay out of the unconditional closure.
 
