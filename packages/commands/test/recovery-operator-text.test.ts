@@ -48,3 +48,14 @@ describe("recovery operator text (QC waves)", () => {
     ]);
   });
 });
+
+describe("command.invalid-input cause scoping (QC2 R-001)", () => {
+  test("launch-directory guidance appears only with the cause marker", () => {
+    expect(renderRecovery("command.invalid-input", { launch_directory: true })).toContain("mstar mcp --workspace <path>");
+    // Another command.invalid-input cause carries no marker: no MCP relaunch advice.
+    const other = renderRecovery("command.invalid-input", { diagnostics: [{ path: "plan", message: "bad" }] });
+    expect(other).toBeUndefined();
+    expect(recoveryAction("command.invalid-input", { diagnostics: [] })).toBeUndefined();
+    expect(recoveryArgv("command.invalid-input", { diagnostics: [] })).toBeUndefined();
+  });
+});

@@ -19,11 +19,12 @@ describe("the refusal recovery matrix", () => {
     // would fail at execution time; proving it here names the offending token.
     for (const { code, state } of matrixCases()) {
       // The cause marker is what a shared code is resolved on; the fixture supplies it.
-      const argv = recoveryArgv(code, {
+      const details = {
         workflow_id: "wf-g", plan_id: "plan-g", path: "/repo/wt", repo_root: "/repo",
-        status: state, active_checkout_paths: ["/repo/wt"],
-      });
-      if (recoveryAction(code, { workflow_id: "wf-g", file: "/repo/t.jsonl", status: state } as never) !== undefined) continue;
+        status: state, active_checkout_paths: ["/repo/wt"], launch_directory: true,
+      };
+      const argv = recoveryArgv(code, details);
+      if (recoveryAction(code, { ...details, file: "/repo/t.jsonl" } as never) !== undefined) continue;
       expect(argv, `${code}@${state}`).toBeDefined();
       for (const one of argv!) {
         if (one[0] !== "mstar") continue;
