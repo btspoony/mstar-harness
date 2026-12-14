@@ -676,7 +676,7 @@ async function executeCollaboration(id: string, input: StoreInput, invocation: I
       return ok(id, exported);
     }
     if (verb === "withdraw") {
-      // The engine publishes the receipt itself: create-only, and BEFORE the first removal.
+      // see packages/engine/src/kernel/collaboration-identity.ts (clearSelectorObservation) — the engine publishes the receipt itself, create-only and before the first removal.
       const receiptFile = absoluteFile(required(input.out, "--out"), "--out");
       const receipt = await clearSelectorObservation(context, {
         operator: required(input.operator, "--operator"),

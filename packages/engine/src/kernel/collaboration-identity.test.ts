@@ -1025,7 +1025,7 @@ function readReceipt(out: string): Record<string, unknown> {
   return JSON.parse(readFileSync(out, "utf8")) as Record<string, unknown>;
 }
 
-/** A remote checkout whose cache and v3 binding exist, with the selector then deleted from the origin. */
+/** see docs/specs/architecture/collaboration-authority.md — a remote checkout whose cache and v3 binding exist, with the selector then deleted from the origin. */
 async function withdrawnRemoteCheckout(bare: string, generation = 2): Promise<string> {
   const repo = remoteRepo(bare);
   const location = collaborationLocationOfRepoKey(CANONICAL_REPO_KEY, "remote", { userHome: HOME });
@@ -1043,7 +1043,7 @@ async function withdrawnRemoteCheckout(bare: string, generation = 2): Promise<st
 
 describe("selector observation withdrawal", () => {
   test("the declared cache ceiling is the collaboration ladder's own newest generation", () => {
-    // The identity module restates the ceiling to keep the kernel acyclic; this is its parity pin.
+    // see packages/engine/src/kernel/collaboration-identity.ts (DECLARED_COLLABORATION_SCHEMA_VERSION) — the identity module restates the ceiling to keep the kernel acyclic, and this is its parity pin.
     expect(DECLARED_COLLABORATION_SCHEMA_VERSION).toBe(COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version);
   });
 
@@ -1170,23 +1170,23 @@ describe("selector observation withdrawal", () => {
     expect(receipt.binding).toMatchObject({ state: "retired", storeId: expect.any(String), epoch: 1 });
     expect(receipt.outbox).toEqual({ unsettledIntents: 0, proof: "zero-unsettled" });
     expect(existsSync(join(repo, ".mstar", "collaboration-binding.json"))).toBe(false);
-    // The receipt is published BEFORE the first removal, so the record names the retired file.
+    // see docs/specs/architecture/collaboration-authority.md — the receipt is published before the first removal, so the record names the retired file.
     expect(readReceipt(out)).toMatchObject({
       binding: { state: "retired" },
       removes: [join(repo, ".mstar", "collaboration-binding.json")],
     });
     expect(receipt.removes).toEqual([join(repo, ".mstar", "collaboration-binding.json")]);
-    // The fence is gone: the operator declares local collaboration and resolves without it.
+    // see docs/specs/architecture/collaboration-authority.md — the fence is gone, so the operator declares local collaboration and resolves without it.
     writeFileSync(join(repo, ".mstarc"), "[collaboration]\nmode=local\n");
     expect(resolveAt(repo).mode).toBe("local");
   });
 
   test("a malformed or foreign binding fails closed instead of being read as no remote binding", async () => {
-    // A withdrawal reads the binding only once the origin is proven absent, so every case below
-    // must face a confirmed-absent origin; otherwise the found-state refusal masks the binding.
+    // see docs/specs/architecture/collaboration-authority.md — a withdrawal reads the binding only once the origin is proven
+    // absent, so every case below faces a confirmed-absent origin; otherwise the found-state refusal masks the binding.
     const absentOrigin = makeSelectorOrigin();
     const cases: readonly (Record<string, unknown> | string)[] = [
-      // every field readCollaborationBinding accepts, one at a time
+      // see packages/engine/src/kernel/collaboration-store.ts (readCollaborationBinding) — every field that contract accepts, one at a time
       { version: 3, state: "active", repoKey: CANONICAL_REPO_KEY, mode: "remote", selectorCommit: "c".repeat(40), generation: 0, storeId: "s", epoch: 1 },
       { version: 3, state: "active", repoKey: CANONICAL_REPO_KEY, mode: "remote", selectorCommit: "not-a-commit", generation: 2, storeId: "s", epoch: 1 },
       { version: 3, state: "claimed", repoKey: CANONICAL_REPO_KEY, mode: "remote", selectorCommit: "c".repeat(40), generation: 2, storeId: "s", epoch: 1 },
@@ -1195,7 +1195,7 @@ describe("selector observation withdrawal", () => {
       { version: 4, state: "active", repoKey: CANONICAL_REPO_KEY, mode: "remote", selectorCommit: "c".repeat(40), generation: 2, storeId: "s", epoch: 1 },
       { version: 3, state: "active", repoKey: "github.com/other/repo", mode: "remote", selectorCommit: "c".repeat(40), generation: 2, storeId: "s", epoch: 1 },
       { version: 3, state: "active", repoKey: CANONICAL_REPO_KEY, mode: "remote", selectorCommit: "c".repeat(40), generation: 2, storeId: "s", epoch: 0 },
-      // unreadable JSON is the same unproven binding, not a missing one
+      // see packages/engine/src/kernel/collaboration-store.ts (readCollaborationBinding) — unreadable JSON is the same unproven binding, not a missing one
       "{not json",
     ];
     for (const body of cases) {
@@ -1211,7 +1211,7 @@ describe("selector observation withdrawal", () => {
         (error: unknown) => error,
       );
       const failure = refused as CollaborationIdentityError;
-      // The BINDING is the named cause — never the found-state refusal this test exists to exclude.
+      // see docs/specs/architecture/collaboration-authority.md — the binding is the named cause, never the found-state refusal this test exists to exclude.
       expect(failure.code).toBe("collaboration.withdrawal-refused");
       expect(failure.message).toContain("collaboration binding");
       expect(failure.message).not.toContain("still publishes");
@@ -1226,17 +1226,17 @@ describe("selector observation withdrawal", () => {
     const dbPath = collaborationLocationOfRepoKey(CANONICAL_REPO_KEY, "remote", { userHome: HOME }).dbPath;
 
     const damaged: readonly ((db: DatabaseSync) => void)[] = [
-      // a store that never reached the outbox schema: the table is absent, so nothing may be read as zero
+      // see packages/engine/src/kernel/collaboration-identity.ts (CACHE_OUTBOX_SCHEMA_VERSION) — a store below that schema has no outbox table, so nothing may be read as zero
       (db) => db.exec("drop table remote_outbox_receipts; drop table remote_outbox; delete from schema_version where version >= 3"),
-      // a generation written by a newer build
+      // see packages/engine/src/kernel/collaboration-identity.ts (DECLARED_COLLABORATION_SCHEMA_VERSION) — a generation written by a newer build than this one declares
       (db) => db.prepare("insert into schema_version(version, name, checksum, applied_at) values (99, 'future', ?, ?)").run("e".repeat(64), "2026-12-14T00:00:00.000Z"),
-      // an outbox whose rows cannot be read
+      // see packages/engine/src/kernel/collaboration-identity.ts (unsettledOutboxIntents) — an outbox whose rows cannot be read
       (db) => db.exec("drop table remote_outbox"),
-      // a meta singleton this build cannot read: the lane identity itself is unprovable
+      // see packages/engine/src/kernel/collaboration-store.ts (readCollaborationAuthority) — a meta singleton this build cannot read leaves the lane identity itself unprovable
       (db) => db.exec("drop table collaboration_meta"),
     ];
     for (const damage of damaged) {
-      // Each case owns its own origin and cache: the repository key, not the origin, names the lane.
+      // see packages/engine/src/kernel/collaboration-identity.ts (collaborationLocationOfRepoKey) — each case owns its own origin and cache, because the repository key rather than the origin names the lane.
       for (const suffix of ["", "-wal", "-shm"]) rmSync(`${dbPath}${suffix}`, { force: true });
       const origin = makeSelectorOrigin();
       origin.publish(selectorPayload({ generation: 2 }));
@@ -1259,7 +1259,7 @@ describe("selector observation withdrawal", () => {
       expect(existsSync(join(repo, ".mstar", "collaboration-binding.json"))).toBe(true);
       expect(existsSync(out)).toBe(false);
     }
-    // The damaged bytes are this test's own; the shared lane must not leak them into later cases.
+    // see packages/engine/src/kernel/collaboration-identity.ts (collaborationLocationOfRepoKey) — the damaged bytes are this test's own, so the shared lane must not leak them into later cases.
     for (const suffix of ["", "-wal", "-shm"]) rmSync(`${dbPath}${suffix}`, { force: true });
   });
 

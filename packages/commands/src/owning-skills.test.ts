@@ -65,7 +65,7 @@ describe("owning-skill table", () => {
     expect(owningSkillFor("store.collaboration.remote.outbox-dispatch")).toBe("mstar-remote-collaboration");
     expect(owningSkillFor("store.collaboration.remote.status")).toBe("mstar-remote-collaboration");
     expect(owningSkillFor("store.collaboration.adopt")).toBe("mstar-conventions");
-    // Leaving remote collaboration is that skill's documented exit procedure.
+    // see skills/mstar-remote-collaboration/SKILL.md — leaving remote collaboration is that skill's documented exit procedure.
     expect(owningSkillFor("store.collaboration.withdraw")).toBe("mstar-remote-collaboration");
     // A family default still covers a verb without its own override.
     expect(owningSkillFor("lint")).toBe("mstar-skill-authoring");
