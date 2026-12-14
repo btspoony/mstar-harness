@@ -8,7 +8,7 @@ This page describes the current standalone direct-entry task-pack contract and i
 
 ### Registry
 
-`skills/mstar-harness-core/references/entry-inventory.md` § Entry inventory is the one registry. Its `Closure` column holds `lead` (lifecycle entry, no pack), `pack` (a bounded direct task pack that declares its own `Closure:` line), `tracked exception` (a dynamic closure whose declared source is `mstar-roles/references/capability-declarations.json`) or, transiently until Task 3 migrates the writable command rows, `drt`. A command-form pack declares its closure in `commands/<name>.md`; a skill-form pack declares it in `skills/<name>/SKILL.md`. No other file lists packs: `lintLoadOrder(skillTexts, registeredPacks)` receives the skill names derived from the registry, and `registeredPackSkills(skillsRoot)` is the only reader.
+`skills/mstar-harness-core/references/entry-inventory.md` § Entry inventory is the one registry. Its `Closure` column holds `lead` (lifecycle entry, no pack), `pack` (a bounded direct task pack that declares its own `Closure:` line) or `tracked exception` (a dynamic closure whose declared source is `mstar-roles/references/capability-declarations.json`). Every direct row is therefore a bounded pack or a tracked exception; a direct row carrying any other value is `taskpack.inventory.untracked`, which is why the retired `drt` value no longer registers an entry. A command-form pack declares its closure in `commands/<name>.md`; a skill-form pack declares it in `skills/<name>/SKILL.md`. No other file lists packs: `lintLoadOrder(skillTexts, registeredPacks)` receives the skill names derived from the registry, and `registeredPackSkills(skillsRoot)` is the only reader.
 
 ### Pack structure
 
@@ -45,7 +45,7 @@ No separate Boot chain or prose load instruction may bypass this declaration. Cl
 
 Budgets are UTF-8 bytes (`Buffer.byteLength`), exported as `CLOSURE_LIMITS`: router ≤ 1,024; task card ≤ 3,072; each reference ≤ 4,096; unconditional closure (router + card) ≤ 2 files and ≤ 4,096 bytes; every scenario closure (router + card + the references one trigger token opens) ≤ 4 files and ≤ 12,288 bytes. `lintTaskPacks` is pure over texts (`inventory`, `commands`, `skills`, `files`) and reports:
 
-- `taskpack.inventory.missing|stale|duplicate|malformed` — a Closure-bearing file without a `pack` row, a `pack` row without its declaration, two rows or two closure lines (including a card copy that differs from its router), an unknown `Closure` value;
+- `taskpack.inventory.missing|stale|duplicate|malformed|untracked` — a Closure-bearing file without a `pack` row, a `pack` row without its declaration, two rows or two closure lines (including a card copy that differs from its router), a `Closure` value outside the registry vocabulary, a direct row that is neither `pack` nor `tracked exception`;
 - `taskpack.closure.malformed|excluded-set|memory-mode|cross-skill` — the grammar, the fixed excluded set, memory outside `direct · coordination`, a path resolving outside `skill=`;
 - `taskpack.card.constraint` — the card carries its Mode's critical tokens before its procedure (`direct · read-only`: `read-only`; `direct · writable`: `dry-run` and `before the first edit`; `direct · verification`: `authorized`; `direct · coordination`: `Communication only`) and an escalation naming `pm` or `/iteration-start`;
 - `taskpack.budget.router|card|reference|files|bytes` — the ceilings above;
@@ -62,9 +62,11 @@ Also-Read tables, `→` pointers, "Optional by action" lists, `excluded=` segmen
 
 ### Registered packs
 
-The registered `pack` rows are `/amazing-wish`, `/amazing-audit`, `/amazing-test-audit`, `/amazing-pr-review`, `/amazing-e2e-check` and `orche`; `drt` is the tracked exception and Task 3 migrates the remaining writable command rows. `/amazing-wish` is a command-form pack whose card is `skills/mstar-wish/SKILL.md`; `orche` is a skill-form pack whose own `SKILL.md` is the card, with its communication report in `references/report.md` behind the `report` token.
+The registered `pack` rows are `/amazing-wish`, `/amazing-audit`, `/amazing-test-audit`, `/amazing-pr-review`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve` and `orche`. `/amazing-wish` is a command-form pack whose card is `skills/mstar-wish/SKILL.md`; `orche` is a skill-form pack whose own `SKILL.md` is the card, with its communication report in `references/report.md` behind the `report` token.
 
-The four migrated direct commands share one command-form shape: `skill=mstar-audit` (the first three) or `skill=mstar-e2e`, `unconditional=references/command-entries/<name>.md`, the fixed excluded set, and one triggered reference per detail page. The card is the self-contained direct entry; lead `SKILL.md` bodies and method references stay out of the unconditional closure.
+`drt` is the one `tracked exception`: its closure is selected at run time from `mstar-roles/references/capability-declarations.json`, so it ships no `Closure:` line and no bounded file set. The row's declared source is checked by `taskpack.exception.source`; the dynamic selection itself is validated by the role-capability asset checks.
+
+The migrated direct commands share one command-form shape: the owning skill (`mstar-audit`, `mstar-e2e`, `mstar-coding-behavior`, `mstar-skill-authoring`), `unconditional=references/command-entries/<name>.md`, the fixed excluded set, and one triggered reference per detail page. The card is the self-contained direct entry; lead `SKILL.md` bodies and method references stay out of the unconditional closure.
 
 | Pack | Unconditional card | Triggered reference page |
 | --- | --- | --- |
@@ -72,8 +74,11 @@ The four migrated direct commands share one command-form shape: `skill=mstar-aud
 | `/amazing-test-audit` | `skills/mstar-audit/references/command-entries/amazing-test-audit.md` | `references/direct/codebase-audit.md` (`scope`), `finding-format.md` (`report`), `test-audit.md` (`method`) |
 | `/amazing-pr-review` | `skills/mstar-audit/references/command-entries/amazing-pr-review.md` | `references/direct/finding-format.md` (`report`), `pr-review.md` (`method`) |
 | `/amazing-e2e-check` | `skills/mstar-e2e/references/command-entries/amazing-e2e-check.md` | `references/direct/verification.md` (`method`), `references/report-template.md` (`report`) |
+| `/codebase-comment-cleanup` | `skills/mstar-coding-behavior/references/command-entries/codebase-comment-cleanup.md` | `references/direct/comment-cleanup.md` (`classify`) |
+| `/codebase-arch-governance` | `skills/mstar-coding-behavior/references/command-entries/codebase-arch-governance.md` | `references/direct/architecture-governance.md` (`batch`) |
+| `/codebase-skills-improve` | `skills/mstar-skill-authoring/references/command-entries/codebase-skills-improve.md` | `references/direct/agent-text-ablation.md` (`method`) |
 
-The scenario rows pin which token opens which page; a token never opens a page from another pack. `/amazing-pr-review`'s card keeps the never-posts-a-GitHub-Review boundary and stops `default`/`deep` requests at the lead route; `/amazing-e2e-check`'s card keeps explicit-scenario authorization before any run.
+The scenario rows pin which token opens which page; a token never opens a page from another pack. `/amazing-pr-review`'s card keeps the never-posts-a-GitHub-Review boundary and stops `default`/`deep` requests at the lead route; `/amazing-e2e-check`'s card keeps explicit-scenario authorization before any run. The three writable cards keep `dry-run` as a no-write exit, publish the AC list before the first edit, and forbid issue capture, lifecycle rows, plan files and merges inside the pack — a capture need stops that item and hands off to the lead.
 
 #### `/amazing-wish`
 
@@ -118,9 +123,10 @@ The task-pack direction and its rejected alternatives are recorded in [the zero-
 | Concern | Location |
 | --- | --- |
 | `/amazing-wish` router | `commands/amazing-wish.md` |
-| Migrated direct routers | `commands/amazing-audit.md`, `commands/amazing-test-audit.md`, `commands/amazing-pr-review.md`, `commands/amazing-e2e-check.md` |
-| Migrated direct cards | `skills/mstar-audit/references/command-entries/`, `skills/mstar-e2e/references/command-entries/` |
-| Migrated direct detail | `skills/mstar-audit/references/direct/`, `skills/mstar-e2e/references/direct/` |
+| Migrated direct routers | `commands/amazing-audit.md`, `commands/amazing-test-audit.md`, `commands/amazing-pr-review.md`, `commands/amazing-e2e-check.md`, `commands/codebase-comment-cleanup.md`, `commands/codebase-arch-governance.md`, `commands/codebase-skills-improve.md` |
+| Migrated direct cards | `skills/mstar-audit/references/command-entries/`, `skills/mstar-e2e/references/command-entries/`, `skills/mstar-coding-behavior/references/command-entries/`, `skills/mstar-skill-authoring/references/command-entries/` |
+| Migrated direct detail | `skills/mstar-audit/references/direct/`, `skills/mstar-e2e/references/direct/`, `skills/mstar-coding-behavior/references/direct/`, `skills/mstar-skill-authoring/references/direct/` |
+| Tracked exception | `skills/drt/SKILL.md`, registered in the entry inventory |
 | Task card and method | `skills/mstar-wish/SKILL.md` |
 | Argument/read-only/escalation detail | `skills/mstar-wish/references/command-entries/amazing-wish.md` |
 | Reusable prompt detail | `skills/mstar-wish/references/wish-prompt.md` |

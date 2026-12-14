@@ -1,6 +1,6 @@
 # Entry inventory
 
-The entry's own `## Entry` block is authoritative for Mode and View; this inventory is the discovery list and the one registry of loading closures. `Closure` is `lead`, `pack` (a bounded direct task pack declares its own `Closure:` line), `tracked exception` (a dynamic closure with its declared source), or `drt` (a transient value for the command rows Task 3 migrates — no `drt` value survives that task).
+The entry's own `## Entry` block is authoritative for Mode and View; this inventory is the discovery list and the one registry of loading closures. `Closure` is `lead`, `pack` (a bounded direct task pack declares its own `Closure:` line), or `tracked exception` (a dynamic closure with its declared source). A direct row carrying any other value is `taskpack.inventory.untracked`.
 
 | Entry | Mode | View | Closure |
 |-------|------|------|---------|
@@ -13,6 +13,6 @@ The entry's own `## Entry` block is authoritative for Mode and View; this invent
 | `/amazing-wish` (standalone pack) | `direct · read-only` | `none` | `pack` |
 | `orche` skill (standalone pack) | `direct · coordination` | `none` | `pack` |
 | `/amazing-e2e-check` | `direct · verification` | `ops-engineer` | `pack` |
-| `/codebase-comment-cleanup` | `direct · writable` | `fullstack-dev` | `drt` |
-| `/codebase-arch-governance` | `direct · writable` | `fullstack-dev` | `drt` |
-| `/codebase-skills-improve` | `direct · writable` | `prompt-engineer` | `drt` |
+| `/codebase-comment-cleanup` | `direct · writable` | `fullstack-dev` | `pack` |
+| `/codebase-arch-governance` | `direct · writable` | `fullstack-dev` | `pack` |
+| `/codebase-skills-improve` | `direct · writable` | `prompt-engineer` | `pack` |

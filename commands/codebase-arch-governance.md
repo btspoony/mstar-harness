@@ -7,9 +7,9 @@ input: "[path|subsystem] [dry-run] [rounds N]"
 
 ## Entry
 
-- Work mode: `direct · writable`
-- View: `fullstack-dev`
-- Boot: `drt` direct protocol (preset `direct`) → bind `fullstack-dev` with `repo-write` → `mstar-coding-behavior` command entry; no lifecycle core, role hub or host reference.
-- Exit: AC evidence report
+- Mode: `direct · writable`; View: `fullstack-dev`; Exit: AC evidence report.
+- Authority: one closed batch per round inside the requested `path|subsystem`; no merge, destructive migration, plan file or workflow row.
+- Escalation: a product or architecture decision, or multi-plan work, stops and hands off to the `pm` skill or `/iteration-start`.
+- Closure: `skill=mstar-coding-behavior; unconditional=references/command-entries/codebase-arch-governance.md; excluded=mstar-harness-core+mstar-roles+mstar-host; references/direct/architecture-governance.md=batch`
 
-Procedure → skill `mstar-coding-behavior` → `command-entries/codebase-arch-governance`; fallback: read `skills/mstar-coding-behavior/references/command-entries/codebase-arch-governance.md` from the installed plugin/repo.
+The Closure line is the only loading instruction.

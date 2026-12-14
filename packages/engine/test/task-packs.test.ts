@@ -27,8 +27,8 @@ const INVENTORY = [
   "| Entry | Mode | View | Closure |",
   "|-------|------|------|---------|",
   "| `pm` skill | `lead` | `project-manager` | `lead` |",
+  "| `/iteration-start`, `/iteration-drive` | `lead` | `project-manager` | `lead` |",
   "| `/amazing-wish` (standalone pack) | `direct · read-only` | `none` | `pack` |",
-  "| `/amazing-audit` | `direct · read-only` | `code-reviewer` | `drt` |",
   "",
 ].join("\n");
 
@@ -119,23 +119,25 @@ describe("entry inventory", () => {
     expect(violations).toEqual([]);
     expect(rows.map((row) => `${row.form}:${row.name}=${row.closure}`)).toEqual([
       "skill:pm=lead",
+      "command:iteration-start=lead",
+      "command:iteration-drive=lead",
       "command:amazing-wish=pack",
-      "command:amazing-audit=drt",
     ]);
     const extras = `${INVENTORY}| \`orche\` skill (standalone pack) | \`direct · coordination\` | \`none\` | \`pack\` |\n| \`drt\` skill | routed direct | bound View | \`tracked exception\` |\n`;
     expect(parseEntryInventory(extras).rows.map((row) => `${row.form}:${row.name}=${row.closure}`)).toEqual([
       "skill:pm=lead",
+      "command:iteration-start=lead",
+      "command:iteration-drive=lead",
       "command:amazing-wish=pack",
-      "command:amazing-audit=drt",
       "skill:orche=pack",
       "skill:drt=tracked exception",
     ]);
   });
 
   test("an unknown Closure value is malformed, a repeated entry is a duplicate", () => {
-    const unknown = INVENTORY.replace("| `drt` |", "| `sometimes` |");
+    const unknown = INVENTORY.replace("| `project-manager` | `lead` |", "| `project-manager` | `sometimes` |");
     expect(parseEntryInventory(unknown).violations.map((v) => v.code)).toContain("taskpack.inventory.malformed");
-    const repeated = `${INVENTORY}| \`/amazing-audit\` | \`direct · read-only\` | \`code-reviewer\` | \`drt\` |\n`;
+    const repeated = `${INVENTORY}| \`/amazing-wish\` | \`direct · read-only\` | \`none\` | \`pack\` |\n`;
     expect(parseEntryInventory(repeated).violations.map((v) => v.code)).toContain("taskpack.inventory.duplicate");
   });
 });
@@ -146,15 +148,12 @@ describe("registration gates", () => {
   });
 
   test("a Closure-bearing router without a pack row is missing", () => {
-    const inventory = INVENTORY.replace("| `pack` |", "| `drt` |");
+    const inventory = INVENTORY.replace("| `pack` |", "| `lead` |");
     expect(codes({ inventory })).toContain("taskpack.inventory.missing");
   });
 
   test("a pack row whose router declares no Closure is stale", () => {
-    const inventory = INVENTORY.replace(
-      "| `/amazing-audit` | `direct · read-only` | `code-reviewer` | `drt` |",
-      "| `/amazing-audit` | `direct · read-only` | `code-reviewer` | `drt` |\n| `/amazing-test-audit` | `direct · read-only` | `code-reviewer` | `pack` |",
-    );
+    const inventory = `${INVENTORY}| \`/amazing-test-audit\` | \`direct · read-only\` | \`code-reviewer\` | \`pack\` |\n`;
     expect(codes({ inventory })).toContain("taskpack.inventory.stale");
   });
 
@@ -169,12 +168,28 @@ describe("registration gates", () => {
     expect(codes({ skills: { "mstar-wish": card }, files })).toContain("taskpack.inventory.duplicate");
   });
 
+  // The retired `drt` value is a direct row that is neither `pack` nor `tracked
+  // exception`: Task 3 closes the registry, so no row may carry it.
+  test("a direct row carrying the retired drt value is untracked", () => {
+    const retired = `${INVENTORY}| \`/codebase-comment-cleanup\` | \`direct · writable\` | \`fullstack-dev\` | \`drt\` |\n`;
+    expect(codes({ inventory: retired })).toContain("taskpack.inventory.untracked");
+    const shipped = `${INVENTORY}| \`/codebase-comment-cleanup\` | \`direct · writable\` | \`fullstack-dev\` | \`pack\` |\n`;
+    expect(codes({ inventory: shipped })).not.toContain("taskpack.inventory.untracked");
+  });
+
   test("a tracked exception without the dynamic source string fails", () => {
     const inventory = `${INVENTORY}| \`drt\` skill | routed direct | bound View | \`tracked exception\` |\n`;
     const skills = { "mstar-wish": CLEAN_CARD, drt: "---\nname: drt\n---\n# drt\n\nNo source named.\n" };
     expect(codes({ inventory, skills })).toContain("taskpack.exception.source");
     const sourced = { ...skills, drt: "Select from `mstar-roles/references/capability-declarations.json`.\n" };
     expect(codes({ inventory, skills: sourced })).not.toContain("taskpack.exception.source");
+  });
+
+  test("a tracked exception declares no Closure line", () => {
+    const inventory = `${INVENTORY}| \`drt\` skill | routed direct | bound View | \`tracked exception\` |\n`;
+    const exception = "---\nname: drt\n---\n# drt\n\n## Entry\n\nSelect from `mstar-roles/references/capability-declarations.json`.\n";
+    expect(codes({ inventory, skills: { "mstar-wish": CLEAN_CARD, drt: exception } })).not.toContain("taskpack.exception.source");
+    expect(parseClosure(exception, "skills/drt/SKILL.md").closure).toBeNull();
   });
 });
 

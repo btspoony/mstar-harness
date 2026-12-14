@@ -52,8 +52,8 @@ export const CLOSURE_LIMITS = {
 /** The fixed excluded set, in order (entry-contract \u00a7 Standalone task-pack boot). */
 const EXCLUDED_ORDER = ["mstar-harness-core", "mstar-roles", "mstar-host"] as const;
 
-/** Closure column values. `drt` is transient for the entries Tasks 2\u20133 migrate;
- * `tracked exception` is the owner-confirmed dynamic-closure disposition. */
+/** Closure column values. `tracked exception` is the owner-confirmed dynamic
+ * closure; `drt` is retained only so the parser can name it as untracked. */
 const CLOSURE_VALUES: readonly string[] = ["lead", "pack", "tracked exception", "drt"];
 
 const TOKEN_RE = /^[a-z0-9-]+$/;
@@ -148,6 +148,16 @@ export function parseEntryInventory(text: string): { rows: EntryInventoryRow[]; 
         continue;
       }
       seen.set(key, label);
+      if (closure === "drt") {
+        violations.push(
+          violation(
+            "medium",
+            "taskpack.inventory.untracked",
+            `entry inventory registers "${label}" as drt \u2014 every direct row is a bounded pack or a tracked exception`,
+            "declare the row's Closure line and register it as pack, or name its dynamic closure source as tracked exception",
+          ),
+        );
+      }
       rows.push({ label, form: parsed.form, name: parsed.name, closure });
     }
   }
@@ -345,8 +355,9 @@ type Pack = {
 
 /**
  * Registry-driven task-pack gate (AC-1, AC-2, AC-5):
- * - `taskpack.inventory.missing|stale|duplicate|malformed` \u2014 the registry and
- *   the shipped closure declarations agree;
+ * - `taskpack.inventory.missing|stale|duplicate|malformed|untracked` \u2014 the
+ *   registry and the shipped closure declarations agree, and every direct row
+ *   is a `pack` or a `tracked exception`;
  * - `taskpack.closure.malformed|excluded-set|memory-mode|cross-skill` \u2014 the
  *   grammar, the fixed excluded set, memory only for coordination, and every
  *   declared path inside its owning skill;

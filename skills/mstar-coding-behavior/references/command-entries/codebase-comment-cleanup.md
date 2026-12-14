@@ -1,13 +1,24 @@
-# `codebase-comment-cleanup` command entry
+# `codebase-comment-cleanup` direct card
 
-The method remains in `mstar-coding-behavior/references/comment-cleanup.md`.
+## Entry
 
-Input: `[path|subsystem] [dry-run]`. A `path|subsystem` narrows the pass; no token means the whole codebase. `dry-run` publishes the triage report and optional measured baseline, then stops with no edits, issue/ADR writes or claimed net change.
+- Mode: `direct · writable`; View: `fullstack-dev`; one seat, no second seat.
+- Authority: comment lines inside the requested `path|subsystem`, plus the ADR those comments point at; no issue capture, merge, plan file or workflow row.
+- Dry-run: `dry-run` publishes the triage report and optional measured baseline, writes no edit and claims no net change.
+- Gate: publish the AC list before the first edit — every deletion justified by one class, every Excuse captured before its comment falls, every Decision Record homed in its ADR, the closing `unclassified-comment net change` measured.
+- Escalation: issue capture, a pending decision, or multi-plan work stops that item and hands off to the `pm` skill or `/iteration-start`.
+- Exit: `AC | Evidence | Result` table with the per-root net change.
+- Constraints: never delete a comment whose unique information has no home at HEAD; never edit an `@generated` block; a failed capture keeps the comment; one bounded batch per pass; the changed-lines ratchet is the gate and no corpus floor is asserted.
 
-Otherwise publish the AC list before the first edit: every deletion justified by one of the four classes; every Excuse captured before its comment is deleted; every Decision Record has its ADR before deletion; the closing `unclassified-comment net change` is measured. Work in bounded batches; relabeling alone is not cleanup.
+## Inputs and triggers
 
-Close-out reports the before/after `unclassified-comment net change` per canonical code root and summed, each with command and commit, plus the count of newly added declared-prefix lines (which must be zero), then the `AC | Evidence | Result` table. No plan file, workflow row or Done is written.
+- Input `[path|subsystem] [dry-run]`: a scope token narrows the batch; no token means the whole codebase; `dry-run` is the read-only exit above.
+- Invoking the command authorizes the comment edits its scope names — never issue capture, merge, plan rows or a destructive rewrite.
+- Open `classify` (`references/direct/comment-cleanup.md`) before the first class decision, for the four classes, the tie-break, the anchor rule and the order of operations.
 
-## Direct stop path
+## Workflow
 
-A direct writable unit cannot capture collaboration issues or load lifecycle core. When a branch's mandatory preservation needs capture, keep the comment and its evidence, stop that item, and return a capture handoff for the caller/lead (path:line, reason, proposed issue text); lead capture is unchanged and may proceed.
+1. Record the whole-tree `unclassified comments: <n>` baseline per code root with the canonical lint commands on this checkout.
+2. Read and classify every comment in scope, keeping the information-preservation check ahead of any class match.
+3. Write the home first — ADR or issue handoff — then delete, correct only where the contract moved and the code is right.
+4. Verify the changed lines clean with the ratchet, then re-measure and report the per-root net change.

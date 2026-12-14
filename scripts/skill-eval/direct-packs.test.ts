@@ -152,8 +152,123 @@ const MIGRATED_PACKS: MigratedPack[] = [
   },
 ];
 
+type WritablePack = {
+  pack: string;
+  skill: string;
+  card: string;
+  reference: string;
+  token: string;
+};
+
+const WRITABLE_PACKS: WritablePack[] = [
+  {
+    pack: "codebase-comment-cleanup",
+    skill: "mstar-coding-behavior",
+    card: "references/command-entries/codebase-comment-cleanup.md",
+    reference: "references/direct/comment-cleanup.md",
+    token: "classify",
+  },
+  {
+    pack: "codebase-arch-governance",
+    skill: "mstar-coding-behavior",
+    card: "references/command-entries/codebase-arch-governance.md",
+    reference: "references/direct/architecture-governance.md",
+    token: "batch",
+  },
+  {
+    pack: "codebase-skills-improve",
+    skill: "mstar-skill-authoring",
+    card: "references/command-entries/codebase-skills-improve.md",
+    reference: "references/direct/agent-text-ablation.md",
+    token: "method",
+  },
+];
+
 const PROCEDURE_HEADING = /^##\s+[^\r\n]*(?:workflow|procedure|method|steps|protocol)[^\r\n]*$/im;
 const FORBIDDEN_PACK_NAMES = ["drt", "mstar-harness-core", "mstar-roles", "mstar-host"];
+
+describe("migrated writable direct packs", () => {
+  const corpus = readShippedPackCorpus(SKILLS_ROOT);
+
+  test("each router declares its closure and its card states the writable gate before the procedure", () => {
+    for (const pack of WRITABLE_PACKS) {
+      const routerPath = `commands/${pack.pack}.md`;
+      const router = corpus.commands[routerPath];
+      expect(router, routerPath).toBeDefined();
+      expect(router).not.toMatch(/^\s*-\s*Boot:/m);
+      expect(router).toContain("Closure:");
+      const parsed = parseClosure(router ?? "", routerPath);
+      expect(parsed.violations, routerPath).toEqual([]);
+      expect(parsed.closure?.skill).toBe(pack.skill);
+      expect(parsed.closure?.unconditional).toBe(pack.card);
+      expect(parsed.closure?.excluded).toEqual(["mstar-harness-core", "mstar-roles", "mstar-host"]);
+      expect(parsed.closure?.references).toEqual([{ path: pack.reference, tokens: [pack.token] }]);
+
+      const cardPath = `skills/${pack.skill}/${pack.card}`;
+      const card = corpus.files[cardPath] ?? "";
+      expect(card, cardPath).not.toBe("");
+      expect(card).toMatch(/^\s*-\s*Mode:\s*`direct \u00b7 writable`/m);
+      const procedureAt = card.search(PROCEDURE_HEADING);
+      expect(procedureAt, `${pack.pack} procedure heading`).toBeGreaterThan(-1);
+      for (const token of ["dry-run", "before the first edit"]) {
+        const at = card.toLowerCase().indexOf(token);
+        expect(at, `${pack.pack} states ${token}`).toBeGreaterThan(-1);
+        expect(at, `${pack.pack} states ${token} before its procedure`).toBeLessThan(procedureAt);
+      }
+      expect(card, `${pack.pack} names its token`).toContain(`\`${pack.token}\``);
+      expect(card, pack.pack).toMatch(/\bpm\b|\/iteration-start/);
+      const reference = corpus.files[`skills/${pack.skill}/${pack.reference}`] ?? "";
+      expect(reference, `${pack.pack} reference`).not.toBe("");
+      expect(Buffer.byteLength(card), pack.pack).toBeLessThanOrEqual(CLOSURE_LIMITS.card);
+      expect(Buffer.byteLength(reference), pack.pack).toBeLessThanOrEqual(CLOSURE_LIMITS.reference);
+      expect(Buffer.byteLength(router ?? "") + Buffer.byteLength(card), pack.pack).toBeLessThanOrEqual(
+        CLOSURE_LIMITS.unconditionalBytes,
+      );
+      expect(
+        Buffer.byteLength(router ?? "") + Buffer.byteLength(card) + Buffer.byteLength(reference),
+        pack.pack,
+      ).toBeLessThanOrEqual(CLOSURE_LIMITS.scenarioBytes);
+    }
+  });
+
+  test("no writable pack file names an excluded skill, drt, or a Boot chain", () => {
+    for (const pack of WRITABLE_PACKS) {
+      const paths = [
+        `commands/${pack.pack}.md`,
+        `skills/${pack.skill}/${pack.card}`,
+        `skills/${pack.skill}/${pack.reference}`,
+      ];
+      for (const path of paths) {
+        const text = corpus.commands[path] ?? corpus.files[path] ?? "";
+        expect(text.length, path).toBeGreaterThan(0);
+        const checked = text.replace(/excluded=mstar-harness-core\+mstar-roles\+mstar-host/g, "");
+        for (const name of FORBIDDEN_PACK_NAMES) {
+          expect(new RegExp(`\\b${name}\\b`).test(checked), `${path} names ${name}`).toBe(false);
+        }
+        expect(checked, path).not.toMatch(/^\s*-\s*Boot:/m);
+      }
+    }
+  });
+
+  test("each writable card keeps its dry-run, AC-before-edit and forbidden-action boundary", () => {
+    for (const pack of WRITABLE_PACKS) {
+      const card = corpus.files[`skills/${pack.skill}/${pack.card}`] ?? "";
+      expect(card, pack.pack).toMatch(/dry-run[^\n]*\b(?:no edit|writes nothing|stop)/i);
+      expect(card, pack.pack).toMatch(/(?:no|never)[^\n]*\b(?:issue capture|issue|merge|plan file|workflow row)/i);
+      expect(card, pack.pack).toMatch(/\bAC\b/);
+    }
+  });
+
+  test("each writable reference opens only on its declared token and stays inside its skill", () => {
+    for (const pack of WRITABLE_PACKS) {
+      const card = corpus.files[`skills/${pack.skill}/${pack.card}`] ?? "";
+      const opening = card.match(new RegExp("`" + pack.token + "`[^\\n]*", "g")) ?? [];
+      expect(opening.length, pack.pack).toBeGreaterThan(0);
+      const router = corpus.commands[`commands/${pack.pack}.md`] ?? "";
+      expect(router, pack.pack).toContain(`${pack.reference}=${pack.token}`);
+    }
+  });
+});
 
 describe("migrated read-only and verification direct packs", () => {
   const corpus = readShippedPackCorpus(SKILLS_ROOT);
