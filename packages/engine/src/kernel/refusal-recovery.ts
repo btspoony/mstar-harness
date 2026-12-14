@@ -52,6 +52,7 @@ export const RECOVERY_INTENTS = [
   "ledger.coverage-recover",
   "sdd.check-context",
   "env.run-origin",
+  "store.fresh-init",
   "sdd.resume-ledger",
   "sdd.settle-operation",
   "review.run-range",
@@ -296,7 +297,7 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // A store written by a build whose schema this one does not compile: the
   // refused store stays untouched and work continues on a fresh execution store.
   // see packages/engine/src/kernel/store-db.ts (validateAppliedMigrations)
-  sharedGuard("store.schema-unsupported", "packages/engine/src/kernel/store-db.ts", "store-schema", "store.initialize"),
+  sharedGuard("store.schema-unsupported", "packages/engine/src/kernel/store-db.ts", "store-schema", "store.fresh-init"),
   // A discard (and the public cleanup that maps to it) on a lifecycle that has
   // not reached a terminal status: finish the lifecycle first, then retry.
   // see packages/engine/src/domains/workflow/execution-discard.ts (discardRefusal)

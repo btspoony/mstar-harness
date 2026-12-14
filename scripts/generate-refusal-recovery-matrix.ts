@@ -24,9 +24,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, sy
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ensureCollaborationAuthority, mutateExecutionWorkflow } from "../packages/engine/src/application/index.js";
-import { DatabaseSync } from "node:sqlite";
 import {
-  initializeStore, initializeStoreFixtureWithSchema, MIGRATIONS, storeDbPath, type ExecutionToken, type StoreContext,
+  initializeStore, initializeStoreFixtureWithSchema, MIGRATIONS, type ExecutionToken, type StoreContext,
 } from "../packages/engine/src/kernel/index.js";
 import { bindExecutionSession, createExecutionWorkflow, readExecutionState } from "../packages/engine/src/domains/workflow/index.js";
 import { REFUSAL_RECOVERIES, recoveryFor } from "../packages/engine/src/kernel/refusal-recovery.js";
@@ -239,20 +238,29 @@ async function seedProtectiveRow(state: Fixture, workflowId: string, status: "ru
   });
 }
 
-/** Mark one stored plan row Done, so a Done row can own a checkout (the store is the only authority). */
-function markRowDone(state: Fixture, planId: string): void {
-  const db = new DatabaseSync(storeDbPath(state.context));
-  try {
-    const row = db.prepare("select state_json from execution_plans where workflow_id = ? and plan_id = ?")
-      .get(state.workflowId, planId) as { state_json?: unknown } | undefined;
-    if (row === undefined || typeof row.state_json !== "string") throw new Error(`matrix: no stored plan row ${state.workflowId}/${planId}`);
-    const stored: unknown = JSON.parse(row.state_json);
-    if (stored === null || typeof stored !== "object" || Array.isArray(stored)) throw new Error("matrix: the stored plan row is not an object");
-    db.prepare("update execution_plans set state_json = ? where workflow_id = ? and plan_id = ?")
-      .run(JSON.stringify({ ...stored, status: "Done" }), state.workflowId, planId);
-  } finally {
-    db.close();
-  }
+/** Complete the fixture's plan row through the legal public path (QC + PM acceptance evidence, progress, plan done). */
+function completePlanLegally(state: Fixture, operationSuffix = "legal"): void {
+  const reviewDir = join(state.harness, "sdd", PLAN_ID, "review");
+  mkdirSync(reviewDir, { recursive: true });
+  const qcReport = join(reviewDir, "qc1.md");
+  const qcConsolidated = join(reviewDir, "qc.md");
+  const acceptance = join(state.harness, "sdd", PLAN_ID, "acceptance.md");
+  writeFileSync(qcReport, "# QC 1\ndecision: Approve\n");
+  writeFileSync(qcConsolidated, "# QC consolidated\ndecision: Approve\n");
+  writeFileSync(acceptance, "# PM acceptance\nverdict: pass\n");
+  const head = git(["rev-parse", "HEAD"], state.root);
+  const completion = join(state.scratch, `completion-${operationSuffix}.json`);
+  writeFileSync(completion, JSON.stringify({
+    source_sha: head, review_base: head, review_head: head,
+    qc: { decision: "Approve", reports: [qcReport], consolidated: qcConsolidated },
+    acceptance: { gate: "pm-acceptance", decision: "pass", report: acceptance },
+  }));
+  const progressed = cli(["plan", "progress", "--workflow", state.workflowId, "--plan", PLAN_ID,
+    "--progress", JSON.stringify({ status: "InProgress", summary: "matrix", evidence_paths: [qcReport] }),
+    "--operation", `matrix-progress-${operationSuffix}`, "--session-id", COORDINATOR, "--harness", state.harness], state.root);
+  if (progressed.status !== "ok") throw new Error(`matrix: legal plan progress refused: ${progressed.code}`);
+  const done = cli(["plan", "done", "--plan", PLAN_ID, "--file", completion, "--harness", state.harness], state.root);
+  if (done.status !== "ok") throw new Error(`matrix: legal plan done refused: ${done.code}`);
 }
 
 function decisions(answered: Envelope): string[] {
@@ -330,14 +338,19 @@ function decisionDriver(setUp: (state: Fixture) => Promise<Record<string, string
 /** A plan write refused by the observed lifecycle state. */
 function planWriteDriver(status: "paused" | "failed" | "stopped" | "completed"): Driver {
   return async (state) => {
-    // A completed close requires every row Done; the fixture writes that fact
-    // directly because the store is the only authority for a row's status.
-    if (status === "completed") markRowDone(state, PLAN_ID);
+    // A completed close requires every row Done; complete it through the legal path.
+    if (status === "completed") completePlanLegally(state, "completed");
     await toLifecycle(state, status);
     const carrier = cli(["plan", "progress", "--workflow", state.workflowId, "--plan", PLAN_ID,
       "--progress", JSON.stringify({ status: "InProgress", summary: "matrix", evidence_paths: [] }),
       "--session-id", COORDINATOR, "--harness", state.harness], state.root);
-    return { carrier, seen: carrier.code === "coordination.workflow-not-running", facts: holes(state), cleared: () => true };
+    return {
+      carrier, seen: carrier.code === "coordination.workflow-not-running", facts: holes(state),
+      // Observable: after the published resume, the same plan write is admitted.
+      cleared: status === "completed" ? () => false : () => cli(["plan", "progress", "--workflow", state.workflowId, "--plan", PLAN_ID,
+        "--progress", JSON.stringify({ status: "InProgress", summary: "matrix recheck", evidence_paths: [] }),
+        "--operation", `matrix-recheck-${status}`, "--session-id", COORDINATOR, "--harness", state.harness], state.root).status === "ok",
+    };
   };
 }
 
@@ -358,13 +371,15 @@ function deliveryDrivers(): Readonly<Record<string, Readonly<Record<string, Driv
     drivers[code] = {
       [state]: async (fixtureState) => {
         const carrier = cli(["worktree", "verify", "--delivery-check", JSON.stringify(deliveryInput(code, fixtureState)), "--harness", fixtureState.harness], fixtureState.root);
+        const corrected = JSON.stringify(deliveryInput("fix", fixtureState, code));
         return {
           carrier,
           seen: carrier.code === code,
           // The refusal's own `details.violations[].fix` names the correction; the
           // fixture resubmits exactly that, with the row's operands restored.
-          facts: holes(fixtureState, { "<json>": JSON.stringify(deliveryInput("fix", fixtureState, code)) }),
-          cleared: () => true,
+          facts: holes(fixtureState, { "<json>": corrected }),
+          // Observable: the corrected input is accepted by the same check.
+          cleared: () => cli(["worktree", "verify", "--delivery-check", corrected, "--harness", fixtureState.harness], fixtureState.root).status === "ok",
         };
       },
     };
@@ -402,15 +417,19 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       const recorded = cli(["worktree", "register", "--workflow", state.workflowId, "--path", checkout,
         "--purpose", "validation", "--reason", "matrix held checkout", "--session-id", COORDINATOR, "--harness", state.harness], state.root);
       if (recorded.status !== "ok") throw new Error(`matrix: the held checkout was not recorded: ${recorded.code}`);
-      // A close needs every row Done; the delivered row is what a held-checkout
-      // refusal is about, so the fixture records it Done first.
-      markRowDone(state, PLAN_ID);
+      // A close needs every row Done; complete it through the legal path.
+      completePlanLegally(state, "held-checkout");
       const carrier = cli(["workflow", "close", "--workflow", state.workflowId, "--session-id", COORDINATOR, "--harness", state.harness], state.root);
       return {
         carrier,
         seen: carrier.code === "coordination.invalid-transition" && Array.isArray(carrier.details?.active_checkout_paths),
         facts: holes(state, { "<path>": checkout }),
-        cleared: () => true,
+        // Observable: after the published release and close, the workflow left the active set.
+        cleared: () => {
+          const read = cli(["status", "validate", "--harness", state.harness], state.root);
+          const workflows = (read.data?.workflows ?? []) as Array<{ id: string }>;
+          return read.status === "ok" && !workflows.some((one) => one.id === state.workflowId);
+        },
       };
     },
   },
@@ -497,7 +516,11 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       writeFileSync(planFile, planFrontMatter("plan-quality", "# Quality plan\n\nbody\n"));
       return {
         carrier, seen: carrier.code === "plan.run-quality",
-        facts: { "<plan-file>": planFile, "<harness>": state.harness },
+        facts: {
+          "<plan-file>": planFile, "<harness>": state.harness,
+          "<working-branch>": "feature/matrix", "<branch-base>": "main", "<branch-target>": "main",
+          "<operation-id>": "matrix-quality-retry", "<session-id>": COORDINATOR,
+        },
         cleared: () => cli(["plan", "status", "--workflow", "plan-quality", "--plan", "plan-quality", "--harness", state.harness], state.root).status === "ok",
       };
     },
@@ -515,7 +538,7 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
         carrier, seen: carrier.code === "iteration.run.anchor-missing",
         facts: {
           "<absolute-compass.json>": compass, "<branch-base>": "main", "<branch-target>": "main",
-          "<operation-id>": "matrix-iteration-op", "<harness>": state.harness,
+          "<operation-id>": "matrix-iteration-op", "<harness>": state.harness, "<session-id>": COORDINATOR,
         },
         cleared: () => cli(["iteration", "status", "--iteration", "matrix-iteration", "--harness", state.harness], state.root).status === "ok",
       };
@@ -645,7 +668,7 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       mkdirSync(join(freshHarness, "plans"), { recursive: true });
       return {
         carrier, seen: carrier.code === "store.schema-unsupported",
-        facts: { "<harness>": freshHarness },
+        facts: { "<new-harness>": freshHarness },
         cleared: () => cli(["status", "validate", "--harness", freshHarness], state.root).status === "ok",
       };
     },
@@ -696,7 +719,7 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       }
       return {
         carrier, seen: carrier.code === "workflow.discard-not-terminal",
-        facts: { "<workflow-id>": state.workflowId, "<text>": "matrix finish", "<harness>": state.harness },
+        facts: { "<workflow-id>": state.workflowId, "<text>": "matrix finish", "<harness>": state.harness, "<session-id>": COORDINATOR },
         cleared: () => {
           const read = cli(["status", "validate", "--harness", state.harness], state.root);
           const workflows = (read.data?.workflows ?? []) as Array<{ id: string }>;
@@ -944,7 +967,7 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
         carrier, seen: carrier.code === "plan.done-ambiguous",
         facts: {
           "<plan-id>": PLAN_ID, "<workflow-id>": state.workflowId,
-          "<completion-file>": completion, "<harness>": state.harness,
+          "<completion-file>": completion, "<harness>": state.harness, "<session-id>": COORDINATOR,
         },
         cleared: () => cli(["plan", "done", "--plan", PLAN_ID, "--workflow", state.workflowId, "--file", completion, "--harness", state.harness], root).status === "ok",
       };

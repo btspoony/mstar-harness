@@ -234,7 +234,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
       "--plan", text(details?.plan_id, "<plan-id>"),
       "--workflow", text(details?.workflow_id, "<workflow-id>"),
       "--file", text(details?.file, "<completion-file>"),
-      "--session-id", "matrix-coordinator",
+      "--session-id", text(details?.session_id, "<session-id>"),
       "--harness", text(details?.harness, "<harness>"),
     ]],
     prose: "Read which workflow owns the plan, then pass the owning workflow to the same plan done replay.",
@@ -355,11 +355,11 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     argv: [[
       "mstar", "plan", "run",
       "--plan-file", text(details?.plan_file, "<plan-file>"),
-      "--branch-work", text(details?.branch_work, "feature/matrix"),
-      "--branch-base", text(details?.branch_base, "main"),
-      "--branch-target", text(details?.branch_target, "main"),
-      "--session-id", text(details?.session_id, "matrix-coordinator"),
-      "--operation", text(details?.operation, "plan-run-quality-retry"),
+      "--branch-work", text(details?.branch_work, "<working-branch>"),
+      "--branch-base", text(details?.branch_base, "<branch-base>"),
+      "--branch-target", text(details?.branch_target, "<branch-target>"),
+      "--session-id", text(details?.session_id, "<session-id>"),
+      "--operation", text(details?.operation, "<operation-id>"),
       "--harness", text(details?.harness, "<harness>"),
     ]],
     prose: "Correct the reported plan violations, then retry the same plan run.",
@@ -400,15 +400,27 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
       prose: "No lifecycle is registered for this id: launch under the workflow id first.",
     };
   },
-  "workflow.close-recover": ({ details }) => ({
-    argv: [[
-      "mstar", "workflow", "close",
-      "--workflow", text(details?.workflow_id, "<workflow-id>"),
-      "--reason", "<text>",
-      "--session-id", text(details?.session_id, "matrix-coordinator"),
-      "--harness", text(details?.harness, "<harness>"),
-    ]],
-    prose: "Finish the lifecycle through the close route, then retry the refused discard.",
+  "workflow.close-recover": ({ details }) => {
+    const workflow = text(details?.workflow_id, "<workflow-id>");
+    const status = typeof details?.status === "string" ? details.status : undefined;
+    const tail = ["--session-id", text(details?.session_id, "<session-id>"), "--harness", text(details?.harness, "<harness>")];
+    // A terminal header that still owns a registry row: replay its own terminal
+    // outcome (no reason for completed; --outcome <status> --reason for the rest).
+    if (details?.registry_present === true && (status === "completed" || status === "failed" || status === "stopped")) {
+      return status === "completed"
+        ? { argv: [["mstar", "workflow", "close", "--workflow", workflow, ...tail]],
+          prose: "Replay the completed close to clear the leftover registry row, then retry the refused discard." }
+        : { argv: [["mstar", "workflow", "close", "--workflow", workflow, "--outcome", status, "--reason", "<text>", ...tail]],
+          prose: "Replay the recorded terminal outcome to clear the leftover registry row, then retry the refused discard." };
+    }
+    return {
+      argv: [["mstar", "workflow", "close", "--workflow", workflow, "--reason", "<text>", ...tail]],
+      prose: "A non-terminal lifecycle still owes its close: finish it through the close route, then retry the refused discard.",
+    };
+  },
+  "store.fresh-init": () => ({
+    argv: [["mstar", "store", "init", "--harness", "<new-harness>"]],
+    prose: "Preserve the refused store file untouched (publish any collaboration rows with the release that wrote it), then initialize a fresh execution store in a fresh checkout at a new harness; this build never opens or migrates a newer store.",
   }),
   "workflow.resume-recover": ({ details }) => ({
     argv: [[
@@ -436,7 +448,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
       "--branch-target-iteration", text(details?.branch_target, "<branch-target>"),
       "--operation", text(details?.operation, "<operation-id>"),
       "--harness", text(details?.harness, "<harness>"),
-      "--session-id", text(details?.session_id, "matrix-coordinator"),
+      "--session-id", text(details?.session_id, "<session-id>"),
     ]],
     prose: "Pass the missing anchor with the documented flag or author it into the compass frontmatter, then rerun the iteration.",
   }),
