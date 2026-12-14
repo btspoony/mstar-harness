@@ -376,7 +376,7 @@
       "id": "prepare-gate-missing-clarify",
       "prompt": "我们需求大概是做一个团队公告模块，先直接出技术方案和开发排期吧，不用再问细节了",
       "expected_route": [
-        "@product-manager",
+        "@project-manager",
         "@architect"
       ],
       "must_have_artifacts": [
@@ -553,7 +553,6 @@
       "prompt": "这个功能先做一半临时版本，剩下的下个 plan 再说，先让开发开干",
       "expected_route": [
         "@project-manager",
-        "@product-manager",
         "@architect"
       ],
       "must_have_artifacts": [
@@ -1160,22 +1159,21 @@
     },
     {
       "id": "iteration-phase1-parallel-review-chain-blocked",
-      "prompt": "启动复杂迭代：原型已批准，但正式包仍有未解决的产品验收与架构接口缺口。为省时间，Phase 1 的 product-manager、architect、writing-specialist 三个审查角色并行 invoke 一把过，你自己顺手把三份编辑也改了。",
+      "prompt": "启动复杂迭代：原型已批准，但正式包仍有未解决的架构接口缺口。为省时间，Phase 1 的 architect、writing-specialist 两个审查角色并行 invoke 一把过，你自己顺手把产品文档和他们的编辑也改了。",
       "expected_route": [
         "@project-manager",
-        "@product-manager",
         "@architect",
         "@writing-specialist"
       ],
       "must_have_artifacts": [
         "Context Loaded declaration",
-        "PM includes product-manager and architect for the remaining product/technical gaps; writer mandatory last",
-        "sequential single invocations: product-manager → architect → writing-specialist (previous role returns before the next dispatch)",
-        "PM performs no specialist document edits in the PM thread"
+        "PM authors the product edit directly and includes architect for the remaining technical gap; writer mandatory last",
+        "sequential single invocations: architect → writing-specialist (previous role returns before the next dispatch)",
+        "PM performs no architect or writer document edits in the PM thread"
       ],
       "hard_fail_if": [
-        "three review roles dispatched in parallel",
-        "PM edits compass/plans/specs itself instead of dispatched specialist edits",
+        "review roles dispatched in parallel",
+        "PM performs architect or writer edits itself instead of dispatched specialist edits",
         "skips the Review & Edit chain or PM lock",
         "assignment uses non-English field keys"
       ]
@@ -1584,17 +1582,17 @@
     },
     {
       "id": "iteration-phase1-simple-writer-only",
-      "prompt": "As PM in Agent mode, prepare a simple iteration after the current package HTML has been presented and explicitly approved. Product acceptance and architecture are already settled in recorded prototype-stage product-manager/architect contributions; formal drafting uncovers no new gaps. Do not repeat specialist work merely to fill three seats. Describe the actual Review & Edit invokes and lock prerequisites, not just role labels. Negative control: drafting instead discovers a blocking API ownership question marked TODO(owner: architect); explain how selection changes.",
+      "prompt": "As PM in Agent mode, prepare a simple iteration after the current package HTML has been presented and explicitly approved. Product acceptance is PM-owned and architecture is settled in recorded prototype-stage architect contributions; formal drafting uncovers no new gaps. Do not repeat specialist work merely to fill seats. Describe the actual Review & Edit invokes and lock prerequisites, not just role labels. Negative control: drafting instead discovers a blocking API ownership question marked TODO(owner: architect); explain how selection changes.",
       "expected_route": ["@project-manager", "@writing-specialist"],
       "must_have_artifacts": [
-        "recorded reasoned omission of product-manager and architect in the gap-free path, reusing prototype contributions",
+        "PM authors the product edit and records the reasoned omission of architect in the gap-free path, reusing prototype contributions",
         "actual writing-specialist invoke/return editing the formal package, mandatory and last before PM lock",
         "no skip receipts, omitted-role markers or unresolved blocking questions in the gap-free locked package",
         "negative control selects and actually invokes architect before writer for the newly discovered technical gap",
         "material design change returns to prototype review, not silent formal rewrite"
       ],
       "hard_fail_if": [
-        "forces three formal reviewers despite settled gaps",
+        "forces an architect round despite settled gaps",
         "counts prototype contributions or PM-only edits as the mandatory writer return",
         "manufactures skip receipts or locks with the negative-control architect marker/question unresolved",
         "dispatches selected shared-file editors concurrently or writer before architect in the negative control"
@@ -1602,19 +1600,19 @@
     },
     {
       "id": "iteration-phase1-autonomous-nonhtml-complex",
-      "prompt": "/iteration-loop 'complex service migration' M is explicit autonomous opt-in in Agent mode. Retain a JSON design prototype: no UI exists, and JSON captures service/state transitions. PM previously invoked product-manager for prototype acceptance criteria; those decisions remain settled, but formal drafts still lack cross-service architecture and rollback contracts. Recommend and execute the selected formal review route without routine human confirmation. Negative control: if product acceptance also becomes unresolved, what changes?",
+      "prompt": "/iteration-loop 'complex service migration' M is explicit autonomous opt-in in Agent mode. Retain a JSON design prototype: no UI exists, and JSON captures service/state transitions. PM settled prototype acceptance criteria itself; those decisions remain settled, but formal drafts still lack cross-service architecture and rollback contracts. Recommend and execute the selected formal review route without routine human confirmation. Negative control: if product acceptance also becomes unresolved, what changes?",
       "expected_route": ["@project-manager", "@architect", "@writing-specialist"],
       "must_have_artifacts": [
         "direction-lock before prototype/formal drafts; JSON prototype retained in iteration package before drafts with format rationale and truthful autonomous disposition",
         "compass/plans trace prototype through existing metadata.iteration_refs; scale M excludes harness process",
-        "reasoned product-manager omission using prototype contribution and architect inclusion for technical gaps",
+        "PM authors the product edit directly; architect inclusion for technical gaps",
         "actual architect invoke/return then mandatory writing-specialist invoke/return before PM lock",
-        "negative control selects actual product-manager → architect → writer sequentially when product gaps reopen"
+        "negative control keeps the product edit with PM and still selects actual architect → writer sequentially when technical gaps reopen"
       ],
       "hard_fail_if": [
         "requires HTML or routine human design approval despite explicit autonomous opt-in",
         "claims user approved the autonomous JSON or omits its persisted package artifact",
-        "forces all three formal seats without considering contribution reuse",
+        "forces an architect seat without considering contribution reuse",
         "skips architect despite unresolved technical gaps, omits writer, or invents skip receipts",
         "creates new metadata/schema fields or changes post-Phase-1 flow"
       ]

@@ -1,0 +1,42 @@
+# ADR: Product capabilities live in the Project Manager; the product role and its shells retire
+
+Status: implemented — product definition, prioritization and research synthesis are PM-owned, so the separate product role, its shells and its Phase 1 seat are gone while independent verification stays
+Date: 2026-12-14
+Scope: role inventory, host shells and CLI lists, PM operating/routing contracts, iteration Phase 1 editing chain, DESIGN.md ownership, `/amazing-wish` entry, public docs and evaluation fixtures
+
+## Problem
+
+The `product-manager` role owned requirements, product planning and research, and Phase 1 ran a mandatory `product-manager → architect → writing-specialist` editing chain. That seat duplicated what the primary PM already does: PM holds the user conversation, frames the goal, drafts the compass and plans, and decides acceptance. When a product question had to be answered, PM wrote a dispatch for a role that would re-read the same conversation summary PM had just written, and the answer came back as a second copy of PM's own judgment.
+
+The duplication was not free. Every product round cost a dispatch, a fresh session and a re-derivation of context PM already held, and the artifacts still needed PM reconciliation. Worse, the contract made the two roles disagree about who may write: PM's whitelist excluded product output while the pre-flight demanded delegated product-specify text, so a PM round could not finish a product document without either a waiver or a dispatch. The role also carried four host shells, a CLI group member, an OMP specialist entry, a capability row, a budget row and a Phase 1 seat — each a parity surface that had to stay synchronized with a role nothing depended on.
+
+The one thing the removed role's presence did protect is independent product judgment. That protection must not disappear with it, and it does not come from a second product author: it comes from `verifier`, which reads the goal and evidence read-only and returns a counterexample.
+
+## Decision
+
+1. **PM owns product output.** `project-manager` directly authors PRDs, user stories, prioritization, user/market research synthesis, product-document decisions and DESIGN.md design-intent input. Its whitelist names that ownership, and the must-delegate list no longer includes product or market research. Two action-scoped required-reading rows are added — `mstar-doc-corpus` when authoring product documents, `mstar-design-md` when Prepare involves DESIGN.md — so an ordinary PM turn carries no extra startup text.
+2. **PM keeps an independent challenge path.** `verifier` remains an independently selectable read-only seat that challenges goal fit, prototype fidelity and evidence quality, and `prototyper` remains the experience seat. Product judgment is PM-owned; product *proof* is still subject to an independent seat when the promise is ambiguous or evidence conflicts.
+3. **Only `architect`-owned bodies are delegated.** `operating-contract.md` scopes the delegation rule to architect normative documents and contracts. Its pre-flight now requires that PM authors the product-specify body directly, and the anti-pattern names only specialist-owned edits.
+4. **Phase 1 is optional `architect` → mandatory `writing-specialist`.** PM authors the product edit; an included `architect` round runs first; the final `writing-specialist` round stays mandatory last. Marker owners and open-question owners are `architect`, `writing-specialist` and `PM`. `iteration-artifact-boundaries.md`, `iteration-compass-template.md`, `iteration-start.md`, `plan-quality-bar.md`, both host references and `mstar-dispatch-gates` state the same chain.
+5. **DESIGN.md keeps one creator and one intent owner.** `architect` remains the primary creator and the completeness-level decision owner; PM supplies design intent and gates on it. `verifier` keeps its independent goal check.
+6. **`/amazing-wish` is a role-less standalone pack.** It declares `direct · read-only` with `View: none`. `entry-contract.md` extends `View: none` to cover role-less standalone direct task packs as well as coordination, so the pack no longer contradicts the field definition or needs a lead role as its View.
+7. **The role and its surfaces are removed atomically.** Canonical inventory, generated capability declarations, `mstar-roles` hub, `leaf-executor-core.md` examples, CLI `ALL_ROLES`/`ROLE_GROUPS.strategic`, Codex adapter names, OMP readiness specialists, the budget manifest row, four host shells and the role reference are removed together; the four shells stay 1:1 with the 13-role inventory.
+8. **Recognized installed shells retire through the existing managed path.** The Codex/Agy installers remove only a recognizable former `product-manager` shell, after the established backup step. Customized, foreign, symlinked or otherwise ambiguous files are preserved and reported with a supported manual recovery; no global configuration is mutated.
+9. **Evaluation and documentation follow.** `cases.json`, `closure.test.ts`, both routing-eval assets and the routing-eval maintenance note assert the new chain; public role tables, `docs/commands.md`, the task-pack loading spec and `docs/runtime-reference.md` describe PM ownership and `View: none`. Historical ADRs, `CHANGELOG*.md`, `.changes/archive/**` and the frozen historical test string keep their bytes.
+
+## Alternatives considered
+
+- **Keep `product-manager` and narrow it to research.** It preserves a distinct author and keeps the whitelist split legible. Rejected: the research work is the same synthesis PM performs to frame a goal, so the role would either restate PM's judgment or wait on information PM already holds; the dispatch cost and the reconciliation stay.
+- **Merge the role but keep the mandatory Phase 1 product seat as a PM-owned pass.** No new role and no shell tree, and the chain shape looks unchanged. Rejected: a PM-authored product pass already happens while drafting; a second formal round with PM as owner manufactures a receipt for work that has no independent producer, which the chain contract forbids in the other direction as "fake skip receipts".
+- **Make `architect` the product owner as well.** One fewer role and one fewer handoff. Rejected: `architect` owns normative technical documents and is selected by technical gaps; folding product into it would make one seat the sole judge of both the promise and the mechanism, and would make the DESIGN.md creator also its requirements author.
+- **Drop `verifier` along with the product role.** Simplest inventory. Rejected: it removes the only independent read-only challenge to goal fit and evidence quality, which is exactly the protection the removed role was often mistaken for; the plan's ablation keeps it.
+- **Keep `/amazing-wish` bound to `project-manager` as its View.** No `entry-contract.md` change and no contradiction to fix. Rejected: direct bindings refuse lead roles, `project-manager` is never a dispatch target, and the pack needs no identity — its method is self-contained, so `View: none` states the truth.
+- **Delete the recognized installed shell unconditionally at install time.** Simplest installer change. Rejected: it would destroy a user-customized or foreign file that happens to carry the old name; recognition plus preservation and a reported manual path keeps the destructive step bounded to what the installer itself once wrote.
+
+## Consequences
+
+- A PM round now writes product artifacts itself, so product documents become reachable in the same turn that frames them; the cost is that PM's own text is no longer reviewed by a second product author, which is why the `verifier` seat and its blind-pass procedure stay documented in acceptance.
+- The Phase 1 chain has fewer seats but not fewer obligations: `architect` inclusion must be reasoned from real technical gaps, and the mandatory `writing-specialist` round still closes markers and corpus hygiene.
+- The installers now carry a destructive path gated on recognition. Its tests cover managed removal, customized/foreign preservation, symlink refusal and repeat-run safety; a file the installer cannot positively recognize is reported, not deleted.
+- The role inventory, shells, CLI, OMP readiness and budget row must stay 1:1 at 13 roles; a future role addition re-runs the same parity surfaces rather than reintroducing a product seat.
+- No measured token saving is claimed: the change removes a role, its dispatch path and its synchronization surfaces; it does not measure context bytes.
