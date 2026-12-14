@@ -76,9 +76,9 @@ async function withClient(
     callerIdentity: connection.callerIdentity,
   });
   try {
-    // The whole folded surface is the `full` profile: this suite measures what
-    // the fold publishes, so it opts into the inventory that publishes all of it.
-    // `test/mcp-transport.test.ts` owns the per-profile inventory itself.
+    // see packages/cli/test/mcp-transport.test.ts — that suite owns the
+    // per-profile inventory itself; this one opts into `full` to measure what
+    // the fold publishes.
     registerMcpCommands(server, selectToolProfile(selected, profile).published, resolver);
     await server.connect(serverEnd);
     await client.connect(clientEnd);

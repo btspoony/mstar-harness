@@ -80,7 +80,8 @@ describe("tool profile declaration", () => {
 
   // Executing-unit procedures call these two: `status.validate` is the
   // coordinator's CAS read and `lint` the acceptance/close corpus gate, so the
-  // default connection must publish them (plan § Membership).
+  // default connection must publish them.
+  // see docs/knowledge/architecture-patterns/tool-surface-folding-and-seat-derivation.md
   test("the executing-unit corpus read and lint ids stay on the runtime profile", () => {
     expect(RUNTIME_TOOL_PROFILE).toContain("status.validate");
     expect(RUNTIME_TOOL_PROFILE).toContain("lint");
