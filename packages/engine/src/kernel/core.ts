@@ -49,6 +49,12 @@ export type ValidationResult = {
    */
   aliases?: readonly string[];
   /**
+   * see packages/commands/src/families/validation.ts `Violation` — 1-based line
+   * of a line-level finding; a whole-document or tree-level finding carries none,
+   * and a caller never invents one.
+   */
+  line?: number;
+  /**
    * Terminal refusal flag: when `true`, this result is a veto independent of
    * enforcement — there is no verified input to evaluate, so a caller that
    * can refuse an action MUST refuse without consulting `applyEnforcement`
@@ -81,6 +87,13 @@ export type GateResult = {
   ok: boolean;
   violations: ValidationResult[];
   hardBlocked?: boolean;
+  /**
+   * see packages/engine/src/domains/lint/version-pin.ts — claims a check classified
+   * as explicit evidence (`archived-adr`, `observed-environment`) and therefore
+   * did NOT judge. Reported, never dropped: a silent exemption reads as a clean
+   * pass over a document the rule never inspected.
+   */
+  exemptions?: { file?: string; line: number; message: string }[];
 };
 
 /**

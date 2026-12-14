@@ -3207,6 +3207,25 @@ describe("lintSpecsDoc", () => {
     const quotedBanned = SPEC_COMPLETE.replace("## Current state", "```md\n## Decision\n```\n\n## Current state");
     expect(lintSpecsDoc(quotedBanned, "architecture/x.md").violations).toEqual([]);
   });
+
+  // see packages/engine/src/domains/lint/version-pin.ts — a copied version is a
+  // second authority; naming the manifest that owns it is the repair.
+  test("a copied version fails with document, line, claim and preferred source", () => {
+    const result = lintSpecsDoc(`${SPEC_COMPLETE}\nRuntime needs Node >=24.18.0.\n`, "architecture/x.md");
+    expect(result.violations.map(({ code, line }) => ({ code, line }))).toEqual([{ code: "lint.specs.version-pin", line: 23 }]);
+    expect(result.violations[0]!.message).toContain("Node >=24.18.0");
+    expect(result.violations[0]!.fix).toContain("package.json#engines");
+  });
+
+  test("naming the machine source instead of the value passes", () => {
+    const result = lintSpecsDoc(`${SPEC_COMPLETE}\nRuntime floors live in \`package.json#engines\`; \`bun.lock\` resolves them.\n`, "architecture/x.md");
+    expect(result.violations).toEqual([]);
+  });
+
+  test("an observed-environment record is exempt and left readable", () => {
+    const marked = `${SPEC_COMPLETE}\n<!-- version-pin-exempt: observed-environment -->\n\nHost ran codex-cli 0.172.0.\n`;
+    expect(lintSpecsDoc(marked, "tooling/model-cohort-evidence.md").violations).toEqual([]);
+  });
 });
 
 describe("lintSpecsTree", () => {
@@ -3488,7 +3507,30 @@ describe("lintAdrTree", () => {
 
   test("a missing tree passes with zero records", () => {
     const result = withTree({}, (dir) => lintAdrTree(join(dir, "absent")));
-    expect(result).toEqual({ records: 0, failures: [] });
+    expect(result).toEqual({ records: 0, failures: [], exemptions: [] });
+  });
+
+  // see packages/engine/src/domains/lint/version-pin.ts — a live pin in a record
+  // fails with its line; an archived record reports the exemption instead, so
+  // history stays readable without becoming a live pin.
+  test("a live pin fails with its line and an archived record reports the exemption", () => {
+    const live = withTree(
+      { "implemented/architecture/2026-01-01-pinned.md": `${adrRecord("implemented", ADR_IMPLEMENTED)}\nHeld at \`nsh-core = "0.8"\`.\n` },
+      lintAdrTree,
+    );
+    expect(live.failures.map(({ code, line }) => ({ code, line }))).toEqual([{ code: "lint.adr.version-pin", line: 21 }]);
+    expect(live.failures[0]!.recovery).toContain("bun.lock");
+
+    const archived = withTree(
+      {
+        "archived/architecture/2026-01-02-pinned.md": `${adrRecord("implemented", ADR_IMPLEMENTED, "Archived: 2026-02-01 \u2014 replaced")}\nHeld at \`nsh-core = "0.8"\`.\n`,
+      },
+      lintAdrTree,
+    );
+    expect(archived.failures).toEqual([]);
+    expect(archived.exemptions).toEqual([
+      expect.objectContaining({ file: "archived/architecture/2026-01-02-pinned.md", line: 22, message: expect.stringContaining("archived-adr") }),
+    ]);
   });
 
   test("generic ignores the sanctioned non-record files instead of fence-checking them", () => {

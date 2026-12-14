@@ -295,6 +295,36 @@ describe("lint --type specs", () => {
     expect(JSON.stringify(result.details)).toContain("lint.specs.name-shape");
   });
 
+  // see packages/engine/src/domains/lint/version-pin.ts — a spec or ADR that copies
+  // a version is refused with its line, and naming the manifest passes.
+  test("a spec and an ADR copying a version refuse with their line", async () => {
+    const spec = await withTree(
+      { "specs/architecture/store.md": `${SPEC}\nRuntime needs Node >=24.18.0.\n` },
+      (dir) => runLint(dir, { target: "specs/architecture/store.md", type: "specs" }),
+    );
+    expect(spec.status).toBe("refused");
+    expect(JSON.stringify(spec.details)).toContain("lint.specs.version-pin");
+    const pinned = await withTree(
+      { "adr/implemented/architecture/2026-01-01-example.md": `${ADR}\nHeld at \`nsh-core = "0.8"\`.\n` },
+      (dir) => runLint(dir, { target: "adr", type: "adr" }),
+    );
+    expect(pinned.status).toBe("refused");
+    expect(JSON.stringify(pinned.details)).toContain("lint.adr.version-pin");
+  });
+
+  test("a symbolic reference passes both document layers", async () => {
+    const spec = await withTree(
+      { "specs/architecture/store.md": `${SPEC}\nFloors live in \`package.json#engines\`.\n` },
+      (dir) => runLint(dir, { target: "specs/architecture/store.md", type: "specs" }),
+    );
+    expect(spec).toMatchObject({ status: "ok", exitCode: 0 });
+    const adr = await withTree(
+      { "adr/implemented/architecture/2026-01-01-example.md": `${ADR}\nResolved by \`bun.lock\`.\n` },
+      (dir) => runLint(dir, { target: "adr", type: "adr" }),
+    );
+    expect(adr).toMatchObject({ status: "ok", exitCode: 0 });
+  });
+
   test("the refusal carries the rerun recovery and per-file results", async () => {
     const result = await withTree(
       { "specs/architecture/store.md": "# Store\n" },
@@ -1207,6 +1237,37 @@ describe("lint --type markdown", () => {
 
   test("a clean tree is ok with no violations", async () => {
     await withRepo({ "docs/index.md": "[good](guide.md#target)\n", "docs/guide.md": "# Guide\n\n## Target\n" }, async (dir) => {
+      const result = await runLintInRepo(dir, { target: "docs", type: "markdown" });
+      expect(result).toMatchObject({ status: "ok", exitCode: 0 });
+    });
+  });
+
+  // see packages/engine/src/domains/lint/version-pin.ts — the markdown arm reuses the
+  // link scan's already-read sources: a governed doc that copies a version is
+  // refused on its own line, an observed-environment doc reports the exemption,
+  // and a released changelog is out of scope by plan.
+  test("a governed doc copying a version refuses with its line", async () => {
+    await withRepo({
+      "docs/guide.md": "# Guide\n\n## Floors\n\nNeeds Node >=24.18.0.\n",
+    }, async (dir) => {
+      const result = await runLintInRepo(dir, { target: "docs", type: "markdown" });
+      expect(result.status).toBe("refused");
+      const details = result.details as { results: { violations: { code: string; line?: number }[] }[] };
+      expect(details.results[0]!.violations).toEqual([
+        expect.objectContaining({ code: "lint.markdown.version-pin", line: 5 }),
+      ]);
+    });
+  });
+
+  test("an observed-environment doc reports the exemption and a changelog is out of scope", async () => {
+    const exempt = "# Evidence\n\n<!-- version-pin-exempt: observed-environment -->\n\nHost ran codex-cli 0.172.0.\n";
+    await withRepo({ "docs/evidence.md": exempt }, async (dir) => {
+      const result = await runLintInRepo(dir, { target: "docs", type: "markdown" });
+      if (result.status !== "ok") throw new Error(`expected an ok envelope, got ${result.status}`);
+      const data = result.data as { results: { markers: string[] }[] };
+      expect(data.results[0]!.markers).toEqual([expect.stringContaining("version-pin-exempt: observed-environment")]);
+    });
+    await withRepo({ "docs/CHANGELOG.md": "# Changelog\n\n## 5.0.0\n\nReleased 5.0.0.\n" }, async (dir) => {
       const result = await runLintInRepo(dir, { target: "docs", type: "markdown" });
       expect(result).toMatchObject({ status: "ok", exitCode: 0 });
     });

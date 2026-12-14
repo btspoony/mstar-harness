@@ -660,6 +660,27 @@ Check result: exit 0; changed scope line found.
       expect(cliEnvelope(result, "refused").message).toContain("lint target not found");
     });
   });
+
+  // see packages/engine/src/domains/lint/version-pin.ts — the CLI surface carries the
+  // same rule: a copied version refuses, the frozen marker exempts, and naming
+  // the manifest passes.
+  test("a copied version refuses through the CLI, and the frozen marker exempts", () => {
+    withTempDir("mstar-slice4-cli-", (dir) => {
+      // see packages/engine/src/domains/lint/markdown-links.ts `readTrackedMarkdown` -
+      // the markdown type selects tracked sources, so the fixture commits its doc.
+      commitBase(dir, { "guide.md": "# Guide\n\n## Floors\n\nNeeds Node >=24.18.0.\n" });
+      const refused = runCli(["lint", dir, "--type", "markdown"], { cwd: dir });
+      expect(refused.exitCode).toBe(1);
+      expect(lintViolationCodes(refused)).toContain("lint.markdown.version-pin");
+
+      writeFileSync(join(dir, "guide.md"), "# Evidence\n\n<!-- version-pin-exempt: observed-environment -->\n\nHost ran codex-cli 0.172.0.\n");
+      execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
+      const exempt = runCli(["lint", dir, "--type", "markdown"], { cwd: dir });
+      expect(exempt.exitCode).toBe(0);
+      expect(lintViolationCodes(exempt)).toEqual([]);
+      expect(lintResults(exempt)[0]?.markers.join("\n")).toContain("version-pin-exempt: observed-environment");
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -1,5 +1,7 @@
 # Tooling: fixed-profile model cohort evidence
 
+<!-- version-pin-exempt: observed-environment -->
+
 ## Scope
 
 This page records the completed same-configuration cohort comparisons for two harness findings, `core-entry-thinning` and `completion-scoped-review`, and the adoption outcome each comparison supports as of 2026-12-11. It covers the fixed execution profile, the pinned refs, the cohort membership, the measured grades, tokens, latency, protected-risk units, attribution coverage, static surface bytes and the exact failing assertions.
