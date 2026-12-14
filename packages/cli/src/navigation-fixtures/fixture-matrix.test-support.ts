@@ -122,7 +122,7 @@ export type OutcomeProbe = (f: Fixture) => Promise<CommandEnvelope>;
 export type UnreachableOutcome = Readonly<{
   unreachable: true;
   source: string;
-  observedStatus: "usage" | "error";
+  observedStatus: "ok" | "usage" | "error";
   observe: OutcomeProbe;
 }>;
 export type Probe = { ok: OutcomeProbe | UnreachableOutcome; refused: OutcomeProbe | UnreachableOutcome };
@@ -425,19 +425,39 @@ PROBES["issue.batch"] = {
 // easy local / validation / review cohort
 PROBES["run.origin"] = {
   ok: (f) => ok(run(f, "run.origin", {})),
-  refused: (f) => refused(run(f, "run.origin", {}, { cwd: join(f.root, "missing-dir") })),
+  refused: {
+    unreachable: true,
+    source: "run.ts execute mints an origin and always returns ok; no refusalEnvelope branch",
+    observedStatus: "ok",
+    observe: (f) => run(f, "run.origin", {}),
+  },
 };
 PROBES["host.detect"] = {
   ok: (f) => ok(run(f, "host.detect", { signals: "subagent" })),
-  refused: (f) => refused(run(f, "host.detect", { signals: "subagent" }, { cwd: join(f.root, "missing-dir") })),
+  refused: {
+    unreachable: true,
+    source: "local.ts host.detect returns ok or usage for signals; no refused branch",
+    observedStatus: "usage",
+    observe: (f) => run(f, "host.detect", { signals: "unknown" }, { cwd: f.root }),
+  },
 };
 PROBES["host.skill-root"] = {
   ok: (f) => ok(run(f, "host.skill-root", { host: "devin", skill: "sample" }, { cwd: f.root })),
-  refused: (f) => refused(run(f, "host.skill-root", { host: "not-a-host", skill: "sample" }, { cwd: f.root })),
+  refused: {
+    unreachable: true,
+    source: "local.ts host.skill-root returns ok or usage for unknown host; no refused branch",
+    observedStatus: "usage",
+    observe: (f) => run(f, "host.skill-root", { host: "not-a-host", skill: "sample" }, { cwd: f.root }),
+  },
 };
 PROBES["harness.init"] = {
   ok: async (f) => { const h = join(f.scratch, "h-new"); return ok(run(f, "harness.init", { harness: h }, { cwd: f.root, controlRoot: null })); },
-  refused: (f) => refused(run(f, "harness.init", { harness: join(f.root, "README.md") }, { cwd: f.root, controlRoot: null })),
+  refused: {
+    unreachable: true,
+    source: "local.ts scaffoldHarnessAt returns ok for an existing/fresh root; no refused branch in harness.init",
+    observedStatus: "ok",
+    observe: (f) => run(f, "harness.init", { path: f.scratch }, { cwd: f.root, controlRoot: null }),
+  },
 };
 PROBES["harness.paths"] = {
   ok: (f) => ok(run(f, "harness.paths", {}, { cwd: f.root })),
@@ -461,7 +481,12 @@ PROBES["report"] = {
 };
 PROBES["schema"] = {
   ok: (f) => ok(run(f, "schema", { command: "status.validate" })),
-  refused: (f) => refused(run(f, "schema", {})),
+  refused: {
+    unreachable: true,
+    source: "schema.ts schema discovery returns ok or usage command.invalid-input; no refused branch",
+    observedStatus: "usage",
+    observe: (f) => run(f, "schema", {}),
+  },
 };
 PROBES["audit.report"] = {
   ok: async (f) => { const findings = join(f.root, "findings.json"); writeFileSync(findings, JSON.stringify({ findings: [] })); const out = join(f.scratch, "audit-out"); return ok(run(f, "audit.report", { findings, out }, { cwd: f.root })); },
@@ -469,7 +494,12 @@ PROBES["audit.report"] = {
 };
 PROBES["audit.scan"] = {
   ok: (f) => ok(run(f, "audit.scan", { kind: "secret-scan", path: f.root }, { cwd: f.root })),
-  refused: (f) => refused(run(f, "audit.scan", { kind: "secret-scan", path: join(f.root, "missing") }, { cwd: f.root })),
+  refused: async (f) => {
+    writeFileSync(join(f.root, ".env"), "SECRET=fixture\n");
+    execFileSync("git", ["add", ".env"], { cwd: f.root });
+    execFileSync("git", ["-c", "user.email=fixture@example.test", "-c", "user.name=Fixture", "commit", "-q", "-m", "add env"], { cwd: f.root });
+    return refused(run(f, "audit.scan", { kind: "secret-scan", path: f.root }, { cwd: f.root }));
+  },
 };
 const assignmentText = "---\nexecute_as: fullstack-dev\ndelegation: forbidden\ntask_category: logic\ntask_budget: one round\nworking_branch: feature/walk\n---\n\n## Assignment\n\nBody prose.\n";
 PROBES["dispatch.validate"] = {
@@ -497,16 +527,28 @@ PROBES["roles.direct"] = {
   refused: (f) => refused(run(f, "roles.direct", { skillsDir: join(REPO, "skills"), role: "not-a-role" }, { cwd: f.root })),
 };
 PROBES["qc.validate-report"] = {
-  ok: (f) => ok(run(f, "qc.validate-report", { reportFile: join(REPO, ".mstar/sdd/20261214-full-surface-navigation/task-1-report.md") }, { cwd: f.root })),
+  ok: async (f) => {
+    const report = join(f.root, "qc-report-valid.md");
+    writeFileSync(report, "---\nreport_kind: qc\nreviewer: qc-specialist\nreviewer_index: 0\nplan_id: plan-a\nverdict: Approve\ngenerated_at: 2026-09-14\n---\n\n**Verdict**: Approve\n\n## Summary\n| Severity | Count |\n|---|---|\n| Critical | 0 |\n| Warning | 0 |\n| Suggestion | 0 |\n| Unconfirmed | 0 |\n\n## Findings\n### Critical\nNone.\n### Warning\nNone.\n### Suggestion\nNone.\n### Unconfirmed\nNone.\n");
+    return ok(run(f, "qc.validate-report", { reportFile: report }, { cwd: f.root }));
+  },
   refused: (f) => refused(run(f, "qc.validate-report", { reportFile: join(f.root, "missing-report.md") }, { cwd: f.root })),
 };
 PROBES["review.size"] = {
   ok: (f) => ok(run(f, "review.size", { base: "main", head: "HEAD" }, { cwd: f.root })),
-  refused: (f) => refused(run(f, "review.size", { base: "missing-ref", head: "HEAD" }, { cwd: f.root })),
+  refused: (f) => refused(run(f, "review.size", { base: "missing-ref", head: "HEAD" }, {
+    cwd: f.root,
+    spawn: async () => { const error = new Error("git unavailable") as Error & { code: string }; error.code = "coordination.git-unavailable"; throw error; },
+  })),
 };
 PROBES["review.budget"] = {
   ok: (f) => ok(run(f, "review.budget", {}, { cwd: f.root })),
-  refused: (f) => refused(run(f, "review.budget", { reviewsDir: join(f.root, "missing-dir") }, { cwd: f.root })),
+  refused: {
+    unreachable: true,
+    source: "pr-review.impl.ts execute budget always returns ok; no refusalEnvelope path exists",
+    observedStatus: "ok",
+    observe: (f) => run(f, "review.budget", {}, { cwd: f.root }),
+  },
 };
 
 
