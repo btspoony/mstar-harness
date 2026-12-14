@@ -30,7 +30,7 @@ Lead: entry → `mstar-harness-core` → this reference → `mstar-roles` → `m
 
 ### Standalone task-pack boot
 
-Only entries listed in **`references/entry-inventory.md` § Entry inventory** may use it. Load one owning task card plus the assets its Closure selects; a command router points at the card, while a skill-form pack's skill file is the card. Closure names it as `skill=<name>`; other paths are relative to that root. Load no core, role/View or host reference. Lifecycle, authorization, role, preset or host needs stop and hand off to the lead entry; the pack never widens boot or changes Mode/View/Authority/Exit/Escalation.
+Only entries listed in **`references/entry-inventory.md` § Entry inventory** may use it, and the inventory's `Closure` column is the registry: a `pack` row owns the closure, a `tracked exception` row is a dynamic closure whose owning skill's `SKILL.md` names the asset its closure is selected from, and no other list of packs exists. Load one owning task card plus the assets its Closure selects; a command router points at the card, while a skill-form pack's skill file is the card. Closure names it as `skill=<name>`; for a command-form pack the router's declaration is authoritative, and for a skill-form pack the directory name and closure owner must match; other paths are relative to that root. Load no core, role/View or host reference. Lifecycle, authorization, role, preset or host needs stop and hand off to the lead entry; the pack never widens boot or changes Mode/View/Authority/Exit/Escalation. Grammar, budgets and the gate codes are in [the task-pack spec](../../../docs/specs/architecture/task-pack-loading.md); `lintTaskPacks`, `lintShippedSkillGraph` and `lintLoadOrder(skillTexts, registeredPacks)` enforce them.
 
 ## Naming rule
 
@@ -48,6 +48,7 @@ Resolve Mode/View from `## Entry`, honoring explicit binding before request-shap
 
 | When | Open |
 |------|------|
+| Loading closure of a direct entry | **`references/entry-inventory.md`** · [task-pack loading spec](../../../docs/specs/architecture/task-pack-loading.md) |
 | Lifecycle, state, Done or delivery | **`mstar-harness-core`** |
 | Identity, presets or role reference | **`mstar-roles`** |
 | Lead phase gate or dispatch/seat ownership | **`mstar-phase-gates`** · **`mstar-dispatch-gates`** |

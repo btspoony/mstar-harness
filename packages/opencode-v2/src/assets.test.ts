@@ -222,6 +222,38 @@ describe("bundled loaders resolve from the packed layout", () => {
     expect(fs.existsSync(path.join(packageRoot, "package.json"))).toBe(true);
   });
 
+  test("a command's seat follows its Entry block: lead binds project-manager, a direct pack binds its View", () => {
+    const commandsDir = path.join(packedLayout(), "harness-commands");
+    const entry = (name: string, body: string) =>
+      `---\nname: ${name}\ndescription: ${name}\n---\n# ${name}\n\n## Entry\n\n${body}`;
+    writeFileUnder(commandsDir, "amazing-audit.md", entry("amazing-audit", "- Mode: `direct · read-only`; View: `code-reviewer`; Exit: report.\n"));
+    writeFileUnder(
+      commandsDir,
+      "codebase-skills-improve.md",
+      entry("codebase-skills-improve", "- Mode: `direct · writable`; View: `prompt-engineer`; Exit: AC evidence report.\n"),
+    );
+    writeFileUnder(
+      commandsDir,
+      "amazing-e2e-check.md",
+      entry("amazing-e2e-check", "- Mode: `direct · verification`; View: `ops-engineer`; Exit: evidence report.\n"),
+    );
+    writeFileUnder(commandsDir, "amazing-wish.md", entry("amazing-wish", "- Mode: `direct · read-only`; View: `none`; Exit: report.\n"));
+    writeFileUnder(commandsDir, "orche.md", entry("orche", "- Mode: `direct · coordination`; View: none; Exit: communication report.\n"));
+    writeFileUnder(
+      commandsDir,
+      "iteration-start.md",
+      entry("iteration-start", "- Work mode: `lead`\n- View: `project-manager`\n"),
+    );
+
+    const commands = loadCommandsFromDir(commandsDir);
+    expect(commands["amazing-audit"].agent).toBe("code-reviewer");
+    expect(commands["codebase-skills-improve"].agent).toBe("prompt-engineer");
+    expect(commands["amazing-e2e-check"].agent).toBe("ops-engineer");
+    expect(commands["amazing-wish"].agent).toBeUndefined();
+    expect(commands["orche"].agent).toBeUndefined();
+    expect(commands["iteration-start"].agent).toBe("project-manager");
+  });
+
   test("missing directory is explicit: loaders return empty, not an error", () => {
     const root = packedLayout();
     expect(loadAgentsFromDir(path.join(root, "harness-agents"))).toEqual({});

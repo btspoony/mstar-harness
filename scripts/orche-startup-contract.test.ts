@@ -50,11 +50,15 @@ describe("orche pack selection", () => {
   });
 
   test("one host signal selects one page, and no signal is claimed twice", () => {
-    const signals = rows.map((row) => {
-      const found = row.condition.match(/`host-[a-z0-9-]+`/g) ?? [];
-      expect(found).toHaveLength(1);
-      return found[0];
-    });
+    // see skills/orche/SKILL.md — one row routes the `report` closure token instead of a host page.
+    const signals = rows
+      .filter((row) => row.condition.includes("`host-"))
+      .map((row) => {
+        const found = row.condition.match(/`host-[a-z0-9-]+`/g) ?? [];
+        expect(found).toHaveLength(1);
+        return found[0];
+      });
     expect(new Set(signals).size).toBe(signals.length);
+    expect(rows.length - signals.length).toBe(1);
   });
 });

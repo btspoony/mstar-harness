@@ -43,6 +43,7 @@ import {
   type QcReviewerParam,
   type RoleMappingEntry,
 } from "../src/domains/lint/roles.js";
+import { registeredPackSkills } from "../src/domains/lint/task-packs.js";
 import type { GateResult } from "../src/kernel/core.js";
 
 // ---------------------------------------------------------------------------
@@ -393,19 +394,35 @@ describe("lintLoadOrder", () => {
     "real corpus: topics retain core-first except the exact-name standalone exemptions and the roles hub bootstrap",
     () => {
       const corpus = CORPUS as string;
+      const registered = registeredPackSkills(corpus);
       const record: Record<string, string> = {};
       for (const entry of readdirSync(corpus)) {
         const dir = join(corpus, entry);
-        if (!entry.startsWith("mstar-") || !statSync(dir).isDirectory()) continue;
+        if (!statSync(dir).isDirectory()) continue;
+        if (!entry.startsWith("mstar-") && !registered.has(entry)) continue;
         const skillMd = join(dir, "SKILL.md");
         if (existsSync(skillMd)) record[entry] = readFileSync(skillMd, "utf8");
       }
       expect(Object.keys(record).length).toBeGreaterThan(0);
-      const result = lintLoadOrder(record);
+      expect(Object.keys(record)).toContain("orche");
+      const result = lintLoadOrder(record, registered);
       expect(result.ok).toBe(true);
       expect(result.violations).toEqual([]);
     },
   );
+
+  test.skipIf(CORPUS === null)("corpus orche bounded-boot declaration is enforced", () => {
+    const orcheText = readFileSync(join(CORPUS as string, "orche", "SKILL.md"), "utf8");
+    for (const [label, mutated] of [
+      ["marker", orcheText.replace("Standalone task pack:", "Pack:")],
+      ["closure", orcheText.replace("skill=orche", "skill=orche-copy")],
+      ["excluded", orcheText.replace("excluded=mstar-harness-core+mstar-roles+mstar-host", "excluded=mstar-roles+mstar-host")],
+    ] as const) {
+      expect(mutated, label).not.toBe(orcheText);
+      const result = lintLoadOrder({ orche: mutated }, new Set(["orche"]));
+      expect(violationsOf(result), label).toContain("roles.loadorder.standalone.missing");
+    }
+  });
 
   test("mstar-harness-core itself is exempt (no self-declaration)", () => {
     const result = lintLoadOrder({ "mstar-harness-core": "# Core\nNo load order section here at all.\n" });
@@ -685,19 +702,21 @@ describe("lintLoadOrder", () => {
  // --- bounded-boot exception: the registered standalone task pack ------
  // see skills/mstar-harness-core/references/entry-contract.md
 
+ // see docs/specs/architecture/task-pack-loading.md
+  const REGISTERED_PACKS = new Set(["mstar-wish"]);
   const STANDALONE_PACK =
     "## Load Order\n\n" +
     "- Standalone task pack: lifecycle or authorization needs are an escalation \u2014 stop and hand off to the lead entry.\n" +
     "- Closure: `skill=mstar-wish; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host`\n";
 
   test("standalone task pack: the registered skill with a matching closure, excluded core and handoff passes", () => {
-    const result = lintLoadOrder({ "mstar-wish": STANDALONE_PACK });
+    const result = lintLoadOrder({ "mstar-wish": STANDALONE_PACK }, REGISTERED_PACKS);
     expect(result.ok).toBe(true);
     expect(result.violations).toEqual([]);
   });
 
-  test("negative: an unregistered topic copying the marker and closure shape still needs core-first", () => {
-    const result = lintLoadOrder({ "mstar-other-pack": STANDALONE_PACK });
+  test("negative: a pack outside the registry keeps core-first even with the full shape", () => {
+    const result = lintLoadOrder({ "mstar-other-pack": STANDALONE_PACK }, REGISTERED_PACKS);
     expect(result.ok).toBe(false);
     expect(violationsOf(result)).toEqual(["roles.loadorder.standalone.unregistered"]);
   });
@@ -708,7 +727,7 @@ describe("lintLoadOrder", () => {
       "mstar-harness-core opens for lifecycle work",
     );
     expect(conditional).not.toBe(STANDALONE_PACK);
-    const result = lintLoadOrder({ "mstar-wish": conditional });
+    const result = lintLoadOrder({ "mstar-wish": conditional }, REGISTERED_PACKS);
     expect(result.ok).toBe(false);
     expect(violationsOf(result)).toContain("roles.loadorder.standalone.missing");
   });
@@ -716,7 +735,7 @@ describe("lintLoadOrder", () => {
   test("negative: a closure target naming another skill fails the registered pack", () => {
     const mismatched = STANDALONE_PACK.replace("skill=mstar-wish", "skill=mstar-other");
     expect(mismatched).not.toBe(STANDALONE_PACK);
-    const result = lintLoadOrder({ "mstar-wish": mismatched });
+    const result = lintLoadOrder({ "mstar-wish": mismatched }, REGISTERED_PACKS);
     expect(result.ok).toBe(false);
     expect(violationsOf(result)).toEqual(["roles.loadorder.standalone.missing"]);
   });
@@ -724,14 +743,14 @@ describe("lintLoadOrder", () => {
   test("negative: a standalone pack without the explicit stop-and-handoff declaration fails", () => {
     const noHandoff = STANDALONE_PACK.replace(" \u2014 stop and hand off to the lead entry", "");
     expect(noHandoff).not.toBe(STANDALONE_PACK);
-    const result = lintLoadOrder({ "mstar-wish": noHandoff });
+    const result = lintLoadOrder({ "mstar-wish": noHandoff }, REGISTERED_PACKS);
     expect(result.ok).toBe(false);
     expect(violationsOf(result)).toEqual(["roles.loadorder.standalone.missing"]);
   });
 
   test("negative: an in-pack escalation load contradicts the stop-and-handoff declaration", () => {
     const contradictory = `${STANDALONE_PACK}- On escalation load \`mstar-harness-core\` for lifecycle work.\n`;
-    const result = lintLoadOrder({ "mstar-wish": contradictory });
+    const result = lintLoadOrder({ "mstar-wish": contradictory }, REGISTERED_PACKS);
     expect(result.ok).toBe(false);
     expect(violationsOf(result)).toEqual(["roles.loadorder.standalone.contradiction"]);
   });
@@ -742,7 +761,7 @@ describe("lintLoadOrder", () => {
       "excluded=mstar-harness-core+mstar-roles+mstar-host` On escalation load `mstar-harness-core`.\n",
     );
     expect(sameLine).not.toBe(STANDALONE_PACK);
-    const result = lintLoadOrder({ "mstar-wish": sameLine });
+    const result = lintLoadOrder({ "mstar-wish": sameLine }, REGISTERED_PACKS);
     expect(result.ok).toBe(false);
     expect(violationsOf(result)).toEqual(["roles.loadorder.standalone.contradiction"]);
   });
@@ -750,8 +769,33 @@ describe("lintLoadOrder", () => {
   test("negative: a pack-shaped closure without the explicit marker does not buy the exemption", () => {
     const unmarked = STANDALONE_PACK.replace("Standalone task pack: ", "");
     expect(unmarked).not.toBe(STANDALONE_PACK);
-    const result = lintLoadOrder({ "mstar-wish": unmarked });
+    const result = lintLoadOrder({ "mstar-wish": unmarked }, REGISTERED_PACKS);
     expect(result.ok).toBe(false);
     expect(violationsOf(result)).toEqual(["roles.loadorder.standalone.missing"]);
+  });
+
+  const ORCH_PACK =
+    "## Load Order\n\n" +
+    "- Standalone task pack: lifecycle or authorization needs are an escalation \u2014 stop and hand off to the lead entry.\n" +
+    "- Closure: `skill=orche; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host`\n";
+
+  test("registered non-mstar pack orche receives the bounded-boot checks", () => {
+    expect(lintLoadOrder({ orche: ORCH_PACK }, new Set(["orche"]))).toEqual({ ok: true, violations: [] });
+    const missing = ORCH_PACK.replace("excluded=mstar-harness-core+mstar-roles+mstar-host", "excluded=mstar-roles+mstar-host");
+    expect(violationsOf(lintLoadOrder({ orche: missing }, new Set(["orche"])))).toContain("roles.loadorder.standalone.missing");
+    const contradiction = `${ORCH_PACK}- On escalation load \`mstar-harness-core\`.\n`;
+    expect(violationsOf(lintLoadOrder({ orche: contradiction }, new Set(["orche"])))).toEqual([
+      "roles.loadorder.standalone.contradiction",
+    ]);
+    const unregistered = lintLoadOrder({ "orche-copy": ORCH_PACK.replaceAll("skill=orche", "skill=orche-copy") }, new Set(["orche"]));
+    expect(violationsOf(unregistered)).toEqual(["roles.loadorder.standalone.unregistered"]);
+    const bare = lintLoadOrder({ orche: "## Load Order\n\nNo pack declaration.\n" }, new Set(["orche"]));
+    expect(violationsOf(bare)).toContain("roles.loadorder.standalone.missing");
+  });
+
+  test("unrelated non-mstar skill without a pack declaration is not subject to topic rules", () => {
+    const result = lintLoadOrder({ "grill-me": "# Grill\n## Workflow\nDo the thing.\n" }, new Set(["orche"]));
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
   });
 });

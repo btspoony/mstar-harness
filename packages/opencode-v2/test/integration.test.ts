@@ -147,7 +147,7 @@ describe("built OpenCode V2 package integration", () => {
     const userPrompt = "audit this repository";
     expect(text.length).toBeGreaterThan(userPrompt.length);
     expect(text.endsWith(`\n\n${userPrompt}`)).toBe(true);
-    expect(fixture.prompts[0]?.agents).toEqual([{ name: "drt" }]);
+    expect(fixture.prompts[0]?.agents).toEqual([{ name: "code-reviewer" }]);
   });
 
   test("selects the lead seat from a command's own Entry block", async () => {
