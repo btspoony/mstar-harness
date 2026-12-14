@@ -272,6 +272,36 @@ describe("command discovery", () => {
 });
 
 
+test("profile availability metadata marks maintenance ids on family and leaf selections", async () => {
+  // see packages/commands/src/tool-profiles.ts (MAINTENANCE_TOOL_PROFILE) — a
+  // default connection hides these ids, so discovery must state the recovery
+  // instead of listing them as if the tool were callable.
+  const family = await executeCommand("schema", { family: "planboard" }, context());
+  const familyData = (await okData(family)) as Extract<SchemaCommandData, { kind: "family" }>;
+  expect(familyData.members.map(({ id }) => id)).toEqual(["planboard.check"]);
+  expect(familyData.members[0]).toMatchObject({ profile: "full" });
+
+  const leaf = await executeCommand("schema", { command: "planboard.check" }, context());
+  const leafData = (await okData(leaf)) as Extract<SchemaCommandData, { kind: "command" }>;
+  expect(leafData.profile).toBe("full");
+
+  const mixed = await executeCommand("schema", { family: "roles" }, context());
+  const mixedData = (await okData(mixed)) as Extract<SchemaCommandData, { kind: "family" }>;
+  expect(Object.fromEntries(mixedData.members.map(({ id, ...rest }) => [id, rest.profile]))).toEqual({
+    "roles.validate": "full",
+    "roles.direct": undefined,
+  });
+
+  // Runtime ids and CLI-only ids carry no profile fact: they are published on
+  // the default connection, and a CLI-only id names its own transport.
+  const runtime = await executeCommand("schema", { command: "plan.prepare" }, context());
+  expect(await okData(runtime)).not.toHaveProperty("profile");
+  expect(await okData(runtime)).not.toHaveProperty("transport");
+  const cliOnly = await executeCommand("schema", { command: "store.init" }, context());
+  expect(await okData(cliOnly)).toMatchObject({ transport: "cli" });
+  expect(await okData(cliOnly)).not.toHaveProperty("profile");
+});
+
 test("retired workflow verbs are absent from the command registry", () => {
   const ids = Object.fromEntries(getCommandDefinitions().map((entry) => [entry.id, true]));
   for (const id of ["workflow.show-prepare", "workflow.amend-prepare", "workflow.recover-coordinator"]) {
