@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { COVERED_GUARD_FACTS, guardSources, validateGuardCoverage, validateGuardFacts, type GuardFactRecord } from "../src/domains/workflow/guard-facts.js";
+import { COVERED_GUARD_FACTS, validateGuardCoverage, validateGuardFacts, type GuardFactRecord } from "../src/domains/workflow/guard-facts.js";
 
 const REPO = join(import.meta.dir, "../../../");
 
@@ -60,13 +60,6 @@ describe("covered-guard registry", () => {
       .toEqual(["id is registered twice"]);
     expect(validateGuardFacts([{ ...base, source: base.testSelector.file }]).map((problem) => problem.message))
       .toEqual(["source must be the guarded module, not a test file"]);
-  });
-
-  test("the scanned sources are one per guarded file", () => {
-    expect(guardSources()).toEqual([
-      "packages/commands/src/families/process.ts",
-      "packages/engine/src/domains/workflow/delivery-check.ts",
-    ]);
   });
 });
 

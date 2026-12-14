@@ -146,7 +146,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
   "usage.launch-directory": () => ({
     action: { kind: "terminal", reason: "launch-directory-invalid", next: [["mstar", "mcp", "--workspace", "<workspace>"]] },
-    prose: "This connection declared no workspace, so the target would be the MCP server's own launch directory. Relaunch the connection with mstar mcp --workspace <path> or --harness <path>, or pass the target explicitly, then rerun the command; the harness root itself stays fixed at <main worktree>/.mstar and is named per call through harness.",
+    prose: "This connection declared no workspace, so the target would be the MCP server's own launch directory. Declare the workspace with mstar mcp --workspace <absolute path>, or pass the target explicitly, then rerun the command; the harness root itself stays fixed at <main worktree>/.mstar and is named per call through harness.",
   }),
   "cleanup.terminal-guard": () => ({
     action: { kind: "terminal", reason: "cleanup-protective-condition" },
@@ -270,6 +270,37 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   "collab.adopt": ({ details }) => ({
     argv: [["mstar", "store", "collaboration", "adopt", "--harness", text(details?.harness, "<harness>"), "--expect-store", text(details?.store_id, "<store-id>")]],
     prose: "Adopt the published collaboration authority binding with the absolute harness and published store id, then rerun the refused command.",
+  }),
+  "remote.retry-verb": ({ details }) => {
+    // The refusal names the verb it refused; the corrected input is resubmitted
+    // with the SAME verb and operation id, never through a different command.
+    // see packages/commands/src/families/store-remote-outbox.ts (recoveryFor)
+    const verb = typeof details?.refused_verb === "string" && details.refused_verb !== "" ? details.refused_verb : "bind";
+    const operation = text(details?.operation, "<operation-id>");
+    const needsOperation = ["outbox-dispatch", "outbox-receipt", "outbox-reconcile", "outbox-resolve", "outbox-abandon", "outbox-show", "adopt-issue"].includes(verb);
+    const needsInput = ["bind", "observe", "outbox-dispatch", "outbox-receipt", "adopt-issue"].includes(verb);
+    const input = text(details?.input, "<input>");
+    return {
+      argv: [[
+        "mstar", "store", "collaboration", "remote", verb,
+        ...(verb === "adopt-issue" ? ["--project", text(details?.project, "<project-id>"), "--issue", text(details?.issue, "<provider-issue-id>")] : []),
+        ...(needsOperation ? ["--operation", operation] : []),
+        ...(needsInput ? ["--input", input] : []),
+        "--harness", text(details?.harness, "<harness>"),
+      ]],
+      prose: "Correct the refused input, then resubmit the same remote verb with the same operation id.",
+    };
+  },
+  "remote.inspect-intent": ({ details }) => ({
+    // An intent the batch could not find is read and settled, never adopted or
+    // re-bound: the operation id is the only durable handle on it.
+    // see packages/commands/src/families/store-remote-outbox.ts (recoveryFor)
+    argv: [[
+      "mstar", "store", "collaboration", "remote", "outbox-show",
+      "--operation", text(details?.operation, "<operation-id>"),
+      "--harness", text(details?.harness, "<harness>"),
+    ]],
+    prose: "Inspect the recorded intent with outbox-show, settle its state with outbox-reconcile or outbox-resolve, then rerun the refused verb with the same operation id.",
   }),
   "remote.bind": ({ details }) => {
     const verb = typeof details?.read_verb === "string" && details.read_verb !== "" ? details.read_verb : undefined;
@@ -524,20 +555,28 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     argv: [["mstar", "store", "init", "--harness", "<new-harness>"]],
     prose: "Preserve the refused store file untouched (publish any collaboration rows with the release that wrote it), then initialize a fresh execution store in a fresh checkout at a new harness; this build never opens or migrates a newer store.",
   }),
-  "workflow.resume-recover": ({ details }) => ({
-    argv: [[
-      "mstar", "workflow", "resume",
-      "--workflow", text(details?.workflow_id, "<workflow-id>"),
-      "--recover",
-      "--prior-session", text(details?.holder, "<holder-session-id>"),
+  "workflow.resume-recover": ({ details }) => {
+    // --prior-session names a RECORDED holder row; --unowned is lawful only when
+    // the refusal reports a creator but no holder row exists.
+    // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
+    const holder = typeof details?.holder === "string" && details.holder !== "" ? details.holder : undefined;
+    const tail = [
       "--reason", "<text>",
       "--operation", "<operation-id>",
       "--attestation", "<absolute-attestation.json>",
       "--session-id", "<new-session-id>",
       "--harness", text(details?.harness, "<harness>"),
-    ]],
-    prose: "Run the audited recover route with the stopped holder and its attestation, then continue under the recovered identity.",
-  }),
+    ];
+    const argv = holder === undefined
+      ? [["mstar", "workflow", "resume", "--workflow", text(details?.workflow_id, "<workflow-id>"), "--recover", "--unowned", ...tail]]
+      : [["mstar", "workflow", "resume", "--workflow", text(details?.workflow_id, "<workflow-id>"), "--recover", "--prior-session", holder, ...tail]];
+    return {
+      argv,
+      prose: holder === undefined
+        ? "Run the audited recover route for a workflow that records no holder row, then continue under the recovered identity."
+        : "Run the audited recover route with the stopped holder and its attestation, then continue under the recovered identity.",
+    };
+  },
   "pr.rerun": ({ details }) => ({
     argv: [["mstar", "pr", "merge-gate", "--pr", text(details?.pr, "<pr-number>")]],
     prose: "Resolve the pull-request condition the message names, then rerun the refused command.",

@@ -7,7 +7,7 @@
  * to pick its scan set.
  *
  * see docs/knowledge/testing-patterns/fail-closed-recovery-argv-proof.md
- * see .mstar/plans/20261214-guard-counterfactuals.md
+ * see docs/knowledge/testing-patterns/load-bearing-regression-proof.md
  */
 
 /** One covered guard: facts to a blocker, proven by one named test. */
@@ -127,11 +127,6 @@ export function validateGuardFacts(records: readonly GuardFactRecord[] = COVERED
     }
   }
   return problems;
-}
-
-/** The files the guard-shape lint scans: one per source, in first-seen order. */
-export function guardSources(records: readonly GuardFactRecord[] = COVERED_GUARD_FACTS): readonly string[] {
-  return [...new Set(records.map((record) => record.source))];
 }
 
 /** A registry record whose guard the source no longer declares, so coverage is unproven. */

@@ -9,12 +9,12 @@ describe("review prepare rollback-incomplete producer (navigation F-003)", () =>
       details: { repo_root: "/repo", worktree_path: "/repo/wt", commit: "abc123" },
     });
     const envelope = failure("review.prepare", error);
-    // The text comes from the live registry's review.prepare-recover arm.
+    // The text comes from the live registry's review.prepare-recover arm. see docs/specs/architecture/agent-navigation.md
     expect(envelope.details?.recovery).toContain("The retained review checkout is locked");
     expect(envelope.details?.recovery).toContain("git -C /repo worktree unlock /repo/wt");
     expect(envelope.details?.recovery).toContain("mstar review prepare --path /repo/wt --commit abc123");
     expect(envelope.message).toContain("Recovery: The retained review checkout is locked");
-    // next[] matches the registered argv in order (unlock, remove, retry).
+    // next[] matches the registered argv in order (unlock, remove, retry). see docs/specs/architecture/agent-navigation.md
     expect(envelope.next).toEqual([
       ["git", "-C", "/repo", "worktree", "unlock", "/repo/wt"],
       ["git", "-C", "/repo", "worktree", "remove", "/repo/wt"],

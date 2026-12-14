@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { refusalEnvelope } from "../src/envelope.js";
 import { recoveryAction, recoveryArgv, recoveryNext, renderRecovery } from "../src/refusal-recovery.js";
 
-/** Operator-visible recovery text and argv must never carry fixture identity. */
+/** see docs/specs/architecture/agent-navigation.md — Operator-visible recovery text and argv must never carry fixture identity. */
 describe("recovery operator text (QC waves)", () => {
   test("no rendered recovery or argv leaks matrix fixture identity", () => {
     const samples: Array<[string, Record<string, unknown>]> = [
@@ -52,8 +52,8 @@ describe("recovery operator text (QC waves)", () => {
 
 describe("command.invalid-input cause scoping (QC2 R-001)", () => {
   test("launch-directory guidance appears only with the cause marker", () => {
-    expect(renderRecovery("command.invalid-input", { launch_directory: true })).toContain("mstar mcp --workspace <path>");
-    // Another command.invalid-input cause carries no marker: no MCP relaunch advice.
+    expect(renderRecovery("command.invalid-input", { launch_directory: true })).toContain("mstar mcp --workspace <absolute path>");
+    // Another command.invalid-input cause carries no marker: no MCP relaunch advice. see docs/specs/architecture/agent-navigation.md
     const other = renderRecovery("command.invalid-input", { diagnostics: [{ path: "plan", message: "bad" }] });
     expect(other).toBeUndefined();
     expect(recoveryAction("command.invalid-input", { diagnostics: [] })).toBeUndefined();
@@ -63,8 +63,20 @@ describe("command.invalid-input cause scoping (QC2 R-001)", () => {
 
 describe("harness scoping and concrete cleanup operands (inspector findings)", () => {
   test("the cleanup repairs append --harness only when the refusal carries one", () => {
-    for (const code of ["plan.unprotect-then-cleanup", "worktree.release-then-cleanup", "worktree.unlock-then-cleanup", "worktree.commit-then-cleanup"]) {
-      expect(code.length).toBeGreaterThan(0);
+    // Each of the four cleanup repairs names --harness only when the refusal does.
+    // see packages/commands/src/refusal-recovery.ts (withHarness)
+    const base = { workflow_id: "wf-h", plan_id: "plan-h", path: "/repo/wt", repo_root: "/repo",
+      active_checkout_paths: ["/repo/wt"] };
+    // Each code is resolved in a state that registers its step.
+    for (const [code, status] of [["cleanup.refuse.protective-path", "paused"],
+      ["cleanup.refuse.operation-active", "failed"], ["cleanup.refuse.locked-worktree", "running"],
+      ["cleanup.refuse.dirty-worktree", "running"]] as const) {
+      const details = { ...base, status };
+      const withH = (recoveryArgv(code, { ...details, harness: "/abs/.mstar" }) ?? []).map((one) => one.join(" ")).join(" | ");
+      const without = (recoveryArgv(code, details) ?? []).map((one) => one.join(" ")).join(" | ");
+      expect(without, code).not.toBe("");
+      expect(withH, code).toContain("--harness /abs/.mstar");
+      expect(without, code).not.toContain("--harness");
     }
     const scoped = recoveryArgv("cleanup.refuse.locked-worktree", { workflow_id: "wf-h", path: "/repo/wt", repo_root: "/repo", status: "running", harness: "/abs/.mstar" });
     expect(scoped?.at(-1)).toEqual(["mstar", "worktree", "cleanup", "--workflow", "wf-h", "--harness", "/abs/.mstar"]);
