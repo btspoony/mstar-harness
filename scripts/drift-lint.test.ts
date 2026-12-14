@@ -1215,7 +1215,7 @@ describe("checkRolesCorpus — Guard 4 roles/load-order corpus", () => {
   test("red probe: a cross-reference inside the archive skill text fails (roles.loadorder.legacy.archive.reference)", () => {
     // temporary: this cutover deletes the archive skill, so the probe feeds
     // synthetic text until the runtime archive rule and this probe go
-    // together; tracked in plans/<plan-id>.md.
+    // together; removal path: docs/adr/implemented/architecture/2026-12-14-engine-required-legacy-retirement.md.
     const rel = "skills/mstar-engine-legacy/SKILL.md";
     const archive = { rel, text: "## Load Order\n\nFollow the host-selected lifecycle authority first.\n" };
     const corpus = [...realCorpus(), archive];
