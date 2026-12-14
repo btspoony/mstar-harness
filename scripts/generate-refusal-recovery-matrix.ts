@@ -21,7 +21,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ensureCollaborationAuthority, mutateExecutionWorkflow } from "../packages/engine/src/application/index.js";
 import {
@@ -78,7 +78,9 @@ function cliEnv(extra: Record<string, string> = {}): Record<string, string> {
     if (value === undefined || SCRUBBED.includes(key)) continue;
     env[key] = value;
   }
-  return { ...env, ...GIT_ENV, ...extra };
+  // The child shares the process's home resolution so an in-process fixture
+  // authority and the spawned CLI always address the same collaboration store.
+  return { ...env, HOME: homedir(), ...GIT_ENV, ...extra };
 }
 
 function git(args: readonly string[], cwd: string): string {
@@ -1245,6 +1247,28 @@ async function main(): Promise<number> {
     console.log(`${verdict} ${row.code} @ ${row.producingState}: ${row.executed.length} step(s)${row.detail === undefined ? "" : ` — ${row.detail}`}`);
   }
   return rows.every((row) => row.ok) ? 0 : 1;
+}
+
+
+/** Focused public-API proof for the plan.done-ambiguous owning-workflow recovery (used by the risk gate test selector). */
+export async function runPlanDoneAmbiguousProof(): Promise<{ carrierCode: string; recoveryArgv: readonly string[]; recoveryStatus: string; cleared: boolean }> {
+  const state = await fixture();
+  try {
+    const observed = await DRIVERS["plan.done-ambiguous"]!["plan-ownership"]!(state);
+    const details = observed.carrier.details ?? { ...observed.facts, status: "plan-ownership" };
+    const argv = recoveryArgv("plan.done-ambiguous", details) ?? [];
+    const executed: string[] = [];
+    let last: Envelope = observed.carrier;
+    for (const command of argv) {
+      const filled = fill(command, observed.facts);
+      executed.push(filled.join(" "));
+      last = cli(filled.slice(1), state.root, observed.env);
+      if (last.status !== "ok") break;
+    }
+    return { carrierCode: observed.carrier.code ?? "", recoveryArgv: executed, recoveryStatus: last.status, cleared: await observed.cleared() };
+  } finally {
+    release(state);
+  }
 }
 
 if (import.meta.main) process.exit(await main());
