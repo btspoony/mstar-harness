@@ -18,13 +18,15 @@ function nextSlots(f: Fixture): Record<string, string> {
   };
 }
 
-function executeNext(f: Fixture, argv: readonly string[]): void {
+function executeNext(f: Fixture, argv: readonly string[], depth = 0): void {
   const filled = fillHoles(argv, f, nextSlots(f));
   const result = envelope(runCli(filled, f.root, "walk-holder").stdout);
   expect({ command: filled.join(" "), status: result.status }).not.toMatchObject({ status: "usage" });
   expect(result.status, `${filled.join(" ")} -> ${result.code}: ${result.message}`).not.toBe("error");
-  if (result.next !== undefined) {
-    for (const next of result.next) executeNext(f, next);
+  // Execute each emitted continuation once; nested continuations are followed
+  // to a bounded depth so producer cycles (status <-> progress) cannot loop.
+  if (result.next !== undefined && depth < 2) {
+    for (const next of result.next) executeNext(f, next, depth + 1);
   }
 }
 
