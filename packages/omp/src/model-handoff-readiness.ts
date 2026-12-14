@@ -667,7 +667,6 @@ export async function inspectPhase1Readiness(
     return verdict();
   }
   const iterationArea = join(iterationDir, binding.workflowId);
-  const expectedCompass = canonicalizeNearestExisting(join(iterationDir, binding.workflowId, COMPASS_FILE));
   let baseBranch: string | null = null;
   let deliveryWorktree: string | null = null;
   let deliveryHeadRef: string | null = null;
