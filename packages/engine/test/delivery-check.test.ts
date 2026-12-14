@@ -1123,3 +1123,83 @@ describe("delivery cleanup budget", () => {
     }
   });
 });
+
+// see packages/engine/src/domains/workflow/delivery-check.ts (postCleanReachability) - a commit the run wrote that no
+// ref reaches is retained even when HEAD is back at the recorded head, and dangling commits that predate the run do not
+// block cleanup.
+describe("post-clean unreachable commits", () => {
+  const identity = "-c user.email=fixture@example.invalid -c user.name=fixture";
+
+  test("a commit the run made and reset away retains the checkout", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-commit-then-reset-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const result = await deliveryTreeCheck(input(repo, `git ${identity} commit --allow-empty -q -m hidden && git reset --hard -q HEAD~1`));
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      expect(result.violations[0]!.message).toContain("unreachable from every ref");
+      const checkout = /temporary checkout (\S+) was preserved/.exec(result.violations[0]!.message)?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
+      forceCleanup(repo, checkout!);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a branch commit the run deleted retains the checkout", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-branch-delete-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const result = await deliveryTreeCheck(input(repo, `git ${identity} commit --allow-empty -q -m hidden && git branch hidden-tmp && git reset --hard -q HEAD~1 && git branch -D -q hidden-tmp`));
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      expect(result.violations[0]!.message).toContain("unreachable from every ref");
+      const checkout = /temporary checkout (\S+) was preserved/.exec(result.violations[0]!.message)?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
+      forceCleanup(repo, checkout!);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a dangling commit that predates the run is preserved and does not block cleanup", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-preexisting-dangling-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      execFileSync("git", ["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "commit", "-q", "--allow-empty", "-m", "dangling"], { cwd: repo });
+      const dangling = git(["rev-parse", "HEAD"], repo);
+      git(["reset", "--hard", "-q", "HEAD~1"], repo);
+      const result = await deliveryTreeCheck(input(repo, "echo scratch > scratch.txt"));
+      expect(result).toEqual({ ok: true, violations: [] });
+      expect(worktreeCount(repo)).toBe(1);
+      expect(() => execFileSync("git", ["cat-file", "-e", `${dangling}^{commit}`], { cwd: repo, stdio: "ignore" })).not.toThrow();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+// see packages/engine/src/domains/workflow/delivery-check.ts (runDeliveryTreeCheck) - the command outcome stays the
+// visible failure once its run-owned artifacts are cleared and its checkout removed.
+describe("command failure after successful cleanup", () => {
+  test("a nonzero testCommand remains worktree.delivery.failed with the checkout removed", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-red-command-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const result = await deliveryTreeCheck(input(repo, "echo scratch > scratch.txt; echo boom >&2; exit 7"));
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.failed"]);
+      expect(result.violations[0]!.message).toContain("exited 7");
+      expect(result.violations[0]!.message).toContain("boom");
+      expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

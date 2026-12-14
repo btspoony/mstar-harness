@@ -355,27 +355,64 @@ function pathsOf(paths: readonly CheckoutPath[]): string {
 }
 
 /**
- * Why the checkout must stay after its run-owned output was cleared: a head that
- * moved past the recorded one holds a commit no surviving ref reaches, and
- * removing the directory would delete that commit. `undefined` means removal is
- * still proven safe by the surviving refs.
+ * The unreachable commits the object store already carries, read with a
+ * connectivity-only fsck so a pre-existing dangling commit is never mistaken for
+ * one the run created. A failed read sets `detail` and then nothing is attributed.
+ * see packages/engine/src/domains/workflow/delivery-check.ts (postCleanReachability)
+ */
+type UnreachableBaseline = Readonly<{ commits: ReadonlySet<string>; detail: string }>;
+
+async function unreachableCommits(gitPath: string, repo: string, env: NodeJS.ProcessEnv): Promise<UnreachableBaseline> {
+  const run = await git(gitPath, repo, env, ["fsck", "--unreachable", "--no-reflogs", "--no-progress", "--connectivity-only"]);
+  if (run.status !== 0 || run.timedOut || run.overflowed || run.error !== undefined) {
+    return {
+      commits: new Set(),
+      detail: run.stderr.trim() || run.error || (run.timedOut ? "git fsck timed out" : `git fsck exited ${run.status}`),
+    };
+  }
+  const commits = new Set<string>();
+  for (const line of run.stdout.split(/\r?\n/)) {
+    const match = /^(?:unreachable|dangling) commit ([0-9a-f]{7,64})$/.exec(line.trim());
+    if (match !== null) commits.add(match[1]!);
+  }
+  return { commits, detail: "" };
+}
+
+/**
+ * Why the checkout must stay after its run-owned output was cleared or before it
+ * is handed to the no-force removal: a head that moved past the recorded one holds
+ * a commit no surviving ref reaches, and a commit the run created that no ref
+ * reaches is only discoverable through this checkout. `undefined` means removal
+ * is still proven safe: the head is unchanged or held by a ref, and no commit is
+ * newly unreachable. Unreachable commits that existed before the run are preserved
+ * as they are, never attributed to the run.
  * see packages/engine/src/domains/workflow/delivery-check.ts (checkoutRetentionBlocker)
  */
-async function postCleanReachability(gitPath: string, repo: string, env: NodeJS.ProcessEnv, checkout: string, headSha: string): Promise<string | undefined> {
+async function postCleanReachability(gitPath: string, repo: string, env: NodeJS.ProcessEnv, checkout: string, headSha: string, baseline: UnreachableBaseline): Promise<string | undefined> {
   const signal = new AbortController().signal;
   const head = await runProcess(gitPath, ["-C", checkout, "rev-parse", "HEAD"], checkout, gitProbeTimeoutMs(), env, signal);
   if (head.status !== 0 || head.timedOut || head.overflowed || head.error !== undefined) {
     return `its head could not be re-read after cleanup (${head.stderr.trim() || head.error || (head.timedOut ? "timed out" : `exited ${head.status}`)})`;
   }
   const currentHead = head.stdout.trim();
-  if (currentHead === headSha) return undefined;
-  const survivors = await git(gitPath, repo, env, ["for-each-ref", "--contains", currentHead, "--format=%(refname)"], signal);
-  if (survivors.status !== 0 || survivors.timedOut || survivors.overflowed || survivors.error !== undefined) {
-    return `its surviving refs could not be re-read after cleanup (${survivors.stderr.trim() || survivors.error || `exited ${survivors.status}`})`;
+  if (currentHead !== headSha) {
+    const survivors = await git(gitPath, repo, env, ["for-each-ref", "--contains", currentHead, "--format=%(refname)"], signal);
+    if (survivors.status !== 0 || survivors.timedOut || survivors.overflowed || survivors.error !== undefined) {
+      return `its surviving refs could not be re-read after cleanup (${survivors.stderr.trim() || survivors.error || `exited ${survivors.status}`})`;
+    }
+    if (!survivors.stdout.split(/\r?\n/).some((line) => line.trim() !== "")) {
+      return `cleanup left commit ${currentHead} reachable from no surviving ref`;
+    }
   }
-  return survivors.stdout.split(/\r?\n/).some((line) => line.trim() !== "")
+  if (baseline.detail !== "") {
+    return `its unreachable commits could not be read before the final command ran (${baseline.detail})`;
+  }
+  const after = await unreachableCommits(gitPath, repo, env);
+  if (after.detail !== "") return `its unreachable commits could not be re-read after cleanup (${after.detail})`;
+  const created = [...after.commits].filter((commit) => !baseline.commits.has(commit));
+  return created.length === 0
     ? undefined
-    : `cleanup left commit ${currentHead} reachable from no surviving ref`;
+    : `cleanup left commit(s) ${created.slice(0, 5).join(", ")} unreachable from every ref and discoverable only through this checkout`;
 }
 
 async function checkoutRetentionBlocker(gitPath: string, repo: string, env: NodeJS.ProcessEnv, checkout: string, temp: string, headSha: string, record: TemporaryCheckoutRecord, baseline: CheckoutBaseline): Promise<CheckoutRetention | undefined> {
@@ -533,6 +570,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
   let preserveCheckout = false;
   let outcome: ValidationResult[] = [];
   let baseline: CheckoutBaseline = { entries: new Map(), detail: "its working tree state was never read before a command ran" };
+  let unreachable: UnreachableBaseline = { commits: new Set(), detail: "its unreachable commits were never read before a command ran" };
   try {
     addAttempted = true;
     const added = await git(gitPath, repo, env, ["worktree", "add", "--detach", checkout, headSha], signal);
@@ -556,6 +594,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
     }
     addSucceeded = true;
     baseline = await captureCheckoutBaseline(gitPath, checkout, env);
+    unreachable = await unreachableCommits(gitPath, repo, env);
     const run = await runProcess(testCommand, [], checkout, timeoutMs, env, signal, true, boundary.spawn, boundary.signal);
     const output = outputTail(run.stdout + run.stderr);
     const commandOutcome = (): ValidationResult[] => {
@@ -653,16 +692,16 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
             retained(),
           );
         }
-        // see packages/engine/src/domains/workflow/delivery-check.ts (postCleanReachability) - clearing the run's
-        // output must not carry a commit out of reach with it.
-        const unreachable = await postCleanReachability(gitPath, repo, env, checkout, headSha);
-        if (unreachable !== undefined) {
-          throw new DeliveryCleanupError(
-            `temporary checkout ${checkout} was preserved because ${unreachable} (root ${root})`,
-            `Keep that commit with git -C ${shellQuote(checkout)} branch <name> <commit>, then run git -C ${shellQuote(repo)} worktree remove ${shellQuote(checkout)}. The directory ${shellQuote(checkout)} and ${shellQuote(temp)} were preserved. Then rerun.`,
-            retained(),
-          );
-        }
+      }
+      // see packages/engine/src/domains/workflow/delivery-check.ts (postCleanReachability) - before the checkout is
+      // removed, prove it holds no commit the run made that no surviving ref reaches.
+      const unreachableNow = await postCleanReachability(gitPath, repo, env, checkout, headSha, unreachable);
+      if (unreachableNow !== undefined) {
+        throw new DeliveryCleanupError(
+          `temporary checkout ${checkout} was preserved because ${unreachableNow} (root ${root})`,
+          `Keep that commit with git -C ${shellQuote(checkout)} branch <name> <commit>, then run git -C ${shellQuote(repo)} worktree remove ${shellQuote(checkout)}. The directory ${shellQuote(checkout)} and ${shellQuote(temp)} were preserved. Then rerun.`,
+          retained(),
+        );
       }
       const removed = await git(gitPath, repo, env, ["worktree", "remove", checkout], new AbortController().signal, cleanupTimeoutMs);
       const checkoutExists = existsSync(checkout);
