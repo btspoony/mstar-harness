@@ -31,6 +31,7 @@ import { bindRemoteAuthority, ingestRemoteObservation } from "../domains/collabo
 import { completeSnapshot, createRemoteScope, positiveCheck, REMOTE_IDS, submission } from "../remote-scope.fixture.js";
 import { initializeStore, openStore } from "../kernel/store-db.js";
 import { resolvePlanDir } from "../kernel/path.js";
+import { listDocuments } from "../kernel/documents.js";
 import { queryDashboard, withStoreRead } from "./store-read.js";
 import type { IssueDetail, IssuePage } from "./issue-use-cases.js";
 import type { MilestoneRead } from "./issue-use-cases.js";
@@ -863,6 +864,24 @@ describe("overview read model", () => {
     for (const member of [overview.residuals, overview.issueFlow] as const) {
       expect(member.state).toBe("read");
     }
+  });
+
+  test("a malformed knowledge corpus cannot refuse the overview, which reads no document at all", async () => {
+    const context = await workspace("overview-corpus-independent-");
+    const dir = dirname(context.harnessDir);
+    writeFileSync(join(dir, ".mstarc"), "[collaboration]\nmode=local\n[config]\nknowledge_dir=docs/knowledge\n");
+    mkdirSync(join(dir, "docs", "knowledge"), { recursive: true });
+    writeFileSync(join(dir, "docs", "knowledge", "broken.md"), ["---", "source: {ITERATION_ID}", "status: active", "---", ""].join("\n"));
+    // The fixture is a genuine corpus failure, so the independence assertion below is not vacuous.
+    const failures: string[] = [];
+    listDocuments(context, { rootKinds: ["knowledge"], onFailure: (failure) => failures.push(failure.code) });
+    expect(failures).toEqual(["document.unreadable"]);
+
+    const envelope = await readDashboardView({ context, view: "overview" });
+    // see docs/specs/architecture/store-authority.md - `overview` requests no documents, so it carries no token.
+    expect(envelope.documentToken).toBeUndefined();
+    expect(envelope.collaboration?.completeness).toBe("complete");
+    expect((envelope.data as OverviewDTO).projects).toMatchObject({ state: "read" });
   });
 });
 
