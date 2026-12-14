@@ -43,6 +43,69 @@ describe("version-pin scanner", () => {
     expect(findings[0]!.preferredSource).toBe("package.json#engines");
   });
 
+  // see scripts/version-pin-baseline.json — the recovery must name the file that
+  // actually owns the value, so a non-JS floor never points at package.json.
+  test("each non-JS toolchain names its own manifest", () => {
+    expect([
+      scanVersionPins("Build with cargo 1.75.0.")[0]!.preferredSource,
+      scanVersionPins("Requires go 1.21.0 to compile.")[0]!.preferredSource,
+      scanVersionPins("Uses python 3.11.2 in the image.")[0]!.preferredSource,
+      scanVersionPins("Pinned to bun 1.2.17 here.")[0]!.preferredSource,
+    ]).toEqual([
+      "rust-toolchain.toml (or Cargo.toml#rust-version)",
+      "go.mod",
+      "pyproject.toml",
+      "package.json#engines",
+    ]);
+  });
+
+  // see packages/engine/src/domains/lint/version-pin.ts `isNonClaimContext` — a
+  // digit run that names a section, a standard, a numbered heading or the
+  // document's own schema version is a number, not a copied dependency version.
+  test("section and clause references are not claims", () => {
+    for (const text of [
+      "See `mstar-iteration` Phase 1 \u00a71.2.5;",
+      "Compass shape is `\u00a7 3.0.5` in the contract.",
+      "The framing rules are in RFC 9110 \u00a710.1.5.",
+    ]) {
+      expect([text, claims(text)]).toEqual([text, []]);
+    }
+  });
+
+  test("a standard's own designation is not a claim", () => {
+    for (const text of [
+      "Contrast must meet WCAG 2.x relative-luminance ratio.",
+      "Dates follow ISO 8601 ordering.",
+      "Targets EN 301 549 clause 9.",
+    ]) {
+      expect([text, claims(text)]).toEqual([text, []]);
+    }
+  });
+
+  test("a manually numbered heading's leading number is not a claim", () => {
+    expect(claims("## 1.5.5 Artifact boundaries")).toEqual([]);
+    expect(claims("### 3.0.5 Compass shape normalization")).toEqual([]);
+    // Only the heading's leading number is excluded: a version further along the
+    // heading line is still a claim.
+    expect(claims("## Bumped to 4.2.0 today")).toEqual([["4.2.0", "resolved-patch"]]);
+  });
+
+  test("a document's own schema version is not a claim", () => {
+    for (const text of [
+      "version: 1.0.0",
+      "---\nversion: 0.1.0\n---",
+      '- [ ] **Frontmatter `version`** \u2014 `version: 0.1.0` declared',
+      'The field is `"version": "1.0.0"`.',
+    ]) {
+      expect([text, claims(text)]).toEqual([text, []]);
+    }
+  });
+
+  test("several claims on one line are reported in position order", () => {
+    expect(scanVersionPins('`"@scope/pkg": "~1.2.0"` then `bun@1.4.0`.').map(({ claim }) => claim))
+      .toEqual(['"@scope/pkg": "~1.2.0"', "bun@1.4.0"]);
+  });
+
   test("a bare resolved patch version is reported", () => {
     expect(claims("Shipped as v2.0.5 yesterday.")).toEqual([["v2.0.5", "resolved-patch"]]);
     expect(claims("Fixed in 2.0.5.")).toEqual([["2.0.5", "resolved-patch"]]);

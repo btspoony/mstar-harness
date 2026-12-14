@@ -174,17 +174,34 @@ installs, and never runs a project build.
 The three checks share the `lint.*.version-pin` rule: a narrative document must
 not copy a version a manifest owns (an exact pin, a caret/tilde range, a cohort
 line, a resolved patch or a toolchain floor), and names the machine source
-instead. Two exemption classes are reported as notices rather than judged:
-archived ADR history under the ADR tree's `archived/` bucket, and a document
-carrying the frozen marker `version-pin-exempt: observed-environment`.
+instead — `package.json#engines` for the JS runtimes, `rust-toolchain.toml` /
+`Cargo.toml#rust-version`, `go.mod` or `pyproject.toml` for the others. Four
+contexts are excluded deliberately, because the digits there are numbers and not
+copied versions: a `§`/clause reference, a standard's own designation (`WCAG`,
+`RFC`, `ISO`), a manually numbered heading's leading number, and a document's
+own `version` field.
+
+Two exemption classes are reported as notices rather than judged: archived ADR
+history under the ADR tree's `archived/` bucket, and a document carrying the
+frozen marker `version-pin-exempt: observed-environment`.
 
 There is no silent grandfathering. A repository migrating an existing corpus
 commits the explicit legacy set at `scripts/version-pin-baseline.json` — one
 row per existing claim, `{ file, line, claim, category }`, with a repo-relative
 `file`. The lint reports those rows as `version-pin-migration` notices and
-passes them; any claim outside the set fails. Migrating a claim deletes its row
-in the same change, so the set only shrinks. A repository without the file has
-an empty set, so every pin fails — which is the intended starting state.
+passes them; any claim text and category outside the set fails. The row is an
+identity, not a line number, so a moved sentence keeps its status while an
+edited claim becomes new — and a document that repeats one of its own recorded
+claim texts passes, which is the deliberate cost of not keying on lines.
+Migrating a claim deletes its row in the same change, so the set only shrinks.
+A repository without the file has an empty set, so every pin fails — which is
+the intended starting state.
+
+Name one directory per `markdown` invocation: the arm takes a single target, so
+a repository gating several trees runs it once per tree (this repository runs
+`docs`, `skills` and `packages`). Root-level single files are not reachable that
+way; either move them into a gated tree or accept that their baseline rows stay
+an audit snapshot.
 
 ## Rule profiles
 

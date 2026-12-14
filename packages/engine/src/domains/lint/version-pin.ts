@@ -101,13 +101,51 @@ const RULES: readonly Rule[] = [
 
 const TOOLCHAINS = /^(?:node|nodejs|bun|npm|pnpm|yarn|deno|python3?)$/i;
 const RUST_TOOLCHAINS = /^(?:rustc|rust|cargo)$/i;
+const GO_TOOLCHAINS = /^go$/i;
+const PYTHON_TOOLCHAINS = /^python3?$/i;
 
-/** The manifest that owns a value of this shape — never a copy of the value itself. */
+/** The manifest that owns a value of this shape — never a copy of the value itself.
+ *
+ * A runtime names its own owner: a Rust toolchain lives in `rust-toolchain.toml`
+ * (or `Cargo.toml#rust-version`), Go in `go.mod`, Python in `pyproject.toml`, and
+ * only the JS runtimes answer to `package.json#engines`. */
 function preferredSource(category: VersionPinCategory, name: string | undefined): string {
+  if (name !== undefined && RUST_TOOLCHAINS.test(name)) return "rust-toolchain.toml (or Cargo.toml#rust-version)";
+  if (name !== undefined && GO_TOOLCHAINS.test(name)) return "go.mod";
+  if (name !== undefined && PYTHON_TOOLCHAINS.test(name)) return "pyproject.toml";
   if (category === "toolchain-floor" || (name !== undefined && TOOLCHAINS.test(name))) return "package.json#engines";
-  if (name !== undefined && RUST_TOOLCHAINS.test(name)) return "Cargo.toml#rust-version";
   if (name === undefined) return "bun.lock";
   return `the manifest that declares ${name} (package.json / bun.lock)`;
+}
+
+/**
+ * Contexts where a digit run is a number, not a copied version — excluded by
+ * deliberate exception, so the rule keeps its real-pin precision:
+ * - a section or clause reference: `§1.2.5`, `§ 1.2.5`, `RFC 9110 §10.1.5`;
+ * - a standard's own designation: `WCAG 2.x`, `ISO 8601`, `EN 301 549`;
+ * - a manually numbered heading: `## 1.5.5 <title>` (only the heading's leading
+ *   number — a version elsewhere on the heading line is still a claim);
+ * - a document's own schema version: `version: 1.0.0`, the frontmatter field
+ *   `mstar-design-md` requires.
+ */
+const NON_CLAIM_DESIGNATION = /\b(?:WCAG|RFC|ISO|IEC|EN|IEEE|ANSI)\s*$/i;
+
+/** Whether the span `[from, to)` on `line` sits in one of the excluded contexts. */
+function isNonClaimContext(line: string, from: number, to: number): boolean {
+  const before = line.slice(0, from);
+  if (/\u00a7\s*$/.test(before)) return true;
+  if (NON_CLAIM_DESIGNATION.test(before)) return true;
+  const heading = /^ {0,3}#{1,6}[ \t]+/.exec(line);
+  if (heading !== null && from === heading[0].length) return true;
+  // A `version` field is the document's own schema version, in any of the shapes
+  // the corpus writes it: `version: 1.0.0`, `version = "1.0.0"`, the pair as the
+  // claim itself (`"version": "1.0.0"`), or a table row whose first cell names it.
+  // Whatever follows the assignment on the line does not make it a dependency pin.
+  if (/(?:^|[\s`*_])["'`]?version["'`]?\s*[:=]\s*["'`]?$/i.test(before.replace(/\s+$/, ""))) return true;
+  if (/^["'`]?version["'`]?\s*[:=]/i.test(line.slice(from, to))) return true;
+  const cells = /^\s*\|/.test(line) ? line.split("|") : [];
+  if (cells.length > 2 && /^\s*`?version`?\s*$/i.test(cells[1]!)) return true;
+  return false;
 }
 
 /** One violation message; the caller prefixes its own document name and code. */
@@ -205,27 +243,34 @@ export function scanVersionPins(text: string, context: VersionPinContext = {}): 
     if (line.includes(VERSION_PIN_OBSERVED_ENVIRONMENT_MARKER)) observedEnvironment = true;
 
     // One line can carry several claims (`bun@1.4.0` inside `Node >=24.18.0` text);
-    // a later rule never re-reports a span an earlier rule already claimed.
+    // a later rule never re-reports a span an earlier rule already claimed, and a
+    // non-claim context (a section reference, a standard name, a numbered heading,
+    // the document's own schema version) never becomes a claim at all.
     const taken: Array<{ from: number; to: number }> = [];
-    const lineFindings: VersionPinFinding[] = [];
+    const lineFindings: Array<{ from: number; finding: VersionPinFinding }> = [];
     for (const rule of RULES) {
       rule.re.lastIndex = 0;
       for (const match of line.matchAll(rule.re)) {
         const from = match.index;
         const to = from + match[0].length;
         if (taken.some((span) => from < span.to && span.from < to)) continue;
+        if (isNonClaimContext(line, from, to)) continue;
         taken.push({ from, to });
         lineFindings.push({
-          line: index + 1,
-          claim: match[0].trim(),
-          category: rule.category,
-          preferredSource: preferredSource(rule.category, rule.name?.(match as RegExpExecArray)),
-          exemption: "none",
-          legacy: false,
+          from,
+          finding: {
+            line: index + 1,
+            claim: match[0].trim(),
+            category: rule.category,
+            preferredSource: preferredSource(rule.category, rule.name?.(match as RegExpExecArray)),
+            exemption: "none",
+            legacy: false,
+          },
         });
       }
     }
-    findings.push(...lineFindings.sort((a, b) => a.claim.localeCompare(b.claim)));
+    // Position order, as an editor reads the line, not claim-text order.
+    findings.push(...lineFindings.sort((a, b) => a.from - b.from).map(({ finding }) => finding));
   }
 
   const path = context.path?.replaceAll("\\", "/");

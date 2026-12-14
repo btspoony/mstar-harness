@@ -1262,11 +1262,24 @@ jobs:
       # `scripts/version-pin-baseline.json` is the explicit legacy migration set:
       # the rule reports those rows as `version-pin-migration` notices and passes,
       # while any claim outside the set fails this step. The set can only shrink.
+      #
+      # Every directory `--type markdown` can name is listed, so the skill and
+      # package corpora are gated with the docs tree rather than left to a
+      # narrower reading of the rule. Root-level single files (README, INSTALL,
+      # AGENTS, DESIGN, …) are NOT gated: the markdown arm resolves ONE directory
+      # target, and naming the repository root would also judge the two
+      # pre-existing released-changelog link defects this plan must not rewrite.
+      # Their baseline rows therefore stay an audit snapshot (see
+      # docs/specs/architecture/document-corpus.md), and a local
+      # `mstar lint . --type markdown` still reports their legacy claims as
+      # migration rather than as new pins.
       - name: Docs-only corpus lint (adr, specs, markdown)
         run: |
           bun packages/cli/src/index.ts lint --type adr --profile mstar
           bun packages/cli/src/index.ts lint --type specs --profile mstar
           bun packages/cli/src/index.ts lint docs --type markdown
+          bun packages/cli/src/index.ts lint skills --type markdown
+          bun packages/cli/src/index.ts lint packages --type markdown
 
   # End-to-end proof that the reusable lint workflow loads and its selected
   # check runs. The CLI version comes from npm's `latest` dist-tag, so the

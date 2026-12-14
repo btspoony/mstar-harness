@@ -2833,7 +2833,7 @@ if (import.meta.main) {
 /* Guard 12: ADR tree format (docs/adr/ contract) */
 /* ------------------------------------------------------------------ */
 
-  let adr: AdrCheckResult = { records: 0, failures: [], migrations: 0 };
+  let adr: AdrCheckResult = { records: 0, failures: [], migrations: 0, exemptions: 0 };
   try {
     adr = checkAdrTree(root);
   } catch (error) {
