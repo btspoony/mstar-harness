@@ -234,6 +234,10 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // audited recover route with the stopped holder and its attestation.
   // see packages/engine/src/application/execution-workflow.ts (workflow.resume)
   sharedGuard("execution.session-unavailable", "packages/engine/src/application/execution-workflow.ts", "session-binding", "workflow.resume-recover"),
+  // A compass with no branch anchors: the repair supplies the missing anchors
+  // explicitly and reruns the same iteration registration.
+  // see packages/commands/src/families/workflow.impl.ts (executeIterationRun)
+  sharedGuard("iteration.run.anchor-missing", "packages/commands/src/families/workflow.impl.ts", "iteration-anchor", "iteration.run"),
 ];
 
 /*

@@ -497,6 +497,25 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       };
     },
   },
+  "iteration.run.anchor-missing": {
+    "iteration-anchor": async (state) => {
+      const compassDir = join(state.harness, "iterations", "matrix-iteration");
+      mkdirSync(compassDir, { recursive: true });
+      // The iteration's plan row is a separate plan: the fixture lifecycle owns PLAN_ID.
+      writeFileSync(join(state.harness, "plans", "plan-iteration.md"), planFrontMatter("plan-iteration", "# Iteration plan\n\nbody\n"));
+      const compass = join(compassDir, "delivery-compass.md");
+      writeFileSync(compass, "---\niteration_id: matrix-iteration\nstart_date: 2026-09-22\nstatus: active\nplans: [plan-iteration]\npr_merge_policy: reviewed-auto\n---\n\n# matrix-iteration\n");
+      const carrier = cli(["iteration", "run", "--compass", compass, "--operation", "matrix-iteration-op", "--harness", state.harness, "--session-id", COORDINATOR], state.root);
+      return {
+        carrier, seen: carrier.code === "iteration.run.anchor-missing",
+        facts: {
+          "<absolute-compass.json>": compass, "<branch-base>": "main", "<branch-target>": "main",
+          "<operation-id>": "matrix-iteration-op", "<harness>": state.harness,
+        },
+        cleared: () => cli(["iteration", "status", "--iteration", "matrix-iteration", "--harness", state.harness], state.root).status === "ok",
+      };
+    },
+  },
   "execution.session-unavailable": {
     "session-binding": async (state) => {
       const carrier = cli(["workflow", "resume", "--workflow", state.workflowId, "--harness", state.harness], state.root, { MSTAR_HOST_SESSION_ID: "matrix-intruder" });

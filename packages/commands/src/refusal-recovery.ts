@@ -220,8 +220,16 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     prose: "Resolve the pull-request condition the message names, then rerun the refused command.",
   }),
   "iteration.run": ({ details }) => ({
-    argv: [["mstar", "iteration", "run", "--compass", text(details?.compass, "<absolute-compass.json>"), "--operation", text(details?.operation, "<operation-id>")]],
-    prose: "Restore the iteration's registered compass anchor, then rerun the iteration.",
+    argv: [[
+      "mstar", "iteration", "run",
+      "--compass", text(details?.compass, "<absolute-compass.json>"),
+      "--branch-base", text(details?.branch_base, "<branch-base>"),
+      "--branch-target-iteration", text(details?.branch_target, "<branch-target>"),
+      "--operation", text(details?.operation, "<operation-id>"),
+      "--harness", text(details?.harness, "<harness>"),
+      "--session-id", text(details?.session_id, "matrix-coordinator"),
+    ]],
+    prose: "Pass the missing anchor with the documented flag or author it into the compass frontmatter, then rerun the iteration.",
   }),
   "issue-sync.resume": ({ details }) => ({
     argv: [["mstar", "issue-sync", "ingest", "--file", text(details?.path, "<absolute-json>")]],
