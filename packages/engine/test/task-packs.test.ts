@@ -182,6 +182,37 @@ describe("registration gates", () => {
     expect(codes({ skills: { "mstar-wish": card }, files })).toContain("taskpack.inventory.duplicate");
   });
 
+  test("a command router selects its declared skill card without an ownership violation", () => {
+    const inventory = `${INVENTORY}| \`/relay\` | \`direct · read-only\` | \`none\` | \`pack\` |\n`;
+    const relay = CLEAN_ROUTER.replace("name: amazing-wish", "name: relay");
+    const result = lintTaskPacks(
+      input({
+        inventory,
+        commands: { "commands/amazing-wish.md": CLEAN_ROUTER, "commands/relay.md": relay },
+      }),
+    );
+    expect(result.violations.map((violation) => violation.code)).not.toContain("taskpack.closure.malformed");
+    expect(result.violations.some((violation) => violation.message.includes("does not own this pack"))).toBe(false);
+  });
+
+  test("a skill-form closure whose owner differs from its skill directory fails", () => {
+    const inventory = INVENTORY.replace(
+      "| `/amazing-wish` (standalone pack) | `direct · read-only` | `none` | `pack` |",
+      "| `mstar-wish` skill (standalone pack) | `direct · read-only` | `none` | `pack` |",
+    );
+    const mismatched = CLEAN_CARD.replace("skill=mstar-wish", "skill=mstar-other");
+    const result = lintTaskPacks(
+      input({
+        inventory,
+        commands: {},
+        skills: { "mstar-wish": mismatched },
+        files: { ...input().files, "skills/mstar-wish/SKILL.md": mismatched },
+      }),
+    );
+    expect(result.violations.map((violation) => violation.code)).toContain("taskpack.closure.malformed");
+    expect(result.violations.some((violation) => violation.message.includes("does not own this pack"))).toBe(true);
+  });
+
   test("a skill-form row needs its own SKILL.md Closure, not command-pack ownership", () => {
     const skill =
       "---\nname: mstar-wish\n---\n# Wish\n\n## Entry\n\n" +
