@@ -45,7 +45,7 @@ export const COVERED_GUARD_FACTS: readonly GuardFactRecord[] = [
       file: "packages/engine/test/delivery-check.test.ts",
       test: "a locked temporary checkout is preserved with its unlock step",
     },
-    neutralize: "delete the `record.locked` branch of checkoutRetentionBlocker, so a locked checkout is removed",
+    neutralize: "delete the `locked` branch of retentionDecision, so a locked checkout is removed",
   },
   {
     id: "delivery-checkout-identity",
@@ -56,7 +56,7 @@ export const COVERED_GUARD_FACTS: readonly GuardFactRecord[] = [
       file: "packages/engine/test/delivery-check.test.ts",
       test: "a moved head holding a commit no surviving ref contains is preserved",
     },
-    neutralize: "delete the checkout-root and recorded-head branches of checkoutRetentionBlocker, so a relocated checkout is removed",
+    neutralize: "delete the root-mismatch and head-moved branches of retentionDecision, so a relocated checkout is removed",
   },
   {
     id: "delivery-checkout-unreachable-commit",
@@ -67,7 +67,7 @@ export const COVERED_GUARD_FACTS: readonly GuardFactRecord[] = [
       file: "packages/engine/test/delivery-check.test.ts",
       test: "a checkout whose head no surviving ref holds is preserved even though it did not move",
     },
-    neutralize: "delete the surviving-ref branches of checkoutRetentionBlocker, so a commit no ref holds leaves with its checkout",
+    neutralize: "delete the refs-unreachable branch of retentionDecision, so a commit no ref holds leaves with its checkout",
   },
   {
     id: "delivery-checkout-baseline",
@@ -78,7 +78,29 @@ export const COVERED_GUARD_FACTS: readonly GuardFactRecord[] = [
       file: "packages/engine/test/delivery-check.test.ts",
       test: "a checkout that was already dirty before the command is preserved, not cleared",
     },
-    neutralize: "delete the `!baseline.clean` branch of checkoutRetentionBlocker, so a foreign dirty tree is cleared as the command's own output",
+    neutralize: "treat every dirty path as owned: drop the baseline split that consults `baseline.entries`, so a foreign dirty tree is cleared as the command's own output",
+  },
+  {
+    id: "delivery-checkout-baseline-capture",
+    source: "packages/engine/src/domains/workflow/delivery-check.ts",
+    symbol: "captureCheckoutBaseline",
+    fact: "the checkout's pre-command working tree is captured as a per-path map before the final command runs",
+    testSelector: {
+      file: "packages/engine/test/delivery-check.test.ts",
+      test: "a checkout that was already dirty before the command is preserved, not cleared",
+    },
+    neutralize: "capture a whole-tree cleanliness flag instead of the path map, so only an empty porcelain read is attributed to the run",
+  },
+  {
+    id: "delivery-checkout-retention-probe",
+    source: "packages/engine/src/domains/workflow/delivery-check.ts",
+    symbol: "checkoutRetentionBlocker",
+    fact: "the retention probes read the checkout's root, head, surviving refs and dirty paths under the short probe budget and map them to one decision",
+    testSelector: {
+      file: "packages/engine/test/delivery-check.test.ts",
+      test: "an unreadable working tree state preserves the checkout and never calls remove",
+    },
+    neutralize: "return the retention decision without probing the checkout root, head, surviving refs and working tree state",
   },
 ];
 

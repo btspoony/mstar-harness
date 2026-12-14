@@ -1138,7 +1138,7 @@ describe("post-clean unreachable commits", () => {
       const result = await deliveryTreeCheck(input(repo, `git ${identity} commit --allow-empty -q -m hidden && git reset --hard -q HEAD~1`));
       expect(result.ok).toBe(false);
       expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
-      expect(result.violations[0]!.message).toContain("unreachable from every ref");
+      expect(result.violations[0]!.message).toContain("no surviving ref contains them");
       const checkout = /temporary checkout (\S+) was preserved/.exec(result.violations[0]!.message)?.[1];
       expect(checkout).toBeDefined();
       expect(existsSync(checkout!)).toBe(true);
@@ -1156,7 +1156,7 @@ describe("post-clean unreachable commits", () => {
       const result = await deliveryTreeCheck(input(repo, `git ${identity} commit --allow-empty -q -m hidden && git branch hidden-tmp && git reset --hard -q HEAD~1 && git branch -D -q hidden-tmp`));
       expect(result.ok).toBe(false);
       expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
-      expect(result.violations[0]!.message).toContain("unreachable from every ref");
+      expect(result.violations[0]!.message).toContain("no surviving ref contains them");
       const checkout = /temporary checkout (\S+) was preserved/.exec(result.violations[0]!.message)?.[1];
       expect(checkout).toBeDefined();
       expect(existsSync(checkout!)).toBe(true);
@@ -1171,7 +1171,9 @@ describe("post-clean unreachable commits", () => {
     try {
       const { repo } = repoFixture(root);
       commit(repo, "ready.txt", "ready\n");
-      execFileSync("git", ["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "commit", "-q", "--allow-empty", "-m", "dangling"], { cwd: repo });
+      writeFileSync(join(repo, "dangling.txt"), "dangling\n");
+      execFileSync("git", ["add", "-A"], { cwd: repo });
+      execFileSync("git", ["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "commit", "-q", "-m", "dangling"], { cwd: repo });
       const dangling = git(["rev-parse", "HEAD"], repo);
       git(["reset", "--hard", "-q", "HEAD~1"], repo);
       const result = await deliveryTreeCheck(input(repo, "echo scratch > scratch.txt"));
@@ -1198,6 +1200,70 @@ describe("command failure after successful cleanup", () => {
       expect(result.violations[0]!.message).toContain("exited 7");
       expect(result.violations[0]!.message).toContain("boom");
       expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+// see packages/engine/src/domains/workflow/delivery-check.ts (readHeadReflog) - the checkout's own HEAD reflog is the
+// evidence; a sibling worktree's dangling commit is outside this verdict, and an unreadable reflog fails closed.
+describe("checkout reflog evidence", () => {
+  test("a sibling worktree's dangling commit created during the probe does not retain this clean checkout", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-sibling-dangling-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const sibling = join(root, "sibling");
+      git(["worktree", "add", "--detach", sibling, "HEAD"], repo);
+      const command = `cd ${JSON.stringify(sibling)} && git -c user.email=fixture@example.invalid -c user.name=fixture commit --allow-empty -q -m sibling-hidden && git reset --hard -q HEAD~1`;
+      const result = await deliveryTreeCheck(input(repo, command));
+      expect(result).toEqual({ ok: true, violations: [] });
+      expect(worktreeCount(repo)).toBe(2);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a checkout whose HEAD reflog cannot be read retains with the reflog failure named", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-reflog-unreadable-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const result = await deliveryTreeCheck(
+        input(repo, "true"),
+        { gitPath: fakeGit(root, `if [ "$3" = "reflog" ]; then echo "reflog unreadable fixture" >&2; exit 1; fi`) },
+      );
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      expect(result.violations[0]!.message).toContain("HEAD reflog could not be read");
+      expect(result.violations[0]!.fix).toContain("reflog show HEAD");
+      expect(result.violations[0]!.fix).not.toContain("Keep that commit");
+      const checkout = /temporary checkout (\S+) was preserved/.exec(result.violations[0]!.message)?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
+      forceCleanup(repo, checkout!);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a checkout whose HEAD reflog is disabled retains instead of guessing", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-reflog-disabled-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      execFileSync("git", ["config", "core.logAllRefUpdates", "false"], { cwd: repo });
+      const result = await deliveryTreeCheck(input(repo, "true"));
+      expect(result.ok).toBe(false);
+      expect(result.violations[0]!.message).toContain("HEAD reflog could not be read before the final command ran");
+      expect(result.violations[0]!.message).toContain("core.logAllRefUpdates=false");
+      expect(result.violations[0]!.fix).toContain("reflog show HEAD");
+      expect(result.violations[0]!.fix).not.toContain("Keep that commit");
+      const checkout = /temporary checkout (\S+) was preserved/.exec(result.violations[0]!.message)?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
+      forceCleanup(repo, checkout!);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

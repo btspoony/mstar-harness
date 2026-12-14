@@ -14,6 +14,8 @@ describe("covered-guard registry", () => {
       "delivery-checkout-identity",
       "delivery-checkout-unreachable-commit",
       "delivery-checkout-baseline",
+      "delivery-checkout-baseline-capture",
+      "delivery-checkout-retention-probe",
     ]);
   });
 

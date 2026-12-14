@@ -41,6 +41,11 @@ const EQUALITY_TOKENS: ReadonlySet<ts.SyntaxKind> = new Set([
 
 const PORCELAIN = "--porcelain";
 
+/** `--porcelain` and its versioned spellings (`--porcelain=v1`, `--porcelain=v2`). */
+function isPorcelainFlag(text: string): boolean {
+  return text === PORCELAIN || text.startsWith(`${PORCELAIN}=`);
+}
+
 function walk(node: ts.Node, visit: (node: ts.Node) => void): void {
   visit(node);
   ts.forEachChild(node, (child) => walk(child, visit));
@@ -182,9 +187,9 @@ function porcelainValues(scopes: readonly ts.Node[]): ReadonlySet<string> {
         if (!ts.isCallExpression(descendant)) return;
         const carries = descendant.arguments.some((argument) => {
           const value = strip(argument);
-          if (ts.isStringLiteral(value)) return value.text === PORCELAIN;
+          if (ts.isStringLiteral(value)) return isPorcelainFlag(value.text);
           return ts.isArrayLiteralExpression(value) &&
-            value.elements.some((element) => ts.isStringLiteral(element) && element.text === PORCELAIN);
+            value.elements.some((element) => ts.isStringLiteral(element) && isPorcelainFlag(element.text));
         });
         if (carries) porcelain = true;
       });
@@ -194,11 +199,10 @@ function porcelainValues(scopes: readonly ts.Node[]): ReadonlySet<string> {
   for (const declaration of declarations) {
     if (!ts.isIdentifier(declaration.name) || declaration.initializer === undefined) continue;
     if (direct.has(declaration.name.text)) continue;
-    let derived = false;
-    walk(declaration.initializer, (descendant) => {
-      if (ts.isIdentifier(descendant) && direct.has(descendant.text)) derived = true;
-    });
-    if (derived) direct.add(declaration.name.text);
+    // Only a chain rooted at a porcelain value is still that value (run.stdout.split(...)); a record or call built
+    // from it (a decision object, a parser call) is a different value, so its emptiness is not a status verdict.
+    const root = baseIdentifier(declaration.initializer);
+    if (root !== null && direct.has(root)) direct.add(declaration.name.text);
   }
   return direct;
 }

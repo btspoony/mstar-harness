@@ -355,64 +355,116 @@ function pathsOf(paths: readonly CheckoutPath[]): string {
 }
 
 /**
- * The unreachable commits the object store already carries, read with a
- * connectivity-only fsck so a pre-existing dangling commit is never mistaken for
- * one the run created. A failed read sets `detail` and then nothing is attributed.
+ * The commit hashes the checkout's own HEAD reflog recorded before the final
+ * command ran, so a commit this checkout creates during the run can be told
+ * apart from dangling objects elsewhere in the repository. A failed read or a
+ * disabled reflog sets `detail` and then the cleanup fails closed.
  * see packages/engine/src/domains/workflow/delivery-check.ts (postCleanReachability)
  */
-type UnreachableBaseline = Readonly<{ commits: ReadonlySet<string>; detail: string }>;
+type HeadReflog = Readonly<{ commits: ReadonlySet<string>; detail: string }>;
 
-async function unreachableCommits(gitPath: string, repo: string, env: NodeJS.ProcessEnv): Promise<UnreachableBaseline> {
-  const run = await git(gitPath, repo, env, ["fsck", "--unreachable", "--no-reflogs", "--no-progress", "--connectivity-only"]);
-  if (run.status !== 0 || run.timedOut || run.overflowed || run.error !== undefined) {
-    return {
-      commits: new Set(),
-      detail: run.stderr.trim() || run.error || (run.timedOut ? "git fsck timed out" : `git fsck exited ${run.status}`),
-    };
+const REFLOG_DISABLED = new Set(["false", "0", "no", "off"]);
+const REFLOG_ENABLED = new Set(["true", "1", "yes", "on", "always"]);
+
+async function readHeadReflog(gitPath: string, checkout: string, env: NodeJS.ProcessEnv): Promise<HeadReflog> {
+  const signal = new AbortController().signal;
+  const trouble = (run: RunResult): string | undefined => run.status !== 0 || run.timedOut || run.overflowed || run.error !== undefined
+    ? run.stderr.trim() || run.error || (run.overflowed ? "output overflowed" : run.timedOut ? "timed out" : `exited ${run.status}`)
+    : undefined;
+  // Git's default for a non-bare repository is enabled; an explicit false/0/no/off disables the log silently.
+  const configured = await runProcess(gitPath, ["-C", checkout, "config", "--get", "core.logAllRefUpdates"], checkout, gitProbeTimeoutMs(), env, signal);
+  if (configured.status === 0 && configured.error === undefined && !configured.timedOut && !configured.overflowed) {
+    const value = configured.stdout.trim().toLowerCase();
+    if (REFLOG_DISABLED.has(value)) return { commits: new Set(), detail: "the checkout HEAD reflog is disabled (core.logAllRefUpdates=false)" };
+    if (!REFLOG_ENABLED.has(value)) return { commits: new Set(), detail: `core.logAllRefUpdates is ${JSON.stringify(value)}, not a recognized value` };
+  } else if (configured.status !== 1) {
+    const configTrouble = trouble(configured);
+    if (configTrouble !== undefined) return { commits: new Set(), detail: `core.logAllRefUpdates could not be read (${configTrouble})` };
   }
+  const run = await runProcess(gitPath, ["-C", checkout, "reflog", "show", "--format=%H", "HEAD"], checkout, gitProbeTimeoutMs(), env, signal);
+  const reflogTrouble = trouble(run);
+  if (reflogTrouble !== undefined) return { commits: new Set(), detail: `the checkout HEAD reflog could not be read (${reflogTrouble})` };
   const commits = new Set<string>();
   for (const line of run.stdout.split(/\r?\n/)) {
-    const match = /^(?:unreachable|dangling) commit ([0-9a-f]{7,64})$/.exec(line.trim());
-    if (match !== null) commits.add(match[1]!);
+    const value = line.trim();
+    if (/^[0-9a-f]{7,64}$/.test(value)) commits.add(value);
   }
   return { commits, detail: "" };
 }
 
+/** Why the checkout must stay, and the step that clears it, or `undefined` when removal is safe. */
+type PostCleanBlocker = Readonly<{ reason: string; recovery: string }>;
+
 /**
- * Why the checkout must stay after its run-owned output was cleared or before it
- * is handed to the no-force removal: a head that moved past the recorded one holds
- * a commit no surviving ref reaches, and a commit the run created that no ref
- * reaches is only discoverable through this checkout. `undefined` means removal
- * is still proven safe: the head is unchanged or held by a ref, and no commit is
- * newly unreachable. Unreachable commits that existed before the run are preserved
- * as they are, never attributed to the run.
+ * Why the checkout must stay before it is handed to the no-force removal: a head
+ * that moved past the recorded one is held only when a ref contains it, and every
+ * commit this checkout's own HEAD reflog recorded during the run must be held by a
+ * surviving ref too. Pre-existing dangling objects, commits from sibling worktrees
+ * and other worktrees' histories stay outside this verdict. A reflog that cannot
+ * be read retains with the reflog read failure named, never a guessed commit.
  * see packages/engine/src/domains/workflow/delivery-check.ts (checkoutRetentionBlocker)
  */
-async function postCleanReachability(gitPath: string, repo: string, env: NodeJS.ProcessEnv, checkout: string, headSha: string, baseline: UnreachableBaseline): Promise<string | undefined> {
+async function postCleanReachability(gitPath: string, repo: string, env: NodeJS.ProcessEnv, checkout: string, headSha: string, baseline: HeadReflog): Promise<PostCleanBlocker | undefined> {
   const signal = new AbortController().signal;
+  const removeStep = `run git -C ${shellQuote(repo)} worktree remove ${shellQuote(checkout)}`;
+  const preserved = "The checkout was preserved.";
   const head = await runProcess(gitPath, ["-C", checkout, "rev-parse", "HEAD"], checkout, gitProbeTimeoutMs(), env, signal);
   if (head.status !== 0 || head.timedOut || head.overflowed || head.error !== undefined) {
-    return `its head could not be re-read after cleanup (${head.stderr.trim() || head.error || (head.timedOut ? "timed out" : `exited ${head.status}`)})`;
+    const detail = head.stderr.trim() || head.error || (head.overflowed ? "output overflowed" : head.timedOut ? "timed out" : `exited ${head.status}`);
+    return {
+      reason: `its head could not be re-read after cleanup (${detail})`,
+      recovery: `Run git -C ${shellQuote(checkout)} rev-parse HEAD, then ${removeStep}; inspect what the checkout holds first. ${preserved}`,
+    };
   }
   const currentHead = head.stdout.trim();
   if (currentHead !== headSha) {
     const survivors = await git(gitPath, repo, env, ["for-each-ref", "--contains", currentHead, "--format=%(refname)"], signal);
     if (survivors.status !== 0 || survivors.timedOut || survivors.overflowed || survivors.error !== undefined) {
-      return `its surviving refs could not be re-read after cleanup (${survivors.stderr.trim() || survivors.error || `exited ${survivors.status}`})`;
+      const detail = survivors.stderr.trim() || survivors.error || `exited ${survivors.status}`;
+      return {
+        reason: `its surviving refs could not be re-read after cleanup (${detail})`,
+        recovery: `Run git -C ${shellQuote(repo)} for-each-ref --contains ${currentHead}, then ${removeStep}. ${preserved}`,
+      };
     }
     if (!survivors.stdout.split(/\r?\n/).some((line) => line.trim() !== "")) {
-      return `cleanup left commit ${currentHead} reachable from no surviving ref`;
+      return {
+        reason: `cleanup left commit ${currentHead} reachable from no surviving ref`,
+        recovery: `Keep that commit with git -C ${shellQuote(checkout)} branch <name> ${currentHead} or another copy, then ${removeStep}. ${preserved}`,
+      };
     }
   }
   if (baseline.detail !== "") {
-    return `its unreachable commits could not be read before the final command ran (${baseline.detail})`;
+    return {
+      reason: `its HEAD reflog could not be read before the final command ran (${baseline.detail})`,
+      recovery: `Run git -C ${shellQuote(checkout)} reflog show HEAD to see why the checkout reflog cannot be read and enable core.logAllRefUpdates, then ${removeStep}. ${preserved}`,
+    };
   }
-  const after = await unreachableCommits(gitPath, repo, env);
-  if (after.detail !== "") return `its unreachable commits could not be re-read after cleanup (${after.detail})`;
-  const created = [...after.commits].filter((commit) => !baseline.commits.has(commit));
-  return created.length === 0
+  const after = await readHeadReflog(gitPath, checkout, env);
+  if (after.detail !== "") {
+    return {
+      reason: `its HEAD reflog could not be re-read after cleanup (${after.detail})`,
+      recovery: `Run git -C ${shellQuote(checkout)} reflog show HEAD to see why the checkout reflog cannot be read, check any commit the run recorded, then ${removeStep}. ${preserved}`,
+    };
+  }
+  const recorded = [...after.commits].filter((commit) => !baseline.commits.has(commit));
+  const uncovered: string[] = [];
+  for (const commit of recorded) {
+    const survivors = await git(gitPath, repo, env, ["for-each-ref", "--contains", commit, "--format=%(refname)"], signal);
+    if (survivors.status !== 0 || survivors.timedOut || survivors.overflowed || survivors.error !== undefined) {
+      const detail = survivors.stderr.trim() || survivors.error || `exited ${survivors.status}`;
+      return {
+        reason: `its surviving refs for reflog-recorded commit ${commit} could not be read after cleanup (${detail})`,
+        recovery: `Run git -C ${shellQuote(repo)} for-each-ref --contains ${commit}, then ${removeStep}. ${preserved}`,
+      };
+    }
+    if (!survivors.stdout.split(/\r?\n/).some((line) => line.trim() !== "")) uncovered.push(commit);
+  }
+  return uncovered.length === 0
     ? undefined
-    : `cleanup left commit(s) ${created.slice(0, 5).join(", ")} unreachable from every ref and discoverable only through this checkout`;
+    : {
+      reason: `this checkout's HEAD reflog recorded commit(s) ${uncovered.slice(0, 5).join(", ")} during the run, and no surviving ref contains them`,
+      recovery: `Keep those commits with git -C ${shellQuote(checkout)} branch <name> <commit>, then ${removeStep}. ${preserved}`,
+    };
 }
 
 async function checkoutRetentionBlocker(gitPath: string, repo: string, env: NodeJS.ProcessEnv, checkout: string, temp: string, headSha: string, record: TemporaryCheckoutRecord, baseline: CheckoutBaseline): Promise<CheckoutRetention | undefined> {
@@ -570,7 +622,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
   let preserveCheckout = false;
   let outcome: ValidationResult[] = [];
   let baseline: CheckoutBaseline = { entries: new Map(), detail: "its working tree state was never read before a command ran" };
-  let unreachable: UnreachableBaseline = { commits: new Set(), detail: "its unreachable commits were never read before a command ran" };
+  let reflog: HeadReflog = { commits: new Set(), detail: "its HEAD reflog was never read before a command ran" };
   try {
     addAttempted = true;
     const added = await git(gitPath, repo, env, ["worktree", "add", "--detach", checkout, headSha], signal);
@@ -594,7 +646,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
     }
     addSucceeded = true;
     baseline = await captureCheckoutBaseline(gitPath, checkout, env);
-    unreachable = await unreachableCommits(gitPath, repo, env);
+    reflog = await readHeadReflog(gitPath, checkout, env);
     const run = await runProcess(testCommand, [], checkout, timeoutMs, env, signal, true, boundary.spawn, boundary.signal);
     const output = outputTail(run.stdout + run.stderr);
     const commandOutcome = (): ValidationResult[] => {
@@ -694,12 +746,12 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
         }
       }
       // see packages/engine/src/domains/workflow/delivery-check.ts (postCleanReachability) - before the checkout is
-      // removed, prove it holds no commit the run made that no surviving ref reaches.
-      const unreachableNow = await postCleanReachability(gitPath, repo, env, checkout, headSha, unreachable);
-      if (unreachableNow !== undefined) {
+      // removed, prove no commit this checkout recorded during the run is left with no surviving ref.
+      const reachability = await postCleanReachability(gitPath, repo, env, checkout, headSha, reflog);
+      if (reachability !== undefined) {
         throw new DeliveryCleanupError(
-          `temporary checkout ${checkout} was preserved because ${unreachableNow} (root ${root})`,
-          `Keep that commit with git -C ${shellQuote(checkout)} branch <name> <commit>, then run git -C ${shellQuote(repo)} worktree remove ${shellQuote(checkout)}. The directory ${shellQuote(checkout)} and ${shellQuote(temp)} were preserved. Then rerun.`,
+          `temporary checkout ${checkout} was preserved because ${reachability.reason} (root ${root})`,
+          `${reachability.recovery} The directory ${shellQuote(checkout)} and ${shellQuote(temp)} were preserved. Then rerun.`,
           retained(),
         );
       }
