@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { getCommandDefinitions } from "./definitions.js";
-import { foldedFamilyToolName } from "./coordinator-seat.js";
+import { actionOf, familyOf, foldedFamilyToolName, isSeatDefinition } from "./coordinator-seat.js";
 import { coordinatorSeatCommandFor, isCoordinatorSeatCommand } from "./coordinator-seat-index.js";
 
 const seatIds = (): readonly string[] =>
@@ -57,6 +57,37 @@ describe("coordinator-seat derivation", () => {
     ]) {
       expect(isCoordinatorSeatCommand(id)).toBe(false);
     }
+  });
+
+  // see skills/mstar-dispatch-gates/SKILL.md — the leaf set is the whole catalogue minus isSeatDefinition;
+  // this table records, per seat-bearing family, the actions that stay leaf-reachable.
+  const LEAF_ACTIONS_BY_FAMILY: Readonly<Record<string, readonly string[]>> = {
+    workflow: ["status"],
+    "workflow-note": [],
+    plan: ["prepare", "progress", "issue-add", "issue-close", "status"],
+    session: [],
+    iteration: ["status", "next", "push-check"],
+    worktree: ["verify", "qc-alignment", "cleanup"],
+  };
+
+  test("publishes the leaf contract as the complement of the seat set over every seat-bearing family", () => {
+    const definitions = getCommandDefinitions();
+    const leafByFamily: Record<string, string[]> = {};
+    for (const family of new Set(definitions.filter(isSeatDefinition).map(familyOf))) {
+      leafByFamily[family] = definitions
+        .filter((definition) => familyOf(definition) === family && !isSeatDefinition(definition))
+        .map((definition) => actionOf(definition.id))
+        .sort();
+    }
+    expect(leafByFamily).toEqual(
+      Object.fromEntries(Object.entries(LEAF_ACTIONS_BY_FAMILY).map(([family, actions]) => [family, [...actions].sort()])),
+    );
+    expect(
+      definitions
+        .filter((definition) => !isSeatDefinition(definition) && definition.cli.options.some((option) => option.context === "sessionId"))
+        .map((definition) => definition.id)
+        .sort(),
+    ).toEqual(["plan.issue-add", "plan.issue-close", "plan.prepare", "plan.progress", "status.validate"]);
   });
 
   test("answers undefined for an unknown tool, action or action type", () => {

@@ -8,7 +8,7 @@ const PACKAGE_NAMES: Record<string, true> = {
   "github:btspoony/mstar-harness": true,
   "@mstar-harness/omp": true,
 };
-const SKILL_SMOKE = ["mstar-host", "mstar-harness-core", "pm"];
+const SKILL_SMOKE = ["mstar-host", "mstar-harness-core", "pm", "drt"];
 const COMMAND_SMOKE = ["iteration-start", "iteration-drive", "iteration-loop", "amazing-audit", "codebase-comment-cleanup"];
 
 /** Parse `omp plugin list --json` output into flat npm + marketplace records. */

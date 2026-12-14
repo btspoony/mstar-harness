@@ -32,7 +32,7 @@ Maintainers / local checkouts: `omp plugin link /path/to/mstar-harness/packages/
 | `commands/` | `/iteration-start`, `/iteration-drive`, `/iteration-loop`, `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve` |
 | `agents/` | Subagent role shells (`fullstack-dev`, `qc-specialist`, …) — no PM shell; the `mode: primary` project-manager seat is OpenCode-only |
 
-The engine and command runtime are bundled inline into the hook and extension bundles at build time. MCP is launched separately through the packaged `mcp.json` config with `npx -y @mstar-harness/cli@<version> mcp`, so the published CLI containing `mcp` and Node.js >=24.18.0 are required. The host package itself keeps its `@oh-my-pi/pi-coding-agent` imports external and resolves them against the running host, declared as an **optional peer** `^19.2.1` (any 19.x host) and developed against the host version pinned in `devDependencies`.
+The engine and command runtime are bundled inline into the hook and extension bundles at build time. MCP is launched separately through the packaged `mcp.json` config with `npx -y @mstar-harness/cli@<version> mcp`, so the published CLI containing `mcp` and Node.js >=24.18.0 are required. The host package itself keeps its `@oh-my-pi/pi-coding-agent` imports external and resolves them against the running host, declared as an **optional peer** and developed against the host version pinned in `devDependencies` (the exact peer range and dev pin are in [`package.json`](package.json) — that manifest is the single source, this page stays a pointer).
 
 ## Model handoff (opt-in)
 
