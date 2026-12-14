@@ -105,18 +105,6 @@ function parseClosureContract(text: string, owner: string): { contract: WishCont
   return { contract: { skill, unconditional: unconditional === "" ? [] : [unconditional], excluded, references }, violations };
 }
 
-/**
- * Every declared trigger token opens something, and a scenario names it: an
- * unused token is a loading instruction no closure reaches.
- */
-function unreachableTokenViolations(contract: WishContract, owner: string): WishViolation[] {
-  const declared = new Set(contract.references.flatMap((reference) => reference.tokens));
-  const used = new Set(WISH_SCENARIOS.flatMap((scenario) => scenario.tokens));
-  return [...declared]
-    .filter((token) => !used.has(token))
-    .map((token) => ({ code: "wish.contract.unreachable", message: `${owner}: token "${token}" opens no scenario` }));
-}
-
 function outsideContractViolations(text: string, owner: string): WishViolation[] {
   const violations: WishViolation[] = [];
   const lines = text.split(/\r?\n/);

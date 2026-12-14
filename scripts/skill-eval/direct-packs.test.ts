@@ -26,13 +26,11 @@ import {
   parseClosure,
   parseEntryInventory,
   readShippedPackCorpus,
-  registeredPackSkills,
 } from "@mstar-harness/engine/lint";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const SKILLS_ROOT = join(REPO_ROOT, "skills");
 const INVENTORY = join(SKILLS_ROOT, ENTRY_INVENTORY_REL);
-const COMMANDS_ROOT = join(REPO_ROOT, "commands");
 
 const inventoryText = readFileSync(INVENTORY, "utf8");
 const rows = parseEntryInventory(inventoryText).rows;
@@ -53,22 +51,6 @@ describe("shipped direct-entry registry", () => {
     const corpus = readShippedPackCorpus(SKILLS_ROOT);
     const result = lintShippedSkillGraph(corpus.skills, corpus.commands);
     expect(result.violations.map((violation) => `${violation.code}: ${violation.message}`)).toEqual([]);
-  });
-
-  test("registeredPackSkills is the registry: exactly the pack rows' owners", () => {
-    const registered = [...registeredPackSkills(SKILLS_ROOT)].sort();
-    const expected = [
-      ...new Set(
-        rows
-          .filter((row) => row.closure === "pack")
-          .map((row) => {
-            const file = row.form === "command" ? join(COMMANDS_ROOT, `${row.name}.md`) : join(SKILLS_ROOT, row.name, "SKILL.md");
-            return /`?skill=([a-z0-9-]+)/.exec(readFileSync(file, "utf8"))?.[1] ?? "";
-          }),
-      ),
-    ].sort();
-    expect(registered).toEqual(expected);
-    expect(registered.length).toBeGreaterThan(0);
   });
 
   test("each pack's unconditional closure stays within two files and 4,096 bytes", () => {

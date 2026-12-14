@@ -162,6 +162,19 @@ describe("registration gates", () => {
     expect(codes({ inventory })).toContain("taskpack.inventory.duplicate");
   });
 
+  test("a command-form card repeating a divergent closure is a duplicate finding", () => {
+    const cardPath = "skills/mstar-wish/references/command-entries/amazing-wish.md";
+    const router = CLEAN_ROUTER.replace("unconditional=SKILL.md", `unconditional=${cardPath.slice("skills/mstar-wish/".length)}`);
+    const card =
+      "---\nname: mstar-wish\n---\n# Wish\n\n## Entry\n\n" +
+      `- Closure: \`skill=mstar-wish; unconditional=${cardPath.slice("skills/mstar-wish/".length)}; excluded=mstar-harness-core+mstar-roles+mstar-host; references/command-entries/amazing-wish.md=other\`\n`;
+    const files = { ...input().files, [cardPath]: card };
+    const skills = { "mstar-wish": "---\nname: mstar-wish\n---\n# Wish\n\nNo closure here.\n" };
+    expect(codes({ commands: { "commands/amazing-wish.md": router }, skills, files })).toContain("taskpack.inventory.duplicate");
+    const agreeing = { ...files, [cardPath]: card.replace("=other", "=empty") };
+    expect(codes({ commands: { "commands/amazing-wish.md": router }, skills, files: agreeing })).not.toContain("taskpack.inventory.duplicate");
+  });
+
   test("a card copy that differs from the router's closure is a duplicate finding", () => {
     const card = CLEAN_CARD.replace("references/command-entries/amazing-wish.md=empty", "references/command-entries/amazing-wish.md=empty+constrained");
     const files = { ...input().files, "skills/mstar-wish/SKILL.md": card };
@@ -175,6 +188,15 @@ describe("registration gates", () => {
     expect(codes({ inventory: retired })).toContain("taskpack.inventory.untracked");
     const shipped = `${INVENTORY}| \`/codebase-comment-cleanup\` | \`direct · writable\` | \`fullstack-dev\` | \`pack\` |\n`;
     expect(codes({ inventory: shipped })).not.toContain("taskpack.inventory.untracked");
+  });
+
+  // A direct entry registered as `lead` is neither a bounded pack nor a tracked
+  // exception: the untracked gate reads the row's Mode, not one value.
+  test("a direct row registered as lead is untracked", () => {
+    const directLead = `${INVENTORY}| \`/codebase-arch-governance\` | \`direct · writable\` | \`fullstack-dev\` | \`lead\` |\n`;
+    expect(codes({ inventory: directLead })).toContain("taskpack.inventory.untracked");
+    const exceptionLead = `${INVENTORY}| \`/codebase-arch-governance\` | \`direct · writable\` | \`fullstack-dev\` | \`tracked exception\` |\n`;
+    expect(codes({ inventory: exceptionLead })).not.toContain("taskpack.inventory.untracked");
   });
 
   test("a tracked exception without the dynamic source string fails", () => {
@@ -206,6 +228,15 @@ describe("closure segments", () => {
       "taskpack.closure.memory-mode",
     );
     expect(codes(withOrche())).toEqual([]);
+  });
+
+  test("a reference token outside [a-z0-9-] fails closed and drops the reference", () => {
+    for (const bad of ["Report", "Bad_Token", "report+"]) {
+      const router = CLEAN_ROUTER.replace("amazing-wish.md=empty", `amazing-wish.md=${bad}`);
+      const parsed = parseClosure(router, "r");
+      expect(parsed.violations.map((v) => v.code), bad).toContain("taskpack.closure.malformed");
+      expect(parsed.closure?.references, bad).toEqual([]);
+    }
   });
 
   test("a card or reference outside skill= is a cross-skill finding", () => {

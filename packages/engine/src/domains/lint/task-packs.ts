@@ -53,7 +53,8 @@ export const CLOSURE_LIMITS = {
 const EXCLUDED_ORDER = ["mstar-harness-core", "mstar-roles", "mstar-host"] as const;
 
 /** Closure column values. `tracked exception` is the owner-confirmed dynamic
- * closure; `drt` is retained only so the parser can name it as untracked. */
+ * closure; `drt` stays known only so the retired value reports `untracked`
+ * instead of `malformed`. */
 const CLOSURE_VALUES: readonly string[] = ["lead", "pack", "tracked exception", "drt"];
 
 const TOKEN_RE = /^[a-z0-9-]+$/;
@@ -90,9 +91,16 @@ export type EntryInventoryRow = {
   form: "command" | "skill";
   /** command name without the leading `/`, or skill directory name */
   name: string;
+  /** the Mode cell as written, backticks stripped */
+  mode: string;
   /** `lead` | `pack` | `tracked exception` | `drt` */
   closure: string;
 };
+
+/** A `direct · …` Mode is a direct entry; every other Mode is lifecycle or routed. */
+function isDirectMode(mode: string): boolean {
+  return /^direct\b/.test(mode);
+}
 
 /**
  * Parse the entry inventory table: `Entry | Mode | View | Closure`. An entry
@@ -116,6 +124,7 @@ export function parseEntryInventory(text: string): { rows: EntryInventoryRow[]; 
       continue;
     }
     if (!inTable || plain(cells[0]).toLowerCase() === "entry") continue;
+    const mode = plain(cells[1]);
     const closure = plain(cells[3]).toLowerCase();
     if (!CLOSURE_VALUES.includes(closure)) {
       violations.push(
@@ -148,17 +157,17 @@ export function parseEntryInventory(text: string): { rows: EntryInventoryRow[]; 
         continue;
       }
       seen.set(key, label);
-      if (closure === "drt") {
+      if (closure !== "pack" && closure !== "tracked exception" && (closure === "drt" || isDirectMode(mode))) {
         violations.push(
           violation(
             "medium",
             "taskpack.inventory.untracked",
-            `entry inventory registers "${label}" as drt \u2014 every direct row is a bounded pack or a tracked exception`,
+            `entry inventory registers "${label}" as ${closure} \u2014 every direct row is a bounded pack or a tracked exception, and the retired drt value registers nothing`,
             "declare the row's Closure line and register it as pack, or name its dynamic closure source as tracked exception",
           ),
         );
       }
-      rows.push({ label, form: parsed.form, name: parsed.name, closure });
+      rows.push({ label, form: parsed.form, name: parsed.name, mode, closure });
     }
   }
   return { rows, violations };
@@ -263,12 +272,11 @@ export function parseClosure(text: string, owner: string): { closure: TaskPackCl
       closure.memory = true;
       continue;
     }
-    if (!value.split("+").every((token) => TOKEN_RE.test(token.trim()))) continue;
-    const pathTokens = value.split("+").map((token) => token.trim()).filter(Boolean);
-    if (!pathTokens.every((token) => TOKEN_RE.test(token))) {
+    if (!value.split("+").every((token) => TOKEN_RE.test(token.trim()))) {
       fail(`"${key}" carries a token outside [a-z0-9-]`);
       continue;
     }
+    const pathTokens = value.split("+").map((token) => token.trim()).filter(Boolean);
     closure.references.push({ path: key, tokens: pathTokens });
     for (const token of pathTokens) {
       const other = tokens.get(token);
@@ -417,6 +425,21 @@ export function lintTaskPacks(input: TaskPackInput): GateResult {
       continue;
     }
     packs.push({ form: "command", name, owner: parsed.closure.skill, closure: parsed.closure, router: rel, card });
+    const cardText = input.files[card] ?? "";
+    if (hasClosureLine(cardText)) {
+      const repeated = parseClosure(cardText, card);
+      violations.push(...repeated.violations);
+      if (repeated.closure !== null && canonicalClosure(repeated.closure) !== canonicalClosure(parsed.closure)) {
+        violations.push(
+          violation(
+            "medium",
+            "taskpack.inventory.duplicate",
+            `${card} repeats ${rel} with a different closure`,
+            "repeat the router's Closure line verbatim, or declare it only once",
+          ),
+        );
+      }
+    }
   }
 
   for (const [skill, text] of Object.entries(input.skills)) {
