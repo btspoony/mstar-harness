@@ -1,0 +1,330 @@
+/**
+ * Engine task-pack gates — synthetic fixtures for the registry-driven closure
+ * parser, budgets, registration and graph gates (plan
+ * `wave03-task-pack-migration` Task 1, AC-1/AC-2).
+ *
+ * Every fixture is text-only: the gates are pure over `TaskPackInput`, so a
+ * case names exactly the bytes it means and no temp directory is involved.
+ * The shipped corpus is covered by `scripts/skill-eval/direct-packs.test.ts`,
+ * which reads the real files.
+ *
+ * see docs/specs/architecture/task-pack-loading.md
+ * see skills/mstar-harness-core/references/entry-inventory.md
+ */
+import { describe, expect, test } from "bun:test";
+import {
+  CLOSURE_LIMITS,
+  parseClosure,
+  parseEntryInventory,
+  lintShippedSkillGraph,
+  lintTaskPacks,
+  type TaskPackInput,
+} from "../src/domains/lint/task-packs.js";
+
+const INVENTORY = [
+  "# Entry inventory",
+  "",
+  "| Entry | Mode | View | Closure |",
+  "|-------|------|------|---------|",
+  "| `pm` skill | `lead` | `project-manager` | `lead` |",
+  "| `/amazing-wish` (standalone pack) | `direct · read-only` | `none` | `pack` |",
+  "| `/amazing-audit` | `direct · read-only` | `code-reviewer` | `drt` |",
+  "",
+].join("\n");
+
+const CLEAN_ROUTER =
+  "---\nname: amazing-wish\n---\n# Wish\n\n## Entry\n\n" +
+  "- Mode: `direct · read-only`; Exit: report.\n" +
+  "- Escalation: hand off to the `pm` skill or `/iteration-start`.\n" +
+  "- Closure: `skill=mstar-wish; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host; references/command-entries/amazing-wish.md=empty`\n";
+
+const CLEAN_CARD =
+  "---\nname: mstar-wish\n---\n# Wish\n\n## Entry\n\n" +
+  "- Mode: `direct · read-only`; Exit: report. One seat.\n" +
+  "- Escalation: work beyond it hands off to `pm` or `/iteration-start`.\n" +
+  "- Closure: `skill=mstar-wish; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host; references/command-entries/amazing-wish.md=empty`\n\n" +
+  "## Workflow\n\n1. Read-only: no edit, no commit.\n";
+
+const CLEAN_LEAF = "# `amazing-wish` command entry\n\nApplies to `empty`. The deliverable is one report.\n";
+
+/** Pad a text to exactly `size` bytes with markdown filler. */
+function pad(text: string, size: number): string {
+  if (Buffer.byteLength(text) > size) throw new Error(`${Buffer.byteLength(text)} > ${size}`);
+  return text + "x".repeat(size - Buffer.byteLength(text));
+}
+
+function input(overrides: Partial<TaskPackInput> = {}): TaskPackInput {
+  return {
+    inventory: INVENTORY,
+    commands: { "commands/amazing-wish.md": CLEAN_ROUTER },
+    skills: { "mstar-wish": CLEAN_CARD },
+    files: {
+      "skills/mstar-wish/SKILL.md": CLEAN_CARD,
+      "skills/mstar-wish/references/command-entries/amazing-wish.md": CLEAN_LEAF,
+    },
+    ...overrides,
+  };
+}
+
+function codes(overrides: Partial<TaskPackInput> = {}): string[] {
+  return lintTaskPacks(input(overrides)).violations.map((violation) => violation.code);
+}
+
+/** A second registered skill-form pack, for the coordination-only rules. */
+const ORCH_CARD =
+  "---\nname: orche\n---\n# Orche\n\n## Entry\n\n" +
+  "- Mode: `direct · coordination`; View: none. **Communication only.**\n" +
+  "- Escalation: routes to `pm`.\n" +
+  "- Closure: `skill=orche; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host; memory=relevant-only`\n\n" +
+  "## Workflow\n\n1. Send one message.\n";
+
+function withOrche(card = ORCH_CARD): Partial<TaskPackInput> {
+  return {
+    inventory: `${INVENTORY}| \`orche\` skill (standalone pack) | \`direct · coordination\` | \`none\` | \`pack\` |\n`,
+    skills: { "mstar-wish": CLEAN_CARD, orche: card },
+    files: { ...input().files, "skills/orche/SKILL.md": card },
+  };
+}
+
+/** A skill whose Load Order names another skill's `first` read. */
+function skillWithFirst(name: string, first: string): string {
+  return `---\nname: ${name}\n---\n\n## Load Order\n\nRead \`${first}\` first.\n`;
+}
+
+describe("closure grammar", () => {
+  test("the shipped shape parses into skill, card, excluded set, memory and triggers", () => {
+    const parsed = parseClosure(CLEAN_ROUTER, "router");
+    expect(parsed.violations).toEqual([]);
+    expect(parsed.closure?.skill).toBe("mstar-wish");
+    expect(parsed.closure?.unconditional).toBe("SKILL.md");
+    expect(parsed.closure?.excluded).toEqual(["mstar-harness-core", "mstar-roles", "mstar-host"]);
+    expect(parsed.closure?.memory).toBe(false);
+    expect(parsed.closure?.references).toEqual([{ path: "references/command-entries/amazing-wish.md", tokens: ["empty"] }]);
+  });
+
+  test("the parser accepts one line only, openable by skill=", () => {
+    expect(parseClosure(CLEAN_ROUTER, "r").closure).not.toBeNull();
+    const two = `${CLEAN_ROUTER}- Closure: \`skill=mstar-wish; unconditional=SKILL.md\`\n`;
+    expect(parseClosure(two, "r").violations.map((v) => v.code)).toContain("taskpack.inventory.duplicate");
+    const noSkill = CLEAN_ROUTER.replace("skill=mstar-wish; ", "");
+    expect(parseClosure(noSkill, "r").closure).toBeNull();
+    const emptyToken = CLEAN_ROUTER.replace("amazing-wish.md=empty", "amazing-wish.md=");
+    expect(parseClosure(emptyToken, "r").violations.map((v) => v.code)).toContain("taskpack.closure.malformed");
+  });
+});
+
+describe("entry inventory", () => {
+  test("the Closure column is parsed per entry and a multi-entry row expands", () => {
+    const { rows, violations } = parseEntryInventory(INVENTORY);
+    expect(violations).toEqual([]);
+    expect(rows.map((row) => `${row.form}:${row.name}=${row.closure}`)).toEqual([
+      "skill:pm=lead",
+      "command:amazing-wish=pack",
+      "command:amazing-audit=drt",
+    ]);
+    const extras = `${INVENTORY}| \`orche\` skill (standalone pack) | \`direct · coordination\` | \`none\` | \`pack\` |\n| \`drt\` skill | routed direct | bound View | \`tracked exception\` |\n`;
+    expect(parseEntryInventory(extras).rows.map((row) => `${row.form}:${row.name}=${row.closure}`)).toEqual([
+      "skill:pm=lead",
+      "command:amazing-wish=pack",
+      "command:amazing-audit=drt",
+      "skill:orche=pack",
+      "skill:drt=tracked exception",
+    ]);
+  });
+
+  test("an unknown Closure value is malformed, a repeated entry is a duplicate", () => {
+    const unknown = INVENTORY.replace("| `drt` |", "| `sometimes` |");
+    expect(parseEntryInventory(unknown).violations.map((v) => v.code)).toContain("taskpack.inventory.malformed");
+    const repeated = `${INVENTORY}| \`/amazing-audit\` | \`direct · read-only\` | \`code-reviewer\` | \`drt\` |\n`;
+    expect(parseEntryInventory(repeated).violations.map((v) => v.code)).toContain("taskpack.inventory.duplicate");
+  });
+});
+
+describe("registration gates", () => {
+  test("the registered pack with a clean closure passes", () => {
+    expect(lintTaskPacks(input())).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a Closure-bearing router without a pack row is missing", () => {
+    const inventory = INVENTORY.replace("| `pack` |", "| `drt` |");
+    expect(codes({ inventory })).toContain("taskpack.inventory.missing");
+  });
+
+  test("a pack row whose router declares no Closure is stale", () => {
+    const inventory = INVENTORY.replace(
+      "| `/amazing-audit` | `direct · read-only` | `code-reviewer` | `drt` |",
+      "| `/amazing-audit` | `direct · read-only` | `code-reviewer` | `drt` |\n| `/amazing-test-audit` | `direct · read-only` | `code-reviewer` | `pack` |",
+    );
+    expect(codes({ inventory })).toContain("taskpack.inventory.stale");
+  });
+
+  test("two rows for one entry are a duplicate", () => {
+    const inventory = `${INVENTORY}| \`/amazing-wish\` | \`direct · read-only\` | \`none\` | \`pack\` |\n`;
+    expect(codes({ inventory })).toContain("taskpack.inventory.duplicate");
+  });
+
+  test("a card copy that differs from the router's closure is a duplicate finding", () => {
+    const card = CLEAN_CARD.replace("references/command-entries/amazing-wish.md=empty", "references/command-entries/amazing-wish.md=empty+constrained");
+    const files = { ...input().files, "skills/mstar-wish/SKILL.md": card };
+    expect(codes({ skills: { "mstar-wish": card }, files })).toContain("taskpack.inventory.duplicate");
+  });
+
+  test("a tracked exception without the dynamic source string fails", () => {
+    const inventory = `${INVENTORY}| \`drt\` skill | routed direct | bound View | \`tracked exception\` |\n`;
+    const skills = { "mstar-wish": CLEAN_CARD, drt: "---\nname: drt\n---\n# drt\n\nNo source named.\n" };
+    expect(codes({ inventory, skills })).toContain("taskpack.exception.source");
+    const sourced = { ...skills, drt: "Select from `mstar-roles/references/capability-declarations.json`.\n" };
+    expect(codes({ inventory, skills: sourced })).not.toContain("taskpack.exception.source");
+  });
+});
+
+describe("closure segments", () => {
+  test("a wrong excluded= set fails closed", () => {
+    const router = CLEAN_ROUTER.replace("excluded=mstar-harness-core+mstar-roles+mstar-host", "excluded=mstar-roles+mstar-host");
+    expect(codes({ commands: { "commands/amazing-wish.md": router } })).toContain("taskpack.closure.excluded-set");
+  });
+
+  test("memory= on a non-coordination pack is refused, on the coordination pack it passes", () => {
+    const card = CLEAN_CARD.replace("; references/command-entries/amazing-wish.md=empty", "; memory=relevant-only; references/command-entries/amazing-wish.md=empty");
+    const router = CLEAN_ROUTER.replace("; references/command-entries/amazing-wish.md=empty", "; memory=relevant-only; references/command-entries/amazing-wish.md=empty");
+    expect(codes({ commands: { "commands/amazing-wish.md": router }, files: { ...input().files, "skills/mstar-wish/SKILL.md": card } })).toContain(
+      "taskpack.closure.memory-mode",
+    );
+    expect(codes(withOrche())).toEqual([]);
+  });
+
+  test("a card or reference outside skill= is a cross-skill finding", () => {
+    const crossSkill = CLEAN_ROUTER.replace("unconditional=SKILL.md", "unconditional=../mstar-audit/SKILL.md");
+    expect(codes({ commands: { "commands/amazing-wish.md": crossSkill } })).toContain("taskpack.closure.cross-skill");
+    const absolute = CLEAN_ROUTER.replace("references/command-entries/amazing-wish.md", "/etc/passwd.md");
+    expect(codes({ commands: { "commands/amazing-wish.md": absolute } })).toContain("taskpack.closure.cross-skill");
+  });
+});
+
+describe("byte and file budgets", () => {
+  test("a router one byte over 1,024 fails and exactly at the ceiling passes", () => {
+    const at = pad(CLEAN_ROUTER, CLOSURE_LIMITS.router);
+    expect(codes({ commands: { "commands/amazing-wish.md": at }, files: { ...input().files } }).filter((code) => code === "taskpack.budget.router")).toEqual([]);
+    const overRouter = `${at}x`;
+    expect(codes({ commands: { "commands/amazing-wish.md": overRouter } })).toContain("taskpack.budget.router");
+  });
+
+  test("a card of 3,073 bytes fails on the card ceiling", () => {
+    const card = pad(CLEAN_CARD, CLOSURE_LIMITS.card + 1);
+    const files = { ...input().files, "skills/mstar-wish/SKILL.md": card };
+    expect(codes({ skills: { "mstar-wish": card }, files })).toContain("taskpack.budget.card");
+  });
+
+  test("a reference of 4,097 bytes fails on the reference ceiling", () => {
+    const leaf = pad(CLEAN_LEAF, CLOSURE_LIMITS.reference + 1);
+    const files = { ...input().files, "skills/mstar-wish/references/command-entries/amazing-wish.md": leaf };
+    expect(codes({ files })).toContain("taskpack.budget.reference");
+  });
+
+  test("a scenario closing five files fails the file ceiling", () => {
+    const references = Array.from({ length: 4 }, (_, index) => `references/r${index}.md=shared`).join("; ");
+    const router = CLEAN_ROUTER.replace("references/command-entries/amazing-wish.md=empty", references);
+    const files: Record<string, string> = { "skills/mstar-wish/SKILL.md": CLEAN_CARD };
+    for (let index = 0; index < 4; index++) files[`skills/mstar-wish/references/r${index}.md`] = CLEAN_LEAF;
+    expect(codes({ commands: { "commands/amazing-wish.md": router }, files })).toContain("taskpack.budget.files");
+  });
+
+  test("a scenario closing 12,289 bytes fails the byte ceiling", () => {
+    const references = ["references/a.md=big", "references/b.md=big", "references/c.md=big"].join("; ");
+    const router = CLEAN_ROUTER.replace("references/command-entries/amazing-wish.md=empty", references);
+    const chunk = pad(CLEAN_LEAF, CLOSURE_LIMITS.reference + 1);
+    const files: Record<string, string> = {
+      "skills/mstar-wish/SKILL.md": CLEAN_CARD,
+      "skills/mstar-wish/references/a.md": chunk.slice(0, CLOSURE_LIMITS.reference),
+      "skills/mstar-wish/references/b.md": chunk.slice(0, CLOSURE_LIMITS.reference),
+      "skills/mstar-wish/references/c.md": chunk,
+    };
+    const result = lintTaskPacks(input({ commands: { "commands/amazing-wish.md": router }, files }));
+    const codesFound = result.violations.map((violation) => violation.code);
+    expect(codesFound).toContain("taskpack.budget.reference");
+    expect(codesFound).toContain("taskpack.budget.files");
+  });
+});
+
+describe("card constraints", () => {
+  test("each Mode requires its critical tokens before the procedure", () => {
+    // The Mode declaration itself is the first constraint line; the Mode's own
+    // additional tokens must still appear above the procedure.
+    const late = CLEAN_CARD.replace("`direct · read-only`", "`direct · writable`").replace(
+      "1. Read-only: no edit, no commit.",
+      "1. Edit the report.\n\nDry-run first; before the first edit, publish the AC table.",
+    );
+    expect(codes({ skills: { "mstar-wish": late }, files: { ...input().files, "skills/mstar-wish/SKILL.md": late } })).toContain(
+      "taskpack.card.constraint",
+    );
+    const verified = CLEAN_CARD.replace("`direct · read-only`", "`direct · verification`");
+    expect(codes({ skills: { "mstar-wish": verified }, files: { ...input().files, "skills/mstar-wish/SKILL.md": verified } })).toContain(
+      "taskpack.card.constraint",
+    );
+    const authorized = CLEAN_CARD.replace("`direct · read-only`", "`direct · verification`").replace(
+      "- Escalation:",
+      "- Authorized checks only; record each command's result and range.\n- Escalation:",
+    );
+    expect(codes({ skills: { "mstar-wish": authorized }, files: { ...input().files, "skills/mstar-wish/SKILL.md": authorized } })).not.toContain(
+      "taskpack.card.constraint",
+    );
+  });
+
+  test("every card carries an escalation naming pm or /iteration-start", () => {
+    const noEscalation = CLEAN_CARD.replace("- Escalation: work beyond it hands off to `pm` or `/iteration-start`.\n", "");
+    expect(codes({ skills: { "mstar-wish": noEscalation }, files: { ...input().files, "skills/mstar-wish/SKILL.md": noEscalation } })).toContain(
+      "taskpack.card.constraint",
+    );
+  });
+
+  test("a writable card needs dry-run and before the first edit", () => {
+    const writable = CLEAN_CARD.replace("`direct · read-only`", "`direct · writable`");
+    expect(codes({ skills: { "mstar-wish": writable }, files: { ...input().files, "skills/mstar-wish/SKILL.md": writable } })).toContain(
+      "taskpack.card.constraint",
+    );
+  });
+});
+
+describe("shipped skill graph", () => {
+  test("a core-first corpus has no cycle", () => {
+    const result = lintShippedSkillGraph(
+      { "mstar-a": skillWithFirst("mstar-a", "mstar-harness-core"), "mstar-harness-core": "# core\n" },
+      {},
+    );
+    expect(result.ok).toBe(true);
+  });
+
+  test("two skills that Read each other first report their cycle path", () => {
+    const result = lintShippedSkillGraph(
+      { "mstar-a": skillWithFirst("mstar-a", "mstar-b"), "mstar-b": skillWithFirst("mstar-b", "mstar-a") },
+      {},
+    );
+    expect(result.ok).toBe(false);
+    const cycle = result.violations.find((violation) => violation.code === "graph.cycle");
+    expect(cycle?.message).toContain("mstar-a");
+    expect(cycle?.message).toContain("mstar-b");
+    expect(cycle?.message).toContain("→");
+  });
+
+  test("on-demand pointers, excluded segments and handoff prose create no edge", () => {
+    const onDemand = {
+      "mstar-a": "## Load Order\n\nRead `mstar-harness-core` first. Optional by action: `mstar-b`.\n",
+      "mstar-b": "## Load Order\n\nRead `mstar-harness-core` first. `mstar-a` → later.\n",
+      "mstar-harness-core": "# core\n",
+    };
+    expect(lintShippedSkillGraph(onDemand, {}).ok).toBe(true);
+    const router = "- Boot: `mstar-harness-core` → `mstar-roles`\n";
+    expect(lintShippedSkillGraph({ "mstar-harness-core": "# core\n", "mstar-roles": "# roles\n" }, { "commands/x.md": router }).ok).toBe(true);
+    const closing = "- Closure: `skill=mstar-b; unconditional=SKILL.md`\n- Boot: `mstar-a`\n";
+    expect(lintShippedSkillGraph({ "mstar-a": "# a\n", "mstar-b": "# b\n" }, { "commands/x.md": closing }).ok).toBe(true);
+  });
+
+  test("a router edge completes a cycle with a skill's first read", () => {
+    const result = lintShippedSkillGraph(
+      { "mstar-a": skillWithFirst("mstar-a", "mstar-harness-core"), "mstar-harness-core": "## Load Order\n\nRead `mstar-a` first.\n" },
+      {},
+    );
+    expect(result.ok).toBe(false);
+    expect(result.violations.map((violation) => violation.code)).toEqual(["graph.cycle"]);
+  });
+});

@@ -6,6 +6,10 @@ This page describes the current standalone direct-entry task-pack contract and i
 
 ## Current state
 
+### Registry
+
+`skills/mstar-harness-core/references/entry-inventory.md` § Entry inventory is the one registry. Its `Closure` column holds `lead` (lifecycle entry, no pack), `pack` (a bounded direct task pack that declares its own `Closure:` line), `tracked exception` (a dynamic closure whose declared source is `mstar-roles/references/capability-declarations.json`) or, transiently until Tasks 2–3 migrate them, `drt`. A command-form pack declares its closure in `commands/<name>.md`; a skill-form pack declares it in `skills/<name>/SKILL.md`. No other file lists packs: `lintLoadOrder(skillTexts, registeredPacks)` receives the skill names derived from the registry, and `registeredPackSkills(skillsRoot)` is the only reader.
+
 ### Pack structure
 
 A task pack separates the model-visible entry from the procedure and variant detail:
@@ -24,16 +28,43 @@ The pack's design targets are a normal closure of at most four files and 12,288 
 
 ### Closure contract
 
-The compact machine-readable `Closure:` line is the sole authoritative loading instruction in the router and task card. It names:
+The compact machine-readable `Closure:` line is the sole authoritative loading instruction in the router and task card. It is one backticked line of semicolon-separated `key=value` segments, parsed by `parseClosure` in `packages/engine/src/domains/lint/task-packs.ts`:
 
-- the owning skill target as `skill=<name>`, resolvable by installed hosts without a source-layout assumption;
-- the unconditional task card;
-- explicitly excluded startup dependencies;
-- each optional reference and the exact scenario tokens that open it.
+| Segment | Rule |
+| --- | --- |
+| `skill=<name>` | Exactly one, first; the owning skill directory, which must own the pack. |
+| `unconditional=<path>` | Exactly one: the task card, relative to the skill root. A skill-form pack uses `SKILL.md`. |
+| `excluded=<n>+<n>` | Exactly `mstar-harness-core+mstar-roles+mstar-host`, in that order. |
+| `memory=relevant-only` | Optional, once; host-owned orchestrator memory read on demand — not a repo file and not counted. Allowed only for a `direct · coordination` pack. |
+| `<relpath>=<token>[+<token>]` | Triggered reference; tokens `[a-z0-9-]+`; one token opens exactly one reference in a pack. |
+| anything else | `taskpack.closure.malformed`. |
 
-No separate Boot chain or prose load instruction may bypass this declaration. Closure checks traverse reached optional leaves and reject outgoing loads outside the declared contract.
+No separate Boot chain or prose load instruction may bypass this declaration. Closure checks traverse reached optional leaves and reject outgoing loads outside the declared contract, and every declared path stays inside `skill=`.
 
-### Registered `/amazing-wish` pack
+### Budgets and gate codes
+
+Budgets are UTF-8 bytes (`Buffer.byteLength`), exported as `CLOSURE_LIMITS`: router ≤ 1,024; task card ≤ 3,072; each reference ≤ 4,096; unconditional closure (router + card) ≤ 2 files and ≤ 4,096 bytes; every scenario closure (router + card + the references one trigger token opens) ≤ 4 files and ≤ 12,288 bytes. `lintTaskPacks` is pure over texts (`inventory`, `commands`, `skills`, `files`) and reports:
+
+- `taskpack.inventory.missing|stale|duplicate|malformed` — a Closure-bearing file without a `pack` row, a `pack` row without its declaration, two rows or two closure lines (including a card copy that differs from its router), an unknown `Closure` value;
+- `taskpack.closure.malformed|excluded-set|memory-mode|cross-skill` — the grammar, the fixed excluded set, memory outside `direct · coordination`, a path resolving outside `skill=`;
+- `taskpack.card.constraint` — the card carries its Mode's critical tokens before its procedure (`direct · read-only`: `read-only`; `direct · writable`: `dry-run` and `before the first edit`; `direct · verification`: `authorized`; `direct · coordination`: `Communication only`) and an escalation naming `pm` or `/iteration-start`;
+- `taskpack.budget.router|card|reference|files|bytes` — the ceilings above;
+- `taskpack.exception.source` — a `tracked exception` row whose skill does not name `capability-declarations.json` as its dynamic closure source.
+
+### Shipped graph edge rule
+
+`lintShippedSkillGraph` nodes are skill directories and command routers; edges are unconditional loads only:
+
+- a skill's Load Order / First action section (`extractLoadOrderSection`): each `Read \`<skill>\` first` mention is one edge;
+- a command router's `Boot:` chain, or a Closure-bearing router's `skill=` owner.
+
+Also-Read tables, `→` pointers, "Optional by action" lists, `excluded=` segments and escalation/handoff prose are on-demand or handoff text and create no edge, so the shipped corpus's on-demand cross-references stay legal. A cycle is reported as `graph.cycle` with its path.
+
+### Registered packs
+
+`/amazing-wish` and `orche` are registered `pack` rows; `drt` is the tracked exception. Tasks 2–3 migrate the remaining direct command rows. `/amazing-wish` is a command-form pack whose card is `skills/mstar-wish/SKILL.md`; `orche` is a skill-form pack whose own `SKILL.md` is the card, with its communication report in `references/report.md` behind the `report` token.
+
+#### `/amazing-wish`
 
 `commands/amazing-wish.md` is the router. It declares `direct · read-only`, View `none`, and Exit `report`; its target is `skill=mstar-wish`.
 
@@ -80,7 +111,9 @@ The task-pack direction and its rejected alternatives are recorded in [the zero-
 | Argument/read-only/escalation detail | `skills/mstar-wish/references/command-entries/amazing-wish.md` |
 | Reusable prompt detail | `skills/mstar-wish/references/wish-prompt.md` |
 | Per-skill line budgets | `scripts/skill-budgets.manifest.json` |
+| Registry, grammar, budgets, graph gates | `packages/engine/src/domains/lint/task-packs.ts` |
 | Closure graph and scenario checks | `scripts/skill-eval/wish-contract.test.ts`, `scripts/skill-eval/closure.test.ts` |
+| Shipped registry/budget/graph evidence | `scripts/skill-eval/direct-packs.test.ts`, `packages/engine/test/task-packs.test.ts` |
 | Standalone load-order registration and checks | `packages/engine/src/domains/lint/roles.ts`, `packages/engine/test/roles.test.ts` |
 | Authoritative entry/loading contract | `skills/mstar-harness-core/references/entry-contract.md`, `skills/mstar-harness-core/SKILL.md`, `skills/mstar-roles/SKILL.md` |
 
@@ -88,6 +121,7 @@ The task-pack direction and its rejected alternatives are recorded in [the zero-
 
 - A changed router, task-card, reference, trigger, byte target, or unconditional file set updates this page and the shipped closure declarations in the same change. A skill Markdown line-ceiling change also updates the budget manifest; passing that manifest does not prove the byte or aggregate targets.
 - A new standalone pack requires explicit registration in the entry inventory and load-order lint together with its spec and tests; copying `/amazing-wish` markup is not registration.
+- `orche`'s card moves detail to `references/report.md`, so Evidence, review and workflow obligations live in exactly one shipped page; a new page needs a `References` row and its Closure token.
 - A changed excluded dependency or handoff order updates the router, task card, command-entry reference, and this page in the same change.
 - A changed optional-reference trigger updates the closure grammar and scenario coverage in the same change.
 - A token-efficacy claim must cite same-configuration runtime evidence; updating static byte counts alone does not satisfy that obligation.
