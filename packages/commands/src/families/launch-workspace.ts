@@ -72,6 +72,7 @@ export function launchDirectoryRefusal(
     message:
       `${command}: ${causes.join("; ")}, and this connection declared no workspace: that directory is the MCP server's ` +
       "LAUNCH directory (the host's own), which says nothing about the caller's workspace",
+    details: { launch_directory: true },
     ...(subjectCauses === undefined ? { diagnostics: offending.map(diagnostic) } : {}),
     recovery: LAUNCH_DIRECTORY_RECOVERY,
   });

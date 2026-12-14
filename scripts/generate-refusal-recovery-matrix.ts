@@ -1020,6 +1020,7 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       return {
         carrier,
         seen: carrier.status === "usage" && carrier.code === "command.invalid-input"
+          && carrier.details?.launch_directory === true
           && String(carrier.details?.recovery ?? "").includes("mstar mcp"),
         facts: {},
         cleared: () => {
