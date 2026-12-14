@@ -2,9 +2,8 @@
  * execution-ledgers.ts — the retained, file-native **workflow notes ledger**
  * (phase2b-execution-contract §5 "F1 — notes", S3).
  *
- * The ledger is `<control root>/workflows/<id>/notes.jsonl` — the same file the
- * v1 migration already emits (`migrate.ts` `NOTES_LEDGER_FILE`, one
- * `{kind:"note",ts,text}` line per legacy row note). It is a plain append-only
+ * The ledger is `<control root>/workflows/<id>/notes.jsonl` — one
+ * `{kind:"note",ts,text}` line per retained note. It is a plain append-only
  * process log, **not** an accepted-operation ledger: bytes stay files with
  * provenance and append order (no DB copy of a note), a record id is caller
  * metadata rather than a dedup key, and this module never converts a note into a
@@ -101,9 +100,11 @@ import { basename, dirname, join } from "node:path";
 import { canonicalTarget, isNonEmptyString, isPlainObject, sha256Bytes } from "../../kernel/coordination-primitives.js";
 import { assertExecutionSessionCurrent } from "./execution-session.js";
 import { withExecutionTransaction, type ExecutionContext, type ExecutionSessionRef } from "./execution-store.js";
-import { NOTES_LEDGER_FILE } from "./migrate.js";
 import { assertSafePathComponent, resolveWorkflowDir } from "../../kernel/path.js";
 import { storeDbPath, type StoreContext } from "../../kernel/store-db.js";
+
+/** The notes ledger file name inside `workflows/<id>/`. */
+export const NOTES_LEDGER_FILE = "notes.jsonl";
 
 /* see docs/specs/architecture/store-authority.md - ------------------------------------------------------------------------ *
  * Public shapes (§5)

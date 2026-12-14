@@ -34,13 +34,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   DEV_TRACK_PARAMS,
-  LEGACY_ARCHIVE_SKILL,
   QC_REVIEWER_PARAMS,
   ROLE_MAPPING,
   SHARED_FAMILIES,
-  collectLegacyArchiveReferenceTexts,
   lintLoadOrder,
-  mergeLegacyArchiveReferences,
   validateRoleMapping,
   type DevTrackParam,
   type QcReviewerParam,
@@ -521,39 +518,6 @@ describe("lintLoadOrder", () => {
     },
   );
 
-  test("exact engine-legacy archive is exempt from core-first (no core mention needed)", () => {
-    const result = lintLoadOrder({
-      "mstar-engine-legacy": "# Legacy\n## Load Order\nFollow the host-selected lifecycle authority first.\n",
-    });
-    expect(result.ok).toBe(true);
-    expect(result.violations).toEqual([]);
-  });
-
-  test("archive text stays safe: own name, `mstar` CLI, a `mstar-*` wildcard and `@mstar-harness/engine` are not references", () => {
-    const result = lintLoadOrder({
-      "mstar-artifacts": "## Load Order\nRead `mstar-harness-core` first.\n",
-      "mstar-engine-legacy":
-        "## Load Order\nFollow the host-selected lifecycle authority first.\n\n" +
-        "The `mstar` CLI and the `mstar-*` topics are runtime concerns; host hooks import from " +
-        "`@mstar-harness/engine`. Engine-absent hosts read this `mstar-engine-legacy` archive instead.\n",
-    });
-    expect(result.ok).toBe(true);
-    expect(result.violations).toEqual([]);
-  });
-
-  test("archive naming another corpus skill → roles.loadorder.legacy.archive.reference", () => {
-    const result = lintLoadOrder({
-      "mstar-artifacts": "## Load Order\nRead `mstar-harness-core` first.\n",
-      "mstar-engine-legacy": "## Load Order\nEngine-absent hosts read `mstar-artifacts` for the current fields.\n",
-    });
-    expect(result.ok).toBe(false);
-    expect(violationsOf(result)).toEqual(["roles.loadorder.legacy.archive.reference"]);
-    const v = result.violations[0];
-    expect(v?.severity).toBe("medium");
-    expect(v?.message).toContain("mstar-engine-legacy");
-    expect(v?.message).toContain("mstar-artifacts");
-  });
-
   test("standalone claims inside another topic's Load Order do not waive core-first", () => {
     const result = lintLoadOrder({
       "mstar-other-topic": "## Load Order\nStandalone use requires no other skill.\n",
@@ -789,90 +753,5 @@ describe("lintLoadOrder", () => {
     const result = lintLoadOrder({ "mstar-wish": unmarked });
     expect(result.ok).toBe(false);
     expect(violationsOf(result)).toEqual(["roles.loadorder.standalone.missing"]);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// mergeLegacyArchiveReferences / collectLegacyArchiveReferenceTexts
-// ---------------------------------------------------------------------------
-
-describe("legacy archive corpus helpers", () => {
-  test("merge is unconditional: references lint even when the archive SKILL.md was not collected", () => {
-    const merged = mergeLegacyArchiveReferences(
-      { "mstar-artifacts": "## Load Order\nRead `mstar-harness-core` first.\n" },
-      ["Engine-present fields → `mstar-artifacts`.\n"],
-    );
-    expect(Object.keys(merged)).toContain(LEGACY_ARCHIVE_SKILL);
-    expect(lintLoadOrder(merged).violations.map((v) => v.code)).toEqual([
-      "roles.loadorder.legacy.archive.reference",
-    ]);
-  });
-
-  test("merge keeps the archive SKILL.md text and appends the reference texts", () => {
-    const merged = mergeLegacyArchiveReferences(
-      { [LEGACY_ARCHIVE_SKILL]: "## Load Order\nFollow the host-selected lifecycle authority first.\n" },
-      ["Reference body.\n"],
-    );
-    expect(merged[LEGACY_ARCHIVE_SKILL]).toBe(
-      "## Load Order\nFollow the host-selected lifecycle authority first.\n\nReference body.\n",
-    );
-    expect(lintLoadOrder(merged).violations).toEqual([]);
-  });
-
-  test("no reference texts → input copied unchanged, no archive key invented", () => {
-    const input = { "mstar-artifacts": "# Artifacts\n" };
-    const merged = mergeLegacyArchiveReferences(input, []);
-    expect(merged).toEqual(input);
-    expect(Object.keys(merged)).not.toContain(LEGACY_ARCHIVE_SKILL);
-  });
-
-  test("collect reads every reference file's text from the archive directory", () => {
-    const root = mkdtempSync(join(tmpdir(), "mstar-archive-refs-"));
-    try {
-      const refs = join(root, LEGACY_ARCHIVE_SKILL, "references");
-      mkdirSync(refs, { recursive: true });
-      // Sorted by name, `.md` only: the merge consumes this order.
-      writeFileSync(join(refs, "b-second.md"), "Second reference body.\n");
-      writeFileSync(join(refs, "a-first.md"), "First reference body.\n");
-      writeFileSync(join(refs, "notes.txt"), "Not a reference file.\n");
-      expect(collectLegacyArchiveReferenceTexts(root)).toEqual([
-        "First reference body.\n",
-        "Second reference body.\n",
-      ]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("collect is best-effort: missing or non-directory references path yields []", () => {
-    expect(collectLegacyArchiveReferenceTexts(join(tmpdir(), "mstar-archive-missing-root"))).toEqual([]);
-    const root = mkdtempSync(join(tmpdir(), "mstar-archive-"));
-    try {
-      mkdirSync(join(root, LEGACY_ARCHIVE_SKILL), { recursive: true });
-      writeFileSync(join(root, LEGACY_ARCHIVE_SKILL, "references"), "not a directory");
-      expect(collectLegacyArchiveReferenceTexts(root)).toEqual([]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test.skipIf(CORPUS === null)("the shipped corpus carries no archive reference directory", () => {
-    // A corpus assertion, not helper semantics: this checks the repository's own
-    // state (the read path is pinned by the temp-fixture case above). The archive
-    // was converged to its SKILL.md alone — its reference files were folded into
-    // `mstar-project-governance/references/migration-source-shapes.md` — so the
-    // shipped corpus must now yield nothing.
-    const corpus = CORPUS as string;
-    expect(existsSync(join(corpus, LEGACY_ARCHIVE_SKILL, "references"))).toBe(false);
-    expect(collectLegacyArchiveReferenceTexts(corpus)).toEqual([]);
-  });
-
-  test.skipIf(CORPUS === null)("collect resolves nothing for a root without the archive", () => {
-    const root = mkdtempSync(join(tmpdir(), "mstar-noarchive-"));
-    try {
-      expect(collectLegacyArchiveReferenceTexts(root)).toEqual([]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
   });
 });

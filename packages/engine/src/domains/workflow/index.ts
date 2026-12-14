@@ -8,7 +8,6 @@ export * from "./path-check.js";
 export * from "./dispatch.js";
 export * from "./cleanup.js";
 export * from "./iteration.js";
-export * from "./migrate.js";
 export * from "./git-input-pin.js";
 export * from "./coordination-envelope.js";
 export {
