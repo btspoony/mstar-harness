@@ -26,9 +26,7 @@ import type { GateResult, SecretFinding, ValidationResult } from '@mstar-harness
 import { probeCheckoutRoot } from '@mstar-harness/engine/workflow'
 import {
   assertLightDarkParity,
-  collectLegacyArchiveReferenceTexts,
   lintLoadOrder,
-  mergeLegacyArchiveReferences,
   referenceExists,
   validateDesignTokenFrontmatter,
   validateRoleMapping,
@@ -237,10 +235,7 @@ export function validateCompoundDoc(doc: string, _path: string, harnessDir: stri
  * against the on-disk references layout, plus load-order declarations
  * across every sibling `mstar-*` skill (unreadable sibling SKILL.md files
  * are skipped — best-effort reads for a lint that must never take the gate
- * down). The engine-absent archive is linted over its whole text face, so its
- * `references/*.md` are merged into its SKILL.md text (missing/unreadable
- * references dirs contribute nothing — no guard needed at the call site).
- * The `skillsRoot` override exists for the validate tool (its
+ * down). The `skillsRoot` override exists for the validate tool (its
  * explicit `skills_root` parameter); the gate path keeps the default
  * (the parent of the roles dir).
  * @param rolesDir - the mstar-roles skill directory.
@@ -260,8 +255,7 @@ export function validateRolesState(rolesDir: string, skillsRoot: string = dirnam
       // skip unreadable sibling — the mapping checks still stand
     }
   }
-  const linted = mergeLegacyArchiveReferences(skillTexts, collectLegacyArchiveReferenceTexts(skillsRoot))
-  violations.push(...lintLoadOrder(linted).violations)
+  violations.push(...lintLoadOrder(skillTexts).violations)
   return violations.length === 0 ? { ok: true, violations } : { ok: false, violations }
 }
 
