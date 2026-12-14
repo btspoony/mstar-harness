@@ -370,7 +370,7 @@ describe("omp hook Gate 2 — task dispatch (issue #156: caller-scoped anti-recu
   const VALID_HARD_ASSIGNMENT = [
     "---",
     "enforcement: hard",
-    "execute_as: product-manager",
+    "execute_as: architect",
     "delegation: forbidden",
     "task_category: docs",
     "task_budget: S — one focused implementer round",
@@ -393,7 +393,7 @@ describe("omp hook Gate 2 — task dispatch (issue #156: caller-scoped anti-recu
     const res = await withRepoCwd(repo!.root, () =>
       handler({
         toolName: "task",
-        input: { tasks: [{ name: "ReviewEdit", agent: "product-manager", task: VALID_HARD_ASSIGNMENT }] },
+        input: { tasks: [{ name: "ReviewEdit", agent: "architect", task: VALID_HARD_ASSIGNMENT }] },
       }),
     );
     expect(res).toBeUndefined();
@@ -418,7 +418,7 @@ describe("omp hook Gate 2 — task dispatch (issue #156: caller-scoped anti-recu
     const handler = registerHandler(warnings);
     const res = await handler({
       toolName: "task",
-      input: { tasks: [{ name: "Bad", agent: "product-manager", task: MISSING_DELEGATION_HARD }] },
+      input: { tasks: [{ name: "Bad", agent: "architect", task: MISSING_DELEGATION_HARD }] },
     });
     const blocked = res as { block: boolean; reason: string } | undefined;
     expect(blocked?.block).toBe(true);
@@ -432,7 +432,7 @@ describe("omp hook Gate 2 — task dispatch (issue #156: caller-scoped anti-recu
     const res = await withRepoCwd(emptyHarness, () =>
       handler({
         toolName: "task",
-        input: { tasks: [{ name: "Soft", agent: "product-manager", task: MISSING_DELEGATION_SOFT }] },
+        input: { tasks: [{ name: "Soft", agent: "architect", task: MISSING_DELEGATION_SOFT }] },
       }),
     );
     expect(res).toBeUndefined();
@@ -445,7 +445,7 @@ describe("omp hook Gate 2 — task dispatch (issue #156: caller-scoped anti-recu
     const res = await withRepoCwd(repo!.root, () =>
       handler({
         toolName: "task",
-        input: { tasks: [{ name: "RepoHard", agent: "product-manager", task: MISSING_DELEGATION_SOFT }] },
+        input: { tasks: [{ name: "RepoHard", agent: "architect", task: MISSING_DELEGATION_SOFT }] },
       }),
     );
     const blocked = res as { block: boolean; reason: string } | undefined;
@@ -459,7 +459,7 @@ describe("omp hook Gate 2 — task dispatch (issue #156: caller-scoped anti-recu
     const res = await withRepoCwd(repo!.root, () =>
       handler({
         toolName: "task",
-        input: { tasks: [{ name: "RepoHardOk", agent: "product-manager", task: VALID_SOFT_ASSIGNMENT }] },
+        input: { tasks: [{ name: "RepoHardOk", agent: "architect", task: VALID_SOFT_ASSIGNMENT }] },
       }),
     );
     expect(res).toBeUndefined();

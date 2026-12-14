@@ -41,7 +41,7 @@ import { executionBindingOf } from "./coordinator-identity";
 /** Iteration compass file name inside `{ITERATION_DIR}/<iteration-id>/`. */
 const COMPASS_FILE = "delivery-compass.md";
 /** Valid Phase 1 reviewer order; optional product/architecture reviews precede the required writer. */
-const SPECIALIST_ROLES = ["product-manager", "architect", "writing-specialist"] as const;
+const SPECIALIST_ROLES = ["architect", "writing-specialist"] as const;
 /** A native completion reference — the only accepted `resultRef` shape. */
 const NATIVE_RESULT_REF_RE = /^(?:agent|artifact):\/\/\S+$/;
 /** Single safe path component (mirrors the engine's traversal guard). */
@@ -334,7 +334,6 @@ export type Phase1CompletionInput = Readonly<{
   workflowId: string;
   mainWorktreeBranch: string;
   reviews: readonly (
-    | SpecialistReceipt<"product-manager">
     | SpecialistReceipt<"architect">
     | SpecialistReceipt<"writing-specialist">
   )[];
