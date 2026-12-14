@@ -196,11 +196,13 @@ describe("a document edit during the read is never paired with a stale page", ()
     } as never;
   }
 
-  function writeCompass(knowledge: string, title: string): void {
-    mkdirSync(knowledge, { recursive: true });
+  // see packages/engine/src/application/store-read.ts - discovery reads the roots the workflow and
+  // iteration views consume (`plans`, `iterations`), so a token-moving fixture lives in one of those.
+  function writePlan(plans: string, title: string): void {
+    mkdirSync(plans, { recursive: true });
     writeFileSync(
-      join(knowledge, "compass.md"),
-      `---\ntitle: ${title}\ndocument_kind: knowledge\n---\n\n# ${title}\n`,
+      join(plans, "plan-race.md"),
+      `---\nplan_id: plan-race\ntitle: ${title}\n---\n\n# ${title}\n`,
     );
   }
 
@@ -208,8 +210,8 @@ describe("a document edit during the read is never paired with a stale page", ()
 
   test("an edit between the row scan and the token scan is retried, not joined", async () => {
     const { context } = await workspace("document-race-");
-    const knowledge = storeDb.resolveKnowledgeDir(context.harnessDir, { create: false });
-    writeCompass(knowledge, "Old title");
+    const plans = storeDb.resolvePlanDir(context.harnessDir);
+    writePlan(plans, "Old title");
 
     let attempts = 0;
     const titles: string[] = [];
@@ -217,9 +219,9 @@ describe("a document edit during the read is never paired with a stale page", ()
       context,
       documentQuery((readContext) => {
         attempts += 1;
-        const title = storeDb.listDocuments(readContext, { rootKinds: ["knowledge"] })[0]?.title ?? "";
+        const title = storeDb.listDocuments(readContext, { rootKinds: ["plans"] })[0]?.title ?? "";
         titles.push(title);
-        if (attempts === 1) writeCompass(knowledge, "New title");
+        if (attempts === 1) writePlan(plans, "New title");
         return { title };
       }),
     )) as ProbeEnvelope;
@@ -233,13 +235,13 @@ describe("a document edit during the read is never paired with a stale page", ()
 
   test("a document set that keeps moving is refused, not answered", async () => {
     const { context } = await workspace("document-race-always-");
-    const knowledge = storeDb.resolveKnowledgeDir(context.harnessDir, { create: false });
+    const plans = storeDb.resolvePlanDir(context.harnessDir);
     let attempts = 0;
     const pending = withStoreRead(
       context,
       documentQuery(() => {
         attempts += 1;
-        writeCompass(knowledge, `Attempt ${attempts}`);
+        writePlan(plans, `Attempt ${attempts}`);
         return { title: "row" };
       }),
     );
@@ -249,18 +251,20 @@ describe("a document edit during the read is never paired with a stale page", ()
 });
 
 describe("dashboard views over a real store", () => {
-  test("the envelope carries a document token that moves with a direct Git document edit", async () => {
+  test("the envelope carries a document token that moves with a document edit under a consumed root", async () => {
     const { context } = await workspace("document-token-");
     const first = await readDashboardView({ context, view: "iterations" });
     const token = first.documentToken ?? "";
     expect(token).toMatch(/^[0-9a-f]{64}$/);
     expect((await readDashboardView({ context, view: "iterations" })).documentToken).toBe(token);
 
-    const knowledge = storeDb.resolveKnowledgeDir(context.harnessDir, { create: false });
-    mkdirSync(join(knowledge, "conventions"), { recursive: true });
+    // see packages/engine/src/application/store-read.ts - discovery reads the roots the workflow and
+    // iteration views consume (`plans`, `iterations`), so the edit lands in one of those.
+    const iterations = join(context.harnessDir, "iterations", "iter-token");
+    mkdirSync(iterations, { recursive: true });
     writeFileSync(
-      join(knowledge, "conventions", "token.md"),
-      "---\ntitle: A new knowledge document\ndocument_kind: knowledge\n---\n\n# A new knowledge document\n",
+      join(iterations, "delivery-compass.md"),
+      "---\niteration_id: iter-token\nstatus: active\nstart_date: 2026-09-18\nplans: []\n---\n\n# iter-token delivery compass\n",
     );
 
     const edited = await readDashboardView({ context, view: "iterations" });

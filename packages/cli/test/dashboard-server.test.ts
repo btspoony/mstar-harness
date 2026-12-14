@@ -1105,6 +1105,43 @@ describe("workflow detail and the projection generation", () => {
     }
   });
 
+  test("a malformed corpus document answers the list routes and fails only the detail it addresses", async () => {
+    const { dir, context } = await workspace("corpus-degradation-");
+    await declareWorkflow(context, "wf-demo");
+    // A malformed knowledge document: no document-backed view addresses that root.
+    mkdirSync(join(dir, ".agents", "knowledge"), { recursive: true });
+    writeFileSync(join(dir, ".agents", "knowledge", "broken.md"), "---\nsource: {ITERATION_ID}\n---\n");
+
+    const server = await start(dir);
+    try {
+      for (const route of ["/api/workflows", "/api/iterations", "/api/overview"]) {
+        const res = await raw(new URL(route, server.url).href);
+        expect({ route, status: res.status }).toEqual({ route, status: 200 });
+      }
+      const workflows = await raw(new URL("/api/workflows", server.url).href);
+      expect((JSON.parse(workflows.body) as { data: { items: Array<{ id: string }> } }).data.items.map((item) => item.id)).toEqual([
+        "wf-demo",
+      ]);
+
+      // A malformed sibling compass under the root the views do read degrades the list, and only the
+      // detail that addresses that document reports the failure.
+      mkdirSync(join(dir, ".mstar", "iterations", "iter-broken"), { recursive: true });
+      writeFileSync(
+        join(dir, ".mstar", "iterations", "iter-broken", "delivery-compass.md"),
+        "---\niteration_id: {ITERATION_ID}\nstatus: active\nstart_date: 2026-09-01\n---\n",
+      );
+      const iterations = await raw(new URL("/api/iterations", server.url).href);
+      expect(iterations.status).toBe(200);
+      const detail = await raw(new URL("/api/iterations/iter-broken", server.url).href);
+      expect(detail.status).toBe(503);
+      const refusal = JSON.parse(detail.body) as { error: { code: string; message: string } };
+      expect(refusal.error.code).toBe("store.read-corpus-unavailable");
+      expect(refusal.error.message).toContain("iter-broken/delivery-compass.md");
+    } finally {
+      await server.close();
+    }
+  });
+
   test("with a published generation an unknown id is still a structured 404", async () => {
     const { dir, context } = await workspace("workflow-published-");
     await declareWorkflow(context, "wf-demo");
