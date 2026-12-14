@@ -28,7 +28,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import {
   assertPlanWritingPath,
   assertSafePathComponent,
@@ -80,6 +80,8 @@ import { readProjectIdentity } from "../src/domains/collaboration/project.js";
 import { readStoreAuthority } from "../src/kernel/store-db.js";
 import { ensureCollaborationAuthority } from "../src/application/store-activation.js";
 import { createFsStore, setArtifactStore } from "../src/domains/workflow/store.js";
+import { extractFrontmatterAndBody, parseDocumentFrontmatter } from "../src/kernel/document-frontmatter.js";
+import { listDocuments } from "../src/kernel/documents.js";
 
 const ENV_KEY = "MSTAR_HARNESS_DIR";
 
@@ -1619,6 +1621,115 @@ describe("scaffoldHarness", () => {
     }
   });
 
+
+  test("seeds a compact retrieval skill with discovery guidance and no runtime dependency", async () => {
+    const root = tmpRoot("path-scaffold-retrieval-skill-");
+    try {
+      setArtifactStore(createFsStore(resolve(root, ".mstar")));
+      await scaffoldHarness(root);
+      const skillPath = join(root, ".agents", "skills", "corpus-discovery", "SKILL.md");
+      const body = readFileSync(skillPath, "utf8");
+
+      const { frontmatter, body: prose } = extractFrontmatterAndBody(body);
+      const declared = parseDocumentFrontmatter(frontmatter, skillPath);
+      expect(declared.name).toBe("corpus-discovery");
+      expect(String(declared.description)).toMatch(/knowledge/i);
+      expect(String(declared.description)).toMatch(/specs?/i);
+
+      expect(body.split("\n").length).toBeLessThanOrEqual(60);
+      expect(body.split("\n").length).toBeGreaterThanOrEqual(40);
+      expect(Buffer.byteLength(body, "utf8")).toBeLessThan(2560);
+
+      for (const token of ["knowledge_dir", "specs_dir", "adr_dir", ".agents/specs", "docs/specs", ".agents/adr", "docs/adr", "CONCEPTS.md"]) {
+        expect(prose).toContain(token);
+      }
+      expect(prose).not.toMatch(/\bmstar\s+[a-z-]+/);
+      expect(prose).not.toContain("store.db");
+      expect(prose).not.toContain("plugin");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("the seeded guidance resolves against a declared .mstarc layout", async () => {
+    const root = tmpRoot("path-scaffold-skill-mstarc-");
+    try {
+      writeFileSync(join(root, ".mstarc"), "[config]\nknowledge_dir=docs/notes\nspecs_dir=docs/current\nadr_dir=docs/decisions\n", "utf8");
+      setArtifactStore(createFsStore(resolve(root, ".mstar")));
+      await scaffoldHarness(root);
+
+      const prose = readFileSync(join(root, ".agents", "skills", "corpus-discovery", "SKILL.md"), "utf8");
+      const harnessDir = join(root, ".mstar");
+      expect(resolveKnowledgeDir(harnessDir, { create: false, repoRoot: root })).toBe(join(root, "docs", "notes"));
+      expect(resolveSpecsDir(harnessDir, { create: false, repoRoot: root })).toBe(join(root, "docs", "current"));
+      expect(resolveAdrDir(harnessDir, { create: false, repoRoot: root })).toBe(join(root, "docs", "decisions"));
+      expect(prose).toContain("`.mstarc`");
+      for (const key of ["knowledge_dir", "specs_dir", "adr_dir"]) expect(prose).toContain(key);
+      expect(existsSync(join(root, ".agents", "skills", "corpus-discovery", "SKILL.md"))).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  // see packages/engine/src/kernel/path.ts trackedDirCandidates — the seed must name every undeclared rung.
+  test("the seeded fallback chains name every undeclared candidate the resolvers try", async () => {
+    const root = tmpRoot("path-scaffold-skill-chains-");
+    // see packages/engine/src/application/scaffold.ts writeBootstrapMstarc — scaffold declares the layout, so a bare fixture is owed.
+    const bare = tmpRoot("path-skill-chains-bare-");
+    try {
+      setArtifactStore(createFsStore(resolve(root, ".mstar")));
+      await scaffoldHarness(root);
+      const prose = readFileSync(join(root, ".agents", "skills", "corpus-discovery", "SKILL.md"), "utf8");
+      for (const key of ["knowledgeDir", "specsDir", "adrDir"] as const) {
+        const { declared, candidates } = trackedDirCandidates(join(bare, ".mstar"), key, bare);
+        expect(declared).toBeNull();
+        expect(candidates.length).toBeGreaterThan(0);
+        for (const candidate of candidates) {
+          expect(prose).toContain(`${relative(bare, candidate)}/`);
+        }
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(bare, { recursive: true, force: true });
+    }
+  });
+
+  test("a rerun preserves the author's edited retrieval skill", async () => {
+    const root = tmpRoot("path-scaffold-skill-rerun-");
+    try {
+      setArtifactStore(createFsStore(resolve(root, ".mstar")));
+      await scaffoldHarness(root);
+      const skillPath = join(root, ".agents", "skills", "corpus-discovery", "SKILL.md");
+      const edited = `${readFileSync(skillPath, "utf8")}\n## Local additions\n\nCheck docs/runbooks first.\n`;
+      writeFileSync(skillPath, edited, "utf8");
+
+      await scaffoldHarness(root);
+      expect(readFileSync(skillPath, "utf8")).toBe(edited);
+      expect(readFileSync(skillPath, "utf8")).toContain("Check docs/runbooks first.");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("corpus discovery does not report the seeded skill as a document", async () => {
+    const root = tmpRoot("path-scaffold-skill-discovery-");
+    try {
+      gitRepo(root);
+      setArtifactStore(createFsStore(resolve(root, ".mstar")));
+      await scaffoldHarness(root);
+      mkdirSync(join(root, ".agents", "knowledge", "patterns"), { recursive: true });
+      writeFileSync(join(root, ".agents", "knowledge", "patterns", "note.md"), "# Note\n");
+
+      expect(existsSync(join(root, ".agents", "skills", "corpus-discovery", "SKILL.md"))).toBe(true);
+      const context = { harnessDir: join(root, ".mstar") };
+      const discovered = listDocuments(context).map((document) => document.path);
+      expect(discovered).toContain(".agents/knowledge/patterns/note.md");
+      expect(discovered.some((path) => path.includes("corpus-discovery"))).toBe(false);
+      expect(discovered.every((path) => !path.startsWith(".agents/skills/"))).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
   test("preserves historical scaffold-location content and legacy register without adopting them", async () => {
     const root = tmpRoot("path-scaffold-idem-project-");
