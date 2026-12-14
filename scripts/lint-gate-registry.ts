@@ -23,7 +23,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { GATE_RECORDS } from "../packages/commands/src/gate-registry";
-import { REFUSAL_RECOVERIES } from "@mstar-harness/engine/kernel";
+import { REFUSAL_RECOVERIES, validateRefusalRecoveryRegistry } from "@mstar-harness/engine/kernel";
 import type { GateRecord } from "@mstar-harness/engine/kernel";
 
 export type GateFinding = Readonly<{
@@ -153,9 +153,18 @@ function main(): number {
     console.log(JSON.stringify({ registered: [...registeredRecoveryCodes()].sort(), missing }, null, 2));
     return missing.length === 0 ? 0 : 1;
   }
-  // The recovery registry must be internally valid before its codes are used as
-  // the join's authority; a malformed registration is the recovery plan's defect,
-  // reported here rather than silently weakening every gate that names it.
+  // The recovery registry is the join's authority, so its own contract runs first:
+  // a malformed registration is the recovery plan's defect, reported here rather
+  // than silently weakening every gate that names it.
+  const registryProblems = validateRefusalRecoveryRegistry();
+  if (registryProblems.length > 0) {
+    for (const problem of registryProblems) {
+      console.error(`lint:gate-registry: refusal recovery registry ${problem}`);
+      console.error(`  fix:   correct that registration in .mstar/plans/${RECOVERY_PLAN}.md's registry; every elevated gate that names it depends on it.`);
+    }
+    console.error(`lint:gate-registry: ${registryProblems.length} problem(s) in the refusal recovery registry`);
+    return 1;
+  }
   const findings = checkGateRegistry();
   if (findings.length === 0) {
     console.log(`lint:gate-registry: OK - ${elevatedRecords().length} elevated gates joined to ${registeredRecoveryCodes().size} registered recoveries`);
