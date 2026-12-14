@@ -30,6 +30,7 @@ import {
 } from "../packages/engine/src/kernel/index.js";
 import { bindExecutionSession, createExecutionWorkflow, readExecutionState } from "../packages/engine/src/domains/workflow/index.js";
 import { REFUSAL_RECOVERIES, recoveryFor } from "../packages/engine/src/kernel/refusal-recovery.js";
+import { discardExecutionWorkflow } from "../packages/engine/src/domains/workflow/execution-discard.js";
 import { recoveryArgv } from "../packages/commands/src/refusal-recovery.js";
 import { writeFixtureRepoId } from "../packages/cli/test/harness";
 // @ts-expect-error -- untyped .mjs test support, resolved at runtime by bun.
@@ -644,6 +645,61 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
         carrier, seen: carrier.code === "store.schema-unsupported",
         facts: { "<harness>": freshHarness },
         cleared: () => cli(["status", "validate", "--harness", freshHarness], state.root).status === "ok",
+      };
+    },
+  },
+  "workflow.discard-not-terminal": {
+    "discard-precondition": async (state) => {
+      // A legal completion: QC + PM acceptance evidence, the row moved to
+      // InProgress, then plan done records the row Done (no row SQL edits).
+      const reviewDir = join(state.harness, "sdd", PLAN_ID, "review");
+      mkdirSync(reviewDir, { recursive: true });
+      const qcReport = join(reviewDir, "qc1.md");
+      const qcConsolidated = join(reviewDir, "qc.md");
+      const acceptance = join(state.harness, "sdd", PLAN_ID, "acceptance.md");
+      writeFileSync(qcReport, "# QC 1\ndecision: Approve\n");
+      writeFileSync(qcConsolidated, "# QC consolidated\ndecision: Approve\n");
+      writeFileSync(acceptance, "# PM acceptance\nverdict: pass\n");
+      const progressed = cli([
+        "plan", "progress", "--workflow", state.workflowId, "--plan", PLAN_ID,
+        "--progress", JSON.stringify({ status: "InProgress", summary: "matrix", evidence_paths: [qcReport] }),
+        "--operation", "matrix-progress", "--harness", state.harness,
+      ], state.root);
+      if (progressed.status !== "ok") throw new Error(`matrix: plan progress refused: ${progressed.code}`);
+      const head = git(["rev-parse", "HEAD"], state.root);
+      const completion = join(state.scratch, "completion.json");
+      writeFileSync(completion, JSON.stringify({
+        source_sha: head, review_base: head, review_head: head,
+        qc: { decision: "Approve", reports: [qcReport], consolidated: qcConsolidated },
+        acceptance: { gate: "pm-acceptance", decision: "pass", report: acceptance },
+      }));
+      const done = cli(["plan", "done", "--plan", PLAN_ID, "--file", completion, "--harness", state.harness], state.root);
+      if (done.status !== "ok") throw new Error(`matrix: plan done refused: ${done.code}`);
+      // The engine-level public discard API refuses a non-terminal lifecycle.
+      const caller = { sessionId: COORDINATOR, role: "coordinator" as const, workflowId: state.workflowId, planId: null };
+      let carrier: Envelope = { status: "ok", code: "unexpected" };
+      try {
+        await discardExecutionWorkflow({ ...state.context, caller }, {
+          workflowId: state.workflowId, reason: "matrix discard", operationId: "matrix-discard",
+        });
+      } catch (error) {
+        const refusal = error as { code?: unknown; message?: unknown; details?: unknown };
+        carrier = {
+          status: "refused",
+          code: typeof refusal.code === "string" ? refusal.code : "unknown",
+          message: typeof refusal.message === "string" ? refusal.message : String(error),
+          ...(refusal.details !== null && typeof refusal.details === "object"
+            ? { details: refusal.details as Record<string, unknown> } : {}),
+        };
+      }
+      return {
+        carrier, seen: carrier.code === "workflow.discard-not-terminal",
+        facts: { "<workflow-id>": state.workflowId, "<text>": "matrix finish", "<harness>": state.harness },
+        cleared: () => {
+          const read = cli(["status", "validate", "--harness", state.harness], state.root);
+          const workflows = (read.data?.workflows ?? []) as Array<{ id: string }>;
+          return read.status === "ok" && !workflows.some((one) => one.id === state.workflowId);
+        },
       };
     },
   },

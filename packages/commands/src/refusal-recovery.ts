@@ -260,6 +260,16 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
       prose: "No lifecycle is registered for this id: launch under the workflow id first.",
     };
   },
+  "workflow.close-recover": ({ details }) => ({
+    argv: [[
+      "mstar", "workflow", "close",
+      "--workflow", text(details?.workflow_id, "<workflow-id>"),
+      "--reason", "<text>",
+      "--session-id", text(details?.session_id, "matrix-coordinator"),
+      "--harness", text(details?.harness, "<harness>"),
+    ]],
+    prose: "Finish the lifecycle through the close route, then retry the refused discard.",
+  }),
   "workflow.resume-recover": ({ details }) => ({
     argv: [[
       "mstar", "workflow", "resume",

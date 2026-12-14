@@ -27,6 +27,7 @@ export const RECOVERY_INTENTS = [
   "plan.status",
   "plan.unprotect-then-cleanup",
   "workflow.resume",
+  "workflow.close-recover",
   "worktree.commit-then-cleanup",
   "worktree.register-release",
   "worktree.release-then-cleanup",
@@ -273,6 +274,10 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // refused store stays untouched and work continues on a fresh execution store.
   // see packages/engine/src/kernel/store-db.ts (validateAppliedMigrations)
   sharedGuard("store.schema-unsupported", "packages/engine/src/kernel/store-db.ts", "store-schema", "store.initialize"),
+  // A discard (and the public cleanup that maps to it) on a lifecycle that has
+  // not reached a terminal status: finish the lifecycle first, then retry.
+  // see packages/engine/src/domains/workflow/execution-discard.ts (discardRefusal)
+  sharedGuard("workflow.discard-not-terminal", "packages/engine/src/domains/workflow/execution-discard.ts", "discard-precondition", "workflow.close-recover"),
 ];
 
 /*
