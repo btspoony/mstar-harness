@@ -83,6 +83,9 @@ describe("shipped direct-entry registry", () => {
     const card = readFileSync(join(SKILLS_ROOT, "orche", "SKILL.md"), "utf8");
     expect(statSync(join(SKILLS_ROOT, "orche", "SKILL.md")).size).toBeLessThanOrEqual(CLOSURE_LIMITS.card);
     expect(card).toContain("references/report.md=report");
+    const reportStep = card.split("\n").find((line) => line.startsWith("6. **Report.**")) ?? "";
+    expect(reportStep).toContain("`report`");
+    expect(reportStep).not.toContain("references/report.md");
     const report = readFileSync(join(SKILLS_ROOT, "orche", "references", "report.md"), "utf8");
     expect(Buffer.byteLength(report)).toBeLessThanOrEqual(CLOSURE_LIMITS.reference);
   });

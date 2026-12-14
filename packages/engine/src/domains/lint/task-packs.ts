@@ -85,7 +85,7 @@ export type EntryInventoryRow = {
 };
 
 function isDirectMode(mode: string): boolean {
-  return /^direct\b/.test(mode);
+  return /^(?:routed )?direct\b/.test(mode);
 }
 
 /**
@@ -516,7 +516,7 @@ export function lintTaskPacks(input: TaskPackInput): GateResult {
         );
       }
     }
-    if (pack.closure.memory && !(pack.form === "skill" && cardMode(cardText) === "direct \u00b7 coordination")) {
+    if (pack.closure.memory && cardMode(cardText) !== "direct \u00b7 coordination") {
       violations.push(
         violation(
           "medium",

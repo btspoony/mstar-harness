@@ -23,7 +23,7 @@ No polish: coverage, naming, organization, fixtures, duplication, wording, struc
 
 Counter-example, simpler explanation and evidence verifiability per candidate; open cited lines; dedupe and dispose by-design or duplicate. The main agent is the final vet.
 
-Classify findings `must-fix` (unsafe and reachable here), `should-fix` (substantive, not ship-stopping), `may-fix` (real non-blocking defect or test/doc finding capped here) or `nit` (the citable inconsistency). Test/doc findings never hold the merge. Verdict evidence derives from the tally: must-fix -> `blocked`; else should-fix -> `needs fixes`; else `ship it`; `incomplete` only if stopped before synthesis, a required domain never opened, or an unreadable diff basis. Label it a single-seat direct review, not the tier's independent synthesis.
+Classify findings `must-fix` (unsafe and reachable here), `should-fix` (substantive, not ship-stopping), `may-fix` (real non-blocking defect or test/doc finding capped here) or `nit` (the citable inconsistency). Test/doc findings never hold the merge. Leftover unmet linked-issue ACs are tally increments, not extra findings: an implementation AC that is unsafe-to-ship or a broken public contract increments must-fix (`blocked`), another implementation AC increments should-fix (`needs fixes`), and a tests/docs AC increments may-fix and never changes the verdict. Verdict evidence derives from the tally after those increments: must-fix -> `blocked`; else should-fix -> `needs fixes`; else `ship it`; `incomplete` only if stopped before synthesis, a required domain never opened, or an unreadable diff basis. Label it a single-seat direct review, not the tier's independent synthesis.
 
 ## Archive and output
 

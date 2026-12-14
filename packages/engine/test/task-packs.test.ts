@@ -197,6 +197,41 @@ describe("registration gates", () => {
     expect(found.filter((code) => code === "taskpack.inventory.duplicate")).toHaveLength(1);
   });
 
+  test("a malformed command-pack SKILL.md card closure reports each violation once", () => {
+    const card = CLEAN_CARD.replace("references/command-entries/amazing-wish.md=empty", "references/command-entries/amazing-wish.md=Bad_Token");
+    const files = { ...input().files, "skills/mstar-wish/SKILL.md": card };
+    const found = lintTaskPacks(input({ skills: { "mstar-wish": card }, files })).violations.map((violation) => violation.code);
+    expect(found.filter((code) => code === "taskpack.closure.malformed")).toHaveLength(1);
+    expect(found.filter((code) => code === "taskpack.inventory.duplicate")).toHaveLength(1);
+  });
+
+  test("a routed direct row carrying lead is untracked", () => {
+    const inventory = `${INVENTORY}| \`drt\` skill | routed direct | bound View | \`lead\` |\n`;
+    expect(codes({ inventory })).toContain("taskpack.inventory.untracked");
+  });
+
+  test("a command-form coordination pack may use memory=relevant-only", () => {
+    const card =
+      "---\nname: orche\n---\n# Orche\n\n## Entry\n\n" +
+      "- Mode: `direct · coordination`; View: none. **Communication only.**\n" +
+      "- Escalation: routes to `pm`.\n\n" +
+      "## Workflow\n\n1. Send one message.\n";
+    const router =
+      "---\nname: orche-direct\n---\n# Orche Direct\n\n## Entry\n\n" +
+      "- Mode: `direct · coordination`; View: none. **Communication only.**\n" +
+      "- Escalation: routes to `pm`.\n" +
+      "- Closure: `skill=orche; unconditional=references/command-entries/orche-direct.md; excluded=mstar-harness-core+mstar-roles+mstar-host; memory=relevant-only`\n";
+    const inventory = `${INVENTORY}| \`/orche-direct\` | \`direct · coordination\` | \`none\` | \`pack\` |\n`;
+    const base = input();
+    const result = lintTaskPacks({
+      inventory,
+      commands: { ...base.commands, "commands/orche-direct.md": router },
+      skills: base.skills,
+      files: { ...base.files, "skills/orche/references/command-entries/orche-direct.md": card },
+    });
+    expect(result.violations.map((violation) => violation.code)).toEqual([]);
+  });
+
   // see docs/specs/architecture/task-pack-loading.md
   test("a direct row carrying the retired drt value is untracked", () => {
     const retired = `${INVENTORY}| \`/codebase-comment-cleanup\` | \`direct · writable\` | \`fullstack-dev\` | \`drt\` |\n`;
