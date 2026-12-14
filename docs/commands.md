@@ -127,7 +127,7 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 
 **Hosts** — on dsh, the large-repo fan-out runs through the native `workflow` tool rather than `subagent`; other hosts keep their own invoke tool.
 
-**Defined in** — [`commands/amazing-audit.md`](../commands/amazing-audit.md); procedure → `mstar-audit` (common core in the skill, full-audit detail in `references/codebase-audit.md`); dsh fan-out script → `mstar-host` (`skills/mstar-host/references/host-quirks.md` § `dsh`, `packages/dsh/workflows/`).
+**Defined in** — [`commands/amazing-audit.md`](../commands/amazing-audit.md); direct card → `mstar-audit/references/command-entries/amazing-audit.md`; triggered direct pages → `references/direct/codebase-audit.md` (`scope`), `references/direct/finding-format.md` (`report`), `references/direct/model-fit-audit.md` (`target-model`); lead-only detail, never the startup path → the `mstar-audit` skill body; dsh fan-out script → `mstar-host` (`skills/mstar-host/references/host-quirks.md` § `dsh`, `packages/dsh/workflows/`).
 
 ## /amazing-wish
 
@@ -159,7 +159,7 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 
 **Gate** — no repo-wide comment ban ships: the per-PR `--diff-base` ratchet is the ban's equivalent. It reads only the comments a diff touches, so an untouched *unclassified* comment never trips it, and CI asserts no whole-corpus count — a lower bound cannot distinguish a detector regression from a genuine cleanup, so the detector itself is pinned by `packages/cli/test/lint-cli.test.ts`.
 
-**Defined in** — [`commands/codebase-comment-cleanup.md`](../commands/codebase-comment-cleanup.md); semantics → `mstar-coding-behavior` (`references/comments.md`, `references/comment-cleanup.md`); Decision Record promotion → `mstar-doc-corpus` → `references/adr.md`.
+**Defined in** — [`commands/codebase-comment-cleanup.md`](../commands/codebase-comment-cleanup.md); direct card → `mstar-coding-behavior/references/command-entries/codebase-comment-cleanup.md`; triggered direct page → `references/direct/comment-cleanup.md` (`classify`); lead-only detail, never the startup path → `mstar-coding-behavior` (`references/comments.md`); Decision Record promotion → `mstar-doc-corpus` → `references/adr.md`.
 
 ## /codebase-arch-governance
 
@@ -177,7 +177,7 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 
 **Stop conditions** — the budget (`rounds N`, one batch by default) is spent; no candidate survives the rejected-move list with a proven net reduction; or the next move needs a product or architecture decision or a destructive migration (captured as an issue, then the round ends). A destructive migration is never authorized by this entry.
 
-**Defined in** — [`commands/codebase-arch-governance.md`](../commands/codebase-arch-governance.md); semantics → `mstar-coding-behavior` (`references/architecture-governance.md`); structural decisions → `mstar-doc-corpus` → `references/adr.md`.
+**Defined in** — [`commands/codebase-arch-governance.md`](../commands/codebase-arch-governance.md); direct card → `mstar-coding-behavior/references/command-entries/codebase-arch-governance.md`; triggered direct page → `references/direct/architecture-governance.md` (`batch`); lead-only detail, never the startup path → `mstar-coding-behavior`; structural decisions → `mstar-doc-corpus` → `references/adr.md`.
 
 ## /codebase-skills-improve
 
@@ -191,7 +191,7 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 
 **Args** — a `path|subsystem` token narrows the pass; `dry-run` is a read-only exit that publishes the claim inventory and the gaps it found, and claims no byte saving; no token means the working repository's agent-facing text. Otherwise the pass is a direct writable unit: AC list before the first edit, `AC | Evidence | Result` table at the end, no plan file, workflow row or Done.
 
-**Defined in** — [`commands/codebase-skills-improve.md`](../commands/codebase-skills-improve.md); semantics → `mstar-skill-authoring` (`references/agent-text-ablation.md`); HEAD-resolvability of surviving prose → `mstar-prose`.
+**Defined in** — [`commands/codebase-skills-improve.md`](../commands/codebase-skills-improve.md); direct card → `mstar-skill-authoring/references/command-entries/codebase-skills-improve.md`; triggered direct page → `references/direct/agent-text-ablation.md` (`method`); lead-only detail, never the startup path → `mstar-skill-authoring`; HEAD-resolvability of surviving prose → `mstar-prose`.
 
 ## /amazing-test-audit
 
@@ -207,7 +207,7 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 
 **Hosts** — the lane fan-out follows `/amazing-audit`: read-only `scout` / `explore` seats per lane under an explicit delegation grant; each host keeps its own invoke tool (no native dsh `workflow` script ships for this entry).
 
-**Defined in** — [`commands/amazing-test-audit.md`](../commands/amazing-test-audit.md); procedure → `mstar-audit` (common core in the skill, test-suite detail in `references/test-audit.md`); lane fan-out routing → `mstar-audit/references/test-audit.md` §6 + `mstar-roles/references/code-reviewer.md` (Mode B).
+**Defined in** — [`commands/amazing-test-audit.md`](../commands/amazing-test-audit.md); direct card → `mstar-audit/references/command-entries/amazing-test-audit.md`; triggered direct pages → `references/direct/codebase-audit.md` (`scope`), `references/direct/finding-format.md` (`report`), `references/direct/test-audit.md` (`method`); lead-only detail, never the startup path → the `mstar-audit` skill body and lane fan-out routing → `mstar-audit/references/test-audit.md` §6 + `mstar-roles/references/code-reviewer.md` (Mode B).
 
 ## /amazing-pr-review
 
@@ -225,7 +225,7 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 
 **Batch** — one session reviews one PR; remaining PRs from a multi-PR input are reported in the response and the report, and each needs its own invocation. The session runs synthesis and the GitHub post itself, and fans out only read-only `scout` / `explore` seats under an explicit delegation grant; a depth that needs independent multi-seat review stops and names `/iteration-start` or `pm` instead.
 
-**Defined in** — [`commands/amazing-pr-review.md`](../commands/amazing-pr-review.md); procedure → `mstar-audit` (`references/pr-review.md`, the `pr` variant: tier resolution, pipeline, worktree isolation, same-target re-review, posting, and the report archive under `{REVIEW_DIR}/<date>-pr<N>/`).
+**Defined in** — [`commands/amazing-pr-review.md`](../commands/amazing-pr-review.md); direct card → `mstar-audit/references/command-entries/amazing-pr-review.md`; triggered direct pages → `references/direct/finding-format.md` (`report`), `references/direct/pr-review.md` (`method`); lead-only detail, never the startup path → `mstar-audit/references/pr-review.md` (tier resolution, pipeline, worktree isolation, same-target re-review, posting, and the report archive under `{REVIEW_DIR}/<date>-pr<N>/`).
 
 ## /amazing-e2e-check
 
@@ -239,4 +239,4 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 
 **Execution** — the session is the `ops-engineer` view and runs the scenarios itself under the request's explicit authorization; routine development acceptance does not authorize E2E or insert it into an iteration. The deliverable is the evidence report naming each command, environment and result.
 
-**Defined in** — [`commands/amazing-e2e-check.md`](../commands/amazing-e2e-check.md); semantics → `mstar-e2e`.
+**Defined in** — [`commands/amazing-e2e-check.md`](../commands/amazing-e2e-check.md); direct card → `mstar-e2e/references/command-entries/amazing-e2e-check.md`; triggered direct pages → `references/direct/verification.md` (`method`), `references/report-template.md` (`report`); lead-only detail, never the startup path → the `mstar-e2e` skill body.
