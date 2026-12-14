@@ -1622,11 +1622,6 @@ describe("scaffoldHarness", () => {
   });
 
 
-  /**
-   * The seeded retrieval skill is the read-side contract for the corpora: a
-   * repository with no Morning Star install still carries instructions that
-   * locate knowledge, specs, ADRs and `CONCEPTS.md` through files and Git.
-   */
   test("seeds a compact retrieval skill with discovery guidance and no runtime dependency", async () => {
     const root = tmpRoot("path-scaffold-retrieval-skill-");
     try {
@@ -1641,17 +1636,13 @@ describe("scaffoldHarness", () => {
       expect(String(declared.description)).toMatch(/knowledge/i);
       expect(String(declared.description)).toMatch(/specs?/i);
 
-      // Bounded: a seed, not an authoring manual.
       expect(body.split("\n").length).toBeLessThanOrEqual(60);
       expect(body.split("\n").length).toBeGreaterThanOrEqual(40);
       expect(Buffer.byteLength(body, "utf8")).toBeLessThan(2560);
 
-      // Retrieval only: the declaration surface, the fallback chains, and the
-      // vocabulary file a reader must know about.
       for (const token of ["knowledge_dir", "specs_dir", "adr_dir", ".agents/specs", "docs/specs", ".agents/adr", "docs/adr", "CONCEPTS.md"]) {
         expect(prose).toContain(token);
       }
-      // No runtime dependency: no CLI invocation, store, or plugin lookup.
       expect(prose).not.toMatch(/\bmstar\s+[a-z-]+/);
       expect(prose).not.toContain("store.db");
       expect(prose).not.toContain("plugin");
@@ -1667,7 +1658,6 @@ describe("scaffoldHarness", () => {
       setArtifactStore(createFsStore(resolve(root, ".mstar")));
       await scaffoldHarness(root);
 
-      // The seed names the declaration keys; the resolvers honour the same ones.
       const prose = readFileSync(join(root, ".agents", "skills", "corpus-discovery", "SKILL.md"), "utf8");
       const harnessDir = join(root, ".mstar");
       expect(resolveKnowledgeDir(harnessDir, { create: false, repoRoot: root })).toBe(join(root, "docs", "notes"));
@@ -1675,18 +1665,16 @@ describe("scaffoldHarness", () => {
       expect(resolveAdrDir(harnessDir, { create: false, repoRoot: root })).toBe(join(root, "docs", "decisions"));
       expect(prose).toContain("`.mstarc`");
       for (const key of ["knowledge_dir", "specs_dir", "adr_dir"]) expect(prose).toContain(key);
-      // A custom layout receives the seed at the repository root, not beside the corpora.
       expect(existsSync(join(root, ".agents", "skills", "corpus-discovery", "SKILL.md"))).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  // The seed's fallback chains are a reader contract: every undeclared candidate
-  // the resolvers would try must appear in the guidance, or the seed drifts.
+  // see packages/engine/src/kernel/path.ts trackedDirCandidates — the seed must name every undeclared rung.
   test("the seeded fallback chains name every undeclared candidate the resolvers try", async () => {
     const root = tmpRoot("path-scaffold-skill-chains-");
-    // why: scaffold declares the layout, so the undeclared chains need a bare fixture.
+    // see packages/engine/src/application/scaffold.ts writeBootstrapMstarc — scaffold declares the layout, so a bare fixture is owed.
     const bare = tmpRoot("path-skill-chains-bare-");
     try {
       setArtifactStore(createFsStore(resolve(root, ".mstar")));
@@ -1732,13 +1720,11 @@ describe("scaffoldHarness", () => {
       mkdirSync(join(root, ".agents", "knowledge", "patterns"), { recursive: true });
       writeFileSync(join(root, ".agents", "knowledge", "patterns", "note.md"), "# Note\n");
 
-      // The skill exists beside the corpora, so exclusion is a real observation.
       expect(existsSync(join(root, ".agents", "skills", "corpus-discovery", "SKILL.md"))).toBe(true);
       const context = { harnessDir: join(root, ".mstar") };
       const discovered = listDocuments(context).map((document) => document.path);
       expect(discovered).toContain(".agents/knowledge/patterns/note.md");
       expect(discovered.some((path) => path.includes("corpus-discovery"))).toBe(false);
-      // `.agents/skills` never becomes a corpus root.
       expect(discovered.every((path) => !path.startsWith(".agents/skills/"))).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });

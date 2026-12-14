@@ -66,11 +66,6 @@ function writeIfAbsent(file: string, content: string): void {
   writeFileSync(file, content, "utf8");
 }
 
-/**
- * Seed the project-level retrieval skill: the read-side contract for the
- * tracked corpora, discoverable without a Morning Star installation.
- * Static by design — interpolated paths would go stale when roots move.
- */
 function seedCorpusDiscoverySkill(repoRoot: string): void {
   const dir = join(repoRoot, ".agents", "skills", "corpus-discovery");
   mkdirSync(dir, { recursive: true });
