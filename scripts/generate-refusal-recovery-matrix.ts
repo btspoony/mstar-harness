@@ -582,6 +582,16 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       };
     },
   },
+  "worktree.cleanup.refused": {
+    "cleanup-apply": async (state) => {
+      const carrier = cli(["worktree", "cleanup", "--workflow", state.workflowId, "--harness", state.harness], state.scratch);
+      return {
+        carrier, seen: carrier.code === "worktree.cleanup.refused",
+        facts: { "<workflow-id>": state.workflowId, "<harness>": state.harness },
+        cleared: () => cli(["worktree", "cleanup", "--workflow", state.workflowId, "--harness", state.harness], state.root).status === "ok",
+      };
+    },
+  },
   "execution.session-unavailable": {
     "session-binding": async (state) => {
       const carrier = cli(["workflow", "resume", "--workflow", state.workflowId, "--harness", state.harness], state.root, { MSTAR_HOST_SESSION_ID: "matrix-intruder" });
