@@ -2000,8 +2000,7 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
     const { context, workflowToken, epoch } = fixture;
     const coordinator = sessionCaller("wf-1", "host-a");
     await bindExecutionSession(domainContext(context, coordinator), sessionBind("wf-1", workflowToken, "bind-a"));
-    // A second workflow on the SAME store is a different seat: it binds while
-    // wf-1's coordinator stays ACTIVE.
+    // see docs/specs/architecture/store-authority.md § Coordinator seat and store concurrency — one store, one seat per workflow.
     const second = await createExecutionWorkflow(domainContext(context, sessionCaller("wf-2", "host-b")), {
       ...creationInput("wf-2", [planRow("p-3")]),
       expected: (await readExecutionState(context)).token,
@@ -2018,8 +2017,7 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
       { workflow_id: "wf-2", role: "coordinator", session_id: "host-b", epoch, revision: 1, state: "active" },
     ]);
 
-    // The SAME workflow refuses the second identity and states how the work
-    // that needs no coordinator seat proceeds instead.
+    // see docs/specs/architecture/store-authority.md § Coordinator seat and store concurrency — a held workflow refuses a second identity.
     const before = executionFootprint(context);
     const heldToken = (await readExecutionState(context)).data.workflows.find((entry) => entry.state.id === "wf-1")!.workflowToken;
     const refusal: unknown = await bindExecutionSession(
@@ -2031,9 +2029,7 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
       },
       (error: unknown) => error,
     );
-    // The refusal envelope is execution.session-unavailable; the seat cause it
-    // reports is coordination.identity-mismatch.
-    // see docs/specs/architecture/store-authority.md § Coordinator seat and store concurrency: the recovery names direct mode as the route for work that needs no coordinator seat.
+    // see docs/specs/architecture/store-authority.md § Coordinator seat and store concurrency — the envelope code is execution.session-unavailable and the recorded seat cause sits in recoveryFacts.
     expect(refusal).toMatchObject({
       code: "execution.session-unavailable",
       details: {

@@ -269,14 +269,17 @@ describe("validation command family", () => {
     mkdirSync(path.join(root, ".mstar"), { recursive: true });
     const linked = path.join(tempRoot(), "linked");
     execFileSync("git", ["worktree", "add", "-q", "-b", "feature/linked", linked], { cwd: root });
-    // invariant: the verdict is the main checkout's own `git status`, so work a
-    // linked feature/delivery checkout carries is that checkout's business -
-    // only a committable change in the main worktree refuses every caller.
+    // see skills/mstar-branch-worktree/SKILL.md § Engine check — `git status --porcelain` reads only the Git main worktree.
     writeFileSync(path.join(linked, "README.md"), "linked edit\n");
     const harness = path.join(root, ".mstar");
     expect(await definition("worktree.verify").execute({ controlClean: true, harness }, context(root))).toMatchObject({ status: "ok" });
+    expect(await definition("worktree.verify").execute({ controlClean: true }, context(linked))).toMatchObject({ status: "ok" });
     writeFileSync(path.join(root, "README.md"), "main edit\n");
     expect(await definition("worktree.verify").execute({ controlClean: true, harness }, context(root))).toMatchObject({
+      status: "refused",
+      code: "worktree.main.tracked-changes",
+    });
+    expect(await definition("worktree.verify").execute({ controlClean: true }, context(linked))).toMatchObject({
       status: "refused",
       code: "worktree.main.tracked-changes",
     });

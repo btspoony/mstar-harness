@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { getCommandDefinitions } from "./definitions.js";
-import { familyOf, foldedFamilyToolName, isSeatDefinition } from "./coordinator-seat.js";
+import { actionOf, familyOf, foldedFamilyToolName, isSeatDefinition } from "./coordinator-seat.js";
 import { coordinatorSeatCommandFor, isCoordinatorSeatCommand } from "./coordinator-seat-index.js";
 
 const seatIds = (): readonly string[] =>
@@ -59,11 +59,8 @@ describe("coordinator-seat derivation", () => {
     }
   });
 
-  // The published leaf contract (`mstar-dispatch-gates` § Leaf command
-  // contract): every action NOT in this table is refused for a leaf. A new
-  // coordinator verb that lands inside a seat family must update this table
-  // and the skill in the same change, so it cannot silently enter the leaf's
-  // reachable set.
+  // see skills/mstar-dispatch-gates/SKILL.md — the leaf set is the whole catalogue minus isSeatDefinition;
+  // this table records, per seat-bearing family, the actions that stay leaf-reachable.
   const LEAF_ACTIONS_BY_FAMILY: Readonly<Record<string, readonly string[]>> = {
     workflow: ["status"],
     "workflow-note": [],
@@ -74,12 +71,23 @@ describe("coordinator-seat derivation", () => {
   };
 
   test("publishes the leaf contract as the complement of the seat set over every seat-bearing family", () => {
-    for (const [family, expected] of Object.entries(LEAF_ACTIONS_BY_FAMILY)) {
-      const leaf = getCommandDefinitions()
+    const definitions = getCommandDefinitions();
+    const leafByFamily: Record<string, string[]> = {};
+    for (const family of new Set(definitions.filter(isSeatDefinition).map(familyOf))) {
+      leafByFamily[family] = definitions
         .filter((definition) => familyOf(definition) === family && !isSeatDefinition(definition))
-        .map((definition) => definition.id.slice(definition.id.indexOf(".") + 1));
-      expect({ family, leaf }).toEqual({ family, leaf: expected });
+        .map((definition) => actionOf(definition.id))
+        .sort();
     }
+    expect(leafByFamily).toEqual(
+      Object.fromEntries(Object.entries(LEAF_ACTIONS_BY_FAMILY).map(([family, actions]) => [family, [...actions].sort()])),
+    );
+    expect(
+      definitions
+        .filter((definition) => !isSeatDefinition(definition) && definition.cli.options.some((option) => option.context === "sessionId"))
+        .map((definition) => definition.id)
+        .sort(),
+    ).toEqual(["plan.issue-add", "plan.issue-close", "plan.prepare", "plan.progress", "status.validate"]);
   });
 
   test("answers undefined for an unknown tool, action or action type", () => {

@@ -23,7 +23,7 @@ Read `mstar-harness-core` first. Same-repo worktree and QC/PM Acceptance checkou
 
 **一个刻意的 CLI/MCP 分歧：** `workflow-note.append` 在 CLI 上对 leaf 放行（`packages/commands/src/identity-supplies.ts` 的 `withLeafSeat` 故意不给它盖章，否则会拒绝一个 leaf 本就允许的写入），但在 MCP `--seat leaf` 连接与 dsh 守卫上被拒绝（它属于席位动作表）。这是已经定下的形态，不是待修的缺口；不要为了"对齐"而改任一守卫。改动前先读 `coordinator-seat.ts` 的模块注释与 `identity-supplies.ts` 的 `withLeafSeat` 文档。
 
-契约由 `packages/commands/src/coordinator-seat.test.ts` 的 corpus 断言钉住：在席位族上重新求 `!isSeatDefinition(def)` 必须逐族等于该测试里的 `LEAF_ACTIONS_BY_FAMILY`，所以新增的 coordinator 动词若落进席位族，会同时要求更新测试与本段，而不能悄悄进入 leaf 可达集。
+契约由 `packages/commands/src/coordinator-seat.test.ts` 的 corpus 断言钉住：席位族集合由 `getCommandDefinitions().filter(isSeatDefinition)` 现算，逐族重新求 `!isSeatDefinition(def)` 必须等于该测试里的 `LEAF_ACTIONS_BY_FAMILY`（键集也是现算的，所以新增一个席位族会直接失败），另有一条断言列出全部仍可声明 `--session-id` 的 leaf 命令，所以新增的 coordinator 动词无论落进席位族还是非席位族，都不能悄悄进入 leaf 可达集。
 
 ## Direct owner boundary
 
