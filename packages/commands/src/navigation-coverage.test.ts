@@ -147,6 +147,11 @@ describe("live outcome inventory", () => {
       { version: 1, command: "synthetic.unclassified", status: "refused", code: "synthetic.refused", exitCode: 1, message: "no" },
       { cwd: process.cwd() },
     )).toThrow(/unclassified command outcome/);
+    const staticRefused = {
+      ...OUTCOME_CLASSIFICATION,
+      schema: { ok: "caller-decides", refused: ["mstar", "status", "validate"] },
+    } as unknown as typeof OUTCOME_CLASSIFICATION;
+    expect(() => validateOutcomeClassification(definitions, staticRefused)).toThrow(/refused must be a TerminalReason/);
   });
 
   test("schema outcomes publish their classified terminal reasons", async () => {
@@ -163,13 +168,52 @@ describe("live outcome inventory", () => {
     expectOutcomeCell(refused, OUTCOME_CLASSIFICATION.schema!.refused);
   });
 
-  test("session.run unregistered refusal names the classified recovery argv", async () => {
+  test("session.run unregistered refusal keeps its producer-derived continuation", async () => {
     const root = tempRoot("nav-coverage-session-");
     const refused = await executeCommand("session.run", {
       workflow: "wf-missing", role: "coordinator", argv: ["true"],
     }, invocation(root, "session-identity"));
     expect(refused).toMatchObject({ status: "refused", code: "session.run-unbound" });
-    expectOutcomeCell(refused, OUTCOME_CLASSIFICATION["session.run"]!.refused);
+    expect(refused.next?.[0]).toEqual(["mstar", "plan", "run", "--plan-file", "<absolute-plan.md>"]);
+  });
+
+  test("foreign holder and suspended-session refusals derive recovery argv, never a repeated bind", () => {
+    for (const details of [
+      { workflow_id: "wf-a", holder: "holder-a" },
+      { workflow_id: "wf-a", holder: "suspended-holder", row_state: "suspended" },
+    ]) {
+      const envelope: CommandEnvelope = {
+        version: 1, command: "workflow.resume", status: "refused",
+        code: "execution.session-unavailable", exitCode: 1, message: "held",
+        details,
+      };
+      const wrapped = withClassifiedNavigation(envelope, { cwd: process.cwd() });
+      expect(wrapped.next?.[0]).toEqual(expect.arrayContaining([
+        "mstar", "workflow", "resume", "--workflow", "wf-a", "--recover", "--prior-session", details.holder,
+      ]));
+      expect(JSON.stringify(wrapped.next)).not.toContain("bind");
+    }
+  });
+
+  test("stale CAS and already-held replay never emit a repeated bind", () => {
+    const stale: CommandEnvelope = {
+      version: 1, command: "workflow.resume", status: "refused",
+      code: "execution.header-revision-conflict", exitCode: 1, message: "stale revision",
+      details: { workflow_id: "wf-a", status: "completed" },
+    };
+    const staleWrapped = withClassifiedNavigation(stale, { cwd: process.cwd() });
+    expect(staleWrapped.next).toBeUndefined();
+    expect(staleWrapped.details?.navigation).toMatchObject({ reason: "caller-decides" });
+    expect(JSON.stringify(staleWrapped)).not.toContain("bind");
+
+    const replayNext = [["mstar", "plan", "status", "--workflow", "wf-a", "--plan", "<plan-id>"]];
+    const replay: CommandEnvelope = {
+      version: 1, command: "workflow.resume", status: "ok", code: "workflow.resume.ok", exitCode: 0,
+      data: { replayed: true, status: "running" }, next: replayNext,
+    };
+    const replayWrapped = withClassifiedNavigation(replay, { cwd: process.cwd() });
+    expect(replayWrapped.next).toEqual(replayNext);
+    expect(JSON.stringify(replayWrapped)).not.toContain("bind");
   });
 
   test("an unexpected no-code failure retains all five failure facts", () => {

@@ -34,7 +34,9 @@ export function assertWrapperOutcome(id: string): void {
       expect(wrapped.next).toBeUndefined();
       expect(wrapped.details?.navigation).toEqual({ reason: cell, detail: expect.any(String) });
     } else {
-      expect(wrapped.next).toEqual([[...cell]]);
+      // Producer-owned ok argv is never invented by the wrapper when absent.
+      expect(wrapped.next).toBeUndefined();
+      expect(wrapped.details?.navigation).toBeUndefined();
     }
   }
 }

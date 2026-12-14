@@ -78,12 +78,9 @@ catalogWithoutSchema.push(...getSchemaCommandDefinitions(catalogWithoutSchema));
 const catalogue: readonly CommandDefinition[] = catalogWithoutSchema;
 validateCommandDefinitions(catalogue);
 validateOutcomeClassification(catalogue);
-// The delivered plan/workflow cohort owns its state-derived navigation directly;
-// every other family attaches its explicit classified outcome at the boundary.
-const canonicalDefinitions: readonly CommandDefinition[] = catalogue.map((definition) =>
-  definition.id.startsWith("plan.") || definition.id.startsWith("workflow.") || definition.id === "worktree.register"
-    ? definition
-    : wrapCommandNavigation(definition));
+// Producer-owned next is preserved; missing refused outcomes derive their
+// argv from code/details via the recovery registry or their terminal reason.
+const canonicalDefinitions: readonly CommandDefinition[] = catalogue.map(wrapCommandNavigation);
 /**
  * The continuation scope forwards a flag-supplied identity only to the verbs
  * `SESSION_SELECTOR_VERBS` names, so that set and the catalog must agree in both
