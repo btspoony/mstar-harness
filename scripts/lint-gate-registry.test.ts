@@ -197,4 +197,13 @@ describe("the live registry", () => {
       expect(reported, `${record.id} joined=${String(joined)}`).toBe(!joined);
     }
   });
+
+  test("the recovery join is the only outstanding blocker", () => {
+    // Every testSelector already resolves, so no gate is hiding a second defect
+    // behind the red join: registering the remaining codes turns the checker green
+    // with no further work. If a selector ever breaks, this fails while the join
+    // is still red, instead of surfacing only after the last registration lands.
+    const everything = new Set(elevatedRecords().map((record) => record.recovery.registrationId));
+    expect(checkGateRegistry(undefined, everything)).toEqual([]);
+  });
 });
