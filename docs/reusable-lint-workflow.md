@@ -164,6 +164,28 @@ the declaration or candidates it tried. Nothing is created.
 For `skill`, set `target` to one directory that contains `SKILL.md`, for
 example `target: skills/my-skill`. The workflow lints exactly that file.
 
+## Documentation-only repositories
+
+A repository that only wants its documentation judged does not need a build
+step. Set `checks: adr,specs,markdown` and `profile: mstar`; the workflow lints
+the ADR tree, the specs tree, and the Markdown under `target` with the CLI it
+installs, and never runs a project build.
+
+The three checks share the `lint.*.version-pin` rule: a narrative document must
+not copy a version a manifest owns (an exact pin, a caret/tilde range, a cohort
+line, a resolved patch or a toolchain floor), and names the machine source
+instead. Two exemption classes are reported as notices rather than judged:
+archived ADR history under the ADR tree's `archived/` bucket, and a document
+carrying the frozen marker `version-pin-exempt: observed-environment`.
+
+There is no silent grandfathering. A repository migrating an existing corpus
+commits the explicit legacy set at `scripts/version-pin-baseline.json` — one
+row per existing claim, `{ file, line, claim, category }`, with a repo-relative
+`file`. The lint reports those rows as `version-pin-migration` notices and
+passes them; any claim outside the set fails. Migrating a claim deletes its row
+in the same change, so the set only shrinks. A repository without the file has
+an empty set, so every pin fails — which is the intended starting state.
+
 ## Rule profiles
 
 | Profile | Behavior |

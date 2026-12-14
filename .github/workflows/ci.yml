@@ -1251,6 +1251,23 @@ jobs:
       - name: DSH contract validation
         run: bun run lint:dsh-contract
 
+      # Docs-only corpus lint through the WORKSPACE CLI (never the published npm
+      # `@mstar-harness/cli` that `lint-workflow-selftest` installs, which is a
+      # release, not this PR's head). A docs-only PR reaches this job because the
+      # workflow runs for every path, and it already built engine + commands
+      # above — the CLI entry runs from source, so no Rust or product build is
+      # added. `adr`, `specs` and `markdown` are exactly the three governed
+      # surfaces the version-pin rule reads.
+      #
+      # `scripts/version-pin-baseline.json` is the explicit legacy migration set:
+      # the rule reports those rows as `version-pin-migration` notices and passes,
+      # while any claim outside the set fails this step. The set can only shrink.
+      - name: Docs-only corpus lint (adr, specs, markdown)
+        run: |
+          bun packages/cli/src/index.ts lint --type adr --profile mstar
+          bun packages/cli/src/index.ts lint --type specs --profile mstar
+          bun packages/cli/src/index.ts lint docs --type markdown
+
   # End-to-end proof that the reusable lint workflow loads and its selected
   # check runs. The CLI version comes from npm's `latest` dist-tag, so the
   # self-test stays green on a release PR whose own version is not on npm

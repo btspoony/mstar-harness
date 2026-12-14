@@ -3226,6 +3226,22 @@ describe("lintSpecsDoc", () => {
     const marked = `${SPEC_COMPLETE}\n<!-- version-pin-exempt: observed-environment -->\n\nHost ran codex-cli 0.172.0.\n`;
     expect(lintSpecsDoc(marked, "tooling/model-cohort-evidence.md").violations).toEqual([]);
   });
+
+  // see scripts/version-pin-baseline.json — a baseline row is reported as a
+  // migration notice and passes; a claim the row does not cover still fails.
+  test("a baselined claim is a migration notice, and an uncovered claim still fails", () => {
+    const pinned = `${SPEC_COMPLETE}\nRuntime needs Node >=24.18.0.\n`;
+    const baseline = [{ file: "docs/specs/architecture/x.md", line: 23, claim: "Node >=24.18.0", category: "toolchain-floor" as const }];
+    const migrated = lintSpecsDoc(pinned, "docs/specs/architecture/x.md", { baseline });
+    expect(migrated.violations).toEqual([]);
+    expect(migrated.exemptions).toEqual([
+      expect.objectContaining({ line: 23, message: expect.stringContaining("version-pin-migration") }),
+    ]);
+
+    const uncovered = lintSpecsDoc(`${pinned}Then bun@1.9.0 served it.\n`, "docs/specs/architecture/x.md", { baseline });
+    expect(codes(uncovered)).toEqual(["lint.specs.version-pin"]);
+    expect(uncovered.exemptions).toHaveLength(1);
+  });
 });
 
 describe("lintSpecsTree", () => {
@@ -3513,6 +3529,20 @@ describe("lintAdrTree", () => {
   // see packages/engine/src/domains/lint/version-pin.ts — a live pin in a record
   // fails with its line; an archived record reports the exemption instead, so
   // history stays readable without becoming a live pin.
+  // see scripts/version-pin-baseline.json — a record's claim resolves to its
+  // repo-relative row, so a tree walk leaves the legacy claim as a migration.
+  test("a tree-relative record resolves to its repo-relative baseline row", () => {
+    const baseline = [{ file: "docs/adr/implemented/architecture/2026-01-01-pinned.md", line: 21, claim: 'nsh-core = "0.8"', category: "exact-pin" as const }];
+    const migrated = withTree(
+      { "docs/adr/implemented/architecture/2026-01-01-pinned.md": `${adrRecord("implemented", ADR_IMPLEMENTED)}\nHeld at \`nsh-core = "0.8"\`.\n` },
+      (dir) => lintAdrTree(join(dir, "docs/adr"), { baseline, checkoutRoot: dir }),
+    );
+    expect(migrated.failures).toEqual([]);
+    expect(migrated.exemptions).toEqual([
+      expect.objectContaining({ file: "implemented/architecture/2026-01-01-pinned.md", line: 21, message: expect.stringContaining("version-pin-migration") }),
+    ]);
+  });
+
   test("a live pin fails with its line and an archived record reports the exemption", () => {
     const live = withTree(
       { "implemented/architecture/2026-01-01-pinned.md": `${adrRecord("implemented", ADR_IMPLEMENTED)}\nHeld at \`nsh-core = "0.8"\`.\n` },

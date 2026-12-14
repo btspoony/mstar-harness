@@ -7,7 +7,7 @@ import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir,
 import type { GateResult } from "@mstar-harness/engine/kernel";
 import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintSpecsDoc, lintSpecsTree, lintStrategySections, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaYaml, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile, PlanEvidenceBaselines } from "@mstar-harness/engine/lint";
-import { scanVersionPins, versionPinFix, versionPinMessage } from "@mstar-harness/engine/lint";
+import { readVersionPinBaseline, scanVersionPins, versionPinFix, versionPinMessage, versionPinMigrationNotice, type VersionPinBaseline } from "@mstar-harness/engine/lint";
 import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, ROLE_MAPPING, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure, selectedTargetsResolve } from "@mstar-harness/engine/lint";
 import type { AssignmentDispatch } from "@mstar-harness/engine/lint";
 import type { DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
@@ -556,16 +556,18 @@ function fileRatchet(changed: { root: string; ranges: Map<string, [number, numbe
 type DocRow = { readonly file: string; readonly violations: Violation[]; readonly markers?: string[] };
 
 /** see packages/engine/src/kernel/core.ts `GateResult.exemptions` — an exemption
- * rides the row's `markers`, the same channel the code arm uses for a counted
- * notice, so a clean exit still states why a document was not judged. Each
- * notice lands on the row it names; a tree-level one falls back to the tree's
- * own row, so it is never dropped. */
+ * or a baseline-recorded legacy claim rides the row's `markers`, the same channel
+ * the code arm uses for a counted notice, so a clean exit still states why a
+ * document was not judged. The engine already labelled the notice
+ * (`version-pin-exempt:` / `version-pin-migration:`); this only adds its line.
+ * Each notice lands on the row it names; a tree-level one falls back to the
+ * tree's own row, so it is never dropped. */
 function withMarkers(rows: DocRow[], tree: string, exemptions: readonly { file?: string; line: number; message: string }[] | undefined): DocRow[] {
   if (exemptions === undefined || exemptions.length === 0) return rows;
   const out = [...rows];
   for (const notice of exemptions) {
     const file = notice.file === undefined ? tree : path.join(tree, notice.file);
-    const marker = `version-pin-exempt: ${notice.message} @${notice.line}`;
+    const marker = `${notice.message} @${notice.line}`;
     const index = out.findIndex((row) => row.file === file);
     if (index < 0) out.push({ file, violations: [], markers: [marker] });
     else out[index] = { ...out[index]!, markers: [...(out[index]!.markers ?? []), marker] };
@@ -611,6 +613,8 @@ function lintDocLayer(
   profile: LintProfile,
   /** see packages/commands/src/families/validation.ts `lintDocLayer` — the checkout a message's display path is relative to, so both profiles spell a document the same way. */
   displayRoot: string,
+  /** The explicit legacy version-pin set and the checkout its rows resolve against. */
+  versionPins: { baseline: VersionPinBaseline; checkoutRoot: string },
   ratchet?: { readonly root: string; readonly key: (file: string) => string; readonly keys: () => Iterable<string>; readonly file: (file: string) => boolean; readonly under: (dir: string) => boolean },
 ): DocRow[] | undefined {
   if (type === "specs" && isDir) {
@@ -619,7 +623,7 @@ function lintDocLayer(
     // ratchet judges them per document: a document the diff does not touch
     // reports nothing even when another member of the same tree changed. A
     // tree-level finding carries no `file` and stays gated by the tree itself.
-    const gate = lintSpecsTree(target, { profile });
+    const gate = lintSpecsTree(target, { profile, baseline: versionPins.baseline, checkoutRoot: versionPins.checkoutRoot });
     const findings = gate.violations;
     // see packages/commands/src/families/validation.ts `fileRatchet` — `under`
     // is the tree-level predicate (any changed path below the corpus root), so a
@@ -641,12 +645,12 @@ function lintDocLayer(
   // usage refusal is not bypassed by an untouched file.
   const namedUntouched = !isDir && ratchet !== undefined && !ratchet.file(target);
   if (type === "specs") {
-    const gate = lintSpecsDoc(readFileSync(target, "utf8"), target, { profile });
-    const markers = (gate.exemptions ?? []).map((notice) => `version-pin-exempt: ${notice.message} @${notice.line}`);
+    const gate = lintSpecsDoc(readFileSync(target, "utf8"), target, { profile, baseline: versionPins.baseline, checkoutRoot: versionPins.checkoutRoot });
+    const markers = (gate.exemptions ?? []).map((notice) => `${notice.message} @${notice.line}`);
     return [{ file: target, violations: namedUntouched ? [] : gate.violations, ...(markers.length === 0 ? {} : { markers }) }];
   }
   if (isDir) {
-    const tree = lintAdrTree(target, { profile });
+    const tree = lintAdrTree(target, { profile, baseline: versionPins.baseline, checkoutRoot: versionPins.checkoutRoot });
     const failures = tree.failures;
     // see packages/engine/src/domains/lint/lint.ts — a bucket/class failure names a DIRECTORY,
     // so it is touched when any changed file lives under it; a record failure
@@ -726,7 +730,7 @@ function lintDocLayer(
   ) {
     throw new SddScriptError(`usage: lint <file> --type adr — ${target} is not a record at {ADR_DIR}/{bucket}/{class}/<record>.md`, 2);
   }
-  const tree = lintAdrTree(root);
+  const tree = lintAdrTree(root, { baseline: versionPins.baseline, checkoutRoot: versionPins.checkoutRoot });
   const violations = tree.failures
     .filter((failure: AdrLintFailure) => failure.file === rel)
     .map((failure) => ({
@@ -735,7 +739,7 @@ function lintDocLayer(
     }));
   const markers = tree.exemptions
     .filter((notice) => notice.file === rel)
-    .map((notice) => `version-pin-exempt: ${notice.message} @${notice.line}`);
+    .map((notice) => `${notice.message} @${notice.line}`);
   return [{ file: target, violations: namedUntouched ? [] : violations, ...(markers.length === 0 ? {} : { markers }) }];
 }
 
@@ -1479,9 +1483,16 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         const annotationRoot = annotations === undefined
           ? context.cwd
           : probeCheckoutRoot(context.cwd) ?? (await gitTop(context)) ?? context.cwd;
+        // see packages/engine/src/domains/lint/version-pin.ts — the governed
+        // surfaces share ONE explicit legacy set, read once from the checkout that
+        // owns it; a repository without the artifact has an empty set, so a new pin
+        // always fails. A malformed artifact throws, so a broken baseline can never
+        // silently disable the gate it documents.
+        const baselineRoot = probeCheckoutRoot(context.cwd) ?? annotationRoot;
+        const versionPins = { baseline: readVersionPinBaseline(baselineRoot), checkoutRoot: baselineRoot };
         if (forced === "specs" || forced === "adr") {
           // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — Document layers: a directory is the tree check, a file is one document.
-          const rows = lintDocLayer(forced, abs, isDir, profile as LintProfile, annotationRoot, ratchet);
+          const rows = lintDocLayer(forced, abs, isDir, profile as LintProfile, annotationRoot, versionPins, ratchet);
           const results = (rows ?? []).map((row) => ({ ...row, markers: row.markers ?? [] }));
           return annotate(results.some((result) => result.violations.length) ? refusal(id, results.flatMap((r) => r.violations)[0]?.code ?? "lint.violations", "lint violations found", { results }, rerun) : ok(id, { results }), annotations, annotationRoot);
         }
@@ -1559,9 +1570,15 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             if (/^(?:.*\/)?CHANGELOG(?:_CN)?\.md$/i.test(source) || source.startsWith(".changes/")) continue;
             const row = rows.get(source);
             if (row === undefined) continue;
-            for (const finding of scanVersionPins(text, { path: source })) {
+            for (const finding of scanVersionPins(text, { path: source, ...(versionPins.baseline.length === 0 ? {} : { baseline: versionPins.baseline }) })) {
               if (finding.exemption !== "none") {
                 markers.get(source)!.push(`version-pin-exempt: ${finding.exemption} @${finding.line}: ${finding.claim}`);
+                continue;
+              }
+              // see scripts/version-pin-baseline.json — a legacy claim is a counted
+              // migration notice, never a silent pass and never a failure.
+              if (finding.legacy) {
+                markers.get(source)!.push(`version-pin-migration @${finding.line}: ${versionPinMigrationNotice(finding)}`);
                 continue;
               }
               row.push({

@@ -43,7 +43,7 @@
  * `medium`; style heuristics (pronouns, workflow-summary shape) are `low`.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { scanVersionPins, versionPinFix, versionPinMessage } from "./version-pin.js";
+import { scanVersionPins, versionPinFix, versionPinMessage, versionPinMigrationNotice, versionPinRepoPath, type VersionPinFinding, type VersionPinBaseline } from "./version-pin.js";
 import { basename, join, relative, sep } from "node:path";
 import vm from "node:vm";
 import { SOURCE_CODE, SOURCE_COMMENT, maskLiterals, scanSource } from "./comment-scan.js";
@@ -1938,8 +1938,20 @@ function sectionNames(text: string): string[] {
  */
 export type LintProfile = "generic" | "mstar";
 
-/** Options of a document-layer check; an absent profile is `mstar`. */
-export type LintProfileOptions = { profile?: LintProfile };
+/** Options of a document-layer check; an absent profile is `mstar`.
+ *
+ * `baseline` is the explicit legacy version-pin set (`scripts/version-pin-baseline.json`);
+ * its rows are reported as migration and never fail, while a claim outside it does.
+ * Baseline rows are repo-relative, so `checkoutRoot` (and, for a single document,
+ * `repoPath`) supply the spelling a row is compared against. */
+export type LintProfileOptions = {
+  profile?: LintProfile;
+  baseline?: VersionPinBaseline;
+  /** The checkout root a baseline row's repo-relative spelling resolves against. */
+  checkoutRoot?: string;
+  /** This document's repo-relative spelling, when the caller already holds it. */
+  repoPath?: string;
+};
 
 /** Required `{SPECS_DIR}` sections (knowledge-and-designs.md: a spec is the
  * current state, so its shape is fixed and reviewable). */
@@ -1990,6 +2002,20 @@ const SPECS_LOCAL_PATHS = [
   { re: /\bplan_id\s*:\s*(?![<{$])[\w./-]{4,}/i, why: "concrete local plan id (plan_id: <id>)" },
   { re: /\biteration_id\s*:\s*(?![<{$])[\w./-]{4,}/i, why: "concrete local iteration id (iteration_id: <id>)" },
 ] as const;
+
+/** The one notice shape both document layers report, already labelled so every
+ * caller prints it the same way: `version-pin-exempt: <class> "<claim>"` for an
+ * exemption class, `version-pin-migration: <line>: ...` for a baseline-recorded
+ * legacy claim. Neither is silent and neither is a violation.
+ * see packages/engine/src/domains/lint/version-pin.ts */
+function versionPinNotice(finding: VersionPinFinding): { line: number; message: string } {
+  return {
+    line: finding.line,
+    message: finding.legacy
+      ? `version-pin-migration: ${versionPinMigrationNotice(finding)}`
+      : `version-pin-exempt: ${finding.exemption} "${finding.claim}"`,
+  };
+}
 
 /**
  * Lint one `{SPECS_DIR}` document (knowledge-and-designs.md § `{SPECS_DIR}`):
@@ -2079,9 +2105,12 @@ export function lintSpecsDoc(document: string, name?: string, options: LintProfi
   // check already holds; an exempt document (archived history, an observed
   // environment record) reports no live pin, so it stays readable.
   const exemptions: { file?: string; line: number; message: string }[] = [];
-  for (const finding of scanVersionPins(document, { path: name })) {
-    if (finding.exemption !== "none") {
-      exemptions.push({ line: finding.line, message: `${finding.exemption} "${finding.claim}"` });
+  // see packages/engine/src/domains/lint/version-pin.ts — a baseline row is a
+  // migration notice, not a violation; it rides `exemptions` so the run counts
+  // and names it instead of passing it silently.
+  for (const finding of scanVersionPins(document, { path: options.repoPath ?? name, ...(options.baseline === undefined ? {} : { baseline: options.baseline }) })) {
+    if (finding.exemption !== "none" || finding.legacy) {
+      exemptions.push(versionPinNotice(finding));
       continue;
     }
     violations.push({
@@ -2176,7 +2205,10 @@ export function lintSpecsTree(dir: string, options: LintProfileOptions = {}): Ga
         file: doc.rel,
       });
     }
-    const checked = lintSpecsDoc(readFileSync(doc.path, "utf8"), doc.rel, options);
+    const checked = lintSpecsDoc(readFileSync(doc.path, "utf8"), doc.rel, {
+      ...options,
+      repoPath: versionPinRepoPath(options.checkoutRoot, doc.path),
+    });
     for (const found of checked.violations) {
       violations.push({ ...found, file: doc.rel, message: `${doc.rel}: ${found.message}` });
     }
@@ -2369,6 +2401,7 @@ function checkAdrRecord(
   bucket: AdrBucket,
   push: (failure: AdrLintFailure) => void,
   exempt: (message: string, line: number) => void = () => {},
+  versionPins?: { baseline?: VersionPinBaseline; repoPath: string },
 ): void {
   if (!ADR_RECORD_NAME.test(basename(path))) {
     push({
@@ -2488,9 +2521,10 @@ function checkAdrRecord(
   // see docs/specs/architecture/document-corpus.md - the bucket this walk already
   // resolved classifies archived history in-band, so an archived record keeps its
   // measured pins and no second path test or traversal is needed.
-  for (const finding of scanVersionPins(text, { path: relPath, archivedAdr: bucket === "archived" })) {
-    if (finding.exemption !== "none") {
-      exempt(`${finding.exemption} "${finding.claim}"`, finding.line);
+  for (const finding of scanVersionPins(text, { path: versionPins?.repoPath ?? relPath, archivedAdr: bucket === "archived", ...(versionPins?.baseline === undefined ? {} : { baseline: versionPins.baseline }) })) {
+    if (finding.exemption !== "none" || finding.legacy) {
+      const notice = versionPinNotice(finding);
+      exempt(notice.message, notice.line);
       continue;
     }
     push({
@@ -2616,6 +2650,7 @@ export function lintAdrTree(dir: string, options: LintProfileOptions = {}): AdrL
           bucket,
           (failure) => result.failures.push(failure),
           (message, line) => result.exemptions.push({ file: relPath, line, message }),
+          { ...(options.baseline === undefined ? {} : { baseline: options.baseline }), repoPath: versionPinRepoPath(options.checkoutRoot, path) },
         );
       }
     }

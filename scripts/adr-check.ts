@@ -15,6 +15,7 @@ import {
   ADR_BUCKETS as ENGINE_ADR_BUCKETS,
   ADR_CLASSES as ENGINE_ADR_CLASSES,
   lintAdrTree,
+  readVersionPinBaseline,
   type AdrBucket,
 } from "../packages/engine/src/domains/lint/index.ts";
 
@@ -43,13 +44,21 @@ export type AdrFailure = {
   recovery: string;
 };
 
-export type AdrCheckResult = { records: number; failures: AdrFailure[] };
+export type AdrCheckResult = {
+  records: number;
+  failures: AdrFailure[];
+  /** Legacy version-pin claims the baseline records: counted as migration, never failures. */
+  migrations: number;
+};
 
 /** This repository's ADR tree, relative to its root (`docs/adr/README.md`). */
 const ADR_ROOT = "docs/adr";
 
 export function checkAdrTree(repoRoot: string): AdrCheckResult {
-  const tree = lintAdrTree(join(repoRoot, ADR_ROOT));
+  const tree = lintAdrTree(join(repoRoot, ADR_ROOT), {
+    baseline: readVersionPinBaseline(repoRoot),
+    checkoutRoot: repoRoot,
+  });
   return {
     records: tree.records,
     failures: tree.failures.map((failure) => ({
@@ -59,10 +68,13 @@ export function checkAdrTree(repoRoot: string): AdrCheckResult {
       message: `${ADR_ROOT}/${failure.message}`,
       recovery: failure.recovery,
     })),
+    migrations: tree.exemptions.filter((notice) => notice.message.startsWith("version-pin-migration")).length,
   };
 }
 
-/** Guard 12 footer fragment: `Guard 12 ADR format N records, M failures`. */
+/** Guard 12 footer fragment: `Guard 12 ADR format N records, M failures` plus
+ * the migration count, so a run never reads as a clean pass over the legacy set. */
 export function summarizeAdrCheck(result: AdrCheckResult): string {
-  return `Guard 12 ADR format ${result.records} records, ${result.failures.length} failures`;
+  const migrated = result.migrations === 0 ? "" : `, ${result.migrations} version-pin migrations`;
+  return `Guard 12 ADR format ${result.records} records, ${result.failures.length} failures${migrated}`;
 }

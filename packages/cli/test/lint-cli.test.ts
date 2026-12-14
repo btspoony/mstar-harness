@@ -1,7 +1,7 @@
 /** Command-owned CLI subprocess coverage; fixture and assertion contracts are preserved. */
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runCli, withTempDir } from "./harness";
 import { cliEnvelope, lintResults, lintViolationCodes } from "./support/cli-assertions";
@@ -679,6 +679,33 @@ Check result: exit 0; changed scope line found.
       expect(exempt.exitCode).toBe(0);
       expect(lintViolationCodes(exempt)).toEqual([]);
       expect(lintResults(exempt)[0]?.markers.join("\n")).toContain("version-pin-exempt: observed-environment");
+    });
+  });
+
+  // see scripts/version-pin-baseline.json — the explicit legacy set is what keeps
+  // an existing corpus green: a recorded claim is reported as a migration notice
+  // and passes, while a claim outside the set still refuses the run.
+  test("a baselined legacy claim passes as migration and a new pin still refuses", () => {
+    withTempDir("mstar-slice4-cli-", (dir) => {
+      commitBase(dir, { "guide.md": "# Guide\n\n## Floors\n\nNeeds Node >=24.18.0.\n" });
+      mkdirSync(join(dir, "scripts"), { recursive: true });
+      writeFileSync(
+        join(dir, "scripts/version-pin-baseline.json"),
+        `${JSON.stringify([{ file: "guide.md", line: 5, claim: "Node >=24.18.0", category: "toolchain-floor" }], null, 2)}\n`,
+      );
+      execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
+      const migrated = runCli(["lint", dir, "--type", "markdown"], { cwd: dir });
+      expect(migrated.exitCode).toBe(0);
+      expect(lintViolationCodes(migrated)).toEqual([]);
+      expect(lintResults(migrated)[0]?.markers.join("\n")).toContain("version-pin-migration");
+
+      // A pin the set does not record is new, so it fails even beside a baselined one.
+      writeFileSync(join(dir, "guide.md"), "# Guide\n\n## Floors\n\nNeeds Node >=24.18.0 or bun@1.9.0.\n");
+      execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
+      const refused = runCli(["lint", dir, "--type", "markdown"], { cwd: dir });
+      expect(refused.exitCode).toBe(1);
+      expect(lintViolationCodes(refused)).toEqual(["lint.markdown.version-pin"]);
+      expect(lintResults(refused)[0]?.markers.join("\n")).toContain("version-pin-migration");
     });
   });
 });

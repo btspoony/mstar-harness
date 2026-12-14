@@ -69,14 +69,14 @@ Two rows write state under a lock — the lifecycle close and the migration — 
 
 | `--type` | `generic` keeps | `generic` skips (mstar-only) |
 |---|---|---|
-| `code`, `markdown` | every code and markdown rule, markers included | nothing |
+| `code`, `markdown` | every code and markdown rule, markers included, including `lint.markdown.version-pin` (`generic` for governed `docs/`; a claim recorded in `scripts/version-pin-baseline.json` is a `version-pin-migration` notice, not a violation) | nothing |
 | `skill` | `lint.frontmatter.missing` | `lint.frontmatter.name.*`, `.description.*` |
-| `adr` | `lint.adr.fence-unclosed` | bucket/class membership, `status-mismatch`, `archive-line-missing`, `section-missing`, `section-banned`, `name-shape`, `index-forbidden`, `implemented-superseded`, the `{bucket}/{class}/` file refusal |
-| `specs` | `lint.specs.fence-unclosed`; `link-missing` for a dead index link | `section-missing`, `section-banned`, `name-shape`, `location-invalid`, `index-missing`, `local-path`; `link-missing` for an unlinked document |
+| `adr` | `lint.adr.fence-unclosed` | bucket/class membership, `status-mismatch`, `archive-line-missing`, `section-missing`, `section-banned`, `name-shape`, `index-forbidden`, `implemented-superseded`, `version-pin`, the `{bucket}/{class}/` file refusal |
+| `specs` | `lint.specs.fence-unclosed`; `link-missing` for a dead index link | `section-missing`, `section-banned`, `name-shape`, `location-invalid`, `index-missing`, `local-path`, `version-pin`; `link-missing` for an unlinked document |
 | `knowledge` | `compound.schema.missing-frontmatter` | every other `compound.schema.*` |
 | `plan` `strategy` `report` `finding` `acceptance` `iteration` `provenance` | nothing — explicit use refuses | that type's whole rule set |
 
-A walk with no `--type` under `generic` skips files inferred as an mstar-only type (no `results[]` row); a named single file is judged as itself. An explicit mstar-only `--type` under `generic` refuses exit `2`, naming `--profile mstar` and the seven types; a type with a generic column never refuses on the profile. Under `generic`, `--type adr <file>` outside `{ADR_DIR}/{bucket}/{class}/` checks only the fence, while `mstar` keeps that usage refusal. An unknown value refuses exit `2`.
+A walk with no `--type` under `generic` skips files inferred as an mstar-only type (no `results[]` row); a named single file is judged as itself. An explicit mstar-only `--type` under `generic` refuses exit `2`, naming `--profile mstar` and the seven types; a type with a generic column never refuses on the profile. Under `generic`, `--type adr <file>` outside `{ADR_DIR}/{bucket}/{class}/` checks only the fence, while `mstar` keeps that usage refusal. An unknown value refuses exit `2`. **`lint.*.version-pin`** — the three governed surfaces refuse a copied version (`exact-pin`, `range`, `cohort`, `resolved-patch`, `toolchain-floor`) and name the manifest that owns it instead; two exemption classes are reported, never dropped (archived ADR history as `archived-adr`, and a document carrying `version-pin-exempt: observed-environment`); `scripts/version-pin-baseline.json` is the explicit legacy migration set, so a matching (file, claim, category) row is reported as `version-pin-migration` and passes while a claim outside the set fails — the set only shrinks, and a migrated claim deletes its row.
 
 ## `/amazing-audit` category tokens
 

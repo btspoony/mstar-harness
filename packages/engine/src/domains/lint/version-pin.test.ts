@@ -7,7 +7,7 @@
  * pass and are reported WITH the claim rather than dropped.
  */
 import { describe, expect, test } from "bun:test";
-import { VERSION_PIN_OBSERVED_ENVIRONMENT_MARKER, scanVersionPins } from "./version-pin.js";
+import { VERSION_PIN_OBSERVED_ENVIRONMENT_MARKER, isLegacyVersionPin, scanVersionPins, versionPinRepoPath } from "./version-pin.js";
 
 const claims = (text: string, context?: Parameters<typeof scanVersionPins>[1]) =>
   scanVersionPins(text, context).map((finding) => [finding.claim, finding.category]);
@@ -85,5 +85,42 @@ describe("version-pin scanner", () => {
     expect(findings.length).toBeGreaterThan(0);
     expect(findings.every(({ exemption }) => exemption === "observed-environment")).toBe(true);
     expect(scanVersionPins("| Host | codex-cli 0.172.0 |\n")[0]!.exemption).toBe("none");
+  });
+
+  // see scripts/version-pin-baseline.json — the legacy set is explicit, so a
+  // matching claim is a reported migration and every other claim is new.
+  test("a baseline row marks its claim legacy and leaves a new pin failing", () => {
+    const baseline = [{ file: "docs/specs/architecture/store.md", line: 40, claim: "5.1.0", category: "resolved-patch" as const }];
+    const text = "Version 5.1.0 shipped.\nThen 6.0.1 followed.\n";
+    const findings = scanVersionPins(text, { path: "docs/specs/architecture/store.md", baseline });
+    expect(findings.map(({ claim, legacy }) => [claim, legacy])).toEqual([["5.1.0", true], ["6.0.1", false]]);
+  });
+
+  test("the baseline matches on claim and category, never on line number", () => {
+    const baseline = [{ file: "docs/specs/architecture/store.md", line: 40, claim: "5.1.0", category: "resolved-patch" as const }];
+    // Moved by an unrelated edit: same claim, same document, still legacy.
+    const moved = scanVersionPins("intro\n\nVersion 5.1.0 shipped.\n", { path: "docs/specs/architecture/store.md", baseline });
+    expect(moved[0]).toMatchObject({ claim: "5.1.0", line: 3, legacy: true });
+    // Changed claim in the same document: the row no longer covers it.
+    const changed = scanVersionPins("Version 5.2.0 shipped.\n", { path: "docs/specs/architecture/store.md", baseline });
+    expect(changed[0]!.legacy).toBe(false);
+    // Same claim in another document: a baseline row is one file, not a pattern.
+    const elsewhere = scanVersionPins("Version 5.1.0 shipped.\n", { path: "docs/specs/architecture/other.md", baseline });
+    expect(elsewhere[0]!.legacy).toBe(false);
+    // A matching claim and category but the wrong category shape is not covered.
+    expect(isLegacyVersionPin("docs/specs/architecture/store.md", { ...moved[0]!, category: "range" }, baseline)).toBe(false);
+  });
+
+  test("a tree-relative or absolute spelling resolves to the baseline's repo-relative row", () => {
+    expect(versionPinRepoPath("/repo", "/repo/docs/specs/x.md")).toBe("docs/specs/x.md");
+    expect(versionPinRepoPath(undefined, "docs\\specs\\x.md")).toBe("docs/specs/x.md");
+    // A path outside the root keeps its own spelling rather than a fabricated relative one.
+    expect(versionPinRepoPath("/repo", "/elsewhere/x.md")).toBe("/elsewhere/x.md");
+  });
+
+  test("an exemption wins over the baseline, so an archived claim is never also migratable", () => {
+    const baseline = [{ file: "docs/adr/archived/architecture/2026-01-01-x.md", line: 3, claim: 'nsh-core = "0.8"', category: "exact-pin" as const }];
+    const findings = scanVersionPins('nsh-core = "0.8"\n', { path: "docs/adr/archived/architecture/2026-01-01-x.md", baseline });
+    expect(findings[0]).toMatchObject({ exemption: "archived-adr", legacy: false });
   });
 });

@@ -1,5 +1,4 @@
 /**
- * see docs/specs/architecture/document-corpus.md
  * version-pin.ts — scalar version pins in governed prose (GitHub #1132).
  *
  * A narrative document that copies a concrete version (`nsh-core = "0.8"`,
@@ -8,26 +7,48 @@
  * reads a stale fact. A document may name the machine source and symbol
  * (`package.json`, `bun.lock`, `Cargo.toml`, a manifest field) instead.
  *
- * Pure text matcher — no file read, no manifest comparison, no traversal. The
- * caller already read the document once. Fenced blocks are skipped by tracking
- * fence state in this same walk, so a quoted sample is never a claim; inline
- * code IS scanned, because a version in backticks is copied just as often.
+ * Pure text matcher — no manifest read at scan time, no manifest comparison, no
+ * traversal: the caller already read the document once. Fenced blocks are
+ * skipped by tracking fence state in this same walk, so a quoted sample is never
+ * a claim; inline code IS scanned, because a version in backticks is copied just
+ * as often.
  *
  * Exemptions are classified in the same pass and returned WITH the finding, so
  * a caller reports the class instead of silently dropping it:
- * - `archived-adr`: frozen history under `docs/adr/archived/**` — the in-band
+ * - `archived-adr`: frozen history under the ADR tree's `archived/` bucket — the
  *   bucket a tree walk already resolved, or the path of a single file.
  * - `observed-environment`: the document carries the frozen marker
- *   `<!-- version-pin-exempt: observed-environment -->` (measured host records;
- *   see docs/specs/tooling/model-cohort-evidence.md).
+ *   `<!-- version-pin-exempt: observed-environment -->` (a measured host record).
+ *
+ * Legacy claims already in the corpus are NOT exempt: `scripts/version-pin-baseline.json`
+ * names each one explicitly, the scan marks a matching finding `legacy`, and every
+ * caller reports it as a migration count instead of failing it. A claim outside
+ * that set still fails, so the set can only shrink - it never hides a new pin.
  */
+// see docs/specs/architecture/document-corpus.md - the corpus contract this rule
+// belongs to; its "Change obligations" row names the files a rule change updates.
+// see docs/specs/tooling/model-cohort-evidence.md - the one observed-environment
+// record this repository keeps, and the shape of the frozen marker above.
+import { existsSync, readFileSync } from "node:fs";
+import { join, relative, sep } from "node:path";
 
 /** Frozen marker (delivery-compass D13) — an observation record, not a live pin. */
 export const VERSION_PIN_OBSERVED_ENVIRONMENT_MARKER = "<!-- version-pin-exempt: observed-environment -->";
 
+/** The repository artifact the migration posture lives in. */
+export const VERSION_PIN_BASELINE_PATH = "scripts/version-pin-baseline.json";
+
 export type VersionPinCategory = "exact-pin" | "range" | "cohort" | "resolved-patch" | "toolchain-floor";
 
+/** The closed category set; the baseline artifact is validated against it. */
+export const VERSION_PIN_CATEGORIES: readonly VersionPinCategory[] = ["exact-pin", "range", "cohort", "resolved-patch", "toolchain-floor"];
+
 export type VersionPinExemption = "none" | "archived-adr" | "observed-environment";
+
+/** One row of `scripts/version-pin-baseline.json`: a legacy claim and where it was found. */
+export type VersionPinBaselineEntry = { file: string; line: number; claim: string; category: VersionPinCategory };
+
+export type VersionPinBaseline = readonly VersionPinBaselineEntry[];
 
 export type VersionPinFinding = {
   /** 1-based line in the document the caller scanned. */
@@ -38,6 +59,8 @@ export type VersionPinFinding = {
   /** Where the value actually lives, so the recovery names a machine source. */
   preferredSource: string;
   exemption: VersionPinExemption;
+  /** `true` when the baseline records this claim: reported as migration, never failed. */
+  legacy: boolean;
 };
 
 export type VersionPinContext = {
@@ -45,6 +68,8 @@ export type VersionPinContext = {
   path?: string;
   /** The ADR bucket a tree walk already resolved; `true` for `archived`. */
   archivedAdr?: boolean;
+  /** The explicit legacy set; absent means every unexempted claim is new and fails. */
+  baseline?: VersionPinBaseline;
 };
 
 type Rule = {
@@ -95,6 +120,61 @@ export function versionPinFix(finding: VersionPinFinding): string {
   return `delete the literal and name the machine source instead - ${finding.preferredSource} - or, for a record of what an environment actually ran, mark the document with "${VERSION_PIN_OBSERVED_ENVIRONMENT_MARKER}"`;
 }
 
+/** One migration notice: a legacy claim the baseline records, reported so the
+ * run never reads as a clean pass over it. The caller supplies the line. */
+export function versionPinMigrationNotice(finding: VersionPinFinding): string {
+  return `${finding.category} version claim "${finding.claim}" - legacy claim recorded in ${VERSION_PIN_BASELINE_PATH}; migrate it to the machine source and delete the row`;
+}
+
+/** Whether the baseline records this exact claim in this exact document. Both
+ * sides are repo-relative (callers normalize with `versionPinRepoPath`), so a pin
+ * in one corpus can never inherit a legacy row from a same-named file in another.
+ * The line is deliberately not part of the identity: an edit that moves a legacy
+ * sentence keeps its migration status, while an edit that changes the claim makes
+ * it new and fails. */
+export function isLegacyVersionPin(file: string | undefined, finding: VersionPinFinding, baseline: VersionPinBaseline | undefined): boolean {
+  if (baseline === undefined || file === undefined) return false;
+  return baseline.some((entry) =>
+    entry.file === file && entry.claim === finding.claim && entry.category === finding.category);
+}
+
+/** The spelling a baseline row uses: repo-relative with `/` separators. A caller
+ * that holds the checkout root normalizes here instead of opening a second walk. */
+export function versionPinRepoPath(root: string | undefined, file: string): string {
+  if (root === undefined) return file.replaceAll("\\", "/");
+  const rel = relative(root, file).split(sep).join("/");
+  return rel.startsWith("../") ? file.replaceAll("\\", "/") : rel;
+}
+
+/**
+ * Read `scripts/version-pin-baseline.json` under `root`. An absent file is an
+ * empty set - a consumer repository has no legacy corpus and still runs the rule
+ * - while a malformed one throws, because an unreadable SSOT artifact would
+ * silently disable the gate it documents.
+ */
+export function readVersionPinBaseline(root: string): VersionPinBaseline {
+  const file = join(root, VERSION_PIN_BASELINE_PATH);
+  if (!existsSync(file)) return [];
+  const raw: unknown = JSON.parse(readFileSync(file, "utf8"));
+  if (!Array.isArray(raw)) throw new Error(`${VERSION_PIN_BASELINE_PATH} must be an array of { file, line, claim, category } rows`);
+  return raw.map((row, index) => {
+    const { file: name, line, claim, category } = (row ?? {}) as Partial<VersionPinBaselineEntry>;
+    if (typeof name !== "string" || name === "" || name.startsWith("/") || name.split("/").includes("..")) {
+      throw new Error(`${VERSION_PIN_BASELINE_PATH}[${index}]: "file" must be a repo-relative path with no ".." segment`);
+    }
+    if (typeof line !== "number" || !Number.isInteger(line) || line <= 0) {
+      throw new Error(`${VERSION_PIN_BASELINE_PATH}[${index}]: "${name}" needs a positive integer line`);
+    }
+    if (typeof claim !== "string" || claim.trim() === "") {
+      throw new Error(`${VERSION_PIN_BASELINE_PATH}[${index}]: "${name}:${line}" needs the claim text`);
+    }
+    if (typeof category !== "string" || !(VERSION_PIN_CATEGORIES as readonly string[]).includes(category)) {
+      throw new Error(`${VERSION_PIN_BASELINE_PATH}[${index}]: "${name}:${line}" category must be one of ${VERSION_PIN_CATEGORIES.join(", ")}`);
+    }
+    return { file: name, line, claim, category: category as VersionPinCategory };
+  });
+}
+
 /**
  * Scan one document for scalar version pins and classify the exemption in the
  * same pass. `context.path` covers a repo/tree-relative spelling
@@ -141,6 +221,7 @@ export function scanVersionPins(text: string, context: VersionPinContext = {}): 
           category: rule.category,
           preferredSource: preferredSource(rule.category, rule.name?.(match as RegExpExecArray)),
           exemption: "none",
+          legacy: false,
         });
       }
     }
@@ -153,6 +234,9 @@ export function scanVersionPins(text: string, context: VersionPinContext = {}): 
     : observedEnvironment
       ? "observed-environment"
       : "none";
-  if (exemption === "none") return findings;
-  return findings.map((finding) => ({ ...finding, exemption }));
+  return findings.map((finding) => ({
+    ...finding,
+    exemption,
+    legacy: exemption === "none" && isLegacyVersionPin(path, finding, context.baseline),
+  }));
 }
