@@ -573,11 +573,11 @@ generated_at: 2026-01-02
     const harness = join(checkout, ".mstar");
     mkdirSync(harness, { recursive: true });
     const cases = [
-      // see docs/knowledge/architecture-patterns/tool-surface-folding-and-seat-derivation.md (caller identity is default-off)
+      // see docs/adr/implemented/architecture/2026-10-19-dsh-native-identity-channels.md — a caller-declared sessionId is refused on a connection that never opted in.
       { code: "mcp.caller-identity-unavailable", seat: undefined, tool: "mstar_plan", args: { action: "progress", sessionId: "forged-session" } },
       // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — a relative selector is refused.
       { code: "mcp.control-root-unresolved", seat: undefined, tool: "mstar_issue", args: { action: "list", harness: "relative/.mstar" } },
-      // see docs/knowledge/architecture-patterns/tool-surface-folding-and-seat-derivation.md — a coordinator-seat command on a `--seat leaf` connection.
+      // see docs/specs/architecture/object-first-command-surface.md (Seats and identity) and packages/commands/src/coordinator-seat.ts — `plan done` is coordinator-only, so a `--seat leaf` connection refuses it.
       { code: "plan.done.leaf-seat", seat: "leaf" as const, tool: "mstar_plan", args: { action: "done", plan: "p", file: "/dev/null", harness } },
     ] as const;
     const collect = async (profile: ToolProfile | undefined) => {

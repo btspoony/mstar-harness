@@ -51,7 +51,7 @@ export function registerMcpCommand(program: Command): void {
     )
     .option(
       "--profile <profile>",
-      `which command ids this connection publishes: "runtime" (default) is the executing surface every leaf and coordinator unit calls, with the maintenance commands withheld; "full" adds them (status findings-cleanup and tech-debt, planboard check, issue-sync pending/apply/ingest, design-md validate, skill lint, roles validate, plugin validate). An action withheld from a still-published tool is refused with this recovery; a family whose every action is withheld publishes no tool, and \`mstar_schema --family <family>\` lists its members with the full-profile requirement.`,
+      `which command ids this connection publishes: "runtime" (default) is the executing surface every leaf and coordinator unit calls, with the maintenance commands withheld; "full" adds them (status findings-cleanup and tech-debt, planboard check, issue-sync pending/apply/ingest, design-md validate, skill lint, roles validate, plugin validate). An action withheld from a still-published tool is refused with this recovery; a family whose every action is withheld publishes no tool, and \`mstar schema --family <family>\` lists its members with the full-profile requirement.`,
       profileValue,
     )
     .option(
