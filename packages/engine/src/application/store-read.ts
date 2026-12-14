@@ -24,7 +24,14 @@ import {
   type RemoteReadView,
 } from "../domains/collaboration/collaboration-remote-read.js";
 import { resolveCollaborationLocation, type CollaborationLocation } from "../kernel/collaboration-identity.js";
-import { DocumentError, getDocument, listDocuments, type DocumentFailure, type DocumentSummary } from "../kernel/documents.js";
+import {
+  DocumentError,
+  getDocument,
+  listDocuments,
+  type DocumentFailure,
+  type DocumentRootKind,
+  type DocumentSummary,
+} from "../kernel/documents.js";
 import { ProjectionError, refreshProjections, type ProjectionFreshness, type SourceDiagnostic } from "./projection.js";
 import { SddScriptError } from "../domains/workflow/sdd.js";
 import { legacyRetirementStarted, openStore, StoreError, type StoreContext, type StoreDb, type StoreHandle } from "../kernel/store-db.js";
@@ -130,9 +137,40 @@ export type ReadEnvelope<T> = {
   execution: ExecutionObservation | null;
 };
 
-type DocumentSnapshot = { token: string; documents: readonly DocumentSummary[] };
+/** One corpus document discovery could not read, plus the record id its path addresses when the corpus convention gives one. */
+type DocumentFailureRecord = DocumentFailure & { addressedId?: string };
+
+type DocumentSnapshot = {
+  token: string;
+  documents: readonly DocumentSummary[];
+  /** The documents discovery isolated instead of refusing the whole set it shares a root with. */
+  failures: readonly DocumentFailureRecord[];
+};
 
 const NO_DOCUMENTS: readonly DocumentSummary[] = [];
+const NO_DOCUMENT_FAILURES: readonly DocumentFailureRecord[] = [];
+
+/** The corpus roots the workflow and iteration views consume, so no other root can change their rows. */
+const DOCUMENT_VIEW_ROOTS: readonly DocumentRootKind[] = ["plans", "iterations"];
+
+/** The compass file name the corpus convention fixes; the kernel derives `documentKind: "compass"` from it. */
+const COMPASS_DOCUMENT = "delivery-compass.md";
+
+/**
+ * The record a failed document addresses, by the id the view asks for: the plan file's
+ * stem (the plans listing keys by it), or the iteration directory a compass lives in.
+ *
+ * shortcut: both are path-convention identities, not the declaration facts the views key rows by, so a
+ * failed `iterations/<dir>/delivery-compass.md` that declares another `iteration_id`, or a failed plan
+ * file whose row registers a different path, is addressed under its path name and its detail answers
+ * 404 or a stale row instead of refusing. upgrade: derive the addressed id from the row's declaration.
+ */
+function addressedIdOf(failure: DocumentFailure): string | undefined {
+  const name = failure.path.split("/").pop() ?? failure.path;
+  if (failure.rootKind === "plans") return name.replace(/\.md$/i, "");
+  if (failure.rootKind === "iterations" && name.toLowerCase() === COMPASS_DOCUMENT) return iterationOfCompass(failure.path);
+  return undefined;
+}
 
 function compassIterationId(summary: DocumentSummary): string | null {
   if (summary.rootKind !== "iterations" || summary.documentKind !== "compass") return null;
@@ -172,8 +210,21 @@ async function registeredIterationCompasses(context: StoreContext): Promise<Arra
 }
 
 async function discoverDocuments(context: StoreContext): Promise<DocumentSnapshot> {
-  const failures: DocumentFailure[] = [];
-  const listed = listDocuments(context, { onFailure: (failure) => failures.push(failure) });
+  const failures: DocumentFailureRecord[] = [];
+  const structural: DocumentFailure[] = [];
+  const listed = listDocuments(context, {
+    rootKinds: DOCUMENT_VIEW_ROOTS,
+    onFailure: (failure) => {
+      // A failure that names one Markdown document is isolated to it; a root, or an entry
+      // that is not a Markdown document, leaves an unknown set, so it keeps refusing the whole read.
+      if (!failure.path.toLowerCase().endsWith(".md")) {
+        structural.push(failure);
+        return;
+      }
+      const addressedId = addressedIdOf(failure);
+      failures.push(addressedId === undefined ? failure : { ...failure, addressedId });
+    },
+  });
   const registered = await registeredIterationCompasses(context);
   // see docs/knowledge/architecture-patterns/stored-authority-pointer-traps.md
   const registeredRefs = new Map(registered.map((declared) => [declared.iterationId, declared.compassRef]));
@@ -192,34 +243,47 @@ async function discoverDocuments(context: StoreContext): Promise<DocumentSnapsho
           path: declared.compassRef,
           code: "document.unreadable",
           message: `the registered compass declares ${detail.iterationId ?? "no iteration_id"}, not ${declared.iterationId}; fix the frontmatter`,
+          addressedId: declared.iterationId,
         });
         continue;
       }
       documents.push(detail);
     } catch (error) {
       if (!(error instanceof DocumentError)) throw error;
-      failures.push({ rootKind: "iterations", path: declared.compassRef, code: error.code, message: error.detail });
+      failures.push({
+        rootKind: "iterations",
+        path: declared.compassRef,
+        code: error.code,
+        message: error.detail,
+        addressedId: declared.iterationId,
+      });
     }
   }
-  const [first] = failures;
+  const [first] = structural;
   if (first !== undefined) {
     throw new StoreReadError(
       "store.read-corpus-unavailable",
-      `${failures.length} corpus location(s) could not be read, so no complete document set exists to serve ` +
+      `${structural.length} corpus location(s) could not be read, so no complete document set exists to serve ` +
         `(first: ${first.rootKind} ${first.path}: [${first.code}] ${first.message}). Fix the corpus and retry the read.`,
     );
   }
   const entries = documents.map((document) => `${document.rootKind}\u0000${document.path}\u0000${document.sha256}`);
-  return { token: createHash("sha256").update(entries.sort().join("\n")).digest("hex"), documents };
+  for (const failure of failures) {
+    entries.push(`unreadable\u0000${failure.rootKind}\u0000${failure.path}\u0000${failure.code}`);
+  }
+  return { token: createHash("sha256").update(entries.sort().join("\n")).digest("hex"), documents, failures };
 }
 
-/** The handles one view's synchronous work is composed from. */
+/** The handles one view's synchronous work is composed from, plus the corpus documents discovery isolated. */
 export type StoreReadSources = StoreReadSourcesShape<
   DocumentSummary,
   CollaborationStoreHandle,
   RemoteReadView,
   StoreHandle
->;
+> & {
+  /** Isolated per-document failures: list views serve the survivors, an addressed detail reports its own. */
+  documentFailures: readonly DocumentFailureRecord[];
+};
 
 /** One request's view work. */
 export type StoreReadQuery<T> = KernelStoreReadQuery<T, StoreReadSources>;
@@ -718,10 +782,10 @@ function readProjectionBlock(db: StoreDb): ReadProjection {
 /** see docs/specs/architecture/document-corpus.md - Document discovery: one corpus scan serves one view. */
 export async function withStoreRead<T>(context: StoreContext, query: StoreReadQuery<T>): Promise<ReadEnvelope<T>> {
   // see packages/engine/src/application/store-read.ts - discovery never runs for a query that declares no document need.
-  if (query?.documents !== "required") return withStoreReadOnce(context, query, NO_DOCUMENTS);
+  if (query?.documents !== "required") return withStoreReadOnce(context, query, NO_DOCUMENTS, NO_DOCUMENT_FAILURES);
   let snapshot = await discoverDocuments(context);
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const envelope = await withStoreReadOnce(context, query, snapshot.documents);
+    const envelope = await withStoreReadOnce(context, query, snapshot.documents, snapshot.failures);
     const after = await discoverDocuments(context);
     if (snapshot.token === after.token) return { ...envelope, documentToken: snapshot.token };
     snapshot = after;
@@ -748,6 +812,7 @@ async function withStoreReadOnce<T>(
   context: StoreContext,
   query: StoreReadQuery<T>,
   documents: readonly DocumentSummary[],
+  documentFailures: readonly DocumentFailureRecord[],
 ): Promise<ReadEnvelope<T>> {
   const declared =
     typeof query === "object" &&
@@ -835,7 +900,14 @@ async function withStoreReadOnce<T>(
       const projection =
         query.needsProjection && executionHandle !== null ? readProjectionFor(executionHandle) : unobservedProjection();
 
-      const result = query.run({ context, documents, collaboration: collaborationHandle, remote: remoteView, execution: executionHandle });
+      const result = query.run({
+        context,
+        documents,
+        documentFailures,
+        collaboration: collaborationHandle,
+        remote: remoteView,
+        execution: executionHandle,
+      });
       const withGap: CollaborationObservation | null =
         collaboration !== null && result.collaborationGap !== undefined && collaboration.completeness !== "unavailable"
           ? { ...collaboration, completeness: "partial", code: result.collaborationGap }
@@ -2018,6 +2090,24 @@ function readTerminalState(db: StoreDb): { unregistered: TerminalUnregisteredDTO
   }
   return { unregistered, adopted };
 }
+/**
+ * see docs/specs/architecture/document-corpus.md - A detail view reports the document it
+ * addresses and nothing else: a sibling's unreadable document degrades only its own rows.
+ */
+function refuseAddressedDocument(
+  sources: StoreReadSources,
+  rootKind: DocumentRootKind,
+  id: string,
+): void {
+  const failure = sources.documentFailures.find((candidate) => candidate.rootKind === rootKind && candidate.addressedId === id);
+  if (failure === undefined) return;
+  throw new StoreReadError(
+    "store.read-corpus-unavailable",
+    `the ${failure.rootKind} document this record addresses could not be read ` +
+      `(${failure.path}: [${failure.code}] ${failure.message}). Fix that document and retry the read.`,
+  );
+}
+
 function readWorkflowList(
   sources: StoreReadSources,
   filters: DashboardFilters,
@@ -2060,6 +2150,8 @@ function readWorkflowDetail(sources: StoreReadSources, filters: DashboardFilters
   const generated = readGeneratedRows(db);
   const workflow = generated.workflows.find((row) => row.id === id);
   if (workflow === undefined) return null;
+  // The row's own document is the compass of an iteration workflow and the plan file of a plan one.
+  refuseAddressedDocument(sources, workflow.type === "iteration" ? "iterations" : "plans", id);
   const plans = generated.plans.filter((plan) => plan.workflow_id === id);
   return toWorkflowDTO(sources.context, workflow, plans, generated.leases, iterationDocuments(sources), planDocuments(sources), generated.planFiles);
 }
@@ -2240,6 +2332,7 @@ function readIterationList(sources: StoreReadSources, filters: DashboardFilters)
 function readIterationDetail(sources: StoreReadSources, filters: DashboardFilters): IterationDTO | null {
   const db = executionSource(sources);
   const iterationId = requireId(filters, "iteration-detail");
+  refuseAddressedDocument(sources, "iterations", iterationId);
   const generated = readGeneratedRows(db);
   const compassByIteration = compassesByIteration(generated);
   const document = iterationDocuments(sources).get(iterationId) ?? null;
