@@ -181,8 +181,39 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     prose: "Correct the audit run's inputs or output directory, then rerun the scan.",
   }),
   "persist.write": ({ details }) => ({
-    argv: [["mstar", "persist", "write", "--file", text(details?.path, "<absolute-path>"), "--kind", text(details?.kind, "<kind>")]],
-    prose: "Correct the persistence target the message names, then rerun the write.",
+    argv: [["mstar", "persist", "write", text(details?.kind, "review"), "--key", text(details?.key, "<key>"), "--input", text(details?.json, "<json>"), "--harness", text(details?.harness, "<harness>")]],
+    prose: "Correct the reported store or payload issue, then rerun the write.",
+  }),
+  "harness.paths": ({ details }) => ({
+    argv: [["mstar", "harness", "paths", text(details?.path, "<path>")]],
+    prose: "Point the resolution at a directory inside an existing harness, then rerun the same check.",
+  }),
+  "plan.run": ({ details }) => ({
+    argv: [[
+      "mstar", "plan", "run",
+      "--plan-file", text(details?.plan_file, "<plan-file>"),
+      "--branch-work", text(details?.branch_work, "feature/matrix"),
+      "--branch-base", text(details?.branch_base, "main"),
+      "--branch-target", text(details?.branch_target, "main"),
+      "--session-id", text(details?.session_id, "matrix-coordinator"),
+      "--operation", text(details?.operation, "plan-run-quality-retry"),
+      "--harness", text(details?.harness, "<harness>"),
+    ]],
+    prose: "Correct the reported plan violations, then retry the same plan run.",
+  }),
+  "workflow.resume-recover": ({ details }) => ({
+    argv: [[
+      "mstar", "workflow", "resume",
+      "--workflow", text(details?.workflow_id, "<workflow-id>"),
+      "--recover",
+      "--prior-session", text(details?.holder, "<holder-session-id>"),
+      "--reason", "<text>",
+      "--operation", "<operation-id>",
+      "--attestation", "<absolute-attestation.json>",
+      "--session-id", "<new-session-id>",
+      "--harness", text(details?.harness, "<harness>"),
+    ]],
+    prose: "Run the audited recover route with the stopped holder and its attestation, then continue under the recovered identity.",
   }),
   "pr.rerun": ({ details }) => ({
     argv: [["mstar", "pr", "merge-gate", "--pr", text(details?.pr, "<pr-number>")]],

@@ -45,6 +45,9 @@ export const RECOVERY_INTENTS = [
   "iteration.run",
   "issue-sync.resume",
   "sdd.context-repair",
+  "harness.paths",
+  "plan.run",
+  "workflow.resume-recover",
   "worktree.cleanup",
   "review.prepare",
 ] as const;
@@ -210,7 +213,28 @@ function sharedGuard(code: string, source: string, name: string, intent: Recover
  * refusal reports, so a drift on either side is visible in the source-literal
  * test, and each is driven by an offline fixture in the matrix.
  */
-const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [];
+const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
+  // The store is create-only; once it exists the lawful step is to inspect it,
+  // not to initialize or migrate it again.
+  // see packages/commands/src/families/store.ts (store init)
+  sharedGuard("store.already-exists", "packages/commands/src/families/store.ts", "store-exists", "input.correct"),
+  // Path resolution from outside any harness names the directory it searched;
+  // the repair is the same resolution pointed at the harness checkout.
+  // see packages/commands/src/families/local.ts (resolveHarnessPaths)
+  sharedGuard("path.harness-not-found", "packages/commands/src/families/local.ts", "harness-dir", "harness.paths"),
+  // A persisted document the contract refuses; the repair is the same write with
+  // the corrected payload.
+  // see packages/commands/src/families/persist.impl.ts (persist write)
+  sharedGuard("persist.write-refused", "packages/commands/src/families/persist.impl.ts", "persist-write", "persist.write"),
+  // A plan document the quality bar refuses; the repair is the corrected
+  // document retried through the same plan run.
+  // see packages/commands/src/families/execution-entries.ts (plan run)
+  sharedGuard("plan.run-quality", "packages/commands/src/families/execution-entries.ts", "plan-quality", "plan.run"),
+  // A caller that is not the running lifecycle's coordinator; the repair is the
+  // audited recover route with the stopped holder and its attestation.
+  // see packages/engine/src/application/execution-workflow.ts (workflow.resume)
+  sharedGuard("execution.session-unavailable", "packages/engine/src/application/execution-workflow.ts", "session-binding", "workflow.resume-recover"),
+];
 
 /*
  * The shared guards (#1080) are held OUT of the live table until each has a real

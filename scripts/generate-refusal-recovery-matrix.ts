@@ -79,12 +79,13 @@ function git(args: readonly string[], cwd: string): string {
 }
 
 /** One real CLI invocation against the fixture checkout; never this repo's store. */
-function cli(args: readonly string[], cwd: string): Envelope {
+function cli(args: readonly string[], cwd: string, extraEnv: Record<string, string> = {}): Envelope {
   try {
     // The fixture's own coordinator is the identity every published step runs
-    // under; a bare CLI call would be refused for holding none.
+    // under; a bare CLI call would be refused for holding none. A guard that is
+    // specifically about the caller identity passes its own session.
     const stdout = execFileSync(process.execPath, [CLI_ENTRY, ...args], {
-      cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: cliEnv({ MSTAR_HOST_SESSION_ID: COORDINATOR }),
+      cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: cliEnv({ MSTAR_HOST_SESSION_ID: COORDINATOR, ...extraEnv }),
     });
     return JSON.parse(stdout) as Envelope;
   } catch (error) {
@@ -281,6 +282,8 @@ type Observation = Readonly<{
   facts: Record<string, string>;
   /** True when the producing condition is gone after the registered steps ran. */
   cleared: () => boolean;
+  /** Identity a published step runs under, when the repair addresses the caller. */
+  env?: Record<string, string>;
 }>;
 
 type Driver = (state: Fixture) => Promise<Observation>;
@@ -444,6 +447,76 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
   // Each delivery row submits one malformed, unresolvable or red input, so the
   // code is reached deterministically on any POSIX runner.
   ...deliveryDrivers(),
+  "store.already-exists": {
+    "store-exists": async (state) => {
+      const carrier = cli(["store", "init", "--harness", state.harness], state.root);
+      return {
+        carrier, seen: carrier.code === "store.already-exists",
+        facts: { "<harness>": state.harness },
+        cleared: () => cli(["status", "validate", "--harness", state.harness], state.root).status === "ok",
+      };
+    },
+  },
+  "path.harness-not-found": {
+    "harness-dir": async (state) => {
+      const carrier = cli(["harness", "paths", state.scratch], state.root);
+      return {
+        carrier, seen: carrier.code === "path.harness-not-found",
+        facts: { "<path>": state.root },
+        cleared: () => cli(["harness", "paths", state.root], state.root).status === "ok",
+      };
+    },
+  },
+  "persist.write-refused": {
+    "persist-write": async (state) => {
+      const carrier = cli(["persist", "write", "review", "--key", "matrix-k", "--input", "{}", "--harness", state.harness], state.root);
+      const review = JSON.stringify({ schema: "mstar.review/v1", verdict: "ship it", summary_md: "Review summary.", findings: [] });
+      return {
+        carrier, seen: carrier.code === "persist.write-refused",
+        facts: { "<key>": "matrix-k", "<json>": review, "<harness>": state.harness },
+        cleared: () => cli(["persist", "get", "review", "--key", "matrix-k", "--validate", "--harness", state.harness], state.root).status === "ok",
+      };
+    },
+  },
+  "plan.run-quality": {
+    "plan-quality": async (state) => {
+      const planFile = join(state.harness, "plans", "plan-quality.md");
+      writeFileSync(planFile, planFrontMatter("plan-quality", "# Quality plan\n\nbody\n", { goal_contract: "" }));
+      const carrier = cli([
+        "plan", "run", "--plan-file", planFile,
+        "--branch-work", "feature/matrix", "--branch-base", "main", "--branch-target", "main",
+        "--session-id", COORDINATOR, "--operation", "matrix-quality-bad", "--harness", state.harness,
+      ], state.root);
+      // The operator corrects the reported violations, then the published argv
+      // retries the same plan run.
+      writeFileSync(planFile, planFrontMatter("plan-quality", "# Quality plan\n\nbody\n"));
+      return {
+        carrier, seen: carrier.code === "plan.run-quality",
+        facts: { "<plan-file>": planFile, "<harness>": state.harness },
+        cleared: () => cli(["plan", "status", "--workflow", "plan-quality", "--plan", "plan-quality", "--harness", state.harness], state.root).status === "ok",
+      };
+    },
+  },
+  "execution.session-unavailable": {
+    "session-binding": async (state) => {
+      const carrier = cli(["workflow", "resume", "--workflow", state.workflowId, "--harness", state.harness], state.root, { MSTAR_HOST_SESSION_ID: "matrix-intruder" });
+      const attestation = join(state.scratch, "recovery-attestation.json");
+      writeFileSync(attestation, JSON.stringify({
+        version: 1, attestedAt: "2026-12-01T00:00:00Z",
+        operator: { actor: "matrix-operator", authorizationRef: "matrix-recovery" },
+        consumers: [], stoppedSessions: [{ sessionId: COORDINATOR, host: "local", state: "stopped" }],
+      }));
+      return {
+        carrier, seen: carrier.code === "execution.session-unavailable",
+        facts: {
+          "<text>": "matrix recovery", "<operation-id>": "matrix-recover", "<absolute-attestation.json>": attestation,
+          "<new-session-id>": "matrix-recovered", "<harness>": state.harness,
+        },
+        env: { MSTAR_HOST_SESSION_ID: "matrix-recovered" },
+        cleared: () => cli(["plan", "status", "--workflow", state.workflowId, "--plan", PLAN_ID, "--harness", state.harness], state.root).status === "ok",
+      };
+    },
+  },
 };
 
 /**
@@ -529,7 +602,7 @@ async function runRow(code: string, producingState: string): Promise<MatrixRow> 
         continue;
       }
       // A published argv leads with `mstar`; the CLI entry takes the rest.
-      const answered = cli(filled.slice(1), state.root);
+      const answered = cli(filled.slice(1), state.root, observed.env);
       if (answered.status !== "ok") {
         return { code, producingState, registered: true, argv: argv.map((one) => one.join(" ")), executed, ok: false,
           detail: `step refused: ${filled.join(" ")} -> ${answered.code}: ${answered.message ?? ""}` };
