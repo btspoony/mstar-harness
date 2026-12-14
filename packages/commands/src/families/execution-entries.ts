@@ -5,7 +5,7 @@ import { z } from "zod";
 import { findingsCleanupGate } from "@mstar-harness/engine/collaboration";
 import { WORKFLOW_DELIVERY_KINDS, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { ExecutionIdentity, WorkflowSnapshot } from "@mstar-harness/engine/kernel";
-import { assertPlanAdmission, canonicalRegisteredPlanPath, decodeExecutionSessionRef, derivePlanRegistration, executionContextFor, isMissingPlanDocumentError, lookupRegistrationRetry, readRegistrationIntent, readExecutionAuthority, readExecutionCleanupState, readExecutionPlanAdmission, readExecutionState, readLatestTransitionReceipt, readOperationReceipt } from "@mstar-harness/engine/workflow";
+import { assertPlanAdmission, canonicalRegisteredPlanPath, decodeExecutionSessionRef, derivePlanRegistration, evaluatePostMergeCloseFromExecutionAuthority, executionContextFor, isMissingPlanDocumentError, lookupRegistrationRetry, readRegistrationIntent, readExecutionAuthority, readExecutionCleanupState, readExecutionPlanAdmission, readExecutionState, readLatestTransitionReceipt, readOperationReceipt } from "@mstar-harness/engine/workflow";
 import type { DerivedPlanRegistration, RegistrationRetryLookup } from "@mstar-harness/engine/workflow";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import { engineErrorFacts } from "./family-refusal.js";
@@ -168,6 +168,68 @@ function coordinationOf(workflow: Workflows[number], planId: string): Record<str
   return workflow.plans.find((row) => String(row.plan.id) === planId)?.coordination ?? undefined;
 }
 
+/** The repair each close-check violation code names; one argv per distinct cause. see packages/engine/src/domains/workflow/iteration.ts */
+function closeCheckNext(codes: readonly string[], workflow: string, scope: NavigationScope): string[][] | undefined {
+  const steps: string[][] = [];
+  const add = (argv: string[]): void => {
+    if (!steps.some((seen) => seen.join(" ") === argv.join(" "))) steps.push(argv);
+  };
+  for (const code of codes) {
+    if (code === "PHASE6_ROOT_ENTRY_PRESENT" || code === "PHASE6_NOT_TERMINAL") {
+      add(["mstar", "workflow", "close", "--workflow", workflow, "--reason", "<text>"]);
+    } else if (code === "PHASE6_DANGLING_LEASE") {
+      add(["mstar", "status", "validate"]);
+      add(["mstar", "workflow", "resume", "--workflow", workflow, "--recover", "--prior-session", "<holder>", "--reason", "<text>", "--attestation", "<absolute-json>", "--operation", "<id>"]);
+    } else if (code === "PHASE6_PLAN_ROW_NOT_DONE") {
+      add(["mstar", "plan", "status", "--workflow", workflow, "--plan", "<plan-id>"]);
+    } else if (code === "PHASE6_INVALID_ROOT" || code === "PHASE6_INVALID_SNAPSHOT") {
+      add(["mstar", "status", "validate"]);
+    }
+  }
+  return steps.length === 0 ? undefined : scopedNext(steps, scope);
+}
+
+/**
+ * The terminal-aware close-check verdict projected for `workflow status
+ * --close-check`: a clean gate rides the status data, and any violation is one
+ * `workflow.close-check-failed` refusal that retains every engine `PHASE6_*`
+ * code. The gate opens the store read-only; nothing here writes a row, a lease
+ * or a token.
+ * see packages/engine/src/domains/workflow/iteration.ts (evaluatePostMergeCloseFromExecutionAuthority)
+ */
+async function closeCheckVerdict(
+  id: string,
+  harnessDir: string,
+  workflow: string,
+  scope: NavigationScope,
+): Promise<{ closeCheck: { ok: true; violations: [] } } | CommandEnvelope<never>> {
+  let gate;
+  try {
+    gate = await evaluatePostMergeCloseFromExecutionAuthority({ harnessDir }, workflow);
+  } catch (error) {
+    // A non-ACTIVE or unreadable authority keeps the status read's own refusal.
+    return refused(id, "workflow.status-authority-unreadable", error instanceof Error ? error.message : String(error), "Correct the store or runtime condition with mstar status validate, then retry mstar workflow status --workflow <id> --close-check.");
+  }
+  if (gate.ok) return { closeCheck: { ok: true, violations: [] } };
+  const violations = gate.violations.map((entry) => ({
+    severity: entry.severity,
+    code: entry.code,
+    message: entry.message,
+    ...(entry.fix === undefined ? {} : { recovery: entry.fix }),
+  }));
+  const codes = [...new Set(violations.map((entry) => entry.code))];
+  return refusalEnvelope({
+    command: id,
+    status: "refused",
+    code: "workflow.close-check-failed",
+    exitCode: 1,
+    message: `post-merge close check failed for workflow ${workflow}: ${codes.join(", ")}`,
+    recovery: "Resolve every listed violation, then rerun mstar workflow status --workflow <workflow-id> --close-check.",
+    details: { workflow_id: workflow, violations },
+    next: closeCheckNext(codes, workflow, scope),
+  });
+}
+
 /** The terminal identity row an unregistered lifecycle still publishes in one authority read. see packages/engine/src/domains/workflow/execution-store.ts */
 function terminalOf(data: {
   terminalUnregistered?: ReadonlyArray<{ id: string; status: string }>;
@@ -250,6 +312,7 @@ const workflowStatusInput = z.object({
   workflow: z.string().min(1),
   plan: z.string().min(1).optional(),
   harness: z.string().optional(),
+  closeCheck: z.boolean().optional(),
 }).strict();
 
 const workflowResumeInput = z.object({
@@ -883,12 +946,15 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
       output: commandEnvelopeSchema,
       effects: ["read"],
       requirements: (["cli", "mcp"] as const).map((route) => ({ name: "workflow", ownership: "caller" as const, route, required: true })),
-      description: "Read one workflow's lifecycle, plan rows, coordinator and retained-note coverage plus the lawful next steps. Read-only and the one leaf-readable workflow action; it publishes no CAS token.",
+      description: "Read one workflow's lifecycle, plan rows, coordinator and retained-note coverage plus the lawful next steps. Read-only and the one leaf-readable workflow action; it publishes no CAS token. With --close-check it also reports the engine's terminal-aware post-merge close verdict, refusing workflow.close-check-failed with every PHASE6_* fact when the lifecycle cannot be closed.",
       async execute(raw, context) {
         const id = "workflow.status";
         const parsed = workflowStatusInput.safeParse(raw);
         if (!parsed.success) return usage(id, parsed.error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; "));
         const input = parsed.data;
+        // The close verdict is workflow-scoped, so a row selector is a usage error
+        // rather than a silently narrowed check.
+        if (input.closeCheck === true && input.plan !== undefined) return usage(id, "--close-check reads the whole workflow's close state: omit --plan");
         const resolved = await root(context, input.harness, id);
         if ("status" in resolved) return resolved;
         let state;
@@ -927,7 +993,16 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
               ...(terminal.status === "failed" || terminal.status === "stopped" ? [["mstar", "workflow", "resume", "--workflow", input.workflow, "--reason", "<text>"]] : []),
               ["mstar", "status", "validate"],
             ], scopeOf(context, input.harness));
-            return ok(id, { workflow: { id: terminal.id, status: terminal.status }, terminal: true, coordinator: null, plans: rows, coverage: null }, terminalNext);
+            const terminalCheck = input.closeCheck === true ? await closeCheckVerdict(id, resolved.root, input.workflow, scopeOf(context, input.harness)) : undefined;
+            if (terminalCheck !== undefined && "status" in terminalCheck) return terminalCheck;
+            return ok(id, {
+              workflow: { id: terminal.id, status: terminal.status },
+              terminal: true,
+              coordinator: null,
+              plans: rows,
+              coverage: null,
+              ...(terminalCheck === undefined ? {} : terminalCheck),
+            }, terminalNext);
           }
           return refused(id, "coordination.workflow-not-found", `workflow ${input.workflow} is not registered in this execution authority`, "Read the registered workflows with mstar status validate, then select one of them.", { workflow_id: input.workflow });
         }
@@ -942,6 +1017,8 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           return refused(id, "coordination.plan-not-found", `plan ${input.plan} is not a row of workflow ${input.workflow}`, "Read the workflow's rows with mstar workflow status --workflow <workflow-id>, or select the owning workflow.", { workflow_id: input.workflow, plan_id: input.plan });
         }
         const status = workflow.state.status;
+        const closeCheck = input.closeCheck === true ? await closeCheckVerdict(id, resolved.root, input.workflow, scopeOf(context, input.harness)) : undefined;
+        if (closeCheck !== undefined && "status" in closeCheck) return closeCheck;
         const next = scopedNext([
           ...(status === "running" ? [["mstar", "plan", "status", "--workflow", input.workflow, "--plan", input.plan ?? "<plan-id>"]] : []),
           ...(status === "paused" ? [["mstar", "workflow", "resume", "--workflow", input.workflow, "--reason", "<text>"]] : []),
@@ -955,6 +1032,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           plans: rows,
           coverage,
           terminal: false,
+          ...(closeCheck === undefined ? {} : closeCheck),
         }, next);
       },
     },

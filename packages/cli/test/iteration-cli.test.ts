@@ -241,6 +241,26 @@ describe("mstar iteration next — phase-transition evaluation", () => {
     });
   });
 
+  test("the retired phase selector and gate verb stay usage refusals while the live close probe is help-reachable", async () => {
+    await withFixtures((dir) => {
+      // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md -- the phase-6 projection is
+      // reached through `workflow status --close-check`; neither retired spelling is restored.
+      const phased = runCli(nextArgs(dir, ["--phase", "6"]));
+      expect(phased.exitCode).toBe(2);
+      expect(envelope(phased)).toMatchObject({ status: "usage", code: "command.invalid-input" });
+      expect(String(envelope(phased).message)).toContain("--phase");
+
+      const gated = runCli(["iteration", "gate", "--phase", "6", "--harness", dir]);
+      expect(gated.exitCode).toBe(2);
+      expect(envelope(gated)).toMatchObject({ status: "usage", code: "command.invalid-input" });
+      expect(String(envelope(gated).message)).toContain("gate");
+
+      const closeHelp = runCli(["workflow", "status", "--help"], { cwd: dir }).stdout;
+      expect(closeHelp).toContain("--close-check");
+      expect(closeHelp).not.toContain("--phase");
+    });
+  });
+
   test("compass-registered plan missing from the registered rows → phase-2-execute with entry violation", async () => {
     await withFixtures((dir) => {
       const result = runCli(nextArgs(dir));
