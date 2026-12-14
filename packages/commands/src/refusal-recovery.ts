@@ -216,6 +216,42 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     ]],
     prose: "Correct the reported plan violations, then retry the same plan run.",
   }),
+  "session.run-recover": ({ details }) => {
+    const workflow = text(details?.workflowId, "<workflow-id>");
+    const state = typeof details?.state === "string" ? details.state : undefined;
+    if (state === "foreign-holder" || state === "stale-epoch") {
+      // An occupied coordinator binding is recovered through the audited route
+      // with the stopped holder named; a plain resume never replaces a holder.
+      return {
+        argv: [[
+          "mstar", "workflow", "resume", "--workflow", workflow, "--recover",
+          "--prior-session", "<holder-session-id>", "--reason", "<text>",
+          "--operation", "<operation-id>", "--attestation", "<absolute-attestation.json>",
+          "--session-id", "<new-session-id>", "--harness", "<harness>",
+        ]],
+        prose: "Run the audited recovery with the stopped holder and its attestation, then launch under the recovered identity.",
+      };
+    }
+    if (state === "paused" || state === "failed" || state === "stopped" || state === "ownerless") {
+      return {
+        argv: [
+          ["mstar", "workflow", "resume", "--workflow", workflow, "--reason", "<text>", "--harness", "<harness>"],
+          ["mstar", "session", "run", "--workflow", workflow, "--role", "coordinator", "--session-id", "<new-session-id>", "--harness", "<harness>", "--", "<command>"],
+        ],
+        prose: "Bring the lifecycle back to running, then retry the launch under the coordinator identity.",
+      };
+    }
+    if (state === "completed") {
+      return {
+        argv: [["mstar", "workflow", "cleanup", "--workflow", workflow, "--reason", "<text>", "--harness", "<harness>"]],
+        prose: "A completed lifecycle is never reopened; retire its execution rows and register a new lifecycle for further work.",
+      };
+    }
+    return {
+      argv: [["mstar", "plan", "run", "--plan-file", "<plan-file>", "--session-id", "<new-session-id>", "--harness", "<harness>"]],
+      prose: "No lifecycle is registered for this id: launch under the workflow id first.",
+    };
+  },
   "workflow.resume-recover": ({ details }) => ({
     argv: [[
       "mstar", "workflow", "resume",

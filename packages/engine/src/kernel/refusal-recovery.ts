@@ -50,6 +50,7 @@ export const RECOVERY_INTENTS = [
   "harness.paths",
   "plan.run",
   "workflow.resume-recover",
+  "session.run-recover",
   "worktree.cleanup",
   "review.prepare",
 ] as const;
@@ -248,6 +249,10 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // delete against the resolved store.
   // see packages/commands/src/families/persist.impl.ts (persist delete)
   sharedGuard("persist.delete-refused", "packages/commands/src/families/persist.impl.ts", "persist-delete", "persist.delete"),
+  // The claimed identity is not the running lifecycle's live coordinator; the
+  // repair follows the observed state, so the intent branches on details.state.
+  // see packages/commands/src/families/session.ts (session run)
+  sharedGuard("session.run-unbound", "packages/commands/src/families/session.ts", "session-binding", "session.run-recover"),
 ];
 
 /*

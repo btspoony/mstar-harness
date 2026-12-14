@@ -542,6 +542,33 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       };
     },
   },
+  "session.run-unbound": {
+    "session-binding": async (state) => {
+      const carrier = cli(
+        ["session", "run", "--workflow", state.workflowId, "--role", "coordinator", "--session-id", "matrix-intruder", "--harness", state.harness, "--", "echo", "hi"],
+        state.root, { MSTAR_HOST_SESSION_ID: "matrix-intruder" },
+      );
+      const attestation = join(state.scratch, "session-recovery-attestation.json");
+      writeFileSync(attestation, JSON.stringify({
+        version: 1, attestedAt: "2026-12-01T00:00:00Z",
+        operator: { actor: "matrix-operator", authorizationRef: "matrix-recovery" },
+        consumers: [], stoppedSessions: [{ sessionId: COORDINATOR, host: "local", state: "stopped" }],
+      }));
+      return {
+        carrier, seen: carrier.code === "session.run-unbound" && carrier.details?.state === "foreign-holder",
+        facts: {
+          "<workflow-id>": state.workflowId, "<holder-session-id>": COORDINATOR, "<text>": "matrix recovery",
+          "<operation-id>": "matrix-session-recover", "<absolute-attestation.json>": attestation,
+          "<new-session-id>": "matrix-recovered", "<harness>": state.harness,
+        },
+        env: { MSTAR_HOST_SESSION_ID: "matrix-recovered" },
+        cleared: () => cli(
+          ["session", "run", "--workflow", state.workflowId, "--role", "coordinator", "--session-id", "matrix-recovered", "--harness", state.harness, "--", "true"],
+          state.root, { MSTAR_HOST_SESSION_ID: "matrix-recovered" },
+        ).status === "ok",
+      };
+    },
+  },
   "execution.session-unavailable": {
     "session-binding": async (state) => {
       const carrier = cli(["workflow", "resume", "--workflow", state.workflowId, "--harness", state.harness], state.root, { MSTAR_HOST_SESSION_ID: "matrix-intruder" });
