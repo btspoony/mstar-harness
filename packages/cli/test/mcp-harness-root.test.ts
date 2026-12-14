@@ -285,10 +285,11 @@ async function plainForeignCwd(): Promise<{ cwd: string }> {
  * decide its root admission, and the catalogue-wide admission sweeps below
  * drive ids from both profiles (`design-md.validate`, `skill.lint`,
  * `plugin.validate`, `status.tech-debt`, `roles.validate`). Which profile
- * publishes what is `test/mcp-transport.test.ts`'s subject, not this suite's.
- * The two executing-unit ids the corrected membership keeps on `runtime`
- * (`status.validate`, `lint`) are exercised on the default server by the
- * "executing-unit ids" case below.
+ * publishes what is `packages/cli/test/mcp-transport.test.ts`'s subject, not
+ * this suite's. The two executing-unit ids the corrected membership keeps on
+ * `runtime` (`status.validate`, `lint`) are exercised on the default server by
+ * the "executing-unit ids" case below.
+ * see packages/commands/src/tool-profiles.ts (MAINTENANCE_TOOL_PROFILE)
  */
 async function callRawTool(
   resolver: ResolveContext,

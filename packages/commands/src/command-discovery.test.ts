@@ -62,6 +62,7 @@ async function usageMessage(envelope: CommandEnvelope): Promise<string> {
  * The selection the schema command returns, read from the production union so a
  * newly published selection fact (the maintenance `profile`, a transport) is a
  * type error here instead of a stale local copy the tests silently outlive.
+ * see packages/commands/src/families/schema.ts (CommandSchemaSelection)
  */
 type SchemaCommandData = CommandSchemaSelection;
 
@@ -312,8 +313,8 @@ test("profile availability metadata marks maintenance ids on family and leaf sel
     "status.tech-debt": "full",
   });
 
-  // Runtime ids and CLI-only ids carry no profile fact: they are published on
-  // the default connection, and a CLI-only id names its own transport.
+  // see packages/commands/src/tool-profiles.ts (RUNTIME_TOOL_PROFILE) — runtime
+  // ids carry no profile fact, and a CLI-only id names its own transport.
   const runtime = await executeCommand("schema", { command: "plan.prepare" }, context());
   expect(await okData(runtime)).not.toHaveProperty("profile");
   expect(await okData(runtime)).not.toHaveProperty("transport");

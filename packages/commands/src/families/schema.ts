@@ -83,7 +83,7 @@ export type CommandFamilyMember = Readonly<{
   id: string;
   description: string;
   transport?: "cli";
-  /** Published only on the maintenance profile (`mstar mcp --profile full`). */
+  /** see packages/commands/src/tool-profiles.ts (MAINTENANCE_TOOL_PROFILE) — published only on the maintenance profile (`mstar mcp --profile full`). */
   profile?: "full";
 }>;
 

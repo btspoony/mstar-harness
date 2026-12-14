@@ -45,6 +45,7 @@ async function withClient(
  * The real serving path (`serveMcpStdioOver`: real command catalog → profile
  * selection → folded registration → SDK transport) as a client sees it. The
  * profile is a LAUNCH fact, so every case here starts a fresh connection.
+ * see packages/cli/src/mcp/stdio.ts (serveMcpStdioOver)
  */
 async function withServedProfile(
   profile: ToolProfile | undefined,
@@ -66,7 +67,6 @@ async function withServedProfile(
   }
 }
 
-/** Every published action of one family tool, as `tools/list` states it. */
 function publishedActions(tools: readonly { name: string; inputSchema: { properties?: unknown } }[], toolName: string): readonly string[] {
   const tool = tools.find((entry) => entry.name === toolName);
   if (tool === undefined) throw new Error(`unpublished family tool: ${toolName}`);
@@ -78,7 +78,7 @@ function publishedActions(tools: readonly { name: string; inputSchema: { propert
   return Array.isArray(values) ? values.filter((value): value is string => typeof value === "string") : [];
 }
 
-/** The maintenance commands a runtime connection must withhold, by family tool. */
+/** see packages/commands/src/tool-profiles.ts (MAINTENANCE_TOOL_PROFILE) — the commands a runtime connection withholds, by family tool. */
 function withheldByFamily(): Map<string, string[]> {
   const withheld = new Map<string, string[]>();
   for (const definition of getCommandDefinitions()) {
@@ -457,6 +457,7 @@ generated_at: 2026-01-02
       // all, and every other family still is — the tool list is exactly the
       // families that keep at least one executing action. `mstar_status` and
       // `mstar_lint` survive on their runtime members.
+      // see packages/commands/src/tool-profiles.ts (MAINTENANCE_TOOL_PROFILE)
       const surviving = [...allActions.keys()].filter((tool) => (withheld.get(tool) ?? []).length < allActions.get(tool)!.length);
       expect([...names].sort()).toEqual(surviving.sort());
       for (const tool of ["mstar_issue_sync", "mstar_planboard", "mstar_plugin", "mstar_skill", "mstar_design_md"]) {
@@ -467,10 +468,10 @@ generated_at: 2026-01-02
       }
       // CLI-only actions stay published on the runtime profile: their refusal
       // is the named CLI route, not a vanishing tool.
+      // see packages/commands/src/cli-only.ts (CLI_ONLY_COMMANDS)
       const store = getCommandDefinitions().filter((entry) => isCliOnlyCommand(entry.id));
       expect(store.length).toBeGreaterThan(0);
       expect(publishedActions(tools, familyToolName("store"))).toEqual(store.map((entry) => entry.id.slice(entry.id.indexOf(".") + 1)));
-      // Discovery and every executing family the runtime inventory names.
       for (const id of RUNTIME_TOOL_PROFILE) {
         const tool = familyToolName(familyOf(getCommandDefinitions().find((entry) => entry.id === id)!));
         expect([id, publishedActions(tools, tool).includes(id.slice(id.indexOf(".") + 1))]).toEqual([id, true]);
@@ -498,6 +499,7 @@ generated_at: 2026-01-02
   // `harness` is supplied because an unpinned connection publishes it as a
   // required field: the hidden-action answer must be the profile refusal, not a
   // missing-selector admission complaint.
+  // see packages/cli/src/mcp/register.ts (hiddenActionRefusal)
   test.each([
     ["mstar_roles", "roles", "validate"],
     ["mstar_status", "status", "findings-cleanup"],
@@ -511,12 +513,9 @@ generated_at: 2026-01-02
         expect(refused).toMatchObject({ command: id, status: "refused", code: `${id}.profile-hidden`, exitCode: 1 });
         expect(String(refused.details?.recovery)).toContain("mstar mcp --profile full");
         expect(refused.message).toContain("full MCP tool profile");
-        // The refusal is the profile's, not the CLI-only boundary's or a typo's.
         expect(refused.message).not.toContain("CLI-only");
         expect(refused.details?.helpRoute).toBe(`mstar schema --command ${id}`);
       });
-      // The sibling runtime action of the surviving tool is still published and
-      // still answers: the hidden-action refusal does not turn the tool off.
       await withServedProfile(undefined, async (client) => {
         const { tools } = await client.listTools();
         expect(publishedActions(tools, tool)).toContain(family === "roles" ? "direct" : "validate");
@@ -535,6 +534,7 @@ generated_at: 2026-01-02
       // The SDK rejects the unregistered name itself, so the client throws the
       // protocol error rather than returning a tool result: no `profile-hidden`
       // envelope exists for a family that publishes no tool.
+      // see packages/cli/src/mcp/correction.ts (withToolCorrection)
       const unknown = await client.callTool({ name: "mstar_planboard", arguments: { action: "check" } })
         .then(() => null, (error: unknown) => error);
       expect(unknown).toBeInstanceOf(Error);
@@ -567,16 +567,17 @@ generated_at: 2026-01-02
     // A real main worktree whose `.mstar` is a valid per-call selector: the
     // leaf-seat refusal lands after root admission, so the profile must not
     // change any of these three answers.
+    // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
     const checkout = mkdtempSync(join(tmpdir(), "mstar-profile-seat-"));
     execFileSync("git", ["init", "-q", "-b", "main"], { cwd: checkout });
     const harness = join(checkout, ".mstar");
     mkdirSync(harness, { recursive: true });
     const cases = [
-      // A caller-declared identity on a connection that never published one.
+      // see docs/adr/implemented/architecture/2026-10-19-dsh-native-identity-channels.md — a caller-declared sessionId is refused on a connection that never opted in.
       { code: "mcp.caller-identity-unavailable", seat: undefined, tool: "mstar_plan", args: { action: "progress", sessionId: "forged-session" } },
-      // A root selector that is not the fixed absolute `<main worktree>/.mstar`.
+      // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — a relative selector is refused.
       { code: "mcp.control-root-unresolved", seat: undefined, tool: "mstar_issue", args: { action: "list", harness: "relative/.mstar" } },
-      // A coordinator-seat command on a `--seat leaf` connection.
+      // see docs/specs/architecture/object-first-command-surface.md (Seats and identity) and packages/commands/src/coordinator-seat.ts — `plan done` is coordinator-only, so a `--seat leaf` connection refuses it.
       { code: "plan.done.leaf-seat", seat: "leaf" as const, tool: "mstar_plan", args: { action: "done", plan: "p", file: "/dev/null", harness } },
     ] as const;
     const collect = async (profile: ToolProfile | undefined) => {

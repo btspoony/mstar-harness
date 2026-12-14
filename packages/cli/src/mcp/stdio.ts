@@ -314,8 +314,9 @@ export async function serveMcpStdioOver(transport: Transport, options: McpStdioO
   // see packages/commands/src/lazy.ts (loadAllCommandDefinitions): the connection
   // publishes every command, so the canonical catalogue loads here
   const definitions = await loadAllCommandDefinitions();
-  // Selection is the SERVER's: the whole catalog loads here and the profile
-  // decides what this connection publishes, before any descriptor exists.
+  // see packages/commands/src/tool-profiles.ts (selectToolProfile) — selection is
+  // the SERVER's: the whole catalog loads here and the profile decides what this
+  // connection publishes, before any descriptor exists.
   return serveStdio(() => createMcpServer(createContextResolver(options), definitions, (names) => {
     for (const name of names) catalog.add(name);
   }, options.seat, options.profile), { legacy: "serve", transport: corrected });
