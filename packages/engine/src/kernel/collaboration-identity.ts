@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, type Stats } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { exitStatusOf, gitProbeTimeoutMs, mainWorktreeRoot } from "./git-probe.js";
 import { COLLABORATION_SECTION, MSTARC_FILE, parseMstarc } from "./mstarc.js";
-import type { StoreContext } from "./contracts.js";
+import { nowRfc3339, type StoreContext, type StoreDb } from "./contracts.js";
+import { busyTimeoutMs, connect, syncDirectoryEntry, tableNamesOn } from "./store-db.js";
 
 export type CollaborationMode = "local" | "mirror" | "remote";
 
@@ -86,18 +87,21 @@ export type CollaborationIdentityCode =
   | "collaboration.mode-required"
   | "collaboration.mode-invalid"
   | "collaboration.stale-binding"
+  | "collaboration.withdrawal-refused"
   | "remote.selector-unavailable";
 
 /** Named refusal: a stable code plus the exact supported recovery. */
 export class CollaborationIdentityError extends Error {
   readonly code: CollaborationIdentityCode;
   readonly recovery: string | undefined;
+  readonly details: Record<string, unknown> | undefined;
 
-  constructor(code: CollaborationIdentityCode, message: string, recovery?: string) {
+  constructor(code: CollaborationIdentityCode, message: string, recovery?: string, details?: Record<string, unknown>) {
     super(`[${code}] ${message}`);
     this.name = "CollaborationIdentityError";
     this.code = code;
     this.recovery = recovery;
+    this.details = details;
   }
 }
 
@@ -272,7 +276,8 @@ function selectorStale(cause: string, recovery?: string): never {
 const SELECTOR_OBSERVED_ABSENT_RECOVERY =
   `Re-publish the reviewed ${AUTHORITY_REF} at the canonical origin, then re-run; this checkout keeps the observation ` +
   `it recorded, so a mode change alone does not clear the fence and the reviewed and observe verbs cannot bind a ref ` +
-  `the origin does not publish`;
+  `the origin does not publish; when the canonical origin genuinely no longer publishes it, clear that observation ` +
+  `deliberately with mstar store collaboration withdraw --harness <abs> --operator <name> --reason <text> --out <abs>`;
 
 const SELECTOR_BINDING_ABSENT_RECOVERY =
   `Re-publish the reviewed ${AUTHORITY_REF} at the canonical origin, then re-run; this checkout's recorded remote ` +
@@ -569,6 +574,336 @@ function assertSelectorNotGone(context: StoreContext, repoKey: string, unseen: "
       unseen === "absent" ? SELECTOR_BINDING_ABSENT_RECOVERY : SELECTOR_BINDING_UNAVAILABLE_RECOVERY,
     );
   }
+}
+
+/** note: One explicit withdrawal: what this checkout held, what it proved about the origin, and what it removed. */
+export type SelectorWithdrawalReceipt = Readonly<{
+  version: 1;
+  kind: "collaboration-selector-withdrawal";
+  repoKey: string;
+  operator: string;
+  reason: string;
+  recordedAt: string;
+  origin: Readonly<{ authorityRef: string; state: "absent" }>;
+  observation: Readonly<{
+    state: "withdrawn" | "absent";
+    selectorCommit: string | null;
+    generation: number | null;
+  }>;
+  binding: Readonly<{
+    state: "retired" | "absent" | "retained";
+    storeId: string | null;
+    epoch: number | null;
+    selectorCommit: string | null;
+    generation: number | null;
+  }>;
+  outbox: Readonly<{ unsettledIntents: number; proof: "zero-unsettled" | "no-remote-binding" }>;
+  /** note: The files this receipt retires, named BEFORE the first removal: the record outlives them. */
+  removes: readonly string[];
+}>;
+
+function withdrawalRefused(cause: string, recovery: string, details?: Record<string, unknown>): never {
+  throw new CollaborationIdentityError("collaboration.withdrawal-refused", cause, recovery, details);
+}
+
+/**
+ * note: Rows this withdrawal must not delete evidence for. The settle rule is the cache's own
+ * (`packages/engine/src/kernel/collaboration-store.ts` `conflictRepairSettled`), restated here
+ * because the cache module already imports this one and a second import edge would cycle.
+ */
+type OutboxRow = Readonly<{
+  operation_id: string;
+  generation: unknown;
+  project_key: unknown;
+  state: string;
+  resolved_by: string | null;
+  resolves?: string | null;
+}>;
+
+function unsettledOutboxIntents(db: StoreDb): number {
+  const tables = tableNamesOn(db);
+  if (!tables.has("remote_outbox")) return 0;
+  const receipts = tables.has("remote_outbox_receipts");
+  const hasConfirmedReceipt = (id: string): boolean =>
+    receipts &&
+    db
+      .prepare("select 1 as found from remote_outbox_receipts where operation_id = ? and outcome = 'confirmed' limit 1")
+      .get(id) !== undefined;
+  const hopOf = (id: string): OutboxRow | undefined =>
+    db
+      .prepare(
+        "select operation_id, generation, project_key, state, resolved_by, resolves from remote_outbox where operation_id = ?",
+      )
+      .get(id) as OutboxRow | undefined;
+  const settledConflict = (conflict: OutboxRow): boolean => {
+    // The cache's settle rule: a resolvedBy chain reaching a confirmed repair that HOLDS its receipt.
+    if (conflict.state !== "conflict" || !receipts) return false;
+    const visited = new Set<string>();
+    let parent = conflict;
+    let cursor = conflict.resolved_by;
+    while (cursor !== null && !visited.has(cursor)) {
+      visited.add(cursor);
+      const hop = hopOf(cursor);
+      if (
+        hop === undefined ||
+        hop.resolves !== parent.operation_id ||
+        hop.generation !== parent.generation ||
+        hop.project_key !== parent.project_key
+      ) {
+        return false;
+      }
+      if (hop.state === "confirmed") return hasConfirmedReceipt(cursor);
+      if (hop.state !== "conflict") return false;
+      parent = hop;
+      cursor = hop.resolved_by;
+    }
+    return false;
+  };
+  const rows = db
+    .prepare(
+      "select operation_id, generation, project_key, state, resolved_by from remote_outbox " +
+        "where state not in ('confirmed','abandoned')",
+    )
+    .all() as OutboxRow[];
+  return rows.filter((row) => !settledConflict(row)).length;
+}
+
+type RecordedBinding = Readonly<{
+  version: number;
+  storeId: string;
+  epoch: number;
+  selectorCommit: string | null;
+  generation: number | null;
+}>;
+
+function recordedBinding(context: StoreContext): RecordedBinding | null {
+  const path = join(context.harnessDir, COLLABORATION_BINDING_FILE);
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    const code = error !== null && typeof error === "object" && "code" in error ? String(error.code) : "";
+    if (code === "ENOENT") return null;
+    withdrawalRefused(
+      `The collaboration binding at ${path} cannot be read (${code || "unknown"}), so this withdrawal cannot prove it is not a remote binding`,
+      "Repair or move the named binding file aside, then re-run the same store collaboration withdraw command",
+    );
+  }
+  let body: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    body = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    body = {};
+  }
+  const version = body.version;
+  const storeId = body.storeId;
+  const epoch = body.epoch;
+  if (
+    (version !== 2 && version !== 3) ||
+    typeof storeId !== "string" ||
+    typeof epoch !== "number" ||
+    !Number.isSafeInteger(epoch) ||
+    epoch < 1
+  ) {
+    withdrawalRefused(
+      `The collaboration binding at ${path} is malformed, so this withdrawal cannot prove it is not a remote binding`,
+      "Repair the binding with the supported authority verb, or move it aside, then re-run the same store collaboration withdraw command",
+    );
+  }
+  return {
+    version,
+    storeId,
+    epoch,
+    selectorCommit: typeof body.selectorCommit === "string" ? body.selectorCommit : null,
+    generation: typeof body.generation === "number" && Number.isSafeInteger(body.generation) ? body.generation : null,
+  };
+}
+
+/** A verified remote cache holding zero unsettled intents, or the refusal naming what blocks the proof. */
+async function assertRemoteCacheSettled(
+  repoKey: string,
+  binding: RecordedBinding,
+  options: { userHome?: string },
+): Promise<number> {
+  const dbPath = collaborationLocationOfRepoKey(repoKey, "remote", options).dbPath;
+  if (!existsSync(dbPath)) {
+    withdrawalRefused(
+      `This checkout holds a v3 remote binding for store ${binding.storeId} epoch ${String(binding.epoch)}, but its cache ` +
+        `at ${dbPath} is absent, so zero unsettled outbox intents cannot be proven`,
+      "Restore the cache this checkout's binding names, or settle and retain it as evidence, then re-run the same store collaboration withdraw command",
+    );
+  }
+  let db: StoreDb;
+  try {
+    db = await connect(dbPath, "read", busyTimeoutMs(), { noCreate: true });
+  } catch (error) {
+    withdrawalRefused(
+      `The remote cache at ${dbPath} cannot be read (${error instanceof Error ? error.message : String(error)}), so zero ` +
+        `unsettled outbox intents cannot be proven`,
+      "Resolve the named condition on the cache file, then re-run the same store collaboration withdraw command",
+    );
+  }
+  try {
+    const meta = db
+      .prepare("select repository_key, mode, store_id, authority_epoch, authority_state from collaboration_meta where id = 1")
+      .get() as
+      | { repository_key?: unknown; mode?: unknown; store_id?: unknown; authority_epoch?: unknown; authority_state?: unknown }
+      | undefined;
+    if (
+      meta === undefined ||
+      meta.repository_key !== repoKey ||
+      meta.mode !== "remote" ||
+      meta.authority_state !== "active" ||
+      meta.store_id !== binding.storeId ||
+      meta.authority_epoch !== binding.epoch
+    ) {
+      withdrawalRefused(
+        `The cache at ${dbPath} is not the ACTIVE remote lane this checkout's binding names ` +
+          `(${repoKey}, store ${binding.storeId} epoch ${String(binding.epoch)}); its bytes are not this checkout's to retire`,
+        "Re-bind this checkout with the reviewed remote bind, or restore the cache its binding names, then re-run the same store collaboration withdraw command",
+      );
+    }
+    return unsettledOutboxIntents(db);
+  } finally {
+    db.close();
+  }
+}
+
+/** Publish the receipt create-only: an existing file is never replaced, so one withdrawal keeps one record. */
+function publishWithdrawalReceipt(out: string, receipt: SelectorWithdrawalReceipt): void {
+  const target = resolve(out);
+  const dir = dirname(target);
+  const tmp = join(dir, `.${basename(target)}.${process.pid}.${randomUUID()}.tmp`);
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(tmp, `${JSON.stringify(receipt, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+    syncDirectoryEntry(dir);
+    linkSync(tmp, target);
+    syncDirectoryEntry(dir);
+  } catch (error) {
+    const code = error !== null && typeof error === "object" && "code" in error ? String(error.code) : "";
+    withdrawalRefused(
+      code === "EEXIST"
+        ? `A file already exists at ${target}; a withdrawal receipt is create-only and never overwrites an existing file. Nothing was removed`
+        : `The withdrawal receipt could not be published at ${target} (${error instanceof Error ? error.message : String(error)}). Nothing was removed`,
+      "Choose a new absolute --out path and re-run the same store collaboration withdraw command",
+    );
+  } finally {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+    }
+  }
+}
+
+/**
+ * invariant: The one supported exit from a selector observation this checkout can no longer confirm.
+ * A withdrawal is admitted only when the canonical origin is reachable and publishes no
+ * `AUTHORITY_REF`, the recorded observation belongs to this repository, and any v3 remote binding
+ * rests on a cache with zero unsettled outbox intents. The receipt publishes create-only BEFORE the
+ * first removal, so the evidence outlives the files it describes; every unprovable state refuses.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
+export async function clearSelectorObservation(
+  context: StoreContext,
+  request: Readonly<{ operator: string; reason: string; out: string }>,
+): Promise<SelectorWithdrawalReceipt> {
+  const operator = request.operator.trim();
+  const reason = request.reason.trim();
+  if (operator === "" || reason === "") {
+    withdrawalRefused(
+      "A withdrawal records who performed it and why, so --operator and --reason are both required",
+      "Re-run the same store collaboration withdraw command with --operator <name> and --reason <text>",
+    );
+  }
+  const mainRoot = mainWorktreeRoot(context.checkoutRoot ?? context.harnessDir);
+  if (mainRoot === null) unresolved("Git could not name the main checkout that owns this harness");
+  const identity = canonicalIdentity(mainRoot, readConfig(mainRoot).repoId);
+  if (identity.origin === null) {
+    withdrawalRefused(
+      "This repository has no origin remote, so no canonical origin can be confirmed to publish no selector",
+      "Add the canonical origin remote this repository left, then re-run the same store collaboration withdraw command",
+    );
+  }
+  const lookup = lookupSelector(mainRoot);
+  if (lookup.state === "found") {
+    withdrawalRefused(
+      `The canonical origin still publishes ${AUTHORITY_REF} at ${lookup.commit}, so no observation of this repository is ` +
+        `confirmed absent and nothing was withdrawn`,
+      `Keep operating under the published selector and re-run; publish the reviewed ${AUTHORITY_REF} only when the origin genuinely publishes none`,
+    );
+  }
+  if (lookup.state === "unavailable") {
+    withdrawalRefused(
+      `${lookup.cause}, so an outage was never read as a withdrawal and nothing was withdrawn`,
+      "Restore Git access to the canonical origin, confirm it publishes no such ref, then re-run the same store collaboration withdraw command",
+    );
+  }
+  const seen = observedSelector(context);
+  if (seen !== null && seen.repoKey !== identity.repoKey) {
+    withdrawalRefused(
+      `The selector observation beside this harness belongs to repository ${seen.repoKey}, not ${identity.repoKey}, so it ` +
+        `is not this checkout's evidence to withdraw`,
+      "Inspect mstar harness paths and withdraw the observation under the checkout that recorded it; nothing was modified",
+    );
+  }
+  const binding = recordedBinding(context);
+  const unsettled = binding !== null && binding.version === 3 ? await assertRemoteCacheSettled(identity.repoKey, binding, {}) : 0;
+  if (unsettled > 0) {
+    withdrawalRefused(
+      `This checkout's remote cache still holds ${String(unsettled)} unsettled outbox intent(s); an intent may already ` +
+        `have taken effect at the provider, so neither the binding nor its cached evidence is retired and nothing was withdrawn`,
+      "Settle every unsettled intent through the outbox verbs its own state line names, then re-run the same store collaboration withdraw command",
+      { unsettledCount: unsettled },
+    );
+  }
+  const receipt: SelectorWithdrawalReceipt = {
+    version: 1,
+    kind: "collaboration-selector-withdrawal",
+    repoKey: identity.repoKey,
+    operator,
+    reason,
+    recordedAt: nowRfc3339(),
+    origin: { authorityRef: AUTHORITY_REF, state: "absent" },
+    observation: {
+      state: seen === null ? "absent" : "withdrawn",
+      selectorCommit: seen === null ? null : seen.selectorCommit,
+      generation: seen === null ? null : (seen.generation ?? null),
+    },
+    binding:
+      binding === null
+        ? { state: "absent", storeId: null, epoch: null, selectorCommit: null, generation: null }
+        : {
+            state: binding.version === 3 ? "retired" : "retained",
+            storeId: binding.storeId,
+            epoch: binding.epoch,
+            selectorCommit: binding.selectorCommit,
+            generation: binding.generation,
+          },
+    outbox: { unsettledIntents: unsettled, proof: binding === null || binding.version !== 3 ? "no-remote-binding" : "zero-unsettled" },
+    removes: [
+      ...(seen === null ? [] : [join(context.harnessDir, SELECTOR_OBSERVATION_FILE)]),
+      ...(binding !== null && binding.version === 3 ? [join(context.harnessDir, COLLABORATION_BINDING_FILE)] : []),
+    ],
+  };
+  // why: the receipt lands first, so the evidence outlives the files it names; a removal failure
+  // then refuses naming a record that already exists rather than leaving an unrecorded change.
+  publishWithdrawalReceipt(request.out, receipt);
+  for (const path of receipt.removes) {
+    try {
+      rmSync(path);
+    } catch (error) {
+      if ((error !== null && typeof error === "object" && "code" in error ? String(error.code) : "") === "ENOENT") continue;
+      withdrawalRefused(
+        `The withdrawal receipt is published at ${resolve(request.out)}, but ${path} could not be removed ` +
+          `(${error instanceof Error ? error.message : String(error)})`,
+        "Resolve the named filesystem condition, then re-run the same store collaboration withdraw command with a new --out path",
+      );
+    }
+  }
+  if (receipt.removes.length > 0) syncDirectoryEntry(context.harnessDir);
+  return receipt;
 }
 
 /**

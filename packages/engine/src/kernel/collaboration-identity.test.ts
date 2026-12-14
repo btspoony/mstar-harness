@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import {
   assertSelectionUnchanged,
+  clearSelectorObservation,
   collaborationLocationOfRepoKey,
   CollaborationIdentityError,
   resolveCollaborationLocation,
@@ -14,8 +15,10 @@ import {
 import {
   assertControlCheckoutScope,
   initializeCollaborationStore,
+  initializeRemoteCacheStore,
   openCollaborationStore,
   readCollaborationBinding,
+  writeRemoteCollaborationBinding,
   withCollaborationWrite,
 } from "./collaboration-store.js";
 import { parseMstarc } from "./mstarc.js";
@@ -1004,5 +1007,210 @@ describe("remote selector resolution", () => {
 
     expect(resolveAt(remoteRepo(fetchOrigin.bare, "local")).mode).toBe("local");
     expect(resolveAt(remoteRepo(payloadOrigin.bare, "mirror")).mode).toBe("mirror");
+  });
+});
+
+function withdrawalOut(root: string, name = "withdrawal.json"): string {
+  return join(root, name);
+}
+
+function withdrawAt(root: string, out = withdrawalOut(root)) {
+  return clearSelectorObservation(contextAt(root), { operator: "ops-engineer", reason: "repository left remote collaboration", out });
+}
+
+function readReceipt(out: string): Record<string, unknown> {
+  return JSON.parse(readFileSync(out, "utf8")) as Record<string, unknown>;
+}
+
+/** A remote checkout whose cache and v3 binding exist, with the selector then deleted from the origin. */
+async function withdrawnRemoteCheckout(bare: string, generation = 2): Promise<string> {
+  const repo = remoteRepo(bare);
+  const location = collaborationLocationOfRepoKey(CANONICAL_REPO_KEY, "remote", { userHome: HOME });
+  const authority = await initializeRemoteCacheStore(location);
+  activateStaged(location.dbPath);
+  writeRemoteCollaborationBinding(contextAt(repo), {
+    repoKey: CANONICAL_REPO_KEY,
+    selectorCommit: "c".repeat(40),
+    generation,
+    storeId: authority.storeId,
+    epoch: authority.epoch,
+  });
+  return repo;
+}
+
+describe("selector observation withdrawal", () => {
+  test("a confirmed-absent origin withdraws the recorded observation and permits local resolution", async () => {
+    const origin = makeSelectorOrigin();
+    const commit = origin.publish(selectorPayload({ mode: "local", projects: [], generation: 3 }));
+    const repo = remoteRepo(origin.bare, "local");
+    expect(resolveAt(repo).mode).toBe("local");
+    const observation = join(repo, ".mstar", "collaboration-selector-observation.json");
+    expect(existsSync(observation)).toBe(true);
+    git(origin.bare, "update-ref", "-d", SELECTOR_REF);
+    expect(refusal(() => resolveAt(repo)).code).toBe("collaboration.stale-binding");
+
+    const out = withdrawalOut(repo);
+    const receipt = await withdrawAt(repo, out);
+    expect(receipt).toMatchObject({
+      version: 1,
+      kind: "collaboration-selector-withdrawal",
+      repoKey: CANONICAL_REPO_KEY,
+      operator: "ops-engineer",
+      reason: "repository left remote collaboration",
+      origin: { authorityRef: SELECTOR_REF, state: "absent" },
+      observation: { state: "withdrawn", selectorCommit: commit, generation: 3 },
+      binding: { state: "absent" },
+      outbox: { unsettledIntents: 0, proof: "no-remote-binding" },
+      removes: [observation],
+    });
+    expect(existsSync(observation)).toBe(false);
+    expect(readReceipt(out)).toMatchObject({ observation: { state: "withdrawn", selectorCommit: commit } });
+    expect(resolveAt(repo).mode).toBe("local");
+  });
+
+  test("an already-absent observation reports idempotently and removes nothing", async () => {
+    const origin = makeSelectorOrigin();
+    const repo = remoteRepo(origin.bare, "local");
+    const out = withdrawalOut(repo);
+    const receipt = await withdrawAt(repo, out);
+    expect(receipt.observation).toEqual({ state: "absent", selectorCommit: null, generation: null });
+    expect(receipt.removes).toEqual([]);
+    expect(readReceipt(out)).toMatchObject({ observation: { state: "absent" } });
+  });
+
+  test("a still-published selector refuses and keeps the observation", async () => {
+    const origin = makeSelectorOrigin();
+    const commit = origin.publish(selectorPayload({ mode: "local", projects: [], generation: 3 }));
+    const repo = remoteRepo(origin.bare, "local");
+    expect(resolveAt(repo).mode).toBe("local");
+    const out = withdrawalOut(repo);
+    const refused = await clearSelectorObservation(contextAt(repo), {
+      operator: "ops-engineer",
+      reason: "attempted withdrawal",
+      out,
+    }).then(
+      () => new Error("expected a withdrawal refusal"),
+      (error: unknown) => error,
+    );
+    expect(refused).toBeInstanceOf(CollaborationIdentityError);
+    expect((refused as CollaborationIdentityError).code).toBe("collaboration.withdrawal-refused");
+    expect((refused as CollaborationIdentityError).message).toContain(commit);
+    expect(existsSync(join(repo, ".mstar", "collaboration-selector-observation.json"))).toBe(true);
+    expect(existsSync(out)).toBe(false);
+  });
+
+  test("an unreachable origin is never read as a withdrawal", async () => {
+    const origin = makeSelectorOrigin();
+    origin.publish(selectorPayload({ mode: "local", projects: [], generation: 3 }));
+    const repo = remoteRepo(origin.bare, "local");
+    expect(resolveAt(repo).mode).toBe("local");
+    rmSync(origin.bare, { recursive: true, force: true });
+    const out = withdrawalOut(repo);
+    const refused = await withdrawAt(repo, out).then(
+      () => new Error("expected a withdrawal refusal"),
+      (error: unknown) => error,
+    );
+    expect((refused as CollaborationIdentityError).code).toBe("collaboration.withdrawal-refused");
+    expect((refused as CollaborationIdentityError).message).toContain("could not check");
+    expect(existsSync(join(repo, ".mstar", "collaboration-selector-observation.json"))).toBe(true);
+    expect(existsSync(out)).toBe(false);
+  });
+
+  test("another repository's observation is not this checkout's to withdraw", async () => {
+    const origin = makeSelectorOrigin();
+    const repo = remoteRepo(origin.bare, "local");
+    mkdirSync(join(repo, ".mstar"), { recursive: true });
+    const observation = join(repo, ".mstar", "collaboration-selector-observation.json");
+    writeFileSync(
+      observation,
+      `${JSON.stringify({ version: 1, repoKey: "github.com/other/repo", selectorCommit: "d".repeat(40) }, null, 2)}\n`,
+    );
+    const out = withdrawalOut(repo);
+    const refused = await withdrawAt(repo, out).then(
+      () => new Error("expected a withdrawal refusal"),
+      (error: unknown) => error,
+    );
+    expect((refused as CollaborationIdentityError).message).toContain("github.com/other/repo");
+    expect(existsSync(observation)).toBe(true);
+    expect(existsSync(out)).toBe(false);
+  });
+
+  test("the receipt is create-only and an existing file refuses before any removal", async () => {
+    const origin = makeSelectorOrigin();
+    origin.publish(selectorPayload({ mode: "local", projects: [], generation: 3 }));
+    const repo = remoteRepo(origin.bare, "local");
+    expect(resolveAt(repo).mode).toBe("local");
+    git(origin.bare, "update-ref", "-d", SELECTOR_REF);
+    const out = withdrawalOut(repo);
+    writeFileSync(out, '{"retained":"byte-identical"}\n');
+    const refused = await withdrawAt(repo, out).then(
+      () => new Error("expected a withdrawal refusal"),
+      (error: unknown) => error,
+    );
+    expect((refused as CollaborationIdentityError).message).toContain("create-only");
+    expect(readFileSync(out, "utf8")).toBe('{"retained":"byte-identical"}\n');
+    expect(existsSync(join(repo, ".mstar", "collaboration-selector-observation.json"))).toBe(true);
+  });
+
+  test("a v3 binding is retired only behind a cache with zero unsettled intents", async () => {
+    const origin = makeSelectorOrigin();
+    origin.publish(selectorPayload({ generation: 2 }));
+    const repo = await withdrawnRemoteCheckout(origin.bare);
+    git(origin.bare, "update-ref", "-d", SELECTOR_REF);
+    const out = withdrawalOut(repo);
+    const receipt = await withdrawAt(repo, out);
+    expect(receipt.binding).toMatchObject({ state: "retired", storeId: expect.any(String), epoch: 1 });
+    expect(receipt.outbox).toEqual({ unsettledIntents: 0, proof: "zero-unsettled" });
+    expect(existsSync(join(repo, ".mstar", "collaboration-binding.json"))).toBe(false);
+    // The receipt is published BEFORE the first removal, so the record names the retired file.
+    expect(readReceipt(out)).toMatchObject({
+      binding: { state: "retired" },
+      removes: [join(repo, ".mstar", "collaboration-binding.json")],
+    });
+    expect(receipt.removes).toEqual([join(repo, ".mstar", "collaboration-binding.json")]);
+    // The fence is gone: the operator declares local collaboration and resolves without it.
+    writeFileSync(join(repo, ".mstarc"), "[collaboration]\nmode=local\n");
+    expect(resolveAt(repo).mode).toBe("local");
+  });
+
+  test("an unsettled outbox intent refuses and keeps both the binding and its evidence", async () => {
+    const origin = makeSelectorOrigin();
+    origin.publish(selectorPayload({ generation: 2 }));
+    const repo = await withdrawnRemoteCheckout(origin.bare);
+    const dbPath = collaborationLocationOfRepoKey(CANONICAL_REPO_KEY, "remote", { userHome: HOME }).dbPath;
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.prepare(
+        "insert into remote_bindings(generation, project_key, selector_commit, provider, workspace_id, team_id, " +
+          "provider_project_id, journal_issue_id, verified_at, verification_json) " +
+          "values (2, ?, ?, 'linear', ?, ?, ?, ?, ?, '{}')",
+      ).run(
+        SELECTED_PROJECT.localProjectId,
+        "c".repeat(40),
+        SELECTED_PROJECT.workspaceId,
+        SELECTED_PROJECT.teamId,
+        SELECTED_PROJECT.projectId,
+        SELECTED_PROJECT.journalIssueId,
+        "2026-12-14T00:00:00.000Z",
+      );
+      db.prepare(
+        "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, state, created_at, updated_at) " +
+          "values ('pending-intent', 2, ?, ?, '{}', 'enqueued', ?, ?)",
+      ).run(SELECTED_PROJECT.localProjectId, "a".repeat(64), "2026-12-14T00:00:00.000Z", "2026-12-14T00:00:00.000Z");
+    } finally {
+      db.close();
+    }
+    git(origin.bare, "update-ref", "-d", SELECTOR_REF);
+    const out = withdrawalOut(repo);
+    const refused = await withdrawAt(repo, out).then(
+      () => new Error("expected a withdrawal refusal"),
+      (error: unknown) => error,
+    );
+    const failure = refused as CollaborationIdentityError;
+    expect(failure.code).toBe("collaboration.withdrawal-refused");
+    expect(failure.message).toContain("1 unsettled outbox intent");
+    expect(failure.details).toMatchObject({ unsettledCount: 1 });
+    expect(existsSync(join(repo, ".mstar", "collaboration-binding.json"))).toBe(true);
+    expect(existsSync(out)).toBe(false);
   });
 });
