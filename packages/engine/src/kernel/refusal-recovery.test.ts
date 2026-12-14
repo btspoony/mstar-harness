@@ -111,18 +111,20 @@ describe("the refusal recovery registry", () => {
     const statesOf = (code: string): string[] =>
       REFUSAL_RECOVERIES.find((one) => one.code === code)?.recoveries.map((step) => step.producingState).sort() ?? [];
     // see packages/engine/src/domains/workflow/cleanup.ts (REASON)
-    expect(statesOf("cleanup.refuse.protective-path")).toEqual(["failed", "paused", "running", "stopped"]);
+    // The planner refuses a protective claim only for a REVISABLE holder, so a
+    // failed, stopped or completed lifecycle's protection is not a refusal.
+    expect(statesOf("cleanup.refuse.protective-path")).toEqual(["paused", "running"]);
     expect(statesOf("cleanup.refuse.operation-active")).toEqual(["failed", "paused", "running", "stopped"]);
-    expect(statesOf("cleanup.refuse.locked-worktree")).toEqual(["completed", "failed", "paused", "running", "stopped"]);
-    expect(statesOf("cleanup.refuse.dirty-worktree")).toEqual(["completed", "failed", "paused", "running", "stopped"]);
-    // A closed lifecycle never amends a protective row or an active record.
-    expect(statesOf("cleanup.refuse.protective-path")).not.toContain("completed");
-    expect(statesOf("cleanup.refuse.operation-active")).not.toContain("completed");
+    // A Git blocker does not depend on the lifecycle; one step answers every state.
+    expect(statesOf("cleanup.refuse.locked-worktree")).toEqual(["running"]);
+    expect(statesOf("cleanup.refuse.dirty-worktree")).toEqual(["running"]);
+    expect(REFUSAL_RECOVERIES.find((one) => one.code === "cleanup.refuse.locked-worktree")?.stateIndependent).toBe(true);
   });
 
   test("a covered code resolves for an observed state; an uncovered one resolves to nothing", () => {
     expect(recoveryFor("coordination.workflow-not-running", "paused")?.intent).toBe("workflow.resume");
-    expect(recoveryFor("coordination.workflow-not-running", "completed")?.intent).toBe("plan.status");
+    // A completed lifecycle is unregistered, so this guard is never reached there.
+    expect(recoveryFor("coordination.workflow-not-running", "completed")).toBeUndefined();
     // A state-dependent code without its state never guesses.
     expect(recoveryFor("coordination.workflow-not-running")).toBeUndefined();
     expect(recoveryFor("coordination.workflow-not-running", "running")).toBeUndefined();
@@ -133,13 +135,12 @@ describe("the refusal recovery registry", () => {
 
   test("the paused plan-write failure names the resume step, never the refused retry", () => {
     // AC-4: the same plan.prepare retry cannot land on a paused lifecycle, so the
-    // registered step is the resume, and a completed lifecycle keeps a read.
+    // registered step is the resume.
     expect(recoveryFor("coordination.workflow-not-running", "paused")).toMatchObject({
       intent: "workflow.resume", admissibleStates: ["running"],
     });
-    expect(recoveryFor("coordination.workflow-not-running", "completed")).toMatchObject({
-      intent: "plan.status", admissibleStates: ["completed"],
-    });
+    expect(recoveryFor("coordination.workflow-not-running", "failed")).toMatchObject({ intent: "workflow.resume" });
+    expect(recoveryFor("coordination.workflow-not-running", "stopped")).toMatchObject({ intent: "workflow.resume" });
   });
 
   test("the terminal held-checkout refusal is one guard among several sharing its code", () => {

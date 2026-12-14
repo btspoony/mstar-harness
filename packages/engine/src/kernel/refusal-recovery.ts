@@ -55,6 +55,13 @@ export type RefusalRecoveryRegistration = Readonly<{
   /** The producing modules, repository-relative; each one raises the code. */
   sources: readonly string[];
   recoveries: readonly RecoveryStep[];
+  /**
+   * True when the producing module raises the code the same way in every
+   * lifecycle state (a Git, process or repository-read blocker, not a lifecycle
+   * guard). One step then answers for any observed state; without the flag a
+   * single step still answers only for its own state.
+   */
+  stateIndependent?: true;
 }>;
 
 const LIFECYCLE = WORKFLOW_LIFECYCLE_STATUSES;
@@ -99,12 +106,14 @@ export function recoveryOutcome(
 }
 
 /**
- * The steps of a repair the producing module raises the same way in every
- * lifecycle state (a Git, process or store blocker, not a lifecycle guard).
- * Every state is registered, so no producing state is uncovered.
+ * The one step of a repair that does not depend on the lifecycle at all: a Git,
+ * process or store blocker, or a check that reads a repository rather than a
+ * lifecycle. Its producing state is the running lifecycle the operator is in
+ * when it happens, and `recoveryFor` answers it for any observed state because
+ * the repair is identical in each.
  */
-function inEveryState(intent: RecoveryIntent): readonly RecoveryStep[] {
-  return LIFECYCLE.map((state) => ({ producingState: state, intent, admissibleStates: [state] }));
+function stateIndependent(intent: RecoveryIntent): readonly RecoveryStep[] {
+  return [{ producingState: "running", intent, admissibleStates: ["running"] }];
 }
 
 const DELIVERY_SOURCE = "packages/engine/src/domains/workflow/delivery-check.ts";
@@ -135,7 +144,8 @@ export const REFUSAL_RECOVERIES: readonly RefusalRecoveryRegistration[] = [
     code,
     family: "delivery-check",
     sources: [DELIVERY_SOURCE],
-    recoveries: inEveryState("worktree.verify-delivery"),
+    recoveries: stateIndependent("worktree.verify-delivery"),
+    stateIndependent: true,
   })),
   {
     // A plan write is admitted only on a running lifecycle; the repair follows
@@ -148,8 +158,9 @@ export const REFUSAL_RECOVERIES: readonly RefusalRecoveryRegistration[] = [
       { producingState: "paused", intent: "workflow.resume", admissibleStates: ["running"] },
       { producingState: "failed", intent: "workflow.resume", admissibleStates: ["running"] },
       { producingState: "stopped", intent: "workflow.resume", admissibleStates: ["running"] },
-      // A completed lifecycle is superseded, never reopened: reading the row is the only lawful step.
-      { producingState: "completed", intent: "plan.status", admissibleStates: ["completed"] },
+      // No step for `completed`: a completed lifecycle is unregistered, so a plan
+      // write never reaches this guard there (the read refuses with
+      // coordination.workflow-not-found first) and there is nothing to repair.
     ],
   },
   {
@@ -170,7 +181,10 @@ export const REFUSAL_RECOVERIES: readonly RefusalRecoveryRegistration[] = [
   {
     // A row's `metadata.cleanup_protective_worktree_paths` claim retains the
     // checkout; only that row's own prepare call can release it, and only while
-    // its lifecycle can still revise the row. `completed` never can.
+    // its lifecycle can still revise the row. The planner refuses this reason
+    // only for a revisable (non-terminal) holder: a failed, stopped or completed
+    // lifecycle's protection is not a refusal at all, so no repair is registered
+    // for those states and the caller's own retention note stands.
     // see packages/engine/src/domains/workflow/cleanup.ts (REASON.refuseProtectivePath)
     code: "cleanup.refuse.protective-path",
     family: "checkout-lifecycle",
@@ -178,8 +192,6 @@ export const REFUSAL_RECOVERIES: readonly RefusalRecoveryRegistration[] = [
     recoveries: [
       { producingState: "running", intent: "plan.unprotect-then-cleanup", admissibleStates: ["running"] },
       { producingState: "paused", intent: "plan.unprotect-then-cleanup", admissibleStates: ["running"] },
-      { producingState: "failed", intent: "plan.unprotect-then-cleanup", admissibleStates: ["failed"] },
-      { producingState: "stopped", intent: "plan.unprotect-then-cleanup", admissibleStates: ["stopped"] },
     ],
   },
   {
@@ -201,14 +213,16 @@ export const REFUSAL_RECOVERIES: readonly RefusalRecoveryRegistration[] = [
     code: "cleanup.refuse.locked-worktree",
     family: "checkout-lifecycle",
     sources: [CLEANUP_SOURCE, PROCESS_SOURCE],
-    recoveries: inEveryState("worktree.unlock-then-cleanup"),
+    recoveries: stateIndependent("worktree.unlock-then-cleanup"),
+    stateIndependent: true,
   },
   {
     // see packages/engine/src/domains/workflow/cleanup.ts (REASON.refuseDirtyWorktree)
     code: "cleanup.refuse.dirty-worktree",
     family: "checkout-lifecycle",
     sources: [CLEANUP_SOURCE, PROCESS_SOURCE],
-    recoveries: inEveryState("worktree.commit-then-cleanup"),
+    recoveries: stateIndependent("worktree.commit-then-cleanup"),
+    stateIndependent: true,
   },
   {
     // A cleanup blocked at apply time by repository state rather than by a
@@ -217,14 +231,16 @@ export const REFUSAL_RECOVERIES: readonly RefusalRecoveryRegistration[] = [
     code: "worktree.cleanup.refused",
     family: "checkout-lifecycle",
     sources: [PROCESS_SOURCE],
-    recoveries: inEveryState("worktree.cleanup"),
+    recoveries: stateIndependent("worktree.cleanup"),
+    stateIndependent: true,
   },
   {
     // see packages/commands/src/families/process.ts (reviewSetupRollback)
     code: "prreview.setup.rollback-incomplete",
     family: "checkout-lifecycle",
     sources: [PROCESS_SOURCE],
-    recoveries: inEveryState("review.prepare"),
+    recoveries: stateIndependent("review.prepare"),
+    stateIndependent: true,
   },
 ];
 
@@ -236,10 +252,10 @@ export function recoveryFor(code: string, producingState?: string): RecoveryStep
   const registration = BY_CODE.get(code);
   if (registration === undefined) return undefined;
   const steps = registration.recoveries;
-  // A registration that names every lifecycle state is a state-independent
-  // repair (a Git or process blocker, not a lifecycle guard): it answers without
-  // the observed status, and every state it can be raised in is covered.
-  if (steps.length === LIFECYCLE.length) return steps[0];
+  // A state-independent repair answers without the observed status, because the
+  // same command clears it wherever the lifecycle stands. A state-dependent one
+  // still answers only for the state it was produced in.
+  if (registration.stateIndependent === true) return steps[0];
   return producingState === undefined
     ? undefined
     : steps.find((step) => step.producingState === producingState);

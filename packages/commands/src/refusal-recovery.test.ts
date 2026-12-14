@@ -30,10 +30,11 @@ describe("registry-generated refusal recovery text", () => {
     expect(paused).toContain("mstar workflow resume --workflow wf-a --reason <text>");
     // The paused retry cannot land, so the refused operation is never advertised as the repair.
     expect(paused).not.toContain("mstar plan prepare");
+    // A completed lifecycle is unregistered, so this guard is never reached there
+    // and the registry advertises nothing for it.
     const completed = renderRecovery("coordination.workflow-not-running", { workflow_id: "wf-a", plan_id: "plan-a", status: "completed" });
-    expect(recoveryFor("coordination.workflow-not-running", "completed")?.intent).toBe("plan.status");
-    expect(completed).toContain("mstar plan status --workflow wf-a --plan plan-a");
-    expect(completed).not.toContain("mstar workflow resume");
+    expect(recoveryFor("coordination.workflow-not-running", "completed")).toBeUndefined();
+    expect(completed).toBeUndefined();
   });
 
   test("an uncovered code, and a covered code missing its cause, keep the caller's own text", () => {
@@ -54,28 +55,25 @@ describe("registry-generated refusal recovery text", () => {
       "mstar plan prepare --workflow wf-p --plan plan-p --unprotect-worktree-path /repo/wt",
       "mstar worktree cleanup --workflow wf-p",
     ]);
-    // A running lifecycle needs no reopen.
+    // A running lifecycle needs no reopen; the retried cleanup runs on the
+    // selected workflow, while the claim is released on its retaining row.
     const running = commands(renderRecovery("cleanup.refuse.protective-path", {
-      workflow_id: "wf-p", plan_id: "plan-p", path: "/repo/wt", status: "running",
+      workflow_id: "wf-retaining", plan_id: "plan-retaining", path: "/repo/wt", status: "running", selected_workflow: "wf-selected",
     }));
-    expect(running[0]).toBe("mstar plan prepare --workflow wf-p --plan plan-p --unprotect-worktree-path /repo/wt");
-    expect(running).toHaveLength(2);
+    expect(running).toEqual([
+      "mstar plan prepare --workflow wf-retaining --plan plan-retaining --unprotect-worktree-path /repo/wt",
+      "mstar worktree cleanup --workflow wf-selected",
+    ]);
   });
 
-  test("a failed or stopped protected-path holder is reopened, released, restored, then cleaned", () => {
-    for (const status of ["failed", "stopped"] as const) {
-      const argv = commands(renderRecovery("cleanup.refuse.protective-path", {
-        workflow_id: "wf-p", plan_id: "plan-p", path: "/repo/wt", status,
-      }));
-      expect(argv).toEqual([
-        "mstar workflow resume --workflow wf-p --reason <text>",
-        "mstar plan prepare --workflow wf-p --plan plan-p --unprotect-worktree-path /repo/wt",
-        `mstar workflow close --workflow wf-p --outcome ${status} --reason <text>`,
-        "mstar worktree cleanup --workflow wf-p",
-      ]);
+  test("a terminal protective claim is not a refusal, so no step is registered for it", () => {
+    // see packages/engine/src/domains/workflow/cleanup.ts (refusability) — the
+    // planner refuses a protective claim only while the row is still revisable,
+    // so failed, stopped and completed holders keep their own retention note.
+    for (const status of ["failed", "stopped", "completed"]) {
+      expect(recoveryFor("cleanup.refuse.protective-path", status), status).toBeUndefined();
+      expect(renderRecovery("cleanup.refuse.protective-path", { status }), status).toBeUndefined();
     }
-    // A completed lifecycle never amends, so its protection stays refused.
-    expect(renderRecovery("cleanup.refuse.protective-path", { status: "completed" })).toBeUndefined();
   });
 
   test("an active operation record is released on its holder, then the cleanup is retried", () => {
@@ -110,9 +108,14 @@ describe("registry-generated refusal recovery text", () => {
     ]);
     const dirty = renderRecovery("cleanup.refuse.dirty-worktree", { workflow_id: "wf-d", path: "/repo/wt", status: "running" });
     expect(dirty).toContain("Commit, stash or discard");
-    expect(commands(dirty)).toEqual(["mstar worktree cleanup --workflow wf-d"]);
-    // Both are state-independent: a completed lifecycle still retains the checkout.
-    expect(renderRecovery("cleanup.refuse.locked-worktree", { status: "completed" })).toContain("git -C <repo-root> worktree unlock <path>");
+    // The lossless form of that repair is a stash of the checkout's changes.
+    expect(commands(dirty)).toEqual([
+      "git -C /repo/wt stash push --include-untracked -m 'mstar cleanup recovery'",
+      "mstar worktree cleanup --workflow wf-d",
+    ]);
+    // Both are state-independent: the same Git repair answers any lifecycle state.
+    expect(renderRecovery("cleanup.refuse.locked-worktree", { status: "completed" }))
+      .toContain("git -C <repo-root> worktree unlock <path>");
   });
 
   test("the terminal held-checkout refusal releases each recorded path, then retries the close", () => {

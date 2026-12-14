@@ -45,6 +45,10 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     const workflow = text(details?.workflow_id, "<workflow-id>");
     const plan = text(details?.plan_id, "<plan-id>");
     const path = text(details?.path, "<path>");
+    // The claim belongs to the retaining row's workflow, while the retried
+    // cleanup runs on the workflow the operator selected.
+    // see packages/commands/src/families/process.ts (cleanupRetryCommand)
+    const selected = text(details?.selected_workflow, workflow);
     const reopen = state === "paused" || state === "failed" || state === "stopped";
     const restore = state === "failed" || state === "stopped";
     const argv: string[][] = [];
@@ -53,7 +57,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     if (restore && state !== undefined) {
       argv.push(["mstar", "workflow", "close", "--workflow", workflow, "--outcome", state, "--reason", "<text>"]);
     }
-    argv.push(["mstar", "worktree", "cleanup", "--workflow", workflow]);
+    argv.push(["mstar", "worktree", "cleanup", "--workflow", selected]);
     return {
       argv,
       prose: restore
@@ -87,7 +91,10 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
       argv.push(["mstar", "workflow", "resume", "--workflow", workflow, "--reason", "<text>"]);
     }
     for (const path of paths.length === 0 ? ["<path>"] : paths) argv.push(releaseArgv(workflow, path));
-    argv.push(["mstar", "worktree", "cleanup", "--workflow", workflow]);
+    // The release addresses the record's holder; the retried cleanup runs on the
+    // workflow the operator selected.
+    // see packages/commands/src/families/process.ts (cleanupRetryCommand)
+    argv.push(["mstar", "worktree", "cleanup", "--workflow", text(details?.selected_workflow, workflow)]);
     return {
       argv,
       prose: "Release the operation checkout record on its holder's lifecycle, then rerun the cleanup; a completed lifecycle has no release of its own.",
@@ -111,13 +118,20 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
       prose: "Unlock the retained checkout in Git, then rerun the cleanup.",
     };
   },
-  // The operator's own commit, stash or discard clears the dirty checkout; the
-  // registered step is the re-plan that removes it.
+  // A dirty checkout is cleared by preserving its changes: the stash keeps them
+  // reachable, which is the lossless form of the engine's "commit, stash or
+  // discard". The rerun then plans the removal.
   // see packages/engine/src/domains/workflow/cleanup.ts (REASON.refuseDirtyWorktree)
-  "worktree.commit-then-cleanup": ({ details }) => ({
-    argv: [["mstar", "worktree", "cleanup", "--workflow", text(details?.workflow_id, "<workflow-id>")]],
-    prose: `Commit, stash or discard the changes in ${text(details?.path, "<path>")} so the checkout is clean, then rerun the cleanup.`,
-  }),
+  "worktree.commit-then-cleanup": ({ details }) => {
+    const path = text(details?.path, "<path>");
+    return {
+      argv: [
+        ["git", "-C", path, "stash", "push", "--include-untracked", "-m", "mstar cleanup recovery"],
+        ["mstar", "worktree", "cleanup", "--workflow", text(details?.workflow_id, "<workflow-id>")],
+      ],
+      prose: `Commit, stash or discard the changes in ${path} so the checkout is clean, then rerun the cleanup.`,
+    };
+  },
   // see packages/commands/src/families/process.ts (reviewSetupRollback)
   "review.prepare": ({ details }) => ({
     argv: [["mstar", "review", "prepare", "--path", text(details?.path, "<worktree-path>"), "--branch", text(details?.branch, "<branch>")]],
@@ -146,38 +160,63 @@ function releaseArgv(workflow: string, path: string): string[] {
 }
 
 /**
- * The `Recovery:` text a covered refusal publishes, or nothing when the code is
- * uncovered, the observed state has no registered step, or the refusal lacks
- * the detail the producing cause is identified by. Returning nothing keeps the
- * caller's own text, so the registry never replaces a refusal it does not cover.
+ * The ordered argv a covered refusal publishes, or nothing when the code is
+ * uncovered, the observed state has no registered step, or the refusal lacks the
+ * detail the producing cause is identified by. This is the executable form the
+ * recovery matrix runs; `renderRecovery` is its prose.
  */
+export function recoveryArgv(
+  code: string,
+  details: Record<string, unknown> | undefined,
+  scope?: NavigationScope,
+): readonly string[][] | undefined {
+  // The observed lifecycle state is what a state-dependent registration resolves on.
+  const status = details?.status;
+  const state = typeof status === "string" ? status : undefined;
+  const step = resolveStep(code, state, details);
+  if (step === undefined) return undefined;
+  const { argv } = RECOVERY_ARGV[step.intent]({ details, state });
+  return argv.map((one) => (scope === undefined ? one : scopedArgv(one, scope)));
+}
+
+/**
+ * The registered step a covered refusal takes, or nothing when the code is
+ * uncovered, the observed state has no step, or the refusal lacks the detail the
+ * producing cause is identified by. A registration whose step carries a cause
+ * marker (a guard sharing its code with other causes) resolves on that marker
+ * when the refusal carries no lifecycle status; a completed lifecycle never
+ * amends, so the marker never stands in for an observed terminal state.
+ */
+function resolveStep(
+  code: string,
+  state: string | undefined,
+  details: Record<string, unknown> | undefined,
+): RecoveryStep | undefined {
+  const caused = REFUSAL_RECOVERIES.find((registration) => registration.code === code)
+    ?.recoveries.filter((one) => one.requires !== undefined) ?? [];
+  const step: RecoveryStep | undefined = recoveryFor(code, state)
+    ?? (state === undefined && caused.length === 1 ? caused[0] : undefined);
+  if (step === undefined) return undefined;
+  const required: readonly string[] = step.requires ?? [];
+  return required.some((key: string) => details?.[key] === undefined) ? undefined : step;
+}
+
+/** The published `Recovery:` sentence for a covered refusal; see `recoveryArgv`. */
 export function renderRecovery(
   code: string,
   details: Record<string, unknown> | undefined,
   scope?: NavigationScope,
 ): string | undefined {
-  // The observed lifecycle state is what a state-dependent registration resolves on.
-  // A registration whose step is identified by a detail marker (a guard that
-  // shares its code with other causes) resolves on that marker instead, because
-  // its refusal carries the cause but no lifecycle status.
+  // One resolution, two forms: the sentence renders exactly the argv this
+  // function returns, so the matrix runs what the operator reads.
   const status = details?.status;
   const state = typeof status === "string" ? status : undefined;
-  const caused = REFUSAL_RECOVERIES.find((registration) => registration.code === code)
-    ?.recoveries.filter((one) => one.requires !== undefined) ?? [];
-  // A completed lifecycle is never amended, so its refusals stay refused even
-  // when the cause marker is present: the marker only stands in for an
-  // unobserved state.
-  const step: RecoveryStep | undefined = recoveryFor(code, state)
-    ?? (state === undefined && caused.length === 1 ? caused[0] : undefined);
-  if (step === undefined) return undefined;
-  // A step registered for one cause of a shared code only applies when that
-  // cause's own detail is present; another cause keeps its own text.
-  const required: readonly string[] = step.requires ?? [];
-  if (required.some((key: string) => details?.[key] === undefined)) return undefined;
-  const { argv, prose } = RECOVERY_ARGV[step.intent]({ details, state });
-  const scoped = argv.map((one) => (scope === undefined ? one : scopedArgv(one, scope)));
+  const step = resolveStep(code, state, details);
+  const argv = recoveryArgv(code, details, scope);
+  if (step === undefined || argv === undefined) return undefined;
+  const { prose } = RECOVERY_ARGV[step.intent]({ details, state });
   // A `<placeholder>` is prose, not a shell word: it stays unquoted so the
   // operator can read which value to supply.
   const word = (token: string): string => (/^<[^<>]+>$/.test(token) ? token : shellWord(token));
-  return `${prose} Run ${scoped.map((one) => `\`${one.map(word).join(" ")}\``).join(", then ")}.`;
+  return `${prose} Run ${argv.map((one) => `\`${one.map(word).join(" ")}\``).join(", then ")}.`;
 }
