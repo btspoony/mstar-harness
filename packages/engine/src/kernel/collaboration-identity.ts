@@ -668,15 +668,29 @@ function unsettledOutboxIntents(db: StoreDb): number {
   return rows.filter((row) => !settledConflict(row)).length;
 }
 
+/** note: The recorded checkout binding, validated to the SAME contract `readCollaborationBinding` enforces. */
 type RecordedBinding = Readonly<{
-  version: number;
+  version: 2 | 3;
+  repoKey: string;
+  mode: "local" | "mirror" | "remote";
   storeId: string;
   epoch: number;
   selectorCommit: string | null;
   generation: number | null;
 }>;
 
-function recordedBinding(context: StoreContext): RecordedBinding | null {
+const BINDING_SELECTOR_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** note: The oldest collaboration schema carrying `remote_outbox`/`remote_outbox_receipts` (v3). */
+const CACHE_OUTBOX_SCHEMA_VERSION = 3;
+/**
+ * note: The newest collaboration generation THIS build declares — the same ceiling
+ * `COLLABORATION_MIGRATIONS` owns. It is restated here because importing that module would close a
+ * kernel cycle, and a parity test pins the two together (`collaboration-identity.test.ts`).
+ */
+export const DECLARED_COLLABORATION_SCHEMA_VERSION = 11;
+
+function recordedBinding(context: StoreContext, repoKey: string): RecordedBinding | null {
   const path = join(context.harnessDir, COLLABORATION_BINDING_FILE);
   let text: string;
   try {
@@ -685,38 +699,62 @@ function recordedBinding(context: StoreContext): RecordedBinding | null {
     const code = error !== null && typeof error === "object" && "code" in error ? String(error.code) : "";
     if (code === "ENOENT") return null;
     withdrawalRefused(
-      `The collaboration binding at ${path} cannot be read (${code || "unknown"}), so this withdrawal cannot prove it is not a remote binding`,
+      `The collaboration binding at ${path} cannot be read (${code || "unknown"}), so this withdrawal cannot prove what it retires`,
       "Repair or move the named binding file aside, then re-run the same store collaboration withdraw command",
     );
   }
-  let body: Record<string, unknown>;
+  let parsed: unknown;
   try {
-    const parsed: unknown = JSON.parse(text);
-    body = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+    parsed = JSON.parse(text);
   } catch {
-    body = {};
-  }
-  const version = body.version;
-  const storeId = body.storeId;
-  const epoch = body.epoch;
-  if (
-    (version !== 2 && version !== 3) ||
-    typeof storeId !== "string" ||
-    typeof epoch !== "number" ||
-    !Number.isSafeInteger(epoch) ||
-    epoch < 1
-  ) {
     withdrawalRefused(
-      `The collaboration binding at ${path} is malformed, so this withdrawal cannot prove it is not a remote binding`,
-      "Repair the binding with the supported authority verb, or move it aside, then re-run the same store collaboration withdraw command",
+      `The collaboration binding at ${path} is not readable JSON, so this withdrawal cannot prove what it retires`,
+      "Recover the binding with the supported authority verb (store init / store activate), or move it aside, then re-run the same store collaboration withdraw command",
+    );
+  }
+  const body = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  // see packages/engine/src/kernel/collaboration-store.ts (readCollaborationBinding) — this is that
+  // module's accepted shape, restated because importing it here would close a kernel cycle.
+  const common =
+    typeof body.repoKey === "string" &&
+    typeof body.storeId === "string" &&
+    typeof body.epoch === "number" &&
+    Number.isSafeInteger(body.epoch) &&
+    body.epoch > 0;
+  const validV2 =
+    body.version === 2 && (body.state === "claimed" || body.state === "active") && (body.mode === "local" || body.mode === "mirror") && common;
+  const validV3 =
+    body.version === 3 &&
+    body.state === "active" &&
+    body.mode === "remote" &&
+    typeof body.selectorCommit === "string" &&
+    BINDING_SELECTOR_COMMIT.test(body.selectorCommit) &&
+    typeof body.generation === "number" &&
+    Number.isSafeInteger(body.generation) &&
+    body.generation > 0 &&
+    common;
+  if (!validV2 && !validV3) {
+    withdrawalRefused(
+      `The collaboration binding at ${path} is malformed, so this withdrawal cannot prove what it retires`,
+      "Re-record the binding with the supported authority verb (store init / store activate), or move it aside, then re-run the same store collaboration withdraw command",
+    );
+  }
+  const binding = body as Record<string, unknown> & { version: 2 | 3; repoKey: string; mode: "local" | "mirror" | "remote"; storeId: string; epoch: number };
+  if (binding.repoKey !== repoKey) {
+    withdrawalRefused(
+      `The collaboration binding at ${path} belongs to repository ${binding.repoKey}, not ${repoKey}, so it is not this ` +
+        `checkout's binding to retire`,
+      "Withdraw under the checkout that recorded the binding, or resolve the scope again with mstar harness paths; nothing was modified",
     );
   }
   return {
-    version,
-    storeId,
-    epoch,
+    version: binding.version,
+    repoKey: binding.repoKey,
+    mode: binding.mode,
+    storeId: binding.storeId,
+    epoch: binding.epoch,
     selectorCommit: typeof body.selectorCommit === "string" ? body.selectorCommit : null,
-    generation: typeof body.generation === "number" && Number.isSafeInteger(body.generation) ? body.generation : null,
+    generation: typeof body.generation === "number" ? body.generation : null,
   };
 }
 
@@ -745,6 +783,33 @@ async function assertRemoteCacheSettled(
     );
   }
   try {
+    // The cache is DERIVED, so a stale or unknown generation is not this checkout's evidence and
+    // an unreadable one proves nothing: both refuse instead of reporting an empty outbox.
+    const schema = ((): number | null => {
+      try {
+        if (!tableNamesOn(db).has("schema_version")) return null;
+        const row = db.prepare("select max(version) as n from schema_version").get() as { n?: unknown } | undefined;
+        return typeof row?.n === "number" && Number.isSafeInteger(row.n) ? row.n : null;
+      } catch {
+        return null;
+      }
+    })();
+    if (
+      schema === null ||
+      schema < CACHE_OUTBOX_SCHEMA_VERSION ||
+      schema > DECLARED_COLLABORATION_SCHEMA_VERSION ||
+      !tableNamesOn(db).has("remote_outbox")
+    ) {
+      withdrawalRefused(
+        `The cache at ${dbPath} is not readable at a schema this build declares ` +
+          `(${schema === null ? "no readable schema_version" : `schema ${String(schema)}`}; this build reads ` +
+          `${String(CACHE_OUTBOX_SCHEMA_VERSION)} through ${String(DECLARED_COLLABORATION_SCHEMA_VERSION)}), so zero ` +
+          `unsettled outbox intents cannot be proven`,
+        schema !== null && schema > DECLARED_COLLABORATION_SCHEMA_VERSION
+          ? "Use the build that wrote this cache to settle and retire it, or re-run the reviewed remote bind from that build; then re-run the same store collaboration withdraw command"
+          : "Re-run the reviewed remote bind to replace the derived cache, or restore the cache its binding names, then re-run the same store collaboration withdraw command",
+      );
+    }
     const meta = db
       .prepare("select repository_key, mode, store_id, authority_epoch, authority_state from collaboration_meta where id = 1")
       .get() as
@@ -764,7 +829,15 @@ async function assertRemoteCacheSettled(
         "Re-bind this checkout with the reviewed remote bind, or restore the cache its binding names, then re-run the same store collaboration withdraw command",
       );
     }
-    return unsettledOutboxIntents(db);
+    try {
+      return unsettledOutboxIntents(db);
+    } catch (error) {
+      withdrawalRefused(
+        `The outbox of the cache at ${dbPath} cannot be read (${error instanceof Error ? error.message : String(error)}), so ` +
+          `zero unsettled outbox intents cannot be proven`,
+        "Settle the outbox through the verbs its own state lines name, or restore the cache its binding names, then re-run the same store collaboration withdraw command",
+      );
+    }
   } finally {
     db.close();
   }
@@ -848,7 +921,7 @@ export async function clearSelectorObservation(
       "Inspect mstar harness paths and withdraw the observation under the checkout that recorded it; nothing was modified",
     );
   }
-  const binding = recordedBinding(context);
+  const binding = recordedBinding(context, identity.repoKey);
   const unsettled = binding !== null && binding.version === 3 ? await assertRemoteCacheSettled(identity.repoKey, binding, {}) : 0;
   if (unsettled > 0) {
     withdrawalRefused(

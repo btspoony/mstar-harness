@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
@@ -10,10 +11,12 @@ import {
   clearSelectorObservation,
   collaborationLocationOfRepoKey,
   CollaborationIdentityError,
+  DECLARED_COLLABORATION_SCHEMA_VERSION,
   resolveCollaborationLocation,
 } from "./collaboration-identity.js";
 import {
   assertControlCheckoutScope,
+  COLLABORATION_MIGRATIONS,
   initializeCollaborationStore,
   initializeRemoteCacheStore,
   openCollaborationStore,
@@ -1039,6 +1042,11 @@ async function withdrawnRemoteCheckout(bare: string, generation = 2): Promise<st
 }
 
 describe("selector observation withdrawal", () => {
+  test("the declared cache ceiling is the collaboration ladder's own newest generation", () => {
+    // The identity module restates the ceiling to keep the kernel acyclic; this is its parity pin.
+    expect(DECLARED_COLLABORATION_SCHEMA_VERSION).toBe(COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version);
+  });
+
   test("a confirmed-absent origin withdraws the recorded observation and permits local resolution", async () => {
     const origin = makeSelectorOrigin();
     const commit = origin.publish(selectorPayload({ mode: "local", projects: [], generation: 3 }));
@@ -1171,6 +1179,85 @@ describe("selector observation withdrawal", () => {
     // The fence is gone: the operator declares local collaboration and resolves without it.
     writeFileSync(join(repo, ".mstarc"), "[collaboration]\nmode=local\n");
     expect(resolveAt(repo).mode).toBe("local");
+  });
+
+  test("a malformed or foreign binding fails closed instead of being read as no remote binding", async () => {
+    const origin = makeSelectorOrigin();
+    origin.publish(selectorPayload({ generation: 2 }));
+    const cases: readonly Record<string, unknown>[] = [
+      // every field readCollaborationBinding accepts, one at a time
+      { version: 3, state: "active", repoKey: CANONICAL_REPO_KEY, mode: "remote", selectorCommit: "c".repeat(40), generation: 0, storeId: "s", epoch: 1 },
+      { version: 3, state: "active", repoKey: CANONICAL_REPO_KEY, mode: "remote", selectorCommit: "not-a-commit", generation: 2, storeId: "s", epoch: 1 },
+      { version: 3, state: "claimed", repoKey: CANONICAL_REPO_KEY, mode: "remote", selectorCommit: "c".repeat(40), generation: 2, storeId: "s", epoch: 1 },
+      { version: 3, state: "active", repoKey: CANONICAL_REPO_KEY, mode: "local", selectorCommit: "c".repeat(40), generation: 2, storeId: "s", epoch: 1 },
+      { version: 2, state: "active", repoKey: CANONICAL_REPO_KEY, mode: "remote", storeId: "s", epoch: 1 },
+      { version: 4, state: "active", repoKey: CANONICAL_REPO_KEY, mode: "remote", selectorCommit: "c".repeat(40), generation: 2, storeId: "s", epoch: 1 },
+      { version: 3, state: "active", repoKey: "github.com/other/repo", mode: "remote", selectorCommit: "c".repeat(40), generation: 2, storeId: "s", epoch: 1 },
+      { version: 3, state: "active", repoKey: CANONICAL_REPO_KEY, mode: "remote", selectorCommit: "c".repeat(40), generation: 2, storeId: "s", epoch: 0 },
+    ];
+    for (const body of cases) {
+      const repo = remoteRepo(origin.bare);
+      mkdirSync(join(repo, ".mstar"), { recursive: true });
+      writeFileSync(join(repo, ".mstar", "collaboration-binding.json"), `${JSON.stringify(body, null, 2)}\n`);
+      const out = withdrawalOut(repo);
+      const refused = await withdrawAt(repo, out).then(
+        () => new Error(`expected a withdrawal refusal for ${JSON.stringify(body)}`),
+        (error: unknown) => error,
+      );
+      expect((refused as CollaborationIdentityError).code).toBe("collaboration.withdrawal-refused");
+      expect(existsSync(join(repo, ".mstar", "collaboration-binding.json"))).toBe(true);
+      expect(existsSync(out)).toBe(false);
+    }
+
+    // The binding is read only once the origin is proven absent, so this case needs the deletion too.
+    git(origin.bare, "update-ref", "-d", SELECTOR_REF);
+    const unreadable = remoteRepo(origin.bare);
+    mkdirSync(join(unreadable, ".mstar"), { recursive: true });
+    writeFileSync(join(unreadable, ".mstar", "collaboration-binding.json"), "{not json");
+    const malformedJson = await withdrawAt(unreadable, withdrawalOut(unreadable)).then(
+      () => new Error("expected a withdrawal refusal"),
+      (error: unknown) => error,
+    );
+    expect((malformedJson as CollaborationIdentityError).message).toContain("not readable JSON");
+  });
+
+  test("a cache with no schema, a future schema or an unreadable outbox never proves zero intents", async () => {
+    const dbPath = collaborationLocationOfRepoKey(CANONICAL_REPO_KEY, "remote", { userHome: HOME }).dbPath;
+
+    const damaged: readonly ((db: DatabaseSync) => void)[] = [
+      // a store that never reached the outbox schema: the table is absent, so nothing may be read as zero
+      (db) => db.exec("drop table remote_outbox_receipts; drop table remote_outbox; delete from schema_version where version >= 3"),
+      // a generation written by a newer build
+      (db) => db.prepare("insert into schema_version(version, name, checksum, applied_at) values (99, 'future', ?, ?)").run("e".repeat(64), "2026-12-14T00:00:00.000Z"),
+      // an outbox whose rows cannot be read
+      (db) => db.exec("drop table remote_outbox"),
+    ];
+    for (const damage of damaged) {
+      // Each case owns its own origin and cache: the repository key, not the origin, names the lane.
+      for (const suffix of ["", "-wal", "-shm"]) rmSync(`${dbPath}${suffix}`, { force: true });
+      const origin = makeSelectorOrigin();
+      origin.publish(selectorPayload({ generation: 2 }));
+      const repo = await withdrawnRemoteCheckout(origin.bare);
+      const db = new DatabaseSync(dbPath);
+      try {
+        damage(db);
+      } finally {
+        db.close();
+      }
+      git(origin.bare, "update-ref", "-d", SELECTOR_REF);
+      const out = withdrawalOut(repo, `withdrawal-${randomUUID()}.json`);
+      const refused = await withdrawAt(repo, out).then(
+        () => new Error("expected a withdrawal refusal"),
+        (error: unknown) => error,
+      );
+      const failure = refused as CollaborationIdentityError;
+      expect(failure.code).toBe("collaboration.withdrawal-refused");
+      expect(failure.message).toContain("cannot be proven");
+      expect(existsSync(join(repo, ".mstar", "collaboration-binding.json"))).toBe(true);
+      expect(existsSync(out)).toBe(false);
+    }
+    // The damaged bytes are this test's own; the shared lane must not leak them into later cases.
+    for (const suffix of ["", "-wal", "-shm"]) rmSync(`${dbPath}${suffix}`, { force: true });
   });
 
   test("an unsettled outbox intent refuses and keeps both the binding and its evidence", async () => {
