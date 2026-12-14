@@ -31,6 +31,7 @@ import { bindExecutionSession, createExecutionWorkflow, readExecutionState } fro
 import { REFUSAL_RECOVERIES, recoveryFor } from "../packages/engine/src/kernel/refusal-recovery.js";
 import { providerGuardDrivers } from "./fixtures/refusal-recovery/providers.js";
 import { deliveryGuardDrivers } from "./fixtures/refusal-recovery/delivery.js";
+import { cleanupGuardDrivers } from "./fixtures/refusal-recovery/cleanup.js";
 import { discardExecutionWorkflow } from "../packages/engine/src/domains/workflow/execution-discard.js";
 import { recoveryAction, recoveryArgv, type RecoveryAction } from "../packages/commands/src/refusal-recovery.js";
 import { executeWorkflowNoteCoverage } from "../packages/commands/src/families/execution-ledgers.js";
@@ -1031,6 +1032,7 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
   },
   ...(providerGuardDrivers() as Readonly<Record<string, Readonly<Record<string, Driver>>>>),
   ...(deliveryGuardDrivers() as Readonly<Record<string, Readonly<Record<string, Driver>>>>),
+  ...(cleanupGuardDrivers() as Readonly<Record<string, Readonly<Record<string, Driver>>>>),
 };
 
 /**

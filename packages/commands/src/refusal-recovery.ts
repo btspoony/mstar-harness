@@ -137,6 +137,26 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   // refusal. The registered step therefore carries the violation's own `fix`
   // as the correction the operator applies before resubmitting.
   // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
+  "cleanup.terminal-guard": () => ({
+    action: { kind: "terminal", reason: "cleanup-protective-condition" },
+    prose: "The cleanup planner retained this target because its protective condition still holds (active lease, foreign ownership, non-terminal lifecycle or open PR base). Preserve the target, clear that condition through its owning workflow, then rerun mstar worktree cleanup --workflow <workflow-id>.",
+  }),
+  "cleanup.git-checkout-detach": () => ({
+    argv: [["git", "-C", "<repo-root>", "-C", "<path>", "checkout", "-q", "--detach"]],
+    prose: "Detach the retained checkout so it is no longer the branch's checked-out worktree, then rerun mstar worktree cleanup --workflow <workflow-id>.",
+  }),
+  "cleanup.git-merge": () => ({
+    argv: [["git", "-C", "<repo-root>", "merge", "-q", "--no-ff", "--no-edit", "<branch>"]],
+    prose: "Merge the branch so it is no longer unmerged, then rerun mstar worktree cleanup --workflow <workflow-id>.",
+  }),
+  "cleanup.git-branch": () => ({
+    argv: [["git", "-C", "<repo-root>", "branch", "<branch>", "<commit>"]],
+    prose: "Publish the unreferenced commit on a surviving branch so it is no longer lost, then rerun mstar worktree cleanup --workflow <workflow-id>.",
+  }),
+  "cleanup.git-recorded-head": () => ({
+    argv: [["git", "-C", "<path>", "checkout", "-q", "--detach", "<recorded-head>"]],
+    prose: "Restore the checkout to its recorded released head, then rerun mstar worktree cleanup --workflow <workflow-id>.",
+  }),
   "worktree.verify-terminal": () => ({
     action: { kind: "terminal", reason: "platform-unsupported" },
     prose: "The final-tree delivery check is unsupported on this platform and no checkout was created; preserve the final head and rerun the check on a supported POSIX runner.",

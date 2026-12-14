@@ -34,6 +34,11 @@ export const RECOVERY_INTENTS = [
   "worktree.unlock-then-cleanup",
   "worktree.verify-delivery",
   "worktree.verify-terminal",
+  "cleanup.terminal-guard",
+  "cleanup.git-checkout-detach",
+  "cleanup.git-merge",
+  "cleanup.git-branch",
+  "cleanup.git-recorded-head",
   "input.correct",
   "store.initialize",
   "store.activate",
@@ -170,6 +175,7 @@ export function recoveryOutcome(
     case "worktree.commit-then-cleanup":
     case "worktree.unlock-then-cleanup":
     case "worktree.verify-delivery":
+    case "worktree.verify-terminal":
     case "worktree.cleanup":
     case "review.prepare":
       return [from];
@@ -358,6 +364,15 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   sharedGuard("pr.merge-gate.unresolved", "packages/commands/src/families/pr.impl.ts", "merge-gate", "pr.merge-gate"),
   sharedGuard("pr.review.post.wrong-target", "packages/commands/src/families/pr-review.impl.ts", "review-target", "pr.review.post"),
   sharedGuard("linear.rebind-refused", "packages/engine/src/domains/collaboration/project.ts", "provider-rebind", "linear.rebind-own-project"),
+  sharedGuard("cleanup.refuse.active-lease", CLEANUP_SOURCE, "active-lease", "cleanup.terminal-guard"),
+  sharedGuard("cleanup.refuse.foreign-worktree", CLEANUP_SOURCE, "foreign-worktree", "cleanup.terminal-guard"),
+  sharedGuard("cleanup.refuse.foreign-branch", CLEANUP_SOURCE, "foreign-branch", "cleanup.terminal-guard"),
+  sharedGuard("cleanup.refuse.non-terminal", CLEANUP_SOURCE, "non-terminal", "cleanup.terminal-guard"),
+  sharedGuard("cleanup.refuse.open-pr-base", CLEANUP_SOURCE, "open-pr-base", "cleanup.terminal-guard"),
+  sharedGuard("cleanup.refuse.checked-out", CLEANUP_SOURCE, "checked-out", "cleanup.git-checkout-detach"),
+  sharedGuard("cleanup.refuse.unmerged", CLEANUP_SOURCE, "unmerged", "cleanup.git-merge"),
+  sharedGuard("cleanup.refuse.unreferenced-commit", CLEANUP_SOURCE, "unreferenced-commit", "cleanup.git-branch"),
+  sharedGuard("cleanup.refuse.operation-changed", CLEANUP_SOURCE, "operation-changed", "cleanup.git-recorded-head"),
 ];
 
 /*
