@@ -30,6 +30,10 @@ import {
 } from "./fixture-navigation.test-support.js";
 import { getCommandDefinitions } from "@mstar-harness/commands";
 import { validateCommandOutcome } from "./mcp/outcome.js";
+import { PROBES as CORE_PROBES } from "./navigation-fixtures/fixture-matrix.test-support.js";
+import { GROUP_IDS as ITERATION_WORKFLOW_IDS } from "./navigation-fixtures/iteration-workflow.test.js";
+import { GROUP_IDS as STORE_COLLABORATION_IDS } from "./navigation-fixtures/store-collaboration.test.js";
+import { GROUP_IDS as SDD_REVIEW_PROCESS_IDS } from "./navigation-fixtures/sdd-review-process.test.js";
 
 const WORKFLOW_ID = "p-walk";
 
@@ -181,6 +185,19 @@ describe("#324 fixture discovery walkthrough", () => {
       cleanupFixture(fixture);
     }
   }, 60000);
+
+
+  test("the committed fixture inventory partitions every live command exactly once", () => {
+    const live = getCommandDefinitions().map((definition) => definition.id).sort();
+    const groups = [
+      ...Object.keys(CORE_PROBES),
+      ...ITERATION_WORKFLOW_IDS,
+      ...STORE_COLLABORATION_IDS,
+      ...SDD_REVIEW_PROCESS_IDS,
+    ];
+    expect(groups.length).toBe(live.length);
+    expect([...new Set(groups)].sort()).toEqual(live);
+  });
 
   test("a lazy CLI family attaches classified navigation to ok and refused outcomes", () => {
     const fixture = fixtureStore("mstar-lazy-navigation-");

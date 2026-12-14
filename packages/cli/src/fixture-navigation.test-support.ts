@@ -137,17 +137,53 @@ export function fillHoles(argv: readonly string[], fixture: Fixture, extra: Reco
     consumers: [],
     stoppedSessions: [{ sessionId: "walk-holder", host: "local", state: "stopped" }],
   }));
+  const jsonFile = (name: string, value: unknown): string => {
+    const file = path.join(fixture.scratch, name);
+    writeFileSync(file, JSON.stringify(value));
+    return file;
+  };
+  const progress = JSON.stringify({ status: "InProgress", summary: "walkthrough", evidence_paths: [] });
+  const outDir = path.join(fixture.scratch, "recovery-out");
+  mkdirSync(outDir, { recursive: true });
   const slots: Record<string, string> = {
     "<workflow-id>": fixture.workflowId,
     "<plan-id>": fixture.workflowId,
     "<plan-file>": fixture.planFile,
     "<text>": "walkthrough",
+    "<title>": "walkthrough",
     "<id>": "op-continuation",
+    "<key>": "walk-key",
     "<new-operation-id>": "op-continuation",
+    "<operation-id>": "op-continuation",
     "<new-session-id>": "walk-replacement",
     "<absolute-attestation.json>": attestation,
     "<holder-session-id>": "walk-holder",
     "<this-session-id>": "walk-holder",
+    "<harness>": fixture.harness,
+    "<project>": "proj-a",
+    "<project-id>": "proj-a",
+    "<branch>": "feature/walk",
+    "<branch-base>": "main",
+    "<branch-target>": "main",
+    "<path>": fixture.root,
+    "<repo-root>": fixture.root,
+    "<worktree-path>": fixture.root,
+    "<absolute-path>": fixture.root,
+    "<purpose>": "review",
+    "<expect>": "1",
+    "<pr-number>": "1",
+    "<operator>": "fixture-operator",
+    "<provider>": "linear",
+    "<command>": "status validate",
+    "<audit-kind>": "secret-scan",
+    "<json>": progress,
+    "<json-progress-object>": progress,
+    "<json-array>": "[]",
+    "<absolute-json>": jsonFile("recovery.json", {}),
+    "<manifest>": jsonFile("recovery-manifest.json", {}),
+    "<absolute-compass.json>": jsonFile("recovery-compass.json", {}),
+    "<findings-file>": jsonFile("recovery-findings.json", []),
+    "<out-dir>": outDir,
     ...extra,
   };
   return argv.slice(1).map((token) => slots[token] ?? token);
