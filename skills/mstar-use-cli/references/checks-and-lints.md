@@ -8,7 +8,7 @@ Payload discovery is read-only: mstar-harness schema <type> describes supported 
 
 ## Engine check callouts
 
-A callout is live when an engine is reachable — the built `mstar` CLI on PATH, or the engine import in a host hook. This section owns that availability meaning and what replaces it: when the engine is absent, the owning skill's text stays authoritative and the callout adds nothing it does not already say.
+A callout is live when an engine is reachable — the built `mstar` CLI on PATH, or the engine import in a host hook. This section owns that availability meaning: managed execution requires a reachable engine, the owning skill's text stays authoritative about the rule, and no skill text offers an engine-free execution route.
 Each callout keeps its own fail sentence beside its own command, so a reader never travels to another file to learn what a failure means, and names its exact command, the engine export behind it where one exists, and the semantics unique to that site.
 Each callout closes with a `Contract →` pointer to this section (`mstar-use-cli/references/checks-and-lints.md` — owner in the path, no separate owner token); no callout restates the fallback sentence or the when-available meaning.
 
@@ -24,7 +24,7 @@ The description-driven commands follow the same convention: a missing **required
 
 Diagnostics go to stderr in every case; a check that prints a rollup (the tech-debt rollup) puts it on stdout.
 
-A check that reads the execution authority or the collaboration issue lane refuses `store.not-initialized` (exit `1`) when the control root has no store. The refusal names the bootstrap paths: an empty workspace runs `mstar harness init` then `mstar store init`; a workspace whose only historical inputs are execution-era (`status.json`, workflow snapshots) retires them with `mstar store init --discard-legacy`; a workspace holding a project register or `iterations/` index first runs the reviewed register migration (`store migrate --out`, review, `--apply`, then `store activate --manifest <path> --operator <name>`) and only then retires the execution-era remainder. Execution state is never imported. A workspace that needs no execution authority uses conversation tracking (no-plan mode) instead of creating a store.
+A check that reads the execution authority or the collaboration issue lane refuses `store.not-initialized` (exit `1`) when the control root has no store. The refusal names the bootstrap paths: an empty workspace runs `mstar harness init` then `mstar store init`; a workspace whose only historical inputs are execution-era (`status.json`, workflow snapshots) retires them with `mstar store init --discard-legacy`; a workspace holding a project register or `iterations/` index first runs the reviewed register migration (`store migrate --out`, review, `--apply`, then `store activate --manifest <path> --operator <name>`) and only then retires the execution-era remainder. Execution state is never imported. A workspace without an ACTIVE store is not executable: no skill route offers a fallback execution surface, so create one with `mstar harness init` + `mstar store init` before managing work.
 
 ## Command index
 

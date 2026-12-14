@@ -9,7 +9,7 @@ Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit lo
 
 ## Workflow
 
-解析路径符号 → 需要初始化时运行 **`mstar harness init` + `mstar store init`** → 按 canonical gitignore/AGENTS 分层落盘 → 多 Plan 同 Spec 时登记显式 branch anchors → 主 plan 写入 `{PLAN_DIR}`。无 harness root 或无 ACTIVE store 时走对话追踪（no-plan mode），QC/PM Acceptance 门禁照常。
+解析路径符号 → 需要初始化时运行 **`mstar harness init` + `mstar store init`** → 按 canonical gitignore/AGENTS 分层落盘 → 多 Plan 同 Spec 时登记显式 branch anchors → 主 plan 写入 `{PLAN_DIR}`。缺 harness root 或无 ACTIVE store 时执行被拒绝（`store.not-initialized`）：先初始化再 implement，QC/PM Acceptance 门禁照常。
 
 ## 路径符号（SSOT）
 
@@ -40,7 +40,7 @@ Fixed Git-main-worktree root、retired `harness_dir` / `MSTAR_HARNESS_DIR`、leg
 
 #### `.mstarc` 格式
 
-INI 子集、目录键、`enforcement` 优先级、相邻配置查找与 engine-absent 手工五步 → **`references/path-resolution.md` § .mstarc format / Manual resolution without engine**。Executable owners：各 `resolve*Dir` 与 `resolveRepoEnforcement`。
+INI 子集、目录键、`enforcement` 优先级与相邻配置查找 → **`references/path-resolution.md` § .mstarc format**。Executable owners：各 `resolve*Dir` 与 `resolveRepoEnforcement`。
 
 ### `{SPECS_DIR}` 解析
 
@@ -98,7 +98,7 @@ Plans are written to **`{PLAN_DIR}`** when persistent plan tracking is enabled. 
 
 ## 未启用 Plan 时
 
-无 plan 目录或无 ACTIVE store：PM 用对话追踪（no-plan mode）；门禁（QC/PM Acceptance）仍适用；复杂度上升时可建议初始化（`mstar harness init` + `mstar store init`）。
+无 plan 目录或无 ACTIVE store：managed execution 被拒绝（`store.not-initialized`）；先运行 `mstar harness init` + `mstar store init` 建立执行权威，门禁（QC/PM Acceptance）仍适用。
 
 ## 实现角色最小阅读
 
@@ -110,7 +110,7 @@ Plans are written to **`{PLAN_DIR}`** when persistent plan tracking is enabled. 
 
 ## References
 
-- `references/path-resolution.md` — 解析 harness/corpus 路径、 authoring `.mstarc` 或 engine-absent 手工 fallback 时打开
+- `references/path-resolution.md` — 解析 harness/corpus 路径、authoring `.mstarc` 时打开
 - `references/harness-bootstrap-and-agents-layering.md` — 初始化新仓 harness、规划 `AGENTS.md` 分层时打开
 - `references/git-tracking-and-gitignore.md` — 改根 `.gitignore`、判断 tracked/ignored 或 multi-worktree 可见性时打开
 - `references/effort-estimation.md` — 写 Effort / 工期字段时打开
