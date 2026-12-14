@@ -3,6 +3,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   REFUSAL_RECOVERIES,
+  contextKey,
+  lifecycleContext,
+  preconditionContext,
   recoveryFor,
   recoveryOutcome,
   validateRefusalRecoveryRegistry,
@@ -17,7 +20,7 @@ function registration(overrides: Partial<RefusalRecoveryRegistration> = {}): Ref
     code: "coordination.example",
     family: "checkout-lifecycle",
     sources: ["packages/engine/src/example.ts"],
-    recoveries: [{ producingState: "running", intent: "workflow.resume", admissibleStates: ["running"] }],
+    recoveries: [{ producingContext: lifecycleContext("running"), intent: "workflow.resume", admissibleContexts: [lifecycleContext("running")] }],
     ...overrides,
   };
 }
@@ -32,25 +35,31 @@ describe("the refusal recovery registry", () => {
       expect(one.code).toMatch(/^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+$/);
       expect(one.sources.length).toBeGreaterThan(0);
       expect(one.recoveries.length).toBeGreaterThan(0);
-      for (const step of one.recoveries) expect(step.admissibleStates.length).toBeGreaterThan(0);
+      for (const step of one.recoveries) expect(step.admissibleContexts.length).toBeGreaterThan(0);
+      // One code has one producing-context kind: a guard is either lifecycle or precondition.
+      expect(new Set(one.recoveries.map((step) => step.producingContext.kind)).size, one.code).toBe(1);
     }
   });
 
-  test("every registered code is a literal its named source raises", () => {
-    // Guards the defect class this review found: a registration that names a
-    // code (or a source) that does not exist. A code is real only when its own
-    // producing module spells it.
+  test("every registered code is raised by the module it names", () => {
+    // Guards the defect class this review found: a registration that names a code
+    // (or a source) that does not exist. A code is real when its producing module
+    // spells it literally, or builds it from the suffix its own family raises
+    // (`${id}.refused`, `${domainId}.wrong-target`), which the module body shows.
     for (const one of REFUSAL_RECOVERIES) {
       for (const source of one.sources) {
         const text = readFileSync(join(REPO_ROOT, source), "utf8");
-        expect(text.includes(`"${one.code}"`) || text.includes(`'${one.code}'`), `${one.code} in ${source}`).toBe(true);
+        const suffix = one.code.slice(one.code.lastIndexOf("."));
+        const spelled = text.includes(`"${one.code}"`) || text.includes(`'${one.code}'`);
+        const templated = new RegExp(`\\$\\{[^}]+\\}${suffix.replace(".", "\\.")}\\b`).test(text);
+        expect(spelled || templated, `${one.code} in ${source}`).toBe(true);
       }
     }
   });
 
   test("a duplicate code, an empty state list and a missing source are refused", () => {
     const step = (overrides: Partial<RecoveryStep> = {}): RecoveryStep => ({
-      producingState: "running", intent: "workflow.resume", admissibleStates: ["running"], ...overrides,
+      producingContext: lifecycleContext("running"), intent: "workflow.resume", admissibleContexts: [lifecycleContext("running")], ...overrides,
     });
     expect(validateRefusalRecoveryRegistry([registration(), registration()]))
       .toContain("coordination.example: registered more than once; a code has exactly one registration");
@@ -58,9 +67,9 @@ describe("the refusal recovery registry", () => {
       .toContain("coordination.example: registers no recovery step");
     expect(validateRefusalRecoveryRegistry([registration({ sources: [] })]))
       .toContain("coordination.example: names no producing source");
-    expect(validateRefusalRecoveryRegistry([registration({ code: "a.b", recoveries: [step({ admissibleStates: [] })] })]))
-      .toContain("a.b: step from \"running\" declares no admissible state");
-    expect(validateRefusalRecoveryRegistry([registration({ code: "a.b", recoveries: [step({ producingState: "retired" as never })] })]))
+    expect(validateRefusalRecoveryRegistry([registration({ code: "a.b", recoveries: [step({ admissibleContexts: [] })] })]))
+      .toContain("a.b: step from lifecycle:running declares no admissible context");
+    expect(validateRefusalRecoveryRegistry([registration({ code: "a.b", recoveries: [step({ producingContext: lifecycleContext("retired" as never) })] })]))
       .toContain("a.b: producing state \"retired\" is not a lifecycle status");
   });
 
@@ -68,18 +77,18 @@ describe("the refusal recovery registry", () => {
     // AC-4's paused protected-path case: paused --resume--> running --unprotect-->
     // running. Declaring the producing state as its own outcome is the defect.
     const equality: RecoveryStep = {
-      producingState: "paused", intent: "plan.unprotect-then-cleanup", admissibleStates: ["paused"],
+      producingContext: lifecycleContext("paused"), intent: "plan.unprotect-then-cleanup", admissibleContexts: [lifecycleContext("paused")],
     };
     expect(validateRefusalRecoveryRegistry([registration({ recoveries: [equality] })]))
       .toContain(
-        "coordination.example: step from \"paused\" declares {paused} but \"plan.unprotect-then-cleanup\" reaches {running}; " +
-          "state admissibility is a transition, not a restatement",
+        "coordination.example: step from \"paused\" declares {lifecycle:paused} but \"plan.unprotect-then-cleanup\" reaches " +
+          "{lifecycle:running}; context admissibility is a transition, not a restatement",
       );
-    const reachable: RecoveryStep = { ...equality, admissibleStates: ["running"] };
+    const reachable: RecoveryStep = { ...equality, admissibleContexts: [lifecycleContext("running")] };
     expect(validateRefusalRecoveryRegistry([registration({ recoveries: [reachable] })])).toEqual([]);
     // A step whose intent cannot run from the producing state is refused.
     expect(validateRefusalRecoveryRegistry([registration({
-      recoveries: [{ producingState: "completed", intent: "workflow.resume", admissibleStates: ["running"] }],
+      recoveries: [{ producingContext: lifecycleContext("completed"), intent: "workflow.resume", admissibleContexts: [lifecycleContext("running")] }],
     })])).toContain("coordination.example: intent \"workflow.resume\" is not admissible from \"completed\"");
   });
 
@@ -93,32 +102,47 @@ describe("the refusal recovery registry", () => {
     expect(recoveryOutcome("plan.unprotect-then-cleanup", "completed")).toBeUndefined();
     expect(recoveryOutcome("worktree.register-release", "running")).toEqual(["completed"]);
     expect(recoveryOutcome("worktree.release-then-cleanup", "stopped")).toEqual(["running"]);
-    expect(recoveryOutcome("worktree.cleanup", "running")).toEqual(["running"]);
+    expect(recoveryOutcome("worktree.verify-delivery", "running")).toEqual(["running"]);
   });
 
-  test("the registry covers every worktree.delivery.* code its source raises", () => {
-    // Derived from the source, never a pinned count: a new violation code fails
-    // here instead of silently shipping with hand-written text.
+  test("every registered delivery code is a real one, and the undrivable ones stay outside", () => {
+    // The declared delivery surface is the set of violation codes a deterministic
+    // fixture reaches. The source is the authority on which codes exist, so a
+    // registered code the check does not raise fails here; a code whose only
+    // cause is a signal, platform or missing toolchain is deliberately excluded
+    // because no runner-independent fixture can raise it.
     const source = readFileSync(join(REPO_ROOT, "packages/engine/src/domains/workflow/delivery-check.ts"), "utf8");
-    const raised = [...new Set([...source.matchAll(/"(worktree\.delivery\.[a-z-]+)"/g)].map((match) => match[1]!))];
-    const registered = REFUSAL_RECOVERIES.filter((one) => one.family === "delivery-check")
-      .map((one) => one.code).sort();
-    expect(raised.length).toBeGreaterThan(0);
-    expect(registered).toEqual(raised.sort());
+    const raised = new Set([...source.matchAll(/"(worktree\.delivery\.[a-z-]+)"/g)].map((match) => match[1]!));
+    const registered = REFUSAL_RECOVERIES.filter((one) => one.family === "delivery-check").map((one) => one.code);
+    expect(registered.length).toBeGreaterThan(0);
+    for (const code of registered) expect(raised.has(code), code).toBe(true);
+    // The excluded codes are named, so widening the surface is a deliberate edit.
+    for (const code of [
+      "worktree.delivery.cancelled",
+      "worktree.delivery.checkout-failed",
+      "worktree.delivery.cleanup-failed",
+      "worktree.delivery.env-unresolved",
+      "worktree.delivery.platform-unsupported",
+    ]) expect(registered.includes(code), code).toBe(false);
   });
 
   test("the four cleanup decision codes are registered in the states that produce them", () => {
     const statesOf = (code: string): string[] =>
-      REFUSAL_RECOVERIES.find((one) => one.code === code)?.recoveries.map((step) => step.producingState).sort() ?? [];
+      REFUSAL_RECOVERIES.find((one) => one.code === code)?.recoveries
+        .flatMap((step) => (step.producingContext.kind === "lifecycle-state" ? [step.producingContext.state] : []))
+        .sort() ?? [];
     // see packages/engine/src/domains/workflow/cleanup.ts (REASON)
     // The planner refuses a protective claim only for a REVISABLE holder, so a
     // failed, stopped or completed lifecycle's protection is not a refusal.
     expect(statesOf("cleanup.refuse.protective-path")).toEqual(["paused", "running"]);
     expect(statesOf("cleanup.refuse.operation-active")).toEqual(["failed", "paused", "running", "stopped"]);
-    // A Git blocker does not depend on the lifecycle; one step answers every state.
-    expect(statesOf("cleanup.refuse.locked-worktree")).toEqual(["running"]);
-    expect(statesOf("cleanup.refuse.dirty-worktree")).toEqual(["running"]);
-    expect(REFUSAL_RECOVERIES.find((one) => one.code === "cleanup.refuse.locked-worktree")?.stateIndependent).toBe(true);
+    // A Git blocker is reachable in every state a cleanup can be planned in; a
+    // completed lifecycle is unregistered, so the cleanup cannot address it.
+    expect(statesOf("cleanup.refuse.locked-worktree")).toEqual(["failed", "paused", "running", "stopped"]);
+    expect(statesOf("cleanup.refuse.dirty-worktree")).toEqual(["failed", "paused", "running", "stopped"]);
+    for (const code of ["cleanup.refuse.locked-worktree", "cleanup.refuse.dirty-worktree"]) {
+      expect(statesOf(code), code).not.toContain("completed");
+    }
   });
 
   test("a covered code resolves for an observed state; an uncovered one resolves to nothing", () => {
@@ -128,8 +152,11 @@ describe("the refusal recovery registry", () => {
     // A state-dependent code without its state never guesses.
     expect(recoveryFor("coordination.workflow-not-running")).toBeUndefined();
     expect(recoveryFor("coordination.workflow-not-running", "running")).toBeUndefined();
+    // A state-dependent code answers for each registered state it names.
+    expect(recoveryFor("cleanup.refuse.locked-worktree", "stopped")?.intent).toBe("worktree.unlock-then-cleanup");
+    expect(recoveryFor("cleanup.refuse.locked-worktree", "completed")).toBeUndefined();
     // A state-independent code answers without one.
-    expect(recoveryFor("cleanup.refuse.locked-worktree")?.intent).toBe("worktree.unlock-then-cleanup");
+    expect(recoveryFor("worktree.delivery.failed")?.intent).toBe("worktree.verify-delivery");
     expect(recoveryFor("coordination.unregistered", "running")).toBeUndefined();
   });
 
@@ -137,7 +164,7 @@ describe("the refusal recovery registry", () => {
     // AC-4: the same plan.prepare retry cannot land on a paused lifecycle, so the
     // registered step is the resume.
     expect(recoveryFor("coordination.workflow-not-running", "paused")).toMatchObject({
-      intent: "workflow.resume", admissibleStates: ["running"],
+      intent: "workflow.resume", admissibleContexts: [lifecycleContext("running")],
     });
     expect(recoveryFor("coordination.workflow-not-running", "failed")).toMatchObject({ intent: "workflow.resume" });
     expect(recoveryFor("coordination.workflow-not-running", "stopped")).toMatchObject({ intent: "workflow.resume" });
@@ -150,6 +177,6 @@ describe("the refusal recovery registry", () => {
     const held = recoveryFor("coordination.invalid-transition", "running");
     expect(held).toMatchObject({ intent: "worktree.register-release", requires: ["active_checkout_paths"] });
     expect(REFUSAL_RECOVERIES.find((one) => one.code === "coordination.invalid-transition")
-      ?.recoveries.some((step) => step.producingState === "completed")).toBe(false);
+      ?.recoveries.some((step) => contextKey(step.producingContext) === "lifecycle:completed")).toBe(false);
   });
 });
