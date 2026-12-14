@@ -128,15 +128,17 @@ export function loadAgentsFromDir(agentsDirPath: string): Record<string, JsonObj
   return result;
 }
 
-/** Seat a command runs as, read from its own `## Entry` block (`Work mode`);
- * no Entry block means no seat.
+/** Seat a command runs as, read from its own `## Entry` block: a lead entry
+ * binds `project-manager`, a direct pack binds its declared View (a
+ * coordination or `none` View binds no seat).
  * see skills/mstar-harness-core/references/entry-contract.md */
 const entrySeat = (body: string): string | undefined => {
   const entry = body.split(/^## /m).find((part) => /^Entry\b/.test(part)) ?? "";
-  const workMode = entry.match(/^- Work mode: `([^`]+)`/m)?.[1];
-  if (workMode === "lead") return "project-manager";
-  if (workMode !== undefined && /^direct · (?:read-only|writable|verification)$/.test(workMode)) return "drt";
-  return undefined;
+  if (/^- Work mode: `lead`/m.test(entry)) return "project-manager";
+  const mode = entry.match(/^- Mode: `([^`]+)`/m)?.[1];
+  if (mode === undefined || !/^direct · (?:read-only|writable|verification)$/.test(mode)) return undefined;
+  const view = entry.match(/View: `([^`]+)`/)?.[1];
+  return view === undefined || view === "none" ? undefined : view;
 };
 
 export function loadCommandsFromDir(commandsDirPath: string): Record<string, CommandDefinition> {
