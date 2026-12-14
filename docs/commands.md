@@ -43,7 +43,7 @@ Exact flags, schema and exit codes are owned by the current command help (`mstar
 | [`/iteration-drive`](#iteration-drive) | `lead` | `project-manager` | Drive/resume the selected locked iteration with one primary coordinator | `mstar-iteration` |
 | [`/iteration-loop`](#iteration-loop) | `lead` | `project-manager` | The same lifecycle end to end, autonomous lock, minimal human intervention | `mstar-iteration` |
 | [`/amazing-audit`](#amazing-audit) | `direct · read-only` | `code-reviewer` | Read-only survey of a codebase → a prioritized review report | `mstar-audit` |
-| [`/amazing-wish`](#amazing-wish) | `direct · read-only` | `product-manager` | Delusional-first product wish: three approaches, an order-of-magnitude target and the cheapest falsifying experiment | `mstar-wish` |
+| [`/amazing-wish`](#amazing-wish) | `direct · read-only` | `none` | Delusional-first product wish: three approaches, an order-of-magnitude target and the cheapest falsifying experiment | `mstar-wish` |
 | [`/amazing-test-audit`](#amazing-test-audit) | `direct · read-only` | `code-reviewer` | Read-only test-suite audit → findings to delete / repair / consolidate tests | `mstar-audit` (`tests` focus) |
 | [`/amazing-pr-review`](#amazing-pr-review) | `direct · read-only` | `code-reviewer` | Read-only pre-merge review of a PR / branch / diff → one verdict | `mstar-audit` (`pr` variant) |
 | [`/amazing-e2e-check`](#amazing-e2e-check) | `direct · verification` | `ops-engineer` | Explicitly requested E2E / browser / device / deployment verification | `mstar-e2e` |

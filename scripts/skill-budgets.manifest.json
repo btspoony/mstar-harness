@@ -120,7 +120,6 @@
   { "file": "skills/mstar-roles/references/frontend-dev.md", "maxLines": 80 },
   { "file": "skills/mstar-roles/references/fullstack-dev-shared.md", "maxLines": 90 },
   { "file": "skills/mstar-roles/references/ops-engineer.md", "maxLines": 80 },
-  { "file": "skills/mstar-roles/references/product-manager.md", "maxLines": 110 },
   { "file": "skills/mstar-roles/references/project-manager.md", "maxLines": 330 },
   { "file": "skills/mstar-roles/references/project-manager/acceptance.md", "maxLines": 100 },
   { "file": "skills/mstar-roles/references/project-manager/dispatch-and-assignment.md", "maxLines": 310 },

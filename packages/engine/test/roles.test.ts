@@ -141,7 +141,7 @@ describe("validateRoleMapping", () => {
         hub,
         readFileSync(hub, "utf8").replace(
           "| `architect` | `references/architect.md` |",
-          "| `architect` | `references/product-manager.md` |",
+          "| `architect` | `references/nonexistent-role.md` |",
         ),
       );
       const result = validateRoleMapping(join(dir, "mstar-roles"));
@@ -153,7 +153,7 @@ describe("validateRoleMapping", () => {
 
   test.skipIf(CORPUS === null)("duplicate hub rows are rejected before map collapse", () => {
     const cases = [
-      { name: "role reference", section: "## Role Reference Mapping", anchor: "| `architect` |", row: "| `architect` | `references/product-manager.md` |" },
+      { name: "role reference", section: "## Role Reference Mapping", anchor: "| `architect` |", row: "| `architect` | `references/nonexistent-role.md` |" },
       { name: "dev track parameter", section: "### Dev track", anchor: "| `fullstack-dev` |", row: "| `fullstack-dev` | `parallel_secondary` |" },
       { name: "QC parameter", section: "### QC reviewer", anchor: "| `qc-specialist` |", row: "| `qc-specialist` | `9` | Wrong focus | `qc9` |" },
     ];

@@ -12,7 +12,7 @@ import {
 import { runCliCommand } from "../exec";
 import type { AgentAdapter, InstallInitFlags, Scope } from "../types";
 import { readHarnessVersion, resolveProjectRoot } from "../utils";
-import { ensureAgyAgentFiles, validateAgyAgentFiles } from "./agy-agent-files";
+import { ensureAgyAgentFiles, retireAgyProductAgent, validateAgyAgentFiles, validateRetiredAgyProductAgent } from "./agy-agent-files";
 import { ensureHostPresent } from "./host-presence";
 import {
   HARNESS_REPO_PATH,
@@ -116,6 +116,7 @@ async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFla
     notes.push(GLOBAL_COMMAND_SKILLS_NOTE);
   }
   notes.push(...ensureAgyAgentFiles(agyAgentSourceDir(), agyAgentTargetDir(scope), dryRun, scope));
+  notes.push(...retireAgyProductAgent(path.join(agyAgentTargetDir(scope), "product-manager.md"), dryRun));
 
   const pluginVersion = dryRun
     ? undefined
@@ -133,6 +134,7 @@ function runDoctor(scope: Scope) {
   const errors = [
     ...(scope === "project" ? validateLocalHarnessRepo() : []),
     ...validateAgyAgentFiles(agyAgentSourceDir(), agyAgentTargetDir(scope), scope),
+    ...validateRetiredAgyProductAgent(path.join(agyAgentTargetDir(scope), "product-manager.md"), scope),
     ...diagnostic.errors,
   ];
   if (scope === "project") {

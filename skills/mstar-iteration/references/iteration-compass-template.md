@@ -30,7 +30,7 @@ plans: []
 |---|----------|-----------|--------|
 | D1 | <settled decision> | <why it was settled this way> | user instruction / grill-me / autonomous ranking |
 
-Record product-manager and architect **include/omit rationale** here: complexity, remaining gaps, and prototype contributions reused. Selection/lock obligations → `phase-1-prepare.md` §1.6; writing-specialist is always the final editing round.
+Record architect **include/omit rationale** here: technical complexity, remaining gaps, and prototype contributions reused; PM owns the product editing directly. Selection/lock obligations → `phase-1-prepare.md` §1.6; writing-specialist is always the final editing round.
 
 ## Open Questions
 
@@ -38,7 +38,7 @@ Record product-manager and architect **include/omit rationale** here: complexity
 
 | # | Question | Owner | Blocking? |
 |---|----------|-------|-----------|
-| Q1 | <open question> | product-manager / architect / writing-specialist / PM | Yes / No |
+| Q1 | <open question> | architect / writing-specialist / PM | Yes / No |
 
 ## Prototype baseline
 

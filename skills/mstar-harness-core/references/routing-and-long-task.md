@@ -8,12 +8,12 @@ PM 在 Assignment 写 **`Task category`**（主类 + 可选 `secondary`）：
 
 | Category | 倾向角色 |
 |----------|----------|
-| `visual` | `@frontend-dev`（复杂 IA 可前置 `@product-manager`） |
+| `visual` | `@frontend-dev`（复杂 IA 由 PM 先定信息架构） |
 | `deep` | `@explore` → dev / `@architect` |
 | `quick` | `@general` 或单 dev — **不豁免 Prepare** |
 | `logic` | `@architect` + dev |
 | `ops` | `@ops-engineer` |
-| `docs` | `@product-manager` / `@architect` / `@writing-specialist` |
+| `docs` | `@architect` / `@writing-specialist`（产品文档由 PM 直接撰写） |
 | `audit` | `@code-reviewer`（mstar-audit 承载；大型仓库经 Assignment `Delegation: allowed (scout/explore only, read-only)` 扇出只读 scout；read-only advisory；不进入状态机） |
 
 **硬规则**：`quick` **从不**跳过 `specify → clarify → plan`；禁止把新 CLI/API/多模块/新测例标为 `quick`。已启用 `{HARNESS_DIR}` 时，首次 implement 前须有主 plan 路径 + workflow/plan 行登记（ACTIVE 在 store.db，经 `mstar plan run` 等公共注册动词；缺 ACTIVE store 时 plan 行无法登记、执行被拒绝（`store.not-initialized`），先按 **`mstar-conventions`** 建立执行权威）。workflow 注册本身是 authorized domain operation（经授权 producer 的引擎原语，不自创第二注册机制），语义 → 冻结契约 `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`。

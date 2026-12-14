@@ -717,21 +717,6 @@ describe("exact closures per role and task class", () => {
       ],
     },
     {
-      role: "product-manager",
-      triggers: [],
-      preset: "standard",
-      expected: [
-        ["references/product-manager.md", "identity-owned"],
-        [leaf, "identity-owned"],
-        ["mstar-harness-core"],
-        ["mstar-dispatch-gates"],
-        ["mstar-host"],
-        ["mstar-conventions"],
-        ["mstar-doc-corpus"],
-        ["mstar-artifacts"],
-      ],
-    },
-    {
       role: "architect",
       triggers: ["phase-gate", "ui"],
       preset: "standard",

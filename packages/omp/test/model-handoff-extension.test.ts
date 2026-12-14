@@ -243,7 +243,7 @@ type Artifacts = Readonly<{
   plans: readonly Readonly<{ planId: string; planPath: string; prepareEvidencePath: string }>[];
 }>;
 
-const SPECIALISTS = ["product-manager", "architect", "writing-specialist"] as const;
+const SPECIALISTS = ["architect", "writing-specialist"] as const;
 
 /** The lawful workflow creation the coordinator performs after a reservation. */
 function createWorkflowArtifacts(repo: ControlRepo, sessionId: string, workflowId: string): Artifacts {
@@ -318,13 +318,12 @@ Plan body.
     coordinatorSessionPath: envelopePath,
     mainWorktreeBranch: "main",
     reviews: [
-      { role: "product-manager", agentId: "fixture-pm-agent", resultRef: "agent://fixture-pm-agent", reportPath: reportPaths[0]! },
-      { role: "architect", agentId: "fixture-architect-agent", resultRef: "agent://fixture-architect-agent", reportPath: reportPaths[1]! },
+      { role: "architect", agentId: "fixture-architect-agent", resultRef: "agent://fixture-architect-agent", reportPath: reportPaths[0]! },
       {
         role: "writing-specialist",
         agentId: "fixture-writer-agent",
         resultRef: "artifact://fixture-writer-agent",
-        reportPath: reportPaths[2]!,
+        reportPath: reportPaths[1]!,
       },
     ],
     plans: planIds.map((id, index) => ({
@@ -1896,22 +1895,16 @@ Plan body.
     workflowId,
     reviews: [
       {
-        role: "product-manager",
-        agentId: "fixture-pm-agent",
-        resultRef: "agent://fixture-pm-agent",
-        reportPath: reportPaths[0]!,
-      },
-      {
         role: "architect",
         agentId: "fixture-architect-agent",
         resultRef: "agent://fixture-architect-agent",
-        reportPath: reportPaths[1]!,
+        reportPath: reportPaths[0]!,
       },
       {
         role: "writing-specialist",
         agentId: "fixture-writer-agent",
         resultRef: "artifact://fixture-writer-agent",
-        reportPath: reportPaths[2]!,
+        reportPath: reportPaths[1]!,
       },
     ],
     plans: [{ planId, planPath, prepareEvidencePath }],

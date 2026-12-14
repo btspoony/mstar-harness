@@ -112,60 +112,128 @@ export function validateCodexAgentFile(source: string, target: string, scope: st
 
 const LEGACY_QA_SHELL = /^name = "qa-engineer"\r?\ndescription = "Morning Star QA Engineer: (?:tiered L4 acceptance \(DoD mapping, residual verify, report-only\); dispatched when PM sets QA gate mandatory\.|test planning, automated tests, verification evidence, and acceptance validation\.)"\r?\ndeveloper_instructions = """\r?\nYou are the Morning Star `qa-engineer` role\.\r?\nThis Codex custom agent file is a thin routing shell, not the full role prompt\.\r?\n\r?\nMandatory first steps:\r?\n1\. Load `mstar-harness-core`\.\r?\n2\. Load `mstar-host`; detect Codex and read `references\/codex\.md`\.\r?\n3\. Load `mstar-roles` and read `references\/qa-engineer\.md`\.\r?\n\r?\nExecute the assigned QA scope personally and return Completion Report v2 with reproducible evidence\.\r?\nDo not spawn dev or QC roles unless the Assignment explicitly says `Delegation: allowed \(\.\.\.\)`\.\r?\n"""\r?\n?$/;
 
-function inspectRetiredQa(target: string): "missing" | "managed" | "unknown" {
+// Former product shells this installer shipped before PM took product
+// ownership: the one-line drt binding and the two verbose routing shells (the
+// `references/codex.md` form and the later `host-quirks.md` § codex form).
+// see docs/adr/implemented/process/2026-12-14-product-capabilities-in-pm.md
+const LEGACY_PRODUCT_SHELLS = new Set(
+  [
+    `name = "product-manager"
+description = "Morning Star Product Manager: requirements, product planning, user research, and product-facing documents."
+developer_instructions = "Use the drt skill and act as product-manager."`,
+    `name = "product-manager"
+description = "Morning Star Product Manager: requirements, product planning, user research, and product-facing documents."
+developer_instructions = """
+You are the Morning Star \`product-manager\` role.
+This Codex custom agent file is a thin routing shell, not the full role prompt.
+
+Mandatory first steps:
+1. Load \`mstar-harness-core\`.
+2. Load \`mstar-host\`; detect Codex and read \`references/codex.md\`.
+3. Load \`mstar-roles\` and read \`references/product-manager.md\`.
+
+Execute the assigned product work in this session and return Completion Report v2.
+Do not spawn other roles unless the Assignment explicitly says \`Delegation: allowed (...)\`.
+"""`,
+    `name = "product-manager"
+description = "Morning Star Product Manager: requirements, product planning, user research, and product-facing documents."
+developer_instructions = """
+You are the Morning Star \`product-manager\` role.
+This Codex custom agent file is a thin routing shell, not the full role prompt.
+
+Mandatory first steps:
+1. Load \`mstar-harness-core\`.
+2. Load \`mstar-host\`; detect Codex and read \`references/host-quirks.md\` (\u00a7 \`codex\`).
+3. Load \`mstar-roles\` and read \`references/product-manager.md\`.
+
+Execute the assigned product work in this session and return Completion Report v2.
+Do not spawn other roles unless the Assignment explicitly says \`Delegation: allowed (...)\`.
+"""`,
+  ].map((text) => text.replace(/\r\n/g, "\n").trimEnd()),
+);
+
+function isLegacyProductShell(text: string): boolean {
+  return LEGACY_PRODUCT_SHELLS.has(text.replace(/\r\n/g, "\n").trimEnd());
+}
+
+type RetiredShell = {
+  label: string;
+  managed: (text: string) => boolean;
+};
+
+const RETIRED_QA: RetiredShell = { label: "QA agent", managed: (text) => LEGACY_QA_SHELL.test(text) };
+const RETIRED_PRODUCT: RetiredShell = { label: "product agent", managed: isLegacyProductShell };
+
+function inspectRetiredShell(target: string, shell: RetiredShell): "missing" | "managed" | "unknown" {
   checkParent(target);
   const stat = statIfPresent(target);
   if (!stat) return "missing";
   if (!stat.isFile()) return "unknown";
   const fd = fs.openSync(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
   try {
-    return LEGACY_QA_SHELL.test(fs.readFileSync(fd, "utf8")) ? "managed" : "unknown";
+    return shell.managed(fs.readFileSync(fd, "utf8")) ? "managed" : "unknown";
   } finally { fs.closeSync(fd); }
 }
 
-function unknownQaNote(target: string): string {
-  return `Retired QA agent has unknown ownership: ${target}. Preserved it; review and migrate any custom instructions, then move or remove this file yourself if it should no longer be selectable.`;
+function unknownShellNote(target: string, shell: RetiredShell): string {
+  return `Retired ${shell.label} has unknown ownership: ${target}. Preserved it; review and migrate any custom instructions, then move or remove this file yourself if it should no longer be selectable.`;
 }
 
-export function retireCodexQaAgent(target: string, dryRun: boolean): string[] {
+function retireShell(shell: RetiredShell, target: string, dryRun: boolean): string[] {
   let status: "missing" | "managed" | "unknown";
-  try { status = inspectRetiredQa(target); }
+  try { status = inspectRetiredShell(target, shell); }
   catch (error) {
-    throw new Error(`Could not inspect retired QA agent ${target}. Check the agent directory and permissions, then re-run init: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`Could not inspect retired ${shell.label} ${target}. Check the agent directory and permissions, then re-run init: ${error instanceof Error ? error.message : String(error)}`);
   }
   if (status === "missing") return [];
-  if (status === "unknown") return [unknownQaNote(target)];
-  if (dryRun) return [`Would retire managed QA agent outside Codex discovery with a backup: ${target}`];
+  if (status === "unknown") return [unknownShellNote(target, shell)];
+  if (dryRun) return [`Would retire managed ${shell.label} outside Codex discovery with a backup: ${target}`];
   const backup = `${target}.${randomUUID()}${BACKUP_SUFFIX}`;
   try {
     fs.closeSync(fs.openSync(backup, "wx", 0o600));
     // Rename captures the actual directory entry even if it changed after inspection.
     fs.renameSync(target, backup);
   } catch (error) {
-    throw new Error(`Could not retire QA agent ${target}; inspect any reserved backup at ${backup}, check the directory and permissions, then re-run init: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`Could not retire ${shell.label} ${target}; inspect any reserved backup at ${backup}, check the directory and permissions, then re-run init: ${error instanceof Error ? error.message : String(error)}`);
   }
   try {
-    if (inspectRetiredQa(backup) !== "managed") {
+    if (inspectRetiredShell(backup, shell) !== "managed") {
       try {
         fs.linkSync(backup, target);
-        return [`QA agent changed during retirement; restored ${target} and preserved ${backup}. ${unknownQaNote(target)}`];
+        return [`${shell.label} changed during retirement; restored ${target} and preserved ${backup}. ${unknownShellNote(target, shell)}`];
       } catch (error) {
-        throw new Error(`QA agent changed during retirement; preserved it at ${backup}, but could not restore ${target}: ${error instanceof Error ? error.message : String(error)}. Review both paths and restore or migrate the backup yourself.`);
+        throw new Error(`${shell.label} changed during retirement; preserved it at ${backup}, but could not restore ${target}: ${error instanceof Error ? error.message : String(error)}. Review both paths and restore or migrate the backup yourself.`);
       }
     }
   } catch (error) {
-    throw new Error(`Could not confirm retired QA agent; preserved captured entry at ${backup}. Review it and ${target} before re-running init: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`Could not confirm retired ${shell.label}; preserved captured entry at ${backup}. Review it and ${target} before re-running init: ${error instanceof Error ? error.message : String(error)}`);
   }
-  return [`Retired managed QA agent to ${backup}; preserved its contents outside Codex discovery.`];
+  return [`Retired managed ${shell.label} to ${backup}; preserved its contents outside Codex discovery.`];
+}
+
+function validateRetiredShell(shell: RetiredShell, target: string, scope: string): string[] {
+  try {
+    const status = inspectRetiredShell(target, shell);
+    if (status === "missing") return [];
+    if (status === "unknown") return [unknownShellNote(target, shell)];
+    return [`Retired managed ${shell.label} is still selectable: ${target}. Run: mstar-harness init --target codex --scope ${scope}`];
+  } catch (error) {
+    return [`Could not inspect retired ${shell.label} ${target}: ${error instanceof Error ? error.message : String(error)}. Check the agent directory and permissions, then run: mstar-harness init --target codex --scope ${scope}`];
+  }
+}
+
+export function retireCodexQaAgent(target: string, dryRun: boolean): string[] {
+  return retireShell(RETIRED_QA, target, dryRun);
 }
 
 export function validateRetiredCodexQaAgent(target: string, scope: string): string[] {
-  try {
-    const status = inspectRetiredQa(target);
-    if (status === "missing") return [];
-    if (status === "unknown") return [unknownQaNote(target)];
-    return [`Retired managed QA agent is still selectable: ${target}. Run: mstar-harness init --target codex --scope ${scope}`];
-  } catch (error) {
-    return [`Could not inspect retired QA agent ${target}: ${error instanceof Error ? error.message : String(error)}. Check the agent directory and permissions, then run: mstar-harness init --target codex --scope ${scope}`];
-  }
+  return validateRetiredShell(RETIRED_QA, target, scope);
+}
+
+export function retireCodexProductAgent(target: string, dryRun: boolean): string[] {
+  return retireShell(RETIRED_PRODUCT, target, dryRun);
+}
+
+export function validateRetiredCodexProductAgent(target: string, scope: string): string[] {
+  return validateRetiredShell(RETIRED_PRODUCT, target, scope);
 }
