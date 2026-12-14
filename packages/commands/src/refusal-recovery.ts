@@ -100,12 +100,6 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
       prose: "Release the operation checkout record on its holder's lifecycle, then rerun the cleanup; a completed lifecycle has no release of its own.",
     };
   },
-  // An apply-time cleanup blocker outside the planned retention reasons.
-  // see packages/commands/src/families/process.ts (cleanupRefused)
-  "worktree.cleanup": ({ details }) => ({
-    argv: [["mstar", "worktree", "cleanup", "--workflow", text(details?.workflow_id, "<workflow-id>")]],
-    prose: "Correct the ownership, merge-evidence, checkout or worktree-state blocker named in the message, then rerun the cleanup.",
-  }),
   // A locked checkout is unlocked in Git and then re-planned by the cleanup.
   // see packages/engine/src/domains/workflow/cleanup.ts (REASON.refuseLockedWorktree)
   "worktree.unlock-then-cleanup": ({ details }) => {
@@ -132,17 +126,90 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
       prose: `Commit, stash or discard the changes in ${path} so the checkout is clean, then rerun the cleanup.`,
     };
   },
+  // The final-tree gate reports one fix per violation; the check itself is
+  // re-run unchanged, so re-publishing the SAME payload would reproduce the
+  // refusal. The registered step therefore carries the violation's own `fix`
+  // as the correction the operator applies before resubmitting.
+  // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
+  "worktree.verify-delivery": ({ details }) => {
+    const violations = Array.isArray(details?.violations) ? details.violations : [];
+    const fixes = violations
+      .filter((one): one is Record<string, unknown> => one !== null && typeof one === "object")
+      .map((one) => (typeof one.fix === "string" ? one.fix : ""))
+      .filter((fix) => fix !== "");
+    return {
+      argv: [["mstar", "worktree", "verify", "--delivery-check", "<json>"]],
+      prose: fixes.length === 0
+        ? "Apply each violation's fix from the details, then rerun the final-tree delivery check."
+        : `Apply the reported fix${fixes.length === 1 ? "" : "es"}: ${fixes.join(" ")} Then resubmit the corrected --delivery-check.`,
+    };
+  },
+  // The shared guards (#1080's join): each names the verb that clears its own
+  // precondition, in the family that raises it. The operand placeholders keep the
+  // argv provable while naming the exact command the operator reruns.
+  // see packages/commands/src/gate-registry.ts (recovery.registrationId)
+  "input.correct": ({ details }) => ({
+    argv: [["mstar", "status", "validate", "--harness", text(details?.harness, "<harness>")]],
+    prose: "Correct the flagged input value the message names, then rerun the refused command.",
+  }),
+  "store.initialize": ({ details }) => ({
+    argv: [["mstar", "store", "init", "--harness", text(details?.harness, "<harness>")]],
+    prose: "Initialize the execution authority this checkout is missing, then rerun the refused command.",
+  }),
+  "store.activate": ({ details }) => ({
+    argv: [["mstar", "store", "activate", "--manifest", text(details?.manifest, "<manifest>"), "--operator", text(details?.operator, "<operator>")]],
+    prose: "Finish the reviewed activation with its manifest and operator, then rerun the refused command.",
+  }),
+  "collaboration.bind": ({ details }) => ({
+    argv: [["mstar", "store", "collaboration", "plan", "--harness", text(details?.harness, "<harness>")]],
+    prose: "Bring this store's collaboration lane to the state the refusal names, then rerun the refused command.",
+  }),
+  "project.bind": ({ details }) => ({
+    argv: [["mstar", "project", "bind", "--project", text(details?.project, "<project>"), "--provider", text(details?.provider, "<provider>")]],
+    prose: "Bind the project to its provider identity, then rerun the refused command.",
+  }),
+  "remote.dispatch": ({ details }) => ({
+    argv: [["mstar", "store", "collaboration", "remote", "outbox-dispatch", "--operation", text(details?.operation, "<operation-id>"), "--harness", text(details?.harness, "<harness>")]],
+    prose: "Dispatch the recorded remote intent through its own route and record the receipt, then rerun the refused command.",
+  }),
+  "evidence.record": ({ details }) => ({
+    argv: [["mstar", "workflow", "evidence", "--workflow", text(details?.workflow_id, "<workflow-id>"), "--reason", "<text>", "--file", "<absolute-json>"]],
+    prose: "Record the evidence the gate names, then rerun the refused command.",
+  }),
+  "audit.rerun": ({ details }) => ({
+    argv: [["mstar", "audit", "scan", text(details?.audit_kind, "<audit-kind>"), "--dir", text(details?.dir, "<out-dir>")]],
+    prose: "Correct the audit run's inputs or output directory, then rerun the scan.",
+  }),
+  "persist.write": ({ details }) => ({
+    argv: [["mstar", "persist", "write", "--file", text(details?.path, "<absolute-path>"), "--kind", text(details?.kind, "<kind>")]],
+    prose: "Correct the persistence target the message names, then rerun the write.",
+  }),
+  "pr.rerun": ({ details }) => ({
+    argv: [["mstar", "pr", "merge-gate", "--pr", text(details?.pr, "<pr-number>")]],
+    prose: "Resolve the pull-request condition the message names, then rerun the refused command.",
+  }),
+  "iteration.run": ({ details }) => ({
+    argv: [["mstar", "iteration", "run", "--compass", text(details?.compass, "<absolute-compass.json>"), "--operation", text(details?.operation, "<operation-id>")]],
+    prose: "Restore the iteration's registered compass anchor, then rerun the iteration.",
+  }),
+  "issue-sync.resume": ({ details }) => ({
+    argv: [["mstar", "issue-sync", "ingest", "--file", text(details?.path, "<absolute-json>")]],
+    prose: "Settle the sync run the message names, then rerun the refused command.",
+  }),
+  "sdd.context-repair": ({ details }) => ({
+    argv: [["mstar", "sdd", "workspace", "--context", text(details?.context, "<absolute-json>")]],
+    prose: "Repair the SDD context or progress ledger the message names, then rerun the refused command.",
+  }),
+  // An apply-time cleanup blocker outside the planned retention reasons.
+  // see packages/commands/src/families/process.ts (cleanupRefused)
+  "worktree.cleanup": ({ details }) => ({
+    argv: [["mstar", "worktree", "cleanup", "--workflow", text(details?.workflow_id, "<workflow-id>")]],
+    prose: "Correct the ownership, merge-evidence, checkout or worktree-state blocker named in the message, then rerun the cleanup.",
+  }),
   // see packages/commands/src/families/process.ts (reviewSetupRollback)
   "review.prepare": ({ details }) => ({
     argv: [["mstar", "review", "prepare", "--path", text(details?.path, "<worktree-path>"), "--branch", text(details?.branch, "<branch>")]],
     prose: "Execute the git command named in each retained-resource clause of the message, then rerun the review setup.",
-  }),
-  // The final-tree gate reports one fix per violation in `details.violations`;
-  // the registered step is the same check, rerun after those fixes.
-  // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
-  "worktree.verify-delivery": () => ({
-    argv: [["mstar", "worktree", "verify", "--delivery-check", "<json>"]],
-    prose: "Apply each violation's fix from the details, then rerun the final-tree delivery check.",
   }),
 };
 

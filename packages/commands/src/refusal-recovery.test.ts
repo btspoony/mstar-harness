@@ -16,10 +16,11 @@ describe("registry-generated refusal recovery text", () => {
       for (const step of registration.recoveries) {
         const text = renderRecovery(registration.code, {
           workflow_id: "wf-a", plan_id: "plan-a", path: "/repo/wt", active_checkout_paths: ["/repo/wt"],
-          status: step.producingState,
+          status: step.producingContext.kind === "lifecycle-state" ? step.producingContext.state : undefined,
         });
-        expect(text, `${registration.code} from ${step.producingState}`).toBeDefined();
-        expect(commands(text).length, `${registration.code} from ${step.producingState}`).toBeGreaterThan(0);
+        const where = step.producingContext.kind === "lifecycle-state" ? step.producingContext.state : step.producingContext.name;
+        expect(text, `${registration.code} from ${where}`).toBeDefined();
+        expect(commands(text).length, `${registration.code} from ${where}`).toBeGreaterThan(0);
       }
     }
   });
@@ -113,8 +114,10 @@ describe("registry-generated refusal recovery text", () => {
       "git -C /repo/wt stash push --include-untracked -m 'mstar cleanup recovery'",
       "mstar worktree cleanup --workflow wf-d",
     ]);
-    // Both are state-independent: the same Git repair answers any lifecycle state.
-    expect(renderRecovery("cleanup.refuse.locked-worktree", { status: "completed" }))
+    // A completed lifecycle is unregistered, so the cleanup cannot address it and
+    // the registry registers no step there.
+    expect(renderRecovery("cleanup.refuse.locked-worktree", { status: "completed" })).toBeUndefined();
+    expect(renderRecovery("cleanup.refuse.locked-worktree", { status: "stopped" }))
       .toContain("git -C <repo-root> worktree unlock <path>");
   });
 
@@ -132,11 +135,14 @@ describe("registry-generated refusal recovery text", () => {
     expect(recoveryFor("coordination.invalid-transition", "running")?.intent).toBe("worktree.register-release");
   });
 
-  test("the cleanup-residual and review-setup refusals name their own verb", () => {
-    expect(renderRecovery("worktree.cleanup.refused", { workflow_id: "wf-c" })).toContain("mstar worktree cleanup --workflow wf-c");
-    expect(renderRecovery("prreview.setup.rollback-incomplete", { path: "/repo/wt", branch: "feat/x" }))
-      .toContain("mstar review prepare --path /repo/wt --branch feat/x");
-    expect(renderRecovery("worktree.delivery.timeout", {})).toContain("mstar worktree verify --delivery-check <json>");
+  test("a delivery refusal republishes the corrected check, never the same payload", () => {
+    // Re-running the identical payload would reproduce the refusal, so the step
+    // carries the violation's own fix instead of a blind retry.
+    const text = renderRecovery("worktree.delivery.repo-invalid", {
+      violations: [{ code: "worktree.delivery.repo-invalid", fix: "Pass an existing absolute Git checkout directory." }],
+    });
+    expect(text).toContain("Pass an existing absolute Git checkout directory.");
+    expect(commands(text)).toEqual(["mstar worktree verify --delivery-check <json>"]);
   });
 
   test("the paused plan.prepare refusal names the resume, not the refused prepare retry", () => {

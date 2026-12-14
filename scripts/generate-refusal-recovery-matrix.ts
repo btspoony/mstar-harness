@@ -37,6 +37,8 @@ const REPO_ROOT = resolve(import.meta.dir, "..");
 const CLI_ENTRY = join(REPO_ROOT, "packages/cli/src/index.ts");
 const PLAN_ID = "plan-matrix";
 const COORDINATOR = "matrix-coordinator";
+/** The lifecycle states a cleanup can still be planned in; the kernel registry owns the same set. */
+const REPAIRABLE_STATES = ["running", "paused", "failed", "stopped"] as const;
 const STARTED_AT = "2026-09-27T00:00:00.000Z";
 
 type Envelope = {
@@ -97,6 +99,20 @@ type Fixture = Readonly<{ root: string; harness: string; context: StoreContext; 
 async function fixture(): Promise<Fixture> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "mstar-matrix-")));
   const scratch = mkdtempSync(join(tmpdir(), "mstar-matrix-scratch-"));
+  LIVE_FIXTURES.add(root);
+  LIVE_FIXTURES.add(scratch);
+  // Every fixture this module creates is released even when construction throws,
+  // so a failing row never leaves a store or checkout behind.
+  try {
+    return await buildFixture(root, scratch);
+  } catch (error) {
+    rmSync(scratch, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function buildFixture(root: string, scratch: string): Promise<Fixture> {
   git(["init", "-q", "-b", "main"], root);
   git(["config", "user.email", "matrix@example.invalid"], root);
   git(["config", "user.name", "Matrix Fixture"], root);
@@ -131,9 +147,31 @@ async function fixture(): Promise<Fixture> {
   return { root, harness, context, scratch, workflowId };
 }
 
+/**
+ * Every fixture root this process created. `release` drops one as soon as its row
+ * finishes; the exit guard removes whatever a crash or a signal left behind, so a
+ * failed run never exhausts the temp volume.
+ */
+const LIVE_FIXTURES = new Set<string>();
+
 function release(state: Fixture): void {
   rmSync(state.scratch, { recursive: true, force: true });
   rmSync(state.root, { recursive: true, force: true });
+  LIVE_FIXTURES.delete(state.root);
+  LIVE_FIXTURES.delete(state.scratch);
+}
+
+function releaseAllFixtures(): void {
+  for (const path of LIVE_FIXTURES) rmSync(path, { recursive: true, force: true });
+  LIVE_FIXTURES.clear();
+}
+
+process.once("exit", releaseAllFixtures);
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.once(signal, () => {
+    releaseAllFixtures();
+    process.exit(130);
+  });
 }
 
 /** A merged worktree of the fixture repository, so cleanup may remove it. */
@@ -163,7 +201,9 @@ async function toLifecycleOf(state: Fixture, workflowId: string, status: "paused
   });
 }
 
-async function toLifecycle(state: Fixture, status: "paused" | "failed" | "stopped" | "completed"): Promise<void> {
+async function toLifecycle(state: Fixture, status: "running" | "paused" | "failed" | "stopped" | "completed"): Promise<void> {
+  // `running` is the registration state; moving there is a no-op.
+  if (status === "running") return;
   await toLifecycleOf(state, state.workflowId, status);
 }
 
@@ -293,6 +333,53 @@ function planWriteDriver(status: "paused" | "failed" | "stopped" | "completed"):
   };
 }
 
+/** The corrected inputs each delivery refusal asks the operator to resubmit. */
+const DELIVERY_FIXES: Readonly<Record<string, Record<string, unknown>>> = {
+  "worktree.delivery.failed": { testCommand: "exit 0" },
+  "worktree.delivery.head-invalid": { head: "HEAD" },
+  "worktree.delivery.test-command-invalid": { testCommand: "exit 0" },
+  "worktree.delivery.repo-invalid": { repo: "ABSOLUTE_REPO" },
+  // The refusal's fix is "raise timeoutMs or narrow the command"; the fixture raises it.
+  "worktree.delivery.timeout": { timeoutMs: 60000 },
+};
+
+/** One driver per registered delivery code: reach it, then resubmit the fix the refusal directs. */
+function deliveryDrivers(): Readonly<Record<string, Readonly<Record<string, Driver>>>> {
+  const drivers: Record<string, Readonly<Record<string, Driver>>> = {};
+  for (const { code, state } of matrixCases().filter((one) => one.code.startsWith("worktree.delivery."))) {
+    drivers[code] = {
+      [state]: async (fixtureState) => {
+        const carrier = cli(["worktree", "verify", "--delivery-check", JSON.stringify(deliveryInput(code, fixtureState)), "--harness", fixtureState.harness], fixtureState.root);
+        return {
+          carrier,
+          seen: carrier.code === code,
+          // The refusal's own `details.violations[].fix` names the correction; the
+          // fixture resubmits exactly that, with the row's operands restored.
+          facts: holes(fixtureState, { "<json>": JSON.stringify(deliveryInput("fix", fixtureState, code)) }),
+          cleared: () => true,
+        };
+      },
+    };
+  }
+  return drivers;
+}
+
+/** The input that raises one delivery code, and the corrected input that clears it. */
+function deliveryInput(code: string, fixtureState: Fixture, fixFor?: string): Record<string, unknown> {
+  const absolute = { repo: fixtureState.root, head: "HEAD", testCommand: "exit 0" };
+  const broken: Readonly<Record<string, Record<string, unknown>>> = {
+    "worktree.delivery.failed": { ...absolute, testCommand: "exit 1" },
+    "worktree.delivery.head-invalid": { ...absolute, head: "no-such-ref-matrix" },
+    "worktree.delivery.repo-invalid": { ...absolute, repo: "relative/repo/path" },
+    "worktree.delivery.test-command-invalid": { ...absolute, testCommand: "" },
+    "worktree.delivery.timeout": { ...absolute, testCommand: "sleep 5", timeoutMs: 50 },
+  };
+  if (code !== "fix") return broken[code] ?? absolute;
+  const fix = { ...(DELIVERY_FIXES[fixFor ?? ""] ?? {}) };
+  if (typeof fix.repo === "string") fix.repo = fixtureState.root;
+  return { ...(broken[fixFor ?? ""] ?? absolute), ...fix };
+}
+
 /** The rows this matrix drives: one per producing state a fixture can reach. */
 const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
   "coordination.workflow-not-running": {
@@ -334,33 +421,29 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       return { "<path>": checkout, "<plan-id>": "plan-wf-retaining", "<workflow-id>": "wf-retaining" };
     }, "cleanup.refuse.protective-path"),
   },
-  "cleanup.refuse.operation-active": {
-    running: decisionDriver(async (state) => {
-      return { "<path>": activeCheckout(state, "validation") };
-    }, "cleanup.refuse.operation-active"),
-  },
-  "cleanup.refuse.locked-worktree": {
-    running: decisionDriver(async (state) => {
-      const checkout = candidateCheckout(state, "locked");
-      git(["worktree", "lock", checkout], state.root);
-      return { "<path>": checkout };
-    }, "cleanup.refuse.locked-worktree"),
-  },
-  "cleanup.refuse.dirty-worktree": {
-    running: decisionDriver(async (state) => {
-      const checkout = candidateCheckout(state, "dirty");
-      writeFileSync(join(checkout, "scratch.txt"), "wip\n");
-      return { "<path>": checkout };
-    }, "cleanup.refuse.dirty-worktree"),
-  },
-  "worktree.delivery.failed": {
-    running: async (state) => {
-      const carrier = cli(["worktree", "verify", "--delivery-check", JSON.stringify({
-        repo: state.root, head: "HEAD", testCommand: "exit 1",
-      }), "--harness", state.harness], state.root);
-      return { carrier, seen: carrier.code === "worktree.delivery.failed", facts: holes(state), cleared: () => true };
-    },
-  },
+  "cleanup.refuse.operation-active": Object.fromEntries(REPAIRABLE_STATES.map((status) => [status, decisionDriver(async (fixtureState) => {
+    // The record is written while the lifecycle still runs, then the lifecycle moves.
+    const checkout = activeCheckout(fixtureState, "validation");
+    await toLifecycle(fixtureState, status);
+    return { "<path>": checkout };
+  }, "cleanup.refuse.operation-active")])),
+  // A Git blocker is reachable in every repairable state: the cleanup is planned
+  // first, then the lifecycle moves, so the same refusal is produced per state.
+  "cleanup.refuse.locked-worktree": Object.fromEntries(REPAIRABLE_STATES.map((status) => [status, decisionDriver(async (fixtureState) => {
+    const checkout = candidateCheckout(fixtureState, "locked");
+    await toLifecycle(fixtureState, status);
+    git(["worktree", "lock", checkout], fixtureState.root);
+    return { "<path>": checkout };
+  }, "cleanup.refuse.locked-worktree")])),
+  "cleanup.refuse.dirty-worktree": Object.fromEntries(REPAIRABLE_STATES.map((status) => [status, decisionDriver(async (fixtureState) => {
+    const checkout = candidateCheckout(fixtureState, "dirty");
+    await toLifecycle(fixtureState, status);
+    writeFileSync(join(checkout, "scratch.txt"), "wip\n");
+    return { "<path>": checkout };
+  }, "cleanup.refuse.dirty-worktree")])),
+  // Each delivery row submits one malformed, unresolvable or red input, so the
+  // code is reached deterministically on any POSIX runner.
+  ...deliveryDrivers(),
 };
 
 /**
@@ -415,8 +498,10 @@ async function runRow(code: string, producingState: string): Promise<MatrixRow> 
   const driver = DRIVERS[code]?.[producingState];
   const stepRegistered = recoveryFor(code, producingState) !== undefined;
   if (driver === undefined) {
-    return { code, producingState, registered: stepRegistered, argv: [], executed: [], ok: true,
-      detail: "undriven: no fixture reaches this producing state yet" };
+    // A registered row with no driver is a coverage hole: it fails the matrix
+    // rather than passing with a note.
+    return { code, producingState, registered: stepRegistered, argv: [], executed: [], ok: false,
+      detail: "no fixture drives this registered row; either drive it or remove the registration" };
   }
   const state = await fixture();
   try {
@@ -458,10 +543,20 @@ async function runRow(code: string, producingState: string): Promise<MatrixRow> 
   }
 }
 
-/** Every registered code x state row. */
+/** The registered rows no fixture drives; empty is the gate. */
+export function undrivenRows(): readonly string[] {
+  return matrixCases()
+    .filter(({ code, state }) => DRIVERS[code]?.[state] === undefined)
+    .map(({ code, state }) => `${code}@${state}`);
+}
+
+/** Every registered code x producing-context row; `state` is the context's own key. */
 export function matrixCases(): ReadonlyArray<{ code: string; state: string }> {
   return REFUSAL_RECOVERIES.flatMap((registration) =>
-    registration.recoveries.map((step) => ({ code: registration.code, state: step.producingState })));
+    registration.recoveries.map((step) => ({
+      code: registration.code,
+      state: step.producingContext.kind === "lifecycle-state" ? step.producingContext.state : step.producingContext.name,
+    })));
 }
 
 export async function runMatrix(): Promise<readonly MatrixRow[]> {

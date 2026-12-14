@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { REFUSAL_RECOVERIES, recoveryFor } from "@mstar-harness/engine/kernel";
 import { recoveryArgv } from "../packages/commands/src/refusal-recovery";
 import { argvFailure, extractCliGrammar } from "./lint-refusal-quality";
-import { matrixCases, runMatrix } from "./generate-refusal-recovery-matrix";
+import { matrixCases, runMatrix, undrivenRows } from "./generate-refusal-recovery-matrix";
 
 const grammar = extractCliGrammar();
 
@@ -10,7 +10,7 @@ describe("the refusal recovery matrix", () => {
   test("a row exists for every registered code and producing state", () => {
     // Derived, never pinned: a registration without a row (or the reverse) fails.
     const registered = REFUSAL_RECOVERIES.flatMap((registration) =>
-      registration.recoveries.map((step) => `${registration.code}@${step.producingState}`)).sort();
+      registration.recoveries.map((step) => `${registration.code}@${step.producingContext.kind === "lifecycle-state" ? step.producingContext.state : step.producingContext.name}`)).sort();
     expect(matrixCases().map((one) => `${one.code}@${one.state}`).sort()).toEqual(registered);
   });
 
@@ -29,6 +29,15 @@ describe("the refusal recovery matrix", () => {
         expect(argvFailure(one, grammar), `${code}@${state}: ${one.join(" ")}`).toBeUndefined();
       }
     }
+  });
+
+  test("no registered row is left undriven", () => {
+    // The gate this review demanded: a registered row that no fixture can drive is
+    // a coverage hole, and the matrix reports it as a failure rather than a note.
+    // `drivenRows()` is the matrix's own driver table, so a new registration
+    // without a fixture fails here before anyone reads a report.
+    const undriven = undrivenRows();
+    expect(undriven).toEqual([]);
   });
 
   test("a covered state with no registered step advertises no recovery", () => {

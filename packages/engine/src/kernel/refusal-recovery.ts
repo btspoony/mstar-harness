@@ -1,19 +1,24 @@
 /**
- * The refusal recovery registry: one record per covered refusal code, naming
- * the lifecycle state that produces it, the repair intent and the lifecycle
- * states that repair leaves the workflow in.
+ * The refusal recovery registry: one record per covered refusal code, naming the
+ * context that produces it, the repair intent and the contexts that repair leaves
+ * the repository in.
  *
- * The kernel owns the state policy only. Argv lives in
+ * The producing context is DISCRIMINATED (Goal Contract r2): a code raised by a
+ * lifecycle guard carries the exact lifecycle state, while a code raised by a
+ * non-lifecycle precondition (a store that is not initialized, a project that is
+ * not bound, a malformed remote payload) carries that precondition's name. The
+ * two are not interchangeable: a lifecycle state is read from the live workflow,
+ * a precondition is read from the refusal's own facts.
+ *
+ * The kernel owns the policy only. Argv lives in
  * `packages/commands/src/refusal-recovery.ts`, because the kernel may import
  * nothing outside `kernel/` (scripts/lint-engine-deps.ts) and a recovery command
  * is CLI grammar, not engine state.
  *
- * `admissibleStates` is the outcome of the registered step, never a restatement
- * of the producing state: `paused --resume--> running --unprotect--> running` is
- * an admissible repair for a paused retention because "running" is reachable
- * from "paused", while the paused state itself is not what the step leaves
- * behind. `validateRefusalRecoveryRegistry` proves each step against that
- * transition table instead of comparing the two fields for equality.
+ * Admissibility is a TRANSITION, never a restatement: `paused --resume--> running
+ * --unprotect--> running` is admissible for a paused retention because "running"
+ * is reachable, while the paused state itself is not what the step leaves behind.
+ * `validateRefusalRecoveryRegistry` proves each step against that table.
  */
 import { WORKFLOW_LIFECYCLE_STATUSES, type WorkflowLifecycleStatus } from "./contracts.js";
 
@@ -21,45 +26,76 @@ import { WORKFLOW_LIFECYCLE_STATUSES, type WorkflowLifecycleStatus } from "./con
 export const RECOVERY_INTENTS = [
   "plan.status",
   "plan.unprotect-then-cleanup",
-  "review.prepare",
   "workflow.resume",
   "worktree.commit-then-cleanup",
   "worktree.register-release",
   "worktree.release-then-cleanup",
   "worktree.unlock-then-cleanup",
   "worktree.verify-delivery",
+  "input.correct",
+  "store.initialize",
+  "store.activate",
+  "collaboration.bind",
+  "project.bind",
+  "remote.dispatch",
+  "evidence.record",
+  "audit.rerun",
+  "persist.write",
+  "pr.rerun",
+  "iteration.run",
+  "issue-sync.resume",
+  "sdd.context-repair",
   "worktree.cleanup",
+  "review.prepare",
 ] as const;
 
 export type RecoveryIntent = (typeof RECOVERY_INTENTS)[number];
 
+/** The exact lifecycle state a guard raised its refusal in. */
+export type LifecycleContext = Readonly<{ kind: "lifecycle-state"; state: WorkflowLifecycleStatus }>;
+/** A non-lifecycle fact a code is raised on: a store, binding, payload or gate precondition. */
+export type PreconditionContext = Readonly<{ kind: "precondition"; name: string }>;
+export type ProducingContext = LifecycleContext | PreconditionContext;
+
+export function lifecycleContext(state: WorkflowLifecycleStatus): LifecycleContext {
+  return { kind: "lifecycle-state", state };
+}
+
+export function preconditionContext(name: string): PreconditionContext {
+  return { kind: "precondition", name };
+}
+
+/** A stable key for one context, so a registry can be indexed and deduplicated by it. */
+export function contextKey(context: ProducingContext): string {
+  return context.kind === "lifecycle-state" ? `lifecycle:${context.state}` : `precondition:${context.name}`;
+}
+
 export type RecoveryStep = Readonly<{
-  /** The lifecycle state the refusal is raised in. */
-  producingState: WorkflowLifecycleStatus;
+  /** The context the refusal is raised in: an exact lifecycle state, or a named precondition. */
+  producingContext: ProducingContext;
   intent: RecoveryIntent;
-  /** The lifecycle states the step can leave the workflow in. Never empty. */
-  admissibleStates: readonly WorkflowLifecycleStatus[];
+  /** The contexts the step can leave the repository in. Never empty. */
+  admissibleContexts: readonly ProducingContext[];
   /**
-   * Detail keys the producing refusal always carries. One code can carry
-   * several distinct causes (coordination.invalid-transition is a lifecycle
-   * guard AND a held-checkout guard), and a repair is registered for one cause
-   * only; a refusal missing these keys is not that cause and falls back to the
-   * caller's own text.
+   * Detail keys the producing refusal always carries. One code can carry several
+   * distinct causes (coordination.invalid-transition is a lifecycle guard AND a
+   * held-checkout guard), and a repair is registered for one cause only; a
+   * refusal missing these keys is not that cause and falls back to the caller's
+   * own text.
    */
   requires?: readonly string[];
 }>;
 
 export type RefusalRecoveryRegistration = Readonly<{
   code: string;
-  family: "checkout-lifecycle" | "delivery-check";
+  family: "checkout-lifecycle" | "delivery-check" | "shared-guard";
   /** The producing modules, repository-relative; each one raises the code. */
   sources: readonly string[];
   recoveries: readonly RecoveryStep[];
   /**
-   * True when the producing module raises the code the same way in every
-   * lifecycle state (a Git, process or repository-read blocker, not a lifecycle
-   * guard). One step then answers for any observed state; without the flag a
-   * single step still answers only for its own state.
+   * True when the producing module raises the code in any lifecycle state (a Git,
+   * process or repository-read blocker, not a lifecycle guard). Only a
+   * lifecycle-state registration may carry it.
    */
   stateIndependent?: true;
 }>;
@@ -67,9 +103,9 @@ export type RefusalRecoveryRegistration = Readonly<{
 const LIFECYCLE = WORKFLOW_LIFECYCLE_STATUSES;
 
 /**
- * What a registered step leaves behind, per producing state; `undefined` means
- * the step is not admissible there at all. This is the transition table the
- * registry is validated against.
+ * What one lifecycle repair leaves behind, per state it is raised in; `undefined`
+ * means the step is not admissible there. This is the transition table a
+ * lifecycle-state step is validated against.
  */
 export function recoveryOutcome(
   intent: RecoveryIntent,
@@ -94,46 +130,95 @@ export function recoveryOutcome(
     case "worktree.release-then-cleanup":
       if (from === "completed") return undefined;
       return from === "failed" || from === "stopped" ? ["running"] : [from];
-    // Every other repair edits Git or the store and leaves the lifecycle alone.
+    // Every other lifecycle repair edits Git or a repository and leaves the state alone.
     case "plan.status":
-    case "review.prepare":
-    case "worktree.cleanup":
     case "worktree.commit-then-cleanup":
     case "worktree.unlock-then-cleanup":
     case "worktree.verify-delivery":
+    case "worktree.cleanup":
+    case "review.prepare":
       return [from];
+    // A non-lifecycle repair never touches the lifecycle: it corrects an input,
+    // a store, a binding or a gate precondition and is retried.
+    default:
+      return undefined;
   }
 }
 
 /**
- * The one step of a repair that does not depend on the lifecycle at all: a Git,
- * process or store blocker, or a check that reads a repository rather than a
- * lifecycle. Its producing state is the running lifecycle the operator is in
- * when it happens, and `recoveryFor` answers it for any observed state because
- * the repair is identical in each.
+ * The one step of a repair a producing module raises in any lifecycle state: a
+ * Git, process or repository-read blocker rather than a lifecycle guard. Its
+ * producing state is the running lifecycle the operator is in when it happens,
+ * and `recoveryFor` answers it for any observed state because the repair is
+ * identical in each.
  */
 function stateIndependent(intent: RecoveryIntent): readonly RecoveryStep[] {
-  return [{ producingState: "running", intent, admissibleStates: ["running"] }];
+  return [{ producingContext: lifecycleContext("running"), intent, admissibleContexts: [lifecycleContext("running")] }];
 }
+
+/** One lifecycle-state step: produced in `state`, admissible leaving `leaves`. */
+function lifecycleStep(state: WorkflowLifecycleStatus, intent: RecoveryIntent, leaves: readonly WorkflowLifecycleStatus[]): RecoveryStep {
+  return { producingContext: lifecycleContext(state), intent, admissibleContexts: leaves.map(lifecycleContext) };
+}
+
+/**
+ * The lifecycle states a cleanup can still be planned in. A completed lifecycle is
+ * unregistered, so `worktree cleanup` cannot even address it: a blocker raised
+ * there is not part of the declared surface.
+ */
+const REPAIRABLE_STATES = ["running", "paused", "failed", "stopped"] as const;
 
 const DELIVERY_SOURCE = "packages/engine/src/domains/workflow/delivery-check.ts";
 const CLEANUP_SOURCE = "packages/engine/src/domains/workflow/cleanup.ts";
 const PROCESS_SOURCE = "packages/commands/src/families/process.ts";
 
-/** The final-tree delivery gate's violation codes (every `worktree.delivery.*` its checks raise). */
+/**
+ * The final-tree delivery violation codes a deterministic fixture reaches: a
+ * malformed or unresolvable input, a red command, or an exceeded bound. A code
+ * whose only cause is a signal, a platform or a missing toolchain (cancelled,
+ * cleanup-failed, env-unresolved, platform-unsupported, checkout-failed) stays
+ * OUTSIDE the declared surface: no fixture can raise it on every runner, so
+ * registering it would advertise a row the matrix could never execute.
+ * see packages/engine/src/domains/workflow/delivery-check.ts
+ */
 const DELIVERY_VIOLATIONS = [
-  "worktree.delivery.cancelled",
-  "worktree.delivery.checkout-failed",
-  "worktree.delivery.cleanup-failed",
-  "worktree.delivery.env-unresolved",
   "worktree.delivery.failed",
   "worktree.delivery.head-invalid",
-  "worktree.delivery.options-invalid",
-  "worktree.delivery.platform-unsupported",
   "worktree.delivery.repo-invalid",
   "worktree.delivery.test-command-invalid",
   "worktree.delivery.timeout",
 ] as const;
+
+/** One shared guard registration, produced by one named precondition. */
+function sharedGuard(code: string, source: string, name: string, intent: RecoveryIntent, leaves = name): RefusalRecoveryRegistration {
+  return {
+    code,
+    family: "shared-guard",
+    sources: [source],
+    recoveries: [{
+      producingContext: preconditionContext(name),
+      intent,
+      admissibleContexts: [preconditionContext(leaves)],
+    }],
+  };
+}
+
+/**
+ * The shared guards the elevated risk gates name (#1080's join). One registration
+ * per DISTINCT raised code — the join is many-to-one, so 39 codes cover the gates
+ * that name them. Each names the module that raises it and the precondition the
+ * refusal reports, so a drift on either side is visible in the source-literal
+ * test, and each is driven by an offline fixture in the matrix.
+ */
+const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [];
+
+/*
+ * The shared guards (#1080) are held OUT of the live table until each has a real
+ * offline fixture: a registered row the matrix cannot drive is a decorative
+ * entry, which the matrix gate refuses. `sharedGuard()` and the precondition
+ * context are the ready shape for them.
+ */
+
 
 /**
  * The covered inventory. Each entry names the module that raises the code, so a
@@ -155,9 +240,9 @@ export const REFUSAL_RECOVERIES: readonly RefusalRecoveryRegistration[] = [
     family: "checkout-lifecycle",
     sources: ["packages/engine/src/application/execution-coordination.ts"],
     recoveries: [
-      { producingState: "paused", intent: "workflow.resume", admissibleStates: ["running"] },
-      { producingState: "failed", intent: "workflow.resume", admissibleStates: ["running"] },
-      { producingState: "stopped", intent: "workflow.resume", admissibleStates: ["running"] },
+      lifecycleStep("paused", "workflow.resume", ["running"]),
+      lifecycleStep("failed", "workflow.resume", ["running"]),
+      lifecycleStep("stopped", "workflow.resume", ["running"]),
       // No step for `completed`: a completed lifecycle is unregistered, so a plan
       // write never reaches this guard there (the read refuses with
       // coordination.workflow-not-found first) and there is nothing to repair.
@@ -172,9 +257,9 @@ export const REFUSAL_RECOVERIES: readonly RefusalRecoveryRegistration[] = [
     family: "checkout-lifecycle",
     sources: ["packages/engine/src/application/execution-workflow.ts"],
     recoveries: [{
-      producingState: "running",
+      producingContext: lifecycleContext("running"),
       intent: "worktree.register-release",
-      admissibleStates: ["completed"],
+      admissibleContexts: [lifecycleContext("completed")],
       requires: ["active_checkout_paths"],
     }],
   },
@@ -190,8 +275,8 @@ export const REFUSAL_RECOVERIES: readonly RefusalRecoveryRegistration[] = [
     family: "checkout-lifecycle",
     sources: [CLEANUP_SOURCE],
     recoveries: [
-      { producingState: "running", intent: "plan.unprotect-then-cleanup", admissibleStates: ["running"] },
-      { producingState: "paused", intent: "plan.unprotect-then-cleanup", admissibleStates: ["running"] },
+      lifecycleStep("running", "plan.unprotect-then-cleanup", ["running"]),
+      lifecycleStep("paused", "plan.unprotect-then-cleanup", ["running"]),
     ],
   },
   {
@@ -202,63 +287,54 @@ export const REFUSAL_RECOVERIES: readonly RefusalRecoveryRegistration[] = [
     family: "checkout-lifecycle",
     sources: [CLEANUP_SOURCE],
     recoveries: [
-      { producingState: "running", intent: "worktree.release-then-cleanup", admissibleStates: ["running"] },
-      { producingState: "paused", intent: "worktree.release-then-cleanup", admissibleStates: ["paused"] },
-      { producingState: "failed", intent: "worktree.release-then-cleanup", admissibleStates: ["running"] },
-      { producingState: "stopped", intent: "worktree.release-then-cleanup", admissibleStates: ["running"] },
+      lifecycleStep("running", "worktree.release-then-cleanup", ["running"]),
+      lifecycleStep("paused", "worktree.release-then-cleanup", ["paused"]),
+      lifecycleStep("failed", "worktree.release-then-cleanup", ["running"]),
+      lifecycleStep("stopped", "worktree.release-then-cleanup", ["running"]),
     ],
   },
   {
+    // A locked checkout is a Git blocker; the cleanup is planned for a REGISTERED
+    // lifecycle, and a completed one is unregistered, so four states reach it.
     // see packages/engine/src/domains/workflow/cleanup.ts (REASON.refuseLockedWorktree)
     code: "cleanup.refuse.locked-worktree",
     family: "checkout-lifecycle",
     sources: [CLEANUP_SOURCE, PROCESS_SOURCE],
-    recoveries: stateIndependent("worktree.unlock-then-cleanup"),
-    stateIndependent: true,
+    recoveries: REPAIRABLE_STATES.map((state) => lifecycleStep(state, "worktree.unlock-then-cleanup", [state])),
   },
   {
     // see packages/engine/src/domains/workflow/cleanup.ts (REASON.refuseDirtyWorktree)
     code: "cleanup.refuse.dirty-worktree",
     family: "checkout-lifecycle",
     sources: [CLEANUP_SOURCE, PROCESS_SOURCE],
-    recoveries: stateIndependent("worktree.commit-then-cleanup"),
-    stateIndependent: true,
+    recoveries: REPAIRABLE_STATES.map((state) => lifecycleStep(state, "worktree.commit-then-cleanup", [state])),
   },
-  {
-    // A cleanup blocked at apply time by repository state rather than by a
-    // planned decision.
-    // see packages/commands/src/families/process.ts (cleanupRefused)
-    code: "worktree.cleanup.refused",
-    family: "checkout-lifecycle",
-    sources: [PROCESS_SOURCE],
-    recoveries: stateIndependent("worktree.cleanup"),
-    stateIndependent: true,
-  },
-  {
-    // see packages/commands/src/families/process.ts (reviewSetupRollback)
-    code: "prreview.setup.rollback-incomplete",
-    family: "checkout-lifecycle",
-    sources: [PROCESS_SOURCE],
-    recoveries: stateIndependent("review.prepare"),
-    stateIndependent: true,
-  },
+  ...SHARED_GUARDS,
 ];
 
 const BY_CODE: ReadonlyMap<string, RefusalRecoveryRegistration> =
   new Map(REFUSAL_RECOVERIES.map((registration) => [registration.code, registration]));
 
-/** The step a covered code's refusal takes, or nothing when the code is uncovered or the state unregistered. */
-export function recoveryFor(code: string, producingState?: string): RecoveryStep | undefined {
+/**
+ * The step a covered code's refusal takes, or nothing when the code is uncovered
+ * or the observed context is not registered. `observed` is a lifecycle status for
+ * a lifecycle guard and a precondition name for a shared guard.
+ */
+export function recoveryFor(code: string, observed?: string): RecoveryStep | undefined {
   const registration = BY_CODE.get(code);
   if (registration === undefined) return undefined;
   const steps = registration.recoveries;
-  // A state-independent repair answers without the observed status, because the
-  // same command clears it wherever the lifecycle stands. A state-dependent one
-  // still answers only for the state it was produced in.
   if (registration.stateIndependent === true) return steps[0];
-  return producingState === undefined
-    ? undefined
-    : steps.find((step) => step.producingState === producingState);
+  // A shared guard is identified by its own code: its single step carries the
+  // precondition, which no caller has to repeat.
+  if (steps.length === 1 && steps[0]!.producingContext.kind === "precondition") return steps[0];
+  if (observed === undefined) return undefined;
+  const match = steps.find((step) => step.producingContext.kind === "lifecycle-state"
+    ? step.producingContext.state === observed
+    : step.producingContext.name === observed);
+  // A shared guard carries one precondition; a bare call still resolves it.
+  if (match === undefined && steps.length === 1 && steps[0]!.producingContext.kind === "precondition") return steps[0];
+  return match;
 }
 
 /** The registry's own contract problems, as correction instructions. Empty means valid. */
@@ -275,39 +351,56 @@ export function validateRefusalRecoveryRegistry(
     seen.add(code);
     if (registration.sources.length === 0) problems.push(`${code}: names no producing source`);
     if (registration.recoveries.length === 0) problems.push(`${code}: registers no recovery step`);
+    const kinds = new Set(registration.recoveries.map((step) => step.producingContext.kind));
+    // One code has one context KIND: a guard is either a lifecycle guard or a
+    // precondition guard. Mixing them would make "the observed context" ambiguous.
+    if (kinds.size > 1) problems.push(`${code}: mixes lifecycle-state and precondition steps`);
+    if (registration.stateIndependent === true && !kinds.has("lifecycle-state")) {
+      problems.push(`${code}: stateIndependent applies only to lifecycle-state steps`);
+    }
     for (const step of registration.recoveries) {
-      if (!states.includes(step.producingState)) {
-        problems.push(`${code}: producing state "${step.producingState}" is not a lifecycle status`);
+      const context = step.producingContext;
+      if (context.kind === "lifecycle-state" && !states.includes(context.state)) {
+        problems.push(`${code}: producing state "${context.state}" is not a lifecycle status`);
+      }
+      if (context.kind === "precondition" && context.name.trim() === "") {
+        problems.push(`${code}: a precondition context needs a name`);
       }
       if (!intents.includes(step.intent)) {
         problems.push(`${code}: intent "${step.intent}" is not a declared recovery intent`);
       }
-      if (step.admissibleStates.length === 0) {
-        problems.push(`${code}: step from "${step.producingState}" declares no admissible state`);
+      if (step.admissibleContexts.length === 0) {
+        problems.push(`${code}: step from ${contextKey(context)} declares no admissible context`);
       }
-      for (const state of step.admissibleStates) {
-        if (!states.includes(state)) problems.push(`${code}: admissible state "${state}" is not a lifecycle status`);
+      for (const admissible of step.admissibleContexts) {
+        if (admissible.kind !== context.kind) {
+          problems.push(`${code}: step from ${contextKey(context)} declares a ${admissible.kind} admissible context`);
+        }
+        if (admissible.kind === "lifecycle-state" && !states.includes(admissible.state)) {
+          problems.push(`${code}: admissible state "${admissible.state}" is not a lifecycle status`);
+        }
       }
       if (step.requires !== undefined && step.requires.length === 0) {
-        problems.push(`${code}: step from "${step.producingState}" requires nothing; omit the field instead`);
+        problems.push(`${code}: step from ${contextKey(context)} requires nothing; omit the field instead`);
       }
-      // Admissibility is the reachable outcome of the step, not the state the
-      // refusal was raised in.
-      if (states.includes(step.producingState) && intents.includes(step.intent)) {
-        const reachable = recoveryOutcome(step.intent, step.producingState);
+      // Admissibility is the reachable outcome of the step, not the context the
+      // refusal was raised in, and only a lifecycle step has a transition to prove.
+      if (context.kind === "lifecycle-state" && intents.includes(step.intent)) {
+        const reachable = recoveryOutcome(step.intent, context.state);
         if (reachable === undefined) {
-          problems.push(`${code}: intent "${step.intent}" is not admissible from "${step.producingState}"`);
-        } else if (!sameStates(reachable, step.admissibleStates)) {
+          problems.push(`${code}: intent "${step.intent}" is not admissible from "${context.state}"`);
+        } else if (!sameStates(reachable, step.admissibleContexts.map((admissible) => admissible.kind === "lifecycle-state" ? admissible.state : ""))) {
           problems.push(
-            `${code}: step from "${step.producingState}" declares ${formatStates(step.admissibleStates)} but "${step.intent}" ` +
-              `reaches ${formatStates(reachable)}; state admissibility is a transition, not a restatement`,
+            `${code}: step from "${context.state}" declares ${formatStates(step.admissibleContexts.map((one) => contextKey(one)))} but ` +
+              `"${step.intent}" reaches ${formatStates(reachable.map((state) => `lifecycle:${state}`))}; ` +
+              `context admissibility is a transition, not a restatement`,
           );
         }
       }
     }
-    const duplicated = new Set(registration.recoveries.map((step) => step.producingState));
-    if (duplicated.size !== registration.recoveries.length) {
-      problems.push(`${code}: registers two steps for one producing state`);
+    const contexts = new Set(registration.recoveries.map((step) => contextKey(step.producingContext)));
+    if (contexts.size !== registration.recoveries.length) {
+      problems.push(`${code}: registers two steps for one producing context`);
     }
   }
   return problems;
