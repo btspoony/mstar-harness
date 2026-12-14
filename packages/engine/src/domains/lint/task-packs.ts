@@ -500,7 +500,7 @@ export function lintTaskPacks(input: TaskPackInput): GateResult {
     const malformed = (message: string): void => {
       violations.push(violation("medium", "taskpack.closure.malformed", `${label}: ${message}`));
     };
-    if (pack.closure.skill !== pack.owner) malformed(`skill=${pack.closure.skill} does not own this pack`);
+    if (pack.form === "skill" && pack.closure.skill !== pack.owner) malformed(`skill=${pack.closure.skill} does not own this pack`);
     if (pack.form === "skill" && pack.closure.unconditional !== "SKILL.md") {
       malformed("a skill-form pack's unconditional card is SKILL.md");
     }

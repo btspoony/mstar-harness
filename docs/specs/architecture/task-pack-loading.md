@@ -32,7 +32,7 @@ The compact machine-readable `Closure:` line is the sole authoritative loading i
 
 | Segment | Rule |
 | --- | --- |
-| `skill=<name>` | Exactly one, first; the owning skill directory, which must own the pack. |
+| `skill=<name>` | Exactly one, first; the owning skill directory. For a command-form pack the router's `skill=<name>` declaration is authoritative (the command name need not match the skill directory); for a skill-form pack the directory name and closure owner must match. |
 | `unconditional=<path>` | Exactly one: the task card, relative to the skill root. A skill-form pack uses `SKILL.md`. |
 | `excluded=<n>+<n>` | Exactly `mstar-harness-core+mstar-roles+mstar-host`, in that order. |
 | `memory=relevant-only` | Optional, once; host-owned orchestrator memory read on demand — not a repo file and not counted. Allowed only for a `direct · coordination` pack. |
