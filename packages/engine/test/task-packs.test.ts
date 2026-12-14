@@ -308,6 +308,14 @@ describe("closure segments", () => {
     expect(codes({ commands: { "commands/amazing-wish.md": router } })).toContain("taskpack.closure.excluded-set");
   });
 
+  test("an empty excluded= segment is malformed", () => {
+    for (const bad of ["mstar-harness-core++mstar-roles+mstar-host", "mstar-harness-core+mstar-roles+mstar-host+"]) {
+      const router = CLEAN_ROUTER.replace("excluded=mstar-harness-core+mstar-roles+mstar-host", `excluded=${bad}`);
+      const parsed = parseClosure(router, "r");
+      expect(parsed.violations.map((v) => v.code), bad).toContain("taskpack.closure.malformed");
+    }
+  });
+
   test("memory= on a non-coordination pack is refused, on the coordination pack it passes", () => {
     const card = CLEAN_CARD.replace("; references/command-entries/amazing-wish.md=empty", "; memory=relevant-only; references/command-entries/amazing-wish.md=empty");
     const router = CLEAN_ROUTER.replace("; references/command-entries/amazing-wish.md=empty", "; memory=relevant-only; references/command-entries/amazing-wish.md=empty");
@@ -424,6 +432,23 @@ describe("card constraints", () => {
   test("every card carries an escalation naming pm or /iteration-start", () => {
     const noEscalation = CLEAN_CARD.replace("- Escalation: work beyond it hands off to `pm` or `/iteration-start`.\n", "");
     expect(codes({ skills: { "mstar-wish": noEscalation }, files: { ...input().files, "skills/mstar-wish/SKILL.md": noEscalation } })).toContain(
+      "taskpack.card.constraint",
+    );
+  });
+
+  test("an incidental pm outside the Escalation statement does not satisfy the escalation check", () => {
+    const incidental = CLEAN_CARD.replace("- Escalation: work beyond it hands off to `pm` or `/iteration-start`.\n", "").replace(
+      "## Workflow",
+      "## Workflow\n\nMention `pm` and `/iteration-start` here only.",
+    );
+    expect(codes({ skills: { "mstar-wish": incidental }, files: { ...input().files, "skills/mstar-wish/SKILL.md": incidental } })).toContain(
+      "taskpack.card.constraint",
+    );
+    const frontmatter = CLEAN_CARD.replace("- Escalation: work beyond it hands off to `pm` or `/iteration-start`.\n", "").replace(
+      "description: \"",
+      "description: \"pm or /iteration-start ",
+    );
+    expect(codes({ skills: { "mstar-wish": frontmatter }, files: { ...input().files, "skills/mstar-wish/SKILL.md": frontmatter } })).toContain(
       "taskpack.card.constraint",
     );
   });
