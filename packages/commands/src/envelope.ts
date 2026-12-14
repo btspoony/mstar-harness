@@ -202,7 +202,7 @@ export function refusalEnvelope(input: RefusalInput): CommandEnvelope<never> {
 }
 
 
-/** A terminal action's named continuation, as a mutable next[] list. */
+/** A terminal action's named continuation, as a mutable next[] list. see packages/commands/src/refusal-recovery.ts */
 function terminalNext(code: string, values: Record<string, unknown> | undefined): string[][] | undefined {
   const action = recoveryAction(code, values);
   return action?.kind === "terminal" && action.next !== undefined ? action.next.map((one) => [...one]) : undefined;

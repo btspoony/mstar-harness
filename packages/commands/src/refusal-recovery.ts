@@ -665,6 +665,7 @@ export function recoveryArgv(
   const state = typeof status === "string" ? status : undefined;
   // The executable continuation ignores the producer's prose marker: a precise
   // sentence still needs a command the operator can run.
+  // see packages/commands/src/envelope.ts (registryNext)
   const step = resolveStep(code, state, details, { deferToProducer: false });
   if (step === undefined) return undefined;
   const { argv } = RECOVERY_ARGV[step.intent]({ details, state });

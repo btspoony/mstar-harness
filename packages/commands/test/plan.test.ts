@@ -476,6 +476,7 @@ describe("plan command family", () => {
     expect(rowlessCreator.details).not.toHaveProperty("holder");
     // The ownerless-creator cause keeps the registry's recover route; the
     // holder placeholder remains for the operator to name.
+    // see packages/commands/src/refusal-recovery.ts (workflow.resume-recover)
     expect(recoveryOf(rowlessCreator)).toContain("mstar workflow resume --workflow wf-plan --recover");
     expect(recoveryOf(rowlessCreator)).toContain("--session-id <new-session-id>");
   });

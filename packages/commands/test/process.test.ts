@@ -1262,6 +1262,7 @@ describe("process command family", () => {
     expect(refusal).toBeDefined();
     // A branch decision's repair names the checkout that holds it, not the branch
     // name, so the note must carry the concrete repository root and no placeholder.
+    // see packages/commands/src/refusal-recovery.ts (cleanup.git-checkout-detach)
     const notes = cleanupNotes(result.data);
     expect(notes.join(" || ")).toContain(`git -C ${realpathSync(ctx.cwd)}`);
     expect(notes.join(" || ")).not.toContain("<repo-root>");

@@ -2,6 +2,7 @@
  * Shell-safe rendering of a command argument, as a leaf module: the envelope and
  * the recovery renderer both need it, and neither may pull a command family or a
  * whole engine domain into the module graph just to quote a word.
+ * see packages/commands/src/envelope.ts (refusalSuffix)
  */
 
 /** Quote only when the word is not shell-safe as written. */

@@ -92,6 +92,7 @@ export function gateFindings(input: GateInputs): readonly RecoveryFinding[] {
       for (const key of step.requires ?? []) details[key] ??= ["/repo/wt"];
       // Resolve from the step under test, never a global code lookup: an injected
       // synthetic registration must be judged on its own repair.
+      // see scripts/lint-refusal-recovery.test.ts (step resolution)
       const argv = recoveryArgvForStep(step, details);
       const action = recoveryActionForStep(step, details);
       if (argv === undefined && action === undefined) {
