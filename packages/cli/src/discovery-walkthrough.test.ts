@@ -182,6 +182,25 @@ describe("#324 fixture discovery walkthrough", () => {
     }
   }, 60000);
 
+  test("a lazy CLI family attaches classified navigation to ok and refused outcomes", () => {
+    const fixture = fixtureStore("mstar-lazy-navigation-");
+    try {
+      const ok = envelope(runCli(["issue", "list"], fixture.root).stdout);
+      expect(ok).toMatchObject({ status: "ok", code: "issue.list.ok" });
+      expect(ok.next).toBeUndefined();
+      expect(ok.details?.navigation).toMatchObject({ reason: "caller-decides", detail: expect.any(String) });
+      expect(ok.details).not.toHaveProperty("next");
+
+      const refused = envelope(runCli(["issue", "show", "--id", "I-999999"], fixture.root).stdout);
+      expect(refused).toMatchObject({ status: "refused", code: "issue.not-found" });
+      expect(refused.next).toBeUndefined();
+      expect(refused.details?.navigation).toMatchObject({ reason: "caller-decides", detail: expect.any(String) });
+      expect(refused.details).not.toHaveProperty("next");
+    } finally {
+      cleanupFixture(fixture);
+    }
+  }, 60000);
+
   test("validateCommandOutcome preserves top-level navigation and strips retired details.next", () => {
     const fixture = fixtureStore("mstar-324-parity-");
     try {
