@@ -50,7 +50,7 @@ export const RECOVERY_INTENTS = [
   "remote.dispatch",
   "evidence.record",
   "audit.rerun",
-  "audit.scaffold",
+  "audit.findings-retry",
   "persist.write",
   "pr.rerun",
   "iteration.run",
@@ -112,12 +112,12 @@ export function contextKey(context: ProducingContext): string {
 }
 
 export type RecoveryStep = Readonly<{
-  /** The context the refusal is raised in: an exact lifecycle state, or a named precondition. */
+  /** see docs/specs/architecture/agent-navigation.md — The context the refusal is raised in: an exact lifecycle state, or a named precondition. */
   producingContext: ProducingContext;
   intent: RecoveryIntent;
-  /** The contexts the step can leave the repository in. Never empty. */
+  /** see docs/specs/architecture/agent-navigation.md — The contexts the step can leave the repository in. Never empty. */
   admissibleContexts: readonly ProducingContext[];
-  /**
+  /** see docs/specs/architecture/agent-navigation.md —
    * Detail keys the producing refusal always carries. One code can carry several
    * distinct causes (coordination.invalid-transition is a lifecycle guard AND a
    * held-checkout guard), and a repair is registered for one cause only; a
@@ -130,10 +130,10 @@ export type RecoveryStep = Readonly<{
 export type RefusalRecoveryRegistration = Readonly<{
   code: string;
   family: "checkout-lifecycle" | "delivery-check" | "shared-guard";
-  /** The producing modules, repository-relative; each one raises the code. */
+  /** see docs/specs/architecture/agent-navigation.md — The producing modules, repository-relative; each one raises the code. */
   sources: readonly string[];
   recoveries: readonly RecoveryStep[];
-  /**
+  /** see docs/specs/architecture/agent-navigation.md —
    * True when the producing module raises the code in any lifecycle state (a Git,
    * process or repository-read blocker, not a lifecycle guard). Only a
    * lifecycle-state registration may carry it.
@@ -153,25 +153,25 @@ export function recoveryOutcome(
   from: WorkflowLifecycleStatus,
 ): readonly WorkflowLifecycleStatus[] | undefined {
   switch (intent) {
-    // A paused, failed or stopped lifecycle returns to running.
+    // A paused, failed or stopped lifecycle returns to running. see docs/specs/architecture/agent-navigation.md
     case "workflow.resume":
       return from === "completed" ? undefined : ["running"];
-    // A retention whose row cannot be edited: reopen it when the lifecycle is
+    // A retention whose row cannot be edited: reopen it when the lifecycle is see docs/specs/architecture/agent-navigation.md
     // not running, release the row's keep-claim, restore a terminal outcome it
     // came from, then rerun the cleanup. A completed lifecycle never amends.
     case "plan.unprotect-then-cleanup":
       if (from === "completed") return undefined;
       return from === "failed" || from === "stopped" ? [from] : ["running"];
-    // A recorded operation checkout is released on the running lifecycle, and
+    // A recorded operation checkout is released on the running lifecycle, and see docs/specs/architecture/agent-navigation.md
     // the retried close then lands: the workflow completes.
     case "worktree.register-release":
       return from === "completed" ? undefined : ["completed"];
-    // The same release, retried as a cleanup instead of a close. A paused
+    // The same release, retried as a cleanup instead of a close. A paused see docs/specs/architecture/agent-navigation.md
     // lifecycle admits the workflow operation directly.
     case "worktree.release-then-cleanup":
       if (from === "completed") return undefined;
       return from === "failed" || from === "stopped" ? ["running"] : [from];
-    // Every other lifecycle repair edits Git or a repository and leaves the state alone.
+    // Every other lifecycle repair edits Git or a repository and leaves the state alone. see docs/specs/architecture/agent-navigation.md
     case "plan.status":
     case "worktree.commit-then-cleanup":
     case "worktree.unlock-then-cleanup":
@@ -180,14 +180,14 @@ export function recoveryOutcome(
     case "worktree.cleanup":
     case "review.prepare":
       return [from];
-    // A non-lifecycle repair never touches the lifecycle: it corrects an input,
+    // A non-lifecycle repair never touches the lifecycle: it corrects an input, see docs/specs/architecture/agent-navigation.md
     // a store, a binding or a gate precondition and is retried.
     default:
       return undefined;
   }
 }
 
-/**
+/** see docs/specs/architecture/agent-navigation.md —
  * The one step of a repair a producing module raises in any lifecycle state: a
  * Git, process or repository-read blocker rather than a lifecycle guard. Its
  * producing state is the running lifecycle the operator is in when it happens,
@@ -198,12 +198,12 @@ function stateIndependent(intent: RecoveryIntent): readonly RecoveryStep[] {
   return [{ producingContext: lifecycleContext("running"), intent, admissibleContexts: [lifecycleContext("running")] }];
 }
 
-/** One lifecycle-state step: produced in `state`, admissible leaving `leaves`. */
+/** see docs/specs/architecture/agent-navigation.md — One lifecycle-state step: produced in `state`, admissible leaving `leaves`. */
 function lifecycleStep(state: WorkflowLifecycleStatus, intent: RecoveryIntent, leaves: readonly WorkflowLifecycleStatus[]): RecoveryStep {
   return { producingContext: lifecycleContext(state), intent, admissibleContexts: leaves.map(lifecycleContext) };
 }
 
-/**
+/** see docs/specs/architecture/agent-navigation.md —
  * The lifecycle states a cleanup can still be planned in. A completed lifecycle is
  * unregistered, so `worktree cleanup` cannot even address it: a blocker raised
  * there is not part of the declared surface.
@@ -236,7 +236,7 @@ const DELIVERY_VIOLATIONS = [
   "worktree.delivery.options-invalid",
 ] as const;
 
-/** One shared guard registration, produced by one named precondition. */
+/** see docs/specs/architecture/agent-navigation.md — One shared guard registration, produced by one named precondition. */
 function sharedGuard(code: string, source: string, name: string, intent: RecoveryIntent, leaves = name): RefusalRecoveryRegistration {
   return {
     code,
@@ -250,7 +250,7 @@ function sharedGuard(code: string, source: string, name: string, intent: Recover
   };
 }
 
-/**
+/** see docs/specs/architecture/agent-navigation.md —
  * The shared guards the elevated risk gates name (#1080's join) plus the
  * command-layer guards, all spread into the covered inventory below. Each has a
  * real offline fixture in the matrix, so no registered row is undriven.
@@ -295,7 +295,7 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // The audit report's findings input is missing or unreadable; the repair is the
   // same scaffold with the corrected findings file.
   // see packages/commands/src/families/audit.impl.ts (executeAudit scaffold)
-  sharedGuard("audit.scaffold.refused", "packages/commands/src/families/audit.impl.ts", "audit-findings", "audit.scaffold"),
+  sharedGuard("audit.scaffold.refused", "packages/commands/src/families/audit.impl.ts", "audit-findings", "audit.findings-retry"),
   // A cleanup blocker outside the planned retention reasons (for example the
   // invocation's repository cannot resolve its main worktree): the repair is the
   // same cleanup from the repository the message names.
@@ -421,7 +421,7 @@ export const REFUSAL_RECOVERIES: readonly RefusalRecoveryRegistration[] = [
       lifecycleStep("paused", "workflow.resume", ["running"]),
       lifecycleStep("failed", "workflow.resume", ["running"]),
       lifecycleStep("stopped", "workflow.resume", ["running"]),
-      // No step for `completed`: a completed lifecycle is unregistered, so a plan
+      // No step for `completed`: a completed lifecycle is unregistered, so a plan see docs/specs/architecture/agent-navigation.md
       // write never reaches this guard there (the read refuses with
       // coordination.workflow-not-found first) and there is nothing to repair.
     ],
@@ -503,14 +503,14 @@ export function recoveryFor(code: string, observed?: string): RecoveryStep | und
   if (registration === undefined) return undefined;
   const steps = registration.recoveries;
   if (registration.stateIndependent === true) return steps[0];
-  // A shared guard is identified by its own code: its single step carries the
+  // A shared guard is identified by its own code: its single step carries the see docs/specs/architecture/agent-navigation.md
   // precondition, which no caller has to repeat.
   if (steps.length === 1 && steps[0]!.producingContext.kind === "precondition") return steps[0];
   if (observed === undefined) return undefined;
   const match = steps.find((step) => step.producingContext.kind === "lifecycle-state"
     ? step.producingContext.state === observed
     : step.producingContext.name === observed);
-  // A shared guard carries one precondition; a bare call still resolves it.
+  // A shared guard carries one precondition; a bare call still resolves it. see docs/specs/architecture/agent-navigation.md
   if (match === undefined && steps.length === 1 && steps[0]!.producingContext.kind === "precondition") return steps[0];
   return match;
 }
@@ -530,7 +530,7 @@ export function validateRefusalRecoveryRegistry(
     if (registration.sources.length === 0) problems.push(`${code}: names no producing source`);
     if (registration.recoveries.length === 0) problems.push(`${code}: registers no recovery step`);
     const kinds = new Set(registration.recoveries.map((step) => step.producingContext.kind));
-    // One code has one context KIND: a guard is either a lifecycle guard or a
+    // One code has one context KIND: a guard is either a lifecycle guard or a see docs/specs/architecture/agent-navigation.md
     // precondition guard. Mixing them would make "the observed context" ambiguous.
     if (kinds.size > 1) problems.push(`${code}: mixes lifecycle-state and precondition steps`);
     if (registration.stateIndependent === true && !kinds.has("lifecycle-state")) {
@@ -561,7 +561,7 @@ export function validateRefusalRecoveryRegistry(
       if (step.requires !== undefined && step.requires.length === 0) {
         problems.push(`${code}: step from ${contextKey(context)} requires nothing; omit the field instead`);
       }
-      // Admissibility is the reachable outcome of the step, not the context the
+      // Admissibility is the reachable outcome of the step, not the context the see docs/specs/architecture/agent-navigation.md
       // refusal was raised in, and only a lifecycle step has a transition to prove.
       if (context.kind === "lifecycle-state" && intents.includes(step.intent)) {
         const reachable = recoveryOutcome(step.intent, context.state);

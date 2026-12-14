@@ -2,7 +2,9 @@ import { z } from "zod";
 import type { CommandCommitState, CommandErrorCategory, CommandFailureFacts } from "@mstar-harness/engine/kernel";
 import type { CommandEnvelope } from "./types.js";
 import { owningSkillFor } from "./owning-skills.js";
-import { renderRecovery } from "./refusal-recovery.js";
+import { recoveryAction, recoveryNext, renderRecovery } from "./refusal-recovery.js";
+import { shellWord } from "./shell-word.js";
+export { shellWord } from "./shell-word.js";
 
 export type RefusalDiagnostic = Readonly<{
   path?: string;
@@ -120,9 +122,6 @@ function diagnosticSummary(diagnostics: readonly RefusalDiagnostic[]) {
   return { message: lines.join("\n"), counts: { total: diagnostics.length, shown, omitted } };
 }
 
-export function shellWord(word: string): string {
-  return /^[A-Za-z0-9_@%+,./:=-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
-}
 
 /** The one layout owner for the recovery lines a refused message ends with. */
 function refusalSuffix(helpRoute: string, recovery: string | undefined, next?: string[][]): string {
@@ -151,12 +150,13 @@ export function refusalEnvelope(input: RefusalInput): CommandEnvelope<never> {
   // recovery source, and the caller's sentence only survives for codes it does
   // not cover.
   // see packages/commands/src/refusal-recovery.ts (renderRecovery)
-  const recovery = (input.status === "refused" ? renderRecovery(input.code, input.details) : undefined)
+  const recovery = ((input.status === "refused" || input.status === "usage") ? renderRecovery(input.code, input.details) : undefined)
     ?? input.recovery
     ?? (input.status === "usage"
       ? `Run ${helpRoute} and correct the flagged input.${skill === undefined ? "" : ` Owning skill: ${skill}.`}`
       : undefined);
-  const { diagnostics, details, rejected, next } = input;
+  const { diagnostics, details, rejected, next: inputNext } = input;
+  const next: string[][] | undefined = inputNext?.map((one) => [...one]);
   const { next: _retiredNext, ...detailFields } = details ?? {};
   const summary = input.status === "usage" && diagnostics !== undefined && diagnostics.length > 1
     ? diagnosticSummary(diagnostics)
@@ -173,20 +173,37 @@ export function refusalEnvelope(input: RefusalInput): CommandEnvelope<never> {
     ...(recovery === undefined ? {} : { recovery }),
   };
   const failure = input.failure ?? {};
+  // One owner for the executable continuation: a covered code's argv (or a
+  // terminal action's named step) is published for BOTH a refused and a usage
+  // envelope, and an explicit input next always wins.
+  // see packages/commands/src/refusal-recovery.ts (recoveryNext)
+  // The sentence may come from the producer (it marks its own cause-specific
+  // text authoritative), while the runnable continuation is still the registry's:
+  // prose alone would leave the operator without a command to run.
+  // see packages/commands/src/refusal-recovery.ts (resolveStep)
+  const registryNext: string[][] | undefined = next
+    ?? recoveryNext(input.code, details)
+    ?? terminalNext(input.code, details);
   if (input.status === "refused") {
     return {
       version: 1, command: input.command, status: "refused", code: input.code, exitCode: input.exitCode,
       message: `${input.message}${refusalSuffix(helpRoute, recovery, next)}`,
       details: envelopeDetails,
       ...failure,
-      ...(next === undefined ? {} : { next }),
+      ...(registryNext === undefined ? {} : { next: registryNext }),
     };
   }
   return {
     version: 1, command: input.command, status: "usage", code: input.code, exitCode: 2,
     message, details: envelopeDetails,
     ...failure,
-    ...(next === undefined ? {} : { next }),
+    ...(registryNext === undefined ? {} : { next: registryNext }),
   };
 }
 
+
+/** A terminal action's named continuation, as a mutable next[] list. see packages/commands/src/refusal-recovery.ts */
+function terminalNext(code: string, values: Record<string, unknown> | undefined): string[][] | undefined {
+  const action = recoveryAction(code, values);
+  return action?.kind === "terminal" && action.next !== undefined ? action.next.map((one) => [...one]) : undefined;
+}
