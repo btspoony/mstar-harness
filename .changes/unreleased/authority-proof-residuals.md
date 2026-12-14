@@ -8,7 +8,7 @@ packages: root, engine, commands, cli
 - Replaced the prose help-copy assertions on `workflow.resume`/`workflow.cleanup`/`workflow.evidence` with flag and schema behaviour checks, so the close suite no longer pins user-facing wording.
 - Derived each disposed session's attestation `host` from the caller's own identity source, recording `unknown` for a historical row instead of hard-coding `local`.
 - `discarded.receipts` is now the change count of the pruning delete itself, removing the redundant pre-delete `count(*)` scan over unindexed `execution_operations`.
-- A `workflow.discard-not-terminal` refusal with `registry_present` now names replaying the terminal outcome's own close as the runnable next step, instead of always pointing at the lifecycle close.
+- A `workflow.discard-not-terminal` refusal for an already-terminal header that still holds an ACTIVE `execution_registry` row now names replaying that outcome's own close as the runnable next step; a non-terminal header keeps the lifecycle close.
 - `mstar workflow cleanup --reason` rejects a whitespace-only value as a usage error (exit 2, `command.invalid-input`) while a real justification still validates.
 
 <!-- CN -->
@@ -17,5 +17,5 @@ packages: root, engine, commands, cli
 - 把 `workflow.resume`/`workflow.cleanup`/`workflow.evidence` 中复述帮助文案的断言换成 flag 与 schema 行为断言，close 套件不再钉住面向用户的措辞。
 - 被清理会话的证明 `host` 改为从调用方自身身份来源推导，历史行记录 `unknown`，不再硬编码 `local`。
 - `discarded.receipts` 改为取清理删除本身的影响行数，去掉对无索引 `execution_operations` 的一次多余删除前 `count(*)` 扫描。
-- `registry_present` 为真时，`workflow.discard-not-terminal` 拒绝现在给出「重放该终态自身的 close」作为可执行的下一步，而不是一律指向生命周期 close。
+- 对已进入终态、但仍留有 ACTIVE `execution_registry` 行的 header，`workflow.discard-not-terminal` 拒绝现在给出「重放该终态自身的 close」作为可执行的下一步；非终态 header 仍指向生命周期 close。
 - `mstar workflow cleanup --reason` 对纯空白值按用法错误处理（exit 2，`command.invalid-input`），真实理由仍正常通过。
