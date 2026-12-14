@@ -41,7 +41,7 @@ const COORDINATOR = "matrix-coordinator";
 const REPAIRABLE_STATES = ["running", "paused", "failed", "stopped"] as const;
 const STARTED_AT = "2026-09-27T00:00:00.000Z";
 
-type Envelope = {
+export type Envelope = {
   status: string;
   code: string;
   message?: string;
@@ -95,7 +95,7 @@ function cli(args: readonly string[], cwd: string, extraEnv: Record<string, stri
   }
 }
 
-type Fixture = Readonly<{ root: string; harness: string; context: StoreContext; scratch: string; workflowId: string }>;
+export type Fixture = Readonly<{ root: string; harness: string; context: StoreContext; scratch: string; workflowId: string }>;
 
 async function fixture(): Promise<Fixture> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "mstar-matrix-")));
@@ -274,7 +274,7 @@ function holes(state: Fixture, extra: Record<string, string> = {}): Record<strin
   };
 }
 
-type Observation = Readonly<{
+export type Observation = Readonly<{
   /** The envelope that carries the covered code. */
   carrier: Envelope;
   /** True when the covered code was observed where it is published. */
@@ -286,7 +286,7 @@ type Observation = Readonly<{
   env?: Record<string, string>;
 }>;
 
-type Driver = (state: Fixture) => Promise<Observation>;
+export type Driver = (state: Fixture) => Promise<Observation>;
 
 /** A checkout the selected workflow records, and then releases, so it is a cleanup candidate. */
 function candidateCheckout(state: Fixture, name: string): string {
