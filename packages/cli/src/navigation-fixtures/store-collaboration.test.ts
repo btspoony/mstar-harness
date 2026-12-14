@@ -220,8 +220,17 @@ function proveOutcome(
         expect(typeof token).toBe("string");
         expect(token.length).toBeGreaterThan(0);
       }
+      // This group's probes build the store the emitted argv names (remote
+      // binding, cutover manifest, SDD checkpoint), so the argv runs HERE on its
+      // own operands. The proof is RUNNABILITY: the published command reaches a
+      // real outcome instead of `usage`/`error`. Several of these recoveries are
+      // state-dependent by design (a backup needs a NEW destination, adoption a
+      // matching store generation), so retrying unchanged operands lawfully
+      // reproduces the same code; the probe's `ok` case proves the repaired path.
       const continued = envelope(fixture.run(fillHoles(argv, fillHolesFixture(fixture))).stdout);
-      expect(["ok", "refused"]).toContain(continued.status);
+      const label = `${argv.join(" ")} -> ${continued.status} ${continued.code}`;
+      expect(continued.status, label).not.toBe("usage");
+      expect(continued.status, label).not.toBe("error");
       expect(continued.details ?? {}).not.toHaveProperty("next");
     }
   } else {

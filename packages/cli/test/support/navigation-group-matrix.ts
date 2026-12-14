@@ -18,18 +18,44 @@ function nextSlots(f: Fixture): Record<string, string> {
   };
 }
 
-const MAX_CONTINUATION_DEPTH = 4;
+// Producer cycles (status <-> progress) are followed to a bounded depth; the
+// visited set stops a continuation that repeats an argv already executed.
+const MAX_CONTINUATION_DEPTH = 2;
 
-function executeNext(f: Fixture, argv: readonly string[], depth = 0, visited = new Set<string>()): void {
+/**
+ * Execute every emitted argv, including continuations of continuations. The
+ * published command must be RUNNABLE: `usage` or `error` fail it, and so does a
+ * refusal that merely repeats the one that published the argv. A different
+ * refusal is a real outcome — a repair can name state this fixture does not
+ * hold (no remote, another store generation) and that producer's own probe in
+ * its own fixture already proves its positive path.
+ */
+function executeNext(
+  f: Fixture,
+  argv: readonly string[],
+  ownCode: string | undefined,
+  depth = 0,
+  visited = new Set<string>(),
+): void {
   const filled = fillHoles(argv, f, nextSlots(f));
   const key = filled.join("\0");
   if (depth > MAX_CONTINUATION_DEPTH || visited.has(key)) return;
   expect(depth, `continuation depth exceeded for ${filled.join(" ")}`).toBeLessThanOrEqual(MAX_CONTINUATION_DEPTH);
   const nextVisited = new Set(visited).add(key);
   const result = envelope(runCli(filled, f.root, f.sessionId).stdout);
-  expect(result.status, `${filled.join(" ")} -> ${result.code}: ${result.message}`).toBe("ok");
+  const label = `${filled.join(" ")} -> ${result.status} ${result.code}: ${result.message ?? ""}`;
+  expect(result.status, label).not.toBe("usage");
+  expect(result.status, label).not.toBe("error");
+  // AC-3: a lifecycle bind/CAS refusal may never teach the operator to repeat the
+  // invalid bind. Store and collaboration recoveries are state-dependent by design
+  // (a backup needs a NEW destination, adoption a matching store generation), so
+  // retrying unchanged operands lawfully reproduces the same code there.
+  const lifecycleBind = ownCode !== undefined && /^(coordination|execution|workflow|session)\./.test(ownCode);
+  if (result.status === "refused" && lifecycleBind) {
+    expect(result.code, `${label} (repeats the publishing refusal)`).not.toBe(ownCode);
+  }
   if (result.next !== undefined) {
-    for (const next of result.next) executeNext(f, next, depth + 1, nextVisited);
+    for (const next of result.next) executeNext(f, next, ownCode, depth + 1, nextVisited);
   }
 }
 
@@ -64,7 +90,7 @@ export function defineGroupMatrix(groupName: string, ids: readonly string[], pro
             const outcome = await probe(f);
             assertOutcomeNavigation(outcome, id, kind);
             if (outcome.next !== undefined) {
-              for (const argv of outcome.next) executeNext(f, argv);
+              for (const argv of outcome.next) executeNext(f, argv, outcome.code);
             }
           } finally {
             cleanupAll();

@@ -9,7 +9,7 @@
  * `node`/`bun` builtins only, no production imports.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -195,6 +195,51 @@ export function fillHoles(argv: readonly string[], fixture: Fixture, extra: Reco
       execFileSync("git", ["update-ref", `refs/heads/${deliveryLayerRef}`, resultSha], { cwd: fixture.root, stdio: "ignore" });
     } catch { /* keep the already-resolved fixture head */ }
   }
+  // A recovery argv names the harness it repairs; when that harness published a
+  // collaboration binding, its store id is the only id that argv may carry.
+  const harnessAt = (candidate: string | undefined): string | undefined => {
+    if (candidate === undefined || candidate === "" || !candidate.startsWith("/")) return undefined;
+    try {
+      const binding = JSON.parse(readFileSync(path.join(candidate, "collaboration-binding.json"), "utf8")) as Record<string, unknown>;
+      const id = typeof binding.storeId === "string" ? binding.storeId : binding.store_id;
+      return typeof id === "string" && id !== "" ? id : undefined;
+    } catch { return undefined; }
+  };
+  const argvHarness = argv.indexOf("--harness") >= 0 ? argv[argv.indexOf("--harness") + 1] : undefined;
+  const storeId = harnessAt(argvHarness) ?? harnessAt(fixture.harness) ?? "store-fixture";
+  const planId = fixture.planId ?? fixture.workflowId;
+  // The control harness must live OUTSIDE the feature checkout it gates, so the
+  // context names a sibling directory of the fixture root as its feature worktree.
+  const sddDir = path.join(fixture.harness, "sdd", planId);
+  mkdirSync(sddDir, { recursive: true });
+  const featureCwd = path.join(fixture.scratch, "feature");
+  mkdirSync(featureCwd, { recursive: true });
+  const sddContext = jsonFile("recovery-context.json", {
+    planId,
+    controlHarnessRoot: fixture.harness,
+    featureCwd,
+    workingBranch: "feature/walk",
+    planFile: fixture.planFile,
+    sddDir,
+  });
+  const bodyFile = textFile("recovery-body.md", "review body\n");
+  const completionFile = jsonFile("recovery-completion.json", { qc: { decision: "Approve", reports: [] }, acceptance: { gate: "pm-acceptance", decision: "pass" } });
+  const resultsFile = jsonFile("recovery-results.json", []);
+  // A settle argv names the operation the plan actually recorded; the fixture
+  // reads that from the checkpoint the refusal was raised on.
+  const recordedOperation = (): { id: string; task: string } | undefined => {
+    try {
+      const checkpoint = JSON.parse(readFileSync(path.join(sddDir, "resume-checkpoint.json"), "utf8")) as {
+        operation?: { id?: unknown; task?: unknown; phase?: unknown };
+      };
+      const operation = checkpoint.operation;
+      if (operation === null || operation === undefined || operation.phase !== "started") return undefined;
+      if (typeof operation.id !== "string" || operation.id === "") return undefined;
+      const task = typeof operation.task === "number" ? String(operation.task) : undefined;
+      return task === undefined ? undefined : { id: operation.id, task };
+    } catch { return undefined; }
+  };
+  let freshSeq = 0;
   let holder = "walk-holder";
   if (argv.includes("<holder>")) {
     try {
@@ -219,14 +264,14 @@ export function fillHoles(argv: readonly string[], fixture: Fixture, extra: Reco
   }
   const slots: Record<string, string> = {
     "<workflow-id>": fixture.workflowId,
-    "<plan-id>": fixture.workflowId,
+    "<plan-id>": planId,
     "<plan-file>": fixture.planFile,
     "<text>": "walkthrough",
     "<title>": "walkthrough",
     "<id>": "op-continuation",
     "<key>": "walk-key",
     "<new-operation-id>": "op-continuation",
-    "<operation-id>": "op-continuation",
+    "<operation-id>": recordedOperation()?.id ?? "op-continuation",
     "<new-session-id>": "walk-replacement",
     "<absolute-attestation.json>": attestation,
     "<holder-session-id>": holder,
@@ -270,7 +315,67 @@ export function fillHoles(argv: readonly string[], fixture: Fixture, extra: Reco
     "<absolute-compass.json>": jsonFile("recovery-compass.json", {}),
     "<findings-file>": jsonFile("recovery-findings.json", []),
     "<out-dir>": outDir,
+    "<store-id>": storeId,
+    "<new-store-id>": storeId,
+    "<context>": sddContext,
+    "<absolute-context.json>": sddContext,
+    "<task>": recordedOperation()?.task ?? "1",
+    // A launch target is a path the child starts in, so it must sit inside the
+    // context's feature worktree, not the control checkout.
+    "<target>": featureCwd,
+    "<kind>": "launch",
+    "<commit>": gitHead,
+    "<progress>": path.join(fixture.scratch, "progress.md"),
+    "<file>": fixture.planFile,
+    "<body-file>": bodyFile,
+    "<completion-file>": completionFile,
+    "<results-file>": resultsFile,
+    "<adopt-pair>": "I-000001=I-000001",
+    "<new-project-id>": "proj-fixture",
+    "<remote-project>": "remote-fixture",
+    "<register-operation-id>": "op-continuation",
+    "<bind-operation-id>": "op-continuation",
+    "<provider-issue-id>": "rem-0001",
+    "<working-branch>": "feature/walk",
+    "<preserve-branch>": "preserve/walk",
+    "<recorded-head>": gitHead,
+    "<run-id>": "run-fixture",
+    "<input>": jsonFile("recovery-input.json", { version: 1, batch: { version: 1, entries: [] } }),
+    "<diff-file>": textFile("recovery.diff", ""),
+    "<reviews-dir>": fixture.scratch,
+    "<attestation>": attestation,
+    "<pr>": "1",
+    "<new-harness>": fixture.harness,
+    "<fresh-path>": fixture.root,
+    "<abs>": fixture.root,
+    "<mstarc>": path.join(fixture.root, ".mstarc"),
+    "<fixed-mstarc>": path.join(fixture.root, ".mstarc"),
+    "<base>": gitHead,
+    "<session-ref>": "walk-holder",
+    "<token>": "token-fixture",
+    "<intent-id>": "op-continuation",
+    "<migration.json>": absoluteManifest,
+    "<value>": "1",
+    "<boolean>": "true",
+    "<unknown>": "unknown",
+    "<never>": "never",
+    "<placeholder>": "value",
     ...extra,
   };
-  return argv.slice(1).map((token) => slots[token] ?? token);
+  // A recovery names a DESTINATION (`--out`, `--manifest`) that must not already
+  // hold the refused artifact, so those positions take a fresh path rather than a
+  // shared one: repeating the same `--out` is what a backup refusal forbids.
+  const destinations = new Set(["--out"]);
+  let prior = "";
+  return argv.slice(1).map((token) => {
+    const previous = prior;
+    prior = token;
+    if (/^<[^<>]+>$/.test(token) && destinations.has(previous)) {
+      freshSeq += 1;
+      const candidate = path.join(fixture.scratch, `recovery-destination-${freshSeq}`);
+      mkdirSync(candidate, { recursive: true });
+      return candidate;
+    }
+    return slots[token] ?? token;
+  });
 }
