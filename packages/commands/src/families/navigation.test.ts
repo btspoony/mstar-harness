@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bindArgv, recoverArgv, scopedArgv, scopedNext, statusRead, statusReadThen, terminalRepairStep } from "./navigation.js";
+import { workflowRefusedNext } from "./workflow.impl.js";
 
 const cwd = process.cwd();
 const flagSession = { cwd, sessionId: "flag-session", sessionIdSource: "flag" as const };
@@ -174,6 +175,23 @@ describe("statusRead", () => {
       expect(statusRead({ cwd: invocation, harness: ".mstar" }, ["mstar", "plan", "show"]))
         .toEqual([["mstar", "status", "validate", "--harness", join(invocation, ".mstar")]]);
     });
+  });
+});
+
+describe("status read root-unresolved handling", () => {
+  test("an unresolved named root yields undefined instead of a fallback status read", async () => {
+    const root = tempRoot();
+    expect(statusRead({ cwd: root, harness: "" }, ["mstar", "status", "validate"])).toBeUndefined();
+    expect(statusReadThen({ cwd: root, harness: "" }, ["mstar", "workflow", "evidence", "--workflow", "wf-1"])).toBeUndefined();
+    const next = await workflowRefusedNext(
+      "workflow.resume",
+      "execution.stale-token",
+      { workflow_id: "wf-1" },
+      "wf-1",
+      { context: { cwd: root } as never, harness: "" },
+      undefined,
+    );
+    expect(next).toBeUndefined();
   });
 });
 

@@ -412,7 +412,8 @@ export async function workflowRefusedNext(
     // addressed root; a foreign invocation reads that store through --harness.
     // see packages/commands/src/families/navigation.ts (statusRead)
     const read = statusRead(scope, ["mstar", "status", "validate"]);
-    return read.length === 0 ? undefined : scopedNext(read, scope);
+    // An unresolved named root yields undefined; scopedNext then yields undefined too.
+    return read?.length === 0 ? undefined : scopedNext(read, scope);
   }
   return undefined;
 }

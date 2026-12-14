@@ -165,7 +165,6 @@ function namedHarness(scope: NavigationScope): string | null | undefined {
  * The fallback is required so the no-root case is never an empty list.
  * see packages/commands/src/families/status.ts (status.validate --harness)
  */
-export function statusRead(scope: NavigationScope, fallback: readonly string[]): string[][];
 export function statusRead(scope: NavigationScope, fallback: readonly string[]): string[][] | undefined {
   const named = namedHarness(scope);
   if (named === undefined) return [[...fallback]];
