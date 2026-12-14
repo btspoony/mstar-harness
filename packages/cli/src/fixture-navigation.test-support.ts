@@ -63,7 +63,7 @@ export function envelope(stdout: string): Envelope {
   return JSON.parse(stdout);
 }
 
-export type Fixture = { root: string; scratch: string; harness: string; planFile: string; workflowId: string };
+export type Fixture = { root: string; scratch: string; harness: string; planFile: string; workflowId: string; planId?: string };
 
 /** A throwaway Git checkout with its own ACTIVE store and one registerable plan document. */
 export function fixtureStore(prefix: string, workflowId = "p-walk"): Fixture {
@@ -205,9 +205,11 @@ export function fillHoles(argv: readonly string[], fixture: Fixture, extra: Reco
       return typeof id === "string" && id !== "" ? id : undefined;
     } catch { return undefined; }
   };
+  // Only the fixture's own published binding is authoritative here: a probe that
+  // isolates HOME would otherwise read another store's generation.
   const argvHarness = argv.indexOf("--harness") >= 0 ? argv[argv.indexOf("--harness") + 1] : undefined;
-  const storeId = harnessAt(argvHarness) ?? harnessAt(fixture.harness) ?? "store-fixture";
-  const planId = fixture.planId ?? fixture.workflowId;
+  const storeId = harnessAt(argvHarness) ?? harnessAt(fixture.harness) ?? "<store-id>";
+  const planId = fixture.planId ?? fixture.workflowId ?? "plan-a";
   // The control harness must live OUTSIDE the feature checkout it gates, so the
   // context names a sibling directory of the fixture root as its feature worktree.
   const sddDir = path.join(fixture.harness, "sdd", planId);
@@ -365,17 +367,28 @@ export function fillHoles(argv: readonly string[], fixture: Fixture, extra: Reco
   // A recovery names a DESTINATION (`--out`, `--manifest`) that must not already
   // hold the refused artifact, so those positions take a fresh path rather than a
   // shared one: repeating the same `--out` is what a backup refusal forbids.
+  // A create-only destination must not exist yet: the recovery publishes it, so
+  // the fixture hands it a fresh FILE path inside a fresh directory.
   const destinations = new Set(["--out"]);
+  // One recovery is one sequence: the manifest a later `--manifest` names is the
+  // one the earlier `--out` step in the SAME chain just planned.
+  const memo = new Map<string, string>();
   let prior = "";
-  return argv.slice(1).map((token) => {
+  // A published next[] names the program (`mstar ...`); the CLI entry takes the
+  // arguments after it. Both forms resolve to the same runnable tokens.
+  const words = argv[0] === "mstar" ? argv.slice(1) : [...argv];
+  return words.map((token) => {
     const previous = prior;
     prior = token;
-    if (/^<[^<>]+>$/.test(token) && destinations.has(previous)) {
+    if (!/^<[^<>]+>$/.test(token)) return slots[token] ?? token;
+    if (destinations.has(previous)) {
       freshSeq += 1;
-      const candidate = path.join(fixture.scratch, `recovery-destination-${freshSeq}`);
-      mkdirSync(candidate, { recursive: true });
-      return candidate;
+      const dir = path.join(fixture.scratch, `recovery-destination-${freshSeq}`);
+      mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, "manifest.json");
+      memo.set(token, file);
+      return file;
     }
-    return slots[token] ?? token;
+    return memo.get(token) ?? slots[token] ?? token;
   });
 }

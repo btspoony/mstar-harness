@@ -23,40 +23,56 @@ function nextSlots(f: Fixture): Record<string, string> {
 const MAX_CONTINUATION_DEPTH = 2;
 
 /**
- * Execute every emitted argv, including continuations of continuations. The
- * published command must be RUNNABLE: `usage` or `error` fail it, and so does a
- * refusal that merely repeats the one that published the argv. A different
- * refusal is a real outcome — a repair can name state this fixture does not
- * hold (no remote, another store generation) and that producer's own probe in
- * its own fixture already proves its positive path.
+ * Every argv this run executed to `ok`, keyed by its own tokens. A group whose
+ * probes build their own specialized store executes continuations there; the
+ * runner still requires that execution to have happened.
  */
-function executeNext(
-  f: Fixture,
+const executedToOk = new Set<string>();
+
+/**
+ * Execute one emitted argv and every continuation it publishes, requiring `ok`
+ * at each step. `run` executes one argv in whichever fixture owns its operands.
+ */
+export function assertContinuationsOk(
   argv: readonly string[],
-  ownCode: string | undefined,
+  run: (argv: readonly string[]) => { status: string; code: string; message?: string; next?: string[][] },
   depth = 0,
   visited = new Set<string>(),
 ): void {
-  const filled = fillHoles(argv, f, nextSlots(f));
-  const key = filled.join("\0");
+  const key = argv.join("\0");
   if (depth > MAX_CONTINUATION_DEPTH || visited.has(key)) return;
-  expect(depth, `continuation depth exceeded for ${filled.join(" ")}`).toBeLessThanOrEqual(MAX_CONTINUATION_DEPTH);
+  expect(depth, `continuation depth exceeded for ${argv.join(" ")}`).toBeLessThanOrEqual(MAX_CONTINUATION_DEPTH);
   const nextVisited = new Set(visited).add(key);
-  const result = envelope(runCli(filled, f.root, f.sessionId).stdout);
-  const label = `${filled.join(" ")} -> ${result.status} ${result.code}: ${result.message ?? ""}`;
-  expect(result.status, label).not.toBe("usage");
-  expect(result.status, label).not.toBe("error");
-  // AC-3: a lifecycle bind/CAS refusal may never teach the operator to repeat the
-  // invalid bind. Store and collaboration recoveries are state-dependent by design
-  // (a backup needs a NEW destination, adoption a matching store generation), so
-  // retrying unchanged operands lawfully reproduces the same code there.
-  const lifecycleBind = ownCode !== undefined && /^(coordination|execution|workflow|session)\./.test(ownCode);
-  if (result.status === "refused" && lifecycleBind) {
-    expect(result.code, `${label} (repeats the publishing refusal)`).not.toBe(ownCode);
-  }
+  const result = run(argv);
+  expect(result.status, `${argv.join(" ")} -> ${result.status} ${result.code}: ${result.message ?? ""}`).toBe("ok");
+  executedToOk.add(key);
   if (result.next !== undefined) {
-    for (const next of result.next) executeNext(f, next, ownCode, depth + 1, nextVisited);
+    for (const next of result.next) assertContinuationsOk(next, run, depth + 1, nextVisited);
   }
+}
+
+/**
+ * Execute every emitted argv, including continuations of continuations, in the
+ * shared fixture. AC-2: each one must SUCCEED.
+ */
+function executeNext(f: Fixture, argv: readonly string[]): void {
+  // Every emitted argv, nested ones included, resolves through the same slot
+  // table, which strips the program name and fills the fixture's own facts.
+  // `run` resolves every argv it is handed, so a nested continuation the producer
+  // publishes is filled from the same facts before it executes.
+  assertContinuationsOk(argv, (one) => envelope(runCli(fillHoles(one, f, nextSlots(f)), f.root, f.sessionId).stdout));
+}
+
+/**
+ * An argv whose operands all belong to the shared fixture is executed here; one
+ * that names a store, worktree or manifest this fixture does not own is executed
+ * by the probe in the fixture that does. Either way it must be recorded as having
+ * reached `ok`.
+ */
+function ownsOperands(f: Fixture, argv: readonly string[]): boolean {
+  return argv.every((token) => !token.startsWith("/")
+    || token === f.root || token === f.harness
+    || token.startsWith(`${f.root}/`) || token.startsWith(`${f.harness}/`));
 }
 
 /** Register a fail-closed fixture matrix for one group; every id needs both ok and refused probes. */
@@ -90,7 +106,13 @@ export function defineGroupMatrix(groupName: string, ids: readonly string[], pro
             const outcome = await probe(f);
             assertOutcomeNavigation(outcome, id, kind);
             if (outcome.next !== undefined) {
-              for (const argv of outcome.next) executeNext(f, argv, outcome.code);
+              for (const argv of outcome.next) {
+                if (executedToOk.has(argv.join("\0"))) continue;
+                if (!ownsOperands(f, argv)) {
+                  throw new Error(`${id}.${kind}: ${argv.join(" ")} names operands this fixture does not own and the probe did not execute it to ok`);
+                }
+                executeNext(f, argv);
+              }
             }
           } finally {
             cleanupAll();

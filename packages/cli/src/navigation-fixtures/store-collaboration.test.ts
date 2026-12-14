@@ -23,7 +23,7 @@ import {
   resolveCollaborationLocation,
 } from "@mstar-harness/engine/kernel";
 import type { CommandEnvelope } from "../../../commands/src/types.js";
-import { defineGroupMatrix } from "../../test/support/navigation-group-matrix.js";
+import { assertContinuationsOk, defineGroupMatrix } from "../../test/support/navigation-group-matrix.js";
 import {
   cleanupFixture,
   envelope,
@@ -198,7 +198,14 @@ function proveOutcome(
   id: string,
   args: readonly string[],
   status: "ok" | "refused",
-  options: Readonly<{ code?: string; evidence?: (output: Envelope & { command?: string }) => void }> = {},
+  options: Readonly<{
+    code?: string;
+    evidence?: (output: Envelope & { command?: string }) => void;
+    // The corrected operands this fixture can actually produce: a recovery names
+    // the state it wants repaired, and only the probe knows the valid document,
+    // store generation or destination for that state.
+    slots?: Record<string, string>;
+  }> = {},
 ): Envelope {
   const result = fixture.run(args);
   const output = envelope(result.stdout) as Envelope & { command?: string };
@@ -214,24 +221,22 @@ function proveOutcome(
   if (output.next !== undefined) {
     expect(Array.isArray(output.next)).toBe(true);
     expect(output.next.length).toBeGreaterThan(0);
+    // This group's probes build the store the emitted argv names (remote binding,
+    // cutover manifest, SDD checkpoint), so the argv runs HERE on its own operands
+    // and must reach `ok`; each nested continuation is resolved from the same facts.
     for (const argv of output.next) {
       expect(argv.length).toBeGreaterThan(0);
       for (const token of argv) {
         expect(typeof token).toBe("string");
         expect(token.length).toBeGreaterThan(0);
       }
-      // This group's probes build the store the emitted argv names (remote
-      // binding, cutover manifest, SDD checkpoint), so the argv runs HERE on its
-      // own operands. The proof is RUNNABILITY: the published command reaches a
-      // real outcome instead of `usage`/`error`. Several of these recoveries are
-      // state-dependent by design (a backup needs a NEW destination, adoption a
-      // matching store generation), so retrying unchanged operands lawfully
-      // reproduces the same code; the probe's `ok` case proves the repaired path.
-      const continued = envelope(fixture.run(fillHoles(argv, fillHolesFixture(fixture))).stdout);
-      const label = `${argv.join(" ")} -> ${continued.status} ${continued.code}`;
-      expect(continued.status, label).not.toBe("usage");
-      expect(continued.status, label).not.toBe("error");
-      expect(continued.details ?? {}).not.toHaveProperty("next");
+      // Resolve this argv from the fixture's own facts, then run it; a nested
+      // continuation is resolved the same way.
+      const fill = (one: readonly string[]): string[] =>
+        fillHoles(one, fillHolesFixture(fixture), options.slots);
+      assertContinuationsOk(fill(argv), (one) => envelope(fixture.run(fill(one)).stdout) as {
+        status: string; code: string; message?: string; next?: string[][];
+      });
     }
   } else {
     const navigation = output.details?.navigation as { reason?: unknown; detail?: unknown } | undefined;
@@ -549,6 +554,8 @@ type RemoteFixture = NavigationFixture & {
   check: Record<string, unknown>;
   remote(args: readonly string[]): CliResult;
   writeJson(name: string, value: unknown): string;
+  /* The operands a recovery for THIS fixture must name to be lawful. */
+  recoveryFacts(): Record<string, string>;
   bindSetup(): void;
   observeSetup(expectRevision?: number): Envelope;
 };
@@ -632,6 +639,17 @@ function makeRemoteFixture(prefix: string, options: { publish?: boolean } = {}):
     root, harness, home, scratch: repo, planFile: path.join(harness, "plan.md"), workflowId: "plan",
     repo, bare, commit, generation, scope, check, run, writeJson,
     remote: (args) => run(["store", "collaboration", "remote", ...args]),
+    recoveryFacts: () => {
+      const bind = writeJson("recovery-bind", { version: 1, selectorCommit: commit, generation, checks: [check] });
+      const binding = JSON.parse(readFileSync(path.join(harness, "collaboration-binding.json"), "utf8")) as { storeId?: unknown };
+      return {
+        "<input>": bind,
+        "<harness>": harness,
+        "<store-id>": typeof binding.storeId === "string" ? binding.storeId : "",
+        "<project-id>": REMOTE_IDS.projectId,
+        "<provider-issue-id>": REMOTE_IDS.providerIssueId,
+      };
+    },
     bindSetup: () => {
       const input = writeJson("bind", { version: 1, selectorCommit: commit, generation, checks: [check] });
       const output = envelope(fixture.remote(["bind", "--harness", harness, "--input", input]).stdout);
@@ -1300,7 +1318,7 @@ const PROOFS: readonly CommandProof[] = [
       try {
         proveOutcome(fixture, "store.collaboration.remote.status", [
           "store", "collaboration", "remote", "status", "--harness", fixture.harness,
-        ], "refused");
+        ], "refused", { slots: fixture.recoveryFacts() });
       } finally {
         fixture.cleanup();
       }
@@ -1329,7 +1347,7 @@ const PROOFS: readonly CommandProof[] = [
         });
         proveOutcome(fixture, "store.collaboration.remote.bind", [
           "store", "collaboration", "remote", "bind", "--harness", fixture.harness, "--input", input,
-        ], "refused");
+        ], "refused", { slots: fixture.recoveryFacts() });
       } finally {
         fixture.cleanup();
       }
@@ -1381,7 +1399,7 @@ const PROOFS: readonly CommandProof[] = [
         });
         proveOutcome(fixture, "store.collaboration.remote.observe", [
           "store", "collaboration", "remote", "observe", "--harness", fixture.harness, "--input", input,
-        ], "refused", { code: "remote.denied" });
+        ], "refused", { code: "remote.denied", slots: fixture.recoveryFacts() });
       } finally {
         fixture.cleanup();
       }
@@ -1417,7 +1435,7 @@ const PROOFS: readonly CommandProof[] = [
           "--issue", "88888888-8888-4888-8888-888888888888",
           "--operation", randomUUID(),
           "--input", input,
-        ], "refused");
+        ], "refused", { slots: fixture.recoveryFacts() });
       } finally {
         fixture.cleanup();
       }
@@ -1456,7 +1474,7 @@ const PROOFS: readonly CommandProof[] = [
           "--project", REMOTE_IDS.projectId,
           "--input", changed,
           "--from", "0",
-        ], "refused", { code: "remote.input-invalid" });
+        ], "refused", { code: "remote.input-invalid", slots: remote.recoveryFacts() });
       } finally {
         remote.cleanup();
         local.cleanup();
@@ -1495,7 +1513,7 @@ const PROOFS: readonly CommandProof[] = [
           "store", "collaboration", "remote", "migrate-dispatch",
           "--harness", remote.harness,
           "--operation", randomUUID(),
-        ], "refused");
+        ], "refused", { slots: remote.recoveryFacts() });
       } finally {
         remote.cleanup();
       }
@@ -1607,7 +1625,7 @@ const PROOFS: readonly CommandProof[] = [
           "store", "collaboration", "remote", "migrate-receipt",
           "--harness", remote.harness,
           "--input", input,
-        ], "refused");
+        ], "refused", { slots: remote.recoveryFacts() });
       } finally {
         remote.cleanup();
         local.cleanup();
@@ -1643,7 +1661,7 @@ const PROOFS: readonly CommandProof[] = [
           "store", "collaboration", "remote", "outbox-pending",
           "--harness", fixture.harness,
           "--project", "other-project",
-        ], "refused");
+        ], "refused", { slots: fixture.recoveryFacts() });
       } finally {
         fixture.cleanup();
       }
@@ -1672,7 +1690,7 @@ const PROOFS: readonly CommandProof[] = [
           "store", "collaboration", "remote", "outbox-show",
           "--harness", fixture.harness,
           "--operation", randomUUID(),
-        ], "refused", { code: "remote.intent-not-found" });
+        ], "refused", { code: "remote.intent-not-found", slots: fixture.recoveryFacts() });
       } finally {
         fixture.cleanup();
       }
@@ -1701,7 +1719,7 @@ const PROOFS: readonly CommandProof[] = [
           "store", "collaboration", "remote", "outbox-dispatch",
           "--harness", fixture.harness,
           "--operation", randomUUID(),
-        ], "refused", { code: "remote.intent-not-found" });
+        ], "refused", { code: "remote.intent-not-found", slots: fixture.recoveryFacts() });
       } finally {
         fixture.cleanup();
       }
@@ -1739,7 +1757,7 @@ const PROOFS: readonly CommandProof[] = [
           "store", "collaboration", "remote", "outbox-receipt",
           "--harness", fixture.harness,
           "--input", input,
-        ], "refused");
+        ], "refused", { slots: fixture.recoveryFacts() });
       } finally {
         fixture.cleanup();
       }
@@ -1785,7 +1803,7 @@ const PROOFS: readonly CommandProof[] = [
           "store", "collaboration", "remote", "outbox-reconcile",
           "--harness", fixture.harness,
           "--input", input,
-        ], "refused", { code: "remote.dispatch-refused" });
+        ], "refused", { code: "remote.dispatch-refused", slots: fixture.recoveryFacts() });
       } finally {
         fixture.cleanup();
       }
@@ -1857,7 +1875,7 @@ const PROOFS: readonly CommandProof[] = [
           "--harness", fixture.harness,
           "--operation", operation,
           "--input", resolutionInput,
-        ], "refused", { code: "remote.operation-conflict" });
+        ], "refused", { code: "remote.operation-conflict", slots: fixture.recoveryFacts() });
       } finally {
         fixture.cleanup();
       }
@@ -1888,7 +1906,7 @@ const PROOFS: readonly CommandProof[] = [
           "--harness", fixture.harness,
           "--operation", randomUUID(),
           "--reason", "fixture abandonment",
-        ], "refused");
+        ], "refused", { slots: fixture.recoveryFacts() });
       } finally {
         fixture.cleanup();
       }
