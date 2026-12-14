@@ -602,7 +602,10 @@ type RemoteFixture = NavigationFixture & {
   remote(args: readonly string[]): CliResult;
   writeJson(name: string, value: unknown): string;
   /* The operands a recovery for THIS fixture must name to be lawful. */
-  recoveryFacts(kind?: "bind" | "observe" | "adopt" | "receipt"): Record<string, string>;
+  recoveryFacts(
+    kind?: "bind" | "observe" | "adopt" | "receipt",
+    context?: Readonly<{ permit?: SendPermit; operation?: string }>,
+  ): Record<string, string>;
   bindSetup(): void;
   observeSetup(expectRevision?: number): Envelope;
 };
@@ -688,19 +691,25 @@ function makeRemoteFixture(prefix: string, options: { publish?: boolean } = {}):
     remote: (args) => run(["store", "collaboration", "remote", ...args]),
     // A recovery's `--input` names the document THAT repair consumes, so the probe
     // states which one it is; each is built from this fixture's own real facts.
-    recoveryFacts: (kind = "bind") => {
+    recoveryFacts: (kind = "bind", context = {}) => {
       const binding = (() => {
         try {
           return JSON.parse(readFileSync(path.join(harness, "collaboration-binding.json"), "utf8")) as { storeId?: unknown };
         } catch { return {} as { storeId?: unknown }; }
       })();
+      // A refresh is a NEW observation: the stale one is what the refusal reported,
+      // so re-submitting its unchanged `checkedAt` could never clear it.
+      const freshCheck = { ...check, checkedAt: new Date().toISOString() };
       const document = ((): unknown => {
-        if (kind === "bind") return { version: 1, selectorCommit: commit, generation, checks: [check] };
+        if (kind === "bind") return { version: 1, selectorCommit: commit, generation, checks: [freshCheck] };
         if (kind === "observe") {
-          return { version: 1, selectorCommit: commit, generation, check, expectRevision: 0, snapshot: snapshot() };
+          return { version: 1, selectorCommit: commit, generation, check: freshCheck, expectRevision: 0, snapshot: snapshot() };
         }
         if (kind === "adopt") return ADOPTION_DOCUMENT(new Date(Date.now() - 10_000).toISOString());
-        const permit = enqueueAndDispatch(fixture, randomUUID());
+        // A receipt settles the intent the refusal is about; it never dispatches a
+        // new one, so the probe's own permit (or a recorded intent) is used.
+        const permit = context.permit ?? (context.operation === undefined ? undefined : dispatchIntent(fixture, context.operation));
+        if (permit === undefined) return { version: 1 };
         return receiptDocument(fixture, permit, { kind: "unconfirmed", reason: "no-response" });
       })();
       return {
@@ -709,7 +718,7 @@ function makeRemoteFixture(prefix: string, options: { publish?: boolean } = {}):
         "<store-id>": typeof binding.storeId === "string" ? binding.storeId : "",
         "<project-id>": REMOTE_IDS.projectId,
         "<provider-issue-id>": REMOTE_IDS.providerIssueId,
-        "<operation-id>": randomUUID(),
+        "<operation-id>": context.operation ?? randomUUID(),
       };
     },
     bindSetup: () => {
@@ -1247,7 +1256,6 @@ const PROOFS: readonly CommandProof[] = [
       try {
         const backup = path.join(fixture.root, "backup.json");
         expect(fixture.run(["store", "backup", "--out", backup, "--harness", fixture.harness]).status).toBe(0);
-        removeCollaborationDatabases(fixture.home);
         const tampered = JSON.parse(readFileSync(backup, "utf8")) as Record<string, any>;
         tampered.collaboration.authority.revision += 1;
         const tamperedPath = writeJsonFile(path.join(path.dirname(backup), "tampered-backup.json"), tampered);
@@ -1404,8 +1412,10 @@ const PROOFS: readonly CommandProof[] = [
     refused: () => {
       const fixture = makeRemoteFixture("nav-remote-bind-ref-");
       try {
+        // A document that does not verify every selected project: its recovery is
+        // `remote bind` with the corrected document for the checked selector.
         const input = fixture.writeJson("bind", {
-          version: 1, selectorCommit: fixture.commit, generation: fixture.generation + 1, checks: [fixture.check],
+          version: 1, selectorCommit: fixture.commit, generation: fixture.generation, checks: [],
         });
         proveOutcome(fixture, "store.collaboration.remote.bind", [
           "store", "collaboration", "remote", "bind", "--harness", fixture.harness, "--input", input,
@@ -1819,7 +1829,10 @@ const PROOFS: readonly CommandProof[] = [
           "store", "collaboration", "remote", "outbox-receipt",
           "--harness", fixture.harness,
           "--input", input,
-        ], "refused", { slots: (argv) => fixture.recoveryFacts(recoveryDocumentKind(argv)) });
+        ], "refused", {
+          // The receipt settles THIS intent: its own permit supplies the operands.
+          slots: (argv) => fixture.recoveryFacts(recoveryDocumentKind(argv), { permit }),
+        });
       } finally {
         fixture.cleanup();
       }
