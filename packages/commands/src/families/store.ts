@@ -75,6 +75,7 @@ function ok(id: string, data: unknown): CommandEnvelope {
  * Mark a refusal whose own text came from the engine or this family's per-code
  * map, so the shared registry defers to it: those causes are more precise than
  * the aggregate step registered for the bare code.
+ * see packages/commands/src/refusal-recovery.ts (resolveStep)
  */
 function withAuthoritativeRecovery(envelope: CommandEnvelope<never>): CommandEnvelope<never> {
   if (envelope.status !== "refused") return envelope;

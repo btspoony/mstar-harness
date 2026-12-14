@@ -115,6 +115,7 @@ describe("refused envelopes publish the registry continuation (PM finding)", () 
     if (cleanup.status === "ok") throw new Error("expected a refusal");
     expect((cleanup.next ?? []).map((one) => one.join(" ")).join(" | ")).toContain("mstar worktree cleanup --workflow");
     // An explicit input next always wins over the registry's.
+    // see packages/commands/src/envelope.ts (registryNext)
     const explicit = refusalEnvelope({
       command: "worktree.cleanup", status: "refused", code: "worktree.cleanup.refused", exitCode: 1,
       message: "cleanup blocked", details: {}, next: [["mstar", "custom", "step"]],
@@ -134,15 +135,18 @@ describe("refused envelopes publish the registry continuation (PM finding)", () 
 describe("cause selection keeps the producer's precise text (PM cause-scoping)", () => {
   test("a producer-marked refusal keeps its own text and gets no registry next", () => {
     // The engine/family text for these causes is more precise than the aggregate
-    // registered step, so the marker suppresses both the sentence and next[].
+    // registered step, so the marker suppresses the sentence.
+    // see packages/commands/src/refusal-recovery.ts (resolveStep)
     expect(renderRecovery("collaboration.stale-binding", { recovery_authoritative: true })).toBeUndefined();
     expect(renderRecovery("store.schema-unsupported", { recovery_authoritative: true })).toBeUndefined();
     expect(renderRecovery("sync.run-held", { recovery_authoritative: true })).toBeUndefined();
     // The marker defers only the SENTENCE: the executable next[] still comes from
     // the cause-scoped step, so producer prose never strands the operator.
+    // see packages/commands/src/envelope.ts (registryNext)
     expect(recoveryArgv("collaboration.stale-binding", { recovery_authoritative: true })?.[0]?.[0]).toBe("mstar");
     expect(recoveryNext("store.schema-unsupported", { recovery_authoritative: true })?.[0]?.[0]).toBe("mstar");
     // Without the marker the registered step still answers.
+    // see packages/commands/src/refusal-recovery.ts (renderRecovery)
     expect(renderRecovery("store.schema-unsupported", { status: "running" })).toContain("mstar store init");
   });
 

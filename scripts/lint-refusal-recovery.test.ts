@@ -81,6 +81,7 @@ describe("gateFindings resolves the step under test, not a global code lookup", 
       matrixRows: [{ code: "fixture.step-resolution", state: "running" }],
     });
     // A global lookup by code would find no registration and report prose-only.
+    // see scripts/lint-refusal-recovery.ts (gateFindings)
     expect(findings.some((one) => one.problem === "prose-only")).toBe(false);
   });
 });

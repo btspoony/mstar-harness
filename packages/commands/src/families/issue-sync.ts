@@ -645,6 +645,7 @@ function assertApplyOwnsHeldRun(
         "`--take-run` is not the repair here: it would bypass the ownership check that refused this batch",
       // This cause's text is the precise one; the registry's take-run step is a
       // different cause of the same code, so the family's own text is authoritative.
+      // see packages/engine/src/kernel/refusal-recovery.ts (sync.run-held)
       { recovery_authoritative: true },
     );
   }
