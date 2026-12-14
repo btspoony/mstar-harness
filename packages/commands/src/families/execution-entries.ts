@@ -276,7 +276,7 @@ const workflowCloseInput = z.object({
 
 const workflowCleanupInput = z.object({
   workflow: z.string().min(1).optional(),
-  reason: z.string().min(1),
+  reason: z.string().min(1).refine((value) => value.trim() !== "", "must be a non-empty string"),
   harness: z.string().optional(),
   operation: z.string().min(1).optional(),
 }).strict();
@@ -1202,7 +1202,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         { name: "workflow", ownership: "caller" as const, route, required: false, constraint: "the terminal workflow whose execution rows are deleted" },
         { name: "reason", ownership: "caller" as const, route, required: true, constraint: "the operator-facing justification of the irreversible row deletion" },
       ]),
-      description: "Delete one terminal workflow's EXECUTION rows after the existing promotion checks. It deletes no Git, collaboration, planboard or document state.",
+      description: "Delete one terminal workflow's EXECUTION rows after the existing promotion checks: its execution rows, its workflow-keyed host-state ledger and disposable read projections, and its `prepared` collaboration intents, while `confirmed`/`declined` intents stay as cross-authority replay history. It deletes no Git, planboard or document state.",
       async execute(raw, context) {
         const id = "workflow.cleanup";
         if (context.leafSeat === true) return leafRefusal(id, "workflow cleanup discards a terminal workflow");
