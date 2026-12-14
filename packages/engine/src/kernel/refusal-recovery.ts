@@ -55,6 +55,7 @@ export const RECOVERY_INTENTS = [
   "sdd.resume-ledger",
   "sdd.settle-operation",
   "review.run-range",
+  "plan.done-owning",
   "harness.paths",
   "plan.run",
   "workflow.resume-recover",
@@ -309,6 +310,10 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // ends share history and rerun the same review run.
   // see packages/commands/src/families/review.impl.ts (rangeUsable)
   sharedGuard("review.run.unusable-range", "packages/commands/src/families/review.impl.ts", "review-range", "review.run-range"),
+  // A plan recorded Done in several terminal workflows: the replay must name
+  // the owning workflow explicitly.
+  // see packages/commands/src/families/execution-entries.ts (plan done replay)
+  sharedGuard("plan.done-ambiguous", "packages/commands/src/families/execution-entries.ts", "plan-ownership", "plan.done-owning"),
 ];
 
 /*

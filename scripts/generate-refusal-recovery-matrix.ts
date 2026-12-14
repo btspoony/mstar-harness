@@ -865,6 +865,90 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       };
     },
   },
+  "plan.done-ambiguous": {
+    "plan-ownership": async (state) => {
+      const root = state.root;
+      const head = git(["rev-parse", "HEAD"], root);
+      // Legal completion evidence for the plan workflow.
+      const reviewDir = join(state.harness, "sdd", PLAN_ID, "review");
+      mkdirSync(reviewDir, { recursive: true });
+      const qcReport = join(reviewDir, "qc1.md");
+      const qcConsolidated = join(reviewDir, "qc.md");
+      const acceptance = join(state.harness, "sdd", PLAN_ID, "acceptance.md");
+      writeFileSync(qcReport, "# QC 1\ndecision: Approve\n");
+      writeFileSync(qcConsolidated, "# QC consolidated\ndecision: Approve\n");
+      writeFileSync(acceptance, "# PM acceptance\nverdict: pass\n");
+      const completion = join(state.scratch, "completion.json");
+      writeFileSync(completion, JSON.stringify({
+        source_sha: head, review_base: head, review_head: head,
+        qc: { decision: "Approve", reports: [qcReport], consolidated: qcConsolidated },
+        acceptance: { gate: "pm-acceptance", decision: "pass", report: acceptance },
+      }));
+      const mustOk = (args: readonly string[], cwd = root, label = args[0]!) => {
+        const result = cli(args, cwd);
+        if (result.status !== "ok") throw new Error(`matrix: ${label} refused: ${result.code}: ${result.message ?? ""}`);
+        return result;
+      };
+      mustOk(["plan", "progress", "--workflow", state.workflowId, "--plan", PLAN_ID,
+        "--progress", JSON.stringify({ status: "InProgress", summary: "matrix", evidence_paths: [qcReport] }),
+        "--operation", "matrix-ownership-progress", "--harness", state.harness], root, "progress 1");
+      mustOk(["plan", "done", "--plan", PLAN_ID, "--file", completion, "--harness", state.harness], root, "plan done 1");
+      mustOk(["workflow", "close", "--workflow", state.workflowId, "--reason", "matrix owner one", "--session-id", COORDINATOR, "--harness", state.harness], root, "close 1");
+      // Second owner: an iteration whose compass lists the same plan.
+      const compassDir = join(state.harness, "iterations", "it-done");
+      mkdirSync(compassDir, { recursive: true });
+      const compass = join(compassDir, "delivery-compass.md");
+      writeFileSync(compass, "---\niteration_id: it-done\nstart_date: 2026-09-22\nstatus: active\niteration_base_branch: main\ntarget_branch: main\nplans: [" + PLAN_ID + "]\npr_merge_policy: reviewed-auto\n---\n\n# it-done\n");
+      mustOk(["iteration", "run", "--compass", compass, "--operation", "it-op", "--harness", state.harness, "--session-id", COORDINATOR], root, "iteration run");
+      mustOk(["workflow", "resume", "--workflow", "it-done", "--operation", "it-resume-op", "--harness", state.harness], root, "iteration resume");
+      // Feature and detached delivery worktrees for the iteration route.
+      const featureWt = join(state.scratch, "it-feature-wt");
+      git(["worktree", "add", "-q", "-b", "feature/it-done", featureWt], root);
+      const featureRoot = realpathSync(featureWt);
+      mustOk(["plan", "prepare", "--workflow", "it-done", "--plan", PLAN_ID, "--worktree-path", featureRoot,
+        "--working-branch", "feature/it-done", "--operation", "it-prepare", "--harness", state.harness], root, "iteration prepare");
+      mustOk(["plan", "progress", "--workflow", "it-done", "--plan", PLAN_ID,
+        "--progress", JSON.stringify({ status: "InProgress", summary: "matrix", evidence_paths: [qcReport] }),
+        "--operation", "it-progress", "--harness", state.harness], root, "iteration progress");
+      const deliveryWt = join(state.scratch, "it-delivery-wt");
+      git(["worktree", "add", "-q", "--detach", deliveryWt, "main"], root);
+      const deliveryRoot = realpathSync(deliveryWt);
+      mustOk(["worktree", "register", "--workflow", "it-done", "--path", deliveryRoot, "--delivery", "--reason", "delivery checkout", "--harness", state.harness], root, "delivery register");
+      const base = git(["rev-parse", "HEAD"], deliveryRoot);
+      // Real change on the feature branch, then a real serial merge in the delivery checkout.
+      git(["config", "user.email", "matrix@example.invalid"], featureRoot);
+      git(["config", "user.name", "Matrix Fixture"], featureRoot);
+      writeFileSync(join(featureRoot, "it-change.txt"), "iteration change\n");
+      git(["add", "-A"], featureRoot);
+      git(["commit", "-q", "-m", "iteration change"], featureRoot);
+      git(["config", "user.email", "matrix@example.invalid"], deliveryRoot);
+      git(["config", "user.name", "Matrix Fixture"], deliveryRoot);
+      git(["merge", "-q", "--no-ff", "feature/it-done", "-m", "serial layer merge"], deliveryRoot);
+      const result = git(["rev-parse", "HEAD"], deliveryRoot);
+      const featureHead = git(["rev-parse", "HEAD"], featureRoot);
+      git(["update-ref", "refs/heads/iteration-stack/it-done/s1", result], deliveryRoot);
+      git(["merge", "-q", "--ff-only", result], root);
+      const completion2 = join(state.scratch, "completion2.json");
+      writeFileSync(completion2, JSON.stringify({
+        source_sha: featureHead, review_base: base, review_head: featureHead,
+        qc: { decision: "Approve", reports: [qcReport], consolidated: qcConsolidated },
+        acceptance: { gate: "pm-acceptance", decision: "pass", report: acceptance },
+      }));
+      mustOk(["plan", "done", "--workflow", "it-done", "--plan", PLAN_ID, "--file", completion2,
+        "--delivery-base-sha", base, "--delivery-result-sha", result, "--delivery-layer-ref", "iteration-stack/it-done/s1",
+        "--harness", state.harness, "--session-id", COORDINATOR], root, "iteration plan done");
+      mustOk(["workflow", "close", "--workflow", "it-done", "--reason", "matrix owner two", "--session-id", COORDINATOR, "--harness", state.harness], root, "close 2");
+      const carrier = cli(["plan", "done", "--plan", PLAN_ID, "--file", completion2, "--harness", state.harness], root);
+      return {
+        carrier, seen: carrier.code === "plan.done-ambiguous",
+        facts: {
+          "<plan-id>": PLAN_ID, "<workflow-id>": state.workflowId,
+          "<completion-file>": completion, "<harness>": state.harness,
+        },
+        cleared: () => cli(["plan", "done", "--plan", PLAN_ID, "--workflow", state.workflowId, "--file", completion, "--harness", state.harness], root).status === "ok",
+      };
+    },
+  },
   "execution.session-unavailable": {
     "session-binding": async (state) => {
       const carrier = cli(["workflow", "resume", "--workflow", state.workflowId, "--harness", state.harness], state.root, { MSTAR_HOST_SESSION_ID: "matrix-intruder" });
