@@ -275,20 +275,39 @@ describe("byte and file budgets", () => {
     expect(codes({ commands: { "commands/amazing-wish.md": router }, files })).toContain("taskpack.budget.files");
   });
 
-  test("a scenario closing 12,289 bytes fails the byte ceiling", () => {
+  test("a scenario closing more than 12,288 bytes within four files fails the byte ceiling", () => {
+    const card = ORCH_CARD.replace(
+      "memory=relevant-only`",
+      "memory=relevant-only; references/a.md=big; references/b.md=big; references/c.md=big`",
+    );
+    const reference = pad(CLEAN_LEAF, CLOSURE_LIMITS.reference);
+    const files: Record<string, string> = {
+      ...input().files,
+      "skills/orche/SKILL.md": card,
+      "skills/orche/references/a.md": reference,
+      "skills/orche/references/b.md": reference,
+      "skills/orche/references/c.md": reference,
+    };
+    const codesFound = codes({ ...withOrche(card), files });
+    expect(codesFound).toContain("taskpack.budget.bytes");
+    expect(codesFound).not.toContain("taskpack.budget.files");
+    expect(codesFound).not.toContain("taskpack.budget.reference");
+  });
+
+  test("a scenario over the file and byte ceilings reports the file code only", () => {
     const references = ["references/a.md=big", "references/b.md=big", "references/c.md=big"].join("; ");
     const router = CLEAN_ROUTER.replace("references/command-entries/amazing-wish.md=empty", references);
-    const chunk = pad(CLEAN_LEAF, CLOSURE_LIMITS.reference + 1);
+    const reference = pad(CLEAN_LEAF, CLOSURE_LIMITS.reference);
     const files: Record<string, string> = {
       "skills/mstar-wish/SKILL.md": CLEAN_CARD,
-      "skills/mstar-wish/references/a.md": chunk.slice(0, CLOSURE_LIMITS.reference),
-      "skills/mstar-wish/references/b.md": chunk.slice(0, CLOSURE_LIMITS.reference),
-      "skills/mstar-wish/references/c.md": chunk,
+      "skills/mstar-wish/references/a.md": reference,
+      "skills/mstar-wish/references/b.md": reference,
+      "skills/mstar-wish/references/c.md": reference,
     };
-    const result = lintTaskPacks(input({ commands: { "commands/amazing-wish.md": router }, files }));
-    const codesFound = result.violations.map((violation) => violation.code);
-    expect(codesFound).toContain("taskpack.budget.reference");
+    const codesFound = codes({ commands: { "commands/amazing-wish.md": router }, files });
     expect(codesFound).toContain("taskpack.budget.files");
+    expect(codesFound).not.toContain("taskpack.budget.bytes");
+    expect(codesFound).not.toContain("taskpack.budget.reference");
   });
 });
 

@@ -606,13 +606,23 @@ export function lintTaskPacks(input: TaskPackInput): GateResult {
         const files = (pack.router === null ? 1 : 2) + opened.length;
         const total =
           unconditionalBytes + opened.reduce((sum, candidate) => sum + (referenceBytes.get(candidate.path) ?? 0), 0);
-        if (files > CLOSURE_LIMITS.scenarioFiles || total > CLOSURE_LIMITS.scenarioBytes) {
+        // see docs/specs/architecture/task-pack-loading.md - a scenario overrun reports one code; the file ceiling wins when both trip.
+        if (files > CLOSURE_LIMITS.scenarioFiles) {
           violations.push(
             violation(
               "medium",
               "taskpack.budget.files",
-              `${label}: token "${token}" opens ${files} file(s), ${total} bytes > ${CLOSURE_LIMITS.scenarioFiles} file(s), ${CLOSURE_LIMITS.scenarioBytes} bytes`,
+              `${label}: token "${token}" opens ${files} file(s), ${total} bytes > ${CLOSURE_LIMITS.scenarioFiles} file(s) (scenario file ceiling)`,
               "drop a trigger token or split a reference",
+            ),
+          );
+        } else if (total > CLOSURE_LIMITS.scenarioBytes) {
+          violations.push(
+            violation(
+              "medium",
+              "taskpack.budget.bytes",
+              `${label}: token "${token}" opens ${total} bytes, ${files} file(s) > ${CLOSURE_LIMITS.scenarioBytes} bytes (scenario byte ceiling)`,
+              "split the references behind another trigger token",
             ),
           );
         }
