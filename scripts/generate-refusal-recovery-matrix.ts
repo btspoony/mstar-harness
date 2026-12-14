@@ -729,6 +729,44 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       };
     },
   },
+  "sdd.check-context.refused": {
+    "sdd-context": async (state) => {
+      // The feature worktree the context names, on the registered working branch.
+      const featurePath = join(state.scratch, "feature-wt");
+      git(["worktree", "add", "-q", "-b", "feature/matrix", featurePath], state.root);
+      const featureRoot = realpathSync(featurePath);
+      const sddDir = join(state.harness, "sdd", PLAN_ID);
+      mkdirSync(join(state.harness, "sdd"), { recursive: true });
+      const outside = join(state.scratch, "sdd-outside");
+      mkdirSync(outside, { recursive: true });
+      // Fixture one: a declared sddDir that canonicalizes outside the harness.
+      const escapeCtx = join(outside, "escape-context.json");
+      writeFileSync(escapeCtx, JSON.stringify({
+        planId: PLAN_ID, controlHarnessRoot: state.harness, featureCwd: featureRoot,
+        workingBranch: "feature/matrix", planFile: join(state.harness, "plans", `${PLAN_ID}.md`), sddDir: outside,
+      }));
+      const escape = cli(["sdd", "check-context", "--context", escapeCtx, "--kind", "source"], featureRoot);
+      // Fixture two: a real sddDir inside the harness, with an artifact target outside it.
+      mkdirSync(sddDir, { recursive: true });
+      const contextFile = join(state.scratch, "valid-context.json");
+      writeFileSync(contextFile, JSON.stringify({
+        planId: PLAN_ID, controlHarnessRoot: state.harness, featureCwd: featureRoot,
+        workingBranch: "feature/matrix", planFile: join(state.harness, "plans", `${PLAN_ID}.md`), sddDir,
+      }));
+      const artifactOutside = join(outside, "artifact.md");
+      const carrier = cli(["sdd", "check-context", "--context", contextFile, "--kind", "artifact", "--target", artifactOutside], featureRoot);
+      const trustedTarget = join(sddDir, "artifact.md");
+      return {
+        carrier,
+        seen: carrier.code === "sdd.check-context.refused"
+          && carrier.message?.includes("sdd.context.artifact-outside-plan") === true
+          && escape.code === "sdd.check-context.refused"
+          && escape.message?.includes("sdd.context.sdd-dir-escape") === true,
+        facts: { "<context>": contextFile, "<kind>": "artifact", "<target>": trustedTarget },
+        cleared: () => cli(["sdd", "check-context", "--context", contextFile, "--kind", "artifact", "--target", trustedTarget], featureRoot).status === "ok",
+      };
+    },
+  },
   "execution.session-unavailable": {
     "session-binding": async (state) => {
       const carrier = cli(["workflow", "resume", "--workflow", state.workflowId, "--harness", state.harness], state.root, { MSTAR_HOST_SESSION_ID: "matrix-intruder" });
