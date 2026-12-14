@@ -3,6 +3,8 @@ import type { CommandCommitState, CommandErrorCategory, CommandFailureFacts } fr
 import type { CommandEnvelope } from "./types.js";
 import { owningSkillFor } from "./owning-skills.js";
 import { recoveryAction, recoveryNext, renderRecovery } from "./refusal-recovery.js";
+import { shellWord } from "./shell-word.js";
+export { shellWord } from "./shell-word.js";
 
 export type RefusalDiagnostic = Readonly<{
   path?: string;
@@ -120,9 +122,6 @@ function diagnosticSummary(diagnostics: readonly RefusalDiagnostic[]) {
   return { message: lines.join("\n"), counts: { total: diagnostics.length, shown, omitted } };
 }
 
-export function shellWord(word: string): string {
-  return /^[A-Za-z0-9_@%+,./:=-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
-}
 
 /** The one layout owner for the recovery lines a refused message ends with. */
 function refusalSuffix(helpRoute: string, recovery: string | undefined, next?: string[][]): string {
@@ -174,25 +173,21 @@ export function refusalEnvelope(input: RefusalInput): CommandEnvelope<never> {
     ...(recovery === undefined ? {} : { recovery }),
   };
   const failure = input.failure ?? {};
+  // One owner for the executable continuation: a covered code's argv (or a
+  // terminal action's named step) is published for BOTH a refused and a usage
+  // envelope, and an explicit input next always wins.
+  // see packages/commands/src/refusal-recovery.ts (recoveryNext)
+  const registryNext: string[][] | undefined = next
+    ?? (recovery === undefined ? undefined : recoveryNext(input.code, details))
+    ?? terminalNext(input.code, details);
   if (input.status === "refused") {
     return {
       version: 1, command: input.command, status: "refused", code: input.code, exitCode: input.exitCode,
       message: `${input.message}${refusalSuffix(helpRoute, recovery, next)}`,
       details: envelopeDetails,
       ...failure,
-      ...(next === undefined ? {} : { next }),
+      ...(registryNext === undefined ? {} : { next: registryNext }),
     };
-  }
-  // One owner for the executable continuation: a covered code's argv (or a
-  // terminal action's named step) is published here, never re-derived per call
-  // site.
-  // see packages/commands/src/refusal-recovery.ts (recoveryNext)
-  const registryNext: string[][] | undefined = next
-    ?? (recovery === undefined ? undefined : recoveryNext(input.code, details))
-    ?? (input.status === "usage" ? terminalNext(input.code, details) : undefined);
-  function terminalNext(code: string, values: Record<string, unknown> | undefined): string[][] | undefined {
-    const action = recoveryAction(code, values);
-    return action?.kind === "terminal" && action.next !== undefined ? action.next.map((one) => [...one]) : undefined;
   }
   return {
     version: 1, command: input.command, status: "usage", code: input.code, exitCode: 2,
@@ -202,3 +197,9 @@ export function refusalEnvelope(input: RefusalInput): CommandEnvelope<never> {
   };
 }
 
+
+/** A terminal action's named continuation, as a mutable next[] list. */
+function terminalNext(code: string, values: Record<string, unknown> | undefined): string[][] | undefined {
+  const action = recoveryAction(code, values);
+  return action?.kind === "terminal" && action.next !== undefined ? action.next.map((one) => [...one]) : undefined;
+}

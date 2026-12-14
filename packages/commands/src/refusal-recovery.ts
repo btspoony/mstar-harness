@@ -9,8 +9,7 @@
  * prove it against the live grammar instead of a hand-maintained copy of it.
  */
 import { REFUSAL_RECOVERIES, recoveryFor, type RecoveryIntent, type RecoveryStep } from "@mstar-harness/engine/kernel";
-import { shellQuote } from "@mstar-harness/engine/workflow";
-import { shellWord } from "./envelope.js";
+import { shellQuote, shellWord } from "./shell-word.js";
 import { scopedArgv, type NavigationScope } from "./families/navigation.js";
 
 /** see docs/specs/architecture/agent-navigation.md — A registered repair: the argv an operator runs in order, and the sentence that introduces it. */
@@ -147,7 +146,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
   "usage.launch-directory": () => ({
     action: { kind: "terminal", reason: "launch-directory-invalid", next: [["mstar", "mcp", "--workspace", "<workspace>"]] },
-    prose: "This connection declared no workspace, so the target would be the MCP server's own launch directory. Relaunch the connection with mstar mcp --workspace <path> or --harness <path>, or pass the target explicitly, then rerun the command.",
+    prose: "This connection declared no workspace, so the target would be the MCP server's own launch directory. Relaunch the connection with mstar mcp --workspace <path> or --harness <path>, or pass the target explicitly, then rerun the command; the harness root itself stays fixed at <main worktree>/.mstar and is named per call through harness.",
   }),
   "cleanup.terminal-guard": () => ({
     action: { kind: "terminal", reason: "cleanup-protective-condition" },
@@ -280,12 +279,12 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     if (verb !== undefined) {
       const needsOperation = ["outbox-show", "outbox-resolve", "outbox-receipt", "outbox-reconcile", "outbox-abandon"].includes(verb);
       return {
-        argv: [["mstar", "store", "collaboration", "remote", verb, "--harness", "<harness>", ...(needsOperation ? ["--operation", operation] : [])]],
+        argv: [["mstar", "store", "collaboration", "remote", verb, "--harness", text(details?.harness, "<harness>"), ...(needsOperation ? ["--operation", operation] : [])]],
         prose: "Read the recorded intent with the verb this refusal names, then retry the documented verb; a refused request records nothing.",
       };
     }
     return {
-      argv: [["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "<harness>"]],
+      argv: [["mstar", "store", "collaboration", "remote", "bind", "--input", text(details?.input, "<input>"), "--harness", text(details?.harness, "<harness>")]],
       prose: "Correct the document or the verified remote scope, then resubmit the bind.",
     };
   },

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { refusalEnvelope } from "../src/envelope.js";
 import { recoveryAction, recoveryArgv, renderRecovery } from "../src/refusal-recovery.js";
 
 /** Operator-visible recovery text and argv must never carry fixture identity. */
@@ -93,5 +94,39 @@ describe("launch-directory refusal renders from the registry in the shipped enve
     expect(envelope.details?.launch_directory).toBe(true);
     expect(envelope.details?.recovery).toContain("mstar mcp --workspace");
     expect((envelope.next ?? []).map((one) => one.join(" ")).join(" | ")).toContain("mstar mcp --workspace");
+  });
+});
+
+describe("refused envelopes publish the registry continuation (PM finding)", () => {
+  test("a refused rollback and a refused cleanup both carry registry next[]", () => {
+    const rollback = refusalEnvelope({
+      command: "review.prepare", status: "refused", code: "prreview.setup.rollback-incomplete", exitCode: 1,
+      message: "rollback incomplete",
+      details: { repo_root: "/repo", worktree_path: "/repo/wt", commit: "abc", shapes: ["locked"] },
+    });
+    if (rollback.status === "ok") throw new Error("expected a refusal");
+    expect(String(rollback.details?.recovery ?? "")).toContain("unlock");
+    expect((rollback.next ?? []).map((one) => one.join(" ")).join(" | ")).toContain("git -C /repo worktree unlock /repo/wt");
+
+    const cleanup = refusalEnvelope({
+      command: "worktree.cleanup", status: "refused", code: "worktree.cleanup.refused", exitCode: 1,
+      message: "cleanup blocked", details: {},
+    });
+    if (cleanup.status === "ok") throw new Error("expected a refusal");
+    expect((cleanup.next ?? []).map((one) => one.join(" ")).join(" | ")).toContain("mstar worktree cleanup --workflow");
+    // An explicit input next always wins over the registry's.
+    const explicit = refusalEnvelope({
+      command: "worktree.cleanup", status: "refused", code: "worktree.cleanup.refused", exitCode: 1,
+      message: "cleanup blocked", details: {}, next: [["mstar", "custom", "step"]],
+    });
+    if (explicit.status === "ok") throw new Error("expected a refusal");
+    expect(explicit.next).toEqual([["mstar", "custom", "step"]]);
+  });
+
+  test("a remote bind refusal names the real harness and input operands", () => {
+    expect(recoveryArgv("remote.input-invalid", { harness: "/abs/.mstar", input: "/tmp/in.json" })?.[0])
+      .toEqual(["mstar", "store", "collaboration", "remote", "bind", "--input", "/tmp/in.json", "--harness", "/abs/.mstar"]);
+    expect(recoveryArgv("remote.input-invalid", {})?.[0])
+      .toEqual(["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "<harness>"]);
   });
 });
