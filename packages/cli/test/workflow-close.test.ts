@@ -1438,8 +1438,10 @@ describe("mstar workflow status --close-check — the terminal-aware close verdi
     expect(checked.exitCode).toBe(1);
     const refusal = envelope(checked);
     expect(refusal.code).toBe("workflow.close-check-failed");
-    const codes = ((refusal.details?.violations ?? []) as Array<{ code?: unknown }>).map((entry) => entry.code);
+    const violations = (refusal.details?.violations ?? []) as Array<{ code?: unknown; recovery?: unknown }>;
+    const codes = violations.map((entry) => entry.code);
     expect(codes).toContain("PHASE6_DANGLING_LEASE");
+    expect(violations.find((entry) => entry.code === "PHASE6_DANGLING_LEASE")?.recovery).toContain("--recover");
     const next = jsonOf(checked).next as string[][] | undefined;
     // The lease repair is the audited recovery, never a plain close.
     expect(next?.some((argv) => argv.includes("resume") && argv.includes("--recover"))).toBe(true);
