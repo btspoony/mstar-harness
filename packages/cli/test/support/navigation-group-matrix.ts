@@ -8,26 +8,20 @@ function nextSlots(f: Fixture): Record<string, string> {
   return {
     "<harness>": f.harness,
     "<plan-file>": f.planFile,
+    "<session-id>": f.sessionId,
+    "<this-session-id>": f.sessionId,
     "<workflow-id>": f.workflowId,
     "<plan-id>": f.planId,
-    "<absolute-path>": f.root,
     "<branch>": "feature/walk",
     "<json-progress-object>": JSON.stringify({ status: "InProgress", summary: "matrix", evidence_paths: [] }),
-    "<json-array>": "[]",
     "<new-session-id>": "walk-replacement",
   };
 }
 
-function executeNext(f: Fixture, argv: readonly string[], depth = 0): void {
+function executeNext(f: Fixture, argv: readonly string[]): void {
   const filled = fillHoles(argv, f, nextSlots(f));
-  const result = envelope(runCli(filled, f.root, "walk-holder").stdout);
-  expect({ command: filled.join(" "), status: result.status }).not.toMatchObject({ status: "usage" });
-  expect(result.status, `${filled.join(" ")} -> ${result.code}: ${result.message}`).not.toBe("error");
-  // Execute each emitted continuation once; nested continuations are followed
-  // to a bounded depth so producer cycles (status <-> progress) cannot loop.
-  if (result.next !== undefined && depth < 2) {
-    for (const next of result.next) executeNext(f, next, depth + 1);
-  }
+  const result = envelope(runCli(filled, f.root, f.sessionId).stdout);
+  expect(result.status, `${filled.join(" ")} -> ${result.code}: ${result.message}`).toBe("ok");
 }
 
 /** Register a fail-closed fixture matrix for one group; every id needs both ok and refused probes. */

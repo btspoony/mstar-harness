@@ -9,7 +9,7 @@
  * `node`/`bun` builtins only, no production imports.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -145,6 +145,62 @@ export function fillHoles(argv: readonly string[], fixture: Fixture, extra: Reco
   const progress = JSON.stringify({ status: "InProgress", summary: "walkthrough", evidence_paths: [] });
   const outDir = path.join(fixture.scratch, "recovery-out");
   mkdirSync(outDir, { recursive: true });
+  const textFile = (name: string, text: string): string => {
+    const file = path.join(fixture.scratch, name);
+    writeFileSync(file, text);
+    return file;
+  };
+  const qcReport = textFile("recovery-qc-report.md", "---\nreport_kind: qc\nreviewer: qc-specialist\nreviewer_index: 0\nplan_id: " + fixture.workflowId + "\nverdict: Approve\ngenerated_at: 2026-09-14\n---\n\n**Verdict**: Approve\n");
+  const qcConsolidated = textFile("recovery-qc-consolidated.md", "# Consolidated QC\n\n**Verdict**: Approve\n");
+  const acceptanceReport = textFile("recovery-acceptance.md", "# PM Acceptance\n\nDecision: pass\n");
+  const evidenceFile = jsonFile("recovery-evidence.json", {
+    reason: "walkthrough", references: ["walkthrough"], alignmentRef: "pm-acceptance",
+    qc: { decision: "Approve", reports: [qcReport], consolidated: qcConsolidated },
+    acceptance: { gate: "pm-acceptance", decision: "pass", report: acceptanceReport },
+  });
+  let gitHead = "0".repeat(40);
+  try {
+    gitHead = execFileSync("git", ["rev-parse", "HEAD"], { cwd: fixture.root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    try {
+      execFileSync("git", ["-c", "user.email=fixture@example.test", "-c", "user.name=Fixture", "commit", "-q", "--allow-empty", "-m", "fixture base"], { cwd: fixture.root, stdio: "ignore" });
+      gitHead = execFileSync("git", ["rev-parse", "HEAD"], { cwd: fixture.root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    } catch { /* no git fact available */ }
+  }
+  const deliveryLayerRef = `iteration-stack/${fixture.workflowId}/s01`;
+  let baseSha = gitHead;
+  let resultSha = gitHead;
+  if (argv.some((token) => token.startsWith("<delivery-"))) {
+    try {
+      writeFileSync(path.join(fixture.root, "delivery-fixture.txt"), `delivery ${Date.now()}\n`);
+      execFileSync("git", ["add", "delivery-fixture.txt"], { cwd: fixture.root, stdio: "ignore" });
+      execFileSync("git", ["-c", "user.email=fixture@example.test", "-c", "user.name=Fixture", "commit", "-q", "-m", "delivery fixture"], { cwd: fixture.root, stdio: "ignore" });
+      resultSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: fixture.root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+      execFileSync("git", ["update-ref", `refs/heads/${deliveryLayerRef}`, resultSha], { cwd: fixture.root, stdio: "ignore" });
+    } catch { /* keep the already-resolved fixture head */ }
+  }
+  let holder = "walk-holder";
+  if (argv.includes("<holder>")) {
+    try {
+      const read = envelope(runCli(["status", "validate", "--harness", fixture.harness], fixture.root).stdout);
+      const workflows = Array.isArray(read.data.workflows) ? read.data.workflows as Array<Record<string, unknown>> : [];
+      const entry = workflows.find((workflow) => workflow.id === fixture.workflowId) ?? workflows[0];
+      const coordinator = entry?.coordinator !== null && typeof entry?.coordinator === "object" ? (entry.coordinator as Record<string, unknown>).sessionId : undefined;
+      if (typeof coordinator === "string" && coordinator !== "") holder = coordinator;
+    } catch { /* fallback to the shared fixture session */ }
+  }
+  const needsWorktree = argv.some((token) => token === "<absolute-path>" || token === "<worktree-path>");
+  let worktreePath = fixture.root;
+  if (needsWorktree) {
+    worktreePath = path.join(fixture.scratch, "recovery-worktree");
+    if (!existsSync(worktreePath)) {
+      try {
+        execFileSync("git", ["worktree", "add", "-q", "-b", "feature/walk", worktreePath], { cwd: fixture.root, stdio: "ignore" });
+      } catch {
+        execFileSync("git", ["worktree", "add", "-q", worktreePath, "feature/walk"], { cwd: fixture.root, stdio: "ignore" });
+      }
+    }
+  }
   const slots: Record<string, string> = {
     "<workflow-id>": fixture.workflowId,
     "<plan-id>": fixture.workflowId,
@@ -159,6 +215,17 @@ export function fillHoles(argv: readonly string[], fixture: Fixture, extra: Reco
     "<absolute-attestation.json>": attestation,
     "<holder-session-id>": "walk-holder",
     "<this-session-id>": "walk-holder",
+    "<absolute-plan.md>": fixture.planFile,
+    "<absolute-evidence.json>": evidenceFile,
+    "<holder>": holder,
+    "<delivery-base-sha>": baseSha,
+    "<delivery-result-sha>": resultSha,
+    "<delivery-layer-ref>": deliveryLayerRef,
+    "<name>": "fixture-operator",
+    "<issue-id>": "I-000001",
+    "<issue-revision>": "1",
+    "<disposition>": "resolved",
+    "<session-id>": "walk-holder",
     "<harness>": fixture.harness,
     "<project>": "proj-a",
     "<project-id>": "proj-a",
@@ -167,8 +234,8 @@ export function fillHoles(argv: readonly string[], fixture: Fixture, extra: Reco
     "<branch-target>": "main",
     "<path>": fixture.root,
     "<repo-root>": fixture.root,
-    "<worktree-path>": fixture.root,
-    "<absolute-path>": fixture.root,
+    "<worktree-path>": worktreePath,
+    "<absolute-path>": worktreePath,
     "<purpose>": "review",
     "<expect>": "1",
     "<pr-number>": "1",
@@ -176,10 +243,10 @@ export function fillHoles(argv: readonly string[], fixture: Fixture, extra: Reco
     "<provider>": "linear",
     "<command>": "status validate",
     "<audit-kind>": "secret-scan",
-    "<json>": progress,
+    "<json>": JSON.stringify({ schema: "mstar.review/v1", verdict: "ship it", summary_md: "ok", findings: [] }),
     "<json-progress-object>": progress,
-    "<json-array>": "[]",
-    "<absolute-json>": jsonFile("recovery.json", {}),
+    "<json-array>": JSON.stringify([{ title: "residual finding", kind: "bug", severity: "high", impact: "unfixed", acceptance: "fixed", sourceIdentity: "qc/review.md", rootCauseKey: "missing-guard", acceptanceKey: "guard-present", occurrenceKey: "occ-walkthrough", sourceKind: "qc", location: "packages/commands/src/families/plan.ts:1", observedBehavior: "visible", evidence: ["stack"], discoveredAt: "2026-09-18T10:00:00.000Z" }]),
+    "<absolute-json>": jsonFile("recovery.json", { compound: { outcome: "created" } }),
     "<manifest>": jsonFile("recovery-manifest.json", {}),
     "<absolute-compass.json>": jsonFile("recovery-compass.json", {}),
     "<findings-file>": jsonFile("recovery-findings.json", []),

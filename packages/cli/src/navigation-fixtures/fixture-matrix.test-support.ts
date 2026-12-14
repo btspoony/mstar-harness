@@ -20,7 +20,7 @@ function writeFixtureRepoId(root: string): void {
   writeFileSync(join(root, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=${id}\n`);
 }
 
-export type Fixture = { root: string; scratch: string; harness: string; planFile: string; planId: string; workflowId: string };
+export type Fixture = { root: string; scratch: string; harness: string; planFile: string; planId: string; workflowId: string; sessionId: string };
 type SpawnEffect = NonNullable<InvocationContext["effects"]["spawn"]>;
 export const systemSpawn: SpawnEffect = async (request) => {
   try {
@@ -52,7 +52,7 @@ export async function newFixture(opts: { deliveryKind?: "development" | "report-
   writeFileSync(planFile, planFrontMatter(planId, "# Plan A\n", { delivery_kind: opts.deliveryKind ?? "development" }));
   (await initializeStore({ harnessDir: harness })).close();
   await ensureCollaborationAuthority({ harnessDir: harness });
-  const f = { root, scratch, harness, planFile, planId, workflowId };
+  const f = { root, scratch, harness, planFile, planId, workflowId, sessionId: "walk-holder" };
   fixtures.push(f);
   return f;
 }
@@ -74,14 +74,19 @@ export function ctxOf(f: Fixture, opts: { sessionId?: string; cwd?: string; cont
 }
 type CommandEffects = InvocationContext["effects"];
 
-export const run = (f: Fixture, id: string, input: unknown, opts?: Parameters<typeof ctxOf>[1]) => executeCommand(id, input, ctxOf(f, opts));
+export const run = (f: Fixture, id: string, input: unknown, opts?: Parameters<typeof ctxOf>[1]) => {
+  if (opts?.sessionId !== undefined) f.sessionId = opts.sessionId;
+  return executeCommand(id, input, ctxOf(f, opts));
+};
 export const regDev = async (f: Fixture) => {
+  f.sessionId = "walk-holder";
   const r = await run(f, "plan.run", {
     planFile: f.planFile, branchBase: "main", branchWork: "feature/walk", branchTarget: "main", harness: f.harness,
   }, { sessionId: "walk-holder" });
   return r;
 };
 export async function boundWorkflow(f: Fixture, opts: { status?: string; type?: string; plans?: Array<{ id: string; status: string }> } = {}) {
+  f.sessionId = "runtime-coordinator";
   const planId = f.planId;
   const workflow = planId;
   const storeContext = { harnessDir: f.harness };
@@ -247,7 +252,10 @@ PROBES["workflow.cleanup"] = {
     await ok(run(f, "workflow.close", { workflow: w.workflow, harness: f.harness, reason: "failed", outcome: "failed" }, { sessionId: "runtime-coordinator" }));
     return ok(run(f, "workflow.cleanup", { workflow: w.workflow, reason: "cleanup", harness: f.harness }, { sessionId: "runtime-coordinator" }));
   },
-  refused: async (f) => { const w = await boundWorkflow(f); return refused(run(f, "workflow.cleanup", { workflow: w.workflow, reason: "cleanup", harness: f.harness }, { sessionId: "runtime-coordinator" })); },
+  refused: async (f) => {
+    const w = await reportOnlyWorld(f, "Done");
+    return refused(run(f, "workflow.cleanup", { workflow: w.workflow, reason: "cleanup", harness: f.harness }, { sessionId: "coordinator-a" }));
+  },
 };
 PROBES["workflow.close"] = {
   ok: async (f) => { const w = await boundWorkflow(f); return ok(run(f, "workflow.close", { workflow: w.workflow, harness: f.harness, reason: "failed", outcome: "failed" }, { sessionId: "runtime-coordinator" })); },
@@ -318,6 +326,7 @@ PROBES["planboard.check"] = {
   refused: (f) => refused(run(f, "planboard.check", {}, { cwd: f.scratch, controlRoot: null })),
 };
 export async function reportOnlyWorld(f: Fixture, status: "Todo" | "Done") {
+  f.sessionId = "coordinator-a";
   const planId = f.planId;
   const workflow = planId;
   const storeContext = { harnessDir: f.harness };
