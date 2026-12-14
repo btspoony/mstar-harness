@@ -39,7 +39,7 @@ The compact machine-readable `Closure:` line is the sole authoritative loading i
 | `<relpath>=<token>[+<token>]` | Triggered reference; tokens `[a-z0-9-]+`; one token opens exactly one reference in a pack. |
 | anything else | `taskpack.closure.malformed`. |
 
-No separate Boot chain or prose load instruction may bypass this declaration. Closure checks traverse reached optional leaves and reject outgoing loads outside the declared contract, and every declared path stays inside `skill=`.
+No separate Boot chain or prose load instruction may bypass this declaration. The engine gates enforce closure grammar, budgets, card constraints, path containment inside `skill=`, and unconditional skill/router graph edges. Generic outgoing-load rejection inside reached optional leaves is specific to the `/amazing-wish` contract checks in `scripts/skill-eval/wish-contract.ts`; the other packs retain per-pack closure evidence in `scripts/skill-eval/direct-packs.test.ts` rather than a generic engine leaf traversal.
 
 ### Budgets and gate codes
 
