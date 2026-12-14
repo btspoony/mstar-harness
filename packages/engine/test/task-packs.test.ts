@@ -178,6 +178,25 @@ describe("registration gates", () => {
     expect(codes({ skills: { "mstar-wish": card }, files })).toContain("taskpack.inventory.duplicate");
   });
 
+  test("a skill-form row needs its own SKILL.md Closure, not command-pack ownership", () => {
+    const skill =
+      "---\nname: mstar-wish\n---\n# Wish\n\n## Entry\n\n" +
+      "- Mode: `direct · read-only`; Exit: report.\n" +
+      "- Escalation: hand off to `pm`.\n\n" +
+      "## Workflow\n\n1. Read-only report.\n";
+    const inventory = `${INVENTORY}| \`mstar-wish\` skill (standalone pack) | \`direct · read-only\` | \`none\` | \`pack\` |\n`;
+    const files = { ...input().files, "skills/mstar-wish/SKILL.md": skill };
+    expect(codes({ inventory, skills: { "mstar-wish": skill }, files })).toContain("taskpack.inventory.stale");
+  });
+
+  test("a command-pack SKILL.md card with an invalid excluded set reports each violation once", () => {
+    const card = CLEAN_CARD.replace("excluded=mstar-harness-core+mstar-roles+mstar-host", "excluded=mstar-roles+mstar-host");
+    const files = { ...input().files, "skills/mstar-wish/SKILL.md": card };
+    const found = lintTaskPacks(input({ skills: { "mstar-wish": card }, files })).violations.map((violation) => violation.code);
+    expect(found.filter((code) => code === "taskpack.closure.excluded-set")).toHaveLength(1);
+    expect(found.filter((code) => code === "taskpack.inventory.duplicate")).toHaveLength(1);
+  });
+
   // see docs/specs/architecture/task-pack-loading.md
   test("a direct row carrying the retired drt value is untracked", () => {
     const retired = `${INVENTORY}| \`/codebase-comment-cleanup\` | \`direct · writable\` | \`fullstack-dev\` | \`drt\` |\n`;

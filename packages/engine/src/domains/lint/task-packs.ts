@@ -361,6 +361,7 @@ export function lintTaskPacks(input: TaskPackInput): GateResult {
   const rows = new Map(inventory.rows.map((row) => [`${row.form}:${row.name}`, row]));
 
   const packs: Pack[] = [];
+  const parsedCommandCards = new Set<string>();
   for (const [rel, text] of Object.entries(input.commands)) {
     const name = commandName(rel);
     if (name === null || !hasClosureLine(text)) continue;
@@ -405,6 +406,7 @@ export function lintTaskPacks(input: TaskPackInput): GateResult {
     packs.push({ form: "command", name, owner: parsed.closure.skill, closure: parsed.closure, router: rel, card });
     const cardText = input.files[card] ?? "";
     if (hasClosureLine(cardText)) {
+      parsedCommandCards.add(card);
       const repeated = parseClosure(cardText, card);
       violations.push(...repeated.violations);
       if (repeated.closure !== null && canonicalClosure(repeated.closure) !== canonicalClosure(parsed.closure)) {
@@ -421,11 +423,15 @@ export function lintTaskPacks(input: TaskPackInput): GateResult {
   }
 
   for (const [skill, text] of Object.entries(input.skills)) {
+    const skillCard = `skills/${skill}/SKILL.md`;
+    if (parsedCommandCards.has(skillCard)) continue;
     if (!hasClosureLine(text)) continue;
-    const parsed = parseClosure(text, `skills/${skill}/SKILL.md`);
+    const parsed = parseClosure(text, skillCard);
     violations.push(...parsed.violations);
     if (parsed.closure === null) continue;
-    const owner = packs.find((pack) => pack.owner === skill);
+    const owner = packs.find(
+      (pack) => pack.form === "command" && pack.owner === skill && pack.closure.unconditional === "SKILL.md",
+    );
     if (owner !== undefined) {
       if (canonicalClosure(parsed.closure) !== canonicalClosure(owner.closure)) {
         violations.push(
@@ -451,7 +457,7 @@ export function lintTaskPacks(input: TaskPackInput): GateResult {
       );
       continue;
     }
-    packs.push({ form: "skill", name: skill, owner: skill, closure: parsed.closure, router: null, card: `skills/${skill}/SKILL.md` });
+    packs.push({ form: "skill", name: skill, owner: skill, closure: parsed.closure, router: null, card: skillCard });
   }
 
   for (const row of inventory.rows) {
@@ -459,7 +465,7 @@ export function lintTaskPacks(input: TaskPackInput): GateResult {
       const declared =
         row.form === "command"
           ? hasClosureLine(input.commands[`commands/${row.name}.md`] ?? "")
-          : hasClosureLine(input.skills[row.name] ?? "") || packs.some((pack) => pack.owner === row.name);
+          : hasClosureLine(input.skills[row.name] ?? "");
       if (!declared) {
         violations.push(
           violation(
