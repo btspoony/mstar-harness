@@ -154,6 +154,15 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   // argv provable while naming the exact command the operator reruns.
   // see packages/commands/src/gate-registry.ts (recovery.registrationId)
   // A structured engine action, not a fake CLI verb: coverage is an engine read.
+  "review.run-range": () => ({
+    argv: [[
+      "mstar", "review", "run",
+      "--target", "<target>",
+      "--diff-file", "<diff-file>",
+      "--reviews-dir", "<reviews-dir>",
+    ]],
+    prose: "Choose a review whose two ends share history, then rerun the review run.",
+  }),
   "sdd.settle-operation": ({ details }) => ({
     argv: [[
       "mstar", "sdd", "checkpoint",

@@ -54,6 +54,7 @@ export const RECOVERY_INTENTS = [
   "env.run-origin",
   "sdd.resume-ledger",
   "sdd.settle-operation",
+  "review.run-range",
   "harness.paths",
   "plan.run",
   "workflow.resume-recover",
@@ -304,6 +305,10 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // in-flight operation by its own identity, then resume can continue.
   // see packages/engine/src/domains/workflow/run-resume.ts (resumeCheckpoint)
   sharedGuard("resume.ambiguous-operation", "packages/engine/src/domains/workflow/run-resume.ts", "in-flight-operation", "sdd.settle-operation"),
+  // A recorded comparison whose ends share no history: choose a range whose two
+  // ends share history and rerun the same review run.
+  // see packages/commands/src/families/review.impl.ts (rangeUsable)
+  sharedGuard("review.run.unusable-range", "packages/commands/src/families/review.impl.ts", "review-range", "review.run-range"),
 ];
 
 /*

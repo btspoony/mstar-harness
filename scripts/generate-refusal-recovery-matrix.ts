@@ -844,6 +844,27 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       };
     },
   },
+  "review.run.unusable-range": {
+    "review-range": async (state) => {
+      // An orphan branch shares no ancestor with main: both ends resolve, but
+      // the three-dot comparison has no basis.
+      const root = state.root;
+      git(["checkout", "-q", "--orphan", "docs-only"], root);
+      writeFileSync(join(root, "docs.md"), "docs\n");
+      git(["add", "-A"], root);
+      git(["commit", "-q", "-m", "docs"], root);
+      git(["checkout", "-q", "main"], root);
+      const diffFile = join(state.scratch, "changes.diff");
+      writeFileSync(diffFile, "diff --git a/x b/x\n");
+      const reviewsDir = join(state.scratch, "review-runs");
+      const carrier = cli(["review", "run", "--target", "diff:main..docs-only", "--diff-file", diffFile, "--reviews-dir", reviewsDir], root);
+      return {
+        carrier, seen: carrier.code === "review.run.unusable-range",
+        facts: { "<target>": "diff:main..main", "<diff-file>": diffFile, "<reviews-dir>": reviewsDir },
+        cleared: () => existsSync(reviewsDir),
+      };
+    },
+  },
   "execution.session-unavailable": {
     "session-binding": async (state) => {
       const carrier = cli(["workflow", "resume", "--workflow", state.workflowId, "--harness", state.harness], state.root, { MSTAR_HOST_SESSION_ID: "matrix-intruder" });
