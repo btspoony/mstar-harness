@@ -471,7 +471,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     owner: "project-manager",
     trigger: "creates the plan's SDD directory tree",
     protectedRisk: "an SDD directory created outside the plan's control root or over a symlinked escape",
-    recovery: { registrationId: "sdd.context.sdd-dir-escape" },
+    recovery: { registrationId: "sdd.check-context.refused" },
     testSelector: "packages/commands/test/sdd.test.ts::workspace creates the plan SDD directory",
   },
   {
@@ -480,7 +480,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     owner: "project-manager",
     trigger: "writes a task brief into the SDD directory",
     protectedRisk: "a brief written over a destination the plan context refuses, or for a task the plan does not declare",
-    recovery: { registrationId: "sdd.context.artifact-outside-plan" },
+    recovery: { registrationId: "sdd.check-context.refused" },
     testSelector: "packages/commands/test/sdd.test.ts::task brief preserves missing-task exit 3 and writes nothing",
   },
   {
@@ -489,7 +489,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     owner: "project-manager",
     trigger: "writes the review package and its diff into the SDD directory",
     protectedRisk: "a package written outside the plan's artifact boundary, or an empty range published as a review",
-    recovery: { registrationId: "sdd.context.artifact-outside-plan" },
+    recovery: { registrationId: "sdd.check-context.refused" },
     testSelector: "packages/commands/test/sdd.test.ts::review package contains actual commits, stat and unified diff",
   },
   {
