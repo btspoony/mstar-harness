@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-/**
+/** see docs/specs/architecture/agent-navigation.md —
  * lint-refusal-recovery.ts — fail-closed coverage gate over the refusal recovery
  * registry.
  *
@@ -22,7 +22,7 @@ import { matrixCases, undrivenRows } from "./generate-refusal-recovery-matrix";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 
-/**
+/** see docs/specs/architecture/agent-navigation.md —
  * The declared covered surface is derived from the real producers: every
  * `cleanup.refuse.*` decision reason in cleanup.ts's REASON table, and every
  * `worktree.delivery.*` refusal code raised by delivery-check.ts. A newly added

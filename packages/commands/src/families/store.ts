@@ -71,25 +71,14 @@ const optionFlags: Record<keyof StoreInput, string> = {
 function ok(id: string, data: unknown): CommandEnvelope {
   return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data };
 }
-/**
- * Mark a refusal whose own text came from the engine or this family's per-code
- * map, so the shared registry defers to it: those causes are more precise than
- * the aggregate step registered for the bare code.
- * see packages/commands/src/refusal-recovery.ts (resolveStep)
- */
-function withAuthoritativeRecovery(envelope: CommandEnvelope<never>): CommandEnvelope<never> {
-  if (envelope.status !== "refused") return envelope;
-  const recovery = envelope.details?.recovery;
-  if (typeof recovery !== "string" || recovery.trim() === "") return envelope;
-  return { ...envelope, details: { ...(envelope.details ?? {}), recovery_authoritative: true } };
-}
-
 function refused(id: string, error: unknown, context?: InvocationContext): CommandEnvelope<never> {
   const message = error instanceof Error ? error.message : String(error);
   const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string"
     ? error.code
     : `${id}.internal-error`;
-  const facts = engineErrorFacts(error);
+  // This family owns the precise per-cause text below, so the shared registry see docs/specs/architecture/agent-navigation.md
+  // must not pre-empt it with the aggregate step's sentence.
+  const facts = engineErrorFacts(error, { registryFallback: false });
   if (!(error instanceof SddScriptError) && facts.code === undefined) {
     // The shared classifier owns the failure facts and the abort fact.
     // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)

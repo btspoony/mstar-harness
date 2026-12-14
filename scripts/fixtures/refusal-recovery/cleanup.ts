@@ -186,7 +186,7 @@ function terminalObservation(
   if (!initial.seen) return initial;
   return {
     ...initial,
-    // Terminal fact: after the typed acknowledgement the refusal stands and
+    // Terminal fact: after the typed acknowledgement the refusal stands and see docs/specs/architecture/agent-navigation.md
     // the protected Git target still exists (no destructive cleanup).
     cleared: () => preserved() && decisionsOf(selected, cleanupFacts).some((row) => row.reason === code),
   };
@@ -316,7 +316,7 @@ function checkedOutDriver(): Driver {
       "<repo-root>": state.root,
       selected_workflow: state.workflowId,
     }, () => {
-      // Recovery: detach the checkout holding the branch; the branch is still
+      // Recovery: detach the checkout holding the branch; the branch is still see docs/specs/architecture/agent-navigation.md
       // untouched and merged, so the next plan no longer refuses checked-out.
       const held = checkedOutBranches(state.root);
       const nextBranch = held.has(branch) ? branch : null;
@@ -352,7 +352,7 @@ function unmergedDriver(): Driver {
       "<repo-root>": state.root,
       selected_workflow: state.workflowId,
     }, () => {
-      // Recovery: merge the branch into the protected base, then re-plan.
+      // Recovery: merge the branch into the protected base, then re-plan. see docs/specs/architecture/agent-navigation.md
       const merged = tryGit(state.root, ["branch", "--merged", "main", "--format=%(refname:short)"]).split("\n").filter(Boolean);
       return !decisionsOf(selected, baseFacts(merged)).some((row) => row.reason === "cleanup.refuse.unmerged");
     });
@@ -418,7 +418,7 @@ function unreferencedCommitDriver(): Driver {
       "<repo-root>": state.root,
       selected_workflow: state.workflowId,
     }, () => {
-      // Recovery: publish the commit on a surviving ref, then re-plan.
+      // Recovery: publish the commit on a surviving ref, then re-plan. see docs/specs/architecture/agent-navigation.md
       const contained = tryGit(state.root, ["for-each-ref", "--contains", head, "--format=%(refname)"]).split("\n").filter(Boolean);
       return !decisionsOf(selected, baseFacts(contained.length > 0)).some((row) => row.reason === "cleanup.refuse.unreferenced-commit");
     });
@@ -459,7 +459,7 @@ function operationChangedDriver(): Driver {
       "<repo-root>": state.root,
       selected_workflow: state.workflowId,
     }, () => {
-      // Recovery: restore the checkout to the released tuple, then re-plan.
+      // Recovery: restore the checkout to the released tuple, then re-plan. see docs/specs/architecture/agent-navigation.md
       const head = tryGit(path, ["rev-parse", "HEAD"]);
       const changed = head === recordedHead ? [] : ["wf-op"];
       return !decisionsOf(selected, baseFacts(changed)).some((row) => row.reason === "cleanup.refuse.operation-changed");
@@ -481,7 +481,7 @@ export function cleanupGuardDrivers(): Readonly<Record<string, Readonly<Record<s
   };
 }
 
-/* ------------------------------------------------------------ self-check */
+// see docs/specs/architecture/agent-navigation.md — self-check section
 
 function selfCheckRepo(): string {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "mstar-cleanup-fixture-")));

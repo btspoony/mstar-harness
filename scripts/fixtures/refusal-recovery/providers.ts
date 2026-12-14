@@ -77,7 +77,7 @@ function git(cwd: string, args: readonly string[], env: Record<string, string>):
   return execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-/** Run the real CLI against one isolated checkout; never this repository's store. */
+/** see docs/specs/architecture/agent-navigation.md — Run the real CLI against one isolated checkout; never this repository's store. */
 function cli(cwd: string, args: readonly string[], env: Record<string, string>): Envelope {
   try {
     const stdout = execFileSync(process.execPath, [CLI_ENTRY, ...args], {
@@ -128,7 +128,7 @@ function writeJson(dir: string, name: string, value: unknown): string {
   return path;
 }
 
-/** A local/mirror repository with the collaboration store and authority initialized. */
+/** see docs/specs/architecture/agent-navigation.md — A local/mirror repository with the collaboration store and authority initialized. */
 function initializedWorkspace(
   scratch: string,
   label: string,
@@ -146,7 +146,7 @@ function initializedWorkspace(
   return { ...space, storeId };
 }
 
-/* ------------------------------------------------------------------ remote */
+// see docs/specs/architecture/agent-navigation.md — remote fixture section
 
 type RemoteFixture = {
   space: Workspace;
@@ -279,13 +279,13 @@ function bindRecoveryDriver(
         },
       };
     } finally {
-      // The driver returns before cleanup through `cleared`; keep the tree for
+      // The driver returns before cleanup through `cleared`; keep the tree for see docs/specs/architecture/agent-navigation.md
       // the matrix row and let the generator release the scratch root.
     }
   };
 }
 
-/* --------------------------------------------------------------- workspace */
+// see docs/specs/architecture/agent-navigation.md — workspace fixture section
 
 function mirrorSetup(scratch: string, label: string): Workspace & { storeId: string } {
   return initializedWorkspace(scratch, label, "mirror");
@@ -311,7 +311,7 @@ function registerAndBind(space: Workspace): void {
   if (bound.status !== "ok") throw new Error(`fixture: project bind refused: ${bound.code}`);
 }
 
-/* -------------------------------------------------------------------- PRs */
+// see docs/specs/architecture/agent-navigation.md — PRs fixture section
 
 type StubState = { resolvedPr: number; head: string; base: string; unresolved: boolean; posted: number };
 
@@ -368,7 +368,7 @@ function withPath(env: Record<string, string>, bin: string): Record<string, stri
   return { ...env, PATH: `${bin}:${env.PATH ?? ""}` };
 }
 
-/* ------------------------------------------------------------ cutover */
+// see docs/specs/architecture/agent-navigation.md — cutover fixture section
 
 type CombinedWorkspace = Workspace & Readonly<{ storeId: string }>;
 
@@ -424,7 +424,7 @@ async function cutoverAttestation(
   });
 }
 
-/* ---------------------------------------------------------------- drivers */
+// see docs/specs/architecture/agent-navigation.md — drivers fixture section
 
 export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<string, Driver>>>> {
   return {
@@ -494,7 +494,7 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
           mkdirSync(harness, { recursive: true });
           return { base, home, repo, harness, env, repoKey: origin.replace(/^https:\/\//, "").replace(/\.git$/, "") };
         };
-        // Both checkouts share a home and an origin, so they resolve one lane.
+        // Both checkouts share a home and an origin, so they resolve one lane. see docs/specs/architecture/agent-navigation.md
         const first = make("first");
         const second = make("second");
         const secondEnv = { ...second.env, HOME: first.home };
@@ -505,7 +505,9 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         return {
           carrier,
           seen: carrier.status === "refused" && carrier.code === "collaboration.stale-binding",
-          facts: { "<harness>": second.harness, "<store-id>": storeId },
+          // The registered adopt step names the absolute harness as <abs>.
+          // see packages/commands/src/refusal-recovery.ts (collab.adopt)
+          facts: { "<harness>": second.harness, "<abs>": second.harness, "<store-id>": storeId },
           env: { HOME: first.home },
           cleared: () => {
             const adopted = cli(second.repo, ["store", "collaboration", "adopt", "--harness", second.harness, "--expect-store", storeId], secondEnv);
@@ -944,7 +946,7 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
   };
 }
 
-/** Recovery argv the self-check executes after each driver observes its refusal. */
+/** see docs/specs/architecture/agent-navigation.md — Recovery argv the self-check executes after each driver observes its refusal. */
 const SELF_CHECK_RECOVERY: Readonly<Record<string, readonly (readonly string[])[]>> = {
   "collaboration.backup-incomplete": [["mstar", "store", "backup", "--out", "<path>", "--harness", "<harness>"]],
   "collaboration.cutover-conflict": [
