@@ -154,6 +154,15 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   // argv provable while naming the exact command the operator reruns.
   // see packages/commands/src/gate-registry.ts (recovery.registrationId)
   // A structured engine action, not a fake CLI verb: coverage is an engine read.
+  "sdd.check-context": ({ details }) => ({
+    argv: [[
+      "mstar", "sdd", "check-context",
+      "--context", text(details?.context, "<context>"),
+      "--kind", text(details?.kind, "<kind>"),
+      "--target", text(details?.target, "<target>"),
+    ]],
+    prose: "Align the context document and requested action seam with the resolved SDD execution context, then rerun the check.",
+  }),
   "ledger.coverage-recover": ({ details }) => ({
     action: {
       kind: "engine", operation: "workflow-note-coverage",

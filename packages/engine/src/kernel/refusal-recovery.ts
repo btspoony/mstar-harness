@@ -50,6 +50,7 @@ export const RECOVERY_INTENTS = [
   "issue-sync.resume",
   "sdd.context-repair",
   "ledger.coverage-recover",
+  "sdd.check-context",
   "harness.paths",
   "plan.run",
   "workflow.resume-recover",
@@ -283,6 +284,11 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // repair is a structured engine re-read against the trusted retained ledger.
   // see packages/engine/src/domains/workflow/execution-ledgers.ts (readLedgerBytes)
   sharedGuard("execution-ledgers.target-untrusted", "packages/engine/src/domains/workflow/execution-ledgers.ts", "ledger-target", "ledger.coverage-recover"),
+  // The SDD context gate refused an action seam (an artifact target outside the
+  // plan's control sddDir, or an sddDir that canonicalizes outside the harness):
+  // the repair is the same check with the corrected context/target.
+  // see packages/commands/src/families/sdd.ts (check-context)
+  sharedGuard("sdd.check-context.refused", "packages/commands/src/families/sdd.ts", "sdd-context", "sdd.check-context"),
 ];
 
 /*
