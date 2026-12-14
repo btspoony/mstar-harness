@@ -672,6 +672,11 @@ export async function repairTerminalDeliveryEvidence(
       .run(JSON.stringify(nextState), now, workflowId, header.revision);
     tx.db.prepare("update execution_meta set revision = revision + 1, root_updated_at = ? where id = 1").run(now);
     tx.db.prepare("update store_meta set revision = revision + 1 where id = 1").run();
+    // The repair stops nobody: the terminal header is already unregistered and no
+    // coordinator row is revoked, so there is no attestation to resolve from and
+    // `resolvedFrom` stays empty rather than naming paths nothing sourced. The
+    // caller identity, reason and this receipt's instant are the provenance.
+    // see docs/specs/architecture/store-authority.md (terminal delivery repair)
     const provenance: ExecutionReceiptRecovery = {
       outcome: "applied",
       target: { workflowId },

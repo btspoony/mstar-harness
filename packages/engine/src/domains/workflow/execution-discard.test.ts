@@ -375,6 +375,84 @@ describe("discardExecutionWorkflow: delete set, receipt count and attestation ho
   });
 });
 
+describe("repairTerminalDeliveryEvidence: repair provenance", () => {
+  const WF = "wf-repair-provenance";
+  const SESSION = "coordinator-host";
+
+  /** A completed development plan header whose delivery block the close never wrote, and its one Done row. */
+  async function fixture(): Promise<{ harnessDir: string; context: ExecutionContext; db: StoreDb; close(): void }> {
+    const harnessDir = mkdtempSync(join(tmpdir(), "mstar-repair-provenance-"));
+    const store = await initializeStore({ harnessDir });
+    store.close();
+    const handle = await openStore({ harnessDir }, "write");
+    const at = "2026-12-01T00:00:00.000Z";
+    handle.db
+      .prepare(
+        "insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values (?, 4, ?, ?, ?, ?)",
+      )
+      .run(
+        WF,
+        SESSION,
+        JSON.stringify({
+          schema_version: 1,
+          id: WF,
+          type: "plan",
+          status: "completed",
+          delivery_kind: "development",
+          branch: { base: "main", work: "refactor/repair", target: "main" },
+          delivery: {},
+          started_at: at,
+          updated_at: at,
+        }),
+        at,
+        at,
+      );
+    handle.db
+      .prepare("insert into execution_plans(workflow_id, plan_id, revision, ordinal, state_json, coordination_json) values (?, 'p1', 2, 0, ?, ?)")
+      .run(WF, JSON.stringify({ id: "p1", status: "Done" }), JSON.stringify({ revision: 2 }));
+    const context = executionContextFor({ harnessDir }, { source: "host", sessionId: SESSION, workflowId: WF, role: "coordinator" });
+    return { harnessDir, context, db: handle.db, close: () => handle.close() };
+  }
+
+  test("records the caller identity, reason and operation, and fabricates no attestation provenance", async () => {
+    const f = await fixture();
+    try {
+      const receipt = await repairTerminalDeliveryEvidence(f.context, {
+        workflowId: WF,
+        reason: "record the delivery block the close never wrote",
+        operationId: "repair-provenance",
+        delivery: { compound: { outcome: "skipped", reason: "no knowledge delta" } },
+      });
+
+      // The published provenance is the coordinator identity plus the recorded
+      // intent: no attestation was provisioned, so `resolvedFrom` names no path
+      // it did not source. see docs/specs/architecture/store-authority.md
+      expect(receipt.actor_session_id).toBe(SESSION);
+      expect(receipt.reason).toBe("record the delivery block the close never wrote");
+      expect(receipt.operationId).toBe("repair-provenance");
+      expect(receipt.replayed).toBe(false);
+      expect(receipt.recovery?.resolvedFrom).toEqual([]);
+      expect(receipt.recovery?.applied).toEqual([`execution_workflows(${WF}) delivery.compound recorded on the terminal header`]);
+      expect(receipt.recovery?.commitState).toBe("committed");
+
+      const headerRows = f.db.prepare("select state_json from execution_workflows where workflow_id = ?").all(WF) as Array<{
+        state_json: string;
+      }>;
+      expect(headerRows).toHaveLength(1);
+      const stored: Record<string, unknown> = JSON.parse(headerRows[0]!.state_json);
+      expect(stored.attestation).toBeUndefined();
+      expect(stored.delivery).toEqual({ compound: { outcome: "skipped", reason: "no knowledge delta" } });
+      const receipts = f.db
+        .prepare("select count(*) as n from execution_operations where workflow_id = ? and operation_id = 'repair-provenance'")
+        .all(WF) as Array<{ n: number }>;
+      expect(receipts).toEqual([{ n: 1 }]);
+    } finally {
+      f.close();
+      rmSync(f.harnessDir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("repairTerminalDeliveryEvidence: malformed block", () => {
   test("refuses with its violations and the repair command before reading the store", async () => {
     // see packages/engine/src/domains/workflow/execution-discard.ts (the delivery contract is validated before the store transaction)
