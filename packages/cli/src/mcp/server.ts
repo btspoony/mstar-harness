@@ -1,11 +1,14 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import cliManifest from "../../package.json" with { type: "json" };
 import {
+  DEFAULT_TOOL_PROFILE,
   isSeatDefinition,
   refusalEnvelope,
+  selectToolProfile,
   type CommandDefinition,
   type CommandEnvelope,
   type InvocationContext,
+  type ToolProfile,
 } from "@mstar-harness/commands/lazy";
 import { registerMcpCommands, type ResolveContext } from "./register.js";
 import type { McpSeat } from "./stdio.js";
@@ -56,7 +59,13 @@ export function createMcpServer(
   definitions: readonly CommandDefinition[],
   onToolsRegistered?: (names: readonly string[]) => void,
   seat?: McpSeat,
+  profile: ToolProfile = DEFAULT_TOOL_PROFILE,
 ): McpServer {
+  // why: Selection happens BEFORE registration builds a descriptor: a withheld
+  // action costs no schema composition, no admission contract and no published
+  // field — it is not merely hidden from tools/list.
+  // see packages/commands/src/tool-profiles.ts (selectToolProfile)
+  const selection = selectToolProfile(definitions, profile);
   const server = new McpServer({ name: "mstar-harness", version: cliManifest.version });
   const services: Array<{ close(): Promise<void> }> = [];
   const closeServices = async () => {
@@ -94,6 +103,13 @@ export function createMcpServer(
     get: () => resolveContext.callerIdentity === true,
     enumerable: true,
   });
-  registerMcpCommands(server, seatDefinitions(definitions, seat), createRequestContext, services, onToolsRegistered);
+  registerMcpCommands(
+    server,
+    seatDefinitions(selection.published, seat),
+    createRequestContext,
+    services,
+    onToolsRegistered,
+    selection.hidden,
+  );
   return server;
 }

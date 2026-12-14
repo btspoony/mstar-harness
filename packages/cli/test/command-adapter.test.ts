@@ -114,9 +114,22 @@ test("mcp is a top-level CLI command and documents its stdio server purpose", as
   expect(result.stdout).not.toContain("--harness <path>");
   expect(result.stdout).not.toContain("MSTAR_HARNESS_DIR");
   expect(result.stdout).toContain("--workspace <path>");
+  // The tool profile is a launch fact: the default runtime surface and the
+  // full inventory that recovers a withheld action.
+  expect(result.stdout).toContain("--profile <profile>");
+  expect(result.stdout).toContain("runtime");
   // The shared connection has no identity channel: the retired flag must not
   // be advertised anywhere.
   expect(result.stdout).not.toContain("--identity-env");
+});
+
+test("mcp refuses an unknown tool profile by name, before serving", async () => {
+  // see packages/commands/src/tool-profiles.ts (TOOL_PROFILES) — an unknown
+  // value would publish a surface the launcher never asked for, so the refusal
+  // names both supported profiles instead of defaulting.
+  const result = await run(["mcp", "--profile", "bogus"], undefined, true);
+  expect(result.status).toBe(2);
+  expect(result.stdout).toContain("--profile must be one of runtime, full");
 });
 
 /**

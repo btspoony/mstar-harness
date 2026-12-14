@@ -71,7 +71,10 @@ async function workspaceRoot(prefix: string): Promise<string> {
 
 /** Run one folded call against the production server assembly. */
 async function callFolded(options: McpStdioOptions, tool: string, args: Record<string, unknown>): Promise<CommandEnvelope> {
-  const server = createMcpServer(createContextResolver(options), getCommandDefinitions());
+  // The `full` profile: these cases assert where a null root sends a member's
+  // path (`mstar_lint` included), not which actions a connection publishes.
+  // see packages/cli/test/mcp-transport.test.ts (the per-profile inventory)
+  const server = createMcpServer(createContextResolver(options), getCommandDefinitions(), undefined, undefined, "full");
   const client = new Client({ name: "session-context-consumer", version: "1.0.0" });
   const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
   try {

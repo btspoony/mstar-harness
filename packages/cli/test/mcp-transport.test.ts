@@ -6,9 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, InMemoryTransport, type CallToolResult } from "@modelcontextprotocol/client";
 import { McpServer } from "@modelcontextprotocol/server";
-import { commandEnvelopeSchema, getCommandDefinitions, type CommandDefinition, type CommandEnvelope, type InvocationContext } from "@mstar-harness/commands";
+import { commandEnvelopeSchema, getCommandDefinitions, isCliOnlyCommand, type CommandDefinition, type CommandEnvelope, type InvocationContext, type ToolProfile } from "@mstar-harness/commands";
+import { MAINTENANCE_TOOL_PROFILE, RUNTIME_TOOL_PROFILE } from "@mstar-harness/commands/lazy";
 import { z } from "zod";
 import { registerMcpCommands } from "../src/mcp/register.js";
+import { serveMcpStdioOver } from "../src/mcp/stdio.js";
+import { familyOf, familyToolName } from "../src/mcp/fold.js";
 import { KNOWLEDGE_GOOD } from "./support/cli-content-fixtures";
 
 async function withClient(
@@ -36,6 +39,54 @@ async function withClient(
     await server.close();
     if (owned) rmSync(cwd, { recursive: true, force: true });
   }
+}
+
+/**
+ * The real serving path (`serveMcpStdioOver`: real command catalog → profile
+ * selection → folded registration → SDK transport) as a client sees it. The
+ * profile is a LAUNCH fact, so every case here starts a fresh connection.
+ */
+async function withServedProfile(
+  profile: ToolProfile | undefined,
+  run: (client: Client) => Promise<void>,
+  options: { seat?: "leaf" } = {},
+): Promise<void> {
+  const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
+  const handle = await serveMcpStdioOver(serverEnd, {
+    ...(profile === undefined ? {} : { profile }),
+    ...(options.seat === undefined ? {} : { seat: options.seat }),
+  });
+  const client = new Client({ name: "served-profile-client", version: "1.0.0" });
+  try {
+    await client.connect(clientEnd);
+    await run(client);
+  } finally {
+    await client.close();
+    await handle.close();
+  }
+}
+
+/** Every published action of one family tool, as `tools/list` states it. */
+function publishedActions(tools: readonly { name: string; inputSchema: { properties?: unknown } }[], toolName: string): readonly string[] {
+  const tool = tools.find((entry) => entry.name === toolName);
+  if (tool === undefined) throw new Error(`unpublished family tool: ${toolName}`);
+  const properties = tool.inputSchema.properties;
+  if (properties === null || typeof properties !== "object" || !("action" in properties)) return [];
+  const action = properties.action;
+  if (action === null || typeof action !== "object" || !("enum" in action)) return [];
+  const values = action.enum;
+  return Array.isArray(values) ? values.filter((value): value is string => typeof value === "string") : [];
+}
+
+/** The maintenance commands a runtime connection must withhold, by family tool. */
+function withheldByFamily(): Map<string, string[]> {
+  const withheld = new Map<string, string[]>();
+  for (const definition of getCommandDefinitions()) {
+    if (!MAINTENANCE_TOOL_PROFILE.includes(definition.id)) continue;
+    const tool = familyToolName(familyOf(definition));
+    withheld.set(tool, [...(withheld.get(tool) ?? []), definition.id.slice(definition.id.indexOf(".") + 1)]);
+  }
+  return withheld;
 }
 
 function definition(id: string): CommandDefinition {
@@ -381,6 +432,122 @@ generated_at: 2026-01-02
       await client.close();
       await server.close();
       rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  test("the default served profile publishes the runtime inventory", async () => {
+    // see packages/commands/src/tool-profiles.ts (RUNTIME_TOOL_PROFILE): the
+    // default connection is the surface a working unit calls, not the whole
+    // catalogue. Each assertion compares against the DECLARED inventory, so a
+    // membership edit that forgets to re-measure fails here.
+    const withheld = withheldByFamily();
+    const allActions = new Map<string, string[]>();
+    for (const definition of getCommandDefinitions()) {
+      const tool = familyToolName(familyOf(definition));
+      allActions.set(tool, [...(allActions.get(tool) ?? []), definition.id.slice(definition.id.indexOf(".") + 1)]);
+    }
+    await withServedProfile(undefined, async (client) => {
+      const { tools } = await client.listTools();
+      const names = tools.map((entry) => entry.name);
+      for (const [tool, actions] of withheld) {
+        const listed = names.includes(tool) ? publishedActions(tools, tool) : [];
+        for (const action of actions) expect([tool, action, listed.includes(action)]).toEqual([tool, action, false]);
+      }
+      // Seven families are maintenance-only: their tool is not published at
+      // all, and every other family still is — the tool list is exactly the
+      // families that keep at least one executing action.
+      const surviving = [...allActions.keys()].filter((tool) => (withheld.get(tool) ?? []).length < allActions.get(tool)!.length);
+      expect([...names].sort()).toEqual(surviving.sort());
+      for (const tool of ["mstar_status", "mstar_planboard", "mstar_issue_sync", "mstar_lint", "mstar_design_md", "mstar_skill", "mstar_plugin"]) {
+        expect([tool, names.includes(tool)]).toEqual([tool, false]);
+      }
+      // CLI-only actions stay published on the runtime profile: their refusal
+      // is the named CLI route, not a vanishing tool.
+      const store = getCommandDefinitions().filter((entry) => isCliOnlyCommand(entry.id));
+      expect(store.length).toBeGreaterThan(0);
+      expect(publishedActions(tools, familyToolName("store"))).toEqual(store.map((entry) => entry.id.slice(entry.id.indexOf(".") + 1)));
+      // Discovery and every executing family the runtime inventory names.
+      for (const id of RUNTIME_TOOL_PROFILE) {
+        const tool = familyToolName(familyOf(getCommandDefinitions().find((entry) => entry.id === id)!));
+        expect([id, publishedActions(tools, tool).includes(id.slice(id.indexOf(".") + 1))]).toEqual([id, true]);
+      }
+    });
+  });
+
+  test("--profile full publishes the whole inventory, maintenance actions included", async () => {
+    const withheld = withheldByFamily();
+    await withServedProfile("full", async (client) => {
+      const { tools } = await client.listTools();
+      const families = new Set(getCommandDefinitions().map((entry) => familyToolName(familyOf(entry))));
+      expect(tools.map((entry) => entry.name).sort()).toEqual([...families].sort());
+      for (const [tool, actions] of withheld) {
+        const listed = publishedActions(tools, tool);
+        for (const action of actions) expect([tool, action, listed.includes(action)]).toEqual([tool, action, true]);
+      }
+    });
+  });
+
+  test('a withheld action refuses by name and names `mstar mcp --profile full`', async () => {
+    await withServedProfile(undefined, async (client) => {
+      const refused = envelope(await client.callTool({ name: "mstar_roles", arguments: { action: "validate" } }));
+      expect(refused).toMatchObject({ command: "roles.validate", status: "refused", code: "roles.validate.profile-hidden", exitCode: 1 });
+      expect(String(refused.details?.recovery)).toContain("mstar mcp --profile full");
+      expect(refused.message).toContain("full MCP tool profile");
+      // The sibling runtime action of that family still answers.
+      const sibling = envelope(await client.callTool({ name: "mstar_roles", arguments: { action: "direct", facts: true } }));
+      expect(sibling.command).toBe("roles.direct");
+      expect(sibling.code).not.toBe("roles.direct.profile-hidden");
+    });
+  });
+
+  test("schema discovery keeps a withheld id readable and states its profile", async () => {
+    await withServedProfile(undefined, async (client) => {
+      const leaf = envelope(await client.callTool({ name: "mstar_schema", arguments: { action: "schema", command: "status.tech-debt" } }));
+      expect(leaf).toMatchObject({ status: "ok", data: { kind: "command", profile: "full" } });
+      const family = envelope(await client.callTool({ name: "mstar_schema", arguments: { action: "schema", family: "roles" } }));
+      expect(family).toMatchObject({ status: "ok", data: { kind: "family", family: "roles" } });
+      expect(family.data).toEqual({
+        kind: "family",
+        family: "roles",
+        members: [
+          { id: "roles.validate", description: expect.any(String), profile: "full" },
+          { id: "roles.direct", description: expect.any(String) },
+        ],
+      });
+    });
+  });
+
+  test("identity, root and leaf-seat refusals are byte-identical under both profiles", async () => {
+    // A real main worktree whose `.mstar` is a valid per-call selector: the
+    // leaf-seat refusal lands after root admission, so the profile must not
+    // change any of these three answers.
+    const checkout = mkdtempSync(join(tmpdir(), "mstar-profile-seat-"));
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: checkout });
+    const harness = join(checkout, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    const cases = [
+      // A caller-declared identity on a connection that never published one.
+      { code: "mcp.caller-identity-unavailable", seat: undefined, tool: "mstar_plan", args: { action: "progress", sessionId: "forged-session" } },
+      // A root selector that is not the fixed absolute `<main worktree>/.mstar`.
+      { code: "mcp.control-root-unresolved", seat: undefined, tool: "mstar_issue", args: { action: "list", harness: "relative/.mstar" } },
+      // A coordinator-seat command on a `--seat leaf` connection.
+      { code: "plan.done.leaf-seat", seat: "leaf" as const, tool: "mstar_plan", args: { action: "done", plan: "p", file: "/dev/null", harness } },
+    ] as const;
+    const collect = async (profile: ToolProfile | undefined) => {
+      const seen: string[] = [];
+      for (const entry of cases) {
+        await withServedProfile(profile, async (client) => {
+          seen.push(JSON.stringify(await client.callTool({ name: entry.tool, arguments: entry.args })));
+        }, entry.seat === undefined ? {} : { seat: entry.seat });
+      }
+      return seen;
+    };
+    try {
+      const runtime = await collect(undefined);
+      runtime.forEach((answer, index) => expect([cases[index]!.code, answer.includes(cases[index]!.code)]).toEqual([cases[index]!.code, true]));
+      expect(await collect("full")).toEqual(runtime);
+    } finally {
+      rmSync(checkout, { recursive: true, force: true });
     }
   });
 

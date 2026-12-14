@@ -278,11 +278,19 @@ async function plainForeignCwd(): Promise<{ cwd: string }> {
   return { cwd };
 }
 
-/** Drive one real command call and return the raw MCP tool result. */
+/**
+ * Drive one real command call and return the raw MCP tool result.
+ *
+ * The `full` profile: this suite publishes ONE named command to decide its root
+ * admission, and several of those (`status.validate`, `status.tech-debt`,
+ * `roles.validate`, `lint`, `plugin.validate`) are maintenance ids the runtime
+ * profile withholds. Which profile publishes what is
+ * `test/mcp-transport.test.ts`'s subject, not this suite's.
+ */
 async function callRawTool(resolver: ResolveContext, id: string, args: Record<string, unknown> = {}) {
   const definition = getCommandDefinitions().find((entry) => entry.id === id);
   if (definition === undefined) throw new Error(`missing command: ${id}`);
-  const server = createMcpServer(resolver, [definition]);
+  const server = createMcpServer(resolver, [definition], undefined, undefined, "full");
   const client = new Client({ name: "harness-root-test-client", version: "1.0.0" });
   const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
   try {
@@ -535,7 +543,9 @@ describe("MCP harness root", () => {
     process.chdir(fixture.cwd);
     const definition = getCommandDefinitions().find((entry) => entry.id === "status.tech-debt");
     if (definition === undefined) throw new Error("missing command: status.tech-debt");
-    const server = createMcpServer(createContextResolver(), [definition]);
+    // `status.tech-debt` is maintenance-only, so this case drives the profile
+    // that publishes it. see packages/commands/src/tool-profiles.ts
+    const server = createMcpServer(createContextResolver(), [definition], undefined, undefined, "full");
     const client = new Client({ name: "harness-root-test-client", version: "1.0.0" });
     const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
     try {
