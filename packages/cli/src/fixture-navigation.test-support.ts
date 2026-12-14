@@ -168,6 +168,22 @@ export function fillHoles(argv: readonly string[], fixture: Fixture, extra: Reco
     } catch { /* no git fact available */ }
   }
   const deliveryLayerRef = `iteration-stack/${fixture.workflowId}/s01`;
+  const replacementLayerRef = `iteration-stack/${fixture.workflowId}/s02`;
+  if (argv.includes("<ref>")) {
+    try { execFileSync("git", ["update-ref", `refs/heads/${replacementLayerRef}`, gitHead], { cwd: fixture.root, stdio: "ignore" }); } catch { /* the fixture head remains the ref fact */ }
+  }
+  let absoluteManifest = jsonFile("recovery-manifest.json", {});
+  if (argv.includes("<absolute-manifest.json>")) {
+    const manifestPath = path.join(fixture.scratch, "recovery-migration-manifest.json");
+    if (!existsSync(manifestPath)) {
+      try {
+        const migrated = envelope(runCli(["store", "migrate", "--harness", fixture.harness, "--out", manifestPath], fixture.root).stdout);
+        if (migrated.status === "ok" && existsSync(manifestPath)) absoluteManifest = manifestPath;
+      } catch { /* keep the fallback path */ }
+    } else {
+      absoluteManifest = manifestPath;
+    }
+  }
   let baseSha = gitHead;
   let resultSha = gitHead;
   if (argv.some((token) => token.startsWith("<delivery-"))) {
@@ -213,8 +229,11 @@ export function fillHoles(argv: readonly string[], fixture: Fixture, extra: Reco
     "<operation-id>": "op-continuation",
     "<new-session-id>": "walk-replacement",
     "<absolute-attestation.json>": attestation,
-    "<holder-session-id>": "walk-holder",
+    "<holder-session-id>": holder,
     "<this-session-id>": "walk-holder",
+    "<ref>": replacementLayerRef,
+    "<sha>": gitHead,
+    "<absolute-manifest.json>": absoluteManifest,
     "<absolute-plan.md>": fixture.planFile,
     "<absolute-evidence.json>": evidenceFile,
     "<holder>": holder,
@@ -247,7 +266,7 @@ export function fillHoles(argv: readonly string[], fixture: Fixture, extra: Reco
     "<json-progress-object>": progress,
     "<json-array>": JSON.stringify([{ title: "residual finding", kind: "bug", severity: "high", impact: "unfixed", acceptance: "fixed", sourceIdentity: "qc/review.md", rootCauseKey: "missing-guard", acceptanceKey: "guard-present", occurrenceKey: "occ-walkthrough", sourceKind: "qc", location: "packages/commands/src/families/plan.ts:1", observedBehavior: "visible", evidence: ["stack"], discoveredAt: "2026-09-18T10:00:00.000Z" }]),
     "<absolute-json>": jsonFile("recovery.json", { compound: { outcome: "created" } }),
-    "<manifest>": jsonFile("recovery-manifest.json", {}),
+    "<manifest>": absoluteManifest,
     "<absolute-compass.json>": jsonFile("recovery-compass.json", {}),
     "<findings-file>": jsonFile("recovery-findings.json", []),
     "<out-dir>": outDir,

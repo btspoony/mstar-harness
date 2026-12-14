@@ -18,10 +18,19 @@ function nextSlots(f: Fixture): Record<string, string> {
   };
 }
 
-function executeNext(f: Fixture, argv: readonly string[]): void {
+const MAX_CONTINUATION_DEPTH = 4;
+
+function executeNext(f: Fixture, argv: readonly string[], depth = 0, visited = new Set<string>()): void {
   const filled = fillHoles(argv, f, nextSlots(f));
+  const key = filled.join("\0");
+  if (depth > MAX_CONTINUATION_DEPTH || visited.has(key)) return;
+  expect(depth, `continuation depth exceeded for ${filled.join(" ")}`).toBeLessThanOrEqual(MAX_CONTINUATION_DEPTH);
+  const nextVisited = new Set(visited).add(key);
   const result = envelope(runCli(filled, f.root, f.sessionId).stdout);
   expect(result.status, `${filled.join(" ")} -> ${result.code}: ${result.message}`).toBe("ok");
+  if (result.next !== undefined) {
+    for (const next of result.next) executeNext(f, next, depth + 1, nextVisited);
+  }
 }
 
 /** Register a fail-closed fixture matrix for one group; every id needs both ok and refused probes. */
