@@ -9,6 +9,18 @@
 ```text
 mstar worktree cleanup --workflow <id> [--harness <path>] [--apply] [--remote] [--worktree <path>] [--all-workflows] [--verbose]
 ```
+## Checkout lifecycle inventory
+| Kind | Creator | Recorded owner | Phase trigger | Lifetime | Recovery |
+|------|---------|----------------|---------------|----------|----------|
+| **source**（per-plan feature worktree） | PM 在可写派发前 `git worktree add -b <working_branch> <path>`（L1/L2，见 `SKILL.md`） | 行 `metadata.worktree_path` + `metadata.working_branch` | Phase 2 可写派发 | 到该行 `Done`；同轮由 `mstar worktree cleanup` 回收（时序车道 1） | 先 dry-run；非 Done 行 / checked-out 分支 / 无 merge 证据都拒绝，属正确行为；归属只来自记录行与源元数据 |
+| **review** | `mstar review prepare`（`setupReviewWorktree`）建 linked checkout，再由 `mstar worktree register --purpose review` 记录 | workflow `operation_checkouts[]`（`purpose: review`） | 流程约定（QC 派发前；engine 只固定 purpose 枚举，不校验登记时点） | `active` 直到 `--status released` | 同 verb 带 `--purpose` 重记录即 reactivate，`--status released --purpose <recorded-purpose> --reason <text>` 释放；active 记录与移动后的 residue 都由 cleanup 保留 |
+| **final-tree** | `mstar worktree verify --delivery-check <json>`（engine `deliveryTreeCheck`）：临时目录 `mkdtemp` + `git worktree add --detach <final-head>` | **无记录**——临时 helper | layer 发布门：建/推进 layer ref 前的最终 PR 树 install/build/test | 单次检查，结束即移除 | 探测失败时保留 checkout，violation 给出 inspect → `git worktree remove --force` → 删临时目录；这是该检查自身的恢复口径，不是本节的删除契约 |
+| **fix** | `mstar worktree register --purpose review-fix` | `operation_checkouts[]`（`review-fix`） | 流程约定（修复检出建立时；engine 不校验时点） | 同 review | 同 review |
+| **propagation** | `mstar worktree register --purpose propagation` | `operation_checkouts[]`（`propagation`） | delivery line 更新向上层传播：每个受影响上层恰好一个 pusher，在该 PR 的 push cadence 下用隔离 checkout | 同 review | 同 review |
+| **delivery** | Phase 2 入口在记录的 delivery line 上 `git worktree add --detach`，再由 `mstar worktree register --delivery` 记录 | workflow `delivery_worktree_path`（detached 于 `delivery.head_ref` / `delivery.base_sha` / `branch.base`） | Phase 2 入口 | 贯穿 Phase 2 合并与 Phase 3 收口，直到 terminal close **且** merge 已证明后由 Workflow Close Out 回收（时序车道 2） | 重记录要求仍 detached 于记录的 delivery line；非终结 workflow 的 delivery checkout 跨**所有** lifecycle 受保护，不得靠推进/终结父 lifecycle 绕过 |
+| **close** | **无独立检出**：Phase 3 在 delivery worktree 内运行，产物 commit 到 delivery 线 | 复用 delivery 记录 | 全部 plan `Done` 后的 Phase 3 入口 | 同 delivery checkout，直到 terminal close | close-state 只查本地 state：`mstar iteration next --iteration <id> [--target <branch>] [--delivery-head <ref>]`（不验证 merged、不检查物理清理）；失败按报告修复后重跑 |
+
+`mstar worktree register` 的 operation purpose 枚举固定为 `review | review-fix | propagation | validation`；`validation` 是调用方自持的校验检出，与 final-tree 检查不是同一件事（后者不落记录）。**K/P/R（职责映射，不是新分支前缀；本仓库没有也不得引入 `K/…`、`P/…`、`R/…` ref）：K = Keep** —— 稳定 control/baseline，主 worktree 与其 `main_worktree_branch`，从不切换、永不回收（main worktree 与 default/`branch.base` ref 恒 keep）；**P = Plan** —— 活跃实现，某 plan 的 source 检出与其 `working_branch`（行 `metadata`），行 `Done` 后同轮回收，非 Done 行跨 lifecycle 受保护；**R = Review** —— 已接受/待接受的 layer ref `iteration-stack/<workflow-id>/sNN`（ref 名自带 owner，无 `planId`），merge 证据对 `branch.target` 评估，只在 terminal close 后并与 compass `PR stack` 行核对过 ref 与 head 才回收。review / fix / propagation / delivery 检出不参与该分类，按 checkout 记录释放与保留，不获得任何 ref 级豁免。
 
 - dry-run 逐候选打印 `verdict | kind | ref | reason` 后结束；`--apply` 只执行当前 `remove` 行——apply 的 `decisions` 串连各 pass 的重规划行，同一 ref 以最后一行为准（被删的 ref 终行必是 `remove`）。Exit：0 = 合法 dry-run / eligible 移除全部成功；1 = 探测/变更失败；2 = usage。失败行**永不扩大范围**；受保护/拒绝行保持可见。
 - **候选范围（默认 scoped）**：默认候选只来自**选中 workflow 的记录归属**（ACTIVE：store 执行行元数据；或已验证的 `--worktree` 断言）；`--all-workflows` 恢复**全量扫**（含未记录 ref 与所有 workflow 的候选）。`--worktree <path>` 可重复：既收窄 worktree 候选集，也是**操作者所有权断言**——必须匹配记录的生命周期分支与同仓 checkout 身份，不能认领其他 lifecycle 的 worktree；带 `--worktree` 时本地分支候选进一步收窄到与保留断言 owner 精确同属的分支（无命中的断言 owner ⇒ 无分支候选，**没有**全量回退；missing / 越界的断言路径只产出一条 note，不构造目标）。
@@ -26,9 +38,28 @@ mstar worktree cleanup --workflow <id> [--harness <path>] [--apply] [--remote] [
 
 **Done child ≠ active parent**：已 merge 的 Done plan/track 行**即使父迭代仍在运行也 eligible**（时序车道 1）——不存在「父必须终结」的一刀切；反之，非终结的交付 checkout 与非 Done 行跨**所有** lifecycle 受保护。standalone plan 即整个 lifecycle：以 `branch.target` 为证据 base，且**先 terminal close** 才清理。
 
-**顺序（--apply；worktree 移除 ≠ 分支删除）**：普通 `git worktree remove`（**永不 force**）移除 eligible attached worktree → **重新探测 + 重新规划** → 删除**现已**未检出的分支（`git branch -d`，**永不 `-D`**）→ 远端 expected-OID compare-and-delete（`git push --force-with-lease=refs/heads/<branch>:<observed-oid> origin :refs/heads/<branch>`；ref 已移动 → `cleanup.refuse.facts-changed`，**不**自动用新 OID 重试）。本身是某分支删除证据 base（`branch.target` 的同名 checkout）的 eligible worktree **推迟**到最后一个分支 wave 之后移除（`-d` merged-into-HEAD 语义所需）；其移除后再做**一次**重新探测 + 重新规划并只执行新的 `remove` 行——deferred worktree 的分支此前因 checked-out 被拒，新规划仍非 `remove`（open PR base / unmerged / foreign 等）即保留并以终行如实报告，**绝不**绕过规划器用 `git branch -d` 试删。dry-run 打印 worktree `remove` + 其分支 `refuse(checked-out)` 是合法状态。**禁止**全局 `git worktree prune`（会动 foreign 注册）；Git 调用默认在 main worktree root，`git branch -d` 在该分支证据 base 的检出处执行——任何 Git 调用**永不位于移除候选内**。
+**顺序（--apply；worktree 移除 ≠ 分支删除）**：普通 `git worktree remove`（**永不 force**）移除 eligible attached worktree → **重新探测 + 重新规划** → 删除**现已**未检出的分支（`git branch -d`，**永不 `-D`**）→ 远端 expected-OID compare-and-delete（`git push --force-with-lease=refs/heads/<branch>:<observed-oid> origin :refs/heads/<branch>`；ref 已移动 → 命令以 `worktree.cleanup.refused`（拒绝该次删除，exit 1）失败并保留分支，**不**自动用新 OID 重试）。本身是某分支删除证据 base（`branch.target` 的同名 checkout）的 eligible worktree **推迟**到最后一个分支 wave 之后移除（`-d` merged-into-HEAD 语义所需）；其移除后再做**一次**重新探测 + 重新规划并只执行新的 `remove` 行——deferred worktree 的分支此前因 checked-out 被拒，新规划仍非 `remove`（open PR base / unmerged / foreign 等）即保留并以终行如实报告，**绝不**绕过规划器用 `git branch -d` 试删。dry-run 打印 worktree `remove` + 其分支 `refuse(checked-out)` 是合法状态。**禁止**全局 `git worktree prune`（会动 foreign 注册）；Git 调用默认在 main worktree root，`git branch -d` 在该分支证据 base 的检出处执行——任何 Git 调用**永不位于移除候选内**。
 
 **Cleanup/close never releases write exclusion:** ordinary direct complete releases applicable exclusion with verified Done; retained row source metadata/track Assignments preserve ownership afterward. A protected resource is not made eligible through state edits or takeover.
+
+## Public calls（记录 / 释放 / 保留 / 回收）
+记录与释放的唯一公开 verb 是 `mstar worktree register`：它只读命名 checkout 的 Git facts（从不 `git worktree add`、从不删除），`--delivery` 与 `--purpose <review|review-fix|propagation|validation>` 恰选其一——**每次调用都是**，含 release 与 reactivate（`--purpose` 每次都必填：没有按记录推断 purpose 的捷径），`--status <active|released>` 只属于 operation 模式：
+
+```text
+mstar worktree register --workflow <id> --path <path> --reason <text> (--delivery | --purpose <purpose> [--status <active|released>])
+mstar worktree register --workflow <id> --path <path> --purpose <purpose> --status released --reason <text>
+mstar plan prepare --workflow <id> --plan <id> (--protect-worktree-path | --unprotect-worktree-path) <absolute-path>
+```
+
+同一 path 重记录是刷新（reactivate）、不复制；释放同样要标 `--purpose`，与记录时同一个 purpose。keep-claim 的两个 flag 只由 `plan prepare` 消费，且各自单独成一次 prepare 调用，不与 `--worktree-path` / `--working-branch` / `--acceptance-gate` / `--findings-cleanup` 同调；回收仍是本节开头的 `mstar worktree cleanup`（dry-run 默认）。
+
+**Recorded-checkout retention（rule 4）**：path 的**当前** operation 记录决定保留——可修订的 row protection（`metadata.cleanup_protective_worktree_paths`，仅其所属 workflow 仍可修订时）优先，其次任一 `active` 记录，再次「released 但 checkout 已移动」；三者各自先于 ownership 判定，码分别为 `cleanup.refuse.protective-path` / `cleanup.refuse.operation-active` / `cleanup.refuse.operation-changed`。只有全部 active 记录或 `recorded_at` 最大的 released 队列（同时间戳算一个队列）参与；更老的 released 记录是被取代的历史，既不拥有也不保留该 checkout。
+
+**Normal-loop checkpoints**：source 首次可写派发前 `plan prepare --worktree-path/--working-branch` 记上行元数据 → 建立 review / fix / propagation 检出后即 `worktree register --purpose …`（登记时点是流程约定，engine 不校验） → Phase 2 入口 `worktree register --delivery` → delivery merge 成功且行 Done 的同一轮 dry-run cleanup（lane 1，默认不带 `--remote`）→ terminal close + 证成 merge 后 Close Out 先 dry-run 再 `--apply`（lane 2）。任一步 dry-run 对已知受保护目标出现 `remove` → STOP。
+
+**Retraction / resume（按码取恢复，皆以重跑 cleanup 收尾）**：`protective-path` → `plan prepare --unprotect-worktree-path`（重复即已满足）；`operation-active` → 以同一 verb `--purpose <recorded-purpose> --status released --reason <text>` 释放，holder 为 `stopped`/`failed` 时先 `workflow resume --workflow <id> --reason <text>`，`completed` 永不重开（其 terminal 行 discard 只是清理，不是回收手段）；`operation-changed` → 同一 verb 先 `--purpose <recorded-purpose> --status active` 再 `--purpose <recorded-purpose> --status released`；若 reactivate 被未完成 plan 的分支 claim 拒绝，就把 checkout 恢复到记录的 branch 与 tip（`git -C <path> checkout <branch>`，claim 只在 live branch 与 tip 同时匹配时清除；记录为 detached head 的用 `checkout --detach <head>` 还原），不做 lifecycle 写入。
+
+**Five limits**：释放只清除**自己 workflow** 的 non-terminal 障碍，不动任何 sibling、行级或 delivery claim；独立 protective path 永远优先，释放不清除它；released 豁免只作用于 **worktree** 候选——本地/远端分支候选从不读 operation 记录，不获得任何豁免；目录已不存在的 release 是对已记录 head/branch 的**断言**，不是新的身份证明；`recorded_at` 是**最后一次变更**时间，不是 claim 开始时间。
 
 **两条时序车道（唯一合法时机）**：
 
