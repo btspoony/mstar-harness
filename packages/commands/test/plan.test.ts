@@ -1862,3 +1862,13 @@ describe("completion evidence source", () => {
     expect(() => completeOperation({ evidence: { ok: true }, file } as never)).toThrow(/exactly one/);
   });
 });
+
+import { runPlanDoneAmbiguousProof } from "../../../scripts/generate-refusal-recovery-matrix.js";
+
+test("plan.done-ambiguous public-API regression: two terminal owners and owning-workflow recovery", async () => {
+  const proof = await runPlanDoneAmbiguousProof();
+  expect(proof.carrierCode).toBe("plan.done-ambiguous");
+  expect(proof.recoveryArgv.join(" ")).toContain("--workflow plan-matrix");
+  expect(proof.recoveryStatus).toBe("ok");
+  expect(proof.cleared).toBe(true);
+}, 120000);
