@@ -93,7 +93,7 @@ Full mode dispatches research subagents through the host's task tool. PM selects
 1. **Gather** — 读对话史 + plan 素材；分类 track/category（**`mstar-doc-corpus`** `mstar-doc-corpus/references/category-mapping.md`）
 2. **Overlap** — 高重叠 → 更新已有（加 `last_updated`）；中度 → 新建并标 consolidation review；低/无 → 正常新建
 3. **Write** — path + frontmatter（SSOT **`mstar-doc-corpus`** `mstar-doc-corpus/references/schema.yaml`）+ body（**`mstar-doc-corpus`** `mstar-doc-corpus/assets/knowledge-skeleton.md`）+ YAML validate
-4. **Discoverability** — 若 root `AGENTS.md`/`CLAUDE.md` 未提 `{KNOWLEDGE_DIR}`，提议最小补充（需用户同意；拒绝则仅跳过该编辑，doc 仍写）
+4. **Discoverability** — seeded 检索技能 `.agents/skills/corpus-discovery/SKILL.md`（`mstar harness init` 写入、只读、不依赖 harness 运行时）只是额外的可读发现路径：仅当活跃宿主在该契约的证据节中被记录为已观察项目 `.agents/skills` 加载时，它才算满足本步；否则 root `AGENTS.md`/`CLAUDE.md` 未提 `{KNOWLEDGE_DIR}` 时仍按同意规则提议最小补充（改 root 指令文件始终需用户同意；拒绝则仅跳过该编辑，doc 仍写）。证据与各宿主支持强度见 `docs/specs/architecture/document-corpus.md` § The seeded read-side retrieval skill
 5. **CONCEPTS.md** — 项目特定领域词满足 qualifying bar 时提议入 `CONCEPTS.md`（规则见 `references/concepts-vocabulary.md`）；全仓 bootstrap 归本 skill `## Workflow — Maintain`
 6. **Placement** — 文档写为 `{KNOWLEDGE_DIR}/<category>/<slug>.md` 的 tracked 文件即完成：identity / kind / lifecycle 由路径与 frontmatter 提供，`listDocuments` / `getDocument` 直接发现，**没有登记步骤**（有无 store 都一样）。provenance / supersession 写在正文的来源引用里。**不再**要求 `{KNOWLEDGE_DIR}/README.md` 索引行（README 是散文，不是登记表）。snapshot `plans[].metadata.knowledge_refs` 属退役的文件时代，无读写路线也不被导入，不是写入面。
 7. **Refresh trigger** — 新知识暗示旧 doc 过时 → 推荐本 skill 的 `## Workflow — Maintain`（经 `/pm` 并指明 scope；不自动跑，仅 flag）

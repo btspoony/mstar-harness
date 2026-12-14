@@ -135,15 +135,16 @@ After writing, validate the YAML frontmatter:
 
 ## Phase 4: Discoverability check
 
-Check whether the project's `AGENTS.md` or `CLAUDE.md` would lead a future agent to discover `{KNOWLEDGE_DIR}`.
+Check whether the project already leads a future agent to `{KNOWLEDGE_DIR}`.
 
-If `{KNOWLEDGE_DIR}` is not mentioned in the root instruction file, propose the smallest addition that surfaces the knowledge store. Example:
+1. **Seeded path.** A scaffolded repository carries `.agents/skills/corpus-discovery/SKILL.md` at its main worktree root: a read-only retrieval skill written by `mstar harness init`, needing no CLI, store or plugin (contract → `docs/specs/architecture/document-corpus.md` § The seeded read-side retrieval skill, including its evidence-bounded host support). Treat the seed as an additional readable path. It satisfies this step only when project `.agents/skills` loading is observed for the active host in that contract's evidence; where loading is installer-only or unverified, the seed does not replace a root pointer.
+2. **Root instruction file.** Check whether the project's `AGENTS.md` or `CLAUDE.md` mentions `{KNOWLEDGE_DIR}`. If not, propose the smallest addition that surfaces the knowledge store — including when the seed exists but step 1 did not satisfy discoverability. Example:
 
 ```markdown
 - `.agents/knowledge/` — captured solutions and reusable patterns
 ```
 
-Ask for user consent before applying (PM can approve). If the user declines, the doc is still written — only the discoverability edit is skipped.
+Ask for user consent before applying (PM can approve). If the user declines, the doc is still written — only the discoverability edit is skipped. Editing a root instruction file always needs that consent, whether or not the seed exists.
 
 ## Phase 5: CONCEPTS.md synergy
 

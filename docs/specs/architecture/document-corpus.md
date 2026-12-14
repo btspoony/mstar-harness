@@ -67,6 +67,16 @@ Discovery reads working-tree bytes, so uncommitted edits are visible. `commit` i
 
 One scan serves one read. A read that declares it needs documents (`withStoreRead` in `packages/engine/src/application/store-read.ts`) scans the roots the document-backed views consume — `plans` and `iterations` — before the view runs and again after it, and answers only when both scans agree; a query that declares no document need scans nothing. The agreed set is published on the read envelope as `documentToken`, a digest over each surviving document's root kind, path and `sha256` plus one `unreadable\0rootKind\0path\0code` fingerprint per document discovery isolated, so the payload states which set its rows were read from. A set that moved under the view is retried once; a set still moving after that retry refuses `store.read-unstable` instead of pairing rows with a token they were not read from. Discovery also reads each actively registered iteration's recorded compass pointer from the execution store, which the iterations root may not hold. A corpus root, or an entry that is not a document, that cannot be read fails the whole scan with `store.read-corpus-unavailable`, because the documents it hides are unknown; a markdown document that cannot be read is isolated instead, so its row is omitted while the list serves the survivors and the detail that addresses it reports `store.read-corpus-unavailable`.
 
+### The seeded read-side retrieval skill
+
+Scaffolding writes a project-level retrieval skill at `.agents/skills/corpus-discovery/SKILL.md` under the repository's main worktree root, so a repository carries instructions for finding its own corpora even when no Morning Star CLI, store or plugin is installed. `seedCorpusDiscoverySkill` in `packages/engine/src/application/scaffold.ts` creates the directory and writes the body through `writeIfAbsent`: an existing file — edited or not — is never overwritten, and the seed lives beside the corpora but outside `{HARNESS_DIR}`.
+
+The body is static text embedded in that module (`CORPUS_DISCOVERY_SKILL`), bounded by tests at 40–60 lines and under 2.5 KB. Because it is static, moving a corpus root does not rewrite it; it instead teaches the reader to take `.mstarc` `[config]` keys first and otherwise follow the undeclared chains in “Path resolution chains”. That makes it a reader contract over those chains, and `packages/engine/test/path.test.ts` holds it there: the seed must name every declared key, every undeclared candidate the resolvers try, and the `CONCEPTS.md` location.
+
+The boundary is retrieval only. The skill locates, reads and cites documents; it never creates, edits, validates or registers one, and it must not carry a second authoring contract — the frontmatter schema, body skeletons, ADR record contract and validators stay in `mstar-doc-corpus` (`references/schema.yaml`, `assets/knowledge-skeleton.md`, `references/adr.md`). A seeded file is a way to find the corpora, never an authoring source. The directory it lives in is not a corpus either: `.agents/skills/` is absent from the discovery roots, so the skill is never listed as a document and never becomes a corpus root.
+
+Host support is stated only as strongly as the evidence: Codex project `.agents/skills` overlay loading is observed in this repository's recorded cohort evidence (`docs/specs/tooling/model-cohort-evidence.md`), Antigravity's project `.agents/skills` support is installer-only (`mstar-harness init --target agy`, per `skills/mstar-host/references/host-quirks.md`), and Claude Code, Cursor, OpenCode, OMP and DSH are unverified — none of them may be described as a confirmed consumer. The seed is therefore a portable Git/file convention: its content is readable in any checkout, while automatic host discovery is asserted only where direct evidence exists.
+
 ### Plan and workflow input pins
 
 A prepared plan, workflow or iteration freezes its input documents as a Git pin rather than a catalog revision. `GitInputPin` is `{ commit, inputs: [{ path, sha256 }] }`; `freezeGitInputs` resolves the checkout root, freezes the caller-supplied commit (the admitted HEAD — it never re-reads HEAD, so a checkout advancing mid-prepare cannot change what the pin proves) and hashes each input with the exact `<commit>:<path>` blob bytes. Paths are canonicalized inside the checkout, deduplicated, sorted and must exist at the frozen commit; a commit the checkout does not hold refuses `git-input-pin.commit-unavailable`.
@@ -90,6 +100,8 @@ README files in any corpus (including this one) are prose navigation only — no
 - **Inputs freeze Git facts.** A prepared plan's inputs are a commit, repository-relative paths and blob hashes; no catalog revision, binding or relation hash is involved.
 - **Execution is disposable after promotion.** Workflows and plans are authoritative only while active; their durable results are promoted into Git or collaboration before the execution rows are discarded, so the execution store never becomes long-term memory.
 - **The planboard is a pointer queue.** It names collaboration issue identities and ordering evidence only; it holds no document or issue state.
+- **The seeded skill retrieves, never authors.** It reads the corpora through the documented chains and is never an authoring contract, a document, or a corpus root.
+- **Host loading is evidence-bound.** The seed is a portable Git/file convention; no host is described as mounting it without direct repository or official evidence.
 
 ## Where it lives
 
@@ -97,6 +109,7 @@ README files in any corpus (including this one) are prose navigation only — no
 - Declared overrides: `.mstarc` `[config]` (`specs_dir`, `knowledge_dir`, `adr_dir`, plus the process-directory keys); `harness_dir` is parsed and ignored.
 - Git reality check: `mstar harness paths --check`; the harness root is gitignored in this repository's `.gitignore`.
 - Document discovery: `listDocuments` / `getDocument` in `packages/engine/src/documents.ts`.
+- Seeded retrieval skill: `seedCorpusDiscoverySkill` and `CORPUS_DISCOVERY_SKILL` in `packages/engine/src/application/scaffold.ts`; its bounds, chain parity, rerun preservation and discovery exclusion are asserted in `packages/engine/test/path.test.ts`.
 - Input pins: `freezeGitInputs` / `readGitInputPin` / `verifyGitInputPin` in `packages/engine/src/git-input-pin.ts`; the value lives in `execution_inputs.input_pin_json` (see [store-authority.md](store-authority.md)).
 - Work items and project identity: the collaboration lane (see [collaboration-authority.md](collaboration-authority.md)).
 - ADR contract: `mstar-doc-corpus/references/adr.md`; this repository's tree and gate: `docs/adr/README.md`, with records filed under `docs/adr/{bucket}/{class}/`.
@@ -110,3 +123,4 @@ README files in any corpus (including this one) are prose navigation only — no
 - **Change to the one-scan rule, the `documentToken`, or the retry** → update “Document discovery” here and `withStoreRead` in `packages/engine/src/application/store-read.ts` in the same change.
 - **Change to the Git pin shape or verification states** → update “Plan and workflow input pins” here and the frozen-input description in [store-authority.md](store-authority.md).
 - **Change to the ADR bucket set or record contract** → update this table, `mstar-doc-corpus/references/adr.md` (the contract), `docs/adr/README.md` (this repository's tree and gate) and the seeded consumer copy `ADR_README` in `packages/engine/src/path.ts` together.
+- **Change to the seeded retrieval skill's path, body, or taught fallback chains** → update “The seeded read-side retrieval skill” here, the seed in `packages/engine/src/application/scaffold.ts`, its tests, and the Discoverability step of `skills/mstar-knowledge` together.
