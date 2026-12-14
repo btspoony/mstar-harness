@@ -28,7 +28,7 @@ function seatValue(value: string): McpSeat {
   return value;
 }
 
-/** The published tool profiles; an unknown value would silently publish the wrong surface. */
+/** see packages/commands/src/tool-profiles.ts (TOOL_PROFILES) — validate at parse time so an unknown value cannot publish the wrong surface. */
 function profileValue(value: string): ToolProfile {
   if (!isToolProfile(value)) {
     throw new CommanderError(2, "commander.invalidArgument", `--profile must be one of ${TOOL_PROFILES.join(", ")}; got ${JSON.stringify(value)}`);

@@ -114,8 +114,9 @@ test("mcp is a top-level CLI command and documents its stdio server purpose", as
   expect(result.stdout).not.toContain("--harness <path>");
   expect(result.stdout).not.toContain("MSTAR_HARNESS_DIR");
   expect(result.stdout).toContain("--workspace <path>");
-  // The tool profile is a launch fact: the default runtime surface and the
-  // full inventory that recovers a withheld action.
+  // see packages/commands/src/tool-profiles.ts (TOOL_PROFILES) — the tool
+  // profile is a launch fact: the default runtime surface and the full
+  // inventory that recovers a withheld action.
   expect(result.stdout).toContain("--profile <profile>");
   expect(result.stdout).toContain("runtime");
   // The shared connection has no identity channel: the retired flag must not
@@ -1411,9 +1412,9 @@ describe("opencode adapter — generation selection", () => {
     expect(server.enabled).toBe(false);
   });
 
-  // The managed writers only own the version spec and the `mcp` subcommand: a
-  // `--profile full` tail an operator added is the same keep-tail rule the
-  // plugin `config` hook applies (both argument spellings).
+  // see packages/cli/src/adapters/opencode.ts (pinServer) — the managed writers
+  // only own the version spec and the `mcp` subcommand: a `--profile full` tail
+  // an operator added is the same keep-tail rule the plugin applies.
   test.each([["--profile", "full"], ["--profile=full"]])(
     "init keeps an existing launcher tail (%s) under both generations",
     async (...tail: string[]) => {
