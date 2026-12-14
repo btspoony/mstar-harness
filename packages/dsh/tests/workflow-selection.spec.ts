@@ -36,9 +36,9 @@ async function appWithRoot(name: string): Promise<{ app: BootResult; harnessDir:
   return { app, harnessDir: app.harnessDir }
 }
 
-/** see packages/dsh/tests/harness.ts (openStore) — read once through the store
- * so later reads do not hit the bun-test open flake: the store's SHAPE, not the
- * authority route, would decide the verdict. */
+/** see packages/engine/src/kernel/store-db.ts (openStore) — read once through
+ * the store so later reads do not hit the bun-test open flake: the store's
+ * SHAPE, not the authority route, would decide the verdict. */
 async function sealStoreForReaders(harnessDir: string): Promise<void> {
   const handle = await openStore({ harnessDir }, 'read')
   handle.close()
