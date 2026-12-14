@@ -54,6 +54,29 @@ describe("shipped direct-entry registry", () => {
     expect(inventoryRows).toEqual(expect.arrayContaining(["command:amazing-wish=pack", "skill:orche=pack"]));
   });
 
+  test("the registered-pack table matches each pack's Closure references", () => {
+    const spec = readFileSync(join(REPO_ROOT, "docs/specs/architecture/task-pack-loading.md"), "utf8");
+    const corpus = readShippedPackCorpus(SKILLS_ROOT);
+    const rowsFound = new Map<string, string[]>();
+    for (const line of spec.split("\n")) {
+      const match = /^\| `\/([a-z0-9-]+)` \| `[^`]+` \| (.+) \|$/.exec(line);
+      if (match === null) continue;
+      const refs = [...match[2]!.matchAll(/`([^`]+)` \(`([^`]+)`\)/g)]
+        .map((entry) => `\`${entry[1]}\` (\`${entry[2]}\`)`)
+        .sort();
+      rowsFound.set(match[1]!, refs);
+    }
+    expect(rowsFound.size).toBe(7);
+    for (const [pack, refs] of rowsFound) {
+      const parsed = parseClosure(corpus.commands[`commands/${pack}.md`] ?? "", pack);
+      expect(parsed.closure, pack).not.toBeNull();
+      const expected = (parsed.closure?.references ?? [])
+        .map((reference) => `\`${reference.path}\` (\`${reference.tokens.join("+")}\`)`)
+        .sort();
+      expect(refs, pack).toEqual(expected);
+    }
+  });
+
   test("the shipped skill graph is acyclic", () => {
     const corpus = readShippedPackCorpus(SKILLS_ROOT);
     const result = lintShippedSkillGraph(corpus.skills, corpus.commands);

@@ -626,25 +626,16 @@ export function lintTaskPacks(input: TaskPackInput): GateResult {
       );
     } else {
       const procedure = cardText.search(PROCEDURE_HEADING_RE);
-      const lowerCard = cardText.toLowerCase();
+      const beforeProcedure = procedure === -1 ? cardText : cardText.slice(0, procedure);
+      const constraintText = beforeProcedure.replace(/^\s*-\s*Mode:.*$/m, "").toLowerCase();
       for (const token of required) {
-        const at = lowerCard.indexOf(token.toLowerCase());
-        if (at === -1) {
+        if (!constraintText.includes(token.toLowerCase())) {
           violations.push(
             violation(
               "medium",
               "taskpack.card.constraint",
-              `${pack.card}: Mode ${mode} requires "${token}" in the task card`,
-              `state "${token}" as a task-card constraint`,
-            ),
-          );
-        } else if (procedure !== -1 && at > procedure) {
-          violations.push(
-            violation(
-              "medium",
-              "taskpack.card.constraint",
-              `${pack.card}: "${token}" appears after the procedure \u2014 the Mode's critical constraint must be visible before the action it governs`,
-              "move the constraint above the procedure",
+              `${pack.card}: Mode ${mode} requires "${token}" in the task card before its procedure`,
+              `state "${token}" as a task-card constraint before the procedure`,
             ),
           );
         }

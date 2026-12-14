@@ -70,9 +70,9 @@ The migrated direct commands share one command-form shape: the owning skill (`ms
 
 | Pack | Unconditional card | Triggered reference page |
 | --- | --- | --- |
-| `/amazing-audit` | `skills/mstar-audit/references/command-entries/amazing-audit.md` | `references/direct/codebase-audit.md` (`scope`), `finding-format.md` (`report`), `model-fit-audit.md` (`target-model`) |
-| `/amazing-test-audit` | `skills/mstar-audit/references/command-entries/amazing-test-audit.md` | `references/direct/codebase-audit.md` (`scope`), `finding-format.md` (`report`), `test-audit.md` (`method`) |
-| `/amazing-pr-review` | `skills/mstar-audit/references/command-entries/amazing-pr-review.md` | `references/direct/finding-format.md` (`report`), `pr-review.md` (`method`) |
+| `/amazing-audit` | `skills/mstar-audit/references/command-entries/amazing-audit.md` | `references/direct/codebase-audit.md` (`scope`), `references/direct/finding-format.md` (`report`), `references/direct/model-fit-audit.md` (`target-model`) |
+| `/amazing-test-audit` | `skills/mstar-audit/references/command-entries/amazing-test-audit.md` | `references/direct/codebase-audit.md` (`scope`), `references/direct/finding-format.md` (`report`), `references/direct/test-audit.md` (`method`) |
+| `/amazing-pr-review` | `skills/mstar-audit/references/command-entries/amazing-pr-review.md` | `references/direct/finding-format.md` (`report`), `references/direct/pr-review.md` (`method`) |
 | `/amazing-e2e-check` | `skills/mstar-e2e/references/command-entries/amazing-e2e-check.md` | `references/direct/verification.md` (`method`), `references/report-template.md` (`report`) |
 | `/codebase-comment-cleanup` | `skills/mstar-coding-behavior/references/command-entries/codebase-comment-cleanup.md` | `references/direct/comment-cleanup.md` (`classify`) |
 | `/codebase-arch-governance` | `skills/mstar-coding-behavior/references/command-entries/codebase-arch-governance.md` | `references/direct/architecture-governance.md` (`batch`) |

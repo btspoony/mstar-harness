@@ -41,6 +41,7 @@ const CLEAN_ROUTER =
 const CLEAN_CARD =
   "---\nname: mstar-wish\n---\n# Wish\n\n## Entry\n\n" +
   "- Mode: `direct · read-only`; Exit: report. One seat.\n" +
+  "- Authority: read-only report.\n" +
   "- Escalation: work beyond it hands off to `pm` or `/iteration-start`.\n" +
   "- Closure: `skill=mstar-wish; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host; references/command-entries/amazing-wish.md=empty`\n\n" +
   "## Workflow\n\n1. Read-only: no edit, no commit.\n";
@@ -71,7 +72,8 @@ function codes(overrides: Partial<TaskPackInput> = {}): string[] {
 
 const ORCH_CARD =
   "---\nname: orche\n---\n# Orche\n\n## Entry\n\n" +
-  "- Mode: `direct · coordination`; View: none. **Communication only.**\n" +
+  "- Mode: `direct · coordination`; View: none.\n" +
+  "- Authority: **Communication only.** Relays one bounded message.\n" +
   "- Escalation: routes to `pm`.\n" +
   "- Closure: `skill=orche; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host; memory=relevant-only`\n\n" +
   "## Workflow\n\n1. Send one message.\n";
@@ -213,12 +215,14 @@ describe("registration gates", () => {
   test("a command-form coordination pack may use memory=relevant-only", () => {
     const card =
       "---\nname: orche\n---\n# Orche\n\n## Entry\n\n" +
-      "- Mode: `direct · coordination`; View: none. **Communication only.**\n" +
+      "- Mode: `direct · coordination`; View: none.\n" +
+      "- Authority: **Communication only.** Relays one bounded message.\n" +
       "- Escalation: routes to `pm`.\n\n" +
       "## Workflow\n\n1. Send one message.\n";
     const router =
       "---\nname: orche-direct\n---\n# Orche Direct\n\n## Entry\n\n" +
-      "- Mode: `direct · coordination`; View: none. **Communication only.**\n" +
+      "- Mode: `direct · coordination`; View: none.\n" +
+      "- Authority: **Communication only.** Relays one bounded message.\n" +
       "- Escalation: routes to `pm`.\n" +
       "- Closure: `skill=orche; unconditional=references/command-entries/orche-direct.md; excluded=mstar-harness-core+mstar-roles+mstar-host; memory=relevant-only`\n";
     const inventory = `${INVENTORY}| \`/orche-direct\` | \`direct · coordination\` | \`none\` | \`pack\` |\n`;
@@ -388,6 +392,19 @@ describe("card constraints", () => {
     expect(codes({ skills: { "mstar-wish": noEscalation }, files: { ...input().files, "skills/mstar-wish/SKILL.md": noEscalation } })).toContain(
       "taskpack.card.constraint",
     );
+  });
+
+  test("the Mode declaration line does not satisfy a required constraint token", () => {
+    const card =
+      "---\nname: mstar-wish\n---\n# Wish\n\n## Entry\n\n" +
+      "- Mode: `direct · read-only`; Exit: report.\n" +
+      "- Escalation: hand off to `pm`.\n\n" +
+      "## Workflow\n\n1. Report.\n";
+    const files = { ...input().files, "skills/mstar-wish/SKILL.md": card };
+    expect(codes({ skills: { "mstar-wish": card }, files })).toContain("taskpack.card.constraint");
+    const authority = card.replace("- Escalation:", "- Authority: read-only report.\n- Escalation:");
+    const authorityFiles = { ...input().files, "skills/mstar-wish/SKILL.md": authority };
+    expect(codes({ skills: { "mstar-wish": authority }, files: authorityFiles })).not.toContain("taskpack.card.constraint");
   });
 
   test("a writable card needs dry-run and before the first edit", () => {
