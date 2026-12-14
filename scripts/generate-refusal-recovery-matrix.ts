@@ -20,7 +20,7 @@
  * Run: `bun run matrix:refusal-recovery` (`--json` for the machine form).
  */
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ensureCollaborationAuthority, mutateExecutionWorkflow } from "../packages/engine/src/application/index.js";
@@ -31,7 +31,8 @@ import {
 import { bindExecutionSession, createExecutionWorkflow, readExecutionState } from "../packages/engine/src/domains/workflow/index.js";
 import { REFUSAL_RECOVERIES, recoveryFor } from "../packages/engine/src/kernel/refusal-recovery.js";
 import { discardExecutionWorkflow } from "../packages/engine/src/domains/workflow/execution-discard.js";
-import { recoveryArgv } from "../packages/commands/src/refusal-recovery.js";
+import { recoveryAction, recoveryArgv, type RecoveryAction } from "../packages/commands/src/refusal-recovery.js";
+import { executeWorkflowNoteCoverage } from "../packages/commands/src/families/execution-ledgers.js";
 import { writeFixtureRepoId } from "../packages/cli/test/harness";
 // @ts-expect-error -- untyped .mjs test support, resolved at runtime by bun.
 import { planFrontMatter } from "../packages/cli/test/support/plan-frontmatter.mjs";
@@ -284,7 +285,7 @@ export type Observation = Readonly<{
   seen: boolean;
   facts: Record<string, string>;
   /** True when the producing condition is gone after the registered steps ran. */
-  cleared: () => boolean;
+  cleared: () => boolean | Promise<boolean>;
   /** Identity a published step runs under, when the repair addresses the caller. */
   env?: Record<string, string>;
 }>;
@@ -703,6 +704,31 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       };
     },
   },
+  "execution-ledgers.target-untrusted": {
+    "ledger-target": async (state) => {
+      const outside = join(state.scratch, "outside.jsonl");
+      writeFileSync(outside, "{\"text\":\"outside\"}\n");
+      const link = join(state.scratch, "linked.jsonl");
+      symlinkSync(outside, link);
+      const carrier = await executeWorkflowNoteCoverage(
+        { workflow: state.workflowId, file: link, harness: state.harness },
+        { cwd: state.root } as never,
+      ) as unknown as Envelope;
+      const trusted = join(state.scratch, "trusted.jsonl");
+      writeFileSync(trusted, "");
+      return {
+        carrier, seen: carrier.code === "execution-ledgers.target-untrusted",
+        facts: { "<workflow-id>": state.workflowId, "<file>": trusted, "<harness>": state.harness },
+        cleared: async () => {
+          const again = await executeWorkflowNoteCoverage(
+            { workflow: state.workflowId, file: trusted, harness: state.harness },
+            { cwd: state.root } as never,
+          ) as unknown as Envelope;
+          return again.status === "ok";
+        },
+      };
+    },
+  },
   "execution.session-unavailable": {
     "session-binding": async (state) => {
       const carrier = cli(["workflow", "resume", "--workflow", state.workflowId, "--harness", state.harness], state.root, { MSTAR_HOST_SESSION_ID: "matrix-intruder" });
@@ -772,6 +798,36 @@ function fill(argv: readonly string[], facts: Record<string, string>): string[] 
   return argv.map((token) => facts[token] ?? token);
 }
 
+/** Execute one structured recovery action (engine read or environment publication). */
+async function runRecoveryAction(
+  action: RecoveryAction,
+  state: Fixture,
+  facts: Record<string, string>,
+  executed: string[],
+): Promise<Envelope> {
+  if (action.kind === "engine") {
+    const lookup = (token: string | undefined): string | undefined => token === undefined ? undefined : (facts[token] ?? token);
+    const input = {
+      workflow: lookup(action.workflow) ?? action.workflow,
+      ...(action.file === undefined ? {} : { file: lookup(action.file) }),
+      ...(action.harness === undefined ? {} : { harness: lookup(action.harness) }),
+    };
+    executed.push(`engine:${action.operation} ${JSON.stringify(input)}`);
+    return await executeWorkflowNoteCoverage(input, { cwd: state.root } as never) as unknown as Envelope;
+  }
+  // An environment publication: the source command prints the export line, and
+  // the matrix verifies it parses as an environment value for this child.
+  executed.push(`env:${action.name} <- ${action.sourceArgv.join(" ")}`);
+  const stdout = execFileSync(process.execPath, [CLI_ENTRY, ...action.sourceArgv.slice(1)], {
+    cwd: state.root, encoding: "utf8", env: cliEnv({ MSTAR_HOST_SESSION_ID: COORDINATOR }),
+  });
+  const match = /export\s+([A-Z0-9_]+)=(.*)/.exec(stdout);
+  if (match === null || match[1] !== action.name) {
+    return { status: "refused", code: "env.export-missing", message: stdout.slice(0, 200) };
+  }
+  return { status: "ok", code: "env.published" };
+}
+
 /** Run one row: reach the code, then execute the registered step's argv in order. */
 async function runRow(code: string, producingState: string): Promise<MatrixRow> {
   const driver = DRIVERS[code]?.[producingState];
@@ -794,7 +850,20 @@ async function runRow(code: string, producingState: string): Promise<MatrixRow> 
       return { code, producingState, registered: false, argv: [], executed: [], ok: advertised === undefined,
         detail: advertised === undefined ? undefined : "an unregistered state advertised a recovery" };
     }
-    const argv = recoveryArgv(code, observed.carrier.details ?? { ...observed.facts, status: producingState });
+    const executionDetails = observed.carrier.details ?? { ...observed.facts, status: producingState };
+    const action = recoveryAction(code, executionDetails);
+    if (action !== undefined) {
+      const executed: string[] = [];
+      const ran = await runRecoveryAction(action, state, observed.facts, executed);
+      if (ran.status !== "ok") {
+        return { code, producingState, registered: true, argv: [], executed, ok: false,
+          detail: `structured action refused: ${executed.join(" ")} -> ${ran.code}: ${ran.message ?? ""}` };
+      }
+      const cleared = await observed.cleared();
+      return { code, producingState, registered: true, argv: [], executed, ok: cleared,
+        detail: cleared ? undefined : "the structured action ran but the producing condition is still present" };
+    }
+    const argv = recoveryArgv(code, executionDetails);
     if (argv === undefined) {
       return { code, producingState, registered: true, argv: [], executed: [], ok: false,
         detail: "the registered step published no argv" };
@@ -814,7 +883,7 @@ async function runRow(code: string, producingState: string): Promise<MatrixRow> 
           detail: `step refused: ${filled.join(" ")} -> ${answered.code}: ${answered.message ?? ""}` };
       }
     }
-    const cleared = observed.cleared();
+    const cleared = await observed.cleared();
     return { code, producingState, registered: true, argv: argv.map((one) => one.join(" ")), executed,
       ok: cleared, detail: cleared ? undefined : "the registered steps ran but the producing condition is still present" };
   } finally {

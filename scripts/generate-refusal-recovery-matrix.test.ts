@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { REFUSAL_RECOVERIES, recoveryFor } from "@mstar-harness/engine/kernel";
-import { recoveryArgv } from "../packages/commands/src/refusal-recovery";
+import { recoveryAction, recoveryArgv } from "../packages/commands/src/refusal-recovery";
 import { argvFailure, extractCliGrammar } from "./lint-refusal-quality";
 import { matrixCases, runMatrix, undrivenRows } from "./generate-refusal-recovery-matrix";
 
@@ -23,6 +23,7 @@ describe("the refusal recovery matrix", () => {
         workflow_id: "wf-g", plan_id: "plan-g", path: "/repo/wt", repo_root: "/repo",
         status: state, active_checkout_paths: ["/repo/wt"],
       });
+      if (recoveryAction(code, { workflow_id: "wf-g", file: "/repo/t.jsonl", status: state } as never) !== undefined) continue;
       expect(argv, `${code}@${state}`).toBeDefined();
       for (const one of argv!) {
         if (one[0] !== "mstar") continue;

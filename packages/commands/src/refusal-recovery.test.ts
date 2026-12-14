@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { REFUSAL_RECOVERIES, recoveryFor } from "@mstar-harness/engine/kernel";
 import { refusalEnvelope } from "./envelope.js";
-import { renderRecovery } from "./refusal-recovery.js";
+import { recoveryAction, renderRecovery } from "./refusal-recovery.js";
 
 /** The commands one rendered recovery publishes, in the order it publishes them. */
 function commands(text: string | undefined): string[] {
@@ -20,7 +20,9 @@ describe("registry-generated refusal recovery text", () => {
         });
         const where = step.producingContext.kind === "lifecycle-state" ? step.producingContext.state : step.producingContext.name;
         expect(text, `${registration.code} from ${where}`).toBeDefined();
-        expect(commands(text).length, `${registration.code} from ${where}`).toBeGreaterThan(0);
+        if (recoveryAction(registration.code, { workflow_id: "wf-a", file: "/repo/a.jsonl" }) === undefined) {
+          expect(commands(text).length, `${registration.code} from ${where}`).toBeGreaterThan(0);
+        }
       }
     }
   });
