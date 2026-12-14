@@ -12,12 +12,18 @@
  * see skills/mstar-harness-core/references/entry-inventory.md
  */
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   CLOSURE_LIMITS,
   parseClosure,
   parseEntryInventory,
   lintShippedSkillGraph,
+  lintShippedTaskPacks,
   lintTaskPacks,
+  readShippedPackCorpus,
+  registeredPackSkills,
   type TaskPackInput,
 } from "../src/domains/lint/task-packs.js";
 
@@ -469,6 +475,58 @@ describe("card constraints", () => {
     expect(codes({ skills: { "mstar-wish": writable }, files: { ...input().files, "skills/mstar-wish/SKILL.md": writable } })).toContain(
       "taskpack.card.constraint",
     );
+  });
+});
+
+describe("shipped filesystem entry points", () => {
+  test("a packaged harness-skills/harness-commands layout resolves routers and owners", () => {
+    const root = mkdtempSync(join(tmpdir(), "task-pack-packaged-"));
+    try {
+      const skillsRoot = join(root, "harness-skills");
+      const commandsRoot = join(root, "harness-commands");
+      mkdirSync(join(skillsRoot, "mstar-harness-core", "references"), { recursive: true });
+      mkdirSync(join(skillsRoot, "mstar-wish", "references", "command-entries"), { recursive: true });
+      mkdirSync(commandsRoot, { recursive: true });
+      writeFileSync(join(skillsRoot, "mstar-harness-core", "references", "entry-inventory.md"), INVENTORY);
+      writeFileSync(join(skillsRoot, "mstar-wish", "SKILL.md"), CLEAN_CARD);
+      writeFileSync(join(skillsRoot, "mstar-wish", "references", "command-entries", "amazing-wish.md"), CLEAN_LEAF);
+      writeFileSync(join(commandsRoot, "amazing-wish.md"), CLEAN_ROUTER);
+      expect(readShippedPackCorpus(skillsRoot).commands).toEqual({ "commands/amazing-wish.md": CLEAN_ROUTER });
+      expect(registeredPackSkills(skillsRoot)).toEqual(new Set(["mstar-wish"]));
+      expect(lintShippedTaskPacks(skillsRoot)).toEqual({ ok: true, violations: [] });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a missing-inventory shipped corpus still reports a skill graph cycle", () => {
+    const root = mkdtempSync(join(tmpdir(), "task-pack-cycle-"));
+    try {
+      const skillsRoot = join(root, "harness-skills");
+      mkdirSync(join(skillsRoot, "mstar-a"), { recursive: true });
+      mkdirSync(join(skillsRoot, "mstar-b"), { recursive: true });
+      writeFileSync(join(skillsRoot, "mstar-a", "SKILL.md"), skillWithFirst("mstar-a", "mstar-b"));
+      writeFileSync(join(skillsRoot, "mstar-b", "SKILL.md"), skillWithFirst("mstar-b", "mstar-a"));
+      const result = lintShippedTaskPacks(skillsRoot);
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((violation) => violation.code)).toEqual(["graph.cycle"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a non-Closure isolated fixture without the registry is accepted", () => {
+    const root = mkdtempSync(join(tmpdir(), "task-pack-isolated-"));
+    try {
+      const skillsRoot = join(root, "harness-skills");
+      mkdirSync(join(skillsRoot, "mstar-a"), { recursive: true });
+      writeFileSync(join(skillsRoot, "mstar-a", "SKILL.md"), skillWithFirst("mstar-a", "mstar-harness-core"));
+      expect(lintShippedTaskPacks(skillsRoot)).toEqual({ ok: true, violations: [] });
+      rmSync(join(skillsRoot, "mstar-a"), { recursive: true, force: true });
+      expect(lintShippedTaskPacks(skillsRoot)).toEqual({ ok: true, violations: [] });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
