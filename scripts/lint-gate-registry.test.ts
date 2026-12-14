@@ -14,6 +14,7 @@ import {
   describeFinding,
   elevatedRecords,
   gateFindings,
+  declaredTestNames,
   missingRegistrations,
   recoveryShapeFindings,
   registeredRecoveryCodes,
@@ -37,7 +38,7 @@ function gate(
     trigger: "publishes to a shared destination",
     protectedRisk: "an external effect the checkout cannot undo",
     recovery: { registrationId: "coordination.invalid-transition" },
-    testSelector: "scripts/lint-gate-registry.test.ts::a joined gate reports nothing",
+    testSelector: "scripts/lint-gate-registry.test.ts::a joined gate with a real proof reports nothing",
     ...overrides,
   };
 }
@@ -48,6 +49,12 @@ const io = {
 };
 
 describe("the gate registry checker", () => {
+  test("refuses a selector with extra :: segments instead of checking a prefix", () => {
+    const finding = gateFindings(gate("a.gate", { testSelector: "present.test.ts::the named proof::extra" }), registered, io)[0]!;
+    expect(finding.field).toBe("testSelector");
+    expect(finding.correction).toContain("<test-file>::<test name>");
+  });
+
   test("a joined gate with a real proof reports nothing", () => {
     const record = gate("a.gate", { testSelector: "present.test.ts::the named proof" });
     expect(gateFindings(record, registered, io)).toEqual([]);
@@ -74,6 +81,37 @@ describe("the gate registry checker", () => {
     const finding = gateFindings(gate("a.gate", { testSelector: "gone.test.ts::a test" }), registered, io)[0]!;
     expect(finding.field).toBe("testSelector");
     expect(finding.correction).toContain("does not exist");
+  });
+
+  test("anchored parser: rejects comments, skip/todo wrappers and prefix-only matches", () => {
+    const source = [
+      '// test("commented out", () => {});',
+      '/* test("block commented", () => {}); */',
+      'test.skip("skipped", () => {});',
+      'test.todo("todo only");',
+      'it.skip("skipped it", () => {});',
+      'test("longer name that starts with target", () => {});',
+      'test("declared for real", () => {});',
+    ].join("\n");
+    const names = declaredTestNames(source);
+    expect(names.has("declared for real")).toBe(true);
+    expect(names.has("commented out")).toBe(false);
+    expect(names.has("block commented")).toBe(false);
+    expect(names.has("skipped")).toBe(false);
+    expect(names.has("todo only")).toBe(false);
+    expect(names.has("skipped it")).toBe(false);
+    expect(names.has("longer name that starts with target")).toBe(true);
+    expect(names.has("longer name that starts")).toBe(false);
+    // A gate selector naming a commented/skipped/prefix string is refused.
+    const commentedIo = {
+      exists: (path: string) => path === "c.test.ts",
+      read: () => source,
+    };
+    for (const name of ["commented out", "skipped", "todo only", "longer name that starts"]) {
+      const finding = gateFindings(gate("a.gate", { testSelector: `c.test.ts::${name}` }), registered, commentedIo)[0]!;
+      expect(finding.field, name).toBe("testSelector");
+    }
+    expect(gateFindings(gate("a.gate", { testSelector: "c.test.ts::declared for real" }), registered, commentedIo)).toEqual([]);
   });
 
   test("refuses a selector whose file declares no such test, naming the selector", () => {

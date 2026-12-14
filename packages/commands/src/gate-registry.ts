@@ -39,7 +39,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     owner: "project-manager",
     trigger: "binds a local project to an external provider project",
     protectedRisk: "a rebind that repoints already-mirrored issues at a different remote project",
-    recovery: { registrationId: "linear.binding-incomplete" },
+    recovery: { registrationId: "linear.rebind-refused" },
     testSelector: "packages/commands/test/project.test.ts::linear.rebind-refused — the project already mirrors a different remote project",
   },
   {
@@ -49,7 +49,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "registers a project's collaboration identity",
     protectedRisk: "a project identity recorded against the wrong remote repository or workspace",
     recovery: { registrationId: "project.conflict" },
-    testSelector: "packages/commands/test/project.test.ts::binds and reads back the correspondence; workspace/team come from .mstarc",
+    testSelector: "packages/commands/test/project.test.ts::project.conflict — registering an existing project id with a different identity is refused",
   },
   {
     id: "issue-sync.apply",
@@ -157,7 +157,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "restores a collaboration lane from a backup",
     protectedRisk: "a restore that reinstates rows the live authority has already superseded",
     recovery: { registrationId: "collaboration.backup-incomplete" },
-    testSelector: "packages/engine/src/application/store-activation.test.ts::a backup carries the identity, schema and execution state",
+    testSelector: "packages/engine/src/application/store-activation.test.ts::a manifest claiming another collaboration generation is refused",
   },
   {
     id: "store.collaboration.adopt",
@@ -355,7 +355,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "launches a child process under the caller's verified identity",
     protectedRisk: "an arbitrary program run with a minted coordinator identity that carries more scope than the request",
     recovery: { registrationId: "session.run-unbound" },
-    testSelector: "packages/commands/test/session-workflow.test.ts::session.run launches argv without a shell and preserves child output and exit status",
+    testSelector: "packages/commands/test/session-workflow.test.ts::refuses a completed lifecycle without a bind or reopen route",
   },
   {
     id: "sdd.exec",
@@ -445,7 +445,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "writes a backup manifest to a create-only destination",
     protectedRisk: "an existing recovery point overwritten by a later, possibly damaged, copy",
     recovery: { registrationId: "collaboration.backup-incomplete" },
-    testSelector: "packages/engine/src/application/store-activation.test.ts::a backup carries the identity, schema and execution state",
+    testSelector: "packages/engine/src/application/store-activation.test.ts::a collaboration revision move during the copy refuses and publishes no pair",
   },
   {
     id: "store.collaboration.plan",
@@ -472,7 +472,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "creates the plan's SDD directory tree",
     protectedRisk: "an SDD directory created outside the plan's control root or over a symlinked escape",
     recovery: { registrationId: "sdd.check-context.refused" },
-    testSelector: "packages/commands/test/sdd.test.ts::workspace creates the plan SDD directory",
+    testSelector: "packages/cli/test/sdd-cli.test.ts::plain non-Git dir fails closed (exit 1, nothing created)",
   },
   {
     id: "sdd.task-brief",
@@ -490,7 +490,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "writes the review package and its diff into the SDD directory",
     protectedRisk: "a package written outside the plan's artifact boundary, or an empty range published as a review",
     recovery: { registrationId: "sdd.check-context.refused" },
-    testSelector: "packages/commands/test/sdd.test.ts::review package contains actual commits, stat and unified diff",
+    testSelector: "packages/cli/test/sdd-cli.test.ts::bound review-package refuses an artifact outside the plan (exit 1, nothing written)",
   },
   {
     id: "sdd.checkpoint",
@@ -517,16 +517,16 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "writes the audit run report into its run directory",
     protectedRisk: "an audit report written into a directory the caller did not declare, over evidence it did not produce",
     recovery: { registrationId: "audit.scaffold.refused" },
-    testSelector: "packages/commands/test/audit.test.ts::scaffold writes the run report into the declared --dir override",
+    testSelector: "packages/commands/src/families/scaffolds-audit.test.ts::audit report keeps the scaffold domain code for a missing findings file",
   },
   {
     id: "harness.init",
     risk: "destructive-or-privileged",
     owner: "ops-engineer",
     trigger: "creates the harness directory tree and its default project",
-    protectedRisk: "a harness scaffolded over an existing checkout, or a declaration file rewritten with the wrong ignore policy",
-    recovery: { registrationId: "path.harness-not-found" },
-    testSelector: "packages/commands/test/local.test.ts::author.declared ignore policy is retained during scaffold",
+    protectedRisk: "a harness scaffolded into an MCP server's undeclared launch directory instead of a named workspace",
+    recovery: { registrationId: "command.invalid-input" },
+    testSelector: "packages/cli/test/mcp-harness-root.test.ts::an unpinned no-argument harness.init is refused and writes nothing into the launch directory",
   },
 ];
 
@@ -585,10 +585,19 @@ const READS: readonly string[] = [
   "schema",
 ];
 
-/** One record per canonical command id. */
-export const GATE_RECORDS: Readonly<Record<string, GateRecord>> = Object.fromEntries([
-  ...READS.map((id): [string, GateRecord] => [id, { id, risk: "read" }]),
-  ...REVERSIBLE_WRITES.map(([id, receipt]): [string, GateRecord] => [id, { id, risk: "reversible-local-write", receipt }]),
-  ...ELEVATED.map((record): [string, GateRecord] => [record.id, record]),
-  ...FILE_WRITERS.map((record): [string, GateRecord] => [record.id, record]),
-]);
+/**
+ * Every declaration, BEFORE the id map: the raw list is what catalogue load
+ * validates, so two records for one id refuse as duplicates instead of the
+ * later one silently overwriting the earlier in `Object.fromEntries`.
+ */
+export const GATE_RECORD_LIST: readonly GateRecord[] = [
+  ...READS.map((id): GateRecord => ({ id, risk: "read" })),
+  ...REVERSIBLE_WRITES.map(([id, receipt]): GateRecord => ({ id, risk: "reversible-local-write", receipt })),
+  ...ELEVATED,
+  ...FILE_WRITERS,
+];
+
+/** One record per canonical command id (lookup map built from the raw list). */
+export const GATE_RECORDS: Readonly<Record<string, GateRecord>> = Object.fromEntries(
+  GATE_RECORD_LIST.map((record): [string, GateRecord] => [record.id, record]),
+);

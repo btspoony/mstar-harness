@@ -102,6 +102,19 @@ export function recoveryShapeFindings(
         continue;
       }
       for (const command of argv) {
+        // Only the programs the repair seam actually publishes (the CLI, git
+        // for branch/worktree-remove repairs, and two file-mode/ copy steps)
+        // are validated; anything else is a program nobody proved safe.
+        const PUBLISHED_PROGRAMS = new Set(["mstar", "git", "chmod", "cp"]);
+        if (!PUBLISHED_PROGRAMS.has(command[0] ?? "")) {
+          findings.push({
+            code: registration.code,
+            context,
+            detail: `invalid argv ${command.join(" ")}: unsupported program ${JSON.stringify(command[0])}`,
+            correction: `${registration.code}@${context}: publish a repair through mstar or git, not ${JSON.stringify(command[0])}.`,
+          });
+          continue;
+        }
         if (command[0] !== "mstar") continue;
         const failure = argvFailure(command, grammar as never);
         if (failure === undefined) continue;
@@ -164,8 +177,9 @@ export function gateFindings(
     });
   }
 
-  const [file, testName] = record.testSelector.split("::");
-  if (file === undefined || testName === undefined || file.trim() === "" || testName.trim() === "") {
+  const selectorParts = record.testSelector.split("::");
+  const [file, testName] = selectorParts;
+  if (file === undefined || testName === undefined || selectorParts.length !== 2 || file.trim() === "" || testName.trim() === "") {
     findings.push({
       commandId: record.id,
       field: "testSelector",
@@ -183,7 +197,7 @@ export function gateFindings(
     });
     return findings;
   }
-  if (!io.read(file).includes(testName)) {
+  if (!declaredTestNames(io.read(file)).has(testName)) {
     findings.push({
       commandId: record.id,
       field: "testSelector",
@@ -192,6 +206,36 @@ export function gateFindings(
     });
   }
   return findings;
+}
+
+/**
+ * The test names a source file declares as real test declarations.
+ *
+ * Anchored to a statement at the start of a line: `test("<name>", ...)` or
+ * `it("<name>", ...)`. A name mentioned in a comment, wrapped by `test.skip` /
+ * `test.todo` / `it.skip` / `it.todo`, or appearing only as the prefix of a
+ * longer test name is NOT a declaration.
+ */
+export function declaredTestNames(source: string): ReadonlySet<string> {
+  const names = new Set<string>();
+  let inBlockComment = false;
+  for (const line of source.split("\n")) {
+    const trimmed = line.trimStart();
+    if (inBlockComment) {
+      if (trimmed.includes("*/")) inBlockComment = false;
+      continue;
+    }
+    if (trimmed.startsWith("/*")) {
+      if (!trimmed.includes("*/")) inBlockComment = true;
+      continue;
+    }
+    if (trimmed.startsWith("//")) continue;
+    const match = /^(?:test|it)\s*\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`)\s*,/.exec(trimmed);
+    if (match === null) continue;
+    const raw = match[1] ?? match[2] ?? match[3] ?? "";
+    names.add(raw.replace(/\\(.)/g, "$1"));
+  }
+  return names;
 }
 
 /** Every problem across the registry, in command-id order. */

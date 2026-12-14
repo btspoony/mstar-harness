@@ -1,14 +1,23 @@
 import { describe, expect, test } from "bun:test";
+import { declaredTestNames } from "../../../scripts/lint-gate-registry";
 import { existsSync, readFileSync } from "node:fs";
 import { GATE_RECEIPT_SURFACES, validateGateRegistry, type GateRecord } from "@mstar-harness/engine/kernel";
 import { getCommandDefinitions } from "./definitions.js";
 import { getCommandSchemas } from "./families/schema.js";
-import { GATE_RECORDS } from "./gate-registry.js";
+import { GATE_RECORDS, GATE_RECORD_LIST } from "./gate-registry.js";
 
 const definitions = getCommandDefinitions();
 const records = Object.values(GATE_RECORDS);
 
 describe("live gate registry", () => {
+  test("the raw record list is what catalogue load validates, so a duplicate refuses before the map", () => {
+    // The map collapses duplicates silently; the raw list carries every record.
+    expect(GATE_RECORD_LIST.length).toBe(definitions.length);
+    expect(new Set(GATE_RECORD_LIST.map((record) => record.id)).size).toBe(GATE_RECORD_LIST.length);
+    // A synthetic duplicate through the live validation path is refused.
+    expect(() => validateGateRegistry(definitions, [...GATE_RECORD_LIST, GATE_RECORD_LIST[0]!])).toThrow(/duplicate gate record/);
+  });
+
   test("classifies every canonical command exactly once and no retired command", () => {
     expect(() => validateGateRegistry(definitions, records)).not.toThrow();
     const live = new Set(definitions.map((definition) => definition.id));
@@ -73,7 +82,7 @@ describe("live gate registry", () => {
       const [file, name] = record.testSelector.split("::");
       expect(Boolean(file) && Boolean(name), `${record.id}: testSelector must be <file>::<test name>`).toBe(true);
       expect(existsSync(file!), `${record.id}: ${file} does not exist`).toBe(true);
-      expect(readFileSync(file!, "utf8").includes(name!), `${record.id}: ${file} declares no test named ${name}`).toBe(true);
+      expect(declaredTestNames(readFileSync(file!, "utf8")).has(name!), `${record.id}: ${file} declares no test named ${name}`).toBe(true);
     }
   });
 });
