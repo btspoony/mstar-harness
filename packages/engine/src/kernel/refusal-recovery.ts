@@ -374,7 +374,20 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   sharedGuard("cleanup.refuse.unmerged", CLEANUP_SOURCE, "unmerged", "cleanup.git-merge"),
   sharedGuard("cleanup.refuse.unreferenced-commit", CLEANUP_SOURCE, "unreferenced-commit", "cleanup.git-branch"),
   sharedGuard("cleanup.refuse.operation-changed", CLEANUP_SOURCE, "operation-changed", "cleanup.git-recorded-head"),
-  sharedGuard("command.invalid-input", "packages/commands/src/families/launch-workspace.ts", "launch-directory", "usage.launch-directory"),
+  {
+    // command.invalid-input is generic: the launch-directory guidance applies
+    // only when the refusal carries the producing cause marker.
+    // see packages/commands/src/families/launch-workspace.ts (launchDirectoryRefusal)
+    code: "command.invalid-input",
+    family: "shared-guard",
+    sources: ["packages/commands/src/families/launch-workspace.ts"],
+    recoveries: [{
+      producingContext: preconditionContext("launch-directory"),
+      intent: "usage.launch-directory",
+      admissibleContexts: [preconditionContext("launch-directory")],
+      requires: ["launch_directory"],
+    }],
+  },
 ];
 
 /*
