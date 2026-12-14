@@ -782,12 +782,14 @@ describe("exact closures per role and task class", () => {
     },
     {
       role: "verifier",
-      triggers: ["design-system", "qc", "repo-write"],
+      triggers: ["design-system", "qc", "repo-write", "plan-documentation", "audit-mode"],
       expected: [
         ["references/verifier.md", "identity-owned"],
         [leaf, "identity-owned"],
         ["references/verifier-methods.md", "identity-owned"],
         ["mstar-verification", "task-selected", "Evaluation"],
+        [sharedOptional, "task-selected", "Plan and documentation"],
+        [sharedOptional, "task-selected", "Audit mode"],
       ],
     },
     {

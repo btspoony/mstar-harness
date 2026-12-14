@@ -978,6 +978,24 @@ describe("selectCapabilityClosure", () => {
       target: "references/evidence-collection.md",
       chapter: "Producer observation",
     });
+
+    const visualJudge = selectedClosure("verifier", ["design-system", "evidence-collection"], "direct");
+    expect(visualJudge.some((row) => row.target === "mstar-verification" && row.chapter === "Evaluation")).toBe(true);
+    expect(visualJudge.map((row) => row.target)).not.toContain("mstar-design-system");
+    expect(visualJudge.some((row) => row.target === "mstar-verification" && row.chapter === "Execution")).toBe(false);
+
+    const blindPm = selectedClosure("project-manager", ["acceptance"], "standard");
+    expect(blindPm).toContainEqual({
+      role_id: "project-manager",
+      load_class: "task-selected",
+      target: "references/verifier-methods.md",
+      chapter: "Blind packet",
+    });
+    expect(refusalCodes(validateClosure("project-manager", blindPm, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT }))).toEqual([]);
+
+    const opsCollection = selectedClosure("ops-engineer", ["e2e"], "direct");
+    expect(opsCollection.map((row) => row.target)).toContain("mstar-e2e");
+    expect(opsCollection.some((row) => row.target === "mstar-verification" && row.chapter === "Execution")).toBe(true);
   });
 
   test("identity-owned targets always load and triggered task capabilities load under standard", () => {
@@ -1771,6 +1789,10 @@ describe("Assignment dispatch hardening", () => {
     if (!judgeClosure.ok) return;
     expect(judgeClosure.closure.map((row) => row.target)).not.toContain("references/evidence-collection.md");
     expect(judgeClosure.closure.some((row) => row.target === "mstar-verification" && row.chapter === "Execution")).toBe(false);
+
+    const dispatchedE2e = resolveAssignmentDispatch({ executeAs: "ops-engineer", taskCategory: "evidence-collection" });
+    expect(dispatchedE2e.ok).toBe(true);
+    if (dispatchedE2e.ok) expect(dispatchedE2e.dispatch.triggers).toEqual(["evidence-collection"]);
 
     const ordinary = resolveAssignmentDispatch({ executeAs: "frontend-dev", taskCategory: "logic" });
     expect(ordinary.ok).toBe(true);

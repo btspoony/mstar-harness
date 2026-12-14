@@ -194,6 +194,10 @@ describe("mstar roles direct — thin direct startup closure", () => {
     expect(data.closure.map(({ target }) => target)).not.toContain("mstar-design-system");
     expect(data.closure.map(({ target }) => target)).toContain("references/verifier-methods.md");
     expect(data.closure.some(({ target, chapter }) => target === "mstar-verification" && chapter === "Execution")).toBe(false);
+    const visual = start("--request-kind", "goal-verification", "--trigger", "design-system");
+    const visualData = cliEnvelope(visual, "ok", "roles.direct.ok").data as { closure: Array<{ target: string; chapter?: string }> };
+    expect(visualData.closure.some(({ target, chapter }) => target === "mstar-verification" && chapter === "Evaluation")).toBe(true);
+    expect(visualData.closure.map(({ target }) => target)).not.toContain("mstar-design-system");
     for (const args of [["--mode", "writable"], ["--mode", "verification"], ["--trigger", "repo-write"]]) {
       cliEnvelope(start("--role", "verifier", ...args), "refused", "roles.direct.verifier.read-only");
     }
@@ -213,6 +217,15 @@ describe("mstar roles direct — thin direct startup closure", () => {
       });
       expect(advisory).toMatchObject({
         closure: expect.not.arrayContaining([expect.objectContaining({ target: "mstar-design-system" })]),
+      });
+      writeFileSync(file, "---\nexecute_as: ops-engineer\ntask_category: evidence-collection\n---\n");
+      const collection = cliEnvelope(start("--assignment", file), "ok", "roles.direct.ok").data;
+      expect(collection).toMatchObject({
+        assignment: { method: "bounded-unit", writable: false, triggers: ["evidence-collection"] },
+        closure: expect.arrayContaining([
+          expect.objectContaining({ target: "mstar-verification", chapter: "Execution" }),
+          expect.objectContaining({ target: "references/evidence-collection.md", chapter: "Producer observation" }),
+        ]),
       });
     });
   });

@@ -64,7 +64,7 @@
   { "file": "skills/mstar-verification/references/evaluation/visual.md", "maxLines": 45 },
   { "file": "skills/mstar-verification/references/evaluation/blind-review.md", "maxLines": 45 },
   { "file": "skills/mstar-verification/references/evaluation/scoring-rubric.md", "maxLines": 55 },
-  { "file": "skills/mstar-roles/references/verifier-methods.md", "maxLines": 20 },
+  { "file": "skills/mstar-roles/references/verifier-methods.md", "maxLines": 35 },
   { "file": "skills/mstar-roles/references/evidence-collection.md", "maxLines": 20 },
   { "file": "skills/mstar-dispatch-gates/SKILL.md", "maxLines": 150 },
   { "file": "skills/mstar-doc-corpus/SKILL.md", "maxLines": 70 },

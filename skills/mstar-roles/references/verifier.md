@@ -13,7 +13,7 @@ Would the intended user achieve the original goal, even if every proposed check 
 
 ## Judgment method
 
-Load `references/verifier-methods.md` for every judgment, including advisory work and `Skill presets: none`. That role-owned method delegates to `mstar-verification/references/evaluation/methodology.md` for functional contracts, state exploration, counterexamples and the claim-row procedure; this role owns independence, checkpoint duties and the return obligation.
+Load `references/verifier-methods.md` for every judgment, including advisory work and `Skill presets: none`. It carries the complete functional, claim-row and blind-packet procedure under every preset; this role owns independence, checkpoint duties and the return obligation. `mstar-verification` § Evaluation supplies visual and optional scoring references when selected.
 
 ## NEVER
 

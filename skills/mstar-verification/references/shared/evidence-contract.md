@@ -25,24 +25,4 @@ Neither a full SDD report nor an E2E report is a blind packet.
 
 ## Blind packet
 
-PM projects the producer observations into exactly three inputs:
-
-1. The confirmed Goal Contract and revision, including confirmed corrections.
-2. The applicable confirmed prototype revision or `N/A`.
-3. Each locked criterion exactly once, with its definition, goal item, declared evidence type, revision and redacted user-visible evidence or explicit `missing`.
-
-Preserve the inputs, before/after states and transitions needed to reproduce each judgment. Omit source, diffs, identities, plan narrative, task reports, self-assessments, QC opinions, producer verdicts, prior scores, human labels and `mstar-feedback` exports.
-
-Keep the original producer records intact. Record fresh-session independence, model-family eligibility and truncation separately from the packet. Contamination or unverifiable independence means no blind result: request a clean reassignment or disclose the uncovered claims.
-
-## Missingness
-
-| State | Meaning | Recovery owner |
-|---|---|---|
-| `missing` | Required observation or artifact is absent | Producer supplies the smallest named observation |
-| Stale | Observation belongs to another build, revision or input | Producer recaptures the affected scope |
-| Contaminated | Blind packet contains an excluded input | PM rebuilds the packet or reassigns |
-| `abstained` | Supplied evidence cannot support a dimensional rating | Verifier names the gap; producer or PM resolves it |
-| `mismatch` | Reached observation contradicts a baseline | Implementer or design owner, routed by PM |
-
-A missing artifact stays missing regardless of a score or human rating. A human rating on exactly the same evidence may cover an abstained dimension only; it never proves the criterion or becomes a blind conclusion.
+Use the role-owned `mstar-roles/references/verifier-methods.md` § Blind packet for the three inputs, exclusions, eligibility record and missingness table. That chapter is loaded by PM Acceptance and the verifier; this shared contract supplies the producer observation mapping above.
