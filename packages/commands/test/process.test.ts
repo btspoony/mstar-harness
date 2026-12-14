@@ -822,9 +822,9 @@ describe("process command family", () => {
       });
       expect(refused.message).toContain("MSTAR_RUN_ORIGIN");
       const recovery = refused.details?.recovery;
-      expect(recovery).toContain("No operation can add an origin");
+      expect(recovery).toContain("Publish a run origin in the launcher environment");
       expect(recovery).toContain("mstar run origin --shell");
-      expect(recovery).toContain("restart the standalone launcher");
+      expect(recovery).toContain("rerun the SDD launch");
 
       process.env.MSTAR_RUN_ORIGIN = JSON.stringify(LEAD_RUN_ORIGIN);
       expect(await launch()).toMatchObject({ status: "ok" });
@@ -1061,8 +1061,9 @@ describe("process command family", () => {
       // see packages/engine/src/domains/workflow/sdd.ts (ProgressLedgerReadError) - the refusal keeps its own code and the repair the operator can perform.
       expect(spawned).toBe(false);
       expect(result).toMatchObject({ status: "refused", code: "resume.ledger-unreadable", exitCode: 1 });
-      expect(result.details?.recovery).toContain("progress.md");
-      expect(result.details?.recovery).toContain("no child was started");
+      expect(result.details?.recovery).toContain("Restore read access to the progress ledger");
+      expect(result.details?.recovery).toContain("chmod 600 <progress>");
+      expect(result.details?.recovery).toContain("saved checkpoint is preserved");
     } finally {
       restore();
     }
@@ -1092,7 +1093,8 @@ describe("process command family", () => {
       expect(spawned).toBe(false);
       expect(result).toMatchObject({ status: "refused", code: "resume.ambiguous-operation", exitCode: 1 });
       expect(result.message).toContain("one plan records one in-flight unit at a time");
-      expect(result.details?.recovery).toContain("mstar sdd checkpoint --context <path> --phase settled");
+      expect(result.details?.recovery).toContain("Settle the in-flight unit's recorded operation");
+      expect(result.details?.recovery).toContain("mstar sdd checkpoint --context <context> --phase settled --task <task> --operation <operation-id> --outcome capped");
     } finally {
       restore();
     }
@@ -1360,7 +1362,12 @@ describe("process command family", () => {
     const dryRows = (dry.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
     expect(dryRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: deliveryRef, verdict: "refuse", reason: "cleanup.refuse.unreferenced-commit" }));
     const dryNotes = ((dry.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
-    expect(dryNotes.some((note) => note.includes("no surviving ref contains"))).toBe(true);
+    const unreferencedNote = renderRecovery("cleanup.refuse.unreferenced-commit", {
+      workflow_id: "wf-smoke", selected_workflow: "wf-smoke", status: "running", path: deliveryRef,
+      repo_root: realpathSync(ctx.cwd), branch: "<branch-name>", commit: git(["rev-parse", "HEAD"], delivery),
+    });
+    expect(dryNotes, dryNotes.join(" || ")).toContain(unreferencedNote);
+    expect(unreferencedNote!.split("mstar worktree cleanup").length - 1).toBe(1);
     expect(existsSync(delivery)).toBe(true);
 
     const applied = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness, apply: true }, ctx);
@@ -1964,14 +1971,18 @@ describe("process command family", () => {
   test("cleanup names a running changed holder's direct recovery", async () => {
     // see packages/engine/src/application/execution-workflow.ts (applyWorkflowOperation) — a running lifecycle admits the
     // reactivate and release operations directly, so no reopen step belongs in its retention.
-    const { ctx, checkout, harness } = await operationCheckoutFixture({ moved: true });
+    const { ctx, checkout, harness, head } = await operationCheckoutFixture({ moved: true });
     const checkoutRef = realpathSync(checkout);
     const dry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness }, ctx);
     expect(dry.status, JSON.stringify(dry)).toBe("ok");
     expect(cleanupRows(dry.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "refuse", reason: "cleanup.refuse.operation-changed" }));
     const notes = cleanupNotes(dry.data);
-    const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
+    const note = notes.find((candidate) => candidate === renderRecovery("cleanup.refuse.operation-changed", {
+      workflow_id: "wf-op", selected_workflow: "wf-op", status: "running", path: checkoutRef,
+      repo_root: realpathSync(ctx.cwd), recorded_head: head, harness,
+    }));
     expect(note, notes.join(" || ")).toBeDefined();
+    expect(note!.split("mstar worktree cleanup").length - 1).toBe(1);
     expect(note!).toContain(`mstar worktree register --workflow ${q("wf-op")} --path ${q(checkoutRef)} --purpose <purpose> --status active --reason <text> --harness ${q(harness)}`);
     expect(note!).toContain(`mstar worktree register --workflow ${q("wf-op")} --path ${q(checkoutRef)} --purpose <purpose> --status released --reason <text> --harness ${q(harness)}`);
     expect(note!).not.toContain("mstar workflow resume");
@@ -2998,7 +3009,9 @@ describe("process command family", () => {
     expect(result).toMatchObject({ status: "refused", code: "prreview.setup.rollback-incomplete", exitCode: 1 });
     expect(result.message).toContain("was retained because it has uncommitted changes");
     expect(result.message).toContain("scratch.txt");
-    expect(result.message).toContain("mstar review prepare --path <worktree-path> --branch <branch>");
+    expect(result.message).toContain("Preserve the retained review work first, then remove the checkout and rerun the review setup.");
+    expect(result.message).toContain("stash push --include-untracked -m review-setup-rollback");
+    expect(result.message).toContain("mstar review prepare --path");
     expect(existsSync(target)).toBe(true);
     expect(git(["status", "--porcelain"], target)).toContain("scratch.txt");
     expect(calls.some((argv) => argv.includes("prune"))).toBe(false);

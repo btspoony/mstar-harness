@@ -840,35 +840,6 @@ function completedDiscardClause(workflowId: string, harnessArgument: string): st
   return `its terminal execution rows are housekeeping, not a way to reclaim this checkout: discard them only while another current owner already holds it (${discard}), and select the workflow whose current claims cover its path for any cleanup after that, never the discarded one`;
 }
 
-/**
- * see packages/engine/src/application/execution-workflow.ts (applyWorkflowOperation) — a checkout that moved since its
- * holder released it names the sequence that holder's state admits AND the recorded tuple that clears the claim without a
- * lifecycle write: reactivation needs the writer's admission, which an unfinished plan's branch claim refuses, so the
- * restore stays an alternative in every state. A completed holder is never reopened, so its restore leads and discard is
- * only conditional terminal-row housekeeping.
- */
-function changedCheckoutSequence(workflowId: string, checkout: string, recorded: Pick<RecordedCheckout, "head" | "branch">, snapshots: readonly WorkflowSnapshot[], harnessArgument: string, selectedWorkflow: string): string {
-  const workflow = shellQuote(workflowId);
-  const path = shellQuote(checkout);
-  const retry = cleanupRetryCommand(selectedWorkflow, harnessArgument);
-  // see packages/commands/src/families/process.ts (operationClaimsAt) — the released claim clears only when the live
-  // branch AND tip match the record, so checking out the recorded commit alone would detach and never clear it.
-  const restore = recorded.branch === null
-    ? `restore the recorded detached head with (git -C ${path} checkout --detach ${shellQuote(recorded.head)})`
-    : `restore the recorded branch by checking it out with (git -C ${path} checkout ${shellQuote(recorded.branch)}); the claim clears only when that branch still sits at ${recorded.head}, and checking it out restores the branch without moving it`;
-  const tuple = recorded.branch === null ? `detached head ${recorded.head}` : `branch ${recorded.branch} at head ${recorded.head}`;
-  const status = snapshots.find((snapshot) => snapshot.id === workflowId)?.status;
-  if (status === "completed") {
-    return `a completed lifecycle is never reopened, so its released record at ${tuple} cannot be reactivated; ${restore}, then rerun ${retry}; ${completedDiscardClause(workflowId, harnessArgument)}`;
-  }
-  const release = `release it with mstar worktree register --workflow ${workflow} --path ${shellQuote(checkout)} --purpose <purpose> --status released --reason <text>${harnessArgument}`;
-  const reactivate = `reactivate it with mstar worktree register --workflow ${workflow} --path ${shellQuote(checkout)} --purpose <purpose> --status active --reason <text>${harnessArgument}, then ${release}`;
-  const reopen = status === "stopped" || status === "failed"
-    ? `reopen that lifecycle with mstar workflow resume --workflow ${workflow} --reason <text>${harnessArgument}, then `
-    : "";
-  return `${reopen}${reactivate}, then rerun ${retry}; if that activation is refused because an unfinished plan claims the checkout's current branch, ${restore} instead — a released claim clears once the live branch and tip match the record, without a lifecycle write`;
-}
-
 function cleanupOwner(claims: CleanupClaim[], snapshots: readonly WorkflowSnapshot[]): CleanupClaim | null {
   // see packages/commands/src/families/process.ts (cleanupClaims) — ownership is the claimant pair (workflow + plan row),
   // while a protective claim is kept apart below so it can never merge into that pair's other claims.
@@ -1270,22 +1241,13 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   const provisional = planWorktreeCleanup(selected, facts);
   const doomedRefs = new Set(provisional.filter((row) => row.verdict === "remove").map((row) =>
     row.kind === "local-branch" ? `refs/heads/${row.ref}` : row.kind === "remote-branch" ? `refs/remotes/${row.ref}` : ""));
+  const detachedHeads = new Map<string, string>();
   for (const record of records) {
     if (record.branch !== null || record.isMain) continue;
     const head = await gitProbe(invocation, ["rev-parse", "--verify", "HEAD^{commit}"], record.path);
+    detachedHeads.set(pathKey(record.path), head);
     const containingRefs = head === "" ? [] : (await gitProbe(invocation, ["for-each-ref", "--contains", head, "--format=%(refname)"], main.root)).split(/\r?\n/).filter(Boolean);
     record.detachedTipProven = head !== "" && containingRefs.some((ref) => !doomedRefs.has(ref));
-    if (record.detachedTipProven) continue;
-    // see packages/commands/src/families/process.ts (planWorktreeCleanup rule 5) — an ambiguous owner is that rule's
-    // refusal, never this note's; see (planWorktreeCleanup rule 10) — the tip decides only for a terminal owner, while a
-    // running workflow retains the checkout as non-terminal (rule 6). Stating the tip as the cause would mislead.
-    const detachedOwner = cleanupOwner(claimsFor("path", record.path), snapshots);
-    if (detachedOwner === null) continue;
-    const detachedOwnerDoc = snapshots.find((snapshot) => snapshot.id === detachedOwner.workflowId);
-    if (detachedOwnerDoc !== undefined && !isTerminalSnapshot(detachedOwnerDoc)) continue;
-    probeNotes.push(head === ""
-      ? `detached checkout "${record.path}" HEAD could not be read, so cleanup retained it; verify it with git -C ${shellQuote(record.path)} rev-parse --verify HEAD, then rerun mstar worktree cleanup.`
-      : `detached checkout "${record.path}" holds commit ${head} that no surviving ref contains, so cleanup retained it; publish it on a surviving ref (git -C ${shellQuote(main.root)} branch <branch-name> ${head}) or merge it into the target branch, then rerun mstar worktree cleanup.`);
   }
   const plan = planWorktreeCleanup(selected, facts);
   const decisionFacts = (row: CleanupDecision, workflowId = input.workflow, planId?: string): Record<string, unknown> => {
@@ -1302,7 +1264,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       repo_root: main.root,
       ...(branch === undefined ? {} : { branch }),
       ...(row.kind === "worktree" ? { active_checkout_paths: [row.ref] } : {}),
-      harness,
+      ...(input.harness === undefined ? {} : { harness }),
     };
   };
   // see packages/commands/src/refusal-recovery.ts (renderRecovery) — every registered cleanup decision note is the
@@ -1335,7 +1297,31 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
         continue;
       }
     }
-    if (row.reason === "cleanup.refuse.operation-changed" || row.reason === "cleanup.refuse.unreferenced-commit") continue;
+    if (row.reason === "cleanup.refuse.operation-changed") {
+      const entries = record === undefined ? [] : (currentRecordsByPath.get(pathKey(record.path)) ?? []).filter((entry) =>
+        entry.state === "released" && (entry.head !== record.tip || entry.branch !== record.branch));
+      for (const entry of entries) {
+        const facts: Record<string, unknown> = {
+          ...decisionFacts(row, entry.workflowId),
+          recorded_head: entry.head,
+        };
+        if (entry.branch === null) delete facts.branch;
+        else facts.branch = entry.branch;
+        const note = renderRecovery(row.reason, facts);
+        if (note !== undefined) probeNotes.push(note);
+      }
+      continue;
+    }
+    if (row.reason === "cleanup.refuse.unreferenced-commit") {
+      const head = record === undefined ? undefined : detachedHeads.get(pathKey(record.path));
+      const note = renderRecovery(row.reason, {
+        ...decisionFacts(row),
+        commit: head ?? "",
+        branch: "<branch-name>",
+      });
+      if (note !== undefined) probeNotes.push(note);
+      continue;
+    }
     const facts = decisionFacts(row);
     const rendered = renderRecovery(row.reason, facts);
     if (rendered !== undefined) {
@@ -1354,15 +1340,6 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   // released only by a non-terminal holder, so a stopped or failed one is reopened first. A protection is reported as the
   // cause only while it decides; a closed lifecycle's claim retains nothing and is attributed after the plan decides
   // whether the checkout stays at all, naming the reopen only for stopped or failed because completed never reopens.
-  for (const record of records) {
-    const operation = record.operation;
-    if (operation === undefined || operation.changed.length === 0) continue;
-    const cohort = currentRecordsByPath.get(pathKey(record.path)) ?? [];
-    for (const entry of cohort) {
-      if (entry.state !== "released" || (entry.head === record.tip && entry.branch === record.branch)) continue;
-      probeNotes.push(`checkout "${record.path}" moved since workflow ${entry.workflowId} released it, so cleanup retained it as a reused checkout; ${changedCheckoutSequence(entry.workflowId, record.path, entry, snapshots, harnessArgument, input.workflow)}.`);
-    }
-  }
   const attributions: Array<{ path: string; note: string }> = [];
   for (const record of records) {
     const operation = record.operation;
