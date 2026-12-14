@@ -1584,6 +1584,9 @@
       "store.collaboration.migrate-export": {
         "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
       },
+      "store.collaboration.withdraw": {
+        "excluded": "refuses unless a live origin lookup proves the canonical ref absent, so no deterministic synthetic input/output pair is authored"
+      },
       "store.collaboration.remote.status": {
         "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
       },
