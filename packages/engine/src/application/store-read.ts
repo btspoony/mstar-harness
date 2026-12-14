@@ -159,6 +159,11 @@ const COMPASS_DOCUMENT = "delivery-compass.md";
 /**
  * The record a failed document addresses, by the id the view asks for: the plan file's
  * stem (the plans listing keys by it), or the iteration directory a compass lives in.
+ *
+ * shortcut: both are path-convention identities, not the declaration facts the views key rows by, so a
+ * failed `iterations/<dir>/delivery-compass.md` that declares another `iteration_id`, or a failed plan
+ * file whose row registers a different path, is addressed under its path name and its detail answers
+ * 404 or a stale row instead of refusing. upgrade: derive the addressed id from the row's declaration.
  */
 function addressedIdOf(failure: DocumentFailure): string | undefined {
   const name = failure.path.split("/").pop() ?? failure.path;
@@ -210,8 +215,8 @@ async function discoverDocuments(context: StoreContext): Promise<DocumentSnapsho
   const listed = listDocuments(context, {
     rootKinds: DOCUMENT_VIEW_ROOTS,
     onFailure: (failure) => {
-      // A failure that names one markdown document is isolated to it; a root, or an entry
-      // that is not a document, leaves an unknown set, so it keeps refusing the whole read.
+      // A failure that names one Markdown document is isolated to it; a root, or an entry
+      // that is not a Markdown document, leaves an unknown set, so it keeps refusing the whole read.
       if (!failure.path.toLowerCase().endsWith(".md")) {
         structural.push(failure);
         return;

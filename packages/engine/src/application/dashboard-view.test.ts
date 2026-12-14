@@ -32,6 +32,7 @@ import { completeSnapshot, createRemoteScope, positiveCheck, REMOTE_IDS, submiss
 import { initializeStore, openStore } from "../kernel/store-db.js";
 import { resolvePlanDir } from "../kernel/path.js";
 import { listDocuments } from "../kernel/documents.js";
+import { refreshProjections } from "./projection.js";
 import { queryDashboard, withStoreRead } from "./store-read.js";
 import type { IssueDetail, IssuePage } from "./issue-use-cases.js";
 import type { MilestoneRead } from "./issue-use-cases.js";
@@ -1071,7 +1072,33 @@ describe("runtime read model", () => {
   test("a malformed sibling compass degrades the iteration list to the survivors and reports on its own detail", async () => {
     const context = await workspace("corpus-degradation-compass-");
     writeCompassDocument(context, { iterationId: "iter-good", status: "active", startDate: "2026-09-01", plans: [] });
-    mkdirSync(join(context.harnessDir, "iterations", "iter-broken"), { recursive: true });
+    writeCompassDocument(context, { iterationId: "iter-broken", status: "active", startDate: "2026-09-01", plans: [] });
+    // see docs/specs/architecture/store-authority.md - the workflow list is projection-backed, so the degradation
+    // contract is its retained generation: publish one while the compass still parses, then let it break.
+    const initialized = await readExecutionState(context);
+    await createExecutionWorkflow(
+      { harnessDir: context.harnessDir, caller: { sessionId: "compass-degradation", role: "coordinator", workflowId: "iter-broken" } },
+      {
+        entry: { id: "iter-broken", type: "iteration", started_at: STARTED_AT, dir: "workflows/iter-broken" },
+        snapshot: {
+          schema_version: 1,
+          id: "iter-broken",
+          type: "iteration",
+          status: "running",
+          phase: "phase-2-execute",
+          started_at: STARTED_AT,
+          updated_at: STARTED_AT,
+          branch: { base: "main", target: "main" },
+          plans: [],
+          compass_ref: "iterations/iter-broken/delivery-compass.md",
+        } as never,
+        expected: initialized.token,
+        operationId: "create-iter-broken",
+      },
+    );
+    const published = await refreshProjections(context);
+    expect(published.generation).not.toBeNull();
+    // The row exists from here on; its own document is now unreadable, which is what the details must report.
     writeFileSync(
       join(context.harnessDir, "iterations", "iter-broken", "delivery-compass.md"),
       ["---", "iteration_id: {ITERATION_ID}", "status: active", "start_date: 2026-09-01", "---", ""].join("\n"),
@@ -1086,6 +1113,12 @@ describe("runtime read model", () => {
     const failure = await readDashboardView({ context, view: "iteration-detail", id: "iter-broken" }).catch((error: unknown) => error);
     expect(dashboardFailure(failure).code).toBe("store.read-corpus-unavailable");
     expect(dashboardFailure(failure).message).toContain("iter-broken/delivery-compass.md");
+
+    // see packages/engine/src/application/store-read.ts - an iteration workflow's own document is its compass, so the
+    // workflow detail addresses the same failure the iteration detail does.
+    const workflowFailure = await readDashboardView({ context, view: "workflow-detail", id: "iter-broken" }).catch((error: unknown) => error);
+    expect(dashboardFailure(workflowFailure).code).toBe("store.read-corpus-unavailable");
+    expect(dashboardFailure(workflowFailure).message).toContain("iter-broken/delivery-compass.md");
   });
 
   test("a store that was never created refuses rather than answering an empty graph", async () => {
