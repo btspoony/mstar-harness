@@ -64,6 +64,12 @@ describe("the refusal recovery matrix", () => {
       "cleanup.refuse.dirty-worktree@running",
       "coordination.invalid-transition@running",
     ]) expect(driven, required).toContain(required);
+    // Session-holder recovery is proven by a real admitted write under the
+    // recovered identity: a no-op recovery leaves the intruder holder and fails.
+    const sessionRecovery = rows.find((row) => row.code === "execution.session-unavailable");
+    expect(sessionRecovery?.ok, "session recovery row").toBe(true);
+    expect(sessionRecovery?.detail, "session recovery must clear, not no-op").toBeUndefined();
+    expect(sessionRecovery?.executed.some((command) => command.includes("--recover"))).toBe(true);
     // The negative row proved the paused step is refused in the running state.
     expect(rows.some((row) => row.producingState.includes("step run in running") && row.ok)).toBe(true);
     // A driven row really ran the published commands.

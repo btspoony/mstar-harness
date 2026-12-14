@@ -1047,7 +1047,13 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
           "<new-session-id>": "matrix-recovered", "<harness>": state.harness,
         },
         env: { MSTAR_HOST_SESSION_ID: "matrix-recovered" },
-        cleared: () => cli(["plan", "status", "--workflow", state.workflowId, "--plan", PLAN_ID, "--harness", state.harness], state.root).status === "ok",
+        // Prove holder recovery with a real state-changing admitted write under
+        // the recovered identity: a no-op recovery leaves the intruder unbound.
+        cleared: () => cli([
+          "plan", "progress", "--workflow", state.workflowId, "--plan", PLAN_ID,
+          "--progress", JSON.stringify({ status: "InProgress", summary: "matrix recovered holder", evidence_paths: [] }),
+          "--operation", "matrix-recovered-progress", "--harness", state.harness,
+        ], state.root, { MSTAR_HOST_SESSION_ID: "matrix-recovered" }).status === "ok",
       };
     },
   },

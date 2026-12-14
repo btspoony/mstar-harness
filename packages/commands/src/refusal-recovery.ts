@@ -576,6 +576,14 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
       ? details.shapes.filter((shape): shape is string => typeof shape === "string" && shape !== "")
       : ["locked"];
     const retry = ["mstar", "review", "prepare", "--path", worktree, ...resume];
+    // The checkout is already gone and only the setup-created branch was kept:
+    // no unlock/remove applies; rerunning prepare selects a fresh branch.
+    if (shapes.every((shape) => shape === "branch-kept")) {
+      return {
+        argv: [retry],
+        prose: "The retained checkout is already removed; the setup-created branch is preserved because it holds the fetched head. Rerun the review setup, and delete that branch only after its head is reviewed or merged.",
+      };
+    }
     if (shapes.includes("dirty") || shapes.includes("moved") || shapes.includes("unproven")) {
       const argv: string[][] = [];
       if (shapes.includes("locked")) argv.push(["git", "-C", repo, "worktree", "unlock", worktree]);
