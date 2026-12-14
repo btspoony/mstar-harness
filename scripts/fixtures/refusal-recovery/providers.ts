@@ -505,7 +505,9 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         return {
           carrier,
           seen: carrier.status === "refused" && carrier.code === "collaboration.stale-binding",
-          facts: { "<harness>": second.harness, "<store-id>": storeId },
+          // The registered adopt step names the absolute harness as <abs>.
+          // see packages/commands/src/refusal-recovery.ts (collab.adopt)
+          facts: { "<harness>": second.harness, "<abs>": second.harness, "<store-id>": storeId },
           env: { HOME: first.home },
           cleared: () => {
             const adopted = cli(second.repo, ["store", "collaboration", "adopt", "--harness", second.harness, "--expect-store", storeId], secondEnv);
