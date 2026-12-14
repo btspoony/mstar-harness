@@ -137,6 +137,10 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   // refusal. The registered step therefore carries the violation's own `fix`
   // as the correction the operator applies before resubmitting.
   // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
+  "usage.launch-directory": () => ({
+    action: { kind: "terminal", reason: "launch-directory-invalid" },
+    prose: "This connection declared no workspace, so the target would be the MCP server's own launch directory. Relaunch the connection with mstar mcp --workspace <path> or --harness <path>, or pass the target explicitly, then rerun the command.",
+  }),
   "cleanup.terminal-guard": () => ({
     action: { kind: "terminal", reason: "cleanup-protective-condition" },
     prose: "The cleanup planner retained this target because its protective condition still holds (active lease, foreign ownership, non-terminal lifecycle or open PR base). Preserve the target, clear that condition through its owning workflow, then rerun mstar worktree cleanup --workflow <workflow-id>.",
@@ -504,23 +508,57 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     prose: "Execute the git command named in each retained-resource clause of the message, then rerun the review setup.",
   }),
   "review.prepare-recover": ({ details }) => {
-    const root = text(details?.repo_root, "<repo-root>");
-    const worktree = text(details?.worktree_path, "<worktree-path>");
+    const repoRaw = details?.repo_root;
+    const wtRaw = details?.worktree_path;
     const resume = typeof details?.commit === "string" && details.commit !== ""
       ? ["--commit", details.commit]
       : typeof details?.branch === "string" && details.branch !== ""
         ? ["--branch", details.branch]
         : typeof details?.pr === "string" && details.pr !== ""
           ? ["--pr", details.pr]
-          : ["--commit", "<commit>"];
-    return {
-      argv: [
-        ["git", "-C", root, "worktree", "unlock", worktree],
-        ["git", "-C", root, "worktree", "remove", worktree],
-        ["mstar", "review", "prepare", "--path", worktree, ...resume],
-      ],
-      prose: "Clear the retained review checkout the message names, then rerun the review setup.",
-    };
+          : undefined;
+    if (typeof repoRaw !== "string" || repoRaw === "" || typeof wtRaw !== "string" || wtRaw === "" || resume === undefined) {
+      return {
+        action: { kind: "terminal", reason: "review-setup-operands-missing" },
+        prose: "The retained review checkout operands are incomplete; inspect with git worktree list --porcelain and remove nothing until the checkout's path, repository and resume selector are proven.",
+      };
+    }
+    const repo = repoRaw;
+    const worktree = wtRaw;
+    const shapes = Array.isArray(details?.shapes)
+      ? details.shapes.filter((shape): shape is string => typeof shape === "string" && shape !== "")
+      : ["locked"];
+    const retry = ["mstar", "review", "prepare", "--path", worktree, ...resume];
+    if (shapes.includes("dirty") || shapes.includes("moved") || shapes.includes("unproven")) {
+      const argv: string[][] = [];
+      if (shapes.includes("locked")) argv.push(["git", "-C", repo, "worktree", "unlock", worktree]);
+      if (shapes.includes("dirty")) argv.push(["git", "-C", worktree, "stash", "push", "--include-untracked", "-m", "review-setup-rollback"]);
+      if (shapes.includes("moved") || shapes.includes("unproven")) {
+        const head = details?.preserve_head;
+        if (typeof head !== "string" || head === "") {
+          return {
+            action: { kind: "terminal", reason: "review-setup-preserve-head-missing" },
+            prose: "The retained checkout carries work no surviving ref contains; inspect it and publish that commit on a branch before removing the checkout, then rerun the review setup.",
+          };
+        }
+        argv.push(["git", "-C", worktree, "branch", text(details?.preserve_branch, "<preserve-branch>"), head]);
+      }
+      argv.push(["git", "-C", repo, "worktree", "remove", worktree], retry);
+      return { argv, prose: "Preserve the retained review work first, then remove the checkout and rerun the review setup." };
+    }
+    if (shapes.includes("not-root") || shapes.includes("unregistered") || shapes.includes("unknown")) {
+      return {
+        action: { kind: "terminal", reason: "review-setup-retained-inspect" },
+        prose: "The retained path is not proven to be this setup's checkout; inspect it with git worktree list --porcelain and git status --porcelain and remove only your own registration, then rerun the review setup.",
+      };
+    }
+    if (shapes.includes("locked")) {
+      return {
+        argv: [["git", "-C", repo, "worktree", "unlock", worktree], ["git", "-C", repo, "worktree", "remove", worktree], retry],
+        prose: "The retained review checkout is locked; unlock it, remove it, then rerun the review setup.",
+      };
+    }
+    return { argv: [["git", "-C", repo, "worktree", "remove", worktree], retry], prose: "Remove the retained review checkout, then rerun the review setup." };
   },
 };
 

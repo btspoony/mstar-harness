@@ -34,6 +34,7 @@ export const RECOVERY_INTENTS = [
   "worktree.unlock-then-cleanup",
   "worktree.verify-delivery",
   "worktree.verify-terminal",
+  "usage.launch-directory",
   "cleanup.terminal-guard",
   "cleanup.git-checkout-detach",
   "cleanup.git-merge",
@@ -373,6 +374,7 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   sharedGuard("cleanup.refuse.unmerged", CLEANUP_SOURCE, "unmerged", "cleanup.git-merge"),
   sharedGuard("cleanup.refuse.unreferenced-commit", CLEANUP_SOURCE, "unreferenced-commit", "cleanup.git-branch"),
   sharedGuard("cleanup.refuse.operation-changed", CLEANUP_SOURCE, "operation-changed", "cleanup.git-recorded-head"),
+  sharedGuard("command.invalid-input", "packages/commands/src/families/launch-workspace.ts", "launch-directory", "usage.launch-directory"),
 ];
 
 /*
