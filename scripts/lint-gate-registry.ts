@@ -1,0 +1,148 @@
+#!/usr/bin/env bun
+/**
+ * The gate-registry checker.
+ *
+ * Task 1 makes the risk declaration executable at catalogue load. This checker
+ * adds the two things a load-time assertion cannot do, and both are about the
+ * registry's JOIN to the rest of the repository rather than its own shape:
+ *
+ * - every elevated `recovery.registrationId` must be a code the live #1049
+ *   refusal-recovery registry registers. The registry stores an id and no argv,
+ *   so a dangling id is a gate whose repair text and executable matrix row do not
+ *   exist. The correction names the command, the id and the recovery plan that
+ *   owns it; this checker never invents a registration.
+ * - every elevated `testSelector` must name a test that the file actually
+ *   declares. A gate whose proof does not run is not a gate.
+ *
+ * Registry-versus-catalogue bidirectionality is already the load-time
+ * obligation of `packages/commands/src/gate-registry.ts`; re-checking it here
+ * would be a second authority, so this checker reads the same tables and reports
+ * the same ids without restating the rule.
+ *
+ * see .mstar/plans/20261214-risk-gate-registry.md (AC-4, AC-5)
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { GATE_RECORDS } from "../packages/commands/src/gate-registry";
+import { REFUSAL_RECOVERIES } from "@mstar-harness/engine/kernel";
+import type { GateRecord } from "@mstar-harness/engine/kernel";
+
+export type GateFinding = Readonly<{
+  /** The command whose gate is broken. */
+  commandId: string;
+  /** The registry fact that failed: the recovery join or the test selector. */
+  field: "recovery.registrationId" | "testSelector";
+  /** What was found, quoted verbatim from the record. */
+  found: string;
+  /** What to do about it. */
+  correction: string;
+}>;
+
+const RECOVERY_PLAN = "20261214-refusal-recovery-matrix";
+
+/** Every elevated record, in id order, so findings are stable across runs. */
+export function elevatedRecords(
+  records: Readonly<Record<string, GateRecord>> = GATE_RECORDS,
+): readonly Extract<GateRecord, { risk: "destructive-or-privileged" }>[] {
+  return Object.values(records)
+    .filter((record): record is Extract<GateRecord, { risk: "destructive-or-privileged" }> =>
+      record.risk === "destructive-or-privileged")
+    .sort((left, right) => left.id.localeCompare(right.id));
+}
+
+/** Codes the live recovery registry registers. Derived, never pinned. */
+export function registeredRecoveryCodes(
+  registrations: readonly { code: string }[] = REFUSAL_RECOVERIES,
+): ReadonlySet<string> {
+  return new Set(registrations.map((registration) => registration.code));
+}
+
+/**
+ * The problems with one elevated record, in declaration order. `readFile` and
+ * `exists` are injected so the test can prove a missing file and a missing test
+ * name without touching the tree.
+ */
+export function gateFindings(
+  record: Extract<GateRecord, { risk: "destructive-or-privileged" }>,
+  registered: ReadonlySet<string>,
+  io: Readonly<{ exists: (path: string) => boolean; read: (path: string) => string }> = {
+    exists: existsSync,
+    read: (path) => readFileSync(path, "utf8"),
+  },
+): readonly GateFinding[] {
+  const findings: GateFinding[] = [];
+  const { registrationId } = record.recovery;
+  if (!registered.has(registrationId)) {
+    findings.push({
+      commandId: record.id,
+      field: "recovery.registrationId",
+      found: registrationId,
+      correction:
+        `${record.id}: the gate names recovery "${registrationId}", which the live refusal-recovery registry does not ` +
+        `register. Register that code in .mstar/plans/${RECOVERY_PLAN}.md's covered surface (its state policy and ` +
+        `recovery intent) so the gate's repair text and matrix row exist, or point the gate at a code that is ` +
+        `already registered. This checker invents no fallback.`,
+    });
+  }
+
+  const [file, testName] = record.testSelector.split("::");
+  if (file === undefined || testName === undefined || file.trim() === "" || testName.trim() === "") {
+    findings.push({
+      commandId: record.id,
+      field: "testSelector",
+      found: record.testSelector,
+      correction: `${record.id}: testSelector must be "<test-file>::<test name>"; received ${JSON.stringify(record.testSelector)}.`,
+    });
+    return findings;
+  }
+  if (!io.exists(file)) {
+    findings.push({
+      commandId: record.id,
+      field: "testSelector",
+      found: record.testSelector,
+      correction: `${record.id}: the gate's proof file ${file} does not exist. Name a test file that is committed, or move the proof beside the code it covers.`,
+    });
+    return findings;
+  }
+  if (!io.read(file).includes(testName)) {
+    findings.push({
+      commandId: record.id,
+      field: "testSelector",
+      found: record.testSelector,
+      correction: `${record.id}: ${file} declares no test named ${JSON.stringify(testName)}. Rename the selector to the test that actually proves this gate.`,
+    });
+  }
+  return findings;
+}
+
+/** Every problem across the registry, in command-id order. */
+export function checkGateRegistry(
+  records: Readonly<Record<string, GateRecord>> = GATE_RECORDS,
+  registered: ReadonlySet<string> = registeredRecoveryCodes(),
+): readonly GateFinding[] {
+  return elevatedRecords(records).flatMap((record) => gateFindings(record, registered));
+}
+
+/** The failure text one finding prints; keeps the CI log one line per problem. */
+export function describeFinding(finding: GateFinding): string {
+  return `lint:gate-registry: ${finding.commandId} [${finding.field}] ${finding.found}`;
+}
+
+function main(): number {
+  // The recovery registry must be internally valid before its codes are used as
+  // the join's authority; a malformed registration is the recovery plan's defect,
+  // reported here rather than silently weakening every gate that names it.
+  const findings = checkGateRegistry();
+  if (findings.length === 0) {
+    console.log(`lint:gate-registry: OK - ${elevatedRecords().length} elevated gates joined to ${registeredRecoveryCodes().size} registered recoveries`);
+    return 0;
+  }
+  for (const finding of findings) {
+    console.error(describeFinding(finding));
+    console.error(`  found: ${finding.found}`);
+    console.error(`  fix:   ${finding.correction}`);
+  }
+  console.error(`lint:gate-registry: ${findings.length} problem(s) across ${new Set(findings.map((one) => one.commandId)).size} gate(s)`);
+  return 1;
+}
+
+if (import.meta.main) process.exit(main());
