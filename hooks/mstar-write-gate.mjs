@@ -11391,7 +11391,7 @@ init_index_4n6163ym();
 init_index_h98wzcqg();
 init_index_afrbpe6h();
 
-// packages/engine/dist/chunks/index-nw3a53eg.js
+// packages/engine/dist/chunks/index-5ewq192j.js
 init_index_4n6163ym();
 init_index_h98wzcqg();
 init_index_afrbpe6h();
@@ -12201,8 +12201,17 @@ init_index_np82w2d7();
 init_index_rxb0rg40();
 init_index_nh2j7azp();
 
-// packages/engine/dist/chunks/index-02egrkxa.js
+// packages/engine/dist/chunks/index-69ceps9h.js
 init_index_4n6163ym();
+var RULES = [
+  { category: "exact-pin", re: new RegExp(String.raw`["']?([@A-Za-z][\w./-]*)["']?\s*(?:=|:)\s*["'](v?\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.]+)?)["']`, "g"), name: (match) => match[1] },
+  { category: "range", re: /["']?([@A-Za-z][\w./-]*)["']?\s*(?:=|:)\s*["'][\^~]=?\s?(v?\d+\.\d+(?:\.\d+)*)["']/g, name: (match) => match[1] },
+  { category: "exact-pin", re: new RegExp(String.raw`(?<![\w.@])([@A-Za-z][\w./-]*)@(v?\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.]+)?)(?![\w]|\.\d)`, "g"), name: (match) => match[1] },
+  { category: "range", re: new RegExp(String.raw`(?<![\w.])[\^~]=? ?(v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)(?![\w]|\.\d)`, "g") },
+  { category: "cohort", re: /(?<![\w.])(?:v?\d+(?:\.\d+)*\.(?:x|\*))(?![\w.])/gi },
+  { category: "toolchain-floor", re: /\b(node(?:\.js)?|bun|npm|pnpm|yarn|deno|python3?|rustc|rust|cargo|go)\s*(?:>=|<=|>|<|=>|at least)?\s*(v?\d+\.\d+(?:\.\d+)?)(?![\w]|\.\d)/gi, name: (match) => match[1] },
+  { category: "resolved-patch", re: /(?<![\w./-])v?\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?(?![\w]|\.\d)/g }
+];
 var REMOVAL_PATH_PATTERNS = [
   /status\.json/i,
   /R#\d+/i,
