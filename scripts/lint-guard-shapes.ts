@@ -11,7 +11,7 @@
  * the covered guards and grows with the registry rather than over a hand-kept
  * file list.
  *
- * see .mstar/plans/20261214-guard-counterfactuals.md
+ * see docs/knowledge/testing-patterns/load-bearing-regression-proof.md
  * see scripts/lint-hash-gates.ts — the unwrapping and reporting shape reused here.
  */
 import { readFileSync } from "node:fs";
