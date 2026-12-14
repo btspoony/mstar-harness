@@ -1,30 +1,34 @@
 /**
  * The refusal recovery registry: one record per covered refusal code, naming
- * the lifecycle state that produces it, the repair intent and the states that
- * repair is admissible in.
+ * the lifecycle state that produces it, the repair intent and the lifecycle
+ * states that repair leaves the workflow in.
  *
  * The kernel owns the state policy only. Argv lives in
  * `packages/commands/src/refusal-recovery.ts`, because the kernel may import
  * nothing outside `kernel/` (scripts/lint-engine-deps.ts) and a recovery command
  * is CLI grammar, not engine state.
  *
- * A code registered with ONE step is state-independent: the refusal is raised
- * the same way and repaired the same way whatever the lifecycle status is, so
- * `recoveryFor` resolves it without one. A code registered with SEVERAL steps is
- * produced in several states with different lawful repairs; without the observed
- * state it resolves to nothing, and the caller keeps its own text instead of
- * advertising a step that may be inadmissible.
+ * `admissibleStates` is the outcome of the registered step, never a restatement
+ * of the producing state: `paused --resume--> running --unprotect--> running` is
+ * an admissible repair for a paused retention because "running" is reachable
+ * from "paused", while the paused state itself is not what the step leaves
+ * behind. `validateRefusalRecoveryRegistry` proves each step against that
+ * transition table instead of comparing the two fields for equality.
  */
 import { WORKFLOW_LIFECYCLE_STATUSES, type WorkflowLifecycleStatus } from "./contracts.js";
 
 /** Every repair a covered refusal can name. */
 export const RECOVERY_INTENTS = [
-  "workflow.resume",
   "plan.status",
-  "worktree.register-release",
-  "worktree.cleanup",
+  "plan.unprotect-then-cleanup",
   "review.prepare",
+  "workflow.resume",
+  "worktree.commit-then-cleanup",
+  "worktree.register-release",
+  "worktree.release-then-cleanup",
+  "worktree.unlock-then-cleanup",
   "worktree.verify-delivery",
+  "worktree.cleanup",
 ] as const;
 
 export type RecoveryIntent = (typeof RECOVERY_INTENTS)[number];
@@ -33,7 +37,7 @@ export type RecoveryStep = Readonly<{
   /** The lifecycle state the refusal is raised in. */
   producingState: WorkflowLifecycleStatus;
   intent: RecoveryIntent;
-  /** The lifecycle states the intent is admissible in. Never empty. */
+  /** The lifecycle states the step can leave the workflow in. Never empty. */
   admissibleStates: readonly WorkflowLifecycleStatus[];
   /**
    * Detail keys the producing refusal always carries. One code can carry
@@ -48,7 +52,7 @@ export type RecoveryStep = Readonly<{
 export type RefusalRecoveryRegistration = Readonly<{
   code: string;
   family: "checkout-lifecycle" | "delivery-check";
-  /** The producing modules, repository-relative. */
+  /** The producing modules, repository-relative; each one raises the code. */
   sources: readonly string[];
   recoveries: readonly RecoveryStep[];
 }>;
@@ -56,15 +60,56 @@ export type RefusalRecoveryRegistration = Readonly<{
 const LIFECYCLE = WORKFLOW_LIFECYCLE_STATUSES;
 
 /**
+ * What a registered step leaves behind, per producing state; `undefined` means
+ * the step is not admissible there at all. This is the transition table the
+ * registry is validated against.
+ */
+export function recoveryOutcome(
+  intent: RecoveryIntent,
+  from: WorkflowLifecycleStatus,
+): readonly WorkflowLifecycleStatus[] | undefined {
+  switch (intent) {
+    // A paused, failed or stopped lifecycle returns to running.
+    case "workflow.resume":
+      return from === "completed" ? undefined : ["running"];
+    // A retention whose row cannot be edited: reopen it when the lifecycle is
+    // not running, release the row's keep-claim, restore a terminal outcome it
+    // came from, then rerun the cleanup. A completed lifecycle never amends.
+    case "plan.unprotect-then-cleanup":
+      if (from === "completed") return undefined;
+      return from === "failed" || from === "stopped" ? [from] : ["running"];
+    // A recorded operation checkout is released on the running lifecycle, and
+    // the retried close then lands: the workflow completes.
+    case "worktree.register-release":
+      return from === "completed" ? undefined : ["completed"];
+    // The same release, retried as a cleanup instead of a close. A paused
+    // lifecycle admits the workflow operation directly.
+    case "worktree.release-then-cleanup":
+      if (from === "completed") return undefined;
+      return from === "failed" || from === "stopped" ? ["running"] : [from];
+    // Every other repair edits Git or the store and leaves the lifecycle alone.
+    case "plan.status":
+    case "review.prepare":
+    case "worktree.cleanup":
+    case "worktree.commit-then-cleanup":
+    case "worktree.unlock-then-cleanup":
+    case "worktree.verify-delivery":
+      return [from];
+  }
+}
+
+/**
  * The steps of a repair the producing module raises the same way in every
- * lifecycle state (a Git/process blocker, not a lifecycle guard). Every state is
- * registered, so no producing state is uncovered, and one intent means the
- * repair never depends on the observed status.
+ * lifecycle state (a Git, process or store blocker, not a lifecycle guard).
+ * Every state is registered, so no producing state is uncovered.
  */
 function inEveryState(intent: RecoveryIntent): readonly RecoveryStep[] {
-  return LIFECYCLE.map((state) => ({ producingState: state, intent, admissibleStates: LIFECYCLE }));
+  return LIFECYCLE.map((state) => ({ producingState: state, intent, admissibleStates: [state] }));
 }
+
 const DELIVERY_SOURCE = "packages/engine/src/domains/workflow/delivery-check.ts";
+const CLEANUP_SOURCE = "packages/engine/src/domains/workflow/cleanup.ts";
+const PROCESS_SOURCE = "packages/commands/src/families/process.ts";
 
 /** The final-tree delivery gate's violation codes (every `worktree.delivery.*` its checks raise). */
 const DELIVERY_VIOLATIONS = [
@@ -82,8 +127,8 @@ const DELIVERY_VIOLATIONS = [
 ] as const;
 
 /**
- * The covered inventory. Every entry names the module that raises the code, so
- * a drift in one side is visible in the other.
+ * The covered inventory. Each entry names the module that raises the code, so a
+ * drift in one side is visible in the other (see the source-literal test).
  */
 export const REFUSAL_RECOVERIES: readonly RefusalRecoveryRegistration[] = [
   ...DELIVERY_VIOLATIONS.map((code): RefusalRecoveryRegistration => ({
@@ -118,22 +163,67 @@ export const REFUSAL_RECOVERIES: readonly RefusalRecoveryRegistration[] = [
     recoveries: [{
       producingState: "running",
       intent: "worktree.register-release",
-      admissibleStates: ["running"],
+      admissibleStates: ["completed"],
       requires: ["active_checkout_paths"],
     }],
   },
   {
+    // A row's `metadata.cleanup_protective_worktree_paths` claim retains the
+    // checkout; only that row's own prepare call can release it, and only while
+    // its lifecycle can still revise the row. `completed` never can.
+    // see packages/engine/src/domains/workflow/cleanup.ts (REASON.refuseProtectivePath)
+    code: "cleanup.refuse.protective-path",
+    family: "checkout-lifecycle",
+    sources: [CLEANUP_SOURCE],
+    recoveries: [
+      { producingState: "running", intent: "plan.unprotect-then-cleanup", admissibleStates: ["running"] },
+      { producingState: "paused", intent: "plan.unprotect-then-cleanup", admissibleStates: ["running"] },
+      { producingState: "failed", intent: "plan.unprotect-then-cleanup", admissibleStates: ["failed"] },
+      { producingState: "stopped", intent: "plan.unprotect-then-cleanup", admissibleStates: ["stopped"] },
+    ],
+  },
+  {
+    // A still-active operation record retains the checkout; the release is the
+    // operator's own claim edit, and a closed lifecycle has none.
+    // see packages/engine/src/domains/workflow/cleanup.ts (REASON.refuseOperationActive)
+    code: "cleanup.refuse.operation-active",
+    family: "checkout-lifecycle",
+    sources: [CLEANUP_SOURCE],
+    recoveries: [
+      { producingState: "running", intent: "worktree.release-then-cleanup", admissibleStates: ["running"] },
+      { producingState: "paused", intent: "worktree.release-then-cleanup", admissibleStates: ["paused"] },
+      { producingState: "failed", intent: "worktree.release-then-cleanup", admissibleStates: ["running"] },
+      { producingState: "stopped", intent: "worktree.release-then-cleanup", admissibleStates: ["running"] },
+    ],
+  },
+  {
+    // see packages/engine/src/domains/workflow/cleanup.ts (REASON.refuseLockedWorktree)
+    code: "cleanup.refuse.locked-worktree",
+    family: "checkout-lifecycle",
+    sources: [CLEANUP_SOURCE, PROCESS_SOURCE],
+    recoveries: inEveryState("worktree.unlock-then-cleanup"),
+  },
+  {
+    // see packages/engine/src/domains/workflow/cleanup.ts (REASON.refuseDirtyWorktree)
+    code: "cleanup.refuse.dirty-worktree",
+    family: "checkout-lifecycle",
+    sources: [CLEANUP_SOURCE, PROCESS_SOURCE],
+    recoveries: inEveryState("worktree.commit-then-cleanup"),
+  },
+  {
+    // A cleanup blocked at apply time by repository state rather than by a
+    // planned decision.
     // see packages/commands/src/families/process.ts (cleanupRefused)
     code: "worktree.cleanup.refused",
     family: "checkout-lifecycle",
-    sources: ["packages/commands/src/families/process.ts"],
+    sources: [PROCESS_SOURCE],
     recoveries: inEveryState("worktree.cleanup"),
   },
   {
     // see packages/commands/src/families/process.ts (reviewSetupRollback)
     code: "prreview.setup.rollback-incomplete",
     family: "checkout-lifecycle",
-    sources: ["packages/commands/src/families/process.ts"],
+    sources: [PROCESS_SOURCE],
     recoveries: inEveryState("review.prepare"),
   },
 ];
@@ -141,7 +231,7 @@ export const REFUSAL_RECOVERIES: readonly RefusalRecoveryRegistration[] = [
 const BY_CODE: ReadonlyMap<string, RefusalRecoveryRegistration> =
   new Map(REFUSAL_RECOVERIES.map((registration) => [registration.code, registration]));
 
-/** The step a covered code's refusal takes, or nothing when the code is uncovered or the state unknown. */
+/** The step a covered code's refusal takes, or nothing when the code is uncovered or the state unregistered. */
 export function recoveryFor(code: string, producingState?: string): RecoveryStep | undefined {
   const registration = BY_CODE.get(code);
   if (registration === undefined) return undefined;
@@ -185,6 +275,19 @@ export function validateRefusalRecoveryRegistry(
       if (step.requires !== undefined && step.requires.length === 0) {
         problems.push(`${code}: step from "${step.producingState}" requires nothing; omit the field instead`);
       }
+      // Admissibility is the reachable outcome of the step, not the state the
+      // refusal was raised in.
+      if (states.includes(step.producingState) && intents.includes(step.intent)) {
+        const reachable = recoveryOutcome(step.intent, step.producingState);
+        if (reachable === undefined) {
+          problems.push(`${code}: intent "${step.intent}" is not admissible from "${step.producingState}"`);
+        } else if (!sameStates(reachable, step.admissibleStates)) {
+          problems.push(
+            `${code}: step from "${step.producingState}" declares ${formatStates(step.admissibleStates)} but "${step.intent}" ` +
+              `reaches ${formatStates(reachable)}; state admissibility is a transition, not a restatement`,
+          );
+        }
+      }
     }
     const duplicated = new Set(registration.recoveries.map((step) => step.producingState));
     if (duplicated.size !== registration.recoveries.length) {
@@ -192,4 +295,12 @@ export function validateRefusalRecoveryRegistry(
     }
   }
   return problems;
+}
+
+function sameStates(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((state) => right.includes(state));
+}
+
+function formatStates(states: readonly string[]): string {
+  return `{${[...states].sort().join(", ")}}`;
 }
