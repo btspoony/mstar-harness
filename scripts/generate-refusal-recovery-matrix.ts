@@ -25,7 +25,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ensureCollaborationAuthority, mutateExecutionWorkflow } from "../packages/engine/src/application/index.js";
 import { DatabaseSync } from "node:sqlite";
-import { initializeStore, storeDbPath, type ExecutionToken, type StoreContext } from "../packages/engine/src/kernel/index.js";
+import {
+  initializeStore, initializeStoreFixtureWithSchema, MIGRATIONS, storeDbPath, type ExecutionToken, type StoreContext,
+} from "../packages/engine/src/kernel/index.js";
 import { bindExecutionSession, createExecutionWorkflow, readExecutionState } from "../packages/engine/src/domains/workflow/index.js";
 import { REFUSAL_RECOVERIES, recoveryFor } from "../packages/engine/src/kernel/refusal-recovery.js";
 import { recoveryArgv } from "../packages/commands/src/refusal-recovery.js";
@@ -615,6 +617,33 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
         carrier, seen: carrier.code === "prreview.setup.rollback-incomplete",
         facts: { "<repo-root>": state.root, "<worktree-path>": worktree, "<commit>": head },
         cleared: () => existsSync(worktree) && existsSync(join(state.root, ".review-wt.prreview.json")),
+      };
+    },
+  },
+  "store.schema-unsupported": {
+    "store-schema": async (state) => {
+      // A real store published through the schema creator with one declared
+      // future migration: this build does not compile that version.
+      const futureHarness = join(state.root, "future-harness");
+      mkdirSync(futureHarness, { recursive: true });
+      const highest = Math.max(...MIGRATIONS.map((migration) => migration.version));
+      await initializeStoreFixtureWithSchema({ harnessDir: futureHarness }, [
+        ...MIGRATIONS,
+        { version: highest + 1, name: "fixture-future-build", sql: "create table fixture_future_build(marker text)" },
+      ]);
+      const carrier = cli(["status", "validate", "--harness", futureHarness], state.root);
+      // The repair preserves the refused store and initializes a fresh execution
+      // store in a fresh checkout of the same repository (its own .mstarc identity).
+      const freshRoot = join(state.scratch, "fresh-repo");
+      mkdirSync(freshRoot, { recursive: true });
+      git(["init", "-q", "-b", "main"], freshRoot);
+      writeFixtureRepoId(freshRoot);
+      const freshHarness = join(freshRoot, ".mstar");
+      mkdirSync(join(freshHarness, "plans"), { recursive: true });
+      return {
+        carrier, seen: carrier.code === "store.schema-unsupported",
+        facts: { "<harness>": freshHarness },
+        cleared: () => cli(["status", "validate", "--harness", freshHarness], state.root).status === "ok",
       };
     },
   },
