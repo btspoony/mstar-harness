@@ -190,10 +190,10 @@ interface ActiveSetSource {
   snapshotOf(entry: ActiveEntry): Record<string, unknown> | undefined
 }
 
-/** The registry rows of the execution authority's root document, validated
- * entry by entry (engine `validateWorkflowEntry` + duplicate rejection), so a
- * bad row is an error rather than a smaller active set (never a path outside
- * the harness). */
+/** see packages/engine/src/kernel/contracts.ts (validateWorkflowEntry) — the
+ * registry rows of the execution authority's root document, validated entry by
+ * entry with duplicate rejection, so a bad row is an error rather than a
+ * smaller active set (never a path outside the harness). */
 function activeEntriesOf(registry: readonly unknown[]): { entries: ActiveEntry[] } | { error: ActiveWorkflowSelection } {
   if (registry.length === 0) {
     return {
@@ -325,14 +325,15 @@ function planRowOf(view: ExecutionPlanView): Record<string, unknown> {
   return { ...(view.plan as Record<string, unknown>) }
 }
 
-/** One DB lifecycle's materialized state as the snapshot shape the gate
- * readers consume: the workflow header fields plus its plan rows. §2.2/§E
- * keeps `plans` and the merge lease OUT of the header (they are
- * `execution_plans` / `execution_integration_leases` rows), so BOTH are
- * re-joined here — the lease PRESENT only while a merge is claimed (a released
- * or never-claimed lease is the absent key), exactly as `workflowSnapshotOf`
- * does for the engine's own rules. A consumer that read the materialized
- * snapshot without it would treat a held merge reservation as unclaimed. */
+/** see docs/specs/architecture/store-authority.md § Execution lifecycle model
+ * — one DB lifecycle's materialized state in the shape the gate readers
+ * consume: the workflow header fields plus its plan rows. `plans` and the merge
+ * lease live OUTSIDE the header (they are `execution_plans` /
+ * `execution_integration_leases` rows), so BOTH are re-joined here — the lease
+ * PRESENT only while a merge is claimed (a released or never-claimed lease is
+ * the absent key), exactly as `workflowSnapshotOf` does for the engine's own
+ * rules. A consumer that read the materialized state without it would treat a
+ * held merge reservation as unclaimed. */
 function executionSnapshotOf(state: ExecutionState, workflowId: string): Record<string, unknown> | undefined {
   const workflow = state.workflows.find((candidate) => candidate.state.id === workflowId)
   if (workflow === undefined) return undefined

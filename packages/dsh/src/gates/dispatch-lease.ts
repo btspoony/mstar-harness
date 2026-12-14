@@ -1,7 +1,9 @@
 /**
- * The dispatch LEASE re-verify: before any writable implement dispatch, read
- * the ACTIVE execution authority and confirm the Assignment dispatches into
- * the plan row's OWN recorded scope (`worktree_path` / `working_branch`).
+ * see skills/mstar-branch-worktree/references/parallel-writable-pre-dispatch.md
+ * — the dispatch LEASE re-verify: every writable dispatch that resolves a plan
+ * id is read against the ACTIVE execution authority, and the session must
+ * dispatch into that plan row's OWN recorded scope (`worktree_path` /
+ * `working_branch`).
  *
  * Module boundary: one responsibility — the ADDITIVE dsh-only lease checks
  * (`lease.dispatch.*` codes). It emits violations for the caller to fold into
@@ -32,28 +34,32 @@ function leaseViolation(code: string, message: string, fix?: string): Validation
 /**
  * Lease gate — ADDITIVE beyond the opencode parity field set:
  * opencode's `validateDispatchAssignment` does NOT run lease checks at
- * dispatch, so every violation emitted here is dsh-only and clearly scoped:
- * the check fires ONLY for WRITABLE dispatches whose Assignment declares
- * `Execution mode: sdd` (the mode token — the round's seat selection never
- * decides the trigger) OR whose plan row is `InProgress`.
+ * dispatch, so every violation emitted here is dsh-only and clearly scoped.
+ * The trigger is the RESOLVED PLAN ID, not the execution mode: the seat
+ * selection never decides it, because every writable dispatch that names a
+ * plan row is checked.
  *
- * Contract (status-and-residuals.md § Pre-dispatch re-verify; v3
- * relocation —): before any
- * writable implement dispatch, read the ACTIVE execution authority's
- * lifecycle and its materialized snapshot, then confirm the session
- * dispatches into the row's own recorded scope — `worktree_path` and
+ * Contract (the ACTIVE execution authority is the only row-scope source): the
+ * authority and the selected row's materialized state are read before the
+ * scope comparison, and an authority that cannot be read, or a read that
+ * throws, is `lease.dispatch.unverifiable` — fail closed for every dispatch,
+ * not only an sdd round. Once a lifecycle is selected, the session must
+ * dispatch into the row's own recorded scope — `worktree_path` and
  * `working_branch` must match the Assignment; mismatch or an unrecorded scope
  * → STOP.
  *
- * Degrade-allow cases (no false positives): no harness dir, unresolvable plan
- * id, and non-SDD assignments whose plan row is absent or not InProgress.
- * Unverifiable states (an unreadable execution authority, a selection failure
- * — no active workflow — or a plan row not registered) are violations ONLY
- * for sdd dispatches (the lease state cannot be confirmed — the status gate
- * already guards the next write); unreadable docs never harden a soft
- * workflow. An unavailable authority is NOT a silent fail-open for sdd: the
- * row's recorded scope cannot be confirmed, so `lease.dispatch.unverifiable`
- * fires (advisory in warn, deny under hard).
+ * Degrade-allow cases (no false positives), exhaustive: no harness dir, a
+ * non-writable dispatch, an Assignment the core already refused, an
+ * unresolvable plan id, and — for NON-SDD dispatches only — three soft-row
+ * allowances: a selection error of exactly `workflow.selection.no-active`
+ * (nothing is active, so nothing is claimed), a plan row the ACTIVE lifecycle
+ * does not register, and a registered row that is not `InProgress`. Every
+ * other state is reported: an sdd dispatch answers `lease.dispatch.plan-not-found`
+ * for an unregistered row, and both modes answer `lease.dispatch.unverifiable`
+ * when the authority is unreadable or the selection fails for any other
+ * reason. An unavailable authority is never a silent fail-open: the row's
+ * recorded scope cannot be confirmed, so the violation fires (advisory in
+ * warn, deny under hard).
  * @param hint - the carrying session's selection hint: it decides WHICH
  *   active lifecycle's snapshot the lease is re-verified against, so a
  *   session that is not bound to the lifecycle holding the plan row stops

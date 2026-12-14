@@ -27,7 +27,8 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
 })
 
-/** One booted app on a fresh workspace root (no store written yet). */
+/** see packages/dsh/tests/harness.ts (bootApp) — one booted app on a fresh
+ * workspace root, with no store written yet. */
 async function appWithRoot(name: string): Promise<{ app: BootResult; harnessDir: string }> {
   const root = await mkdtemp(join(tmpdir(), `dsh-${name}-`))
   roots.push(root)
@@ -35,8 +36,9 @@ async function appWithRoot(name: string): Promise<{ app: BootResult; harnessDir:
   return { app, harnessDir: app.harnessDir }
 }
 
-/** Read once through the store so later reads do not hit the bun-test open flake
- * (the store's SHAPE, not the authority route, would decide the verdict). */
+/** see packages/dsh/tests/harness.ts (openStore) — read once through the store
+ * so later reads do not hit the bun-test open flake: the store's SHAPE, not the
+ * authority route, would decide the verdict. */
 async function sealStoreForReaders(harnessDir: string): Promise<void> {
   const handle = await openStore({ harnessDir }, 'read')
   handle.close()
@@ -61,8 +63,9 @@ describe('retired file-route selection refusals', () => {
       const source = await readExecutionWorkflowSource({ harnessDir })
       expect(source.kind).toBe('unavailable')
       if (source.kind !== 'unavailable') continue
-      // The retired bytes select nothing: the refusal names the supported
-      // bootstraps and states that the file route is gone.
+      // see docs/specs/architecture/store-authority.md § Bootstrap and
+      // pre-activation state — the retired bytes select nothing: the refusal
+      // names the supported bootstraps and states that the file route is gone.
       expect(source.code).toBe('store.not-initialized')
       expect(source.message).toContain('mstar store init')
       expect(source.message).toContain('mstar store init --discard-legacy')

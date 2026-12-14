@@ -1062,26 +1062,29 @@ function pathInside(root: string, candidate: string): boolean {
 }
 
 /**
- * The cached iteration-gate catalog row: `evaluatePhaseGate`
- * over the SELECTED workflow snapshot (compass v3.0.0 § Catalog selection
- * rule — the same selection the state section aggregates) + that snapshot's
- * OWN linked delivery compass, projected to the tool result shape
- * (`IterationGateView`). Computed per catalog build and reused within the
- * cache TTL (no disk I/O on the agent-loop hot path between refreshes).
+ * see docs/specs/architecture/store-authority.md § Dashboard view reads — the
+ * cached iteration-gate catalog row: `evaluatePhaseGate` over the SELECTED
+ * lifecycle's state (the same selection the state section aggregates) plus
+ * that lifecycle's OWN linked delivery compass, projected to the tool result
+ * shape (`IterationGateView`). Computed per catalog build and reused within
+ * the cache TTL (no disk I/O on the agent-loop hot path between refreshes).
  *
- * Returns undefined when the row cannot be built: no harness dir,
- * missing status.json, a selection error (v1 root / no snapshots / unbound
- * multi-active), no linked steering compass (`compass_ref` missing, outside
- * the harness, non-steering, or not this lifecycle's own), or an
- * unreadable/unparseable document (advisory degrade — the engine-status
- * catalog still appends; a later tool call can re-evaluate on demand with
- * explicit probes).
+ * Returns undefined when the row cannot be built. The live ACTIVE-store causes
+ * are: no resolved harness dir, no selection at all, a selection error (the
+ * authority's registry holds no active lifecycle, an entry fails
+ * `validateWorkflowEntry`, several lifecycles are active with nothing binding
+ * the session to one), no materialized state for the selection (the authority
+ * was unreadable, so the caller supplied none), no linked steering compass
+ * (`compass_ref` missing, outside the harness, non-steering, or not this
+ * lifecycle's own), or an unparseable document. Every one is an advisory
+ * degrade: the engine-status catalog still appends, and a later tool call can
+ * re-probe on demand.
  * @param harnessDir - the resolved `{HARNESS_DIR}` (null when none found).
  * @param selection - the ONE read-path selection for this build.
- * @param authoritySnapshot - §5 (plan S4) the selected lifecycle's state as the
- *   execution authority materialized it: present exactly on the `execution`
- *   route, where the retired snapshot file is not opened and no `status.json`
- *   needs to exist.
+ * @param authoritySnapshot - the selected lifecycle's own materialized state
+ *   as the ACTIVE execution authority answered it (header fields, plan rows,
+ *   merge lease); absent when the selection is an error or the authority could
+ *   not be read. No coordination document is opened to build the row.
  */
 function iterationGateSource(
   harnessDir: string | null,
