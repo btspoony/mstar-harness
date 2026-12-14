@@ -1715,6 +1715,7 @@ describe("workflow navigation enumeration", () => {
           expect(envelope).toMatchObject({ code: "workflow.cleanup-not-terminal" });
           expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "close"]);
           // A non-terminal header still owes the close itself: no outcome is restated.
+          // see packages/engine/src/application/execution-workflow.ts (residueRepair)
           expect(envelope.next?.[0]).not.toContain("--outcome");
         },
       },
