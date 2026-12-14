@@ -23,21 +23,14 @@ import { matrixCases, undrivenRows } from "./generate-refusal-recovery-matrix";
 const REPO_ROOT = resolve(import.meta.dir, "..");
 
 /**
- * The declared covered surface (the owner-approved narrow r2 slice): the four
- * cleanup decision reasons the matrix drives, and the five fixture-backed
- * delivery violations. Each entry names the source that raises it; the gate
- * verifies every declared code still appears there, so a source drift fails.
+ * The declared covered surface is derived from the real producers: every
+ * `cleanup.refuse.*` decision reason in cleanup.ts's REASON table, and every
+ * `worktree.delivery.*` refusal code raised by delivery-check.ts. A newly added
+ * source code that is not registered fails the gate; there is no manual list.
  */
-const DECLARED_SURFACE: readonly Readonly<{ code: string; file: string }>[] = [
-  { code: "cleanup.refuse.protective-path", file: "packages/engine/src/domains/workflow/cleanup.ts" },
-  { code: "cleanup.refuse.operation-active", file: "packages/engine/src/domains/workflow/cleanup.ts" },
-  { code: "cleanup.refuse.locked-worktree", file: "packages/engine/src/domains/workflow/cleanup.ts" },
-  { code: "cleanup.refuse.dirty-worktree", file: "packages/engine/src/domains/workflow/cleanup.ts" },
-  { code: "worktree.delivery.failed", file: "packages/engine/src/domains/workflow/delivery-check.ts" },
-  { code: "worktree.delivery.head-invalid", file: "packages/engine/src/domains/workflow/delivery-check.ts" },
-  { code: "worktree.delivery.repo-invalid", file: "packages/engine/src/domains/workflow/delivery-check.ts" },
-  { code: "worktree.delivery.test-command-invalid", file: "packages/engine/src/domains/workflow/delivery-check.ts" },
-  { code: "worktree.delivery.timeout", file: "packages/engine/src/domains/workflow/delivery-check.ts" },
+const DECLARED_SOURCE_PATTERNS: readonly Readonly<{ file: string; pattern: RegExp }>[] = [
+  { file: "packages/engine/src/domains/workflow/cleanup.ts", pattern: /"(cleanup\.refuse\.[a-z-]+)"/g },
+  { file: "packages/engine/src/domains/workflow/delivery-check.ts", pattern: /"(worktree\.delivery\.[a-z-]+)"/g },
 ];
 
 export type RecoveryFinding = Readonly<{
@@ -47,13 +40,16 @@ export type RecoveryFinding = Readonly<{
   correction: string;
 }>;
 
-/** Every declared covered code, verified against the source that raises it. */
+/** Every refusal/decision code the real producers raise (derived from source, never pinned). */
 export function declaredCoveredCodes(read: (file: string) => string = (file) => readFileSync(resolve(REPO_ROOT, file), "utf8")): readonly string[] {
-  const codes: string[] = [];
-  for (const entry of DECLARED_SURFACE) {
-    if (read(entry.file).includes(`"${entry.code}"`)) codes.push(entry.code);
+  const codes = new Set<string>();
+  for (const source of DECLARED_SOURCE_PATTERNS) {
+    const text = read(source.file);
+    for (const match of text.matchAll(source.pattern)) {
+      if (match[1] !== undefined) codes.add(match[1]);
+    }
   }
-  return codes.sort();
+  return [...codes].sort();
 }
 
 export type GateInputs = Readonly<{
