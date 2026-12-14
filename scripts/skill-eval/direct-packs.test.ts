@@ -47,6 +47,13 @@ describe("shipped direct-entry registry", () => {
     expect(result.violations.map((violation) => `${violation.code}: ${violation.message}`)).toEqual([]);
   });
 
+  test("shipped amazing-wish and orche still pass the task-pack gate", () => {
+    const corpus = readShippedPackCorpus(SKILLS_ROOT);
+    expect(lintTaskPacks(corpus)).toEqual({ ok: true, violations: [] });
+    const inventoryRows = rows.map((row) => `${row.form}:${row.name}=${row.closure}`);
+    expect(inventoryRows).toEqual(expect.arrayContaining(["command:amazing-wish=pack", "skill:orche=pack"]));
+  });
+
   test("the shipped skill graph is acyclic", () => {
     const corpus = readShippedPackCorpus(SKILLS_ROOT);
     const result = lintShippedSkillGraph(corpus.skills, corpus.commands);

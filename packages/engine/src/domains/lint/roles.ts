@@ -538,7 +538,7 @@ export function lintLoadOrder(skillTexts: Record<string, string>, registeredPack
       continue;
     }
  // Bounded-boot exception: the registered standalone task pack only. It
- // needs the explicit marker, a matching `skill=mstar-wish` closure, an
+ // needs the explicit marker, a matching self-naming `skill=<name>` closure, an
  // excluded core and a verifiable stop-and-handoff; naming an excluded
  // skill outside `excluded=` contradicts that handoff.
  // see skills/mstar-harness-core/references/entry-contract.md
