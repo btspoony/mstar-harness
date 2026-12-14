@@ -1947,12 +1947,13 @@ export type LintProfile = "generic" | "mstar";
 export type LintProfileOptions = {
   profile?: LintProfile;
   baseline?: VersionPinBaseline;
-  /** The checkout root a baseline row's repo-relative spelling resolves against. */
+  /** see scripts/version-pin-baseline.json - the root a row's spelling resolves against. */
   checkoutRoot?: string;
-  /** This document's repo-relative spelling, when the caller already holds it. */
+  /** see scripts/version-pin-baseline.json - this document's repo-relative spelling. */
   repoPath?: string;
-  /** The resolved archived-ADR directory, repo-relative, so a `.mstarc` `adr_dir`
-   * that is not `docs/adr` still classifies its frozen history as `archived-adr`. */
+  /** see docs/specs/architecture/document-corpus.md - the resolved archived-ADR
+   * directory, so a `.mstarc` `adr_dir` naming another directory still classifies
+   * its frozen history as `archived-adr`. */
   archivedPrefix?: string;
 };
 
@@ -2229,8 +2230,8 @@ export function lintSpecsTree(dir: string, options: LintProfileOptions = {}): Ga
     for (const found of checked.violations) {
       violations.push({ ...found, file: doc.rel, message: `${doc.rel}: ${found.message}` });
     }
-    // why: an exempt document stays readable and the run says why - a silent
-    // skip would read as "no claim found".
+    // see packages/engine/src/domains/lint/version-pin.ts - an exempt document stays readable,
+    // and the run says why; a silent skip would read as "no claim found".
     for (const notice of checked.exemptions ?? []) {
       exempted.push({ file: doc.rel, line: notice.line, message: notice.message });
     }
@@ -2316,7 +2317,7 @@ export type AdrLintFailure = {
     | "lint.version-pin-baseline-stale";
   message: string;
   recovery: string;
-  /** 1-based line of a line-level failure; a whole-record failure carries none. */
+  /** see packages/engine/src/domains/lint/lint.ts `AdrLintFailure` - a line-level failure's line. */
   line?: number;
 };
 
@@ -2677,8 +2678,8 @@ export function lintAdrTree(dir: string, options: LintProfileOptions = {}): AdrL
         if (!recordEntry.isFile() || !isAdrRecordPath(rel(join(classDir, recordEntry.name)))) continue;
         result.records++;
         const path = join(classDir, recordEntry.name);
-        // why: an exemption is reported, never listed as a live pin - the
-        // record stays readable and the run says why it was not judged.
+        // see packages/engine/src/domains/lint/version-pin.ts - an exemption is reported, never listed
+        // as a live pin: the record stays readable and the run says why.
         const relPath = rel(path);
         checkAdrRecord(
           path,

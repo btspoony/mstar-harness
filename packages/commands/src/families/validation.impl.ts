@@ -646,8 +646,8 @@ function lintDocLayer(
   profile: LintProfile,
   /** see packages/commands/src/families/validation.ts `lintDocLayer` — the checkout a message's display path is relative to, so both profiles spell a document the same way. */
   displayRoot: string,
-  /** The explicit legacy version-pin set, the checkout its rows resolve against,
-   * and the archived-history prefix a `.mstarc` `adr_dir` implies. */
+  /** see scripts/version-pin-baseline.json - the legacy set, its checkout root, and the
+   * archived-history prefix a `.mstarc` `adr_dir` implies. */
   versionPins: { baseline: VersionPinBaseline; checkoutRoot: string; archivedPrefix?: string },
   ratchet?: { readonly root: string; readonly key: (file: string) => string; readonly keys: () => Iterable<string>; readonly file: (file: string) => boolean; readonly under: (dir: string) => boolean },
 ): DocRow[] | undefined {
@@ -685,9 +685,8 @@ function lintDocLayer(
   // usage refusal is not bypassed by an untouched file.
   const namedUntouched = !isDir && ratchet !== undefined && !ratchet.file(target);
   if (type === "specs") {
-    // why: `target` is the absolute path the caller named, so the baseline's
-    // repo-relative rows are compared against the checkout-relative spelling —
-    // without it a grandfathered claim in a named file would refuse.
+    // see scripts/version-pin-baseline.json - `target` is absolute, so the row is compared
+    // against the canonical checkout-relative spelling; without it a legacy claim refuses.
     const gate = lintSpecsDoc(readFileSync(target, "utf8"), target, {
       profile,
       baseline: versionPins.baseline,

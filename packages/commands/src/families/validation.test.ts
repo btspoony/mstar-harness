@@ -1285,16 +1285,16 @@ describe("lint --type markdown", () => {
       "docs/specs/architecture/store.md": pinned,
       "scripts/version-pin-baseline.json": baseline,
     }, async (dir) => {
-      // The file form is the one the CLI resolves against the invocation cwd.
+      // see packages/commands/src/families/validation.ts `lintDocLayer` - file form first.
       const named = await runLintInRepo(dir, { target: "docs/specs/architecture/store.md", type: "specs" });
       expect(named).toMatchObject({ status: "ok", exitCode: 0 });
       expect(JSON.stringify(named)).toContain("version-pin-migration");
-      // The tree form groups the same finding onto the document's own row.
+      // see packages/commands/src/families/validation.ts `lintDocLayer` - then the tree form.
       const tree = await runLintInRepo(dir, { target: "docs/specs", type: "specs" });
       expect(tree).toMatchObject({ status: "ok", exitCode: 0 });
       expect(JSON.stringify(tree)).toContain("version-pin-migration");
 
-      // A claim the set does not record is new in both forms.
+      // see scripts/version-pin-baseline.json - an unrecorded claim is new in both forms.
       writeFileSync(join(dir, "docs/specs/architecture/store.md"), `${pinned}Then \`other-core = "1.2"\`.\n`);
       for (const target of ["docs/specs/architecture/store.md", "docs/specs"]) {
         const refused = await runLintInRepo(dir, { target, type: "specs" });
@@ -1312,7 +1312,7 @@ describe("lint --type markdown", () => {
     await withRepo({
       "docs/adr/archived/architecture/2026-01-01-old.md": archived('nsh-core = "0.8"'),
     }, async (dir) => {
-      // Invoked from a subdirectory, with a relative non-root target.
+      // see packages/commands/src/families/validation.ts `lintDocLayer` - a subdirectory invocation.
       const fromSubdir = await runLintInRepo(join(dir, "docs"), { target: ".", type: "markdown" });
       expect(fromSubdir).toMatchObject({ status: "ok", exitCode: 0 });
       expect(JSON.stringify(fromSubdir)).toContain("version-pin-exempt: archived-adr");
@@ -1324,11 +1324,11 @@ describe("lint --type markdown", () => {
       const renamed = await runLintInRepo(dir, { target: ".", type: "markdown" });
       expect(renamed).toMatchObject({ status: "ok", exitCode: 0 });
       expect(JSON.stringify(renamed)).toContain("version-pin-exempt: archived-adr");
-      // A live record in the same renamed tree is still refused.
+      // see packages/engine/src/domains/lint/version-pin.ts - a live record in the renamed tree is refused.
       const live = join(dir, "governance/decisions/implemented/architecture");
       mkdirSync(live, { recursive: true });
       writeFileSync(join(live, "2026-01-02-live.md"), `${ADR}\nHeld at \`live-core = "2.3"\`.\n`);
-      // The markdown arm selects tracked sources, so the fixture is staged.
+      // see packages/engine/src/domains/lint/markdown-links.ts - the arm selects tracked sources.
       execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
       const refused = await runLintInRepo(dir, { target: ".", type: "markdown" });
       expect(refused.status).toBe("refused");
@@ -1351,15 +1351,15 @@ describe("lint --type markdown", () => {
       "docs/specs/architecture/other.md": SPEC,
       "scripts/version-pin-baseline.json": `${JSON.stringify(baseline, null, 2)}\n`,
     }, async (dir) => {
-      // `other.md` is read by the tree target and no longer holds `4.x`, so its row
-      // is stale; `store.md` still backs its row and stays a migration notice.
+      // see packages/engine/src/domains/lint/version-pin.ts - `other.md` lost its claim, so its
+      // row is stale; `store.md` still backs its row and stays a migration notice.
       const tree = await runLintInRepo(dir, { target: "docs/specs", type: "specs" });
       expect(tree.status).toBe("refused");
       expect(JSON.stringify(tree.details)).toContain("lint.version-pin-baseline-stale");
       expect(JSON.stringify(tree.details)).toContain("other.md");
       expect(JSON.stringify(tree.details)).not.toContain('"nsh-core = \\"0.8\\"" - the claim was migrated');
 
-      // Naming only the backing document leaves the sibling's dead row unjudged.
+      // see scripts/version-pin-baseline.json - naming only the backing document leaves the sibling unjudged.
       const scoped = await runLintInRepo(dir, { target: "docs/specs/architecture/store.md", type: "specs" });
       expect(scoped).toMatchObject({ status: "ok", exitCode: 0 });
       expect(JSON.stringify(scoped)).toContain("version-pin-migration");

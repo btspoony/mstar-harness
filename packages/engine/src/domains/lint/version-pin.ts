@@ -51,33 +51,32 @@ export type VersionPinBaselineEntry = { file: string; line: number; claim: strin
 export type VersionPinBaseline = readonly VersionPinBaselineEntry[];
 
 export type VersionPinFinding = {
-  /** 1-based line in the document the caller scanned. */
+  /** see scripts/version-pin-baseline.json - 1-based line in the scanned document. */
   line: number;
-  /** The matched text, trimmed. */
+  /** see skills/mstar-doc-corpus/references/specs.md - the matched text, trimmed. */
   claim: string;
   category: VersionPinCategory;
-  /** Where the value actually lives, so the recovery names a machine source. */
+  /** see skills/mstar-doc-corpus/SKILL.md - where the value lives, so the recovery names it. */
   preferredSource: string;
   exemption: VersionPinExemption;
-  /** `true` when the baseline records this claim: reported as migration, never failed. */
+  /** see scripts/version-pin-baseline.json - recorded there: migration, never a failure. */
   legacy: boolean;
 };
 
 export type VersionPinContext = {
-  /** Document path the caller already holds: a repo- or tree-relative spelling with `/` separators. */
+  /** see skills/mstar-conventions/SKILL.md - the caller's repo- or tree-relative spelling. */
   path?: string;
-  /** The ADR bucket a tree walk already resolved; `true` for `archived`. */
+  /** see skills/mstar-doc-corpus/references/adr.md - the bucket a walk already resolved. */
   archivedAdr?: boolean;
-  /** The resolved archived-ADR directory as a repo-relative prefix (`.mstarc` may
-   * name any directory), so a consumer's `adr_dir` is honoured without re-deriving
-   * the tree from a path shape. */
+  /** see docs/specs/architecture/document-corpus.md - the resolved archived-ADR
+   * directory as a repo-relative prefix, so a `.mstarc` `adr_dir` naming any
+   * directory still classifies its frozen history. */
   archivedPrefix?: string;
-  /** The explicit legacy set; absent means every unexempted claim is new and fails. */
+  /** see scripts/version-pin-baseline.json - absent means every claim is new. */
   baseline?: VersionPinBaseline;
 };
 
-/** Whether `path` sits inside the archived-history directory: the prefix a caller
- * resolved, or the conventional `<something>adr/archived/` segment. */
+/** see skills/mstar-doc-corpus/references/adr.md - archived history, by resolved prefix or the conventional segment. */
 function isArchivedAdrPath(path: string | undefined, prefix: string | undefined, archivedAdr: boolean | undefined): boolean {
   if (archivedAdr === true) return true;
   if (path === undefined) return false;
@@ -91,42 +90,40 @@ function isArchivedAdrPath(path: string | undefined, prefix: string | undefined,
 type Rule = {
   category: VersionPinCategory;
   re: RegExp;
-  /** The name the claim is about (package or runtime), for the machine-source hint. */
+  /** see skills/mstar-doc-corpus/SKILL.md - the package or runtime the claim names. */
   name?: (match: RegExpExecArray) => string | undefined;
 };
 
-/** Ordered by span: an earlier rule wins the span it matched, so a named pair
- * reports the whole `name: "spec"` claim instead of a bare version inside it. */
+/** see skills/mstar-doc-corpus/SKILL.md - ordered by span, so an earlier rule wins the span it matched. */
 const RULES: readonly Rule[] = [
-  // `nsh-core = "0.8"` / `"cordis": "4.2.0"` — a quoted exact value next to the name it pins.
+  // see skills/mstar-doc-corpus/SKILL.md - a quoted exact value next to the name it pins.
   { category: "exact-pin", re: new RegExp(String.raw`["']?([@A-Za-z][\w./-]*)["']?\s*(?:=|:)\s*["'](v?\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.]+)?)["']`, "g"), name: (match) => match[1] },
-  // `"cordis": "^4.2.0"` / `"@scope/pkg": "~2.1"` — a quoted range spec next to the name it pins.
+  // see skills/mstar-doc-corpus/SKILL.md - a quoted range spec next to the name it pins.
   { category: "range", re: /["']?([@A-Za-z][\w./-]*)["']?\s*(?:=|:)\s*["'][\^~]=?\s?(v?\d+\.\d+(?:\.\d+)*)["']/g, name: (match) => match[1] },
-  // `bun@1.4.0` / `@scope/pkg@0.2.0` — a registry-style pin.
+  // see skills/mstar-doc-corpus/SKILL.md - a registry-style pin.
   { category: "exact-pin", re: new RegExp(String.raw`(?<![\w.@])([@A-Za-z][\w./-]*)@(v?\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.]+)?)(?![\w]|\.\d)`, "g"), name: (match) => match[1] },
-  // `^4.2.0` / `~4.2.0` / `` `^0.3.0-rc.1` `` — a caret or tilde range around a full version.
+  // see skills/mstar-doc-corpus/SKILL.md - a caret or tilde range around a full version.
   { category: "range", re: new RegExp(String.raw`(?<![\w.])[\^~]=? ?(v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)(?![\w]|\.\d)`, "g") },
-  // `4.x` / `6.0.*` / `18.x` — a cohort claim that names a release line, not a value.
+  // see skills/mstar-doc-corpus/SKILL.md - a cohort claim naming a release line, not a value.
   { category: "cohort", re: /(?<![\w.])(?:v?\d+(?:\.\d+)*\.(?:x|\*))(?![\w.])/gi },
-  // `Node >=24.18.0` / `bun 1.2.17` — a toolchain floor.
+  // see skills/mstar-doc-corpus/SKILL.md - a toolchain floor, whose owner is that runtime's manifest.
   { category: "toolchain-floor", re: /\b(node(?:\.js)?|bun|npm|pnpm|yarn|deno|python3?|rustc|rust|cargo|go)\s*(?:>=|<=|>|<|=>|at least)?\s*(v?\d+\.\d+(?:\.\d+)?)(?![\w]|\.\d)/gi, name: (match) => match[1] },
-  // `v2.0.5` / `2.0.5` — a resolved patch version with no name attached at all.
-  // The trailing guard allows sentence punctuation but not a fourth component.
+  // see skills/mstar-doc-corpus/SKILL.md - a resolved patch with no name attached at all;
+  // the trailing guard allows sentence punctuation but not a fourth component.
   { category: "resolved-patch", re: /(?<![\w./-])v?\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?(?![\w]|\.\d)/g },
 ];
 
-/** JS runtimes whose floor lives in `package.json#engines`; every other runtime
- * has its own manifest branch above, so no Python/Go/Rust name is repeated here. */
+/** see skills/mstar-doc-corpus/SKILL.md - the JS runtimes whose floor lives in `package.json#engines`. */
 const TOOLCHAINS = /^(?:node|nodejs|bun|npm|pnpm|yarn|deno)$/i;
 const RUST_TOOLCHAINS = /^(?:rustc|rust|cargo)$/i;
 const GO_TOOLCHAINS = /^go$/i;
 const PYTHON_TOOLCHAINS = /^python3?$/i;
 
-/** The manifest that owns a value of this shape — never a copy of the value itself.
+/** see skills/mstar-doc-corpus/SKILL.md - each runtime names its own manifest, never a copied value.
  *
- * A runtime names its own owner: a Rust toolchain lives in `rust-toolchain.toml`
- * (or `Cargo.toml#rust-version`), Go in `go.mod`, Python in `pyproject.toml`, and
- * only the JS runtimes answer to `package.json#engines`. */
+ * A Rust toolchain lives in `rust-toolchain.toml` (or `Cargo.toml#rust-version`),
+ * Go in `go.mod`, Python in `pyproject.toml`, and only the JS runtimes answer to
+ * `package.json#engines`. */
 function preferredSource(category: VersionPinCategory, name: string | undefined): string {
   if (name !== undefined && RUST_TOOLCHAINS.test(name)) return "rust-toolchain.toml (or Cargo.toml#rust-version)";
   if (name !== undefined && GO_TOOLCHAINS.test(name)) return "go.mod";
@@ -136,32 +133,25 @@ function preferredSource(category: VersionPinCategory, name: string | undefined)
   return `the manifest that declares ${name} (package.json / bun.lock)`;
 }
 
-/**
- * A standard body's own designation immediately before a number — `WCAG 2.x`,
- * `IEEE 802.11.x`, `RFC 9110 10.1.5`. Uppercase only (a lowercase `en`/`iso` in
- * running text is a word, not a standard code), and only for the two categories
- * whose shape a designation can take: a cohort line and a bare resolved patch.
- */
+/** see skills/mstar-doc-corpus/SKILL.md - a standard's own designation before a number, uppercase only. */
 const NON_CLAIM_DESIGNATION = /\b(?:WCAG|RFC|ISO|IEC|IEEE|ANSI|EN|NIST|W3C)\s+$/;
 
-/** A manually numbered section heading's own number: `## 1.5.5 <title>`. */
+/** see skills/mstar-doc-corpus/SKILL.md - a manually numbered section heading's own number. */
 const HEADING_SECTION_NUMBER = /^\d+\.\d+\.\d+$/;
 
-/** A YAML frontmatter `version:` declaration line — the document's own schema
- * version, the field `mstar-design-md` requires. */
+/** see skills/mstar-design-md/references/design-md-spec.md - the document's own schema
+ * `version:` declaration line. */
 const FRONTMATTER_VERSION_LINE = /^\s*version\s*:\s*["']?[^"']*["']?\s*$/;
 
-/** Whether the span `[from, to)` on `line` is a number rather than a claim.
+/** see skills/mstar-doc-corpus/SKILL.md - the four deliberate non-claim contexts.
  *
- * Three deliberate exceptions, each narrowed to the shape it was added for:
- * - `§`-introduced section/clause references (`§1.2.5`, `RFC 9110 §10.1.5`);
- * - a standard designation in front of a cohort line or a bare resolved patch;
- * - a manually numbered heading's leading bare `d.d.d` number (`## 1.5.5 …`).
- * Plus the document's own schema `version` field, which only an actual
- * frontmatter declaration line can claim. Ordinary prose (`Supported Node
- * version: 24.18.0`, `nsh-core version = "0.8"`, a `| version | … |` table row)
- * is still a pin — a skipped span never suppresses the line's other claims.
- */
+ * Each is narrowed to the shape it was added for: a `§`-introduced section or
+ * clause reference; a standard designation in front of a cohort line or a bare
+ * resolved patch; a manually numbered heading's leading bare `d.d.d` number; and
+ * the document's own schema `version` field, which only an actual frontmatter
+ * declaration line can claim. Ordinary prose (`Supported Node version: 24.18.0`,
+ * `nsh-core version = "0.8"`, a `| version | … |` table row) is still a pin, and a
+ * skipped span never suppresses the line's other claims. */
 function isNonClaimContext(line: string, from: number, to: number, category: VersionPinCategory, inFrontmatter: boolean): boolean {
   const before = line.slice(0, from);
   if (/\u00a7\s*$/.test(before)) return true;
@@ -281,9 +271,8 @@ export function scanVersionPins(text: string, context: VersionPinContext = {}): 
   const findings: VersionPinFinding[] = [];
   let fence: { char: string; length: number } | null = null;
   let observedEnvironment = false;
-  // A leading `---` block is the document's own frontmatter; its `version:` line is
-  // a schema declaration, not a dependency claim. Tracked here, in the loop that
-  // already walks the text, so no second pass is added.
+  // see skills/mstar-design-md/references/design-md-spec.md - a leading `---` block is the
+  // document's own frontmatter, tracked in this walk so no second pass is added.
   let frontmatterDelimiterSeen = false;
   let inFrontmatter = false;
 
@@ -310,10 +299,8 @@ export function scanVersionPins(text: string, context: VersionPinContext = {}): 
 
     if (line.includes(VERSION_PIN_OBSERVED_ENVIRONMENT_MARKER)) observedEnvironment = true;
 
-    // One line can carry several claims (`bun@1.4.0` inside `Node >=24.18.0` text);
-    // a later rule never re-reports a span an earlier rule already claimed, and a
-    // non-claim context (a section reference, a standard name, a numbered heading,
-    // the document's own schema version) never becomes a claim at all.
+    // see skills/mstar-doc-corpus/SKILL.md - one line can carry several claims; a later rule
+    // never re-reports a claimed span, and a non-claim context never becomes one.
     const taken: Array<{ from: number; to: number }> = [];
     const lineFindings: Array<{ from: number; finding: VersionPinFinding }> = [];
     for (const rule of RULES) {
@@ -337,7 +324,7 @@ export function scanVersionPins(text: string, context: VersionPinContext = {}): 
         });
       }
     }
-    // Position order, as an editor reads the line, not claim-text order.
+    // see skills/mstar-doc-corpus/SKILL.md - position order, as an editor reads the line.
     findings.push(...lineFindings.sort((a, b) => a.from - b.from).map(({ finding }) => finding));
   }
 

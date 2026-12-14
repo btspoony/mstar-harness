@@ -3257,8 +3257,7 @@ describe("lintSpecsDoc", () => {
     expect(stale.violations[0]!.message).toContain("Node >=24.18.0");
     expect(stale.violations[0]!.fix).toContain("delete that row");
 
-    // The sibling's row is not this document's staleness, even though x.md reads
-    // its own baseline: only rows naming THIS file are judged.
+    // see scripts/version-pin-baseline.json - only rows naming THIS file are judged.
     expect(JSON.stringify(stale.violations)).not.toContain("other.md");
   });
 });

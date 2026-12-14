@@ -48,9 +48,9 @@ export type AdrFailure = {
 export type AdrCheckResult = {
   records: number;
   failures: AdrFailure[];
-  /** Legacy version-pin claims the baseline records: counted as migration, never failures. */
+  /** see scripts/version-pin-baseline.json - rows counted as migration, never failures. */
   migrations: number;
-  /** Exempt version-pin claims (`archived-adr`, `observed-environment`): reported, never silent. */
+  /** see packages/engine/src/domains/lint/version-pin.ts - exemption notices, reported not dropped. */
   exemptions: number;
 };
 
