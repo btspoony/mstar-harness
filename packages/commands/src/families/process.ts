@@ -10,6 +10,7 @@ import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, CommandRequirement, InvocationContext } from "../types.js";
 import { refusalEnvelope } from "../envelope.js";
+import { recoveryArgv } from "../refusal-recovery.js";
 import type { ProcessResult } from "../effects/process.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
 import { executeReviewVerb } from "./pr-review.impl.js";
@@ -106,7 +107,10 @@ export function failure(id: string, error: unknown, context?: InvocationContext)
           // see packages/commands/src/refusal-recovery.ts (renderRecovery)
           : id === "worktree.cleanup"
             ? "Correct the reported ownership, merge-evidence, checkout, or worktree-state blocker before cleanup. Run mstar worktree cleanup --workflow <workflow-id>."
-            : `Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar review prepare --path <worktree-path> --branch <branch>.`});
+            : `Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar review prepare --path <worktree-path> --branch <branch>.`,
+        ...(code === "prreview.setup.rollback-incomplete" && details !== undefined
+          ? { next: (recoveryArgv(code, details) ?? []).map((one) => [...one]) }
+          : {})});
 }
 
 /** A child launch only ever reads the origin its lead published; it never mints
@@ -436,7 +440,7 @@ async function rollbackReviewCheckout(invocation: InvocationContext, repoRoot: s
  * with the exact step that removes it.
  * see packages/commands/src/families/process.ts (setupReviewWorktree)
  */
-async function reviewSetupRollback(invocation: InvocationContext, error: unknown, created: { repoRoot: string; worktreePath: string; createdWorktree: boolean; createdHead: string; branch: string; branchPreExisting: boolean }): Promise<unknown> {
+async function reviewSetupRollback(invocation: InvocationContext, error: unknown, created: { repoRoot: string; worktreePath: string; createdWorktree: boolean; createdHead: string; branch: string; branchPreExisting: boolean; resume?: Readonly<Record<string, string>> }): Promise<unknown> {
   if (!created.createdWorktree) return error;
   const residual: string[] = [];
   const rollbackCancelled = (cancellation: unknown): unknown => {
@@ -463,7 +467,11 @@ async function reviewSetupRollback(invocation: InvocationContext, error: unknown
     return rollbackCancelled(rollbackError);
   }
   if (residual.length === 0) return error;
-  return Object.assign(new Error(`${errorText(error)} ${residual.join("; ")}`), { code: "prreview.setup.rollback-incomplete", cause: error });
+  return Object.assign(new Error(`${errorText(error)} ${residual.join("; ")}`), {
+    code: "prreview.setup.rollback-incomplete",
+    cause: error,
+    details: { repo_root: created.repoRoot, worktree_path: created.worktreePath, ...(created.resume ?? {}) },
+  });
 }
 async function setupReviewWorktree(input: ReviewPrepareInput, invocation: InvocationContext, command: ReviewCommand): Promise<CommandEnvelope> {
   const refused = (code: string, message: string, details?: Record<string, unknown>): CommandEnvelope<never> =>
@@ -666,7 +674,11 @@ async function setupReviewWorktree(input: ReviewPrepareInput, invocation: Invoca
     throw error;
   }
   } catch (error) {
-    throw await reviewSetupRollback(invocation, error, { repoRoot, worktreePath, createdWorktree, createdHead, branch: mode === "pr" ? reviewBranch : "", branchPreExisting: existing.has(reviewBranch) });
+    throw await reviewSetupRollback(invocation, error, {
+      repoRoot, worktreePath, createdWorktree, createdHead,
+      branch: mode === "pr" ? reviewBranch : "", branchPreExisting: existing.has(reviewBranch),
+      resume: mode === "pr" ? { pr: String(input.pr) } : mode === "branch" ? { branch: String(input.branch) } : { commit: String(input.commit) },
+    });
   }
 }
 

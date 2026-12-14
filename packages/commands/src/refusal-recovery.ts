@@ -466,7 +466,9 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
       ? ["--commit", details.commit]
       : typeof details?.branch === "string" && details.branch !== ""
         ? ["--branch", details.branch]
-        : ["--commit", "<commit>"];
+        : typeof details?.pr === "string" && details.pr !== ""
+          ? ["--pr", details.pr]
+          : ["--commit", "<commit>"];
     return {
       argv: [
         ["git", "-C", root, "worktree", "unlock", worktree],
