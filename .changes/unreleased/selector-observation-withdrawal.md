@@ -1,6 +1,6 @@
 ---
 category: Added
-packages: root, commands
+packages: root, engine, commands
 ---
 
 - **Explicit selector-observation withdrawal.** A checkout that recorded `collaboration-selector-observation.json` kept refusing `collaboration.stale-binding` after its canonical origin stopped publishing `refs/heads/mstar-collaboration-authority`, with no supported way out. The CLI-only `mstar store collaboration withdraw --harness <abs> --operator <name> --reason <text> --out <abs-receipt>` now clears it: a live lookup must prove the origin reachable and the ref absent, the observation must belong to this repository, and the create-only receipt is published BEFORE the first removal, so the evidence outlives the files it names. A still-published selector, an unreachable origin, a foreign observation, a malformed binding and a cache with any unsettled outbox intent all refuse `collaboration.withdrawal-refused` and remove nothing; a v3 remote binding is retired only behind a proven zero-intent cache, and a v2 binding is retained.
