@@ -1,6 +1,6 @@
 ---
 name: mstar-design-system
-description: "Use for prototype-to-fixture handoff, independent visual goal verification, or aligning an implementation to a design baseline. Not for general ideation or DESIGN.md authoring (mstar-design-md)."
+description: "Use for prototype-to-fixture handoff or aligning an implementation to a design baseline. Independent visual judgment belongs to mstar-verification; DESIGN.md authoring belongs to mstar-design-md."
 ---
 
 ## Load Order
@@ -16,11 +16,12 @@ On conflict, `mstar-harness-core` wins; on a design-contract question, `mstar-de
 
 ## Scope
 
-Choose the task, not the role title. For **prototype handoff**, use `references/prototype-handoff.md` and return source, decisions, test inputs and gaps. For **read-only visual judgment**, use `references/visual-verification.md` and return the two comparisons. Neither route promotes a candidate or runs the convergence workflow below. The remaining workflow, rules and evidence apply to **implementation convergence** against an established authority.
+Choose the task, not the role title. For **prototype handoff**, use `references/prototype-handoff.md` and return source, decisions, test inputs and gaps; that route does not run the convergence workflow below. The remaining workflow, rules and evidence apply to **implementation convergence** against an established authority.
 
 | Out of scope | Where it belongs |
 |--------------|------------------|
 | Inventing the experience itself | `prototyper` in `mstar-roles`; a draft may inform handoff before it is a baseline |
+| Independent visual judgment | `mstar-verification` § Evaluation; this skill supplies parity and triage methods when that judgment needs them |
 | `DESIGN.md` sections, token naming, completeness levels, light/dark rules | `mstar-design-md` |
 | Prototype-vs-document authority and its one-directional sync | `mstar-design-md` § Prototype vs document — read it there; this skill only applies it |
 | The comparators, CI jobs, and generators of a specific repository | that repository's own checks |

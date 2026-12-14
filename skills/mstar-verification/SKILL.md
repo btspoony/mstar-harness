@@ -1,0 +1,63 @@
+---
+name: mstar-verification
+description: "Use when an assigned role must collect product evidence or independently judge supplied evidence: behavior, visual state, browser, desktop, terminal, API or plugin verification. Not for ordinary unit tests, authorization, QC or PM Acceptance."
+---
+
+# Verification Methods
+
+## Load Order
+
+Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit takes Mode/Authority/Evidence from `drt` § Direct protocol. The dispatching workflow names the actor, target and permitted actions. This skill supplies methods only and grants no execution authority.
+
+## Scope
+
+Choose exactly one method from the assigned action. Both methods use `references/shared/evidence-contract.md`; load it with the selected chapter, not as a second workflow.
+
+| Assigned action | Load | Return |
+|---|---|---|
+| Collect a new observation | `## Execution` and the relevant surface practice | Producer evidence in the owning report |
+| Judge supplied observations | `## Evaluation`, plus `evaluation/visual.md` for visual evidence | Independent claim rows and optional dimensional ratings |
+| Project producer records for blind review | `references/shared/evidence-contract.md` § Blind packet | The three-input packet, or a named contamination/missingness gap |
+
+A verifier uses evaluation only. Ordinary unit tests stay in their owning test workflow. `unit-lint` and `N/A` plans owe no capture. Real-environment authorization stays in `mstar-e2e`; plan capture and publication gates stay in `mstar-phase-gates`.
+
+## Workflow
+
+### Execution
+
+1. Read the shared evidence contract and `execution/methodology.md`.
+2. Select the surface practice from `execution/tool-selection.md` before acting: `execution/browser.md` for web, `execution/desktop.md` for native/Electron, or `execution/terminal.md` for TUI/CLI. Load only that practice.
+3. Produce the observation and its provenance in the owning SDD or E2E report. Keep expected and observed results separate from any later judgment.
+
+Done means each assigned scenario has a reached-state observation or an explicit `failed`/`blocked` gap with its bounded recovery. An attempted action or an artifact of the wrong kind is not a completed scenario.
+
+### Evaluation
+
+1. Read the shared evidence contract and `evaluation/methodology.md`.
+2. For visual claims also read `evaluation/visual.md`; for a blind packet read `evaluation/blind-review.md`.
+3. Freeze the claim rows before assigning optional ratings. Use `evaluation/scoring-rubric.md` only when scoring is requested.
+
+Done means every goal and criterion has an independent result, evidence pointer, limitation and smallest next check where needed. Missing evidence remains `missing`; a rating never changes it.
+
+## Decision Rules
+
+- The owning workflow controls authority, scope, statuses and report syntax. A helper recommendation never authorizes a browser, device, account, deployment or installed artifact.
+- Preserve the declared evidence kind and original provenance. Repair or block a failed capture; never substitute a still for a flow video or a fixture for an installed product.
+- Keep goal and prototype comparisons independent. A faithful prototype can still defeat the goal; a useful deviation can still violate a confirmed interaction.
+- Report counts for owed, reached and compared states. An empty probe is unknown coverage, not zero defects.
+- Keep source, identities, producer verdicts, prior scores and human labels out of a blind packet. PM records reviewer eligibility separately.
+
+## Evidence
+
+The producer returns the shared contract's observation fields in its existing report. The verifier returns one row per goal/criterion with expectation, observation, evidence pointer, goal result, prototype result, consequence or counterexample, and the smallest missing check with its owner. Optional scores use the five dimensions without a total.
+
+## References
+
+| When | Open |
+|---|---|
+| Either method | `references/shared/evidence-contract.md` |
+| Collecting evidence | `references/execution/methodology.md`, then `references/execution/browser.md`, `references/execution/desktop.md` or `references/execution/terminal.md` as selected by `references/execution/tool-selection.md` |
+| Judging behavior | `references/evaluation/methodology.md` |
+| Judging visual evidence | `references/evaluation/visual.md` |
+| Preparing or checking a blind review | `references/evaluation/blind-review.md` |
+| Scoring is requested | `references/evaluation/scoring-rubric.md` |

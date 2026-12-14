@@ -22,7 +22,7 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, normalize, resolve } from "node:path";
 import type { GateResult, Severity, ValidationResult } from "../../kernel/core.js";
-import { isAuditTaskCategory, isReadOnlyAssignmentRole } from "../../kernel/contracts.js";
+import { isAuditTaskCategory, isEvidenceCollectionTaskCategory, isReadOnlyAssignmentRole } from "../../kernel/contracts.js";
 import { CANONICAL_ROLE_IDS, DEV_TRACK_PARAMS, LEAD_ROLE_ID, QC_REVIEWER_PARAMS, ROLE_MAPPING, SHARED_FAMILIES } from "./role-inventory.js";
 import {
   CAPABILITY_TRIGGER_FACTS,
@@ -182,6 +182,7 @@ export const TRIGGER_IMPLICATIONS: Readonly<Record<string, readonly string[]>> =
   "pr-review": ["review-audit"],
   dispatch: ["route"],
   prepare: ["phase-gate"],
+  e2e: ["evidence-collection"],
 };
 
 /** Human-readable preset-selection semantics shared by the engine selector and
@@ -1044,7 +1045,11 @@ export function resolveAssignmentDispatch(
   // assigned seat loads the audit method and the read-only Audit mode chapter.
   // see skills/drt/SKILL.md § Direct protocol
   const auditRound = fields.taskCategory !== undefined && isAuditTaskCategory(fields.taskCategory);
-  const assignmentTriggers: string[] = auditRound ? ["review-audit", "audit-mode"] : [];
+  const collectionRound = fields.taskCategory !== undefined && isEvidenceCollectionTaskCategory(fields.taskCategory);
+  const assignmentTriggers: string[] = [
+    ...(auditRound ? ["review-audit", "audit-mode"] : []),
+    ...(collectionRound ? ["evidence-collection"] : []),
+  ];
 
   const executionMode = text(fields.executionMode)?.toLowerCase();
   if (executionMode !== undefined && executionMode !== "sdd" && executionMode !== "inline") {

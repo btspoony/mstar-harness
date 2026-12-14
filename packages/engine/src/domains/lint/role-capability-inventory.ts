@@ -43,7 +43,8 @@ export const CAPABILITY_TRIGGER_FACTS: Readonly<Record<string, string>> = {
   "repo-write": "the unit writes tracked repository files",
   "phase-gate": "the Assignment carries Prepare or Execute gate fields",
   ui: "the task involves UI work: planning, implementation, design tokens or UI review",
-  "design-system": "the round derives prototype test inputs, judges visual evidence or compares an implementation to a design baseline",
+  "design-system": "the round derives prototype test inputs or compares an implementation to a design baseline",
+  "evidence-collection": "the assigned action collects a new product observation rather than running an ordinary unit test",
   cli: "the round runs or interprets CLI commands",
   sdd: "`Execution mode: sdd`",
   "review-audit": "the assignment runs the audit-executor or PR-review variant (`Task category: audit`, or the `pr` review variant)",
@@ -92,6 +93,7 @@ const ROLE_OWNED_IDENTITY: Record<string, readonly string[]> = {
   "qc-specialist": [...QC_OWNED],
   "qc-specialist-2": [...QC_OWNED],
   "qc-specialist-3": [...QC_OWNED],
+  verifier: ["references/verifier-methods.md"],
 };
 
 const CORE_STANDARD: readonly TaskCapability[] = [
@@ -108,6 +110,8 @@ const DEV_CAPABILITIES: readonly TaskCapability[] = [
   { target: "mstar-phase-gates", trigger: "phase-gate" },
   { target: "mstar-design-md", trigger: "ui" },
   { target: "mstar-design-system", trigger: "design-system" },
+  { target: "mstar-verification", chapter: "Execution", trigger: "evidence-collection" },
+  { target: "references/evidence-collection.md", chapter: "Producer observation", trigger: "evidence-collection" },
   { target: "mstar-use-cli", trigger: "cli" },
   { target: "mstar-solution-options", trigger: "owner-choice" },
   { target: "mstar-feedback", trigger: "feedback-export" },
@@ -165,6 +169,7 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
       trigger: "qc",
     },
     { target: "references/project-manager/acceptance.md", trigger: "acceptance" },
+    { target: "references/verifier-methods.md", chapter: "Blind packet", trigger: "acceptance" },
     { target: "mstar-branch-worktree", trigger: "parallel" },
     { target: "mstar-iteration", trigger: "iteration" },
     { target: "mstar-use-cli", trigger: "cli" },
@@ -183,8 +188,8 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
   ],
   verifier: [
     ...CORE_STANDARD,
+    { target: "mstar-verification", chapter: "Evaluation", trigger: "standard" },
     { target: "mstar-design-md", trigger: "ui" },
-    { target: "mstar-design-system", trigger: "design-system" },
     { target: "mstar-use-cli", trigger: "cli" },
   ],
   architect: [
@@ -223,6 +228,8 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
     { target: "mstar-use-cli", trigger: "cli" },
     { target: "references/qc-specialist/reviewer-checklist.md", chapter: "High-risk ops", trigger: "high-risk" },
     { target: "mstar-e2e", trigger: "e2e" },
+    { target: "mstar-verification", chapter: "Execution", trigger: "evidence-collection" },
+    { target: "references/evidence-collection.md", chapter: "Producer observation", trigger: "evidence-collection" },
     { target: "mstar-solution-options", trigger: "owner-choice" },
     { target: "mstar-feedback", trigger: "feedback-export" },
   ],

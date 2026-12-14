@@ -54,7 +54,7 @@ Converging an implementation onto that baseline — baseline kinds, parity layer
 
 `@architect` owns DESIGN.md content — token selection, naming, completeness level decisions. The PM provides design intent: brand identity, target audience, must-have UI patterns, accessibility requirements.
 
-`@prototyper` supplies the experience, component states, token proposals and derivation inputs; `@verifier` independently checks whether those rules preserve the user's task. Handoff and visual judgment → `mstar-design-system` § Scope. Neither changes document ownership or approval.
+`@prototyper` supplies the experience, component states, token proposals and derivation inputs; `@verifier` independently checks whether those rules preserve the user's task. Handoff → `mstar-design-system` § Scope; visual judgment → `mstar-verification` § Evaluation. Neither changes document ownership or approval.
 
 ### Orchestrator: `@project-manager`
 
