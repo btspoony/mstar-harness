@@ -309,6 +309,23 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     argv: [["mstar", "review", "prepare", "--path", text(details?.path, "<worktree-path>"), "--branch", text(details?.branch, "<branch>")]],
     prose: "Execute the git command named in each retained-resource clause of the message, then rerun the review setup.",
   }),
+  "review.prepare-recover": ({ details }) => {
+    const root = text(details?.repo_root, "<repo-root>");
+    const worktree = text(details?.worktree_path, "<worktree-path>");
+    const resume = typeof details?.commit === "string" && details.commit !== ""
+      ? ["--commit", details.commit]
+      : typeof details?.branch === "string" && details.branch !== ""
+        ? ["--branch", details.branch]
+        : ["--commit", "<commit>"];
+    return {
+      argv: [
+        ["git", "-C", root, "worktree", "unlock", worktree],
+        ["git", "-C", root, "worktree", "remove", worktree],
+        ["mstar", "review", "prepare", "--path", worktree, ...resume],
+      ],
+      prose: "Clear the retained review checkout the message names, then rerun the review setup.",
+    };
+  },
 };
 
 function text(value: unknown, fallback: string): string {

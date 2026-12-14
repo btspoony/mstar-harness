@@ -20,7 +20,7 @@
  * Run: `bun run matrix:refusal-recovery` (`--json` for the machine form).
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ensureCollaborationAuthority, mutateExecutionWorkflow } from "../packages/engine/src/application/index.js";
@@ -589,6 +589,32 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
         carrier, seen: carrier.code === "worktree.cleanup.refused",
         facts: { "<workflow-id>": state.workflowId, "<harness>": state.harness },
         cleared: () => cli(["worktree", "cleanup", "--workflow", state.workflowId, "--harness", state.harness], state.root).status === "ok",
+      };
+    },
+  },
+  "prreview.setup.rollback-incomplete": {
+    "review-setup": async (state) => {
+      // A second commit gives the commit-mode review a non-empty changeset.
+      writeFileSync(join(state.root, "review-change.txt"), "change\n");
+      git(["add", "-A"], state.root);
+      git(["commit", "-q", "-m", "review change"], state.root);
+      const head = git(["rev-parse", "HEAD"], state.root);
+      // The post-checkout hook locks the created review checkout, so the setup's
+      // rollback cannot prove it safe to remove and retains it.
+      const hook = join(state.root, ".git", "hooks", "post-checkout");
+      mkdirSync(join(state.root, ".git", "hooks"), { recursive: true });
+      writeFileSync(hook, "#!/bin/sh\ntop=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0\ncase \"$top\" in *review-wt*) git worktree lock \"$top\" --reason fixture-lock >/dev/null 2>&1 || true ;; esac\nexit 0\n");
+      chmodSync(hook, 0o755);
+      const worktree = join(state.root, "review-wt");
+      // A directory at the sidecar path makes the post-add sidecar open fail.
+      mkdirSync(join(state.root, ".review-wt.prreview.json"));
+      const carrier = cli(["review", "prepare", "--path", worktree, "--commit", head], state.root);
+      // The operator clears the unrelated blocker before the published cleanup/retry.
+      rmSync(join(state.root, ".review-wt.prreview.json"), { recursive: true, force: true });
+      return {
+        carrier, seen: carrier.code === "prreview.setup.rollback-incomplete",
+        facts: { "<repo-root>": state.root, "<worktree-path>": worktree, "<commit>": head },
+        cleared: () => existsSync(worktree) && existsSync(join(state.root, ".review-wt.prreview.json")),
       };
     },
   },

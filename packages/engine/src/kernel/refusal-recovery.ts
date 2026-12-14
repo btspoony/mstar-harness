@@ -54,6 +54,7 @@ export const RECOVERY_INTENTS = [
   "session.run-recover",
   "worktree.cleanup",
   "review.prepare",
+  "review.prepare-recover",
 ] as const;
 
 export type RecoveryIntent = (typeof RECOVERY_INTENTS)[number];
@@ -263,6 +264,11 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // same cleanup from the repository the message names.
   // see packages/commands/src/families/process.ts (cleanupRefused)
   sharedGuard("worktree.cleanup.refused", "packages/commands/src/families/process.ts", "cleanup-apply", "worktree.cleanup"),
+  // A review setup whose rollback could not prove its checkout safe to remove
+  // (the retained-resource clause names the unlock/remove steps): clear the
+  // residual, then rerun the same preparation.
+  // see packages/commands/src/families/process.ts (reviewSetupRollback)
+  sharedGuard("prreview.setup.rollback-incomplete", "packages/commands/src/families/process.ts", "review-setup", "review.prepare-recover"),
 ];
 
 /*
