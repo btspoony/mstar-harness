@@ -28,6 +28,8 @@ import path from "node:path";
 import {
   cleanupFixture, envelope, fillHoles, fixtureStore, readTokens, registerFixtureWorkflow, runCli, sessionRef,
 } from "./fixture-navigation.test-support.js";
+import { getCommandDefinitions } from "@mstar-harness/commands";
+import { validateCommandOutcome } from "./mcp/outcome.js";
 
 const WORKFLOW_ID = "p-walk";
 
@@ -175,6 +177,26 @@ describe("#324 fixture discovery walkthrough", () => {
         "coordination.plan-not-found",
         "coordination.invalid-transition",
       ]);
+    } finally {
+      cleanupFixture(fixture);
+    }
+  }, 60000);
+
+  test("validateCommandOutcome preserves top-level navigation and strips retired details.next", () => {
+    const fixture = fixtureStore("mstar-324-parity-");
+    try {
+      registerFixtureWorkflow(fixture, "walk-holder");
+      const blockedClose = envelope(runCli([
+        "workflow", "close", "--workflow", WORKFLOW_ID, "--session-id", "walk-holder",
+        "--operation", "op-close-parity", "--harness", fixture.harness,
+      ], fixture.root).stdout);
+      expect(blockedClose).toMatchObject({ status: "refused", code: "coordination.invalid-transition" });
+      const definition = getCommandDefinitions().find(({ id }) => id === "workflow.close");
+      if (definition === undefined) throw new Error("missing workflow.close definition");
+      const projected = validateCommandOutcome(definition, { ...blockedClose, details: { ...blockedClose.details, next: [["mstar", "status", "validate"]] } });
+      expect(projected.next).toEqual(blockedClose.next);
+      expect(projected.details).not.toHaveProperty("next");
+      expect(projected.code).toBe(blockedClose.code);
     } finally {
       cleanupFixture(fixture);
     }
