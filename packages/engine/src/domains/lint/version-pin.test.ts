@@ -73,12 +73,12 @@ describe("version-pin scanner", () => {
   });
 
   test("a standard's own designation is not a claim, and a lowercase word is", () => {
-    // Dotted designations reach a rule, so they exercise the exclusion itself.
+    // see packages/engine/src/domains/lint/version-pin.ts - dotted designations exercise the exclusion itself.
     expect(claims("Contrast must meet WCAG 2.x relative-luminance ratio.")).toEqual([]);
     expect(claims("Link rates follow IEEE 802.11.x at 5 GHz.")).toEqual([]);
-    // `ISO 8601` never matches a rule (no dotted version), so it proves nothing.
+    // see packages/engine/src/domains/lint/version-pin.ts - `ISO 8601` matches no rule, so it proves nothing.
     expect(claims("Dates follow ISO 8601 ordering.")).toEqual([]);
-    // A lowercase word before a real version is prose, not a standard code.
+    // see skills/mstar-doc-corpus/SKILL.md - a lowercase word is prose, not a standard code.
     expect(claims("Applies to en 4.x builds.")).toEqual([["4.x", "cohort"]]);
     expect(claims("The ISO 9001 4.x audit ran.")).toEqual([["4.x", "cohort"]]);
   });
@@ -86,34 +86,32 @@ describe("version-pin scanner", () => {
   test("only a bare section number in a heading's leading position is excluded", () => {
     expect(claims("## 1.5.5 Artifact boundaries")).toEqual([]);
     expect(claims("### 3.0.5 Compass shape normalization")).toEqual([]);
-    // Everything else at the head of a heading is a real claim.
+    // see packages/engine/src/domains/lint/version-pin.ts - any other heading-leading span is a real claim.
     expect(claims("## 4.x migration")).toEqual([["4.x", "cohort"]]);
     expect(claims("## v2.0.5 changes")).toEqual([["v2.0.5", "resolved-patch"]]);
     expect(claims('## nsh-core = "0.8"')).toEqual([['nsh-core = "0.8"', "exact-pin"]]);
     expect(claims("## Node >=24.18.0 migration")).toEqual([["Node >=24.18.0", "toolchain-floor"]]);
     expect(claims("## ^4.2.0 upgrade")).toEqual([["^4.2.0", "range"]]);
-    // A heading's leading number is the only exclusion: a version later on the
-    // same heading line is still a claim.
+    // see packages/engine/src/domains/lint/version-pin.ts - only the heading's leading number is excluded.
     expect(claims("## Bumped to 4.2.0 today")).toEqual([["4.2.0", "resolved-patch"]]);
-    // A body line's leading `d.d.d` is not a heading and stays a claim.
+    // see packages/engine/src/domains/lint/version-pin.ts - a body line's leading `d.d.d` stays a claim.
     expect(claims("1.5.5 Artifact boundaries")).toEqual([["1.5.5", "resolved-patch"]]);
   });
 
   test("only a real frontmatter declaration is the document's own schema version", () => {
     expect(claims("---\nversion: 1.0.0\nname: x\n---\nbody")).toEqual([]);
     expect(claims("---\nversion: 0.1.0\n---")).toEqual([]);
-    // Prose that merely says "version:" is a dependency claim, not a schema field.
+    // see packages/engine/src/domains/lint/version-pin.ts - prose saying "version:" is a dependency claim.
     expect(claims("Supported Node version: 24.18.0")).toEqual([["24.18.0", "resolved-patch"]]);
     expect(claims('nsh-core version = "0.8"')).toEqual([['version = "0.8"', "exact-pin"]]);
     expect(claims("Dependency version: ^4.2.0")).toEqual([["^4.2.0", "range"]]);
     expect(claims("| version | Node >=24.18.0 |")).toEqual([["Node >=24.18.0", "toolchain-floor"]]);
-    // A `version:` line outside a leading frontmatter block is body prose.
+    // see packages/engine/src/domains/lint/version-pin.ts - a `version:` line outside the leading block is prose.
     expect(claims("---\nname: x\n---\nthen\nversion: 2.0.0")).toEqual([["2.0.0", "resolved-patch"]]);
   });
 
   test("several claims on one line are reported in position order", () => {
-    // `zod` sorts after `@scope`, so a claim-text sort reverses the input: this
-    // passes only when the order is the column the reader sees.
+    // see packages/engine/src/domains/lint/version-pin.ts - `zod` sorts after `@scope`, so only column order passes.
     expect(scanVersionPins("`zod@1.0.0` then `@scope/pkg@2.0.0`.").map(({ claim }) => claim))
       .toEqual(["zod@1.0.0", "@scope/pkg@2.0.0"]);
     expect(scanVersionPins("`zod@1.0.0` then `^4.2.0`.").map(({ claim }) => claim))
@@ -175,23 +173,23 @@ describe("version-pin scanner", () => {
 
   test("the baseline matches on claim and category, never on line number", () => {
     const baseline = [{ file: "docs/specs/architecture/store.md", line: 40, claim: "5.1.0", category: "resolved-patch" as const }];
-    // Moved by an unrelated edit: same claim, same document, still legacy.
+    // see scripts/version-pin-baseline.json - a moved sentence keeps its status.
     const moved = scanVersionPins("intro\n\nVersion 5.1.0 shipped.\n", { path: "docs/specs/architecture/store.md", baseline });
     expect(moved[0]).toMatchObject({ claim: "5.1.0", line: 3, legacy: true });
-    // Changed claim in the same document: the row no longer covers it.
+    // see scripts/version-pin-baseline.json - an edited claim is no longer covered.
     const changed = scanVersionPins("Version 5.2.0 shipped.\n", { path: "docs/specs/architecture/store.md", baseline });
     expect(changed[0]!.legacy).toBe(false);
-    // Same claim in another document: a baseline row is one file, not a pattern.
+    // see scripts/version-pin-baseline.json - a row names one file, not a pattern.
     const elsewhere = scanVersionPins("Version 5.1.0 shipped.\n", { path: "docs/specs/architecture/other.md", baseline });
     expect(elsewhere[0]!.legacy).toBe(false);
-    // A matching claim and category but the wrong category shape is not covered.
+    // see scripts/version-pin-baseline.json - the category is part of the identity.
     expect(isLegacyVersionPin("docs/specs/architecture/store.md", { ...moved[0]!, category: "range" }, baseline)).toBe(false);
   });
 
   test("a tree-relative or absolute spelling resolves to the baseline's repo-relative row", () => {
     expect(versionPinRepoPath("/repo", "/repo/docs/specs/x.md")).toBe("docs/specs/x.md");
     expect(versionPinRepoPath(undefined, "docs\\specs\\x.md")).toBe("docs/specs/x.md");
-    // A path outside the root keeps its own spelling rather than a fabricated relative one.
+    // see packages/engine/src/domains/lint/version-pin.ts - an outside path keeps its own spelling.
     expect(versionPinRepoPath("/repo", "/elsewhere/x.md")).toBe("/elsewhere/x.md");
   });
 
