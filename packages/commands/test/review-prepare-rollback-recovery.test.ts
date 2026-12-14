@@ -58,3 +58,15 @@ describe("review prepare rollback residual shapes (F-003)", () => {
     }
   });
 });
+
+describe("review prepare branch-kept shape (QC2 R-001)", () => {
+  test("an already-removed checkout emits only retry, never an invalid worktree remove/unlock", () => {
+    const details = { repo_root: "/repo", worktree_path: "/repo/wt", commit: "abc", shapes: ["branch-kept"] };
+    const argv = recoveryArgv("prreview.setup.rollback-incomplete", details);
+    expect(argv).toEqual([["mstar", "review", "prepare", "--path", "/repo/wt", "--commit", "abc"]]);
+    expect(argv?.some((one) => one.includes("remove") || one.includes("unlock"))).toBe(false);
+    const text = renderRecovery("prreview.setup.rollback-incomplete", details);
+    expect(text).toContain("already removed");
+    expect(text).not.toContain("worktree remove");
+  });
+});
