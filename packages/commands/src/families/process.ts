@@ -109,7 +109,7 @@ export function failure(id: string, error: unknown, context?: InvocationContext)
             ? "Correct the reported ownership, merge-evidence, checkout, or worktree-state blocker before cleanup. Run mstar worktree cleanup --workflow <workflow-id>."
             : `Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar review prepare --path <worktree-path> --branch <branch>.`,
         ...(code === "prreview.setup.rollback-incomplete" && details !== undefined
-          ? { next: (recoveryArgv(code, details) ?? []).map((one) => [...one]) }
+          ? {}
           : {})});
 }
 
@@ -353,6 +353,27 @@ function isCancellation(invocation: InvocationContext, error: unknown): boolean 
   const code = error !== null && typeof error === "object" && "code" in error ? error.code : undefined;
   return invocation.signal.aborted || code === "command.cancelled";
 }
+/**
+ * The identity a review checkout must still hold: the head and branch this
+ * setup created, where a detached setup claims only the empty branch its
+ * registration reports. `undefined` means the registration still sits there;
+ * otherwise the two identities, as the refusal reads them.
+ * see packages/commands/src/families/process.ts (rollbackReviewCheckout)
+ */
+export function rollbackIdentityBlocker(
+  created: Readonly<{ head: string; branch: string }>,
+  registration: Readonly<{ head: string; branch: string }>,
+): Readonly<{ created: string; observed: string }> | undefined {
+  // see packages/commands/src/families/process.ts (rollbackReviewCheckout) - a detached setup created no branch, so
+  // the only branch identity it may still claim is the empty one a detached registration reports.
+  const expectedBranch = created.branch === "" ? "" : `refs/heads/${created.branch}`;
+  if (created.head !== "" && registration.head === created.head && registration.branch === expectedBranch) return undefined;
+  return {
+    created: `${created.head === "" ? "unreadable head" : created.head}${created.branch === "" ? " detached" : ` on ${created.branch}`}`,
+    observed: `${registration.head === "" ? "an unreadable head" : registration.head}${registration.branch === "" ? " detached" : ` on ${registration.branch}`}`,
+  };
+}
+
 // see packages/commands/src/families/process.ts (rollbackReviewCheckout)
 function canonicalCheckoutPath(candidate: string): string {
   try { return realpathSync(path.resolve(candidate)).replaceAll("\\", "/"); }
@@ -403,12 +424,9 @@ async function rollbackReviewCheckout(invocation: InvocationContext, repoRoot: s
     return retained(`it is not a registered worktree while its directory still exists`, `inspect ${worktreePath} with ls -a and delete it with rm -rf ${worktreePath} once nothing in it is needed; this setup has no registration to remove`, "unregistered");
   }
   if (registration.locked) return retained("it is locked", `confirm the lock is no longer needed, run git -C ${repoRoot} worktree unlock ${worktreePath}, then remove it with git -C ${repoRoot} worktree remove ${worktreePath}`, "locked");
-  // see packages/commands/src/families/process.ts (rollbackReviewCheckout) - a detached setup created no branch, so
-  // the only branch identity it may still claim is the empty one a detached registration reports.
-  const expectedBranch = created.branch === "" ? "" : `refs/heads/${created.branch}`;
-  if (created.head === "" || registration.head !== created.head || registration.branch !== expectedBranch) {
-    const reported = `${registration.head === "" ? "an unreadable head" : registration.head}${registration.branch === "" ? " detached" : ` on ${registration.branch}`}`;
-    return retained(`it no longer sits at the head and branch this setup created (${created.head === "" ? "unreadable head" : created.head}${created.branch === "" ? " detached" : ` on ${created.branch}`} became ${reported})`, `preserve the work that moved it with git -C ${worktreePath} branch <name> ${registration.head === "" ? "HEAD" : registration.head}, then remove the checkout with git -C ${repoRoot} worktree remove ${worktreePath}`, "moved", registration.head === "" ? undefined : registration.head);
+  const identity = rollbackIdentityBlocker(created, registration);
+  if (identity !== undefined) {
+    return retained(`it no longer sits at the head and branch this setup created (${identity.created} became ${identity.observed})`, `preserve the work that moved it with git -C ${worktreePath} branch <name> ${registration.head === "" ? "HEAD" : registration.head}, then remove the checkout with git -C ${repoRoot} worktree remove ${worktreePath}`, "moved", registration.head === "" ? undefined : registration.head);
   }
   let status: string;
   try { status = await git(invocation, ["status", "--porcelain"], worktreePath); }

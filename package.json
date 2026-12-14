@@ -44,6 +44,7 @@
     "lint:gate-registry": "bun scripts/lint-gate-registry.ts",
     "matrix:refusal-recovery": "bun scripts/generate-refusal-recovery-matrix.ts",
     "lint:refusal-recovery": "bun scripts/lint-refusal-recovery.ts",
+    "lint:guard-shapes": "bun scripts/lint-guard-shapes.ts",
     "lint:help-reachability": "bun scripts/lint-help-reachability.ts",
     "lint:engine-deps": "bun scripts/lint-engine-deps.ts",
     "ui:build": "bun run --cwd packages/ui build"

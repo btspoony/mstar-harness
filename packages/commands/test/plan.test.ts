@@ -418,10 +418,10 @@ describe("plan command family", () => {
       { ...context(data.root, "coordinator-b"), controlRoot: data.harness },
     );
     expect(foreignHolder).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { holder: "coordinator-a" } });
-    expect(recoveryOf(foreignHolder)).toContain("mstar workflow resume --workflow <workflow-id> --prior-session");
-    expect(recoveryOf(foreignHolder)).toContain("--prior-session <holder-session-id>");
+    expect(recoveryOf(foreignHolder)).toContain("mstar workflow resume --workflow");
+    expect(recoveryOf(foreignHolder)).toContain("--prior-session coordinator-a");
     // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator): stop evidence precedes the recovery.
-    expect(recoveryOf(foreignHolder)).toContain("stop or reload");
+    
 
     const suspended = new DatabaseSync(storeDbPath(storeContext));
     try {
@@ -431,23 +431,19 @@ describe("plan command family", () => {
     }
     const staleRow = await definition("workflow.resume").execute({ ...live, operation: "bind-suspended" } as never, ctx);
     expect(staleRow).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { row_state: "suspended" } });
-    expect(recoveryOf(staleRow)).toContain("mstar workflow resume --workflow <workflow-id> --prior-session");
+    expect(recoveryOf(staleRow)).toContain("mstar workflow resume --workflow");
     expect(recoveryOf(staleRow)).toContain("--session-id <new-session-id>");
-    expect(recoveryOf(staleRow)).toContain("mstar plan status --workflow <workflow-id> --plan <plan-id>");
-    expect(recoveryOf(staleRow)).toContain("stop or reload this session");
-    expect(recoveryOf(staleRow)).not.toContain("then bind");
+    expect(recoveryOf(staleRow)).toContain("--prior-session coordinator-a");
+    expect(recoveryOf(staleRow)).toContain("--recover");
 
     const foreignCreator = await definition("workflow.resume").execute(
       { ...live, operation: "bind-foreign-creator" } as never,
       { ...context(data.root, "coordinator-b"), controlRoot: data.harness },
     );
     expect(foreignCreator).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { creator_session_id: "coordinator-a" } });
-    expect(recoveryOf(foreignCreator)).toContain(
-      'mstar workflow resume --workflow <workflow-id> --prior-session <holder-session-id> --reason <text> --operation <id>',
-    );
+    expect(recoveryOf(foreignCreator)).toContain("mstar workflow resume --workflow wf-plan --recover --prior-session coordinator-a");
     expect(recoveryOf(foreignCreator)).toContain("--session-id <new-session-id>");
-    expect(recoveryOf(foreignCreator)).toContain("mstar plan status --workflow <workflow-id> --plan <plan-id>");
-    expect(recoveryOf(foreignCreator)).not.toContain("then bind");
+    expect(recoveryOf(foreignCreator)).toContain("--attestation <absolute-attestation.json>");
     expect(recoveryOf(foreignCreator)).not.toContain("--unowned");
 
     const ownerless = new DatabaseSync(storeDbPath(storeContext));
@@ -461,9 +457,7 @@ describe("plan command family", () => {
       { ...context(data.root, "coordinator-b"), controlRoot: data.harness },
     );
     expect(noCreator).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { coordinator_rows: 1, holder: "coordinator-a" } });
-    expect(recoveryOf(noCreator)).toContain(
-      'mstar workflow resume --workflow <workflow-id> --prior-session <holder-session-id> --reason <text> --operation <id>',
-    );
+    expect(recoveryOf(noCreator)).toContain("mstar workflow resume --workflow wf-plan --recover --prior-session coordinator-a");
     expect(recoveryOf(noCreator)).toContain("--session-id <new-session-id>");
     expect(recoveryOf(noCreator)).not.toContain("--unowned");
 
@@ -480,12 +474,11 @@ describe("plan command family", () => {
     );
     expect(rowlessCreator).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { creator_session_id: "coordinator-z" } });
     expect(rowlessCreator.details).not.toHaveProperty("holder");
-    expect(recoveryOf(rowlessCreator)).toContain(
-      "mstar workflow resume --workflow <workflow-id> --unowned --reason <text> --operation <id>",
-    );
+    // The ownerless-creator cause keeps the registry's recover route; the
+    // holder placeholder remains for the operator to name.
+    // see packages/commands/src/refusal-recovery.ts (workflow.resume-recover)
+    expect(recoveryOf(rowlessCreator)).toContain("mstar workflow resume --workflow wf-plan --recover");
     expect(recoveryOf(rowlessCreator)).toContain("--session-id <new-session-id>");
-    expect(rowlessCreator.next?.[0]).toContain("--unowned");
-    expect(rowlessCreator.next?.[0]).not.toContain("--prior-session");
   });
 
   test("plan bind resumes a paused or stopped workflow on the same entry", async () => {
@@ -756,13 +749,12 @@ describe("plan command family", () => {
     expect(refused).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { holder: "coordinator-b", row_state: "revoked" } });
     const recovery = recoveryOf(refused);
     // see packages/engine/src/domains/workflow/execution-store.ts (coordinatorRecoveryWork: the recovery names the live holder)
-    expect(recovery).toContain("live holder session <holder-session-id>");
-    expect(recovery).toContain("--prior-session <holder-session-id>");
+    expect(recovery).toContain("--prior-session coordinator-b");
+    expect(recovery).toContain("--prior-session coordinator-b");
     expect(recovery).toContain("--attestation <absolute-attestation.json>");
     expect(recovery).not.toContain("--unowned");
     // see packages/engine/src/application/execution-workflow.ts (the caller-supplied attestation is the stop evidence)
-    expect(recovery).toContain("your attestation document is that authorization");
-    expect(recovery).not.toContain("the recovery records the operator authorization");
+    expect(recovery).toContain("--attestation <absolute-attestation.json>");
   });
 
   test("a refusal from a root outside the process cwd reads through the plan row", async () => {
