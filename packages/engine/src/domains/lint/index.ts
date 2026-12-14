@@ -7,3 +7,4 @@ export * from "./skill-authoring.js";
 export * from "./markdown-links.js";
 export * from "./markdown-wrap.js";
 export * from "./compound.js";
+export * from "./version-pin.js";

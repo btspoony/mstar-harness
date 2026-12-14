@@ -43,6 +43,7 @@
  * `medium`; style heuristics (pronouns, workflow-summary shape) are `low`.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { VERSION_PIN_BASELINE_STALE_CODE, scanVersionPins, staleVersionPinRows, versionPinFix, versionPinMessage, versionPinMigrationNotice, versionPinRepoPath, versionPinStaleFix, versionPinStaleMessage, type VersionPinFinding, type VersionPinBaseline } from "./version-pin.js";
 import { basename, join, relative, sep } from "node:path";
 import vm from "node:vm";
 import { SOURCE_CODE, SOURCE_COMMENT, maskLiterals, scanSource } from "./comment-scan.js";
@@ -1937,8 +1938,24 @@ function sectionNames(text: string): string[] {
  */
 export type LintProfile = "generic" | "mstar";
 
-/** Options of a document-layer check; an absent profile is `mstar`. */
-export type LintProfileOptions = { profile?: LintProfile };
+/** Options of a document-layer check; an absent profile is `mstar`.
+ *
+ * `baseline` is the explicit legacy version-pin set (`scripts/version-pin-baseline.json`);
+ * its rows are reported as migration and never fail, while a claim outside it does.
+ * Baseline rows are repo-relative, so `checkoutRoot` (and, for a single document,
+ * `repoPath`) supply the spelling a row is compared against. */
+export type LintProfileOptions = {
+  profile?: LintProfile;
+  baseline?: VersionPinBaseline;
+  /** see scripts/version-pin-baseline.json - the root a row's spelling resolves against. */
+  checkoutRoot?: string;
+  /** see scripts/version-pin-baseline.json - this document's repo-relative spelling. */
+  repoPath?: string;
+  /** see docs/specs/architecture/document-corpus.md - the resolved archived-ADR
+   * directory, so a `.mstarc` `adr_dir` naming another directory still classifies
+   * its frozen history as `archived-adr`. */
+  archivedPrefix?: string;
+};
 
 /** Required `{SPECS_DIR}` sections (knowledge-and-designs.md: a spec is the
  * current state, so its shape is fixed and reviewable). */
@@ -1989,6 +2006,20 @@ const SPECS_LOCAL_PATHS = [
   { re: /\bplan_id\s*:\s*(?![<{$])[\w./-]{4,}/i, why: "concrete local plan id (plan_id: <id>)" },
   { re: /\biteration_id\s*:\s*(?![<{$])[\w./-]{4,}/i, why: "concrete local iteration id (iteration_id: <id>)" },
 ] as const;
+
+/** The one notice shape both document layers report, already labelled so every
+ * caller prints it the same way: `version-pin-exempt: <class> "<claim>"` for an
+ * exemption class, `version-pin-migration: <line>: ...` for a baseline-recorded
+ * legacy claim. Neither is silent and neither is a violation.
+ * see packages/engine/src/domains/lint/version-pin.ts */
+function versionPinNotice(finding: VersionPinFinding): { line: number; message: string } {
+  return {
+    line: finding.line,
+    message: finding.legacy
+      ? `version-pin-migration: ${versionPinMigrationNotice(finding)}`
+      : `version-pin-exempt: ${finding.exemption} "${finding.claim}"`,
+  };
+}
 
 /**
  * Lint one `{SPECS_DIR}` document (knowledge-and-designs.md § `{SPECS_DIR}`):
@@ -2074,7 +2105,39 @@ export function lintSpecsDoc(document: string, name?: string, options: LintProfi
     );
   }
 
-  return { ok: violations.length === 0, violations };
+  // see docs/specs/architecture/document-corpus.md - one scan of the text this
+  // check already holds; an exempt document (archived history, an observed
+  // environment record) reports no live pin, so it stays readable.
+  const exemptions: { file?: string; line: number; message: string }[] = [];
+  // see packages/engine/src/domains/lint/version-pin.ts — a baseline row is a
+  // migration notice, not a violation; it rides `exemptions` so the run counts
+  // and names it instead of passing it silently.
+  const findings = scanVersionPins(document, {
+    path: options.repoPath ?? name,
+    ...(options.archivedPrefix === undefined ? {} : { archivedPrefix: options.archivedPrefix }),
+    ...(options.baseline === undefined ? {} : { baseline: options.baseline }),
+  });
+  for (const finding of findings) {
+    if (finding.exemption !== "none" || finding.legacy) {
+      exemptions.push(versionPinNotice(finding));
+      continue;
+    }
+    violations.push({
+      ...violation("medium", "lint.specs.version-pin", `spec ${versionPinMessage(finding)}`, versionPinFix(finding)),
+      line: finding.line,
+    });
+  }
+  // see packages/engine/src/domains/lint/version-pin.ts `staleVersionPinRows` — a
+  // row this document no longer backs is dead, so it fails rather than lingering
+  // as a slot a reintroduced claim could ride.
+  for (const entry of staleVersionPinRows(options.repoPath ?? name, findings, options.baseline)) {
+    violations.push({
+      ...violation("medium", VERSION_PIN_BASELINE_STALE_CODE, `spec ${versionPinStaleMessage(entry)}`, versionPinStaleFix()),
+      line: entry.line,
+    });
+  }
+
+  return { ok: violations.length === 0, violations, ...(exemptions.length === 0 ? {} : { exemptions }) };
 }
 
 /** see skills/mstar-coding-behavior/references/comments.md - One `.md` file under a tree, as `<dir-relative path>` + text. */
@@ -2130,6 +2193,7 @@ function relativeLinks(text: string): string[] {
  */
 export function lintSpecsTree(dir: string, options: LintProfileOptions = {}): GateResult {
   const violations: ValidationResult[] = [];
+  const exempted: { file?: string; line: number; message: string }[] = [];
   const generic = options.profile === "generic";
   const docs = collectMarkdown(dir);
   if (docs.length === 0) return { ok: true, violations };
@@ -2159,8 +2223,17 @@ export function lintSpecsTree(dir: string, options: LintProfileOptions = {}): Ga
         file: doc.rel,
       });
     }
-    for (const found of lintSpecsDoc(readFileSync(doc.path, "utf8"), doc.rel, options).violations) {
+    const checked = lintSpecsDoc(readFileSync(doc.path, "utf8"), doc.rel, {
+      ...options,
+      repoPath: versionPinRepoPath(options.checkoutRoot, doc.path),
+    });
+    for (const found of checked.violations) {
       violations.push({ ...found, file: doc.rel, message: `${doc.rel}: ${found.message}` });
+    }
+    // see packages/engine/src/domains/lint/version-pin.ts - an exempt document stays readable,
+    // and the run says why; a silent skip would read as "no claim found".
+    for (const notice of checked.exemptions ?? []) {
+      exempted.push({ file: doc.rel, line: notice.line, message: notice.message });
     }
   }
 
@@ -2179,7 +2252,10 @@ export function lintSpecsTree(dir: string, options: LintProfileOptions = {}): Ga
         ),
       );
     }
-    return { ok: violations.length === 0, violations };
+    // see packages/engine/src/kernel/core.ts `GateResult.exemptions` - the notices this
+    // walk already collected still ride the result: a missing index is one finding
+    // about the tree, and it must not drop why a document went unjudged.
+    return { ok: violations.length === 0, violations, ...(exempted.length === 0 ? {} : { exemptions: exempted }) };
   }
 
   const indexText = readFileSync(index.path, "utf8");
@@ -2214,7 +2290,7 @@ export function lintSpecsTree(dir: string, options: LintProfileOptions = {}): Ga
     });
   }
 
-  return { ok: violations.length === 0, violations };
+  return { ok: violations.length === 0, violations, ...(exempted.length === 0 ? {} : { exemptions: exempted }) };
 }
 
 /** ADR lifecycle buckets (`mstar-doc-corpus/references/adr.md` § Directory shape). `archived`
@@ -2239,12 +2315,19 @@ export type AdrLintFailure = {
     | "lint.adr.index-forbidden"
     | "lint.adr.name-shape"
     | "lint.adr.implemented-superseded"
-    | "lint.adr.fence-unclosed";
+    | "lint.adr.fence-unclosed"
+    | "lint.adr.version-pin"
+    | "lint.version-pin-baseline-stale";
   message: string;
   recovery: string;
+  /** see packages/engine/src/domains/lint/lint.ts `AdrLintFailure` - a line-level failure's line. */
+  line?: number;
 };
 
-export type AdrLintResult = { records: number; failures: AdrLintFailure[] };
+/** `exemptions` names each document whose version claims were classified as
+ * explicit history/observation evidence, so a run reports the class instead of
+ * reading as "no claims found". */
+export type AdrLintResult = { records: number; failures: AdrLintFailure[]; exemptions: { file?: string; line: number; message: string }[] };
 
 /** see skills/mstar-coding-behavior/references/comments.md - `yyyy-mm-dd-topic.md` — shape only, no calendar math. */
 const ADR_RECORD_NAME = /^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
@@ -2334,7 +2417,14 @@ export function lintAdrDoc(document: string, name: string): AdrLintFailure[] {
  * `Archived:` lines, the per-bucket sections, the filename shape and fence
  * closure.
  * see skills/mstar-doc-corpus/references/adr.md § Directory shape */
-function checkAdrRecord(path: string, relPath: string, bucket: AdrBucket, push: (failure: AdrLintFailure) => void): void {
+function checkAdrRecord(
+  path: string,
+  relPath: string,
+  bucket: AdrBucket,
+  push: (failure: AdrLintFailure) => void,
+  exempt: (message: string, line: number) => void = () => {},
+  versionPins?: { baseline?: VersionPinBaseline; repoPath: string; archivedPrefix?: string },
+): void {
   if (!ADR_RECORD_NAME.test(basename(path))) {
     push({
       file: relPath,
@@ -2449,6 +2539,42 @@ function checkAdrRecord(path: string, relPath: string, bucket: AdrBucket, push: 
       recovery: ADR_BANNED_RECOVERY[name]!,
     });
   }
+
+  // see docs/specs/architecture/document-corpus.md - the bucket this walk already
+  // resolved classifies archived history in-band, so an archived record keeps its
+  // measured pins and no second path test or traversal is needed.
+  const versionPinFindings = scanVersionPins(text, {
+    path: versionPins?.repoPath ?? relPath,
+    archivedAdr: bucket === "archived",
+    ...(versionPins?.archivedPrefix === undefined ? {} : { archivedPrefix: versionPins.archivedPrefix }),
+    ...(versionPins?.baseline === undefined ? {} : { baseline: versionPins.baseline }),
+  });
+  for (const finding of versionPinFindings) {
+    if (finding.exemption !== "none" || finding.legacy) {
+      const notice = versionPinNotice(finding);
+      exempt(notice.message, notice.line);
+      continue;
+    }
+    push({
+      file: relPath,
+      code: "lint.adr.version-pin",
+      message: `${relPath} ${versionPinMessage(finding)}`,
+      recovery: versionPinFix(finding),
+      line: finding.line,
+    });
+  }
+  // see packages/engine/src/domains/lint/version-pin.ts `staleVersionPinRows` — an
+  // archived record is scanned too, so its rows are held to the same standard: a
+  // row no live claim backs fails instead of lingering as a rideable slot.
+  for (const entry of staleVersionPinRows(versionPins?.repoPath ?? relPath, versionPinFindings, versionPins?.baseline)) {
+    push({
+      file: relPath,
+      code: VERSION_PIN_BASELINE_STALE_CODE,
+      message: `${relPath} ${versionPinStaleMessage(entry)}`,
+      recovery: versionPinStaleFix(),
+      line: entry.line,
+    });
+  }
 }
 
 /**
@@ -2485,7 +2611,7 @@ function isAdrRecordPath(relPath: string): boolean {
  * see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles
  */
 export function lintAdrTree(dir: string, options: LintProfileOptions = {}): AdrLintResult {
-  const result: AdrLintResult = { records: 0, failures: [] };
+  const result: AdrLintResult = { records: 0, failures: [], exemptions: [] };
   if (!existsSync(dir)) return result;
 
   const rel = (path: string): string => relative(dir, path).split(sep).join("/");
@@ -2555,7 +2681,21 @@ export function lintAdrTree(dir: string, options: LintProfileOptions = {}): AdrL
         if (!recordEntry.isFile() || !isAdrRecordPath(rel(join(classDir, recordEntry.name)))) continue;
         result.records++;
         const path = join(classDir, recordEntry.name);
-        checkAdrRecord(path, rel(path), bucket, (failure) => result.failures.push(failure));
+        // see packages/engine/src/domains/lint/version-pin.ts - an exemption is reported, never listed
+        // as a live pin: the record stays readable and the run says why.
+        const relPath = rel(path);
+        checkAdrRecord(
+          path,
+          relPath,
+          bucket,
+          (failure) => result.failures.push(failure),
+          (message, line) => result.exemptions.push({ file: relPath, line, message }),
+          {
+            ...(options.baseline === undefined ? {} : { baseline: options.baseline }),
+            ...(options.archivedPrefix === undefined ? {} : { archivedPrefix: options.archivedPrefix }),
+            repoPath: versionPinRepoPath(options.checkoutRoot, path),
+          },
+        );
       }
     }
   }

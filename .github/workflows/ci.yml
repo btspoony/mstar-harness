@@ -1251,6 +1251,37 @@ jobs:
       - name: DSH contract validation
         run: bun run lint:dsh-contract
 
+      # Docs-only corpus lint through the WORKSPACE CLI (never the published npm
+      # `@mstar-harness/cli` that `lint-workflow-selftest` installs, which is a
+      # release, not this PR's head). A docs-only PR reaches this job because the
+      # workflow runs for every path, and it already built engine + commands
+      # above — the CLI entry runs from source, so no Rust or product build is
+      # added. `adr`, `specs` and `markdown` are exactly the three governed
+      # surfaces the version-pin rule reads.
+      #
+      # `scripts/version-pin-baseline.json` is the explicit legacy migration set:
+      # the rule reports those rows as `version-pin-migration` notices and passes,
+      # while any claim outside the set fails this step. A row matching no claim in
+      # a document THIS step reads fails as `lint.version-pin-baseline-stale`, so a
+      # migrated-then-reintroduced claim cannot ride the set; rows for files outside
+      # a given target are not judged, so the three markdown targets stay independent.
+      #
+      # Exactly these five targets are gated. The `markdown` arm takes ONE directory,
+      # so it runs once per governed tree: `docs`, `skills`, `packages`. Root-level
+      # Markdown (`README.md`, `INSTALL.md`, `AGENTS.md`, `DESIGN.md`, `CONCEPTS.md`,
+      # `ATTRIBUTION.md`, `assets/`, `scripts/`, `.cursor/`, `.qoder-plugin/`) is NOT
+      # gated — the arm cannot name a file, and naming the repository root would also
+      # judge the two pre-existing released-changelog link defects this plan must not
+      # rewrite. Those rows are a documented audit snapshot (see
+      # docs/specs/architecture/document-corpus.md), not a gate.
+      - name: Docs-only corpus lint (adr, specs, markdown)
+        run: |
+          bun packages/cli/src/index.ts lint --type adr --profile mstar
+          bun packages/cli/src/index.ts lint --type specs --profile mstar
+          bun packages/cli/src/index.ts lint docs --type markdown
+          bun packages/cli/src/index.ts lint skills --type markdown
+          bun packages/cli/src/index.ts lint packages --type markdown
+
   # End-to-end proof that the reusable lint workflow loads and its selected
   # check runs. The CLI version comes from npm's `latest` dist-tag, so the
   # self-test stays green on a release PR whose own version is not on npm

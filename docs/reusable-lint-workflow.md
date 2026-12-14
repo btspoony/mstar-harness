@@ -164,6 +164,71 @@ the declaration or candidates it tried. Nothing is created.
 For `skill`, set `target` to one directory that contains `SKILL.md`, for
 example `target: skills/my-skill`. The workflow lints exactly that file.
 
+## Documentation-only repositories
+
+A repository that only wants its documentation judged does not need a build
+step. Set `checks: adr,specs,markdown`, `profile: mstar`, and a `target` for the
+`markdown` check (for example `target: docs`) — `target` is optional for `adr`
+and `specs`, which resolve their corpora, but the `markdown` arm walks the
+directory it is given:
+
+```yaml
+jobs:
+  lint:
+    uses: btspoony/mstar-harness/.github/workflows/lint.yml@v5
+    with:
+      checks: adr,specs,markdown
+      profile: mstar
+      target: docs
+      version: 5.0.2
+```
+
+The workflow lints the ADR tree, the specs tree, and the Markdown under
+`target` with the CLI it installs, and never runs a project build. Add one
+`markdown` source per tree only by running the check once per tree yourself;
+a single caller job gates the one `target` it names.
+
+The three checks share the `lint.*.version-pin` rule: a narrative document must
+not copy a version a manifest owns (an exact pin, a caret/tilde range, a cohort
+line, a resolved patch or a toolchain floor), and names the machine source
+instead — `package.json#engines` for the JS runtimes, `rust-toolchain.toml` /
+`Cargo.toml#rust-version`, `go.mod` or `pyproject.toml` for the others. Four
+contexts are excluded deliberately, because the digits there are numbers and not
+copied versions: a `§`/clause reference, a standard's own designation (`WCAG`,
+`RFC`, `ISO`), a manually numbered heading's leading number, and a document's
+own `version` field.
+
+Two exemption classes are reported as notices rather than judged: archived ADR
+history — any document inside the resolved ADR tree's `archived/` bucket, found
+from the `.mstarc` `adr_dir` (or the resolved default tree) rather than from a
+literal path segment, so a renamed ADR directory still exempts it — and a
+document carrying the frozen marker `version-pin-exempt: observed-environment`.
+
+There is no silent grandfathering. A repository migrating an existing corpus
+commits the explicit legacy set at `scripts/version-pin-baseline.json` — one
+row per existing claim, `{ file, line, claim, category }`, with a repo-relative
+`file`. The lint reports those rows as `version-pin-migration` notices and
+passes them; any claim text and category outside the set fails. The row is an
+identity, not a line number, so a moved sentence keeps its status while an
+edited claim becomes new — and a document that repeats one of its own recorded
+claim texts passes, which is the deliberate cost of not keying on lines.
+Migrating a claim deletes its row in the same change, so the set only shrinks.
+A row that no longer matches any claim in a document the current target reads is
+**stale** and fails with `lint.version-pin-baseline-stale`: a claim that was
+migrated and then reintroduced cannot ride an old row. All three checks apply it
+— `adr`, `specs`, and the `markdown` arm over every source its target reads —
+and a document the run skips (a released changelog, `.changes/**`, a source the
+target does not include) is not judged for staleness either. Rows for files
+outside the target are therefore still not judged, so per-tree invocations stay
+independent and each one passes on its own. A repository without the file has an
+empty set, so every pin fails — which is the intended starting state.
+
+Name one directory per `markdown` invocation: the arm takes a single target, so
+a repository gating several trees runs it once per tree (this repository runs
+`docs`, `skills` and `packages`). Root-level single files are not reachable that
+way; either move them into a gated tree or accept that their baseline rows stay
+an audit snapshot.
+
 ## Rule profiles
 
 | Profile | Behavior |

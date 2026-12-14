@@ -1,7 +1,7 @@
 /** Command-owned CLI subprocess coverage; fixture and assertion contracts are preserved. */
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runCli, withTempDir } from "./harness";
 import { cliEnvelope, lintResults, lintViolationCodes } from "./support/cli-assertions";
@@ -658,6 +658,54 @@ Check result: exit 0; changed scope line found.
       const result = runCli(["lint", join(dir, "nope.ts")]);
       expect(result.exitCode).toBe(1);
       expect(cliEnvelope(result, "refused").message).toContain("lint target not found");
+    });
+  });
+
+  // see packages/engine/src/domains/lint/version-pin.ts — the CLI surface carries the
+  // same rule: a copied version refuses, the frozen marker exempts, and naming
+  // the manifest passes.
+  test("a copied version refuses through the CLI, and the frozen marker exempts", () => {
+    withTempDir("mstar-slice4-cli-", (dir) => {
+      // see packages/engine/src/domains/lint/markdown-links.ts `readTrackedMarkdown` -
+      // the markdown type selects tracked sources, so the fixture commits its doc.
+      commitBase(dir, { "guide.md": "# Guide\n\n## Floors\n\nNeeds Node >=24.18.0.\n" });
+      const refused = runCli(["lint", dir, "--type", "markdown"], { cwd: dir });
+      expect(refused.exitCode).toBe(1);
+      expect(lintViolationCodes(refused)).toContain("lint.markdown.version-pin");
+
+      writeFileSync(join(dir, "guide.md"), "# Evidence\n\n<!-- version-pin-exempt: observed-environment -->\n\nHost ran codex-cli 0.172.0.\n");
+      execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
+      const exempt = runCli(["lint", dir, "--type", "markdown"], { cwd: dir });
+      expect(exempt.exitCode).toBe(0);
+      expect(lintViolationCodes(exempt)).toEqual([]);
+      expect(lintResults(exempt)[0]?.markers.join("\n")).toContain("version-pin-exempt: observed-environment");
+    });
+  });
+
+  // see scripts/version-pin-baseline.json — the explicit legacy set is what keeps
+  // an existing corpus green: a recorded claim is reported as a migration notice
+  // and passes, while a claim outside the set still refuses the run.
+  test("a baselined legacy claim passes as migration and a new pin still refuses", () => {
+    withTempDir("mstar-slice4-cli-", (dir) => {
+      commitBase(dir, { "guide.md": "# Guide\n\n## Floors\n\nNeeds Node >=24.18.0.\n" });
+      mkdirSync(join(dir, "scripts"), { recursive: true });
+      writeFileSync(
+        join(dir, "scripts/version-pin-baseline.json"),
+        `${JSON.stringify([{ file: "guide.md", line: 5, claim: "Node >=24.18.0", category: "toolchain-floor" }], null, 2)}\n`,
+      );
+      execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
+      const migrated = runCli(["lint", dir, "--type", "markdown"], { cwd: dir });
+      expect(migrated.exitCode).toBe(0);
+      expect(lintViolationCodes(migrated)).toEqual([]);
+      expect(lintResults(migrated)[0]?.markers.join("\n")).toContain("version-pin-migration");
+
+      // see scripts/version-pin-baseline.json - an unrecorded pin fails beside a baselined one.
+      writeFileSync(join(dir, "guide.md"), "# Guide\n\n## Floors\n\nNeeds Node >=24.18.0 or bun@1.9.0.\n");
+      execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
+      const refused = runCli(["lint", dir, "--type", "markdown"], { cwd: dir });
+      expect(refused.exitCode).toBe(1);
+      expect(lintViolationCodes(refused)).toEqual(["lint.markdown.version-pin"]);
+      expect(lintResults(refused)[0]?.markers.join("\n")).toContain("version-pin-migration");
     });
   });
 });
