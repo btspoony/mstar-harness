@@ -828,6 +828,12 @@ export function isAuditTaskCategory(rawCategory: string): boolean {
   return /^audit(?![A-Za-z0-9])/.test(category);
 }
 
+/** True when `rawCategory` names an evidence-collection round. */
+export function isEvidenceCollectionTaskCategory(rawCategory: string): boolean {
+  const category = rawCategory.replace(/^[*_`"'\s]+/, "").toLowerCase();
+  return /^evidence-collection(?![A-Za-z0-9])/.test(category);
+}
+
 /** Normalize an `execute_as` role token (strip leading `@`, lowercase, first whitespace token). */
 export function normalizeAssignmentRole(rawRole: string): string {
   return rawRole.trim().replace(/^@/, "").toLowerCase().split(/\s+/)[0] ?? "";

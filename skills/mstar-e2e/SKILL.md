@@ -13,7 +13,7 @@ Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit ta
 
 This is an explicitly requested verification workflow, separate from development iterations and routine development acceptance. Trigger phrases include “run these E2E scenarios”, “verify on this device”, “check the installed deployment”, and `/amazing-e2e-check`. A UI diff, missing screenshot, failed unit test, or reviewer suggestion does not authorize it.
 
-External-dependency language in a development AC (live API, provider receipt, authenticated/named host or account, installed plugin/artifact, a device, deployed environment) does not itself trigger this skill. Prepare rewrites that AC to isolated/local proof; only the user's separate explicit scenario authorization triggers real-environment verification. A development plan's owner-confirmed `visual-e2e` mode is local capture of that plan's own final task, not this workflow: its evidence kinds, capture-tooling selection and helper fallbacks are owned by the canonical policy → **`mstar-phase-gates/references/ui-verification-mode.md`** § Capture tooling.
+External-dependency language in a development AC (live API, provider receipt, authenticated/named host or account, installed plugin/artifact, a device, deployed environment) does not itself trigger this skill. Prepare rewrites that AC to isolated/local proof; only the user's separate explicit scenario authorization triggers real-environment verification. A development plan's owner-confirmed `visual-e2e` mode is local capture of that plan's own final task, not this workflow: its gates stay in `mstar-phase-gates`, while `mstar-verification` § Execution owns evidence mapping, tool selection and helper fallbacks.
 
 ## Workflow
 
@@ -40,7 +40,7 @@ External-dependency language in a development AC (live API, provider receipt, au
 
 ## Evidence
 
-Use actual build/environment identity, actions or commands, output/artifact links, and one outcome per scenario: `passed | failed | not-run | blocked`. State excluded scenarios and unavailable capabilities. Never substitute mocks, static checks, old-build screenshots, or workflow status for real scenario results. Keep secrets out of the report.
+Use actual build/environment identity, actions or commands, output/artifact links, and one outcome per scenario: `passed | failed | not-run | blocked`. State excluded scenarios and unavailable capabilities. Never substitute mocks, static checks, old-build screenshots, or workflow status for real scenario results. Keep secrets out of the report. Map observations through `mstar-verification/references/shared/evidence-contract.md`; this report keeps its own fields and statuses.
 
 ## References
 

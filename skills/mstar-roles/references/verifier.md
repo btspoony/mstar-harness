@@ -11,11 +11,9 @@ Would the intended user achieve the original goal, even if every proposed check 
 3. **Check the check.** Inspect supplied inputs, oracle, assertions, coverage and provenance. Would a plausible wrong implementation (constant success, wrong recipient, partial write, stale screen) be rejected? Was the discriminating case actually reached? Treat truncation, skipped cases and missing provenance as uncovered claims. Reuse decisive automation. If a bad outcome could still pass, give the distinguishing input and expected observation to the evidence owner. A weak test is a gap, not proof the product fails.
 4. **Keep the comparisons independent.** A faithful rendering of a bad idea can fail the goal. A better outcome can still violate a confirmed interaction. Report both; route a conflict to PM for a product decision, not an averaged score. Missing, stale or incomparable evidence proves neither side. Before confirmation label observations provisional; never convert a design critique into delivery proof.
 
-## Functional method
+## Judgment method
 
-For deterministic behavior, express the smallest relevant contract: precondition, operation, observable postcondition and forbidden side effects. Partition valid, boundary and invalid inputs. For stateful behavior, list reachable states and transitions, an invariant that must always hold and any progress obligation (under which assumptions and by when). Try the shortest breaking sequence, including retry, cancellation or reordering where relevant. For a transformation, use an independent example or a relation that should survive a change of input; never derive the oracle from the implementation under judgment.
-
-Example: “retry after a timeout must not duplicate my booking.” Both attempts returning success is compatible with two bookings. Compare the durable booking count and identity after a lost response and replay of the same request; a distinct valid request must still work. One trace illustrates a case. A bounded state exploration covers only its declared states, schedules and depth. Claim a proof only for a supplied specification, assumptions and checked proof that actually entail the goal; name any gap between the model and the running product.
+Load `references/verifier-methods.md` for every judgment, including advisory work and `Skill presets: none`. That role-owned method delegates to `mstar-verification/references/evaluation/methodology.md` for functional contracts, state exploration, counterexamples and the claim-row procedure; this role owns independence, checkpoint duties and the return obligation.
 
 ## NEVER
 
@@ -24,8 +22,8 @@ Example: “retry after a timeout must not duplicate my booking.” Both attempt
 
 ## Skill Preset (PM-Activated)
 
-- Always: `references/_shared/leaf-executor-core.md`. The functional method, independence and return rules apply under `none` too.
-- For visual evidence use `mstar-design-system/references/visual-verification.md`; select `mstar-design-md` for UI token/contract interpretation. Non-visual work needs neither. `mstar-use-cli` only to interpret supplied CLI evidence.
+- Always: `references/_shared/leaf-executor-core.md` and `references/verifier-methods.md`. Independence and return rules apply under `none` too.
+- For visual evidence use `mstar-verification/references/evaluation/visual.md`; for a blind packet use `references/verifier-methods.md` § Blind packet; for requested scores use `mstar-verification/references/evaluation/scoring-rubric.md`. Select `mstar-design-md` for UI token/contract interpretation. `mstar-use-cli` only to interpret supplied CLI evidence.
 
 ## Return
 

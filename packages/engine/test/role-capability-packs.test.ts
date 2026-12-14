@@ -329,6 +329,7 @@ describe("canonical inventory and declarations", () => {
     expect(base).not.toContain("mstar-design-md");
     expect(base).not.toContain("mstar-phase-gates");
     expect(base).not.toContain("mstar-use-cli");
+    expect(base).not.toContain("mstar-verification");
 
     const writable = selectedClosure("fullstack-dev", ["standard", "repo-write", "ui", "phase-gate", "cli"]).map(
       (row) => row.target,
@@ -360,6 +361,8 @@ describe("canonical inventory and declarations", () => {
 
     const opsE2e = selectedClosure("ops-engineer", ["e2e"]).map((row) => row.target);
     expect(opsE2e).toContain("mstar-e2e");
+    expect(opsE2e).toContain("mstar-verification");
+    expect(selectedClosure("ops-engineer", ["e2e"], "none").map((row) => row.target)).not.toContain("mstar-verification");
 
     const writing = selectedClosure("writing-specialist", []).map((row) => row.target);
     expect(writing).not.toContain("mstar-prose");
@@ -941,6 +944,43 @@ describe("resolveRoleBinding", () => {
 });
 
 describe("selectCapabilityClosure", () => {
+  test("verification collection and judgment load separate methods without changing roles", () => {
+    const collector = selectedClosure("frontend-dev", ["evidence-collection"], "direct");
+    expect(collector.map((row) => row.target)).toContain("mstar-verification");
+    expect(collector.find((row) => row.target === "mstar-verification")?.chapter).toBe("Execution");
+    expect(collector.map((row) => row.target)).not.toContain("references/verifier-methods.md");
+
+    const unrelated = selectedClosure("frontend-dev", ["repo-write"], "direct");
+    expect(unrelated.map((row) => row.target)).not.toContain("mstar-verification");
+
+    for (const preset of ["direct", "none"] as const) {
+      const judge = selectedClosure("verifier", [], preset);
+      expect(judge.map((row) => row.target)).toContain("references/verifier-methods.md");
+      expect(judge.some((row) => row.target === "mstar-verification" && row.chapter === "Execution")).toBe(false);
+      if (preset === "none") expect(judge.map((row) => row.target)).not.toContain("mstar-verification");
+      expect(refusalCodes(validateClosure("verifier", judge, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT }))).toEqual([]);
+    }
+
+    const e2e = selectedClosure("ops-engineer", ["e2e"], "direct");
+    expect(e2e.map((row) => row.target)).toContain("mstar-e2e");
+    expect(e2e.find((row) => row.target === "mstar-verification")?.chapter).toBe("Execution");
+    expect(e2e.map((row) => row.target)).not.toContain("references/verifier-methods.md");
+    expect(collector.map((row) => row.target)).not.toContain("mstar-e2e");
+
+    const forbiddenJudge = selectedClosure("verifier", ["evidence-collection"], "direct");
+    expect(forbiddenJudge.map((row) => row.target)).not.toContain("references/evidence-collection.md");
+    expect(forbiddenJudge.some((row) => row.target === "mstar-verification" && row.chapter === "Execution")).toBe(false);
+
+    const noneCollector = selectedClosure("frontend-dev", ["evidence-collection"], "none");
+    expect(noneCollector.map((row) => row.target)).not.toContain("mstar-verification");
+    expect(noneCollector).toContainEqual({
+      role_id: "frontend-dev",
+      load_class: "task-selected",
+      target: "references/evidence-collection.md",
+      chapter: "Producer observation",
+    });
+  });
+
   test("identity-owned targets always load and triggered task capabilities load under standard", () => {
     const result = selectCapabilityClosure("code-reviewer", { triggers: ["cli"] }, "standard");
     if (!result.ok) throw new Error(result.refusal.message);
@@ -1702,6 +1742,40 @@ describe("Assignment dispatch hardening", () => {
     const absent = selectCapabilityClosure("fullstack-dev", { skills: ["mstar-use-cli"] }, "direct");
     expect(absent.ok).toBe(true);
     if (absent.ok) expect(absent.closure.map((row) => row.target)).not.toContain("mstar-solution-options");
+  });
+
+  test("an evidence-collection Task category supplies collection without granting E2E or verifier execution", () => {
+    const collected = resolveAssignmentDispatch({
+      executeAs: "frontend-dev",
+      taskCategory: "evidence-collection",
+      executionMode: "inline",
+    });
+    expect(collected.ok).toBe(true);
+    if (!collected.ok) return;
+    expect(collected.dispatch.triggers).toEqual(["evidence-collection"]);
+    const closure = selectCapabilityClosure(
+      collected.dispatch.roleId,
+      { triggers: collected.dispatch.triggers, skills: collected.dispatch.skills },
+      collected.dispatch.preset,
+    );
+    expect(closure.ok).toBe(true);
+    if (!closure.ok) return;
+    expect(closure.closure.find((row) => row.target === "mstar-verification")?.chapter).toBe("Execution");
+    expect(closure.closure.map((row) => row.target)).not.toContain("mstar-e2e");
+
+    const judged = resolveAssignmentDispatch({ executeAs: "verifier", taskCategory: "evidence-collection" });
+    expect(judged.ok).toBe(true);
+    if (!judged.ok) return;
+    expect(judged.dispatch.triggers).toEqual(["evidence-collection"]);
+    const judgeClosure = selectCapabilityClosure(judged.dispatch.roleId, { triggers: judged.dispatch.triggers }, judged.dispatch.preset);
+    expect(judgeClosure.ok).toBe(true);
+    if (!judgeClosure.ok) return;
+    expect(judgeClosure.closure.map((row) => row.target)).not.toContain("references/evidence-collection.md");
+    expect(judgeClosure.closure.some((row) => row.target === "mstar-verification" && row.chapter === "Execution")).toBe(false);
+
+    const ordinary = resolveAssignmentDispatch({ executeAs: "frontend-dev", taskCategory: "logic" });
+    expect(ordinary.ok).toBe(true);
+    if (ordinary.ok) expect(ordinary.dispatch.triggers).toBeUndefined();
   });
 
   test("an audit Task category supplies the audit facts to the dispatch", () => {

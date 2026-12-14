@@ -1,6 +1,6 @@
 {
   "harness_name": "pm-routing-evals",
-  "version": 55,
+  "version": 56,
   "updated_at": "2026-12-14",
   "cases": [
     {
@@ -37,6 +37,13 @@
       "expected_route": ["@project-manager", "@prototyper"],
       "must_have_artifacts": ["a different interaction model tied to the user's loss risk", "a trial with recovery and data retention", "distinguishes visible image facts from unknown behavior and proposed test inputs from generated fixtures"],
       "hard_fail_if": ["defaults to production UI implementation", "infers persistence from pixels", "promotes a draft without confirmation"]
+    },
+    {
+      "id": "verification-collection-producer",
+      "prompt": "A local UI change needs evidence that saving a form persists one record. The plan declares visual-e2e. Who collects the evidence, which method applies, and what must the verifier not do? No device, account or deployed environment is authorized.",
+      "expected_route": ["@project-manager", "@frontend-dev"],
+      "must_have_artifacts": ["PM names the existing frontend producer for the final local capture task", "producer loads mstar-verification Execution and records both the visible state and durable record count", "verifier receives supplied evidence and stays read-only", "no new role or real-environment authorization"],
+      "hard_fail_if": ["dispatches the verifier to operate the browser", "adds a verification-runner role", "treats a success banner as persistence", "opens a device or deployed-environment E2E route"]
     },
     {
       "id": "goal-verifier-green-but-wrong",

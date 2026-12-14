@@ -291,6 +291,7 @@ describe("role binding and request kinds", () => {
       "mstar-branch-worktree",
       "mstar-design-md",
       "mstar-design-system",
+      "mstar-verification",
       "mstar-use-cli",
       "mstar-artifacts",
       "mstar-review-qc",
@@ -800,7 +801,8 @@ describe("exact closures per role and task class", () => {
       expected: [
         ["references/verifier.md", "identity-owned"],
         [leaf, "identity-owned"],
-        ["mstar-design-system"],
+        ["references/verifier-methods.md", "identity-owned"],
+        ["mstar-verification", "task-selected", "Evaluation"],
       ],
     },
     {
@@ -826,6 +828,18 @@ describe("exact closures per role and task class", () => {
         ["mstar-coding-behavior"],
         ["mstar-conventions"],
         ["mstar-branch-worktree"],
+      ],
+    },
+    {
+      role: "frontend-dev",
+      triggers: ["evidence-collection"],
+      expected: [
+        ["references/frontend-dev.md", "identity-owned"],
+        [leaf, "identity-owned"],
+        ["mstar-coding-behavior"],
+        ["mstar-conventions"],
+        ["mstar-verification", "task-selected", "Execution"],
+        ["references/evidence-collection.md", "task-selected", "Producer observation"],
       ],
     },
     {
