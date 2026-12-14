@@ -27,7 +27,7 @@ function registration(overrides: Partial<RefusalRecoveryRegistration> = {}): Ref
 
 describe("the refusal recovery registry", () => {
   test("every registration declares sources, steps and reachable outcome states", () => {
-    // An empty registration is a code with no stated repair: the failure this
+    // An empty registration is a code with no stated repair: the failure this see docs/specs/architecture/agent-navigation.md
     // registry exists to prevent.
     expect(validateRefusalRecoveryRegistry()).toEqual([]);
     expect(REFUSAL_RECOVERIES.length).toBeGreaterThan(0);
@@ -36,13 +36,13 @@ describe("the refusal recovery registry", () => {
       expect(one.sources.length).toBeGreaterThan(0);
       expect(one.recoveries.length).toBeGreaterThan(0);
       for (const step of one.recoveries) expect(step.admissibleContexts.length).toBeGreaterThan(0);
-      // One code has one producing-context kind: a guard is either lifecycle or precondition.
+      // One code has one producing-context kind: a guard is either lifecycle or precondition. see docs/specs/architecture/agent-navigation.md
       expect(new Set(one.recoveries.map((step) => step.producingContext.kind)).size, one.code).toBe(1);
     }
   });
 
   test("every registered code is raised by the module it names", () => {
-    // Guards the defect class this review found: a registration that names a code
+    // Guards the defect class this review found: a registration that names a code see docs/specs/architecture/agent-navigation.md
     // (or a source) that does not exist. A code is real when its producing module
     // spells it literally, or builds it from the suffix its own family raises
     // (`${id}.refused`, `${domainId}.wrong-target`), which the module body shows.
@@ -74,7 +74,7 @@ describe("the refusal recovery registry", () => {
   });
 
   test("admissibility is the step's reachable outcome, not the producing state", () => {
-    // AC-4's paused protected-path case: paused --resume--> running --unprotect-->
+    // AC-4's paused protected-path case: paused --resume--> running --unprotect--> see docs/specs/architecture/agent-navigation.md
     // running. Declaring the producing state as its own outcome is the defect.
     const equality: RecoveryStep = {
       producingContext: lifecycleContext("paused"), intent: "plan.unprotect-then-cleanup", admissibleContexts: [lifecycleContext("paused")],
@@ -86,7 +86,7 @@ describe("the refusal recovery registry", () => {
       );
     const reachable: RecoveryStep = { ...equality, admissibleContexts: [lifecycleContext("running")] };
     expect(validateRefusalRecoveryRegistry([registration({ recoveries: [reachable] })])).toEqual([]);
-    // A step whose intent cannot run from the producing state is refused.
+    // A step whose intent cannot run from the producing state is refused. see docs/specs/architecture/agent-navigation.md
     expect(validateRefusalRecoveryRegistry([registration({
       recoveries: [{ producingContext: lifecycleContext("completed"), intent: "workflow.resume", admissibleContexts: [lifecycleContext("running")] }],
     })])).toContain("coordination.example: intent \"workflow.resume\" is not admissible from \"completed\"");
@@ -106,7 +106,7 @@ describe("the refusal recovery registry", () => {
   });
 
   test("every raised delivery code is registered, with structured terminal repair for the unsupported platform", () => {
-    // The source is the authority on which delivery codes exist: every literal
+    // The source is the authority on which delivery codes exist: every literal see docs/specs/architecture/agent-navigation.md
     // violation code delivery-check.ts raises must be registered (derived, never
     // pinned), and the platform-unsupported terminal outcome carries a typed
     // terminal action rather than a fake rerun.
@@ -129,7 +129,7 @@ describe("the refusal recovery registry", () => {
     // failed, stopped or completed lifecycle's protection is not a refusal.
     expect(statesOf("cleanup.refuse.protective-path")).toEqual(["paused", "running"]);
     expect(statesOf("cleanup.refuse.operation-active")).toEqual(["failed", "paused", "running", "stopped"]);
-    // A Git blocker is reachable in every state a cleanup can be planned in; a
+    // A Git blocker is reachable in every state a cleanup can be planned in; a see docs/specs/architecture/agent-navigation.md
     // completed lifecycle is unregistered, so the cleanup cannot address it.
     expect(statesOf("cleanup.refuse.locked-worktree")).toEqual(["failed", "paused", "running", "stopped"]);
     expect(statesOf("cleanup.refuse.dirty-worktree")).toEqual(["failed", "paused", "running", "stopped"]);
@@ -140,21 +140,21 @@ describe("the refusal recovery registry", () => {
 
   test("a covered code resolves for an observed state; an uncovered one resolves to nothing", () => {
     expect(recoveryFor("coordination.workflow-not-running", "paused")?.intent).toBe("workflow.resume");
-    // A completed lifecycle is unregistered, so this guard is never reached there.
+    // A completed lifecycle is unregistered, so this guard is never reached there. see docs/specs/architecture/agent-navigation.md
     expect(recoveryFor("coordination.workflow-not-running", "completed")).toBeUndefined();
-    // A state-dependent code without its state never guesses.
+    // A state-dependent code without its state never guesses. see docs/specs/architecture/agent-navigation.md
     expect(recoveryFor("coordination.workflow-not-running")).toBeUndefined();
     expect(recoveryFor("coordination.workflow-not-running", "running")).toBeUndefined();
-    // A state-dependent code answers for each registered state it names.
+    // A state-dependent code answers for each registered state it names. see docs/specs/architecture/agent-navigation.md
     expect(recoveryFor("cleanup.refuse.locked-worktree", "stopped")?.intent).toBe("worktree.unlock-then-cleanup");
     expect(recoveryFor("cleanup.refuse.locked-worktree", "completed")).toBeUndefined();
-    // A state-independent code answers without one.
+    // A state-independent code answers without one. see docs/specs/architecture/agent-navigation.md
     expect(recoveryFor("worktree.delivery.failed")?.intent).toBe("worktree.verify-delivery");
     expect(recoveryFor("coordination.unregistered", "running")).toBeUndefined();
   });
 
   test("the paused plan-write failure names the resume step, never the refused retry", () => {
-    // AC-4: the same plan.prepare retry cannot land on a paused lifecycle, so the
+    // AC-4: the same plan.prepare retry cannot land on a paused lifecycle, so the see docs/specs/architecture/agent-navigation.md
     // registered step is the resume.
     expect(recoveryFor("coordination.workflow-not-running", "paused")).toMatchObject({
       intent: "workflow.resume", admissibleContexts: [lifecycleContext("running")],
@@ -164,7 +164,7 @@ describe("the refusal recovery registry", () => {
   });
 
   test("the terminal held-checkout refusal is one guard among several sharing its code", () => {
-    // AC-4: a release attempted on a completed lifecycle stays refused, so no
+    // AC-4: a release attempted on a completed lifecycle stays refused, so no see docs/specs/architecture/agent-navigation.md
     // step is registered for completed, and the cause marker keeps the other
     // coordination.invalid-transition causes on their own text.
     const held = recoveryFor("coordination.invalid-transition", "running");

@@ -52,7 +52,7 @@ const GIT_ENV = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "commit.gpgsign", GIT
 const SCRUBBED = ["MSTAR_HARNESS_DIR", "MSTAR_CONTROL_ROOT", "MSTAR_EXECUTION_IDENTITY", "DSH_SESSION_ID", "SDD_DIR",
   "MSTAR_LEAF_SEAT", "DSH_MSTAR_LEAF_SEAT", "MSTAR_HOST_SESSION_ID", "MSTAR_RUN_ORIGIN"];
 
-/** Temporary checkout parents preserved by a failed cleanup, reclaimed on exit. */
+/** see docs/specs/architecture/agent-navigation.md — Temporary checkout parents preserved by a failed cleanup, reclaimed on exit. */
 const PRESERVED_TEMPS = new Set<string>();
 process.once("exit", () => {
   for (const path of PRESERVED_TEMPS) rmSync(path, { recursive: true, force: true });
@@ -162,7 +162,7 @@ function cleanupPreserved(repo: string, checkout: string, env: Record<string, st
   PRESERVED_TEMPS.delete(temp);
 }
 
-/** Aborted before the final command starts; rerunning un-aborted clears the refusal. */
+/** see docs/specs/architecture/agent-navigation.md — Aborted before the final command starts; rerunning un-aborted clears the refusal. */
 async function cancelledDriver(state: FixtureState): Promise<Observation> {
   const { repo, env } = repoFixture(state, "cancelled");
   const marker = join(dirname(repo), "ran");
@@ -182,7 +182,7 @@ async function cancelledDriver(state: FixtureState): Promise<Observation> {
   };
 }
 
-/**
+/** see docs/specs/architecture/agent-navigation.md —
  * The command fails and its checkout cannot be removed. The refused result keeps
  * the red command failure next to the cleanup failure; the preserved checkout is
  * the terminal fact proven before this driver frees it for the rerun.
@@ -213,7 +213,7 @@ async function cleanupFailedDriver(state: FixtureState): Promise<Observation> {
   };
 }
 
-/** A blocked worktree add leaves no registration and no remove attempt; real Git clears it. */
+/** see docs/specs/architecture/agent-navigation.md — A blocked worktree add leaves no registration and no remove attempt; real Git clears it. */
 async function checkoutFailedDriver(state: FixtureState): Promise<Observation> {
   const { base, repo, env } = repoFixture(state, "checkout-failed");
   const marker = join(base, "remove-called");
@@ -231,7 +231,7 @@ async function checkoutFailedDriver(state: FixtureState): Promise<Observation> {
   };
 }
 
-/** A Git that cannot report its local environment refuses before creating a checkout. */
+/** see docs/specs/architecture/agent-navigation.md — A Git that cannot report its local environment refuses before creating a checkout. */
 async function envUnresolvedDriver(state: FixtureState): Promise<Observation> {
   const { base, repo, env } = repoFixture(state, "env-unresolved");
   const gitPath = fakeGit(base, env, `if [ "$1" = "rev-parse" ] && [ "$2" = "--local-env-vars" ]; then exit 0; fi`);
@@ -247,7 +247,7 @@ async function envUnresolvedDriver(state: FixtureState): Promise<Observation> {
   };
 }
 
-/** The platform capability gate refuses before creating any checkout. */
+/** see docs/specs/architecture/agent-navigation.md — The platform capability gate refuses before creating any checkout. */
 async function platformUnsupportedDriver(state: FixtureState): Promise<Observation> {
   const { repo, env } = repoFixture(state, "platform-unsupported");
   const gate = await deliveryTreeCheckWithPlatform(correctedInput(repo), {}, "win32");
@@ -259,7 +259,7 @@ async function platformUnsupportedDriver(state: FixtureState): Promise<Observati
     facts: commonFacts(repo, {
       "<terminal-fact>": "win32 platform cannot prove process-tree cleanup",
     }),
-    // Guidance-only terminal: the capability condition still holds and stays refused.
+    // Guidance-only terminal: the capability condition still holds and stays refused. see docs/specs/architecture/agent-navigation.md
     cleared: async () => {
       const recheck = await deliveryTreeCheckWithPlatform(correctedInput(repo), {}, "win32");
       return hasViolation(recheck, "worktree.delivery.platform-unsupported")
@@ -268,7 +268,7 @@ async function platformUnsupportedDriver(state: FixtureState): Promise<Observati
   };
 }
 
-/** An invalid timeout refuses before creating any checkout; a valid timeout clears it. */
+/** see docs/specs/architecture/agent-navigation.md — An invalid timeout refuses before creating any checkout; a valid timeout clears it. */
 async function optionsInvalidDriver(state: FixtureState): Promise<Observation> {
   const { repo, env } = repoFixture(state, "options-invalid");
   const gate = await deliveryTreeCheck(correctedInput(repo), { timeoutMs: 0 });
@@ -325,7 +325,7 @@ async function selfCheck(): Promise<number> {
         failed += 1;
       }
     }
-    // A red final command with its cleanup successful still reports the command failure.
+    // A red final command with its cleanup successful still reports the command failure. see docs/specs/architecture/agent-navigation.md
     const { repo, env } = repoFixture(state, "red-command");
     const red = await deliveryTreeCheck({ repo, head: "HEAD", testCommand: "exit 1" });
     const redPreserved = red.violations.map((one) => one.code).join(",") === "worktree.delivery.failed"

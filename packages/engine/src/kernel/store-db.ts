@@ -969,7 +969,7 @@ function applyPendingMigrations(
   options: {
     alreadyInTransaction?: boolean;
     now?: () => string; busyTimeoutMs?: number;
-    /** Migration set to apply; production always uses the compiled MIGRATIONS. */
+    /** Migration set to apply; production always uses the compiled MIGRATIONS. see packages/engine/src/kernel/store-db.ts (initializeStoreFixtureWithSchema) */
     migrations?: readonly Migration[];
   } = {},
 ): number {
@@ -1843,6 +1843,7 @@ export async function initializeStoreFixtureWithSchema(
     // Publication succeeded and the normal open refused the declared future
     // version; that refusal (directly or as the created-handle-failed wrap) is
     // the point of the fixture.
+    // see packages/engine/src/kernel/store-db.ts (migrationNameMismatch)
     if (error instanceof StoreError
       && (error.code === "store.schema-unsupported"
         || (error.code === "store.created-handle-failed" && error.message.includes("[store.schema-unsupported]")))) return;
