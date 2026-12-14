@@ -49,6 +49,7 @@ export const RECOVERY_INTENTS = [
   "iteration.run",
   "issue-sync.resume",
   "sdd.context-repair",
+  "ledger.coverage-recover",
   "harness.paths",
   "plan.run",
   "workflow.resume-recover",
@@ -278,6 +279,10 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // not reached a terminal status: finish the lifecycle first, then retry.
   // see packages/engine/src/domains/workflow/execution-discard.ts (discardRefusal)
   sharedGuard("workflow.discard-not-terminal", "packages/engine/src/domains/workflow/execution-discard.ts", "discard-precondition", "workflow.close-recover"),
+  // The coverage read refused a symlinked, dangling or non-regular target; the
+  // repair is a structured engine re-read against the trusted retained ledger.
+  // see packages/engine/src/domains/workflow/execution-ledgers.ts (readLedgerBytes)
+  sharedGuard("execution-ledgers.target-untrusted", "packages/engine/src/domains/workflow/execution-ledgers.ts", "ledger-target", "ledger.coverage-recover"),
 ];
 
 /*

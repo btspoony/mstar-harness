@@ -13,7 +13,12 @@ import { shellWord } from "./envelope.js";
 import { scopedArgv, type NavigationScope } from "./families/navigation.js";
 
 /** A registered repair: the argv an operator runs in order, and the sentence that introduces it. */
-type RenderedRecovery = Readonly<{ argv: string[][]; prose: string }>;
+/** A structured repair that is not a CLI argv: an engine re-read or an environment publication. */
+export type RecoveryAction =
+  | Readonly<{ kind: "engine"; operation: "workflow-note-coverage"; workflow: string; file?: string; harness?: string }>
+  | Readonly<{ kind: "env"; name: string; sourceArgv: readonly string[] }>;
+
+type RenderedRecovery = Readonly<{ argv?: string[][]; action?: RecoveryAction; prose: string }>;
 
 type Context = Readonly<{ details: Record<string, unknown> | undefined; state: string | undefined }>;
 
@@ -148,6 +153,16 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   // precondition, in the family that raises it. The operand placeholders keep the
   // argv provable while naming the exact command the operator reruns.
   // see packages/commands/src/gate-registry.ts (recovery.registrationId)
+  // A structured engine action, not a fake CLI verb: coverage is an engine read.
+  "ledger.coverage-recover": ({ details }) => ({
+    action: {
+      kind: "engine", operation: "workflow-note-coverage",
+      workflow: text(details?.workflow_id, "<workflow-id>"),
+      ...(typeof details?.file === "string" && details.file !== "" ? { file: details.file } : { file: "<file>" }),
+      ...(typeof details?.harness === "string" && details.harness !== "" ? { harness: details.harness } : { harness: "<harness>" }),
+    },
+    prose: "Point the coverage read at the workflow's trusted retained ledger instead of the refused target, then rerun the coverage read.",
+  }),
   "input.correct": ({ details }) => ({
     argv: [["mstar", "status", "validate", "--harness", text(details?.harness, "<harness>")]],
     prose: "Correct the flagged input value the message names, then rerun the refused command.",
@@ -368,7 +383,19 @@ export function recoveryArgv(
   const step = resolveStep(code, state, details);
   if (step === undefined) return undefined;
   const { argv } = RECOVERY_ARGV[step.intent]({ details, state });
-  return argv.map((one) => (scope === undefined ? one : scopedArgv(one, scope)));
+  return argv === undefined ? undefined : argv.map((one) => (scope === undefined ? one : scopedArgv(one, scope)));
+}
+
+/** The structured action a covered refusal takes, when its step is an action (not argv). */
+export function recoveryAction(
+  code: string,
+  details: Record<string, unknown> | undefined,
+): RecoveryAction | undefined {
+  const status = details?.status;
+  const state = typeof status === "string" ? status : undefined;
+  const step = resolveStep(code, state, details);
+  if (step === undefined) return undefined;
+  return RECOVERY_ARGV[step.intent]({ details, state }).action;
 }
 
 /**
@@ -404,11 +431,13 @@ export function renderRecovery(
   const status = details?.status;
   const state = typeof status === "string" ? status : undefined;
   const step = resolveStep(code, state, details);
+  if (step === undefined) return undefined;
+  const rendered = RECOVERY_ARGV[step.intent]({ details, state });
   const argv = recoveryArgv(code, details, scope);
-  if (step === undefined || argv === undefined) return undefined;
-  const { prose } = RECOVERY_ARGV[step.intent]({ details, state });
+  if (rendered.action !== undefined) return rendered.prose;
+  if (argv === undefined) return undefined;
   // A `<placeholder>` is prose, not a shell word: it stays unquoted so the
   // operator can read which value to supply.
   const word = (token: string): string => (/^<[^<>]+>$/.test(token) ? token : shellWord(token));
-  return `${prose} Run ${argv.map((one) => `\`${one.map(word).join(" ")}\``).join(", then ")}.`;
+  return `${rendered.prose} Run ${argv.map((one) => `\`${one.map(word).join(" ")}\``).join(", then ")}.`;
 }
