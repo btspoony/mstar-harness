@@ -816,6 +816,34 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       };
     },
   },
+  "resume.ambiguous-operation": {
+    "in-flight-operation": async (state) => {
+      const featurePath = join(state.scratch, "ambiguous-feature-wt");
+      git(["worktree", "add", "-q", "-b", "feature/matrix", featurePath], state.root);
+      const featureRoot = realpathSync(featurePath);
+      const sddDir = join(state.harness, "sdd", PLAN_ID);
+      mkdirSync(sddDir, { recursive: true });
+      const planFile = join(state.harness, "plans", `${PLAN_ID}.md`);
+      // Task sections the checkpoint/resume read.
+      writeFileSync(planFile, planFrontMatter(PLAN_ID, "## Task 1: first\n\n- one\n\n## Task 2: second\n\n- two\n"));
+      const context = join(sddDir, "context.json");
+      writeFileSync(context, JSON.stringify({
+        planId: PLAN_ID, controlHarnessRoot: state.harness, featureCwd: featureRoot,
+        workingBranch: "feature/matrix", planFile, sddDir,
+      }));
+      writeFileSync(join(sddDir, "progress.md"), "Task 1: pending\n");
+      const first = cli(["sdd", "checkpoint", "--context", context, "--phase", "started"], featureRoot);
+      if (first.status !== "ok") throw new Error(`matrix: the first checkpoint refused: ${first.code}`);
+      const operation = (first.data?.checkpoint as { operation?: { id?: string; task?: number } } | undefined)?.operation;
+      if (operation?.id === undefined || operation.task === undefined) throw new Error("matrix: no started operation recorded");
+      const carrier = cli(["sdd", "checkpoint", "--context", context, "--phase", "started"], featureRoot);
+      return {
+        carrier, seen: carrier.code === "resume.ambiguous-operation",
+        facts: { "<context>": context, "<task>": String(operation.task), "<operation-id>": operation.id },
+        cleared: () => cli(["sdd", "resume", "--context", context], featureRoot).status === "ok",
+      };
+    },
+  },
   "execution.session-unavailable": {
     "session-binding": async (state) => {
       const carrier = cli(["workflow", "resume", "--workflow", state.workflowId, "--harness", state.harness], state.root, { MSTAR_HOST_SESSION_ID: "matrix-intruder" });

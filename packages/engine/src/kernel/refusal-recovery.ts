@@ -53,6 +53,7 @@ export const RECOVERY_INTENTS = [
   "sdd.check-context",
   "env.run-origin",
   "sdd.resume-ledger",
+  "sdd.settle-operation",
   "harness.paths",
   "plan.run",
   "workflow.resume-recover",
@@ -299,6 +300,10 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // rerun the same resume; the saved checkpoint is preserved.
   // see packages/commands/src/families/process.ts (sdd resume)
   sharedGuard("resume.ledger-unreadable", "packages/commands/src/families/process.ts", "ledger-read", "sdd.resume-ledger"),
+  // A started boundary while another operation is unsettled: settle the
+  // in-flight operation by its own identity, then resume can continue.
+  // see packages/engine/src/domains/workflow/run-resume.ts (resumeCheckpoint)
+  sharedGuard("resume.ambiguous-operation", "packages/engine/src/domains/workflow/run-resume.ts", "in-flight-operation", "sdd.settle-operation"),
 ];
 
 /*
