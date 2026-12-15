@@ -148,7 +148,7 @@ export default function goalVerificationExtension(pi: ExtensionAPI): void {
   };
 
   pi.on("before_subagent_spawn", (event, ctx) => {
-    if (event.agent !== "verifier") return undefined;
+    if (event.agent !== "verifier" || event.patterns.length === 0) return undefined;
 
     let parentFamily: string | undefined;
     try {
@@ -160,7 +160,7 @@ export default function goalVerificationExtension(pi: ExtensionAPI): void {
     } catch {
       parentFamily = undefined;
     }
-    if (parentFamily === undefined) return { note: VERIFIER_UNRESOLVED_FAMILY_NOTE };
+    if (parentFamily === undefined) return { model: event.patterns, note: VERIFIER_UNRESOLVED_FAMILY_NOTE };
 
     const candidateFamilies: string[] = [];
     for (const pattern of event.patterns) {
@@ -173,9 +173,12 @@ export default function goalVerificationExtension(pi: ExtensionAPI): void {
         continue;
       }
     }
-    if (candidateFamilies.length === 0) return { note: VERIFIER_UNRESOLVED_FAMILY_NOTE };
+    if (candidateFamilies.length === 0) return { model: event.patterns, note: VERIFIER_UNRESOLVED_FAMILY_NOTE };
     const differs = candidateFamilies.some((family) => family !== parentFamily);
-    return { note: differs ? VERIFIER_DIFFERENT_FAMILY_NOTE : VERIFIER_SAME_FAMILY_NOTE };
+    return {
+      model: event.patterns,
+      note: differs ? VERIFIER_DIFFERENT_FAMILY_NOTE : VERIFIER_SAME_FAMILY_NOTE,
+    };
   });
 
   pi.on("tool_call", async (event, ctx) => {

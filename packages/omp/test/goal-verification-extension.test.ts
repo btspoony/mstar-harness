@@ -235,61 +235,94 @@ async function emitTurnEnd(harness: Harness, ctx?: ExtensionContext): Promise<vo
   expect(result).toBeUndefined();
 }
 
-describe("goal-verification verifier family note", () => {
-  test("different-family configured candidate returns only a note and never calls setModel", async () => {
+function expectVerifierEcho(result: Record<string, unknown> | undefined, patterns: readonly string[]): void {
+  expect(result).toBeDefined();
+  expect(Object.keys(result!).sort()).toEqual(["model", "note"]);
+  expect(result!.model).toEqual([...patterns]);
+  expect(result).not.toHaveProperty("block");
+  expect(result).not.toHaveProperty("reason");
+}
+
+describe("goal-verification verifier family hint", () => {
+  test("different-family configured candidate returns note with unchanged model echo and never calls setModel", async () => {
     const harness = await createHarness({
       resolveModel: resolver([["openai/gpt-verifier", OTHER_FAMILY_VERIFIER]]),
     });
-    const result = await spawnVerifier(harness, { patterns: ["openai/gpt-verifier"] });
+    const patterns = ["openai/gpt-verifier"];
+    const result = await spawnVerifier(harness, { patterns });
 
-    expect(result).toBeDefined();
-    expect(Object.keys(result!)).toEqual(["note"]);
-    expect(result).not.toHaveProperty("model");
-    expect(result).not.toHaveProperty("block");
-    expect(result).not.toHaveProperty("reason");
+    expectVerifierEcho(result, patterns);
     expect(String(result!.note)).toContain("mstar goal-verification:");
     expect(String(result!.note).toLowerCase()).toContain("different");
     expect(String(result!.note).toLowerCase()).toContain("configured");
     expect(harness.setModelCalls).toEqual([]);
   });
 
-  test("same-family configured candidate reports cross-family unavailable", async () => {
+  test("same-family configured candidate reports cross-family unavailable with unchanged model echo", async () => {
     const harness = await createHarness({
       resolveModel: resolver([["anthropic/claude-verifier", SAME_FAMILY_VERIFIER]]),
     });
-    const result = await spawnVerifier(harness, { patterns: ["anthropic/claude-verifier"] });
+    const patterns = ["anthropic/claude-verifier"];
+    const result = await spawnVerifier(harness, { patterns });
 
-    expect(Object.keys(result!)).toEqual(["note"]);
+    expectVerifierEcho(result, patterns);
     expect(String(result!.note)).toContain("cross-family unavailable");
     expect(harness.setModelCalls).toEqual([]);
   });
 
-  test("unresolved verifier candidates report cross-family unavailable", async () => {
+  test("unresolved verifier candidates report cross-family unavailable with unchanged model echo", async () => {
     const harness = await createHarness({ resolveModel: () => undefined });
-    const result = await spawnVerifier(harness, { patterns: ["missing/verifier"] });
+    const patterns = ["missing/verifier"];
+    const result = await spawnVerifier(harness, { patterns });
 
-    expect(Object.keys(result!)).toEqual(["note"]);
+    expectVerifierEcho(result, patterns);
     expect(String(result!.note)).toContain("cross-family unavailable");
     expect(harness.setModelCalls).toEqual([]);
   });
 
-  test("unavailable parent model reports cross-family unavailable", async () => {
+  test("unavailable parent model reports cross-family unavailable with unchanged model echo", async () => {
     const harness = await createHarness({
       current: null,
       resolveModel: resolver([["openai/gpt-verifier", OTHER_FAMILY_VERIFIER]]),
     });
-    const result = await spawnVerifier(harness, { patterns: ["openai/gpt-verifier"] });
+    const patterns = ["openai/gpt-verifier"];
+    const result = await spawnVerifier(harness, { patterns });
 
-    expect(Object.keys(result!)).toEqual(["note"]);
+    expectVerifierEcho(result, patterns);
     expect(String(result!.note)).toContain("cross-family unavailable");
     expect(harness.setModelCalls).toEqual([]);
   });
 
-  test("non-verifier agent returns no spawn result note", async () => {
+  test("multiple configured patterns are echoed in their original order", async () => {
+    const harness = await createHarness({
+      resolveModel: resolver([
+        ["anthropic/claude-verifier", SAME_FAMILY_VERIFIER],
+        ["openai/gpt-verifier", OTHER_FAMILY_VERIFIER],
+      ]),
+    });
+    const patterns = ["anthropic/claude-verifier", "openai/gpt-verifier"];
+    const result = await spawnVerifier(harness, { patterns });
+
+    expectVerifierEcho(result, patterns);
+    expect(String(result!.note).toLowerCase()).toContain("different");
+    expect(harness.setModelCalls).toEqual([]);
+  });
+
+  test("non-verifier agent returns no spawn result", async () => {
     const harness = await createHarness({
       resolveModel: resolver([["openai/gpt-verifier", OTHER_FAMILY_VERIFIER]]),
     });
     const result = await spawnVerifier(harness, { agent: "explore", patterns: ["openai/gpt-verifier"] });
+
+    expect(result).toBeUndefined();
+    expect(harness.setModelCalls).toEqual([]);
+  });
+
+  test("empty verifier patterns return no spawn result", async () => {
+    const harness = await createHarness({
+      resolveModel: resolver([["openai/gpt-verifier", OTHER_FAMILY_VERIFIER]]),
+    });
+    const result = await spawnVerifier(harness, { patterns: [] });
 
     expect(result).toBeUndefined();
     expect(harness.setModelCalls).toEqual([]);
