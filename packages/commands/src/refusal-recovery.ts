@@ -395,14 +395,14 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     // engine's own sentence's abandonment repair is published and there is no dispatch step.
     if (details?.base_unrecoverable === true) {
       return {
-        argv: [withHarness(["mstar", "store", "collaboration", "remote", "outbox-abandon",
-          "--operation", operationId, "--reason", "<text>"], details)],
+        argv: [["mstar", "store", "collaboration", "remote", "outbox-abandon",
+          "--operation", operationId, "--reason", "<text>", "--harness", harness]],
         prose: "This intent's frozen base can never be proven, so it can only be withdrawn: abandon it while it is provably " +
           "unsent and issue a new write under a new operation id.",
       };
     }
     // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — a draining or unavailable selector cannot be repaired by dispatching again.
-    if (cause === "selector-draining" || cause === "selector-unavailable") {
+    if (cause === "selector-draining") {
       return terminal(`remote-${cause}`,
         "The checked selector generation cannot admit a dispatch: complete the reviewed collaboration transition, then " +
           "dispatch again. Re-dispatching now would refuse identically.");
@@ -413,6 +413,10 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
       "reservation-declined": "remote-reservation-declined",
       "reservation-confirmed": "remote-reservation-confirmed",
       "batch-item": "remote-batch-item",
+      "not-a-batch-item": "remote-not-a-batch-item",
+      "not-a-member": "remote-not-a-member",
+      "permit-expired": "remote-permit-expired",
+      "access-revoked": "remote-access-revoked",
     };
     if (cause !== undefined && reservation[cause] !== undefined) {
       return terminal(reservation[cause]!, "This refusal names a composite or batch state that only its own verb settles; " +
@@ -433,13 +437,10 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — only a cause the engine marks repairable by re-observation gets argv; the reviewed
     // distinction is the intent's OWN nature, never the invocation operand.
     const reviewed = verb === "outbox-dispatch" && details?.reviewed_resolution === true;
-    const repairable = details === undefined
-      || details?.requires_fresh_observation === true
-      || details?.input_required === true
-      || cause === "observation-stale"
-      || cause === "observation-incomplete"
-      || cause === "base-recheck"
-      || (verb === "outbox-dispatch" && cause === undefined && state === undefined);
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — only
+    // the two facts the engine emits for a repairable cause; there is deliberately no bare
+    // "no reason" fallback, which would admit a future non-repairable site.
+    const repairable = details?.requires_fresh_observation === true || details?.input_required === true;
     if (repairable) {
       const dispatch = ["mstar", "store", "collaboration", "remote", "outbox-dispatch", "--operation", operationId];
       if (reviewed) dispatch.push("--input", "<input>");

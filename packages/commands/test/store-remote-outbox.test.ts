@@ -367,6 +367,15 @@ describe("remote outbox commands", () => {
       operation: "12121212-1212-4212-8212-121212121212",
     }, fixture.repo);
     expect(unknown).toMatchObject({ status: "refused", code: "remote.intent-not-found", exitCode: 1 });
+    // The family's refusal envelope injects the verb that refused, which is the fact the
+    // recovery recipe routes on. see packages/commands/src/families/store-remote-outbox.ts (refused)
+    expect((unknown.details as { refused_verb?: unknown } | undefined)?.refused_verb).toBe("outbox-show");
+    const unknownDispatch = await invoke("store.collaboration.remote.outbox-dispatch", {
+      harness: fixture.harness,
+      operation: "12121212-1212-4212-8212-121212121212",
+    }, fixture.repo);
+    expect(unknownDispatch).toMatchObject({ status: "refused", exitCode: 1 });
+    expect((unknownDispatch.details as { refused_verb?: unknown } | undefined)?.refused_verb).toBe("outbox-dispatch");
     // The refused verb keeps its own cause text: an unknown intent is listed and
     // read, never adopted.
     // see packages/commands/src/families/store-remote-outbox.ts (recoveryFor)
