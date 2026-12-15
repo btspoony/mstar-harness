@@ -602,7 +602,7 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         const pending = cli(fixture.space.repo, ["store", "collaboration", "remote", "outbox-pending", "--project", REMOTE_IDS.projectId, "--harness", fixture.space.harness], fixture.space.env);
         const intents = Array.isArray(pending.data?.intents) ? pending.data.intents as Array<Record<string, unknown>> : [];
         const listed = intents.find((intent) => intent.operationId === recorded);
-        // The recovery reads the real recorded intent outbox-pending lists, not the
+        // The recovery reads the real recorded intent outbox-pending lists, not the see docs/specs/architecture/agent-navigation.md
         // unknown id, and never adopts.
         return {
           carrier,

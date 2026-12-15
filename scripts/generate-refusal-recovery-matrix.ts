@@ -1175,7 +1175,7 @@ export async function runRow(code: string, producingState: string): Promise<Matr
     if (action !== undefined) {
       const executed: string[] = [];
       if (action.kind === "terminal") {
-        // A terminal action publishes no argv (a command for a condition that
+        // A terminal action publishes no argv (a command for a condition that see docs/specs/architecture/agent-navigation.md
         // cannot succeed would only refuse again) and names its reason.
         const publishedArgv = recoveryArgv(code, executionDetails);
         if (typeof action.reason !== "string" || action.reason.trim() === "") {

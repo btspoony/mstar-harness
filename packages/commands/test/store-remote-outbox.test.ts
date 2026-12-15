@@ -317,7 +317,7 @@ describe("remote outbox commands", () => {
     expect(next).toContain("outbox-pending");
     expect(next).not.toContain(rejected);
     expect(next[next.indexOf("--project") + 1]).toBe("<project-id>");
-    // Reaching ok with the fixture's own selected project proves the placeholder
+    // Reaching ok with the fixture's own selected project proves the placeholder see docs/specs/architecture/agent-navigation.md
     // names a reachable operand, not the rejected one.
     const selected = await invoke("store.collaboration.remote.outbox-pending", {
       harness: fixture.harness,
