@@ -79,7 +79,7 @@ import { aggregateUsage, deriveFriction, USAGE_BASES, type FrictionObservations,
 // Schema constants and grades
 // ---------------------------------------------------------------------------
 
-export const RUNNER_SCHEMA_VERSION = 4;
+export const RUNNER_SCHEMA_VERSION = 5;
 
 export const UNIT_GRADES = ["pass", "fail", "unverified", "infrastructure_error"] as const;
 export type UnitGrade = (typeof UNIT_GRADES)[number];

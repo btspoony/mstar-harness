@@ -1251,8 +1251,8 @@ describe("Task 3: sub-agent call observation (synthetic)", () => {
     return JSON.stringify({ type: "item.completed", id, item: { id, ...item } });
   }
 
-  test("RUNNER_SCHEMA_VERSION is bumped to 4 and AGENT_CALL_SHAPES ships empty", () => {
-    expect(RUNNER_SCHEMA_VERSION).toBe(4);
+  test("RUNNER_SCHEMA_VERSION is bumped to 5 and AGENT_CALL_SHAPES ships empty", () => {
+    expect(RUNNER_SCHEMA_VERSION).toBe(5);
     expect(AGENT_CALL_SHAPES).toEqual({});
   });
 

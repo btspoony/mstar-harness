@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { EvalManifest } from "./manifest.ts";
 import type { EvalReport, ReportUnitRow } from "./report.ts";
+import { CAPPED_UNITS_REASON, NO_RESUME_ATTEMPTED_REASON, SKIPPED_VERIFIED_UNITS_REASON } from "./metrics.ts";
 import { RUNNER_SCHEMA_VERSION, type UnitGrade } from "./runner.ts";
 import { deriveSelectedManifest } from "./run-bounded-resolution-real.ts";
 import { compareRunDirectories, type CompareResult } from "./compare.ts";
@@ -89,6 +90,14 @@ function reportFor(): EvalReport {
     outcomes: { success: 2, refusal: 1, unknown: 1 },
     protectedRisk: { units: 0, nonPassUnits: 0, nonPassUnitIds: [] },
     caps: { timedOutTurns: 0, timedOutUnitIds: [] },
+    limits: {
+      timedOutUnits: 0,
+      cappedUnits: null,
+      capFrequency: null,
+      prematureStops: [],
+      resume: { attempted: 0, succeeded: 0, skippedVerifiedUnits: null },
+      reasons: { cappedUnits: CAPPED_UNITS_REASON, prematureStops: null, resume: SKIPPED_VERIFIED_UNITS_REASON },
+    },
     friction: { refusalProxy: 1, retryProxy: 0, repeatedReadProxy: 2, unknownOutcome: 0 },
     closureBytes: { byVariant: { baseline: 120, candidate: 200 } },
     toolSchemaBytes: { bytes: 4096, basis: "mcp-folded-family-tools" },
@@ -462,6 +471,46 @@ describe("report reading", () => {
     expect(() => runCompare(baseline, reportFor())).toThrow(/denominator\.pendingUnits is not a number/);
   });
 
+  test("refuses a report with a missing or malformed limits object", () => {
+    const cases: ReadonlyArray<{ label: string; mutate: (report: EvalReport) => void; expected: RegExp }> = [
+      {
+        label: "missing limits",
+        mutate: (report) => void delete (report as Partial<EvalReport>).limits,
+        expected: /limits is not an object/,
+      },
+      {
+        label: "non-numeric timedOutUnits",
+        mutate: (report) => void (report.limits.timedOutUnits = "one" as unknown as number),
+        expected: /limits\.timedOutUnits is not a number/,
+      },
+      {
+        label: "malformed prematureStops",
+        mutate: (report) => void (report.limits.prematureStops = "one" as unknown as EvalReport["limits"]["prematureStops"]),
+        expected: /limits\.prematureStops is not an array or null/,
+      },
+      {
+        label: "malformed prematureStops entry",
+        mutate: (report) => void (report.limits.prematureStops = [{ unitId: "case-a/baseline/1" } as unknown as { unitId: string; reason: string }]),
+        expected: /limits\.prematureStops entries need string unitId and reason/,
+      },
+      {
+        label: "malformed resume",
+        mutate: (report) => void (report.limits.resume = "none" as unknown as EvalReport["limits"]["resume"]),
+        expected: /limits\.resume is not an object or null/,
+      },
+      {
+        label: "malformed reasons",
+        mutate: (report) => void (report.limits.reasons.cappedUnits = 1 as unknown as string),
+        expected: /limits\.reasons\.cappedUnits is not a string or null/,
+      },
+    ];
+    for (const { label, mutate, expected } of cases) {
+      const baseline = reportFor();
+      mutate(baseline);
+      expect(() => runCompare(baseline, reportFor()), label).toThrow(expected);
+    }
+  });
+
   test("refuses a unit row that omits a field comparison dereferences", () => {
     for (const field of ["caseId", "caseSplit", "repeat"] as const) {
       const baseline = reportFor();
@@ -646,6 +695,72 @@ describe("observed and static evidence", () => {
     expect(result.evidence.totalTokens).toBe("observed");
     expect(result.evidence.protectedRiskNonPass).toBe("observed");
     expect(result.evidence.caps).toBe("observed");
+    expect(result.evidence.capFrequency).toBe("observed");
+    expect(result.evidence.prematureStops).toBe("observed");
+    expect(result.evidence.resumeSuccess).toBe("observed");
+    expect(result.evidence.cappedUnits).toBe("observed");
+  });
+
+  test("compares cap frequency, premature stops, resume success and capped outcomes", () => {
+    const baseline = reportFor();
+    baseline.limits.capFrequency = 0;
+    baseline.limits.resume = { attempted: 2, succeeded: 1, skippedVerifiedUnits: null };
+    const candidate = structuredClone(baseline);
+    candidate.limits.capFrequency = 0.25;
+    candidate.limits.prematureStops = [
+      { unitId: "case-b/candidate/1", reason: "timeout" },
+      { unitId: "case-c/candidate/1", reason: "check-a" },
+    ];
+    candidate.limits.resume = { attempted: 2, succeeded: 2, skippedVerifiedUnits: null };
+
+    const result = runCompare(baseline, candidate);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.metrics.capFrequency).toEqual({
+      baseline: 0,
+      candidate: 0.25,
+      delta: 0.25,
+      ratio: null,
+      reason: "ratio is null because the baseline value is zero",
+    });
+    expect(result.metrics.prematureStops).toEqual({
+      baseline: 0,
+      candidate: 2,
+      delta: 2,
+      ratio: null,
+      reason: "ratio is null because the baseline value is zero",
+    });
+    expect(result.metrics.resumeSuccess).toEqual({ baseline: 0.5, candidate: 1, delta: 0.5, ratio: 2, reason: null });
+    expect(result.metrics.cappedUnits.baseline).toBeNull();
+    expect(result.metrics.cappedUnits.candidate).toBeNull();
+    expect(result.metrics.cappedUnits.delta).toBeNull();
+    expect(result.metrics.cappedUnits.reason).toContain(CAPPED_UNITS_REASON);
+  });
+
+  test("keeps resumeSuccess and capFrequency null with side reasons when no attempt or units exist", () => {
+    const baseline = reportFor();
+    baseline.limits.resume = { attempted: 0, succeeded: 0, skippedVerifiedUnits: null };
+    const candidate = structuredClone(baseline);
+    candidate.limits.capFrequency = null;
+    candidate.limits.prematureStops = null;
+    candidate.limits.reasons = {
+      cappedUnits: CAPPED_UNITS_REASON,
+      prematureStops: "premature stops unobserved",
+      resume: "resume accounting unobserved",
+    };
+    candidate.limits.resume = null;
+
+    const result = runCompare(baseline, candidate);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.metrics.resumeSuccess.baseline).toBeNull();
+    expect(result.metrics.resumeSuccess.reason).toContain(NO_RESUME_ATTEMPTED_REASON);
+    expect(result.metrics.capFrequency.candidate).toBeNull();
+    expect(result.metrics.capFrequency.reason).toContain("no requested units; a cap frequency is not attributable");
+    expect(result.metrics.prematureStops.candidate).toBeNull();
+    expect(result.metrics.prematureStops.reason).toContain("premature stops unobserved");
+    expect(result.metrics.resumeSuccess.candidate).toBeNull();
+    expect(result.metrics.resumeSuccess.reason).toContain("resume accounting unobserved");
   });
 
   test("compares protected-risk non-pass counts and cap outcomes", () => {
