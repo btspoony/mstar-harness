@@ -48,7 +48,17 @@ function ok(id: string, data: unknown): CommandEnvelope {
   return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data };
 }
 
-function refused(id: string, error: unknown, invocation?: InvocationContext): CommandEnvelope<never> {
+/**
+ * The producing verb and its input operation, threaded into the refusal so the
+ * registered recovery resubmits the SAME command rather than a different one.
+ * see packages/commands/src/refusal-recovery.ts (remote.retry-verb)
+ */
+function refused(
+  id: string,
+  error: unknown,
+  invocation?: InvocationContext,
+  cause?: { readonly operation?: string; readonly project?: string; readonly input?: string },
+): CommandEnvelope<never> {
   const message = error instanceof Error ? error.message : String(error);
   const record = error !== null && typeof error === "object" ? (error as Record<string, unknown>) : undefined;
   const code = record !== undefined && typeof record.code === "string" ? record.code : `${id}.internal-error`;
@@ -76,7 +86,18 @@ function refused(id: string, error: unknown, invocation?: InvocationContext): Co
     code,
     exitCode: 1,
     message,
-    ...(details === undefined ? {} : { details }),
+    // The per-code, per-verb text below is this family's precise cause guidance, so
+    // the shared registry defers its sentence to it and only supplies next[].
+    // see packages/commands/src/refusal-recovery.ts (resolveStep)
+    details: {
+      ...(details ?? {}),
+      refused_verb: id.slice("store.collaboration.remote.".length),
+      refused_code: code,
+      ...(cause?.operation === undefined ? {} : { operation: cause.operation }),
+      ...(cause?.project === undefined ? {} : { project: cause.project }),
+      ...(cause?.input === undefined ? {} : { input: cause.input }),
+      recovery_authoritative: true,
+    },
     recovery: recoveryFor(code, id.slice("store.collaboration.remote.".length) as OutboxVerb, details)
       ?? "Correct the reported remote outbox state, inspect the recorded intent, and retry the documented remote verb.",
   });
@@ -203,7 +224,7 @@ async function execute(id: string, input: OutboxInput, invocation: InvocationCon
     }
     throw new SddScriptError(`unknown store collaboration remote outbox verb ${verb}`, 2);
   } catch (error) {
-    return refused(id, error, invocation);
+    return refused(id, error, invocation, { operation: input.operation, project: input.project, input: input.input });
   }
 }
 

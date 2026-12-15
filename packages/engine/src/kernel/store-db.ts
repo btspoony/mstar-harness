@@ -969,14 +969,17 @@ function applyPendingMigrations(
   options: {
     alreadyInTransaction?: boolean;
     now?: () => string; busyTimeoutMs?: number;
+    /** Migration set to apply; production always uses the compiled MIGRATIONS. see packages/engine/src/kernel/store-db.ts (initializeStoreFixtureWithSchema) */
+    migrations?: readonly Migration[];
   } = {},
 ): number {
   const own = !options.alreadyInTransaction;
+  const migrations = options.migrations ?? MIGRATIONS;
   if (own) db.exec("begin immediate");
   try {
     const prior = readAppliedMigrations(db, true);
-    const priorMax = prior.length === 0 ? 0 : validateAppliedMigrations(prior, MIGRATIONS, db);
-    const pending = MIGRATIONS.filter((m) => m.version > priorMax);
+    const priorMax = prior.length === 0 ? 0 : validateAppliedMigrations(prior, migrations, db);
+    const pending = migrations.filter((m) => m.version > priorMax);
     if (prior.length === 0) db.exec(SCHEMA_VERSION_TABLE_SQL);
     for (const migration of pending) {
       db.exec(migration.sql);
@@ -987,7 +990,7 @@ function applyPendingMigrations(
         options.now?.() ?? nowRfc3339(),
       );
     }
-    const finalMax = validateAppliedMigrations(readAppliedMigrations(db, false), MIGRATIONS, db);
+    const finalMax = validateAppliedMigrations(readAppliedMigrations(db, false), migrations, db);
     if (own) db.exec("commit");
     return finalMax;
   } catch (error) {
@@ -1819,6 +1822,44 @@ export async function initializeStore(
     legacyInputRetirement?: "started";
   } = {},
 ): Promise<StoreHandle> {
+  return initializeStoreWithSchema(context, options);
+}
+
+/**
+ * Test-only fixture constructor: publish a real store through the schema creator
+ * with a declared migration set, so a store written by a newer build (one whose
+ * schema row this build does not compile) exists on disk without any SQL edit.
+ * The normal open then refuses it with store.schema-unsupported, exactly as it
+ * refuses a real future store.
+ */
+export async function initializeStoreFixtureWithSchema(
+  context: StoreContext,
+  migrations: readonly Migration[],
+): Promise<void> {
+  try {
+    const handle = await initializeStoreWithSchema(context, {}, migrations);
+    handle.close();
+  } catch (error) {
+    // Publication succeeded and the normal open refused the declared future
+    // version; that refusal (directly or as the created-handle-failed wrap) is
+    // the point of the fixture.
+    // see packages/engine/src/kernel/store-db.ts (migrationNameMismatch)
+    if (error instanceof StoreError
+      && (error.code === "store.schema-unsupported"
+        || (error.code === "store.created-handle-failed" && error.message.includes("[store.schema-unsupported]")))) return;
+    throw error;
+  }
+}
+
+async function initializeStoreWithSchema(
+  context: StoreContext,
+  options: {
+    busyTimeoutMs?: number;
+    authorityState?: "active" | "staged";
+    legacyInputRetirement?: "started";
+  } = {},
+  migrations?: readonly Migration[],
+): Promise<StoreHandle> {
   assertStoreRuntimeSupported();
   const timeout = busyTimeoutMs(options.busyTimeoutMs);
   const dbPath = storeDbPath(context);
@@ -1848,6 +1889,7 @@ export async function initializeStore(
       const at = nowRfc3339();
       applyPendingMigrations(db, {
         alreadyInTransaction: true, now: () => at, busyTimeoutMs: timeout,
+        ...(migrations === undefined ? {} : { migrations }),
       });
       const authorityState = options.authorityState === "staged" ? "staged" : "active";
       db.prepare("update store_meta set authority_state = ?, activated_at = ?, created_at = ?, legacy_input_retirement = ? where id = 1").run(

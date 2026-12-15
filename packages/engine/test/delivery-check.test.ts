@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { deliveryTreeCheck, deliveryTreeCheckWithPlatform, type DeliveryTreeInput } from "../src/domains/workflow/delivery-check.js";
+import { deliveryTreeCheck, deliveryTreeCheckWithPlatform, retentionDecision, type CheckoutBaseline, type CheckoutPath, type DeliveryTreeInput, type RetentionFacts } from "../src/domains/workflow/delivery-check.js";
 import { runWithDeliveryCommandBoundary, type DeliveryCommandBoundary, type DeliveryCommandSpawn } from "../src/domains/workflow/delivery-command-boundary.js";
 import type { GateResult } from "../src/kernel/core.js";
 
@@ -986,6 +986,344 @@ describe("deliveryTreeCheck", () => {
       expect(checkout).toBeDefined();
       expect(existsSync(checkout!)).toBe(true);
       expect(existsSync(marker)).toBe(false);
+      forceCleanup(repo, checkout!);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+// see packages/engine/src/domains/workflow/delivery-check.ts (retentionDecision) - one fixture per covered guard:
+// the guarded fact is set false, and the decision must move to the guard that the fact protects.
+describe("retention decision counterfactuals", () => {
+  const clean: CheckoutBaseline = { entries: new Map(), detail: "" };
+  const facts = (overrides: Partial<RetentionFacts> = {}): RetentionFacts => ({
+    locked: false,
+    directoryExists: true,
+    root: "/wt",
+    checkout: "/wt",
+    head: "a".repeat(40),
+    currentHead: "a".repeat(40),
+    survivor: "refs/heads/main",
+    refsDetail: "",
+    dirty: [],
+    statusDetail: "",
+    baseline: clean,
+    ...overrides,
+  });
+
+  test("delivery-checkout-locked: a locked checkout is retained, unlocking it reaches the clean decision", () => {
+    expect(retentionDecision(facts({ locked: true }))).toMatchObject({ kind: "retain", guard: "locked" });
+    expect(retentionDecision(facts({ locked: false }))).toEqual({ kind: "clean" });
+  });
+
+  test("delivery-checkout-identity: a relocated directory or a moved head is retained, the same root and head is not", () => {
+    expect(retentionDecision(facts({ root: "/elsewhere" }))).toMatchObject({ kind: "retain", guard: "root-mismatch" });
+    expect(retentionDecision(facts({ root: "/wt" }))).toEqual({ kind: "clean" });
+    expect(retentionDecision(facts({ currentHead: "b".repeat(40), survivor: "" }))).toMatchObject({ kind: "retain", guard: "head-moved" });
+    expect(retentionDecision(facts({ currentHead: "b".repeat(40), survivor: "refs/heads/main" }))).toMatchObject({ kind: "retain", guard: "head-moved-covered" });
+    expect(retentionDecision(facts({ currentHead: "a".repeat(40) }))).toEqual({ kind: "clean" });
+  });
+
+  test("delivery-checkout-identity: a failed surviving-ref read after a moved head reports refs-unreadable, not a missing survivor", () => {
+    expect(retentionDecision(facts({ currentHead: "b".repeat(40), survivor: "", refsDetail: "git for-each-ref exited 1" }))).toMatchObject({ kind: "retain", guard: "refs-unreadable" });
+    expect(retentionDecision(facts({ currentHead: "b".repeat(40), survivor: "", refsDetail: "" }))).toMatchObject({ kind: "retain", guard: "head-moved" });
+  });
+
+  test("delivery-checkout-unreachable-commit: a head no surviving ref holds is retained, a held head is not", () => {
+    expect(retentionDecision(facts({ survivor: "" }))).toMatchObject({ kind: "retain", guard: "refs-unreachable" });
+    expect(retentionDecision(facts({ survivor: "refs/heads/main" }))).toEqual({ kind: "clean" });
+  });
+
+  test("delivery-checkout-baseline: a collapsed ignored directory over a baseline child stays foreign", () => {
+    const collapsed: CheckoutPath = { path: "cache", kind: "ignored" };
+    const factsWithChild = facts({
+      dirty: [collapsed],
+      baseline: { entries: new Map([["cache/user/x", "ignored"]]), detail: "" },
+    });
+    expect(retentionDecision(factsWithChild)).toEqual({ kind: "retain", guard: "baseline", foreign: [collapsed], owned: [] });
+    expect(retentionDecision(facts({ dirty: [collapsed], baseline: clean }))).toEqual({ kind: "own-artifacts", paths: [collapsed] });
+  });
+
+  test("delivery-checkout-baseline: a path the baseline held is foreign and blocks clearing, a run-only path is owned", () => {
+    const foreign: CheckoutPath = { path: "foreign.txt", kind: "tracked" };
+    const withBaseline = facts({
+      dirty: [foreign, { path: "scratch.txt", kind: "untracked" }],
+      baseline: { entries: new Map([["foreign.txt", "tracked"]]), detail: "" },
+    });
+    expect(retentionDecision(withBaseline)).toEqual({ kind: "retain", guard: "baseline", foreign: [foreign], owned: [{ path: "scratch.txt", kind: "untracked" }] });
+    expect(retentionDecision(facts({ dirty: [foreign], baseline: clean }))).toEqual({ kind: "own-artifacts", paths: [foreign] });
+    expect(retentionDecision(facts({ baseline: { ...clean, detail: "unreadable" } }))).toMatchObject({ kind: "retain", guard: "baseline-unreadable" });
+  });
+});
+
+// see packages/engine/src/domains/workflow/delivery-check.ts (postCleanReachability) - the destructive operations get
+// their own budget, so a slow clean/remove inside it still finishes while the read probes stay short.
+describe("delivery cleanup budget", () => {
+  const withProbeTimeout = async <T>(ms: string, run: () => Promise<T>): Promise<T> => {
+    const previous = process.env.MSTAR_GIT_PROBE_TIMEOUT_MS;
+    process.env.MSTAR_GIT_PROBE_TIMEOUT_MS = ms;
+    try { return await run(); } finally {
+      if (previous === undefined) delete process.env.MSTAR_GIT_PROBE_TIMEOUT_MS;
+      else process.env.MSTAR_GIT_PROBE_TIMEOUT_MS = previous;
+    }
+  };
+
+  test("a removal slower than the read probe but inside the cleanup budget still removes the checkout", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-slow-remove-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const result = await withProbeTimeout("1500", () => deliveryTreeCheck(
+        input(repo, "echo scratch > scratch.txt"),
+        { gitPath: fakeGit(root, `if [ "$3" = "worktree" ] && [ "$4" = "remove" ]; then sleep 2; fi`), cleanupTimeoutMs: 8_000 },
+      ));
+      expect(result).toEqual({ ok: true, violations: [] });
+      expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("exceeding the cleanup budget preserves the checkout and reports cleanup-failed", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-cleanup-timeout-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const result = await deliveryTreeCheck(
+        input(repo, "echo scratch > scratch.txt"),
+        { gitPath: fakeGit(root, `if [ "$3" = "worktree" ] && [ "$4" = "remove" ]; then sleep 2; fi`), cleanupTimeoutMs: 200 },
+      );
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      const checkout = /temporary checkout (\S+) (?:was preserved|still exists)/.exec(result.violations[0]!.message)?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
+      forceCleanup(repo, checkout!);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("an out-of-range cleanup budget refuses before creating a checkout", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-cleanup-invalid-"));
+    try {
+      const { repo } = repoFixture(root);
+      const result = await deliveryTreeCheck(input(repo, "true"), { cleanupTimeoutMs: 0 });
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.options-invalid"]);
+      expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a commit the cleanup leaves unreachable is retained with its checkout", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-post-clean-commit-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const result = await deliveryTreeCheck(
+        input(repo, "echo scratch > scratch.txt"),
+        { gitPath: fakeGit(root, `if [ "$3" = "clean" ]; then ( cd "$2" && git -c user.email=fixture@example.invalid -c user.name=fixture commit -q --allow-empty -m hidden ); fi`) },
+      );
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      expect(result.violations[0]!.message).toContain("reachable from no surviving ref");
+      const checkout = /temporary checkout (\S+) was preserved/.exec(result.violations[0]!.message)?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
+      forceCleanup(repo, checkout!);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+// see packages/engine/src/domains/workflow/delivery-check.ts (postCleanReachability) - a commit the run wrote that no
+// ref reaches is retained even when HEAD is back at the recorded head, and dangling commits that predate the run do not
+// block cleanup.
+describe("post-clean unreachable commits", () => {
+  const identity = "-c user.email=fixture@example.invalid -c user.name=fixture";
+
+  test("a commit the run made and reset away retains the checkout", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-commit-then-reset-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const result = await deliveryTreeCheck(input(repo, `git ${identity} commit --allow-empty -q -m hidden && git reset --hard -q HEAD~1`));
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      expect(result.violations[0]!.message).toContain("no surviving ref contains them");
+      const checkout = /temporary checkout (\S+) was preserved/.exec(result.violations[0]!.message)?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
+      forceCleanup(repo, checkout!);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a branch commit the run deleted retains the checkout", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-branch-delete-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const result = await deliveryTreeCheck(input(repo, `git ${identity} commit --allow-empty -q -m hidden && git branch hidden-tmp && git reset --hard -q HEAD~1 && git branch -D -q hidden-tmp`));
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      expect(result.violations[0]!.message).toContain("no surviving ref contains them");
+      const checkout = /temporary checkout (\S+) was preserved/.exec(result.violations[0]!.message)?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
+      forceCleanup(repo, checkout!);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a dangling commit that predates the run is preserved and does not block cleanup", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-preexisting-dangling-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      writeFileSync(join(repo, "dangling.txt"), "dangling\n");
+      execFileSync("git", ["add", "-A"], { cwd: repo });
+      execFileSync("git", ["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "commit", "-q", "-m", "dangling"], { cwd: repo });
+      const dangling = git(["rev-parse", "HEAD"], repo);
+      git(["reset", "--hard", "-q", "HEAD~1"], repo);
+      const result = await deliveryTreeCheck(input(repo, "echo scratch > scratch.txt"));
+      expect(result).toEqual({ ok: true, violations: [] });
+      expect(worktreeCount(repo)).toBe(1);
+      expect(() => execFileSync("git", ["cat-file", "-e", `${dangling}^{commit}`], { cwd: repo, stdio: "ignore" })).not.toThrow();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+// see packages/engine/src/domains/workflow/delivery-check.ts (runDeliveryTreeCheck) - the command outcome stays the
+// visible failure once its run-owned artifacts are cleared and its checkout removed.
+describe("command failure after successful cleanup", () => {
+  test("a nonzero testCommand remains worktree.delivery.failed with the checkout removed", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-red-command-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const result = await deliveryTreeCheck(input(repo, "echo scratch > scratch.txt; echo boom >&2; exit 7"));
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.failed"]);
+      expect(result.violations[0]!.message).toContain("exited 7");
+      expect(result.violations[0]!.message).toContain("boom");
+      expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+// see packages/engine/src/domains/workflow/delivery-check.ts (readHeadReflog) - the checkout's own HEAD reflog is the
+// evidence; a sibling worktree's dangling commit is outside this verdict, and an unreadable reflog fails closed.
+describe("checkout reflog evidence", () => {
+  test("a sibling worktree's dangling commit created during the probe does not retain this clean checkout", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-sibling-dangling-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const sibling = join(root, "sibling");
+      git(["worktree", "add", "--detach", sibling, "HEAD"], repo);
+      const command = `cd ${JSON.stringify(sibling)} && git -c user.email=fixture@example.invalid -c user.name=fixture commit --allow-empty -q -m sibling-hidden && git reset --hard -q HEAD~1`;
+      const result = await deliveryTreeCheck(input(repo, command));
+      expect(result).toEqual({ ok: true, violations: [] });
+      expect(worktreeCount(repo)).toBe(2);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a checkout whose HEAD reflog cannot be read retains with the reflog failure named", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-reflog-unreadable-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const result = await deliveryTreeCheck(
+        input(repo, "true"),
+        { gitPath: fakeGit(root, `if [ "$3" = "reflog" ]; then echo "reflog unreadable fixture" >&2; exit 1; fi`) },
+      );
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      expect(result.violations[0]!.message).toContain("HEAD reflog could not be read");
+      expect(result.violations[0]!.fix).toContain("reflog show HEAD");
+      expect(result.violations[0]!.fix).not.toContain("Keep that commit");
+      const checkout = /temporary checkout (\S+) was preserved/.exec(result.violations[0]!.message)?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
+      forceCleanup(repo, checkout!);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a run that renames a tracked file is restored on both sides and its checkout is removed", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-rename-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const result = await deliveryTreeCheck(input(repo, "git mv ready.txt renamed.txt"));
+      expect(result).toEqual({ ok: true, violations: [] });
+      expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a reflog expired or cleared during the run retains with the reflog recovery", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-reflog-expired-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const result = await deliveryTreeCheck(input(repo, `git -c user.email=fixture@example.invalid -c user.name=fixture commit --allow-empty -q -m hidden && git reset --hard -q HEAD~1 && git reflog expire --expire=now --all`));
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      expect(result.violations[0]!.message).toContain("HEAD reflog lost commit");
+      expect(result.violations[0]!.fix).toContain("reflog show HEAD");
+      expect(result.violations[0]!.fix).not.toContain("Keep that commit");
+      const checkout = /temporary checkout (\S+) was preserved/.exec(result.violations[0]!.message)?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
+      forceCleanup(repo, checkout!);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("an unchanged checkout reflog still cleans up", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-reflog-unchanged-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const result = await deliveryTreeCheck(input(repo, "echo scratch > scratch.txt"));
+      expect(result).toEqual({ ok: true, violations: [] });
+      expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a checkout whose HEAD reflog is disabled retains instead of guessing", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-reflog-disabled-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      execFileSync("git", ["config", "core.logAllRefUpdates", "false"], { cwd: repo });
+      const result = await deliveryTreeCheck(input(repo, "true"));
+      expect(result.ok).toBe(false);
+      expect(result.violations[0]!.message).toContain("HEAD reflog could not be read before the final command ran");
+      expect(result.violations[0]!.message).toContain("core.logAllRefUpdates=false");
+      expect(result.violations[0]!.fix).toContain("reflog show HEAD");
+      expect(result.violations[0]!.fix).not.toContain("Keep that commit");
+      const checkout = /temporary checkout (\S+) was preserved/.exec(result.violations[0]!.message)?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
       forceCleanup(repo, checkout!);
     } finally {
       rmSync(root, { recursive: true, force: true });

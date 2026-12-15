@@ -16,10 +16,25 @@ export type DeliveryTreeInput = {
 export type DeliveryTreeOptions = {
   gitPath?: string;
   timeoutMs?: number;
+  cleanupTimeoutMs?: number;
   signal?: AbortSignal;
 };
 
 const MAX_TIMER_MS = 2_147_483_647;
+const DEFAULT_CLEANUP_TIMEOUT_MS = 120_000;
+
+/**
+ * The budget for `git restore`, `git clean` and `git worktree remove`. Dependency
+ * -heavy removals outlive the short read probe, so they get their own bound; an
+ * out-of-range value refuses as `worktree.delivery.options-invalid` at the call
+ * site rather than silently falling back.
+ * see packages/engine/src/kernel/git-probe.ts (gitProbeTimeoutMs)
+ */
+export function deliveryCleanupTimeoutMs(override?: number): number {
+  if (override !== undefined) return override;
+  const configured = process.env.MSTAR_GIT_CLEANUP_TIMEOUT_MS;
+  return configured === undefined ? DEFAULT_CLEANUP_TIMEOUT_MS : Number(configured);
+}
 const MAX_OUTPUT_BYTES = 1024 * 1024;
 const OUTPUT_TAIL = 4_000;
 const LOCAL_GIT_ENV = [
@@ -149,8 +164,8 @@ async function resolveGitEnv(gitPath: string, repo: string, signal?: AbortSignal
   return env;
 }
 
-async function git(gitPath: string, repo: string, env: NodeJS.ProcessEnv, args: readonly string[], signal?: AbortSignal): Promise<RunResult> {
-  return runProcess(gitPath, ["-C", repo, ...args], repo, gitProbeTimeoutMs(), env, signal);
+async function git(gitPath: string, repo: string, env: NodeJS.ProcessEnv, args: readonly string[], signal?: AbortSignal, timeoutMs: number = gitProbeTimeoutMs()): Promise<RunResult> {
+  return runProcess(gitPath, ["-C", repo, ...args], repo, timeoutMs, env, signal);
 }
 
 function outputTail(output: string): string {
@@ -181,59 +196,309 @@ function temporaryCheckoutRecord(stdout: string, checkout: string): TemporaryChe
   return matched();
 }
 
+/** One working-tree path the checkout reports, with the kind that decides who owns it. */
+export type CheckoutPathKind = "tracked" | "untracked" | "ignored";
+export type CheckoutPath = Readonly<{ path: string; kind: CheckoutPathKind }>;
+
+/** see docs/knowledge/tooling-decisions/worktree-cleanup-evidence-bounds-and-scope.md — the checkout's
+ * own pre-command state; `at` names which command boundary the capture represents, so a retention
+ * message states the moment that actually happened. */
+export type CheckoutBaseline = Readonly<{
+  entries: ReadonlyMap<string, CheckoutPathKind>;
+  detail: string;
+  at?: "before-final-command" | "before-any-command";
+}>;
+
 /**
- * The working tree this check handed to its command, read once between `worktree
- * add` and the command: a clean baseline attributes every later change in this
- * private checkout to that command, while a tree already dirty at that moment was
- * written by something else and makes the whole tree unattributable.
- * see packages/engine/src/domains/workflow/delivery-check.ts (checkoutRetentionBlocker)
+ * Parse `git status --porcelain=v1 -z` output, keeping the kind every path has. A
+ * rename rides its source in the next NUL-separated field; both sides are tracked
+ * so restoring the target also restores the source a run renamed away. A copy's
+ * source still exists, so only the copied target is recorded.
+ * see packages/engine/src/domains/workflow/delivery-check.ts (clearCheckoutArtifacts)
  */
-type CheckoutBaseline = { clean: boolean; detail: string };
-async function captureCheckoutBaseline(gitPath: string, checkout: string, env: NodeJS.ProcessEnv): Promise<CheckoutBaseline> {
-  const run = await runProcess(gitPath, ["-C", checkout, "status", "--porcelain"], checkout, gitProbeTimeoutMs(), env, new AbortController().signal);
-  if (run.status !== 0 || run.timedOut || run.overflowed || run.error !== undefined) {
-    const detail = run.stderr.trim() || run.error || (run.timedOut ? "timed out" : `exited ${run.status}`);
-    return { clean: false, detail: `its working tree state could not be read before the final command ran (${detail})` };
+function parsePorcelainPaths(stdout: string): CheckoutPath[] {
+  const fields = stdout.split("\u0000");
+  const paths: CheckoutPath[] = [];
+  const push = (raw: string, kind: CheckoutPathKind): void => {
+    const path = raw.replace(/\/+$/, "");
+    if (path !== "") paths.push({ path, kind });
+  };
+  for (let index = 0; index < fields.length; index++) {
+    const field = fields[index] ?? "";
+    if (field.length < 4) continue;
+    const status = field.slice(0, 2);
+    const source = fields[index + 1];
+    const kind: CheckoutPathKind = status === "??" ? "untracked" : status === "!!" ? "ignored" : "tracked";
+    push(field.slice(3), kind);
+    if (source === undefined || !(status.includes("R") || status.includes("C"))) continue;
+    index += 1;
+    if (status.includes("R")) push(source, "tracked");
   }
-  const changes = run.stdout.split(/\r?\n/).map((line) => line.trimEnd()).filter(Boolean);
-  return changes.length === 0
-    ? { clean: true, detail: "" }
-    : { clean: false, detail: `it was already dirty before the final command ran (${changes.slice(0, 5).join("; ")})` };
+  return paths;
 }
 
 /**
- * The command's own output, cleared from the disposable checkout so the identity
- * proof below can hand a clean tree back to its own no-force removal. Only a tree
- * whose baseline was clean reaches this call, and only the checkout directory is
- * touched — never a ref, a commit object or the repository working tree.
- * see packages/engine/src/domains/workflow/delivery-check.ts (checkoutRetentionBlocker)
+ * `true` when the baseline already held this path, a directory containing it, or
+ * a child of it: `git status --ignored=matching` collapses an ignored directory to
+ * one `dir/` entry, so cleaning a later expanded child would delete baseline content.
+ * see packages/engine/src/domains/workflow/delivery-check.ts (retentionDecision)
  */
-async function clearCheckoutArtifacts(gitPath: string, checkout: string, env: NodeJS.ProcessEnv): Promise<string | undefined> {
-  const steps: readonly (readonly string[])[] = [
-    ["restore", "--source=HEAD", "--staged", "--worktree", "--", ":/"],
-    ["clean", "-ffdx"],
-  ];
+function baselineHeld(baseline: CheckoutBaseline, path: string): boolean {
+  let current = path;
+  for (;;) {
+    if (baseline.entries.has(current)) return true;
+    const cut = current.lastIndexOf("/");
+    if (cut === -1) break;
+    current = current.slice(0, cut);
+  }
+  const prefix = `${path}/`;
+  for (const entry of baseline.entries.keys()) if (entry.startsWith(prefix)) return true;
+  return false;
+}
+
+/**
+ * The working tree this check handed to its command, read once between `worktree
+ * add` and the command. Every path it held is foreign and is never cleared; a path
+ * absent here was written by the run itself.
+ * see packages/engine/src/domains/workflow/delivery-check.ts (retentionDecision)
+ */
+async function captureCheckoutBaseline(gitPath: string, checkout: string, env: NodeJS.ProcessEnv): Promise<CheckoutBaseline> {
+  const run = await runProcess(gitPath, ["-C", checkout, "status", "--porcelain=v1", "-z", "--ignored=matching"], checkout, gitProbeTimeoutMs(), env, new AbortController().signal);
+  if (run.status !== 0 || run.timedOut || run.overflowed || run.error !== undefined) {
+    const detail = run.stderr.trim() || run.error || (run.timedOut ? "timed out" : `exited ${run.status}`);
+    return { entries: new Map(), detail };
+  }
+  const entries = new Map<string, CheckoutPathKind>();
+  for (const entry of parsePorcelainPaths(run.stdout)) entries.set(entry.path, entry.kind);
+  return { entries, detail: "" };
+}
+
+/**
+ * The run-owned output, cleared by path so a path the baseline already held is
+ * never touched. Only the checkout directory is written — never a ref, a commit
+ * object or the repository working tree.
+ * see packages/engine/src/domains/workflow/delivery-check.ts (retentionDecision)
+ */
+async function clearCheckoutArtifacts(gitPath: string, checkout: string, env: NodeJS.ProcessEnv, paths: readonly CheckoutPath[], timeoutMs: number): Promise<string | undefined> {
+  const tracked = paths.filter((entry) => entry.kind === "tracked").map((entry) => entry.path);
+  const disposable = paths.filter((entry) => entry.kind !== "tracked").map((entry) => entry.path);
+  const steps: (readonly string[])[] = [];
+  if (tracked.length > 0) steps.push(["restore", "--source=HEAD", "--staged", "--worktree", "--", ...tracked]);
+  if (disposable.length > 0) steps.push(["clean", "-ffdx", "--", ...disposable]);
   for (const args of steps) {
-    const run = await runProcess(gitPath, ["-C", checkout, ...args], checkout, gitProbeTimeoutMs(), env, new AbortController().signal);
+    const run = await runProcess(gitPath, ["-C", checkout, ...args], checkout, timeoutMs, env, new AbortController().signal);
     if (run.status !== 0 || run.timedOut || run.overflowed || run.error !== undefined) {
-      return `${run.stderr.trim() || run.error || (run.timedOut ? "timed out" : `exited ${run.status}`)} running git ${args.join(" ")}`;
+      return `${run.stderr.trim() || run.error || (run.timedOut ? "timed out" : `exited ${run.status}`)} running git ${args[0]} over ${paths.length} run-owned path(s)`;
     }
   }
   return undefined;
 }
 
 /**
- * Why the temporary checkout must stay, or—when it is this check's own to delete—what
- * its own command left in it. `undefined` means the checkout is still the detached
- * checkout this check created: same registration, path, root, head, clean and
- * unlocked, with no commit no surviving ref holds.
+ * Why the temporary checkout must stay, or—when it is this check's own to delete—the
+ * paths its own command left in it. `undefined` means the checkout is still the
+ * detached checkout this check created.
  * see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheckWithPlatform)
  */
 type CheckoutRetention =
   | { kind: "retain"; reason: string; recovery: string; leftover: string }
-  | { kind: "own-artifacts"; changes: string[] };
+  | { kind: "own-artifacts"; paths: readonly CheckoutPath[] };
+
+/** The guard that decided a retention, named so a caller can publish it and a test can flip it. */
+export type RetentionGuard =
+  | "locked"
+  | "directory-missing"
+  | "root-unreadable"
+  | "root-mismatch"
+  | "head-unreadable"
+  | "head-moved"
+  | "head-moved-covered"
+  | "refs-unreadable"
+  | "refs-unreachable"
+  | "status-unreadable"
+  | "baseline-unreadable"
+  | "baseline";
+
+/** Everything the retention decision reads; the Git probes stay in `checkoutRetentionBlocker`. */
+export type RetentionFacts = Readonly<{
+  locked: boolean;
+  directoryExists: boolean;
+  root: string;
+  checkout: string;
+  head: string;
+  currentHead: string;
+  survivor: string;
+  refsDetail: string;
+  dirty: readonly CheckoutPath[];
+  statusDetail: string;
+  baseline: CheckoutBaseline;
+}>;
+
+export type RetentionDecision =
+  | Readonly<{ kind: "clean" }>
+  | Readonly<{ kind: "own-artifacts"; paths: readonly CheckoutPath[] }>
+  | Readonly<{ kind: "retain"; guard: RetentionGuard; foreign: readonly CheckoutPath[]; owned: readonly CheckoutPath[] }>;
+
+/**
+ * The retention fact, from facts alone: the checkout is still this check's own,
+ * unlocked, at its recorded head with a surviving ref, and only the run wrote into
+ * it. Anything unproven retains.
+ * see packages/engine/src/domains/workflow/delivery-check.ts (checkoutRetentionBlocker)
+ */
+export function retentionDecision(facts: RetentionFacts): RetentionDecision {
+  const retain = (guard: RetentionGuard, foreign: readonly CheckoutPath[] = [], owned: readonly CheckoutPath[] = []): RetentionDecision => ({ kind: "retain", guard, foreign, owned });
+  if (facts.locked) return retain("locked");
+  if (!facts.directoryExists) return retain("directory-missing");
+  if (facts.root === "") return retain("root-unreadable");
+  if (facts.root !== facts.checkout) return retain("root-mismatch");
+  if (facts.currentHead === "") return retain("head-unreadable");
+  if (facts.currentHead !== facts.head) {
+    // see docs/knowledge/tooling-decisions/worktree-cleanup-evidence-bounds-and-scope.md — a failed
+    // surviving-ref read leaves reachability unproven; never guess "no surviving ref".
+    if (facts.refsDetail !== "") return retain("refs-unreadable");
+    return retain(facts.survivor === "" ? "head-moved" : "head-moved-covered");
+  }
+  if (facts.refsDetail !== "") return retain("refs-unreadable");
+  if (facts.survivor === "") return retain("refs-unreachable");
+  if (facts.statusDetail !== "") return retain("status-unreadable");
+  const foreign = facts.dirty.filter((entry) => baselineHeld(facts.baseline, entry.path));
+  const owned = facts.dirty.filter((entry) => !baselineHeld(facts.baseline, entry.path));
+  if (facts.baseline.detail !== "") return retain("baseline-unreadable", foreign, owned);
+  if (facts.baseline.entries.size > 0) return retain("baseline", foreign, owned);
+  return owned.length > 0 ? { kind: "own-artifacts", paths: owned } : { kind: "clean" };
+}
+
+function pathsOf(paths: readonly CheckoutPath[]): string {
+  return paths.slice(0, 5).map((entry) => entry.path).join("; ");
+}
+
+/**
+ * The commit hashes the checkout's own HEAD reflog recorded before the final
+ * command ran, so a commit this checkout creates during the run can be told
+ * apart from dangling objects elsewhere in the repository. A failed read or a
+ * disabled reflog sets `detail` and then the cleanup fails closed.
+ * see packages/engine/src/domains/workflow/delivery-check.ts (postCleanReachability)
+ */
+type HeadReflog = Readonly<{ commits: ReadonlySet<string>; detail: string }>;
+
+const REFLOG_DISABLED = new Set(["false", "0", "no", "off"]);
+const REFLOG_ENABLED = new Set(["true", "1", "yes", "on", "always"]);
+
+async function readHeadReflog(gitPath: string, checkout: string, env: NodeJS.ProcessEnv): Promise<HeadReflog> {
+  const signal = new AbortController().signal;
+  const trouble = (run: RunResult): string | undefined => run.status !== 0 || run.timedOut || run.overflowed || run.error !== undefined
+    ? run.stderr.trim() || run.error || (run.overflowed ? "output overflowed" : run.timedOut ? "timed out" : `exited ${run.status}`)
+    : undefined;
+  // Git's default for a non-bare repository is enabled; an explicit false/0/no/off
+  // disables the log silently, which is why a disabled reflog is retained unproven.
+  // see packages/engine/src/domains/workflow/delivery-check.ts (postCleanReachability)
+  const configured = await runProcess(gitPath, ["-C", checkout, "config", "--get", "core.logAllRefUpdates"], checkout, gitProbeTimeoutMs(), env, signal);
+  if (configured.status === 0 && configured.error === undefined && !configured.timedOut && !configured.overflowed) {
+    const value = configured.stdout.trim().toLowerCase();
+    if (REFLOG_DISABLED.has(value)) return { commits: new Set(), detail: "the checkout HEAD reflog is disabled (core.logAllRefUpdates=false)" };
+    if (!REFLOG_ENABLED.has(value)) return { commits: new Set(), detail: `core.logAllRefUpdates is ${JSON.stringify(value)}, not a recognized value` };
+  } else if (configured.status !== 1) {
+    const configTrouble = trouble(configured);
+    if (configTrouble !== undefined) return { commits: new Set(), detail: `core.logAllRefUpdates could not be read (${configTrouble})` };
+  }
+  const run = await runProcess(gitPath, ["-C", checkout, "reflog", "show", "--format=%H", "HEAD"], checkout, gitProbeTimeoutMs(), env, signal);
+  const reflogTrouble = trouble(run);
+  if (reflogTrouble !== undefined) return { commits: new Set(), detail: `the checkout HEAD reflog could not be read (${reflogTrouble})` };
+  const commits = new Set<string>();
+  for (const line of run.stdout.split(/\r?\n/)) {
+    const value = line.trim();
+    if (/^[0-9a-f]{7,64}$/.test(value)) commits.add(value);
+  }
+  return { commits, detail: "" };
+}
+
+type PostCleanBlocker = Readonly<{ reason: string; recovery: string }>;
+
+/**
+ * Why the checkout must stay before it is handed to the no-force removal: a head
+ * that moved past the recorded one is held only when a ref contains it, and every
+ * commit this checkout's own HEAD reflog recorded during the run must be held by a
+ * surviving ref too. Pre-existing dangling objects, commits from sibling worktrees
+ * and other worktrees' histories stay outside this verdict. A reflog that cannot
+ * be read retains with the reflog read failure named, never a guessed commit.
+ * see packages/engine/src/domains/workflow/delivery-check.ts (checkoutRetentionBlocker)
+ */
+async function postCleanReachability(gitPath: string, repo: string, env: NodeJS.ProcessEnv, checkout: string, headSha: string, baseline: HeadReflog): Promise<PostCleanBlocker | undefined> {
+  const signal = new AbortController().signal;
+  const removeStep = `run git -C ${shellQuote(repo)} worktree remove ${shellQuote(checkout)}`;
+  const preserved = "The checkout was preserved.";
+  const head = await runProcess(gitPath, ["-C", checkout, "rev-parse", "HEAD"], checkout, gitProbeTimeoutMs(), env, signal);
+  if (head.status !== 0 || head.timedOut || head.overflowed || head.error !== undefined) {
+    const detail = head.stderr.trim() || head.error || (head.overflowed ? "output overflowed" : head.timedOut ? "timed out" : `exited ${head.status}`);
+    return {
+      reason: `its head could not be re-read after cleanup (${detail})`,
+      recovery: `Run git -C ${shellQuote(checkout)} rev-parse HEAD, then ${removeStep}; inspect what the checkout holds first. ${preserved}`,
+    };
+  }
+  const currentHead = head.stdout.trim();
+  if (currentHead !== headSha) {
+    const survivors = await git(gitPath, repo, env, ["for-each-ref", "--contains", currentHead, "--format=%(refname)"], signal);
+    if (survivors.status !== 0 || survivors.timedOut || survivors.overflowed || survivors.error !== undefined) {
+      const detail = survivors.stderr.trim() || survivors.error || `exited ${survivors.status}`;
+      return {
+        reason: `its surviving refs could not be re-read after cleanup (${detail})`,
+        recovery: `Run git -C ${shellQuote(repo)} for-each-ref --contains ${currentHead}, then ${removeStep}. ${preserved}`,
+      };
+    }
+    if (!survivors.stdout.split(/\r?\n/).some((line) => line.trim() !== "")) {
+      return {
+        reason: `cleanup left commit ${currentHead} reachable from no surviving ref`,
+        recovery: `Keep that commit with git -C ${shellQuote(checkout)} branch <name> ${currentHead} or another copy, then ${removeStep}. ${preserved}`,
+      };
+    }
+  }
+  if (baseline.detail !== "") {
+    return {
+      reason: `its HEAD reflog could not be read before the final command ran (${baseline.detail})`,
+      recovery: `Run git -C ${shellQuote(checkout)} reflog show HEAD to see why the checkout reflog cannot be read and enable core.logAllRefUpdates, then ${removeStep}. ${preserved}`,
+    };
+  }
+  const after = await readHeadReflog(gitPath, checkout, env);
+  if (after.detail !== "") {
+    return {
+      reason: `its HEAD reflog could not be re-read after cleanup (${after.detail})`,
+      recovery: `Run git -C ${shellQuote(checkout)} reflog show HEAD to see why the checkout reflog cannot be read, check any commit the run recorded, then ${removeStep}. ${preserved}`,
+    };
+  }
+  const lost = [...baseline.commits].filter((commit) => !after.commits.has(commit));
+  if (lost.length > 0) {
+    // see docs/knowledge/testing-patterns/load-bearing-regression-proof.md — a reflog that shrank or
+    // was expired during the run cannot prove the run's commits reachable.
+    return {
+      reason: `its HEAD reflog lost commit(s) ${lost.slice(0, 5).join(", ")} that it held before the run, so the run's reachability cannot be proven`,
+      recovery: `Run git -C ${shellQuote(checkout)} reflog show HEAD to inspect the expired or cleared checkout reflog, keep the checkout for inspection, then ${removeStep} once the run's commits are proven reachable. ${preserved}`,
+    };
+  }
+  const recorded = [...after.commits].filter((commit) => !baseline.commits.has(commit));
+  const uncovered: string[] = [];
+  for (const commit of recorded) {
+    const survivors = await git(gitPath, repo, env, ["for-each-ref", "--contains", commit, "--format=%(refname)"], signal);
+    if (survivors.status !== 0 || survivors.timedOut || survivors.overflowed || survivors.error !== undefined) {
+      const detail = survivors.stderr.trim() || survivors.error || `exited ${survivors.status}`;
+      return {
+        reason: `its surviving refs for reflog-recorded commit ${commit} could not be read after cleanup (${detail})`,
+        recovery: `Run git -C ${shellQuote(repo)} for-each-ref --contains ${commit}, then ${removeStep}. ${preserved}`,
+      };
+    }
+    if (!survivors.stdout.split(/\r?\n/).some((line) => line.trim() !== "")) uncovered.push(commit);
+  }
+  return uncovered.length === 0
+    ? undefined
+    : {
+      reason: `this checkout's HEAD reflog recorded commit(s) ${uncovered.slice(0, 5).join(", ")} during the run, and no surviving ref contains them`,
+      recovery: `Keep those commits with git -C ${shellQuote(checkout)} branch <name> <commit>, then ${removeStep}. ${preserved}`,
+    };
+}
 
 async function checkoutRetentionBlocker(gitPath: string, repo: string, env: NodeJS.ProcessEnv, checkout: string, temp: string, headSha: string, record: TemporaryCheckoutRecord, baseline: CheckoutBaseline): Promise<CheckoutRetention | undefined> {
+  // see packages/engine/src/domains/workflow/delivery-check.ts (captureCheckoutBaseline) — the
+  // retained text names the moment the baseline was actually captured.
+  const baselineMoment = baseline.at === "before-any-command" ? "before any command ran" : "before the final command ran";
   const signal = new AbortController().signal;
   const probe = (args: readonly string[]): Promise<RunResult> => runProcess(gitPath, ["-C", checkout, ...args], checkout, gitProbeTimeoutMs(), env, signal);
   const trouble = (run: RunResult): string | undefined => run.status !== 0 || run.timedOut || run.overflowed || run.error !== undefined
@@ -241,57 +506,73 @@ async function checkoutRetentionBlocker(gitPath: string, repo: string, env: Node
     : undefined;
   const removeStep = `run git -C ${shellQuote(repo)} worktree remove ${shellQuote(checkout)}`;
   const bothLeft = `The directory ${shellQuote(checkout)} and ${shellQuote(temp)} were preserved.`;
+  const inspectKeep = `Inspect git -C ${shellQuote(checkout)} status --porcelain --ignored, keep or discard those changes, then ${removeStep}; add --force only after you decide the changes are disposable.`;
   const retain = (reason: string, recovery: string, leftover: string = bothLeft): CheckoutRetention => ({ kind: "retain", reason, recovery, leftover });
-  if (record.locked) {
-    return retain("it is locked", `Confirm the lock is no longer needed, run git -C ${shellQuote(repo)} worktree unlock ${shellQuote(checkout)}, then ${removeStep}.`);
+  const directoryExists = existsSync(checkout);
+  const probing = directoryExists && !record.locked;
+  const top = probing ? await probe(["rev-parse", "--show-toplevel"]) : undefined;
+  const topTrouble = top === undefined ? undefined : trouble(top);
+  const head = probing && topTrouble === undefined ? await probe(["rev-parse", "HEAD"]) : undefined;
+  const headTrouble = head === undefined ? undefined : trouble(head);
+  const currentHead = head === undefined || headTrouble !== undefined ? "" : head.stdout.trim();
+  // see docs/knowledge/best-practices/single-read-seams.md — one survivor read answers both the
+  // moved-head proof and the recorded-head reachability proof.
+  const survivors = currentHead === "" ? undefined : await git(gitPath, repo, env, ["for-each-ref", "--contains", currentHead, "--format=%(refname)"], signal);
+  const refsDetail = survivors === undefined ? "" : trouble(survivors) ?? "";
+  const survivor = survivors === undefined || refsDetail !== ""
+    ? ""
+    : survivors.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)[0] ?? "";
+  const reached = currentHead !== "" && currentHead === headSha && refsDetail === "" && survivor !== "";
+  const status = reached ? await probe(["status", "--porcelain=v1", "-z", "--ignored=matching"]) : undefined;
+  const statusDetail = status === undefined ? "" : trouble(status) ?? "";
+  const dirty = status === undefined || statusDetail !== "" ? [] : parsePorcelainPaths(status.stdout);
+  const decision = retentionDecision({
+    locked: record.locked,
+    directoryExists,
+    root: top === undefined || topTrouble !== undefined ? "" : normalizeCheckoutPath(top.stdout.trim()),
+    checkout: normalizeCheckoutPath(checkout),
+    head: headSha,
+    currentHead,
+    survivor,
+    refsDetail,
+    dirty,
+    statusDetail,
+    baseline,
+  });
+  if (decision.kind === "own-artifacts") return { kind: "own-artifacts", paths: decision.paths };
+  if (decision.kind === "clean") return undefined;
+  switch (decision.guard) {
+    case "locked":
+      return retain("it is locked", `Confirm the lock is no longer needed, run git -C ${shellQuote(repo)} worktree unlock ${shellQuote(checkout)}, then ${removeStep}.`);
+    case "directory-missing":
+      return retain("its directory is gone while Git still registers it", `Run git -C ${shellQuote(repo)} worktree prune to drop the stale registration; no checkout directory was deleted by this check.`, `${shellQuote(temp)} was preserved.`);
+    case "root-unreadable":
+      return retain(`its checkout root could not be read (${topTrouble ?? "unknown"})`, `Inspect ${shellQuote(checkout)}, then ${removeStep} once it is still the checkout this check created.`);
+    case "root-mismatch":
+      return retain(`the directory is not that checkout's root (git reported ${top?.stdout.trim() ?? ""})`, `Inspect ${shellQuote(checkout)} and remove only the registration you own, then ${removeStep}.`);
+    case "head-unreadable":
+      return retain(`its head could not be read (${headTrouble ?? "unknown"})`, `Run git -C ${shellQuote(checkout)} rev-parse HEAD, then ${removeStep}.`);
+    case "head-moved":
+      return retain(`its head moved from ${headSha.slice(0, 12)} to ${currentHead.slice(0, 12)}, and no surviving ref contains commit ${currentHead}`, `Keep that commit with git -C ${shellQuote(checkout)} branch <name> ${currentHead} or another copy, then ${removeStep}.`);
+    case "head-moved-covered":
+      return retain(`its head moved from ${headSha.slice(0, 12)} to ${currentHead.slice(0, 12)}, which ${survivor} also contains`, `Inspect git -C ${shellQuote(checkout)} log, then ${removeStep}.`);
+    case "refs-unreadable":
+      return retain(`its surviving refs could not be read (${refsDetail})`, `Run git -C ${shellQuote(repo)} for-each-ref --contains ${currentHead}, then ${removeStep}.`);
+    case "refs-unreachable":
+      return retain(`it holds commit ${currentHead}, which no surviving ref contains`, `Keep that commit with git -C ${shellQuote(checkout)} branch <name> ${currentHead}, then ${removeStep}.`);
+    case "status-unreadable":
+      return retain(`its working tree state could not be read (${statusDetail})`, `Run git -C ${shellQuote(checkout)} status --porcelain --ignored, then ${removeStep} once it is clean.`);
+    case "baseline-unreadable":
+      return retain(`its working tree state could not be read ${baselineMoment} (${baseline.detail})`, inspectKeep);
+    case "baseline": {
+      const foreign = pathsOf(decision.foreign);
+      const owned = pathsOf(decision.owned);
+      const detail = decision.foreign.length === 0
+        ? `it was already dirty ${baselineMoment}; the paths it held are no longer dirty, so this refusal names only what the run wrote (${owned})`
+        : `it was already dirty ${baselineMoment} (${foreign})${decision.owned.length === 0 ? "" : `; the final command also wrote ${owned}`}`;
+      return retain(detail, inspectKeep);
+    }
   }
-  if (!existsSync(checkout)) {
-    return retain("its directory is gone while Git still registers it", `Run git -C ${shellQuote(repo)} worktree prune to drop the stale registration; no checkout directory was deleted by this check.`, `${shellQuote(temp)} was preserved.`);
-  }
-  const top = await probe(["rev-parse", "--show-toplevel"]);
-  const topTrouble = trouble(top);
-  if (topTrouble !== undefined) {
-    return retain(`its checkout root could not be read (${topTrouble})`, `Inspect ${shellQuote(checkout)}, then ${removeStep} once it is still the checkout this check created.`);
-  }
-  if (normalizeCheckoutPath(top.stdout.trim()) !== normalizeCheckoutPath(checkout)) {
-    return retain(`the directory is not that checkout's root (git reported ${top.stdout.trim()})`, `Inspect ${shellQuote(checkout)} and remove only the registration you own, then ${removeStep}.`);
-  }
-  const head = await probe(["rev-parse", "HEAD"]);
-  const headTrouble = trouble(head);
-  if (headTrouble !== undefined) {
-    return retain(`its head could not be read (${headTrouble})`, `Run git -C ${shellQuote(checkout)} rev-parse HEAD, then ${removeStep}.`);
-  }
-  const currentHead = head.stdout.trim();
-  if (currentHead !== headSha) {
-    const survivors = await git(gitPath, repo, env, ["for-each-ref", "--contains", currentHead, "--format=%(refname)"], signal);
-    const survivor = survivors.status === 0 && !survivors.timedOut && !survivors.overflowed && survivors.error === undefined
-      ? survivors.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)[0]
-      : undefined;
-    return survivor === undefined
-      ? retain(`its head moved from ${headSha.slice(0, 12)} to ${currentHead.slice(0, 12)}, and no surviving ref contains commit ${currentHead}`, `Keep that commit with git -C ${shellQuote(checkout)} branch <name> ${currentHead} or another copy, then ${removeStep}.`)
-      : retain(`its head moved from ${headSha.slice(0, 12)} to ${currentHead.slice(0, 12)}, which ${survivor} also contains`, `Inspect git -C ${shellQuote(checkout)} log, then ${removeStep}.`);
-  }
-  const holders = await git(gitPath, repo, env, ["for-each-ref", "--contains", currentHead, "--format=%(refname)"], signal);
-  const holderTrouble = trouble(holders);
-  if (holderTrouble !== undefined) {
-    return retain(`its surviving refs could not be read (${holderTrouble})`, `Run git -C ${shellQuote(repo)} for-each-ref --contains ${currentHead}, then ${removeStep}.`);
-  }
-  if (holders.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).length === 0) {
-    return retain(`it holds commit ${currentHead}, which no surviving ref contains`, `Keep that commit with git -C ${shellQuote(checkout)} branch <name> ${currentHead}, then ${removeStep}.`);
-  }
-  const status = await probe(["status", "--porcelain"]);
-  const statusTrouble = trouble(status);
-  if (statusTrouble !== undefined) {
-    return retain(`its working tree state could not be read (${statusTrouble})`, `Run git -C ${shellQuote(checkout)} status --porcelain, then ${removeStep} once it is clean.`);
-  }
-  const changes = status.stdout.split(/\r?\n/).map((line) => line.trimEnd()).filter(Boolean);
-  if (changes.length > 0) {
-    if (!baseline.clean) return retain(baseline.detail, `Inspect git -C ${shellQuote(checkout)} status --porcelain, keep or discard those changes, then ${removeStep}; add --force only after you decide the changes are disposable.`);
-    // see packages/engine/src/domains/workflow/delivery-check.ts (captureCheckoutBaseline) - a tree this check
-    // handed to its command clean was written by that command, so its output is this check's own to clear.
-    return { kind: "own-artifacts", changes };
-  }
-  return undefined;
 }
 
 /** Validate only the delivered PR head tree; intermediate commits are not publication gates. */
@@ -334,12 +615,16 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
   const head = input.head ?? "";
   const testCommand = input.testCommand ?? "";
   const timeoutMs = opts.timeoutMs ?? 600_000;
+  const cleanupTimeoutMs = deliveryCleanupTimeoutMs(opts.cleanupTimeoutMs);
   const signal = opts.signal;
   const boundary = currentDeliveryCommandBoundary();
   const cancelled = (): ValidationResult => violation("worktree.delivery.cancelled", "the final-tree delivery check was cancelled", "Rerun the final-tree check when the invocation is not being cancelled.");
   if (signal?.aborted) return gate([cancelled()]);
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_TIMER_MS) {
     return gate([violation("worktree.delivery.options-invalid", `timeoutMs ${JSON.stringify(opts.timeoutMs ?? null)} is outside 1..${MAX_TIMER_MS}`, `Pass timeoutMs as an integer from 1 to ${MAX_TIMER_MS}.`)]);
+  }
+  if (!Number.isSafeInteger(cleanupTimeoutMs) || cleanupTimeoutMs < 1 || cleanupTimeoutMs > MAX_TIMER_MS) {
+    return gate([violation("worktree.delivery.options-invalid", `cleanupTimeoutMs ${JSON.stringify(cleanupTimeoutMs)} is outside 1..${MAX_TIMER_MS}`, `Pass cleanupTimeoutMs (or MSTAR_GIT_CLEANUP_TIMEOUT_MS) as an integer from 1 to ${MAX_TIMER_MS}.`)]);
   }
   if (repo.includes("\u0000") || !isAbsolute(repo)) {
     return gate([violation("worktree.delivery.repo-invalid", `repo ${JSON.stringify(input.repo ?? "")} is not an absolute path without NUL`, "Pass the absolute path of an accessible Git checkout.")]);
@@ -368,7 +653,8 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
   let addSucceeded = false;
   let preserveCheckout = false;
   let outcome: ValidationResult[] = [];
-  let baseline: CheckoutBaseline = { clean: false, detail: "its working tree state was never read before a command ran" };
+  let baseline: CheckoutBaseline = { entries: new Map(), detail: "its working tree state was never read before a command ran" };
+  let reflog: HeadReflog = { commits: new Set(), detail: "its HEAD reflog was never read before a command ran" };
   try {
     addAttempted = true;
     const added = await git(gitPath, repo, env, ["worktree", "add", "--detach", checkout, headSha], signal);
@@ -392,6 +678,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
     }
     addSucceeded = true;
     baseline = await captureCheckoutBaseline(gitPath, checkout, env);
+    reflog = await readHeadReflog(gitPath, checkout, env);
     const run = await runProcess(testCommand, [], checkout, timeoutMs, env, signal, true, boundary.spawn, boundary.signal);
     const output = outputTail(run.stdout + run.stderr);
     const commandOutcome = (): ValidationResult[] => {
@@ -465,6 +752,14 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
       }
     }
     if (registered && record !== undefined) {
+      // see docs/knowledge/tooling-decisions/worktree-cleanup-evidence-bounds-and-scope.md — a failed
+      // or cancelled `worktree add` never ran the final command, so the created checkout's
+      // current state IS the pre-command state; a clean one is removable while an unreadable
+      // or dirty one still retains through the ordinary baseline/reflog guards.
+      if (!addSucceeded) {
+        baseline = { ...(await captureCheckoutBaseline(gitPath, checkout, env)), at: "before-any-command" };
+        reflog = await readHeadReflog(gitPath, checkout, env);
+      }
       // The checkout is only this check's to delete while it is still the one it
       // created: same registration, path, head, clean tree, no lock, and no
       // commit a surviving ref does not hold. Anything unproven stays on disk.
@@ -481,16 +776,26 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
         );
       }
       if (blocker?.kind === "own-artifacts") {
-        const clearTrouble = await clearCheckoutArtifacts(gitPath, checkout, env);
+        const clearTrouble = await clearCheckoutArtifacts(gitPath, checkout, env, blocker.paths, cleanupTimeoutMs);
         if (clearTrouble !== undefined) {
           throw new DeliveryCleanupError(
-            `temporary checkout ${checkout} was preserved because its own command left ${blocker.changes.slice(0, 5).join("; ")}, which this check could not clear (${clearTrouble}) (root ${root})`,
-            `Clear that output with git -C ${shellQuote(checkout)} restore --source=HEAD --staged --worktree -- :/ and git -C ${shellQuote(checkout)} clean -ffdx, then run git -C ${shellQuote(repo)} worktree remove ${shellQuote(checkout)}. The directory ${shellQuote(checkout)} and ${shellQuote(temp)} were preserved. Then rerun.`,
+            `temporary checkout ${checkout} was preserved because its own command left ${pathsOf(blocker.paths)}, which this check could not clear (${clearTrouble}) (root ${root})`,
+            `Clear those run-owned paths with git -C ${shellQuote(checkout)} restore --source=HEAD --staged --worktree -- <paths> and git -C ${shellQuote(checkout)} clean -ffdx -- <paths>, then run git -C ${shellQuote(repo)} worktree remove ${shellQuote(checkout)}. The directory ${shellQuote(checkout)} and ${shellQuote(temp)} were preserved. Then rerun.`,
             retained(),
           );
         }
       }
-      const removed = await git(gitPath, repo, env, ["worktree", "remove", checkout], new AbortController().signal);
+      // see packages/engine/src/domains/workflow/delivery-check.ts (postCleanReachability) - before the checkout is
+      // removed, prove no commit this checkout recorded during the run is left with no surviving ref.
+      const reachability = await postCleanReachability(gitPath, repo, env, checkout, headSha, reflog);
+      if (reachability !== undefined) {
+        throw new DeliveryCleanupError(
+          `temporary checkout ${checkout} was preserved because ${reachability.reason} (root ${root})`,
+          `${reachability.recovery} The directory ${shellQuote(checkout)} and ${shellQuote(temp)} were preserved. Then rerun.`,
+          retained(),
+        );
+      }
+      const removed = await git(gitPath, repo, env, ["worktree", "remove", checkout], new AbortController().signal, cleanupTimeoutMs);
       const checkoutExists = existsSync(checkout);
       if (removed.status !== 0 || removed.timedOut || removed.overflowed || removed.error !== undefined || checkoutExists) {
         const detail = removed.stderr.trim() || removed.error || (removed.timedOut ? "worktree remove timed out" : "worktree remove failed");

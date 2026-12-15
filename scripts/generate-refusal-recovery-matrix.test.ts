@@ -1,0 +1,59 @@
+import { describe, expect, test } from "bun:test";
+import { REFUSAL_RECOVERIES, recoveryFor } from "@mstar-harness/engine/kernel";
+import { recoveryAction, recoveryArgv } from "../packages/commands/src/refusal-recovery";
+import { argvFailure, extractCliGrammar } from "./lint-refusal-quality";
+import { matrixCases, undrivenRows } from "./generate-refusal-recovery-matrix";
+
+const grammar = extractCliGrammar();
+
+describe("the refusal recovery matrix", () => {
+  test("every registered row is driven, and an unknown row is not a matrix case", () => {
+    // see docs/specs/architecture/agent-navigation.md — the driver coverage is the
+    // executable proof; the negative side proves the generator does not invent rows.
+    expect(undrivenRows()).toEqual([]);
+    const cases = matrixCases();
+    expect(cases.length).toBeGreaterThan(0);
+    expect(cases.some((one) => one.code === "no.such.code")).toBe(false);
+    for (const { code, state } of cases) {
+      expect(recoveryFor(code, state), `${code}@${state}`).toBeDefined();
+    }
+    expect(recoveryFor("no.such.code", "nope")).toBeUndefined();
+  });
+
+  test("every registered step publishes argv the live grammar accepts", () => {
+    // The matrix executes what it publishes, so an unprovable argv is a row that see docs/specs/architecture/agent-navigation.md
+    // would fail at execution time; proving it here names the offending token.
+    for (const { code, state } of matrixCases()) {
+      // The cause marker is what a shared code is resolved on; the fixture supplies it. see docs/specs/architecture/agent-navigation.md
+      const details = {
+        workflow_id: "wf-g", plan_id: "plan-g", path: "/repo/wt", repo_root: "/repo",
+        status: state, active_checkout_paths: ["/repo/wt"], launch_directory: true,
+      };
+      const argv = recoveryArgv(code, details);
+      if (recoveryAction(code, { ...details, file: "/repo/t.jsonl" } as never) !== undefined) continue;
+      expect(argv, `${code}@${state}`).toBeDefined();
+      for (const one of argv!) {
+        if (one[0] !== "mstar") continue;
+        expect(argvFailure(one, grammar), `${code}@${state}: ${one.join(" ")}`).toBeUndefined();
+      }
+    }
+  });
+
+  test("no registered row is left undriven", () => {
+    // The gate this review demanded: a registered row that no fixture can drive is see docs/specs/architecture/agent-navigation.md
+    // a coverage hole, and the matrix reports it as a failure rather than a note.
+    // `drivenRows()` is the matrix's own driver table, so a new registration
+    // without a fixture fails here before anyone reads a report.
+    const undriven = undrivenRows();
+    expect(undriven).toEqual([]);
+  });
+
+  test("a covered state with no registered step advertises no recovery", () => {
+    // AC-4's retention half: a completed lifecycle never amends, so the refusal see docs/specs/architecture/agent-navigation.md
+    // must stay refused rather than publish a step that cannot run.
+    expect(recoveryFor("cleanup.refuse.protective-path", "completed")).toBeUndefined();
+    expect(recoveryArgv("cleanup.refuse.protective-path", { status: "completed", workflow_id: "wf-c" })).toBeUndefined();
+    expect(recoveryFor("coordination.invalid-transition", "completed")).toBeUndefined();
+  });
+
+});

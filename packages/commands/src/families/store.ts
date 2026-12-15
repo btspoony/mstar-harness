@@ -76,7 +76,9 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
   const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string"
     ? error.code
     : `${id}.internal-error`;
-  const facts = engineErrorFacts(error);
+  // This family owns the precise per-cause text below, so the shared registry see docs/specs/architecture/agent-navigation.md
+  // must not pre-empt it with the aggregate step's sentence.
+  const facts = engineErrorFacts(error, { registryFallback: false });
   if (!(error instanceof SddScriptError) && facts.code === undefined) {
     // The shared classifier owns the failure facts and the abort fact.
     // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
@@ -89,6 +91,9 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
   }
   return error instanceof SddScriptError
     ? refusalEnvelope({ command: id, status: "usage", code: "usage", exitCode: 2, message })
+    // see packages/commands/src/refusal-recovery.ts (resolveStep) — a refusal this
+    // family filled from engine facts or its per-code map keeps that text, so its
+    // details carry the marker the resolver defers on
     // reachability: manual — the repo-identity, cutover-not-quiescent, cutover-unconfirmed and not-initialized branches recover through runtime-selected store verbs, persisted-evidence inspection, or the collaboration-restore route whose required flags directly follow the registered verb name, so the action-word candidate scan cannot parse them; no single statically provable command covers these branches
     : refusalEnvelope({
       command: id,
@@ -165,7 +170,7 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
                           : id === "store.activate"
                             ? "Align the migration manifest and activation state to the same verified store state. Run mstar store activate --manifest <path> --operator <name>."
                             : "Resolve the retirement preconditions and recorded activation evidence named by the diagnostic. Run mstar store retire."),
-      ...(facts.details === undefined ? {} : { details: facts.details }),
+      details: { ...(facts.details ?? {}), recovery_authoritative: true },
     });
 }
 

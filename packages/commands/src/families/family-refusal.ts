@@ -15,6 +15,7 @@
  */
 
 import { classifyUnexpectedCommandError } from "@mstar-harness/engine/kernel";
+import { renderRecovery } from "../refusal-recovery.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 
 export type EngineErrorFacts = Readonly<{
@@ -43,7 +44,7 @@ const SHARED_RECOVERY: Readonly<Record<string, string>> = {
  * string `code`, an optional record `details`, and its recovery text either as
  * a top-level string or under `details.recovery`.
  */
-export function engineErrorFacts(error: unknown): EngineErrorFacts {
+export function engineErrorFacts(error: unknown, options: { readonly registryFallback?: boolean } = {}): EngineErrorFacts {
   const record: Record<string, unknown> | undefined =
     error !== null && typeof error === "object" ? (error as Record<string, unknown>) : undefined;
   const rawCode = record === undefined ? undefined : record.code;
@@ -54,14 +55,17 @@ export function engineErrorFacts(error: unknown): EngineErrorFacts {
     rawDetails !== null && typeof rawDetails === "object" && !Array.isArray(rawDetails)
       ? (rawDetails as Record<string, unknown>)
       : undefined;
+  // A covered code takes the registered step; `SHARED_RECOVERY` stays for the
+  // codes the registry does not own.
+  // see packages/commands/src/refusal-recovery.ts (renderRecovery)
   const recovery =
     typeof rawRecovery === "string"
       ? rawRecovery
       : typeof details?.recovery === "string"
         ? details.recovery
-        : code === undefined
+        : code === undefined || options.registryFallback === false
           ? undefined
-          : SHARED_RECOVERY[code];
+          : renderRecovery(code, details) ?? SHARED_RECOVERY[code];
   return { code, details, recovery };
 }
 

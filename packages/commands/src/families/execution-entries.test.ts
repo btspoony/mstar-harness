@@ -124,6 +124,20 @@ function okData(envelope: CommandEnvelope): Record<string, unknown> {
   return envelope.data as Record<string, unknown>;
 }
 
+/** see skills/mstar-use-cli/references/checks-and-lints.md (workflow status --close-check) — stored execution rows a read-only check leaves untouched. */
+async function storedExecution(harness: string): Promise<{ workflow: unknown; plans: unknown; leases: unknown }> {
+  const handle = await openStore({ harnessDir: harness }, "read");
+  try {
+    return {
+      workflow: handle.db.prepare("select revision, state_json from execution_workflows where workflow_id = ?").get(PLAN),
+      plans: handle.db.prepare("select revision, state_json, coordination_json from execution_plans where workflow_id = ? order by ordinal").all(PLAN),
+      leases: handle.db.prepare("select revision, lease_json from execution_integration_leases where workflow_id = ?").all(PLAN),
+    };
+  } finally {
+    handle.close();
+  }
+}
+
 async function workflowIds(harness: string): Promise<string[]> {
   const authority = await readExecutionAuthority({ harnessDir: harness });
   const data = authority.data;
@@ -502,6 +516,49 @@ describe("workflow.status is the leaf-readable workflow read", () => {
     const world = await fixture();
     const status = await executeCommand("workflow.status", { workflow: "nope", harness: world.harness }, { ...context(false), cwd: world.base });
     expect(status).toMatchObject({ status: "refused", code: "coordination.workflow-not-found" });
+  });
+
+  test("close-check reports a registered running lifecycle's unmet terminal facts", async () => {
+    const world = await fixture();
+    await runPlan(world);
+    const before = await storedExecution(world.harness);
+    const checked = await executeCommand("workflow.status", { workflow: PLAN, closeCheck: true, harness: world.harness }, { ...context(false), cwd: world.base });
+    // see packages/engine/src/domains/workflow/iteration.ts — the registered row is
+    // still in the root register and the lifecycle is not terminal.
+    expect(checked).toMatchObject({ status: "refused", code: "workflow.close-check-failed", exitCode: 1 });
+    const details = checked.details as { workflow_id?: unknown; violations?: Array<{ code?: unknown; severity?: unknown; message?: unknown }> };
+    expect(details.workflow_id).toBe(PLAN);
+    const codes = (details.violations ?? []).map((entry) => entry.code);
+    expect(codes).toContain("PHASE6_ROOT_ENTRY_PRESENT");
+    expect(codes).toContain("PHASE6_NOT_TERMINAL");
+    expect((details.violations ?? []).every((entry) => typeof entry.severity === "string" && typeof entry.message === "string")).toBe(true);
+    if (checked.status === "ok") throw new Error("expected workflow.close-check-failed refusal");
+    expect(checked.message).toContain("PHASE6_ROOT_ENTRY_PRESENT");
+    const next = checked.next ?? [];
+    expect(next.some((argv) => argv.join(" ") === `mstar workflow close --workflow ${PLAN} --reason <text> --harness ${world.harness}`)).toBe(true);
+    // see skills/mstar-use-cli/references/checks-and-lints.md (workflow status --close-check) — read-only: the check neither writes a lifecycle row nor publishes a token.
+    expect(await storedExecution(world.harness)).toEqual(before);
+    expect(JSON.stringify(checked)).not.toContain("workflowToken");
+  });
+
+  test("close-check passes a completed, unregistered lifecycle and keeps the plain read unchanged", async () => {
+    const { world } = await reportOnlyClosedWorld();
+    const checked = await executeCommand("workflow.status", { workflow: PLAN, closeCheck: true, harness: world.harness }, { ...context(false), cwd: world.base });
+    expect(checked).toMatchObject({ status: "ok", exitCode: 0 });
+    expect(okData(checked).closeCheck).toEqual({ ok: true, violations: [] });
+    expect(JSON.stringify(checked)).not.toContain("workflowToken");
+    // see skills/mstar-use-cli/references/checks-and-lints.md (workflow status --close-check) — without the flag the published status data is unchanged.
+    const plain = await executeCommand("workflow.status", { workflow: PLAN, harness: world.harness }, { ...context(false), cwd: world.base });
+    expect(okData(plain).closeCheck).toBeUndefined();
+  });
+
+  test("close-check with --plan is a usage refusal and checks nothing", async () => {
+    const world = await fixture();
+    await runPlan(world);
+    const checked = await executeCommand("workflow.status", { workflow: PLAN, plan: PLAN, closeCheck: true, harness: world.harness }, { ...context(false), cwd: world.base });
+    expect(checked).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    if (checked.status === "ok") throw new Error("expected command.invalid-input usage");
+    expect(checked.message).toContain("--close-check");
   });
 });
 
@@ -1137,8 +1194,8 @@ describe("the independent-review regressions", () => {
     expect(unsupported).toMatchObject({ status: "refused", code: "store.schema-unsupported" });
     if (unsupported.status === "refused") {
       const recovery = String((unsupported.details as { recovery?: unknown } | undefined)?.recovery ?? "");
-      expect(recovery).toContain("bridge");
-      expect(recovery).toContain("move this store.db");
+      expect(recovery).toContain("Preserve the refused store file untouched");
+      expect(recovery).toContain("Preserve the refused store file untouched");
     }
   });
 

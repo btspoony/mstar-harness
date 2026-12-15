@@ -460,6 +460,7 @@ describe("evaluatePostMergeCloseFromExecutionAuthority — a terminal workflow's
 
       const held = await evaluatePostMergeCloseFromExecutionAuthority(context, workflowId);
       expect(held.violations.map((entry) => entry.code)).toContain("PHASE6_DANGLING_LEASE");
+      expect(held.violations.find((entry) => entry.code === "PHASE6_DANGLING_LEASE")?.fix).toContain("--recover");
 
       const released = await recoverExecutionCoordinator(
         executionContextFor(context, { ...identity, sessionId: operatorId }),
