@@ -150,7 +150,6 @@ describe("refused envelopes publish the registry continuation (PM finding)", () 
     for (const command of published) expect(registry.message).toContain(command);
     expect(registry.message.match(/Next:/g)?.length).toBe(1);
 
-    // The producer's own next wins in both places: env next[] and the message suffix.
     const explicit = refusalEnvelope({
       command: "worktree.cleanup", status: "refused", code: "worktree.cleanup.refused", exitCode: 1,
       message: "cleanup blocked", details: {}, next: [["mstar", "custom", "step"]],

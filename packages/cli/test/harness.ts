@@ -116,7 +116,6 @@ export function runCli(
     cwd: opts.cwd ?? CLI_ROOT,
     env: cliEnv(opts.env),
     encoding: "utf8",
-    // why: a bound is the harness's own budget, never the child's stdout cap.
     maxBuffer: 64 * 1024 * 1024,
     ...(opts.stdin !== undefined ? { input: opts.stdin } : {}),
     ...(opts.timeout !== undefined ? { timeout: opts.timeout } : {}),
