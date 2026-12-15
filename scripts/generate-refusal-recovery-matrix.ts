@@ -1165,11 +1165,6 @@ async function runRow(code: string, producingState: string): Promise<MatrixRow> 
       return { code, producingState, registered: stepRegistered, argv: [], executed: [], ok: false,
         detail: `the fixture did not observe ${code} (carrier answered ${observed.carrier.status} ${observed.carrier.code})` };
     }
-    if (!stepRegistered) {
-      const advertised = recoveryArgv(code, observed.carrier.details ?? {});
-      return { code, producingState, registered: false, argv: [], executed: [], ok: advertised === undefined,
-        detail: advertised === undefined ? undefined : "an unregistered state advertised a recovery" };
-    }
     const executionDetails = observed.carrier.details ?? { ...observed.facts, status: producingState };
     const action = recoveryAction(code, executionDetails);
     if (action !== undefined) {

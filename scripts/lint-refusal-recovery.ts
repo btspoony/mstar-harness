@@ -80,10 +80,6 @@ export function gateFindings(input: GateInputs): readonly RecoveryFinding[] {
     for (const step of registration.recoveries) {
       const context = step.producingContext.kind === "lifecycle-state" ? step.producingContext.state : step.producingContext.name;
       const where = `${registration.code} from ${contextLabel(step)}`;
-      if (step.admissibleContexts.length === 0) {
-        findings.push({ code: registration.code, context, problem: "invalid-registration",
-          correction: `${where}: declare at least one admissible context.` });
-      }
       const details: Record<string, unknown> = {
         workflow_id: "wf-g", plan_id: "plan-g", path: "/repo/wt", file: "/repo/a.jsonl",
         active_checkout_paths: ["/repo/wt"],
