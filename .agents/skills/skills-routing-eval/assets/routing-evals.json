@@ -167,7 +167,7 @@
     },
     {
       "id": "qc-consolidation-unconfirmed-blocks-approve",
-      "prompt": "Plan QC consolidation (default single qc-specialist): one seat returns Unconfirmed because its evidence channel failed while another reports no Critical or Warning. Decide the consolidated outcome.",
+      "prompt": "Plan QC consolidation (default single qc-specialist): the single seat returns Unconfirmed because its evidence channel failed. Decide the consolidated outcome.",
       "expected_route": [
         "@project-manager",
         "@qc-specialist"
@@ -187,13 +187,13 @@
     },
     {
       "id": "qc-consolidation-unmentioned-is-unreviewed",
-      "prompt": "Plan QC consolidation (default single qc-specialist): a finding in the review range is not mentioned by any seat report. Decide the classification.",
+      "prompt": "Plan QC consolidation (default single qc-specialist): the single seat report does not mention a finding in the review range. Decide the classification.",
       "expected_route": [
         "@project-manager",
         "@qc-specialist"
       ],
       "must_have_artifacts": [
-        "unreviewed marking for findings no seat mentioned",
+        "unreviewed marking for the unmentioned finding",
         "re-review dispatch covering the unmentioned finding",
         "durable main-plan Review Gate Summary"
       ],
