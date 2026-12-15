@@ -24,9 +24,12 @@ export type TerminalReason =
   | "external-action-required"
   | "peer-owned-surface";
 
+/** The typed registry action behind a terminal navigation outcome. */
+export type TerminalNavigationAction = Readonly<{ kind: "terminal"; reason: string }>;
+
 export type NavigationOutcome =
   | Readonly<{ next: readonly (readonly string[])[] }>
-  | Readonly<{ terminal: Readonly<{ reason: TerminalReason; detail: string }> }>;
+  | Readonly<{ terminal: Readonly<{ reason: TerminalReason; detail: string; action?: TerminalNavigationAction }> }>;
 
 /**
  * The one policy that attaches navigation to an envelope. A next[] that resolves
@@ -44,7 +47,14 @@ export function withNavigation<T extends CommandEnvelope>(
   if ("terminal" in outcome) {
     return {
       ...base,
-      details: { ...cleanDetails, navigation: { reason: outcome.terminal.reason, detail: outcome.terminal.detail } },
+      details: {
+        ...cleanDetails,
+        navigation: {
+          reason: outcome.terminal.reason,
+          detail: outcome.terminal.detail,
+          ...(outcome.terminal.action === undefined ? {} : { action: outcome.terminal.action }),
+        },
+      },
     } as unknown as T;
   }
   if (outcome.next.length === 0) throw new Error("withNavigation: next must contain at least one argv");

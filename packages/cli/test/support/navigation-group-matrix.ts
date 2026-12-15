@@ -40,7 +40,7 @@ export function assertContinuationsOk(
   visited = new Set<string>(),
 ): void {
   const key = argv.join("\0");
-  if (depth > MAX_CONTINUATION_DEPTH || visited.has(key)) return;
+  if (visited.has(key)) return;
   expect(depth, `continuation depth exceeded for ${argv.join(" ")}`).toBeLessThanOrEqual(MAX_CONTINUATION_DEPTH);
   const nextVisited = new Set(visited).add(key);
   const result = run(argv);

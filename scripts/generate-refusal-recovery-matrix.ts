@@ -1127,8 +1127,8 @@ async function runRecoveryAction(
     return { envelope: await executeWorkflowNoteCoverage(input, { cwd: state.root } as never) as unknown as Envelope };
   }
   if (action.kind === "terminal") {
-    // Guidance-only outcome: the matrix executes no rerun; cleared() proves the see docs/specs/architecture/agent-navigation.md
-    // terminal condition and operator guidance are accurate.
+    // see docs/specs/architecture/agent-navigation.md — A terminal action runs
+    // no local argv; the matrix records the typed guidance outcome only.
     executed.push(`terminal:${action.reason}`);
     return { envelope: { status: "ok", code: "terminal.guidance" } };
   }
@@ -1165,7 +1165,7 @@ export async function runRow(code: string, producingState: string): Promise<Matr
       return { code, producingState, registered: stepRegistered, argv: [], executed: [], ok: false,
         detail: `the fixture did not observe ${code} (carrier answered ${observed.carrier.status} ${observed.carrier.code})` };
     }
-    const executionDetails = observed.carrier.details ?? { ...observed.facts, status: producingState };
+    const executionDetails = { ...observed.facts, status: producingState, ...(observed.carrier.details ?? {}) };
     const action = recoveryAction(code, executionDetails);
     if (action !== undefined) {
       const executed: string[] = [];
@@ -1187,6 +1187,9 @@ export async function runRow(code: string, producingState: string): Promise<Matr
       if (ran.envelope.status !== "ok") {
         return { code, producingState, registered: true, argv: [], executed, ok: false,
           detail: `structured action refused: ${executed.join(" ")} -> ${ran.envelope.code}: ${ran.envelope.message ?? ""}` };
+      }
+      if (action.kind === "terminal") {
+        return { code, producingState, registered: true, argv: [], executed, ok: true };
       }
       const cleared = await observed.cleared(ran.env);
       return { code, producingState, registered: true, argv: [], executed, ok: cleared,

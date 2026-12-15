@@ -170,23 +170,22 @@ function coordinationOf(workflow: Workflows[number], planId: string): Record<str
 
 /** The repair each close-check violation code names; one argv per distinct cause. see packages/engine/src/domains/workflow/iteration.ts */
 function closeCheckNext(codes: readonly string[], workflow: string): string[][] | undefined {
-  const steps: string[][] = [];
-  const add = (argv: string[]): void => {
-    if (!steps.some((seen) => seen.join(" ") === argv.join(" "))) steps.push(argv);
-  };
-  for (const code of codes) {
-    if (code === "PHASE6_ROOT_ENTRY_PRESENT" || code === "PHASE6_NOT_TERMINAL") {
-      add(["mstar", "workflow", "close", "--workflow", workflow, "--reason", "<text>"]);
-    } else if (code === "PHASE6_DANGLING_LEASE") {
-      add(["mstar", "status", "validate"]);
-      add(["mstar", "workflow", "resume", "--workflow", workflow, "--recover", "--prior-session", "<holder>", "--reason", "<text>", "--attestation", "<absolute-json>", "--operation", "<id>"]);
-    } else if (code === "PHASE6_PLAN_ROW_NOT_DONE") {
-      add(["mstar", "plan", "status", "--workflow", workflow, "--plan", "<plan-id>"]);
-    } else if (code === "PHASE6_INVALID_ROOT" || code === "PHASE6_INVALID_SNAPSHOT") {
-      add(["mstar", "status", "validate"]);
-    }
-  }
-  return steps.length === 0 ? undefined : steps;
+  const close = codes.includes("PHASE6_ROOT_ENTRY_PRESENT") || codes.includes("PHASE6_NOT_TERMINAL");
+  const lease = codes.includes("PHASE6_DANGLING_LEASE");
+  const plan = codes.includes("PHASE6_PLAN_ROW_NOT_DONE");
+  const invalid = codes.includes("PHASE6_INVALID_ROOT") || codes.includes("PHASE6_INVALID_SNAPSHOT");
+  if (!close && !lease && !plan && !invalid) return undefined;
+  const steps = [
+    lease || invalid
+      ? ["mstar", "status", "validate"]
+      : close
+        ? ["mstar", "workflow", "close", "--workflow", workflow, "--reason", "<text>"]
+        : ["mstar", "plan", "status", "--workflow", workflow, "--plan", "<plan-id>"],
+    ...(lease ? [["mstar", "workflow", "resume", "--workflow", workflow, "--recover", "--prior-session", "<holder>", "--reason", "<text>", "--attestation", "<absolute-json>", "--operation", "<id>"]] : []),
+    ...(close && (lease || invalid) ? [["mstar", "workflow", "close", "--workflow", workflow, "--reason", "<text>"]] : []),
+    ...(plan && (lease || invalid || close) ? [["mstar", "plan", "status", "--workflow", workflow, "--plan", "<plan-id>"]] : []),
+  ];
+  return steps;
 }
 
 /**

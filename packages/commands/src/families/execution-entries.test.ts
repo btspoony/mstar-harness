@@ -542,6 +542,37 @@ describe("workflow.status is the leaf-readable workflow read", () => {
     expect(JSON.stringify(checked)).not.toContain("workflowToken");
   });
 
+  test("close-check prioritizes a held lease repair over workflow close for coexisting violations", async () => {
+    const world = await fixture();
+    await runPlan(world);
+    const store = await openStore({ harnessDir: world.harness }, "write");
+    try {
+      const meta = store.db.prepare("select authority_epoch from store_meta where id = 1").get() as { authority_epoch: number };
+      store.db.prepare("update execution_workflows set state_json = json_set(state_json, '$.status', 'stopped', '$.ended_at', ?) where workflow_id = ?")
+        .run(new Date().toISOString(), PLAN);
+      store.db.prepare("insert or replace into execution_integration_leases(workflow_id, revision, owner_epoch, lease_json) values (?, 1, ?, ?)")
+        .run(PLAN, meta.authority_epoch, JSON.stringify({
+          holder: SESSION,
+          claimed_at: new Date().toISOString(),
+          plan_id: PLAN,
+          source_branch: "feature/entry",
+          target_branch: "main",
+        }));
+    } finally {
+      store.close();
+    }
+    const checked = await executeCommand("workflow.status", { workflow: PLAN, closeCheck: true, harness: world.harness }, { ...context(false), cwd: world.base });
+    expect(checked).toMatchObject({ status: "refused", code: "workflow.close-check-failed", exitCode: 1 });
+    const details = checked.details as { violations?: Array<{ code?: unknown }> };
+    const codes = (details.violations ?? []).map((entry) => entry.code);
+    expect(codes).toContain("PHASE6_ROOT_ENTRY_PRESENT");
+    expect(codes).toContain("PHASE6_DANGLING_LEASE");
+    const next = checked.next ?? [];
+    expect(next[0]).toEqual(["mstar", "status", "validate", "--harness", world.harness]);
+    expect(next.some((argv) => argv[0] === "mstar" && argv[1] === "workflow" && argv[2] === "resume")).toBe(true);
+    expect(next.some((argv) => argv[0] === "mstar" && argv[1] === "workflow" && argv[2] === "close")).toBe(true);
+  });
+
   test("close-check passes a completed, unregistered lifecycle and keeps the plain read unchanged", async () => {
     const { world } = await reportOnlyClosedWorld();
     const checked = await executeCommand("workflow.status", { workflow: PLAN, closeCheck: true, harness: world.harness }, { ...context(false), cwd: world.base });

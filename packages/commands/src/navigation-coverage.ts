@@ -1,5 +1,5 @@
-import { recoveryArgv } from "./refusal-recovery.js";
-import { withNavigation, type NavigationScope, type TerminalReason } from "./families/navigation.js";
+import { recoveryAction, recoveryArgv } from "./refusal-recovery.js";
+import { withNavigation, type NavigationScope, type TerminalReason, type TerminalNavigationAction } from "./families/navigation.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "./types.js";
 
 /**
@@ -179,6 +179,20 @@ function terminalDetail(command: string, reason: TerminalReason): string {
   return `${command}: the named harness root does not resolve`;
 }
 
+/** The classified terminal navigation plus the registry action reason when a terminal action owns the refusal. */
+export function terminalActionNavigation(
+  command: string,
+  typedReason: string,
+): Readonly<{ reason: TerminalReason; detail: string; action: TerminalNavigationAction }> | undefined {
+  const cells = OUTCOME_CLASSIFICATION[command];
+  if (cells === undefined) return undefined;
+  return {
+    reason: cells.refused,
+    detail: terminalDetail(command, cells.refused),
+    action: { kind: "terminal", reason: typedReason },
+  };
+}
+
 /**
  * The fail-closed gate: every live command must have exactly one explicit row,
  * with a well-formed ok cell and a TerminalReason refused fallback. Static
@@ -237,6 +251,14 @@ export function withClassifiedNavigation<T extends CommandEnvelope>(envelope: T,
     if (envelope.next !== undefined || envelope.details?.navigation !== undefined) return envelope;
     const cells = OUTCOME_CLASSIFICATION[envelope.command];
     if (cells === undefined) throw new Error(`unclassified command outcome: ${envelope.command}`);
+    const action = recoveryAction(envelope.code, envelope.details);
+    if (action?.kind === "terminal") {
+      if (action.next !== undefined && action.next.length > 0) {
+        return withNavigation(envelope, { next: action.next }, scope);
+      }
+      const terminal = terminalActionNavigation(envelope.command, action.reason);
+      if (terminal !== undefined) return withNavigation(envelope, { terminal }, scope);
+    }
     const recovered = recoveryArgv(envelope.code, envelope.details);
     if (recovered !== undefined && recovered.length > 0) {
       return withNavigation(envelope, { next: recovered }, scope);

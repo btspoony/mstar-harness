@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import { initializeStore } from "@mstar-harness/engine/kernel";
 import { executeCommand, getCommandDefinitions } from "./definitions.js";
+import { refusalEnvelope } from "./envelope.js";
 import { unexpectedThrowFailure } from "./families/family-refusal.js";
 import { statusRead, withNavigation } from "./families/navigation.js";
 import { OUTCOME_CLASSIFICATION, validateOutcomeClassification, withClassifiedNavigation } from "./navigation-coverage.js";
@@ -152,6 +153,42 @@ describe("live outcome inventory", () => {
       schema: { ok: "caller-decides", refused: ["mstar", "status", "validate"] },
     } as unknown as typeof OUTCOME_CLASSIFICATION;
     expect(() => validateOutcomeClassification(definitions, staticRefused)).toThrow(/refused must be a TerminalReason/);
+  });
+
+  test("terminal registry actions publish typed details.navigation with producer recovery_authoritative", () => {
+    const envelope = refusalEnvelope({
+      command: "store.collaboration.apply",
+      status: "refused",
+      code: "collaboration.cutover-conflict",
+      exitCode: 1,
+      message: "the manifest belongs to another release",
+      recovery: "stale producer sentence",
+      details: { recovery_authoritative: true },
+    });
+    expect(envelope.next).toBeUndefined();
+    expect(envelope.details?.navigation).toEqual({
+      reason: "caller-decides",
+      detail: "store.collaboration.apply: the next step depends on the outcome facts the caller reads",
+      action: { kind: "terminal", reason: "cutover-manifest-foreign" },
+    });
+    const wrapped = withClassifiedNavigation(envelope, { cwd: process.cwd() });
+    expect(wrapped.next).toBeUndefined();
+    expect(wrapped.details?.navigation).toEqual(envelope.details?.navigation);
+    const providerlessEnvelope: CommandEnvelope = {
+      version: 1,
+      command: "store.collaboration.apply",
+      status: "refused",
+      code: "collaboration.cutover-conflict",
+      exitCode: 1,
+      message: "foreign manifest",
+      details: { recovery_authoritative: true },
+    };
+    const providerless = withClassifiedNavigation(providerlessEnvelope, { cwd: process.cwd() });
+    expect(providerless.next).toBeUndefined();
+    expect(providerless.details?.navigation).toMatchObject({
+      reason: "caller-decides",
+      action: { kind: "terminal", reason: "cutover-manifest-foreign" },
+    });
   });
 
   test("schema outcomes publish their classified terminal reasons", async () => {

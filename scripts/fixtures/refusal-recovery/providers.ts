@@ -22,7 +22,7 @@ import { readHarnessVersion } from "../../../packages/engine/src/kernel/core.js"
 import { initializeStore, openStore } from "../../../packages/engine/src/kernel/store-db.js";
 import { acquireRun, releaseRun } from "../../../packages/engine/src/domains/issue/issue-sync.js";
 import { remoteEventHead } from "../../../packages/engine/src/domains/collaboration/index.js";
-import { recoveryArgv } from "../../../packages/commands/src/refusal-recovery.js";
+import { recoveryAction, recoveryArgv } from "../../../packages/commands/src/refusal-recovery.js";
 import { REFUSAL_RECOVERIES } from "../../../packages/engine/src/kernel/refusal-recovery.js";
 import { clearDeferredFenceBlocker, createHistoricalCombinedSourceSchema } from "./combined-source.fixture.js";
 
@@ -490,9 +490,8 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
           facts: { "<input>": good, "<harness>": fixture.space.harness },
           env: { HOME: fixture.space.home },
           cleared: () => {
-            const status = cli(fixture.space.repo, ["store", "collaboration", "remote", "status", "--harness", fixture.space.harness], fixture.space.env);
-            const projects = status.data?.projects as Array<Record<string, unknown>> | undefined;
-            return status.status === "ok" && projects?.[0]?.completeness === "complete";
+            const replay = cli(fixture.space.repo, ["store", "collaboration", "remote", "observe", "--input", bad, "--harness", fixture.space.harness], fixture.space.env);
+            return replay.status === "refused" && replay.code === "collaboration.observation-stale";
           },
         };
       },
@@ -585,8 +584,8 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
           facts: { "<input>": refreshed, "<operation-id>": operation, "<harness>": fixture.space.harness },
           env: { HOME: fixture.space.home },
           cleared: () => {
-            const shown = cli(fixture.space.repo, ["store", "collaboration", "remote", "outbox-show", "--operation", operation, "--harness", fixture.space.harness], fixture.space.env);
-            return shown.status === "ok" && shown.data?.state === "unconfirmed";
+            const replay = cli(fixture.space.repo, ["store", "collaboration", "remote", "outbox-dispatch", "--operation", operation, "--harness", fixture.space.harness], fixture.space.env);
+            return replay.status === "refused" && replay.code === "remote.dispatch-refused";
           },
         };
       },
@@ -841,9 +840,8 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
           facts: { "<manifest>": fresh, "<harness>": space.harness },
           env: { HOME: space.home },
           cleared: () => {
-            if (!existsSync(fresh)) return false;
-            const replay = cli(space.repo, ["store", "collaboration", "apply", "--harness", space.harness, "--manifest", fresh], space.env);
-            return replay.status === "ok";
+            const replay = cli(space.repo, ["store", "collaboration", "apply", "--harness", space.harness, "--manifest", bad], space.env);
+            return replay.status === "refused" && replay.code === "collaboration.cutover-conflict";
           },
         };
       },
@@ -940,7 +938,10 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
             "<harness>": space.harness,
           },
           env: { HOME: space.home },
-          cleared: () => cli(space.repo, ["issue", "list", "--harness", space.harness], space.env).status === "ok",
+          cleared: () => {
+            const replay = cli(space.repo, ["store", "upgrade", "--operator", "ops-engineer", "--harness", space.harness], space.env);
+            return replay.status === "refused" && replay.code === "collaboration.cutover-required";
+          },
         };
       },
     },
@@ -1119,47 +1120,6 @@ export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
   }
 }
 
-/** see docs/specs/architecture/agent-navigation.md — Recovery argv the self-check executes after each driver observes its refusal. */
-const SELF_CHECK_RECOVERY: Readonly<Record<string, readonly (readonly string[])[]>> = {
-  "collaboration.backup-incomplete": [["mstar", "store", "backup", "--out", "<path>", "--harness", "<harness>"]],
-  "collaboration.cutover-conflict": [
-    ["mstar", "store", "collaboration", "plan", "--harness", "<harness>", "--out", "<manifest>"],
-    ["mstar", "store", "collaboration", "apply", "--harness", "<harness>", "--manifest", "<manifest>"],
-  ],
-  "collaboration.cutover-not-quiescent": [
-    ["mstar", "issue-sync", "apply", "--project", "<project-id>", "--results", "<results-file>", "--run", "<run-id>", "--harness", "<harness>"],
-  ],
-  "collaboration.cutover-required": [
-    ["mstar", "store", "collaboration", "plan", "--harness", "<harness>", "--out", "<manifest>"],
-    ["mstar", "store", "collaboration", "apply", "--harness", "<harness>", "--manifest", "<manifest>"],
-    ["mstar", "store", "collaboration", "activate", "--harness", "<harness>", "--manifest", "<manifest>", "--operator", "<operator>", "--attestation", "<attestation>"],
-  ],
-  "collaboration.cutover-unconfirmed": [
-    ["mstar", "store", "collaboration", "activate", "--harness", "<harness>", "--manifest", "<manifest>", "--operator", "<operator>", "--attestation", "<attestation>"],
-  ],
-  "collaboration.observation-stale": [["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", "<harness>"]],
-  "collaboration.stale-binding": [["mstar", "store", "collaboration", "adopt", "--harness", "<abs>", "--expect-store", "<store-id>"]],
-  "remote.denied": [["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "<harness>"]],
-  "remote.dispatch-refused": [
-    ["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", "<harness>"],
-    ["mstar", "store", "collaboration", "remote", "outbox-dispatch", "--operation", "<operation-id>", "--harness", "<harness>"],
-  ],
-  "remote.input-invalid": [["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "<harness>"]],
-  "remote.intent-not-found": [
-    ["mstar", "store", "collaboration", "remote", "outbox-show", "--operation", "<operation-id>", "--harness", "<harness>"],
-  ],
-  "remote.operation-conflict": [["mstar", "store", "collaboration", "remote", "outbox-receipt", "--input", "<input>", "--harness", "<harness>"]],
-  "remote.revoked": [["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "<harness>"]],
-  "remote.scope-mismatch": [["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "<harness>"]],
-  "linear.binding-incomplete": [["cp", "<fixed-mstarc>", "<mstarc>"]],
-  "sync.illegal-transition": [
-    ["mstar", "issue-sync", "apply", "--project", "<project-id>", "--results", "<results-file>", "--adopt", "<adopt-pair>", "--harness", "<harness>"],
-  ],
-  "sync.run-held": [["mstar", "issue-sync", "apply", "--project", "<project-id>", "--results", "<results-file>", "--take-run", "--harness", "<harness>"]],
-  "pr.merge-gate.unresolved": [["mstar", "pr", "merge-gate", "--pr", "<pr>"]],
-  "pr.review.post.wrong-target": [["mstar", "pr", "review", "post", "--pr", "<pr>", "--body-file", "<body-file>"]],
-};
-
 function selfCheckEnv(overrides: Record<string, string> | undefined): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
@@ -1169,7 +1129,8 @@ function selfCheckEnv(overrides: Record<string, string> | undefined): Record<str
   return { ...env, ...GIT_ENV, ...(overrides ?? {}) };
 }
 
-async function runSelfCheck(): Promise<number> {
+/** see docs/specs/architecture/agent-navigation.md — Run the provider drivers and verify each registry recovery step; an optional code list bounds the driver subset. */
+export async function runSelfCheck(only?: readonly string[]): Promise<number> {
   const scratch = realpathSync(mkdtempSync(join(typeof process.env.TMPDIR === "string" && process.env.TMPDIR !== "" ? process.env.TMPDIR : "/tmp", "mstar-provider-self-check-")));
   const root = join(scratch, "root");
   mkdirSync(root, { recursive: true });
@@ -1185,6 +1146,7 @@ async function runSelfCheck(): Promise<number> {
   mkdirSync(work, { recursive: true });
   const state: FixtureState = { root, harness: join(root, ".mstar"), context: {}, scratch: work, workflowId: "wf" };
   const drivers = providerGuardDrivers();
+  const codes = Object.keys(drivers);
   let failed = 0;
   try {
     // Derived from the registry: the provider/collaboration families this table covers. see docs/specs/architecture/agent-navigation.md
@@ -1200,7 +1162,7 @@ async function runSelfCheck(): Promise<number> {
     for (const [code, states] of Object.entries(drivers)) {
       if (Object.keys(states).length === 0) throw new Error(`provider driver ${code} drives no producing state`);
     }
-    for (const code of Object.keys(SELF_CHECK_RECOVERY)) {
+    for (const code of only ?? codes) {
       const entry = Object.entries(drivers[code] ?? {})[0];
       if (entry === undefined) { console.log(`FAIL ${code}: no driver`); failed += 1; continue; }
       const [, driver] = entry;
@@ -1211,10 +1173,37 @@ async function runSelfCheck(): Promise<number> {
           failed += 1;
           continue;
         }
+        const details = { ...observed.facts, ...(observed.carrier.details ?? {}) };
+        const action = recoveryAction(code, details);
+        if (action !== undefined) {
+          if (action.kind !== "terminal") {
+            console.log(`FAIL ${code}: provider self-check cannot execute ${action.kind} action`);
+            failed += 1;
+            continue;
+          }
+          if (typeof action.reason !== "string" || action.reason.trim() === "") {
+            console.log(`FAIL ${code}: terminal action names no reason`);
+            failed += 1;
+            continue;
+          }
+          if (recoveryArgv(code, details) !== undefined) {
+            console.log(`FAIL ${code}: terminal action published argv`);
+            failed += 1;
+            continue;
+          }
+          console.log(`OK   ${code} (carrier ${String(observed.carrier.code)}, terminal=${action.reason})`);
+          continue;
+        }
+        const argv = recoveryArgv(code, details);
+        if (argv === undefined || argv.length === 0) {
+          console.log(`FAIL ${code}: no registry recovery argv`);
+          failed += 1;
+          continue;
+        }
         const env = selfCheckEnv(observed.env);
         let recovered = true;
-        for (const argv of SELF_CHECK_RECOVERY[code]!) {
-          const filled = argv.map((token) => observed.facts[token] ?? token);
+        for (const one of argv) {
+          const filled = one.map((token) => observed.facts[token] ?? token);
           if (filled[0] === "mstar") {
             const answer = cli(root, filled.slice(1), env);
             if (answer.status !== "ok") {
@@ -1227,7 +1216,7 @@ async function runSelfCheck(): Promise<number> {
           }
         }
         if (!recovered) { failed += 1; continue; }
-        const cleared = observed.cleared();
+        const cleared = await observed.cleared();
         console.log(`${cleared ? "OK  " : "FAIL"} ${code} (carrier ${String(observed.carrier.code)}, cleared=${String(cleared)})`);
         if (!cleared) failed += 1;
       } catch (error) {

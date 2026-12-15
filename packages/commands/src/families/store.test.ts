@@ -1230,6 +1230,13 @@ test("store.upgrade refuses a combined source at the cutover gate without advanc
     // see docs/specs/architecture/store-authority.md — a combined source is
     // redirected to the reviewed cutover, and nothing is written.
     expect(refused.message).toContain("store collaboration plan");
+    expect(refused.details?.recovery).toContain("only the release that wrote it can stage");
+    expect(refused.details?.recovery).not.toContain("mstar store collaboration plan --harness");
+    expect(refused.next).toBeUndefined();
+    expect(refused.details?.navigation).toMatchObject({
+      reason: "caller-decides",
+      action: { kind: "terminal", reason: "cutover-source-incomplete" },
+    });
 
     const store = await openStore({ harnessDir: harness }, "read");
     try {

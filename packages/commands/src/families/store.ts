@@ -24,6 +24,7 @@ import { resolveCliPath } from "../host-health.js";
 import type { CommandDefinition, CommandEffect, CommandEnvelope, InvocationContext } from "../types.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { refusalEnvelope } from "../envelope.js";
+import { recoveryAction } from "../refusal-recovery.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 
 const inputSchema = z.object({
@@ -79,6 +80,7 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
   // This family owns the precise per-cause text below, so the shared registry see docs/specs/architecture/agent-navigation.md
   // must not pre-empt it with the aggregate step's sentence.
   const facts = engineErrorFacts(error, { registryFallback: false });
+  const terminalRegistryAction = recoveryAction(code, facts.details)?.kind === "terminal";
   if (!(error instanceof SddScriptError) && facts.code === undefined) {
     // The shared classifier owns the failure facts and the abort fact.
     // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
@@ -170,7 +172,7 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
                           : id === "store.activate"
                             ? "Align the migration manifest and activation state to the same verified store state. Run mstar store activate --manifest <path> --operator <name>."
                             : "Resolve the retirement preconditions and recorded activation evidence named by the diagnostic. Run mstar store retire."),
-      details: { ...(facts.details ?? {}), recovery_authoritative: true },
+      details: { ...(facts.details ?? {}), ...(terminalRegistryAction ? {} : { recovery_authoritative: true }) },
     });
 }
 

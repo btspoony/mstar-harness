@@ -31,6 +31,7 @@ import {
 import { getCommandDefinitions } from "@mstar-harness/commands";
 import { validateCommandOutcome } from "./mcp/outcome.js";
 import { PROBES as CORE_PROBES } from "../test/support/fixture-matrix.js";
+import { assertContinuationsOk } from "../test/support/navigation-group-matrix.js";
 import "./navigation-fixtures/core.test.js";
 import { GROUP_IDS as ITERATION_WORKFLOW_IDS } from "./navigation-fixtures/iteration-workflow.test.js";
 import { GROUP_IDS as STORE_COLLABORATION_IDS } from "./navigation-fixtures/store-collaboration.test.js";
@@ -232,6 +233,15 @@ describe("#324 fixture discovery walkthrough", () => {
       cleanupFixture(fixture);
     }
   }, 60000);
+
+  test("continuation depth overflow fails closed instead of silently truncating", () => {
+    let calls = 0;
+    expect(() => assertContinuationsOk(["mstar", "step"], (argv) => {
+      calls += 1;
+      return { status: "ok", code: "ok", next: [["mstar", ...argv.slice(1), "next"]] };
+    })).toThrow(/continuation depth exceeded/);
+    expect(calls).toBeGreaterThan(0);
+  });
 
   test("validateCommandOutcome preserves top-level navigation and strips retired details.next", () => {
     const fixture = fixtureStore("mstar-324-parity-");
