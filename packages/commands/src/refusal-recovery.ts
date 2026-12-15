@@ -280,10 +280,8 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     action: { kind: "terminal", reason: "observation-refresh-required" },
     prose: "The recorded observation is stale, so resubmitting it cannot clear the refusal. Restore Git access to the canonical origin and the protected selector ref, take a fresh host traversal of that selector, then submit it with mstar store collaboration remote observe --harness <abs> --input <abs-json>.",
   }),
-  "collab.adopt": ({ details }) => ({
-    // The observed generation is what the refusal carries, so the retry names the
-    // authority that actually exists instead of a token the operator must guess.
-    argv: [["mstar", "store", "collaboration", "adopt", "--harness", text(details?.harness, "<abs>"), "--expect-store", text(details?.store_id, "<store-id>")]],
+  "collab.adopt": () => ({
+    argv: [["mstar", "store", "collaboration", "adopt", "--harness", "<abs>", "--expect-store", "<store-id>"]],
     prose: "Adopt the published collaboration authority binding with the absolute harness and published store id, then rerun the refused command.",
   }),
   "remote.retry-verb": ({ details }) => {
