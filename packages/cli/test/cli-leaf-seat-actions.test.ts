@@ -1,9 +1,4 @@
-/**
- * CLI leaf shell consistency: the shell marker resolves into `leafSeat`, and a
- * leaf holding an existing coordinator binding must still succeed on the
- * binding-through plan actions while coordinator-only entries refuse before any
- * store work.
- */
+// see docs/specs/architecture/object-first-command-surface.md — CLI leaf shell consistency: a leaf with an existing coordinator binding succeeds on binding-through plan actions while coordinator-only entries refuse before store work.
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
