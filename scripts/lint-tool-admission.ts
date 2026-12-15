@@ -14,9 +14,12 @@ export const REFUSAL_CODES = {
   duplicateRecord: "tool-admission.duplicate-record",
   duplicateRegistration: "tool-admission.duplicate-registration",
   unscannableRegistration: "tool-admission.unscannable-registration",
+  retirementMissing: "tool-admission.retirement-missing",
 } as const;
 
-export type Specialization = "boundary" | "protocol" | "measured-gain";
+export type Specialization = "boundary" | "protocol" | "measured-gain" | "pending-retirement";
+
+export type ToolRetirement = Readonly<{ followUp: string; target: string }>;
 
 export type ToolAdmissionRecord = Readonly<{
   id: string;
@@ -27,13 +30,14 @@ export type ToolAdmissionRecord = Readonly<{
   protectedControls: readonly string[];
   routingIntents: readonly string[];
   distinction?: string;
+  retirement?: ToolRetirement;
   owner: string;
   evidence: readonly string[];
 }>;
 
 export type AdmissionFinding = Readonly<{ code: string; subject: string; message: string }>;
 
-const SPECIALIZATIONS: readonly string[] = ["boundary", "protocol", "measured-gain"];
+const SPECIALIZATIONS: readonly string[] = ["boundary", "protocol", "measured-gain", "pending-retirement"];
 
 export type PathExists = (repoRelativePath: string) => boolean;
 
@@ -142,7 +146,11 @@ function readRecord(
   const specialization = nonEmptyString(entry.specialization);
   if (specialization === undefined || !SPECIALIZATIONS.includes(specialization)) {
     findings.push(
-      finding(REFUSAL_CODES.recordShape, subject, "`specialization` must be `boundary`, `protocol` or `measured-gain`"),
+      finding(
+        REFUSAL_CODES.recordShape,
+        subject,
+        "`specialization` must be `boundary`, `protocol`, `measured-gain` or `pending-retirement`",
+      ),
     );
     complete = false;
   }
@@ -153,6 +161,25 @@ function readRecord(
       finding(REFUSAL_CODES.missingJustification, subject, "an admitted tool must justify its specialization"),
     );
     complete = false;
+  }
+
+  let retirement: ToolRetirement | undefined;
+  if (specialization === "pending-retirement") {
+    const raw = isRecord(entry.retirement) ? entry.retirement : undefined;
+    const followUp = nonEmptyString(raw?.followUp);
+    const target = nonEmptyString(raw?.target);
+    if (followUp === undefined || target === undefined) {
+      findings.push(
+        finding(
+          REFUSAL_CODES.retirementMissing,
+          subject,
+          "a pending-retirement tool must record `retirement.followUp` (issue id) and `retirement.target` (replacement route)",
+        ),
+      );
+      complete = false;
+    } else {
+      retirement = { followUp, target };
+    }
   }
 
   const protectedControls = uniqueControls(entry.protectedControls);
@@ -234,6 +261,7 @@ function readRecord(
     protectedControls: protectedControls as string[],
     routingIntents: routingIntents as string[],
     ...(distinction === undefined ? {} : { distinction }),
+    ...(retirement === undefined ? {} : { retirement }),
     owner: owner as string,
     evidence: evidence as string[],
   };
@@ -312,7 +340,11 @@ export function validateAdmission(
   for (const { record, subject } of slots) {
     if (!canonical.has(record.id)) {
       findings.push(
-        finding(REFUSAL_CODES.unknownTool, subject, `\`${record.id}\` is not registered under packages/omp/src`),
+        finding(
+          REFUSAL_CODES.unknownTool,
+          subject,
+          `\`${record.id}\` is not registered under packages/omp/src or packages/dsh/src`,
+        ),
       );
     }
   }
@@ -327,24 +359,31 @@ export function validateAdmission(
   return findings;
 }
 
+type RegistrationKind = "registerTool" | "defineTool";
+type ScannedCall = Readonly<{ call: ts.CallExpression; kind: RegistrationKind }>;
+
 /** An element access counts as a registration only on the host `pi` object; see docs/specs/tooling/tool-admission.md. */
 function isRegistrationElementAccess(callee: ts.ElementAccessExpression): boolean {
   const object = callee.expression;
   return ts.isIdentifier(object) && object.text === "pi";
 }
 
-function scanToolCalls(file: string, text: string): ts.CallExpression[] {
+function scanToolCalls(file: string, text: string): ScannedCall[] {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-  const calls: ts.CallExpression[] = [];
+  const calls: ScannedCall[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
       const callee = node.expression;
-      const registerTool = ts.isIdentifier(callee)
-        ? callee.text === "registerTool"
+      const calleeName = ts.isIdentifier(callee)
+        ? callee.text
         : ts.isPropertyAccessExpression(callee)
-          ? callee.name.text === "registerTool"
-          : ts.isElementAccessExpression(callee) && isRegistrationElementAccess(callee);
-      if (registerTool) calls.push(node);
+          ? callee.name.text
+          : undefined;
+      if (calleeName === "registerTool" || calleeName === "defineTool") {
+        calls.push({ call: node, kind: calleeName });
+      } else if (ts.isElementAccessExpression(callee) && isRegistrationElementAccess(callee)) {
+        calls.push({ call: node, kind: "registerTool" });
+      }
     }
     ts.forEachChild(node, visit);
   };
@@ -364,23 +403,26 @@ export function scanToolRegistrations(
 ): { ids: string[]; findings: AdmissionFinding[] } {
   const ids: string[] = [];
   const findings: AdmissionFinding[] = [];
-  const registered = new Map<string, string>();
+  const registered = new Map<string, Readonly<{ file: string; kind: RegistrationKind }>>();
 
-  const record = (id: string, file: string): void => {
-    ids.push(id);
+  const record = (id: string, file: string, kind: RegistrationKind): void => {
     const earlier = registered.get(id);
-    if (earlier === undefined) {
-      registered.set(id, file);
+    if (earlier !== undefined) {
+      // Same-module defineTool descriptors are fallback variants of one tool; see docs/specs/tooling/tool-admission.md.
+      if (kind === "defineTool" && earlier.kind === "defineTool" && earlier.file === file) return;
+      ids.push(id);
+      findings.push(
+        finding(REFUSAL_CODES.duplicateRegistration, file, `\`${id}\` is registered again; the first is in ${earlier.file}`),
+      );
       return;
     }
-    findings.push(
-      finding(REFUSAL_CODES.duplicateRegistration, file, `\`${id}\` is registered again; the first is in ${earlier}`),
-    );
+    ids.push(id);
+    registered.set(id, { file, kind });
   };
 
   for (const { file, text } of sources) {
-    for (const call of scanToolCalls(file, text)) {
-      if (ts.isElementAccessExpression(call.expression) && !isReadableRegisterToolCallee(call.expression)) {
+    for (const { call, kind } of scanToolCalls(file, text)) {
+      if (kind === "registerTool" && ts.isElementAccessExpression(call.expression) && !isReadableRegisterToolCallee(call.expression)) {
         findings.push(
           finding(
             REFUSAL_CODES.unscannableRegistration,
@@ -427,7 +469,7 @@ export function scanToolRegistrations(
         );
         continue;
       }
-      record(value.text, file);
+      record(value.text, file, kind);
     }
   }
   return { ids, findings };
@@ -442,11 +484,12 @@ function collectTsFiles(dir: string, out: string[]): void {
 }
 
 export function discoverToolRegistrations(
-  srcRoot: string,
+  srcRoot: string | readonly string[],
   displayRoot: string = process.cwd(),
 ): { ids: string[]; findings: AdmissionFinding[] } {
   const files: string[] = [];
-  collectTsFiles(srcRoot, files);
+  const roots = typeof srcRoot === "string" ? [srcRoot] : srcRoot;
+  for (const root of roots) collectTsFiles(root, files);
   return scanToolRegistrations(
     files.map((file) => ({ file: relative(displayRoot, file), text: readFileSync(file, "utf8") })),
   );
@@ -469,10 +512,27 @@ export function readAdmissionManifest(file: string): { records: unknown[]; findi
   return { records: parsed.records, findings: [] };
 }
 
+export function pendingRetirementNotices(records: unknown): string[] {
+  if (!Array.isArray(records)) return [];
+  const notices: string[] = [];
+  for (const entry of records) {
+    if (!isRecord(entry) || entry.specialization !== "pending-retirement" || !isRecord(entry.retirement)) continue;
+    const id = nonEmptyString(entry.id);
+    const followUp = nonEmptyString(entry.retirement.followUp);
+    if (id !== undefined && followUp !== undefined) {
+      notices.push(`pending-retirement: ${id} → ${followUp}`);
+    }
+  }
+  return notices;
+}
+
 export function main(): number {
   const root = resolve(import.meta.dir, "..");
   const manifest = readAdmissionManifest(resolve(root, "scripts/tool-admission.manifest.json"));
-  const discovered = discoverToolRegistrations(resolve(root, "packages/omp/src"), root);
+  const discovered = discoverToolRegistrations(
+    [resolve(root, "packages/omp/src"), resolve(root, "packages/dsh/src")],
+    root,
+  );
   const pathExists = createPathExists(root);
   const findings = [
     ...manifest.findings,
@@ -494,6 +554,7 @@ export function main(): number {
     `lint:tool-admission: ${manifest.records.length} record(s) validated against `
       + `${discovered.ids.length} canonical registration(s).`,
   );
+  for (const notice of pendingRetirementNotices(manifest.records)) console.log(notice);
   return 0;
 }
 
