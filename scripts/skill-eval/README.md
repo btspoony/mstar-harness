@@ -411,7 +411,7 @@ by design — they never clone the real AGENTS.md, credentials, or parent
 sandbox override; the global default is `read-only`.
 
 Provenance: cases adapted from
-`.cursor/skills/mstar-routing-eval/assets/routing-evals.json` (v27) cite the
+`.agents/skills/mstar-routing-eval/assets/routing-evals.json` (v27) cite the
 seed case id; new cases carry an explicit note. Assertions use mechanical
 kinds (`final_contains`, `final_not_contains`, `tool_read_contains`,
 `tool_read_not_contains`, `diff_paths_within`, `thread_reused`,
