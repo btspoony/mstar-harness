@@ -32,7 +32,7 @@ The active coordinator bind is `mstar workflow resume --workflow <id>`. The sing
 
 ### Decision boundary
 
-The four self-navigation rules and the rejection of prose-derived recovery are recorded in [the navigation ADR](../../adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md). The broader zero-ceremony direction remains [proposed](../../adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md); this spec describes only the delivered contract.
+The four self-navigation rules and the rejection of prose-derived recovery are recorded in [the navigation ADR](../../adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md). The refusal recovery registry, producing contexts, typed actions and generated matrix are specified in [refusal-recovery.md](refusal-recovery.md). Operational risk tiers, gate metadata and the gate-registry checker are specified in [command-risk-tiers.md](command-risk-tiers.md). The broader zero-ceremony direction remains [proposed](../../adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md); this spec describes only the delivered contract.
 
 ## Invariants
 
@@ -61,7 +61,8 @@ The four self-navigation rules and the rejection of prose-derived recovery are r
 | Plan/workflow navigation producers | `packages/commands/src/families/plan.ts`, `packages/commands/src/families/workflow.ts` |
 | Plan/workflow execution half | `packages/commands/src/families/workflow.impl.ts` |
 | Full-surface outcome inventory and gate | `packages/commands/src/navigation-coverage.ts`, called from `packages/commands/src/definitions.ts` |
-| Refusal recovery registry | `packages/commands/src/refusal-recovery.ts`, `packages/engine/src/kernel/refusal-recovery.ts` |
+| Refusal recovery registry and matrix | `packages/engine/src/kernel/refusal-recovery.ts`, `packages/commands/src/refusal-recovery.ts`, `scripts/generate-refusal-recovery-matrix.ts`, `scripts/lint-refusal-recovery.ts` |
+| Operational risk gate registry | `packages/engine/src/kernel/gate-registry.ts`, `packages/commands/src/gate-registry.ts`, `scripts/lint-gate-registry.ts` |
 | Grammar and fixture execution evidence | `scripts/lint-refusal-quality.ts`, `packages/commands/src/navigation-coverage.test.ts`, `packages/cli/src/discovery-walkthrough.test.ts` |
 
 ## Change obligations
