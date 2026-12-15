@@ -716,6 +716,7 @@ describe("new coordinator start only", () => {
     const entryTraces: readonly (readonly [string, "interactive" | "rpc" | "extension"])[] = [
       ["hello, can you explain how the harness works?", "interactive"],
       ["/iteration-start ship the adapter --pause", "interactive"],
+      ["/iteration-drive", "interactive"],
       ["/iteration-loop autonomous", "interactive"],
       ["start a new morning star iteration for the fixture", "rpc"],
       ["please load the mstar-iteration skill and begin", "extension"],
@@ -1958,6 +1959,28 @@ describe("model handoff on the ACTIVE route", () => {
     expect(harness.switched).toHaveLength(switchesAfterHandoff);
 
 
+  }, 120_000);
+  test("only /skill:pm-iteration labels the entry as pm-iteration; a removed command labels skill-start", async () => {
+    const repo = buildControlRepo("fixture-sibling-iteration", { legacySources: false });
+    writePluginOverrides(repo.main, { modelHandoff: true, handoffTarget: "@default" });
+    const session = newSession(repo.main);
+    const harness = await createHarness({ cwd: repo.main, sessionDir: scratchDir("unused-"), sessionManager: session });
+    const state = await seedActiveHandoffAuthority(repo, session.getSessionId());
+
+    await harness.emitInput("/iteration-start ship it", "interactive");
+    const fromRemoved = await harness.runTool(startParams(state.workflowId));
+    expect(codeOf(fromRemoved)).toBe("armed");
+    expect(fromRemoved.details.mstarModelHandoff?.entry).toBe("skill-start");
+
+    const skillRepo = buildControlRepo("fixture-skill-iteration", { legacySources: false });
+    writePluginOverrides(skillRepo.main, { modelHandoff: true, handoffTarget: "@default" });
+    const second = newSession(skillRepo.main);
+    const secondHarness = await createHarness({ cwd: skillRepo.main, sessionDir: scratchDir("unused-"), sessionManager: second });
+    const secondState = await seedActiveHandoffAuthority(skillRepo, second.getSessionId(), "skill-route-iteration");
+    await secondHarness.emitInput("/skill:pm-iteration new iteration", "interactive");
+    const fromSkill = await secondHarness.runTool(startParams(secondState.workflowId));
+    expect(codeOf(fromSkill)).toBe("armed");
+    expect(fromSkill.details.mstarModelHandoff?.entry).toBe("pm-iteration");
   }, 120_000);
   test("an interrupted ACTIVE handoff attempt resumes as uncertain without retrying", async () => {
     const repo = buildControlRepo("fixture-sibling-iteration", { legacySources: false });

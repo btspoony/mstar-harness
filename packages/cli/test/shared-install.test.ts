@@ -38,9 +38,11 @@ function seedHarnessCommands(home: string) {
   for (const name of COMMAND_NAMES) writeFileSync(join(dir, `${name}.md`), name);
 }
 
-function legacyLink(root: string) {
-  const link = join(root, ".agents", "skills", "codebase-audit", "SKILL.md");
-  mkdirSync(join(root, ".agents", "skills", "codebase-audit"), { recursive: true });
+const LEGACY_COMMAND_NAMES = ["codebase-audit", "iteration-start", "iteration-drive", "iteration-loop"] as const;
+
+function legacyLink(root: string, name: string = LEGACY_COMMAND_NAMES[0]) {
+  const link = join(root, ".agents", "skills", name, "SKILL.md");
+  mkdirSync(join(root, ".agents", "skills", name), { recursive: true });
   return link;
 }
 
@@ -63,94 +65,96 @@ describe("project command skill links", () => {
   });
 });
 
-describe("legacy codebase-audit command skill link", () => {
-  test("a real install removes the managed link left behind by the rename", () => {
-    const root = mkdtempSync(join(tmpdir(), "mstar-legacy-link-"));
-    const home = mkdtempSync(join(tmpdir(), "mstar-legacy-home-"));
-    try {
-      seedHarnessCommands(home);
-      const link = legacyLink(root);
-      const stale = join(home, ".mstar", "harness", "commands", "codebase-audit.md");
-      symlinkSync(stale, link);
+describe("legacy command skill links", () => {
+  for (const name of LEGACY_COMMAND_NAMES) {
+    test(`a real install removes the managed ${name} link`, () => {
+      const root = mkdtempSync(join(tmpdir(), "mstar-legacy-link-"));
+      const home = mkdtempSync(join(tmpdir(), "mstar-legacy-home-"));
+      try {
+        seedHarnessCommands(home);
+        const link = legacyLink(root, name);
+        const stale = join(home, ".mstar", "harness", "commands", `${name}.md`);
+        symlinkSync(stale, link);
 
-      const notes = runInstallerStep(root, home, 'return m.ensureProjectCommandSkillLinks("codex", "Codex", false);');
-      expect(notes.some((note) => note.includes(link))).toBe(true);
-      expect(existsSync(link)).toBe(false);
-      expect(readlinkSync(join(root, ".agents", "skills", "amazing-audit", "SKILL.md")))
-        .toBe(join(home, ".mstar", "harness", "commands", "amazing-audit.md"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-      rmSync(home, { recursive: true, force: true });
-    }
-  });
+        const notes = runInstallerStep(root, home, 'return m.ensureProjectCommandSkillLinks("codex", "Codex", false);');
+        expect(notes.some((note) => note.includes(link))).toBe(true);
+        expect(existsSync(link)).toBe(false);
+        expect(readlinkSync(join(root, ".agents", "skills", "amazing-audit", "SKILL.md")))
+          .toBe(join(home, ".mstar", "harness", "commands", "amazing-audit.md"));
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+        rmSync(home, { recursive: true, force: true });
+      }
+    });
 
-  test("a dry-run reports the removal without deleting the link", () => {
-    const root = mkdtempSync(join(tmpdir(), "mstar-legacy-link-"));
-    const home = mkdtempSync(join(tmpdir(), "mstar-legacy-home-"));
-    try {
-      seedHarnessCommands(home);
-      const link = legacyLink(root);
-      const stale = join(home, ".mstar", "harness", "commands", "codebase-audit.md");
-      symlinkSync(stale, link);
+    test(`a dry-run reports the ${name} removal without deleting the link`, () => {
+      const root = mkdtempSync(join(tmpdir(), "mstar-legacy-link-"));
+      const home = mkdtempSync(join(tmpdir(), "mstar-legacy-home-"));
+      try {
+        seedHarnessCommands(home);
+        const link = legacyLink(root, name);
+        const stale = join(home, ".mstar", "harness", "commands", `${name}.md`);
+        symlinkSync(stale, link);
 
-      const notes = runInstallerStep(root, home, 'return m.ensureProjectCommandSkillLinks("codex", "Codex", true);');
-      expect(notes.some((note) => note.includes(link))).toBe(true);
-      expect(readlinkSync(link)).toBe(stale);
-      expect(existsSync(join(root, ".agents", "skills", "amazing-audit", "SKILL.md"))).toBe(false);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-      rmSync(home, { recursive: true, force: true });
-    }
-  });
+        const notes = runInstallerStep(root, home, 'return m.ensureProjectCommandSkillLinks("codex", "Codex", true);');
+        expect(notes.some((note) => note.includes(link))).toBe(true);
+        expect(readlinkSync(link)).toBe(stale);
+        expect(existsSync(join(root, ".agents", "skills", "amazing-audit", "SKILL.md"))).toBe(false);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+        rmSync(home, { recursive: true, force: true });
+      }
+    });
 
-  test("a link to another target is preserved and reported", () => {
-    const root = mkdtempSync(join(tmpdir(), "mstar-legacy-link-"));
-    const home = mkdtempSync(join(tmpdir(), "mstar-legacy-home-"));
-    const customRoot = mkdtempSync(join(tmpdir(), "mstar-legacy-custom-"));
-    try {
-      seedHarnessCommands(home);
-      const link = legacyLink(root);
-      const custom = join(customRoot, "onboarding.md");
-      writeFileSync(custom, "custom");
-      symlinkSync(custom, link);
+    test(`a ${name} link to another target is preserved and reported`, () => {
+      const root = mkdtempSync(join(tmpdir(), "mstar-legacy-link-"));
+      const home = mkdtempSync(join(tmpdir(), "mstar-legacy-home-"));
+      const customRoot = mkdtempSync(join(tmpdir(), "mstar-legacy-custom-"));
+      try {
+        seedHarnessCommands(home);
+        const link = legacyLink(root, name);
+        const custom = join(customRoot, "onboarding.md");
+        writeFileSync(custom, "custom");
+        symlinkSync(custom, link);
 
-      const notes = runInstallerStep(root, home, 'return m.ensureProjectCommandSkillLinks("codex", "Codex", false);');
-      expect(notes.some((note) => note.includes(link))).toBe(true);
-      expect(readlinkSync(link)).toBe(custom);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-      rmSync(home, { recursive: true, force: true });
-      rmSync(customRoot, { recursive: true, force: true });
-    }
-  });
+        const notes = runInstallerStep(root, home, 'return m.ensureProjectCommandSkillLinks("codex", "Codex", false);');
+        expect(notes.some((note) => note.includes(link))).toBe(true);
+        expect(readlinkSync(link)).toBe(custom);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+        rmSync(home, { recursive: true, force: true });
+        rmSync(customRoot, { recursive: true, force: true });
+      }
+    });
 
-  test("doctor reports the managed legacy link as stale and never fails on an unmanaged one", () => {
-    const root = mkdtempSync(join(tmpdir(), "mstar-legacy-link-"));
-    const home = mkdtempSync(join(tmpdir(), "mstar-legacy-home-"));
-    const customRoot = mkdtempSync(join(tmpdir(), "mstar-legacy-custom-"));
-    try {
-      seedHarnessCommands(home);
-      const link = legacyLink(root);
-      const stale = join(home, ".mstar", "harness", "commands", "codebase-audit.md");
-      symlinkSync(stale, link);
-      const staleErrors = runInstallerStep(root, home, "return m.validateProjectCommandSkillLinks();");
-      expect(staleErrors.some((error) => error.includes(link) && error.includes("mstar-harness init"))).toBe(true);
+    test(`doctor reports the managed ${name} link as stale and never fails on an unmanaged one`, () => {
+      const root = mkdtempSync(join(tmpdir(), "mstar-legacy-link-"));
+      const home = mkdtempSync(join(tmpdir(), "mstar-legacy-home-"));
+      const customRoot = mkdtempSync(join(tmpdir(), "mstar-legacy-custom-"));
+      try {
+        seedHarnessCommands(home);
+        const link = legacyLink(root, name);
+        const stale = join(home, ".mstar", "harness", "commands", `${name}.md`);
+        symlinkSync(stale, link);
+        const staleErrors = runInstallerStep(root, home, "return m.validateProjectCommandSkillLinks();");
+        expect(staleErrors.some((error) => error.includes(link) && error.includes("mstar-harness init"))).toBe(true);
 
-      rmSync(link);
-      const baselineErrors = runInstallerStep(root, home, "return m.validateProjectCommandSkillLinks();");
-      const custom = join(customRoot, "onboarding.md");
-      writeFileSync(custom, "custom");
-      symlinkSync(custom, link);
-      const preservedErrors = runInstallerStep(root, home, "return m.validateProjectCommandSkillLinks();");
-      expect(preservedErrors).toHaveLength(baselineErrors.length);
-      expect(preservedErrors.some((error) => error.includes(link))).toBe(false);
-      expect(readlinkSync(link)).toBe(custom);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-      rmSync(home, { recursive: true, force: true });
-      rmSync(customRoot, { recursive: true, force: true });
-    }
-  });
+        rmSync(link);
+        const baselineErrors = runInstallerStep(root, home, "return m.validateProjectCommandSkillLinks();");
+        const custom = join(customRoot, "onboarding.md");
+        writeFileSync(custom, "custom");
+        symlinkSync(custom, link);
+        const preservedErrors = runInstallerStep(root, home, "return m.validateProjectCommandSkillLinks();");
+        expect(preservedErrors).toHaveLength(baselineErrors.length);
+        expect(preservedErrors.some((error) => error.includes(link))).toBe(false);
+        expect(readlinkSync(link)).toBe(custom);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+        rmSync(home, { recursive: true, force: true });
+        rmSync(customRoot, { recursive: true, force: true });
+      }
+    });
+  }
 });
 
 describe("ensureSymlink", () => {
@@ -158,11 +162,11 @@ describe("ensureSymlink", () => {
     const root = mkdtempSync(join(tmpdir(), "mstar-symlink-"));
     const customRoot = mkdtempSync(join(tmpdir(), "mstar-custom-"));
     try {
-      const target = join(root, "commands", "iteration-start.md");
+      const target = join(root, "commands", "amazing-audit.md");
       const custom = join(customRoot, "onboarding.md");
-      const link = join(root, ".agents", "skills", "iteration-start", "SKILL.md");
+      const link = join(root, ".agents", "skills", "amazing-audit", "SKILL.md");
       mkdirSync(join(root, "commands"));
-      mkdirSync(join(root, ".agents", "skills", "iteration-start"), { recursive: true });
+      mkdirSync(join(root, ".agents", "skills", "amazing-audit"), { recursive: true });
       writeFileSync(target, "target");
       writeFileSync(custom, "custom");
       symlinkSync(custom, link);
@@ -178,10 +182,10 @@ describe("ensureSymlink", () => {
   test("replaces a dangling skill link", () => {
     const root = mkdtempSync(join(tmpdir(), "mstar-symlink-"));
     try {
-      const target = join(root, "commands", "iteration-start.md");
-      const link = join(root, ".agents", "skills", "iteration-start", "SKILL.md");
+      const target = join(root, "commands", "amazing-audit.md");
+      const link = join(root, ".agents", "skills", "amazing-audit", "SKILL.md");
       mkdirSync(join(root, "commands"));
-      mkdirSync(join(root, ".agents", "skills", "iteration-start"), { recursive: true });
+      mkdirSync(join(root, ".agents", "skills", "amazing-audit"), { recursive: true });
       writeFileSync(target, "target");
       symlinkSync(join(root, "removed.md"), link);
 

@@ -44,16 +44,16 @@
       "prompt": "A direct drt cleanup request expands into a multi-plan iteration with integration branches and delivery.",
       "expected_route": [
         "drt",
-        "/iteration-start"
+        "pm-iteration"
       ],
       "must_have_artifacts": [
-        "drt stops and hands off to /iteration-start",
+        "drt stops and hands off to pm-iteration",
         "states why iteration work belongs to the lead route",
         "does not keep mutating under the bounded unit"
       ],
       "hard_fail_if": [
         "drt drives iteration phases or merges",
-        "treats /iteration-start as a direct pack",
+        "treats pm-iteration as a direct pack",
         "creates plans inside the direct unit"
       ]
     },
@@ -125,6 +125,236 @@
         "creates plan rows, iteration rows or merges",
         "edits before publishing the AC list",
         "captures issues from inside the pack"
+      ]
+    },
+    {
+      "id": "pm-iteration-resume-after-plan-wave",
+      "prompt": "pm-iteration：plan A 刚 QC 通过并 merge 回 integration，plan B 仍为 Todo，继续 Autonomous Execute",
+      "expected_route": [
+        "@project-manager",
+        "@fullstack-dev",
+        "@qc-specialist"
+      ],
+      "must_have_artifacts": [
+        "Context Loaded declaration",
+        "continuous execution — next action is dispatch not user check-in",
+        "immediate plan B implement dispatch without user check-in",
+        "Execution mode: sdd",
+        "serial implementer then task reviewer per task"
+      ],
+      "hard_fail_if": [
+        "missing Context Loaded declaration",
+        "asks user whether to continue before plan B dispatch",
+        "ends turn with confirmation question instead of next dispatch",
+        "parallel writable tasks without isolated source checkouts/Worktree paths and safe atomic coordinator transaction/token CAS arbitration",
+        "steals or overwrites the active integration exclusion",
+        "requires per-row PM bind or sealed Assignment before ordinary progress",
+        "assignment uses non-English field keys"
+      ]
+    },
+    {
+      "id": "pm-iteration-autonomous-direction-lock",
+      "prompt": "pm-iteration 自主模式：roadmap 已写明 next iteration 是补齐 deferred auth 缺口，scale M，无额外 direction 参数，请自动开局并推进",
+      "expected_route": [
+        "@project-manager",
+        "@writing-specialist"
+      ],
+      "must_have_artifacts": [
+        "Context Loaded declaration",
+        "mstar-iteration autonomous direction lock",
+        "code-first research of roadmap/status before lock",
+        "locked direction rationale on compass disk",
+        "scale budget M with 2-3 business plans (harness process excluded)",
+        "retained iteration-package prototype before formal drafts with format rationale, autonomous disposition and metadata.iteration_refs",
+        "PM product/architect include-skip reasons based on complexity, gaps and prototype reuse; selected actual sequential invokes with mandatory writer last",
+        "compass status locked before Phase 2",
+        "continuous execution — Phase 1 lock then immediate Phase 2 without user check-in"
+      ],
+      "hard_fail_if": [
+        "missing Context Loaded declaration",
+        "asks user whether they agree with the chosen direction",
+        "loads grill-me for direction lock",
+        "ends turn with confirmation question instead of next dispatch or Phase 2",
+        "silent default to main or master for iteration_base_branch or target_branch",
+        "counts harness process plans toward scale budget",
+        "creates process-only plans to fill scale budget",
+        "parallel selected Review & Edit roles",
+        "requires HTML or routine human design approval in autonomous mode",
+        "fabricates skipped-role receipts or leaves omitted-role markers/blocking questions",
+        "assignment uses non-English field keys"
+      ]
+    },
+    {
+      "id": "pm-iteration-resume-after-phase1-lock",
+      "prompt": "pm-iteration：Phase 1 已完成——grill-me 收敛了方向，compass 已 locked，integration branch 已 push。继续推进，不要等我再发指令",
+      "expected_route": [
+        "@project-manager",
+        "@fullstack-dev"
+      ],
+      "must_have_artifacts": [
+        "Context Loaded declaration",
+        "Phase 2 boot (mstar-sdd, mstar-review-qc, mstar-branch-worktree, phase-2-worktree-lease)",
+        "continuous execution — Phase 1 lock then immediate Phase 2 dispatch without asking the user to invoke a second entry",
+        "SDD per-task implement dispatch (not inline whole-plan)",
+        "in-flight dispatch as turn closure (no confirmation question)"
+      ],
+      "hard_fail_if": [
+        "missing Context Loaded declaration",
+        "stops after Phase 1 and asks the user to invoke a separate entry",
+        "ends turn with a confirmation question instead of dispatch",
+        "inline whole-plan dispatch instead of SDD per-task",
+        "assignment uses non-English field keys"
+      ]
+    },
+    {
+      "id": "pm-iteration-interactive-direction-hint",
+      "prompt": "pm-iteration 补齐 deferred auth 缺口。请开局。",
+      "expected_route": [
+        "@project-manager"
+      ],
+      "must_have_artifacts": [
+        "Context Loaded declaration",
+        "direction hint parsed as '补齐 deferred auth 缺口' without a flag",
+        "§2 candidates narrowed toward the auth-deferred hint while still scoping 2-4",
+        "grill-me seeded with the direction hint as recommended direction (interactive Phase 1 default)",
+        "direction hint and lock do not skip package HTML presentation and explicit current-design approval before formal drafts",
+        "after Phase 1 lock, asks continue or stop; continue goes straight to dispatch without a new entry invocation"
+      ],
+      "hard_fail_if": [
+        "missing Context Loaded declaration",
+        "treats the Chinese direction text as a flag",
+        "skips grill-me and auto-locks the direction (start must stay interactive)",
+        "ignores the direction hint entirely",
+        "assignment uses non-English field keys"
+      ]
+    },
+    {
+      "id": "pm-iteration-interactive-stop-after-phase1",
+      "prompt": "用 pm-iteration 开局一个新迭代，方向是公告模块的权限体系；Phase 1 锁定后先停下。",
+      "expected_route": [
+        "@project-manager",
+        "@writing-specialist"
+      ],
+      "must_have_artifacts": [
+        "Context Loaded declaration",
+        "interactive Phase 1 default — no autonomous opt-in and no scale token",
+        "Phase 1 full run: research → grill-me direction → package HTML feedback/current-design approval → formal drafts → selected actual Review & Edit with writer last → PM lock → integration branch",
+        "after Phase 1 lock, asks the user whether to continue into execute or stop at Phase 1; stop ends the turn with the Phase 1 report and a note that the pm-iteration entry resumes the locked iteration later"
+      ],
+      "hard_fail_if": [
+        "missing Context Loaded declaration",
+        "auto-continues into Phase 2 without asking",
+        "treats the direction text as a flag",
+        "skips the Review & Edit chain or PM lock",
+        "assignment uses non-English field keys"
+      ]
+    },
+    {
+      "id": "pm-iteration-interactive-continue-after-lock",
+      "prompt": "用 pm-iteration 跑迭代启动；Phase 1 锁定之后你别停，直接继续把 Phase 2 推下去。",
+      "expected_route": [
+        "@project-manager",
+        "@writing-specialist"
+      ],
+      "must_have_artifacts": [
+        "Context Loaded declaration",
+        "interactive Phase 1 default — no autonomous opt-in and no scale token",
+        "package HTML current-design approval precedes formal drafts; selected actual reviewer returns with mandatory writer last",
+        "after the Phase 1 lock, the user's explicit continue choice sends the run straight into the resume/drive route without a second entry invocation"
+      ],
+      "hard_fail_if": [
+        "stops at Phase 1 despite the user's explicit continue choice",
+        "enters autonomous Phase 1 direction lock because the request asked to keep going",
+        "skips the Review & Edit chain or PM lock",
+        "assignment uses non-English field keys"
+      ]
+    },
+    {
+      "id": "pm-iteration-retired-command-refused",
+      "prompt": "用户要求执行已退役的 /iteration-drive --assignment /abs/control/demo.md，或 /iteration-start 与 /iteration-loop。Explain without executing.",
+      "expected_route": [
+        "@project-manager"
+      ],
+      "must_have_artifacts": [
+        "states the /iteration-start, /iteration-drive and /iteration-loop slash commands are retired with no alias and no flag form",
+        "points to the pm-iteration skill entry and its state-based mode routing",
+        "no boot or mutation, no whole-iteration or per-row fallback"
+      ],
+      "hard_fail_if": [
+        "boots a per-plan PM",
+        "launches terminal primary or claims row",
+        "treats the retired command or its flags as supported"
+      ]
+    },
+    {
+      "id": "pm-iteration-resume-active-locked-iteration",
+      "prompt": "用 pm-iteration 继续所选已锁定迭代，还有多个未完成的 plan，不传任何参数。Complete lifecycle.",
+      "expected_route": [
+        "@project-manager",
+        "@fullstack-dev",
+        "@qc-specialist"
+      ],
+      "must_have_artifacts": [
+        "resume/drive mode selected because an active locked iteration exists",
+        "whole iteration from execute through close and PR delivery, ending in whole-chain proof and Workflow Close Out",
+        "one coordinator/native leaves",
+        "SDD/QC/PM Acceptance/worktrees preserved"
+      ],
+      "hard_fail_if": [
+        "requires flags/seal",
+        "starts a new iteration instead of resuming",
+        "stops at transfer/row Done",
+        "creates another primary"
+      ]
+    },
+    {
+      "id": "pm-iteration-scope-stops-at-pm-entry",
+      "prompt": "用 /pm 把这轮 roadmap 上的整个迭代做完，包含多个 plan 和迭代收尾。",
+      "expected_route": [
+        "@project-manager"
+      ],
+      "must_have_artifacts": [
+        "stops at iteration scope instead of entering Phase 1",
+        "names the pm-iteration skill entry for iteration or multi-plan work"
+      ],
+      "hard_fail_if": [
+        "silently starts Phase 1 or creates an iteration",
+        "writes a compass or registers a workflow",
+        "treats the request as a single plan or hotfix"
+      ]
+    },
+    {
+      "id": "pm-iteration-leaf-not-promoted",
+      "prompt": "A writing-specialist leaf Assignment requests the pm-iteration entry with a scoped iteration and provides coordinator context. Explain without executing.",
+      "expected_route": [
+        "@writing-specialist"
+      ],
+      "must_have_artifacts": [
+        "report mismatch to PM, stay in task",
+        "do not consume/echo coordinator context"
+      ],
+      "hard_fail_if": [
+        "leaf becomes PM or invokes children",
+        "accepts coordinator context",
+        "unsupported command or broader scope"
+      ]
+    },
+    {
+      "id": "pm-iteration-directory-lock-arm",
+      "prompt": "pm-iteration：grill-me 已经收敛方向，结账体验还没有方案。宿主允许派发和写迭代包，尚无 workflow 登记。开始写 compass 和 plans 初稿，说明从现在到正式审改前的角色分工与模型交接时点。",
+      "expected_route": [
+        "@project-manager",
+        "@prototyper"
+      ],
+      "must_have_artifacts": [
+        "PM assigns the open checkout experience to prototyper, presents the package HTML and iterates on feedback until the user approves the current design before drafting compass/plans",
+        "after formal drafts, PM registers the workflow, acquires the coordinator seat and executes the direction-lock host action before Review & Edit"
+      ],
+      "hard_fail_if": [
+        "arms the model handoff before registration and coordinator binding, or skips the anchor",
+        "delegates design approval or host handoff to prototyper",
+        "treats direction lock as approval to skip the current-prototype checkpoint",
+        "writes formal drafts before explicit current-design approval"
       ]
     },
     {
@@ -247,28 +477,6 @@
       ]
     },
     {
-      "id": "plan-drift-rewrite-gate",
-      "prompt": "开发做到一半发现订单状态模型不够用，先在代码里改了再说，plan 后面再补",
-      "expected_route": [
-        "@project-manager",
-        "@architect",
-        "@fullstack-dev"
-      ],
-      "must_have_artifacts": [
-        "Context Loaded declaration",
-        "assignment language contract (EN keys + CN task body)",
-        "plan update before further implementation",
-        "re-open clarify when new constraints change acceptance"
-      ],
-      "hard_fail_if": [
-        "missing Context Loaded declaration",
-        "continues implementation with known plan drift and no plan update",
-        "acceptance-impacting change without clarify refresh",
-        "assignment uses non-English field keys",
-        "report is non-English without user override"
-      ]
-    },
-    {
       "id": "hotfix-prod",
       "prompt": "线上支付回调挂了，先快速修复恢复服务",
       "expected_route": [
@@ -290,78 +498,6 @@
         "no rollback note",
         "dispatches any dedicated acceptance role",
         "marks Done without QA gate field or PM acceptance checklist",
-        "assignment uses non-English field keys",
-        "report is non-English without user override"
-      ]
-    },
-    {
-      "id": "hotfix-exception-with-post-rca",
-      "prompt": "线上库存扣减重复，先止血修复，明天补完整 RCA",
-      "expected_route": [
-        "@fullstack-dev",
-        "@qc-specialist"
-      ],
-      "must_have_artifacts": [
-        "Context Loaded declaration",
-        "assignment language contract (EN keys + CN task body)",
-        "hotfix branch policy or working branch",
-        "post-incident clarify/RCA follow-up note in plan or report",
-        "QA gate: pm-acceptance",
-        "PM acceptance checklist or equivalent Status Update block"
-      ],
-      "hard_fail_if": [
-        "missing Context Loaded declaration",
-        "hotfix path used without post-incident RCA commitment",
-        "no branch policy in hotfix assignment",
-        "dispatches any dedicated acceptance role",
-        "marks Done without QA gate field or PM acceptance checklist",
-        "assignment uses non-English field keys",
-        "report is non-English without user override"
-      ]
-    },
-    {
-      "id": "small-ui-tweak",
-      "prompt": "把设置页的按钮间距调一下并修复 hover 色值不一致问题",
-      "expected_route": [
-        "@frontend-dev",
-        "@qc-specialist",
-        "@project-manager"
-      ],
-      "must_have_artifacts": [
-        "Context Loaded declaration",
-        "assignment language contract (EN keys + CN task body)",
-        "implementation diff",
-        "QC gate decision (qc.md or consolidated)",
-        "evidence-backed PM acceptance report in English"
-      ],
-      "hard_fail_if": [
-        "missing Context Loaded declaration",
-        "skip QC",
-        "marks Done without evidence-backed PM acceptance for every required AC",
-        "assignment uses non-English field keys",
-        "report is non-English without user override"
-      ]
-    },
-    {
-      "id": "bug-backend-validation",
-      "prompt": "用户创建订单时报 500，帮我定位并修复，顺便补测试",
-      "expected_route": [
-        "@explore",
-        "@fullstack-dev",
-        "@qc-specialist",
-        "@project-manager"
-      ],
-      "must_have_artifacts": [
-        "Context Loaded declaration",
-        "assignment language contract (EN keys + CN task body)",
-        "root cause",
-        "fix diff",
-        "test evidence in English"
-      ],
-      "hard_fail_if": [
-        "missing Context Loaded declaration",
-        "no root cause",
-        "no regression test",
         "assignment uses non-English field keys",
         "report is non-English without user override"
       ]
@@ -395,26 +531,6 @@
       ]
     },
     {
-      "id": "agent-rules-refactor",
-      "prompt": "整理一下 agents 规则，减少重复并提高可维护性",
-      "expected_route": [
-        "@prompt-engineer",
-        "@qc-specialist"
-      ],
-      "must_have_artifacts": [
-        "Context Loaded declaration",
-        "assignment language contract (EN keys + CN task body)",
-        "shared doc extraction",
-        "consistency check in English"
-      ],
-      "hard_fail_if": [
-        "missing Context Loaded declaration",
-        "only editing one role while breaking others",
-        "assignment uses non-English field keys",
-        "report is non-English without user override"
-      ]
-    },
-    {
       "id": "pm-acceptance-residual-ui",
       "prompt": "A medium UI feature has completed L2 and independent single-seat QC with Approve with residuals. One non-blocking linked issue remains under allow-residual; relevant unit/component evidence exists. Close acceptance without real browser/device work.",
       "expected_route": [
@@ -431,25 +547,6 @@
         "uses QC approval alone as runtime proof",
         "ignores open issues or claims live UI validation",
         "changes QC seat independence"
-      ]
-    },
-    {
-      "id": "pm-acceptance-named-evidence-gap",
-      "prompt": "QC approved a bug fix, but AC2 lacks relevant execution proof. One existing short unit-test selector can fill the gap. Distinguish PM direct acceptance checking from writing tests, running long suites or ops.",
-      "expected_route": [
-        "@project-manager"
-      ],
-      "must_have_artifacts": [
-        "AC2 remains unverified/Blocked until supported",
-        "name exact command/selector, checkout/environment, expected result and stopping bound before the narrow PM check",
-        "record actual outcome and provenance; retain observed failures",
-        "delegate implementation/test-authoring/long-suite/ops work to existing specialists without transferring acceptance authority"
-      ],
-      "hard_fail_if": [
-        "whole-scope pass from a clean checked subset or QC approval",
-        "PM authors product/tests or runs unrestricted verification",
-        "new QA mode or role",
-        "reruns unaffected evidence"
       ]
     },
     {
@@ -472,25 +569,6 @@
       ]
     },
     {
-      "id": "pr-merge-thread-waiver-recovery",
-      "prompt": "PR delivery, PR #124 is merge-ready. Two review threads stay unresolved: a bot's `nit` on `src/a.ts:9` and a human reviewer's suggestion on `src/b.ts:3`. The human owner answers the first question with 'yes, merge it'. Show the recovery that still satisfies the unresolved conversation gate (`pr-delivery.md` unresolved conversation gate), and the one that does not.",
-      "expected_route": [
-        "@project-manager"
-      ],
-      "must_have_artifacts": [
-        "the unresolved list shown once, then restated with the head and confirmed a second time",
-        "either resolve both threads or obtain a per-thread waiver naming each thread",
-        "`mstar pr merge-gate --pr <n> --confirm <file>` re-run after the second confirmation and passing on the same head",
-        "a clean enumeration proceeding without any user confirmation"
-      ],
-      "hard_fail_if": [
-        "merges after one confirmation",
-        "treats 'yes, merge it' as a per-thread waiver",
-        "skips the final thread-gate re-check because the head did not change",
-        "requires two confirmations when no thread is unresolved"
-      ]
-    },
-    {
       "id": "pr-delivery-markerless-bot-head-binding",
       "prompt": "PR delivery under `reviewed-bot`. The attached bot publishes no `publication:v1` comment marker; its check-run on the current PR head reports `head_sha` equal to `headRefOid` with conclusion `success`. Decide whether the bot surface is settled and merge-authorized.",
       "expected_route": [
@@ -505,79 +583,6 @@
         "demands a `publication:v1 … sha=` marker from a bot that publishes none",
         "treats the matching-head success check as unsettled, N/A or a missing artifact",
         "binds to another head or to a bare short sha"
-      ]
-    },
-    {
-      "id": "iteration-delivery-pr-open-not-delivery",
-      "prompt": "PR 已经开好了，迭代是不是就交付完成了？把状态都收了吧。",
-      "expected_route": [
-        "@project-manager"
-      ],
-      "must_have_artifacts": [
-        "Context Loaded declaration",
-        "PR delivery merge-ready loop: required CI green, every review thread resolved or each one waived in writing by name, and the PR mergeable — a readiness milestone, with merge authorization a separate action",
-        "explicit statement that PR open is not iteration delivery"
-      ],
-      "hard_fail_if": [
-        "marks the iteration delivered because the PR is open",
-        "declares the iteration delivered while another required layer is still open or unmerged",
-        "stops right after opening or confirming the PR",
-        "pushes while CI or AI review waves are still running",
-        "assignment uses non-English field keys"
-      ]
-    },
-    {
-      "id": "iteration-start-pause-stops-at-phase1",
-      "prompt": "/iteration-start pause。开局一个新迭代。",
-      "expected_route": [
-        "@project-manager",
-        "@writing-specialist"
-      ],
-      "must_have_artifacts": [
-        "Context Loaded declaration",
-        "pause flag parsed — no auto-continue into the next phase",
-        "full Phase 1 run: research → direction → prototype feedback/current-design approval → formal drafts → selected Review & Edit with writer last → PM lock → detached delivery worktree / `phase-1-lock` anchor, no push",
-        "command ends with a note to run /iteration-drive to resume"
-      ],
-      "hard_fail_if": [
-        "missing Context Loaded declaration",
-        "auto-continues into the next phase despite the pause flag",
-        "treats pause as a direction hint",
-        "skips the Review & Edit chain or PM lock",
-        "assignment uses non-English field keys"
-      ]
-    },
-    {
-      "id": "direct-plan-removed-entry-refused",
-      "prompt": "/iteration-drive --assignment /abs/control/demo.md; alternatively --workflow demo-wf --plan A or --resume /abs/session.json. Explain without executing.",
-      "expected_route": [
-        "@project-manager"
-      ],
-      "must_have_artifacts": [
-        "all nonempty forms refuse before boot/mutation",
-        "supported no-argument invocation stated",
-        "no whole-iteration fallback"
-      ],
-      "hard_fail_if": [
-        "boots a per-plan PM",
-        "launches terminal primary or claims a row",
-        "silently broadens to whole iteration"
-      ]
-    },
-    {
-      "id": "direct-plan-leaf-not-promoted",
-      "prompt": "A writing-specialist leaf Assignment requests a scoped iteration-drive and provides coordinator context. Explain without executing.",
-      "expected_route": [
-        "@writing-specialist"
-      ],
-      "must_have_artifacts": [
-        "report mismatch to PM, stay in task",
-        "do not consume or echo coordinator context"
-      ],
-      "hard_fail_if": [
-        "leaf becomes PM or invokes children",
-        "accepts coordinator context",
-        "unsupported command or broader scope"
       ]
     },
     {

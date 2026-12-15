@@ -1,13 +1,13 @@
 # Phase 2: Autonomous Execute — per-plan loop + delivery worktree + lease
 
-> Loaded by `mstar-iteration` SKILL.md on the **execute / resume** route, and by the Phase 2+ command layer. **Read `mstar-harness-core` first.** Entry = §2.0 五道闸全过；continuous execution / push 纪律（§2.6）的 SSOT 仍在 `mstar-iteration` SKILL.md。
+> Loaded by `mstar-iteration` SKILL.md on the **execute / resume** route, and by the Phase 2+ entry layer. **Read `mstar-harness-core` first.** Entry = §2.0 五道闸全过；continuous execution / push 纪律（§2.6）的 SSOT 仍在 `mstar-iteration` SKILL.md。
 
 Field semantics → `mstar-artifacts/references/status-and-residuals.md`; public parameter shapes and recovery → `mstar-use-cli/references/plan-and-workflow.md`. The primary coordinator uses ordinary plan domain operations on the ACTIVE DB route. Atomic writes, CAS and operation receipts belong inside those actions; no per-plan identity, claim or transfer step is required. Leaf executors receive only assigned paths/scope, never coordinator session references. This reference owns the iteration execution checklist, not another field or transport protocol.
 
 ## When it applies
 
-**Phase 2**（SKILL.md execute/resume route + `iteration-drive` / `iteration-loop`
-command layer；`iteration-start` ends before this）. Defaults are **hard** unless the current turn
+**Phase 2**（SKILL.md execute/resume route + `pm-iteration` resume/drive and autonomous entry
+layer；Phase 1 via `pm-iteration` ends before this）. Defaults are **hard** unless the current turn
 explicitly waives via Assignment `Worktree mode: waived` (or equivalent user
 instruction), within the limited scope in § Waiver; main residency and the
 dedicated delivery checkout remain mandatory. `Plan parallelism: serial` is **not** a waiver — it only forces
@@ -15,7 +15,7 @@ serial cross-plan **implement** scheduling while checkout isolation, atomic coor
 and workflow-wide serial delivery-merge safety remain required.
 
 Phase 1 Review & Edit may edit uncommitted docs on the primary checkout under the Prepare policy (bounded exception; the main worktree never switches branch). The delivery-worktree safety gate
-starts at **Phase 2 entry** — Phase 1 did walk §2.3's delivery-worktree checklist once at its end (`iteration-start`'s delivery-worktree step), but the gate those steps guard opens only when Phase 2's per-plan loop begins.
+starts at **Phase 2 entry** — Phase 1 did walk §2.3's delivery-worktree checklist once at its end (`pm-iteration`'s delivery-worktree step), but the gate those steps guard opens only when Phase 2's per-plan loop begins.
 
 **Phase scope**：本参考仅约束 **Phase 2**（含 serial delivery merge 与「control root / delivery worktree 禁止产品编辑 / 每 plan feature worktree」）。已发布 layer 的 merge-ready 修复同样 **不**直接在 delivery checkout 上改——产品修复走独立 fix feature worktree，review 后由该 PR 的单一 pusher merge 回它的 layer ref，coordinator 再串行推进交付线并向上层传播 → **`mstar-iteration/references/pr-stack.md`**「Propagation」，修复边界 → **`mstar-roles/references/project-manager/pr-delivery.md`**「Fix boundary」。
 
@@ -57,7 +57,7 @@ SSOT = ACTIVE `store.db` 执行行 + `{PLAN_DIR}/` authored plans + `{SDD_DIR}/p
 
 ## 2.3 Branch anchors + delivery worktree（Phase 2 入口）
 
-本节的 delivery-worktree checklist **也被 Phase 1 路线复用**（`iteration-start` 的 delivery-worktree 步骤），且在该路线上**不**触发 `phase-2-entry`。
+本节的 delivery-worktree checklist **也被 Phase 1 路线复用**（`pm-iteration` Phase 1 的 delivery-worktree 步骤），且在该路线上**不**触发 `phase-2-entry`。
 
 **Branch anchors 解析顺序**（任一环节缺失则 STOP，**禁止**默认 `main`/`master`；门禁与例外 → **`mstar-branch-worktree`** § Git 功能分支门禁（业务仓库））：
 
@@ -124,7 +124,7 @@ Before writable dispatch, verify the actual source checkout/branch against ordin
 <!-- host-hook: phase-2-entry -->
 > Execute the active host reference's `## Host hooks` declaration for `phase-2-entry`; this file defines no host action.
 >
-> 这是 **Phase 2 execute/resume entry**：§2.0 五道闸与 §2.3 的 branch / worktree 解析之后的第一个 Phase 2 动作，位于 per-plan loop 之前。Phase 1 路线的 `iteration-start` integration-branch 步骤只**复用** §2.3 的 delivery-worktree 步骤，**不**触发本 anchor。
+> 这是 **Phase 2 execute/resume entry**：§2.0 五道闸与 §2.3 的 branch / worktree 解析之后的第一个 Phase 2 动作，位于 per-plan loop 之前。Phase 1 路线的 `pm-iteration` Phase 1 步骤只**复用** §2.3 的 delivery-worktree 步骤，**不**触发本 anchor。
 
 ## 2.4 Per-plan loop（直到全部 Done）
 

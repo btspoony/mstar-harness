@@ -5,7 +5,7 @@ The entry's own `## Entry` block is authoritative for Mode and View; this invent
 | Entry | Mode | View | Closure |
 |-------|------|------|---------|
 | `pm` skill | `lead` | `project-manager` | `lead` |
-| `/iteration-start`, `/iteration-drive`, `/iteration-loop` | `lead` | `project-manager` | `lead` |
+| `pm-iteration` skill | `lead` | `project-manager` | `lead` |
 | `drt` skill | routed direct | bound or request-selected View | `tracked exception` |
 | `/amazing-audit` | `direct · read-only` | `code-reviewer` | `pack` |
 | `/amazing-test-audit` | `direct · read-only` | `code-reviewer` | `pack` |

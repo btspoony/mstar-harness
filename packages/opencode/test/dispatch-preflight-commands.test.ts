@@ -1,20 +1,3 @@
-/**
- * OpenCode package fixture test — omp `/iteration-*` commands point at the
- * shared dispatch-preflight reference (`mstar-iteration` command-shared
- * invariants; iteration-thin refactor).
- *
- * The omp host has no TS hook surface (roadmap D4): binding is command-layer
- * shell-out. The three iteration commands now render a one-line pointer to
- * `skills/mstar-iteration/references/command-shared-invariants.md`, which
- * carries the OPTIONAL `mstar dispatch validate` preflight that (a) is
- * skipped silently when the `mstar-harness` bin is absent
- * (`command -v … >/dev/null 2>&1 &&` guard) and (b) does not change the
- * commands' core flow (documented as optional / warn-only).
- *
- * Reads the shared reference markdown file (unit test on the rendered
- * text) and asserts the snippet in the shared sections; the command files
- * are only required to exist and point at the reference.
- */
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -26,37 +9,46 @@ const sharedReference = path.resolve(
   import.meta.dir,
   "../../../skills/mstar-iteration/references/command-shared-invariants.md",
 );
-// Command bodies reference the shared file by its bare skill path (the
-// commands' convention: `mstar-*` assets are named without the `skills/`
-// prefix; only bundled non-`mstar-*` assets like grill-me use `skills/`).
+const pmIterationSkill = path.resolve(
+  import.meta.dir,
+  "../../../skills/pm-iteration/SKILL.md",
+);
 const SHARED_REFERENCE_POINTER = "mstar-iteration/references/command-shared-invariants.md";
-// Quoted placeholder : agent-substituted paths must not enter the
-// shell unquoted — the snippet itself is the documented safe form.
 const PREFLIGHT_SNIPPET = 'command -v mstar-harness >/dev/null 2>&1 && mstar-harness dispatch validate "<latest-assignment-file>"';
 // Slice 5 (roadmap §8.5 D2): fail-fast variant when the iteration compass
 // frontmatter declares `enforcement: hard` — validation failure exits 1,
 // but the bin-absent silent-skip guard is preserved.
 const FAILFAST_SNIPPET =
   'if command -v mstar-harness >/dev/null 2>&1; then mstar-harness dispatch validate "<latest-assignment-file>" || exit 1; fi';
-const iterationCommands = ["iteration-start.md", "iteration-drive.md", "iteration-loop.md"] as const;
+const shippedCommands = [
+  "amazing-audit.md",
+  "amazing-e2e-check.md",
+  "amazing-pr-review.md",
+  "amazing-test-audit.md",
+  "amazing-wish.md",
+  "codebase-arch-governance.md",
+  "codebase-comment-cleanup.md",
+  "codebase-skills-improve.md",
+] as const;
 
-describe("omp iteration commands optional dispatch preflight (shared reference)", () => {
-  test("all three command files exist in the repo commands dir", () => {
-    for (const file of iterationCommands) {
+describe("shipped commands and pm-iteration entry (shared dispatch-preflight reference)", () => {
+  test("the eight shipped commands exist and the retired iteration-* commands do not", () => {
+    for (const file of shippedCommands) {
       expect(fs.existsSync(path.join(commandsDir, file))).toBe(true);
+    }
+    for (const file of ["iteration-start.md", "iteration-drive.md", "iteration-loop.md"]) {
+      expect(fs.existsSync(path.join(commandsDir, file))).toBe(false);
     }
   });
 
-  test("each command points at the shared preflight reference", () => {
+  test("the pm-iteration entry points at the shared preflight reference", () => {
     expect(fs.existsSync(sharedReference)).toBe(true);
-    for (const file of iterationCommands) {
-      const content = fs.readFileSync(path.join(commandsDir, file), "utf8");
-      expect(content).toContain(SHARED_REFERENCE_POINTER);
-    }
+    const content = fs.readFileSync(pmIterationSkill, "utf8");
+    expect(content).toContain(SHARED_REFERENCE_POINTER);
   });
 
   test("no command inlines the preflight bash (single-home invariant)", () => {
-    for (const file of iterationCommands) {
+    for (const file of shippedCommands) {
       const content = fs.readFileSync(path.join(commandsDir, file), "utf8");
       expect(content).not.toContain(PREFLIGHT_SNIPPET);
       expect(content).not.toContain(FAILFAST_SNIPPET);
@@ -80,7 +72,7 @@ describe("omp iteration commands optional dispatch preflight (shared reference)"
   });
 });
 
-describe("omp iteration commands Slice 5 fail-fast (compass enforcement: hard)", () => {
+describe("shared reference Slice 5 fail-fast (compass enforcement: hard)", () => {
   // Spec: roadmap §8.5 C4/D2 — when the iteration compass carries
   // `enforcement: hard`, the preflight becomes fail-fast
   // (`mstar-harness dispatch validate "<file>" || exit 1`-style); the

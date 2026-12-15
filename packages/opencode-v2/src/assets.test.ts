@@ -189,8 +189,8 @@ describe("bundled loaders resolve from the packed layout", () => {
     writeFileUnder(root, "harness-agents/project-manager.md", PM_PRIMARY_SEAT);
     writeFileUnder(
       root,
-      "harness-commands/iteration-drive.md",
-      "---\nname: iteration-drive\ndescription: Drive\n---\nBody",
+      "harness-commands/amazing-discuss.md",
+      "---\nname: amazing-discuss\ndescription: Discuss\n---\nBody",
     );
     writeFileUnder(root, "harness-skills/mstar-sdd/SKILL.md", "---\nname: mstar-sdd\n---\nSkill body");
 
@@ -199,10 +199,10 @@ describe("bundled loaders resolve from the packed layout", () => {
     expect(agents["project-manager"].mode).toBe("primary");
 
     const commands = loadCommandsFromDir(path.join(root, "harness-commands"));
-    expect(Object.keys(commands)).toEqual(["iteration-drive"]);
-    const drive: CommandDefinition = commands["iteration-drive"];
-    expect(drive.template).toBe("Body");
-    expect(drive.description).toBe("Drive");
+    expect(Object.keys(commands)).toEqual(["amazing-discuss"]);
+    const discuss: CommandDefinition = commands["amazing-discuss"];
+    expect(discuss.template).toBe("Body");
+    expect(discuss.description).toBe("Discuss");
 
     const skills = loadSkillsFromDir(path.join(root, "harness-skills"));
     expect(skills).toEqual([
@@ -241,9 +241,10 @@ describe("bundled loaders resolve from the packed layout", () => {
     writeFileUnder(commandsDir, "orche.md", entry("orche", "- Mode: `direct · coordination`; View: none; Exit: communication report.\n"));
     writeFileUnder(
       commandsDir,
-      "iteration-start.md",
-      entry("iteration-start", "- Work mode: `lead`\n- View: `project-manager`\n"),
+      "codebase-comment-cleanup.md",
+      entry("codebase-comment-cleanup", "- Mode: `direct · writable`; View: `fullstack-dev`; Exit: cleanup report.\n"),
     );
+    writeFileUnder(commandsDir, "lead-probe.md", entry("lead-probe", "- Work mode: `lead`\n- View: `project-manager`\n"));
 
     const commands = loadCommandsFromDir(commandsDir);
     expect(commands["amazing-audit"].agent).toBe("code-reviewer");
@@ -251,7 +252,8 @@ describe("bundled loaders resolve from the packed layout", () => {
     expect(commands["amazing-e2e-check"].agent).toBe("ops-engineer");
     expect(commands["amazing-wish"].agent).toBeUndefined();
     expect(commands["orche"].agent).toBeUndefined();
-    expect(commands["iteration-start"].agent).toBe("project-manager");
+    expect(commands["codebase-comment-cleanup"].agent).toBe("fullstack-dev");
+    expect(commands["lead-probe"].agent).toBe("project-manager");
   });
 
   test("missing directory is explicit: loaders return empty, not an error", () => {
@@ -309,8 +311,8 @@ Body.
     // bytes produces — key spellings, nesting depth and scalars intact.
     // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
     const COMMAND_SEAT = `---
-name: iteration-drive
-description: Drive the iteration.
+name: amazing-discuss
+description: Discuss the iteration.
 agent: fullstack-dev
 permission:
   edit:
@@ -320,7 +322,7 @@ permission:
 Drive the iteration.
 `;
     const commandsDir = path.join(tmpRoot(), "harness-commands");
-    writeFileUnder(commandsDir, "iteration-drive.md", COMMAND_SEAT);
+    writeFileUnder(commandsDir, "amazing-discuss.md", COMMAND_SEAT);
 
     const loadedAgent = loadAgentsFromDir(agentsDirWith(PM_PRIMARY_SEAT))["project-manager"];
     const parsedAgent = parseSimpleFrontmatter(extractFrontmatterAndBody(PM_PRIMARY_SEAT).frontmatter);
@@ -328,7 +330,7 @@ Drive the iteration.
     expect(loadedAgent.tools).toEqual({ write: true, edit: true, bash: true });
     expect((loadedAgent.permission as Record<string, Record<string, string>>).task["*"]).toBe("allow");
 
-    const loadedCommand = loadCommandsFromDir(commandsDir)["iteration-drive"];
+    const loadedCommand = loadCommandsFromDir(commandsDir)["amazing-discuss"];
     const parsedCommand = parseSimpleFrontmatter(extractFrontmatterAndBody(COMMAND_SEAT).frontmatter);
     // The command loader forwards the whitelisted scalars verbatim from the
     // same parse; a nested permission map in the file must not disturb them.
@@ -349,8 +351,8 @@ Drive the iteration.
     // description 3, agent 4, permission 5, edit 6, the offending line 7).
     // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
     const BAD_COMMAND_SEAT = `---
-name: iteration-drive
-description: Drive the iteration.
+name: amazing-discuss
+description: Discuss the iteration.
 agent: fullstack-dev
 permission:
   edit:
@@ -360,7 +362,7 @@ permission:
 Drive the iteration.
 `;
     const commandsDir = path.join(tmpRoot(), "harness-commands");
-    writeFileUnder(commandsDir, "iteration-drive.md", BAD_COMMAND_SEAT);
+    writeFileUnder(commandsDir, "amazing-discuss.md", BAD_COMMAND_SEAT);
 
     let thrown: unknown;
     try {
@@ -371,7 +373,7 @@ Drive the iteration.
     expect(thrown).toBeDefined();
     const refusal = thrown as { name?: string; source?: string; line?: number; lineText?: string; fix?: string };
     expect(refusal.name).toBe("DocumentFrontmatterError");
-    expect(refusal.source).toBe(path.join(commandsDir, "iteration-drive.md"));
+    expect(refusal.source).toBe(path.join(commandsDir, "amazing-discuss.md"));
     expect(refusal.line).toBe(7);
     expect(refusal.lineText).toBe('    "*": *deny');
     expect(typeof refusal.fix).toBe("string");

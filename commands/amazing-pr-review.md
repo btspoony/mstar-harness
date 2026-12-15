@@ -9,7 +9,7 @@ input: "[pr|branch|scope] [quick]"
 
 - Mode: `direct · read-only`; View: `code-reviewer`; Exit: findings + single-seat verdict evidence (no posted URL).
 - Authority: read-only advisory; no edits, issues, plan/workflow rows or commits.
-- Escalation: `default` or `deep` needs independent seats and a posted review; stop and name the lead route (`pm` or `/iteration-start`).
+- Escalation: `default` or `deep` needs independent seats and a posted review; stop and name the lead route (`pm` or `pm-iteration`).
 - Closure: `skill=mstar-audit; unconditional=references/command-entries/amazing-pr-review.md; excluded=mstar-harness-core+mstar-roles+mstar-host; references/direct/finding-format.md=report; references/direct/pr-review.md=method`
 
 The Closure line is the only loading instruction.

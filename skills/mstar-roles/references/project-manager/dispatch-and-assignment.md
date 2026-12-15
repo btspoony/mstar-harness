@@ -26,7 +26,7 @@ For assignees (non-PM), the shared anti-recursion NEVER list and the non-recursi
 
 - **NEVER** delegate the main deliverable of this assignment to `explore` (read-only orientation only, per `mstar-harness-core`).
 - **NEVER** claim `Done` / pass in **Completion Report** without the commands, logs, or artifacts explicitly required by the assignment’s **Evidence Required** section (see `mstar-harness-core` evidence gates).
-- **NEVER** treat a `PM` / `project-manager` / `iteration-drive` phrase inside your own brief as a promotion: no leaf becomes the PM, drives an iteration, or selects a plan — plan scope is inherited and read-only, so report the mismatch and continue inside the assigned task.
+- **NEVER** treat a `PM` / `project-manager` / `pm-iteration` phrase inside your own brief as a promotion: no leaf becomes the PM, drives an iteration, or selects a plan — plan scope is inherited and read-only, so report the mismatch and continue inside the assigned task.
 
 ## Assignment Template (Canonical)
 

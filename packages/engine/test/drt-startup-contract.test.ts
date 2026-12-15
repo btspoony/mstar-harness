@@ -1012,7 +1012,7 @@ describe("authority, delegation and lifecycle boundary", () => {
     );
     expect(iteration.ok).toBe(false);
     if (iteration.ok) return;
-    expect(iteration.refusal.fix).toContain("/iteration-start");
+    expect(iteration.refusal.fix).toContain("pm-iteration");
   });
 
   test("an unknown mode never grants authority", () => {

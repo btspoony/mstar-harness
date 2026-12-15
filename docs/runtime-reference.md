@@ -5,7 +5,7 @@ Morning Star is an Agent Plugin for harness engineering workflows: a TypeScript 
 Read it when you are running Morning Star in your own repository or wiring it into a host. It does not replace:
 
 - **Installation and host setup** — commands, config files, path layouts, manual fallbacks → [`INSTALL.md`](../INSTALL.md).
-- **Slash commands** — the eleven user entry points and the store CLI walkthrough → [`docs/commands.md`](commands.md).
+- **Slash commands** — the eight direct slash commands, the two lead skill entries, and the store CLI walkthrough → [`docs/commands.md`](commands.md).
 - **Behaviour rules** — each concern's own skill file. This page maps them and points at them instead of restating them.
 
 ## Components
@@ -15,8 +15,8 @@ Read it when you are running Morning Star in your own repository or wiring it in
 | Harness Workflow Engine | `@mstar-harness/engine` — a TypeScript library with **no binary**. It implements the deterministic, machine-checkable rules: version, path, status, lease, dispatch, iteration, and lint checks. Skills cite it in `Engine check` callouts; engine exports are the machine-checkable mirror of rules the skills state in prose. |
 | Harness CLI | `@mstar-harness/cli` — the `mstar-harness` binary, with `mstar` as a short alias. It provides the installer bootstrap (`init`, `doctor`), the command surface, the stdio MCP server, and the offline report draft. |
 | Command registry | `@mstar-harness/commands` — one canonical definition per non-installer command. `--help`, refusal text, exit codes, and the MCP tools all derive from these definitions, so the help text and validation use the same definitions. It is **internal, never published**: the CLI and dsh artifacts bundle it, so a consumer installs neither package. |
-| Skills | `skills/` — the `mstar-*` family plus the `pm`, `drt`, `orche` and `orche-with-wish` entry skills and the bundled `grill-me` skill. These are the semantic source of truth for lifecycle, gates, roles, dispatch, review, coordination and knowledge; the engine checks a subset of what they state. |
-| Entry commands | `commands/*.md` — the eleven slash entries (`/iteration-start`, `/iteration-drive`, `/iteration-loop`, `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve`). The `/iteration-*` commands are lead entries that boot `project-manager`; the `/amazing-*` and `/codebase-*` commands are direct entries that end at a report or an AC evidence report. Argument forms, modes and routing → [`docs/commands.md`](commands.md). |
+| Skills | `skills/` — the `mstar-*` family plus the `pm`, `pm-iteration`, `drt`, `orche` and `orche-with-wish` entry skills and the bundled `grill-me` skill. `pm` covers one request/hotfix and `pm-iteration` covers an iteration (interactive Phase 1 by default, resuming a locked iteration, or autonomous on explicit opt-in or a scale). These are the semantic source of truth for lifecycle, gates, roles, dispatch, review, coordination and knowledge; the engine checks a subset of what they state. |
+| Entry commands | `commands/*.md` — the eight direct slash entries (`/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve`) that end at a report or an AC evidence report. The retired `/iteration-*` commands have no alias; lead work uses the `pm` or `pm-iteration` skill entry. Argument forms, modes and routing → [`docs/commands.md`](commands.md). |
 | Role shells | `agents/*.md` — the role identities hosts surface as named subagents (for example `fullstack-dev`, `qc-specialist`). |
 | Host plugins | `@mstar-harness/dsh`, `@mstar-harness/omp`, `@mstar-harness/opencode`, plus Cursor, Codex, Kimi, StepCode, ZCode, and Antigravity CLI (`agy`) packaging. They add skill discovery, session context, and — where the host exposes a refusal channel — engine-backed write gates. StepCode's declarative plugin supplies skills, commands, agents, and MCP; it does not load `entry` or provide file hooks. |
 | Portable package | The repository root `plugin.json` plus `skills/` form an [Agent Plugins v1.0.0](https://agent-plugins.org) package. Validate it with `mstar-harness plugin validate --root <path>`. |
@@ -79,7 +79,8 @@ Topic skills, grouped by what they own:
 | `mstar-e2e` | Explicit E2E, browser, device, and installed-deployment verification |
 | `mstar-use-cli` | CLI reference: families, flags, exit and refusal codes |
 | `mstar-feedback` | On-demand export of one task's feedback: task boundary, source-labelled sanitized preview, fresh local save, no publish |
-| `pm` | Host-agnostic PM entry shim |
+| `pm` | Host-agnostic PM entry: one request/hotfix, or hand off iteration scope to `pm-iteration` |
+| `pm-iteration` | Iteration entry skill: interactive Phase 1 by default, resume of a locked iteration, or autonomous on explicit opt-in or a scale |
 | `drt` | Direct entry skill: one bounded unit, ending at a report or an AC evidence report |
 
 ## Storage and persistence
@@ -193,5 +194,5 @@ Context and limits:
 | Where do files live, and how do I change the layout? | **`mstar-conventions`** skill |
 | How does my host behave, and what does it enforce? | **`mstar-host`** (`SKILL.md`, `references/host-quirks.md`, and `references/plan-mode-bridge.md`) |
 | What does a term mean in this project? | [`CONCEPTS.md`](../CONCEPTS.md) |
-| How does the per-plan / iteration lifecycle run? | [`README.md`](../README.md#lead-entries) and the **`mstar-iteration`** skill |
+| How does the per-plan / iteration lifecycle run? | [`README.md`](../README.md#lead-entries), the **`pm`** and **`pm-iteration`** skill entries, and the **`mstar-iteration`** skill |
 | How do I develop the harness itself? | [`AGENTS.md`](../AGENTS.md) |
