@@ -99,9 +99,6 @@
   { "file": "skills/mstar-issue-mirror/references/linear-mcp.md", "maxLines": 17 },
   { "file": "skills/mstar-iteration/SKILL.md", "maxLines": 140 },
   { "file": "skills/mstar-iteration/references/autonomous-direction-lock.md", "maxLines": 100 },
-  { "file": "skills/mstar-iteration/references/command-entries/iteration-drive.md", "maxLines": 30 },
-  { "file": "skills/mstar-iteration/references/command-entries/iteration-loop.md", "maxLines": 30 },
-  { "file": "skills/mstar-iteration/references/command-entries/iteration-start.md", "maxLines": 30 },
   { "file": "skills/mstar-iteration/references/command-shared-invariants.md", "maxLines": 70 },
   { "file": "skills/mstar-iteration/references/iteration-artifact-boundaries.md", "maxLines": 110 },
   { "file": "skills/mstar-iteration/references/iteration-compass-template.md", "maxLines": 185 },
@@ -193,5 +190,7 @@
   { "file": "skills/orche/references/herdr-core.md", "maxLines": 30 },
   { "file": "skills/orche/references/omp.md", "maxLines": 30 },
   { "file": "skills/orche/references/report.md", "maxLines": 30 },
+  { "file": "skills/pm-iteration/SKILL.md", "maxLines": 50 },
+  { "file": "skills/pm-iteration/references/entry-modes.md", "maxLines": 50 },
   { "file": "skills/pm/SKILL.md", "maxLines": 50 }
 ]

@@ -210,9 +210,9 @@ Phase 1 与 §1.6 须遵守 **`references/iteration-artifact-boundaries.md`**（
 
 **Phase 1 在 PM lock 前不算完成**——compass/plans 初稿落盘 ≠ Done。
 
-**Assignment preflight（每次角色 invoke 前，HARD）**：自然语言 / skill 直接触发（非 command 路径）时，本 skill 不依赖 command 层 preflight——**每个** Phase 1 角色派发前，PM 必须运行 assignment preflight（`references/command-shared-invariants.md` 的 warn-only / `enforcement: hard` fail-fast 片段；`enforcement: hard` 时校验失败即阻断派发）。Command 层（`/iteration-start`）走其自身 preflight；本行确保 skill 触发路径门禁不缺失。
+**Assignment preflight（每次角色 invoke 前，HARD）**：**每个** Phase 1 角色派发前，PM 必须运行 assignment preflight（`references/command-shared-invariants.md` 的 warn-only / `enforcement: hard` fail-fast 片段；`enforcement: hard` 时校验失败即阻断派发）。`pm-iteration` skill entry 的各模式走同一 preflight，无独立 command 层例外。
 
-派发机制 → **`mstar-dispatch-gates`**（specialist review-and-edit dispatch，**顺序链**）。PM **不得**在 §1.6 链完成前创建 delivery worktree（Phase 1 的全部写入目标——compass / plans / `<iteration-id>/` package——均为默认 gitignored 的本地工件；全局 `{SPECS_DIR}` 在 Phase 3 iteration-close 提升时写入并随 close-delta layer 交付。因此链完成后的 `iteration-start` 步骤只**新建并记录** detached delivery checkout，不 push 任何分支），直到：
+派发机制 → **`mstar-dispatch-gates`**（specialist review-and-edit dispatch，**顺序链**）。PM **不得**在 §1.6 链完成前创建 delivery worktree（Phase 1 的全部写入目标——compass / plans / `<iteration-id>/` package——均为默认 gitignored 的本地工件；全局 `{SPECS_DIR}` 在 Phase 3 iteration-close 提升时写入并随 close-delta layer 交付。因此链完成后的 `pm-iteration` Phase 1 delivery-worktree 步骤只**新建并记录** detached delivery checkout，不 push 任何分支），直到：
 
 1. The §1.2.5 prototype checkpoint has passed and formal documents reflect its current baseline.
 2. PM has selected any needed **architect** editing round and recorded include/omit rationale in compass `## Decisions`. Consider technical complexity (cross-module/API/state/long-term contract changes), **remaining gaps after prototype contributions**, and what is already settled. PM owns product editing (requirements, priorities, ambiguous acceptance) directly; simple work may omit the architect round; complexity/gaps may require it. Reassess at drafting and before lock whenever new questions or markers expose a missing technical decision.
@@ -250,4 +250,4 @@ Pre-delivery-worktree gate — every `[x]` before walking §2.3:
 
 - [ ] Detached delivery worktree created at the registered base commit and recorded as `delivery_worktree_path` — Phase 1 writes stay gitignored local artifacts, global `{SPECS_DIR}` is promoted at iteration-close, never in the primary checkout
 
-**Phase 1 完成 anchor（`phase-1-lock`）不在本文件触发**：它只在 detached delivery checkout 已建立（并记录 `delivery_worktree_path`）之后执行 —— 没有 branch push 这一前置（Phase 1 的写入目标均为 gitignored 本地工件，全局 `{SPECS_DIR}` 在 Phase 3 提升时写入）。其 marker 由 **`phase-2-worktree-lease.md` §2.3**「Delivery worktree (Phase 2 entry) + control root」checklist tail 承载（Phase 1 路线经 `iteration-start` 的 delivery-worktree 步骤走到该 checklist）。
+**Phase 1 完成 anchor（`phase-1-lock`）不在本文件触发**：它只在 detached delivery checkout 已建立（并记录 `delivery_worktree_path`）之后执行 —— 没有 branch push 这一前置（Phase 1 的写入目标均为 gitignored 本地工件，全局 `{SPECS_DIR}` 在 Phase 3 提升时写入）。其 marker 由 **`phase-2-worktree-lease.md` §2.3**「Delivery worktree (Phase 2 entry) + control root」checklist tail 承载（Phase 1 路线经 `pm-iteration` 的 delivery-worktree 步骤走到该 checklist）。

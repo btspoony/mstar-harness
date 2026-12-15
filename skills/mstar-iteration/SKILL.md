@@ -1,6 +1,6 @@
 ---
 name: mstar-iteration
-description: "Start, drive, resume or close an iteration (also without a slash command): direction lock, autonomous execution with stacked layer PRs, iteration-close, whole-chain proof and Workflow Close Out."
+description: "Iteration lifecycle semantics — direction lock, autonomous execution with stacked layer PRs, iteration-close, whole-chain proof and Workflow Close Out — entered through the `pm-iteration` skill."
 ---
 
 # mstar-iteration（迭代管理）
@@ -13,13 +13,13 @@ Phase detail follows the **Phase route map**; never preload every phase referenc
 
 ## Authority
 
-The primary coordinator owns all rows of the selected iteration and dispatches ordinary leaf tasks. Row configuration remains revisable during active execution; `progress` records the start and review states, and direct `complete` verifies QC/PM Acceptance and the actual serial merge before writing `Done`. No row-specific PM launch or binding is required. Command entry accepts no arguments; reject nonempty arguments instead of broadening their scope.
+The primary coordinator owns all rows of the selected iteration and dispatches ordinary leaf tasks. Row configuration remains revisable during active execution; `progress` records the start and review states, and direct `complete` verifies QC/PM Acceptance and the actual serial merge before writing `Done`. No row-specific PM launch or binding is required. The `pm-iteration` entry takes free-text intent, never command flags, and never silently broadens scope.
 
 ## 设计思路
 
 mstar 实践模式通常是：一次迭代锁定几个 spec 点（`specify + clarify`），产生多个 `plan`，每个 plan 含多个 tasks。**per-plan 生命周期有完整的闭环**（Prepare → Execute → QC → Done → **compound**）。Compound 是每个迭代 plan `Done` 后的交付尾义务——迭代行与独立 development plan 相同；iteration-close 只做 specs/ADR 提升与迭代收口。
 
-本 skill 管理迭代 lifecycle：direction lock → autonomous execute → iteration-close → whole-chain proof → Workflow Close Out（command 层可聚合编排，但 **不得**反向引用 command 名；第三方 helper 仅由 command 按需发现）：
+本 skill 管理迭代 lifecycle：direction lock → autonomous execute → iteration-close → whole-chain proof → Workflow Close Out（entry 层可聚合编排，但 **不得**反向引用 entry 名；第三方 helper 仅由 entry 按需发现）：
 
 ```
 Phase 1: start
@@ -56,7 +56,7 @@ Workflow Close Out (Terminal write → Unregister → Projection reconciliation 
 | **PR delivery**（每层 PR 的发布、push cadence、review 面、merge-ready、merge 授权与核实） | **`mstar-roles/references/project-manager/pr-delivery.md`**（`## Publish the PR`、`## Push cadence`、`## Review paths and surfaces`、`## Merge-ready loop`、`## Merge-ready checklist`、`## Merge authorization`、`## Unresolved conversation gate`） |
 | **stack**（层级切分与命名、tracker、landing/propagation、整链证明） | **`references/pr-stack.md`**（`iteration-stack/<workflow-id>/sNN` 命名、sizing、opening、tracking、landing、propagation、compass `PR stack` 记录与整链证明） |
 | **Workflow Close Out**（整链证明后关闭 lifecycle） | **`mstar-roles/references/project-manager/workflow-close.md`**（Entry（whole-chain proof）→ Terminal write → Unregister → Projection reconciliation → Cleanup handoff：`mstar worktree cleanup`，dry-run 默认，`--apply` 才变更） |
-| **PR helper discovery**（仅 command 层按需） | **`references/pr-helper-discovery.md`**（babysit / greploop 发现） |
+| **PR helper discovery**（仅 entry 层按需） | **`references/pr-helper-discovery.md`**（babysit / greploop 发现） |
 
 一次只加载当前 route 一行；phase 切换按下方 **Phase transition gates** 走。
 
@@ -99,7 +99,7 @@ Workflow Close Out (Terminal write → Unregister → Projection reconciliation 
 - **跨 plan implement 并行安全闸**与 **delivery merge 串行** → `references/phase-2-worktree-lease.md` §2.0 #5 /「Multi-plan parallelism」（**无论** `Worktree mode: waived`）
 - plan 内 SDD 独立 ready tasks **并行**，真实依赖与共享写目标串行 — phase-2 reference §2.4、§2.5、`mstar-sdd` Ready-task scheduling
 - **allow-residual（默认）**：open finding 先经 `mstar plan issue-add`（计划外 `mstar issue add`）捕获为 store issue，且各决策面披露（id + issue severity + 跟踪位置；close 面另含 blocker-defer 标记）；unresolved `critical` 仍阻断 Approve；`zero-residual` 为显式 opt-in（可修当轮清干净，仅真 blocker-defer + Durable Roadmap）— 捕获与披露职责 → **`mstar-artifacts`** Findings cleanup modes
-- iteration 命令共享的 PM invariants / preflight / 进度里程碑 / STOP → **`references/command-shared-invariants.md`**
+- iteration entry 共享的 PM invariants / preflight / 进度里程碑 / STOP → **`references/command-shared-invariants.md`**
 
 **Push cadence（HARD）**：逐层 PR 各自适用——本地可提前修，**禁止**在该 PR 的 CI / AI review 波次未结束时 `git push` — 细则 → `mstar-roles/references/project-manager/pr-delivery.md`「Push cadence」。
 

@@ -1,4 +1,4 @@
-# iteration-start 产物边界（specs · iterations · knowledge）
+# Iteration Phase 1 产物边界（specs · iterations · knowledge）
 
 > **When**: Phase 1 prototype checkpoint (§1.2.5), formal drafting (§1.3) and Review & Edit (§1.6). The confirmed prototype revision stays under `prototypes/` as the acceptance baseline for visual and behavioral criteria; iteration specs under `<iteration-id>/specs/`. Existing execute/close boundaries below remain unchanged.
 > **Conflict**: 三层语料的边界以 **`mstar-doc-corpus`**（SKILL.md § The three layers）为准，过程产物边界以 `mstar-artifacts/references/knowledge-and-designs.md` 为准；冲突以 **`mstar-harness-core`** 为准。
@@ -61,7 +61,7 @@
 
 - **per-plan**：每个迭代 plan `Done` 后 → **`mstar-knowledge`** capture；迭代行在 delivery worktree 写 tracked `{KNOWLEDGE_DIR}` / `CONCEPTS.md`，有 tracked 变更时立即推进该 plan 的 layer ref（无变更的 reasoned `skipped` 不提交），独立 plan 在 delivery branch 写并随 PR 交付。
 - **Phase 3**：只提升 specs/ADR（**`mstar-doc-corpus`**：specs 准入/骨架、ADR 记录契约）；不重复 knowledge 盘点。本轨写入 delivery worktree，随 close commit 交付。
-- **iteration-start §1.6**：Phase 1 编辑角色（architect / writing-specialist）**不得**向 `{KNOWLEDGE_DIR}/` **新增**；误写由 writing-specialist 迁回 **package**。
+- **`pm-iteration` Phase 1 §1.6**：Phase 1 编辑角色（architect / writing-specialist）**不得**向 `{KNOWLEDGE_DIR}/` **新增**；误写由 writing-specialist 迁回 **package**。
 
 ## §1.6 selected-role editing scope
 

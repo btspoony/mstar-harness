@@ -11,7 +11,7 @@
 
 Direct sub-kinds: **`direct · read-only`** writes no tracked file or state row and returns a report; **`direct · writable`** writes only inside scope, publishes ACs before editing and ends with `AC | Evidence | Result`; **`direct · verification`** runs only authorized environment checks and returns their evidence; **`direct · coordination`** relays bounded messages without writes/lifecycle rows, has one seat, no View, and returns a communication report.
 
-Direct dispatches no second seat and never claims Done. An AC without evidence fails. Multi-plan/iteration, delivery, merge authorization or independent multi-seat review stops the unit: `pm` owns one plan/hotfix; `/iteration-start` owns iteration work.
+Direct dispatches no second seat and never claims Done. An AC without evidence fails. Multi-plan/iteration, delivery, merge authorization or independent multi-seat review stops the unit: `pm` owns one plan/hotfix; `pm-iteration` owns iteration work.
 
 ## Entry contract fields
 
@@ -34,7 +34,7 @@ Only entries listed in **`references/entry-inventory.md` § Entry inventory** ma
 
 ## Naming rule
 
-`amazing-*`: direct, no repository writes; `codebase-*`: direct, repository writes; `iteration-*`: lead iteration; `pm` and `drt`: skill entries, never slash commands.
+`amazing-*`: direct commands, no repository writes; `codebase-*`: direct commands, repository writes; `pm`, `pm-iteration` and `drt`: skill entries, never slash commands; `iteration-*` is retired without alias.
 
 ## Entry inventory
 
