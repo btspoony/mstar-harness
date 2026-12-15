@@ -117,7 +117,7 @@ Minor findings → `## Minor (for plan QC)` section in same file.
 - Accept the L2 verdict from the message alone, or write L2 output to the implementer's `task-N-report.md` (the report is `{SDD_DIR}/task-N-review.md`)
 - Mark a task complete or release dependents while a selected L2 review's scope is uncovered
 - Re-dispatch tasks listed complete in ledger
-- PM thread implements instead of subagent dispatch
+- PM thread implements outside the bounded-lead rule (`mstar-roles/references/project-manager.md` § PM Execution Boundary)
 - Sticky **resume** for task reviewers
 - Resume implementer without `host_agent_id` in `implementer-session.json`
 
