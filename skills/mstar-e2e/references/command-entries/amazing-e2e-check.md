@@ -5,7 +5,7 @@
 - Mode: `direct · verification`; View: `ops-engineer`; one seat, no second seat.
 - Authorization: explicit-scenario authorization before any run is mandatory — only the user's explicitly authorized scenarios and environment may be run. A development AC, UI diff, missing screenshot, failed unit test or reviewer suggestion never authorizes E2E; full-suite permission does not imply E2E. Production changes, installs, restarts, destructive steps or deployment/rollback need scope-specific authorization.
 - Authority: execute only the named scenarios and write one evidence report to the caller's named path (else an existing workflow's report path, else the path stated before the first check); no workflow/plan/scenario row registration, source edits, commits or repair plans.
-- Escalation: repair plans, multi-plan work or delivery stops and names the `pm` skill or `/iteration-start`.
+- Escalation: repair plans, multi-plan work or delivery stops and names the `pm` skill or the `pm-iteration` skill.
 - Exit: evidence report with per-scenario `passed | failed | not-run | blocked` outcomes, actual build/environment identity, actions and observed output, excluded capabilities and a completion recommendation separate from product pass/fail.
 - Constraints: missing capability or input is `blocked` or `not-run`, never a simulated pass; never substitute mocks, static checks, old screenshots or workflow status for real evidence; keep secrets out; defects go to bounded repair handoffs and never automatically reopen another workflow.
 
