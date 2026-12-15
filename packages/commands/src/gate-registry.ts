@@ -1,5 +1,6 @@
 /**
- * The gate registry data: one risk declaration per canonical command id.
+ * see docs/specs/architecture/agent-navigation.md — the gate registry data: one risk
+ * declaration per canonical command id.
  *
  * This module imports kernel types and no family module, so it never closes an
  * ESM cycle back through `definitions.ts`. Every live command is classified
@@ -13,7 +14,7 @@
  */
 import type { GateRecord } from "@mstar-harness/engine/kernel";
 
-/** Elevated commands, each with the gate facts a reviewer can act on. */
+/** see docs/specs/architecture/agent-navigation.md — elevated gates carry the facts a reviewer acts on. */
 const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged" }>[] = [
   {
     id: "pr.review.post",
@@ -103,7 +104,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "stages or applies a legacy-catalogue migration",
     protectedRisk: "a reviewed manifest applied over sources whose mapping was never reviewed",
     recovery: { registrationId: "collaboration.cutover-required" },
-    testSelector: "packages/commands/src/families/store.test.ts::store.upgrade refuses a combined source at the cutover gate without advancing its execution schema",
+    testSelector: "packages/commands/src/families/store.test.ts::store.upgrade refuses a combined source that holds an open mirror run and preserves the run row",
   },
   {
     id: "store.activate",
@@ -175,7 +176,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "withdraws this checkout's collaboration selector observation",
     protectedRisk: "a withdrawal that drops a binding other lanes still address",
     recovery: { registrationId: "collaboration.cutover-required" },
-    testSelector: "packages/commands/src/families/store.test.ts::store.upgrade refuses a combined source at the cutover gate without advancing its execution schema",
+    testSelector: "packages/commands/src/families/store.test.ts::store.upgrade refuses a combined source that holds an open mirror run and preserves the run row",
   },
   {
     id: "store.collaboration.migrate-export",
@@ -192,8 +193,8 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     owner: "project-manager",
     trigger: "binds the remote authority provider for this repository",
     protectedRisk: "a remote authority bound to a provider identity the caller does not control",
-    recovery: { registrationId: "remote.scope-mismatch" },
-    testSelector: "packages/cli/test/remote-provider-isolation.test.ts::each negative access check invalidates the addressed cache and issues no permit",
+    recovery: { registrationId: "collaboration.stale-binding" },
+    testSelector: "packages/commands/src/families/store.test.ts::store init on a local lane prints the engine's stale-binding recovery, not adopt advice",
   },
   {
     id: "store.collaboration.remote.observe",
@@ -210,8 +211,8 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     owner: "project-manager",
     trigger: "adopts a remote issue into the local ledger",
     protectedRisk: "a remote record adopted onto a local issue that already mirrors another remote",
-    recovery: { registrationId: "remote.denied" },
-    testSelector: "packages/cli/test/remote-provider-isolation.test.ts::each negative access check invalidates the addressed cache and issues no permit",
+    recovery: { registrationId: "remote.intent-not-found" },
+    testSelector: "packages/commands/test/store-remote-outbox.test.ts::adopt-issue freezes one durable intent and outbox-pending|show disclose it without a permit",
   },
   {
     id: "store.collaboration.remote.migrate-admit",
@@ -282,8 +283,8 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     owner: "project-manager",
     trigger: "abandons a queued effect that will never be sent",
     protectedRisk: "an abandoned effect the provider actually applied",
-    recovery: { registrationId: "remote.revoked" },
-    testSelector: "packages/cli/test/remote-provider-isolation.test.ts::each negative access check invalidates the addressed cache and issues no permit",
+    recovery: { registrationId: "remote.dispatch-refused" },
+    testSelector: "packages/commands/test/store-remote-outbox.test.ts::an unconfirmed send blocks the next dispatch and is abandoned only with recorded proof",
   },
   {
     id: "plan.run",
@@ -387,7 +388,8 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
 ];
 
 /**
- * Writes that stay reversible locally: each records its own operation receipt in
+ * see docs/specs/architecture/agent-navigation.md — writes that stay reversible locally:
+ * each records its own operation receipt in
  * the execution or collaboration lane, so the effect is committed once under one
  * operation id and replays without a second audit row. A command whose only
  * proof would be a file it wrote is NOT here: a file is not an audit record, so
@@ -422,13 +424,26 @@ const REVERSIBLE_WRITES: readonly (readonly [string, "execution_operations" | "c
 ];
 
 /**
- * Writers whose only durable effect is a file (or a directory tree) they create
+ * see docs/specs/architecture/agent-navigation.md — writers whose only durable effect is
+ * a file (or a directory tree) they create
  * or truncate. They are protected, not reversible: a plain file write records no
  * operation receipt, so it cannot satisfy the reversible tier's transaction and
  * audit obligation (AC-3). Each entry names the gate the handler actually
  * enforces and the test that proves it.
  */
 const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privileged" }>[] = [
+  {
+    id: "dashboard",
+    risk: "destructive-or-privileged",
+    owner: "ops-engineer",
+    trigger: "opens a local listener and exposes its bounded milestone write route",
+    protectedRisk: "a long-lived local service that accepts state writes (revision CAS) after the operator believed the dashboard was read-only",
+    // see packages/commands/src/families/dashboard.ts (failure) — the dashboard's own refusal
+    // is the missing harness root; the milestone write route's CAS refusal is proved by the
+    // shipped host loop, which is what this gate protects.
+    recovery: { registrationId: "dashboard.harness-unavailable" },
+    testSelector: "packages/commands/src/families/dashboard.test.ts::refuses dashboard.harness-unavailable when no harness root resolves",
+  },
   {
     id: "store.init",
     risk: "destructive-or-privileged",
@@ -454,7 +469,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "publishes a cutover manifest to a create-only report destination",
     protectedRisk: "a reviewed manifest silently replaced by a later plan of a different source state",
     recovery: { registrationId: "collaboration.cutover-required" },
-    testSelector: "packages/commands/src/families/store.test.ts::store.upgrade refuses a combined source at the cutover gate without advancing its execution schema",
+    testSelector: "packages/commands/src/families/store.test.ts::store.upgrade refuses a combined source that holds an open mirror run and preserves the run row",
   },
   {
     id: "workflow-note.append",
@@ -531,7 +546,8 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
 ];
 
 /**
- * Reads: no state write and no external service. A read may still open a Git
+ * see docs/specs/architecture/agent-navigation.md — reads perform no state write and hold
+ * no external service. A read may still open a Git
  * or process probe to answer its question; that touches no authority.
  */
 const READS: readonly string[] = [
@@ -580,7 +596,6 @@ const READS: readonly string[] = [
   "plugin.validate",
   "host.detect",
   "host.skill-root",
-  "dashboard",
   "report",
   "schema",
 ];

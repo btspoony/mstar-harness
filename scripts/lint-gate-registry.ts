@@ -32,6 +32,7 @@ import {
 } from "@mstar-harness/engine/kernel";
 import type { GateRecord, RecoveryStep, RefusalRecoveryRegistration } from "@mstar-harness/engine/kernel";
 import { recoveryAction, recoveryArgv } from "../packages/commands/src/refusal-recovery";
+import { recoveryActionForStep, recoveryArgvForStep } from "../packages/commands/src/refusal-recovery";
 import { argvFailure, extractCliGrammar } from "./lint-refusal-quality";
 
 export type GateFinding = Readonly<{
@@ -55,10 +56,14 @@ export type RecoveryShapeFinding = Readonly<{
   correction: string;
 }>;
 
-/** How a step's repair resolves: executable argv, a typed action, or nothing. */
+/**
+ * Resolves ONE registered step. Code-level lookup would judge a multi-step
+ * registration by whichever step the code resolves to, silently passing a step
+ * whose own intent publishes prose or invalid argv.
+ */
 export type RecoveryResolver = Readonly<{
-  argv: (code: string, details: Record<string, unknown>) => readonly string[][] | undefined;
-  action: (code: string, details: Record<string, unknown>) => unknown;
+  argv: (step: RecoveryStep, details: Record<string, unknown>) => readonly string[][] | undefined;
+  action: (step: RecoveryStep, details: Record<string, unknown>) => unknown;
 }>;
 
 function stepDetails(registration: RefusalRecoveryRegistration, step: RecoveryStep): Record<string, unknown> {
@@ -76,7 +81,7 @@ function stepDetails(registration: RefusalRecoveryRegistration, step: RecoverySt
  */
 export function recoveryShapeFindings(
   registrations: readonly RefusalRecoveryRegistration[] = REFUSAL_RECOVERIES,
-  resolve: RecoveryResolver = { argv: recoveryArgv, action: recoveryAction },
+  resolve: RecoveryResolver = { argv: recoveryArgvForStep, action: recoveryActionForStep },
   grammar: readonly unknown[] = extractCliGrammar(),
 ): readonly RecoveryShapeFinding[] {
   const findings: RecoveryShapeFinding[] = [];
@@ -84,9 +89,9 @@ export function recoveryShapeFindings(
     for (const step of registration.recoveries) {
       const details = stepDetails(registration, step);
       const context = contextKey(step.producingContext);
-      const argv = resolve.argv(registration.code, details);
+      const argv = resolve.argv(step, details);
       if (argv === undefined || argv.length === 0) {
-        if (resolve.action(registration.code, details) !== undefined) continue;
+        if (resolve.action(step, details) !== undefined) continue;
         findings.push({
           code: registration.code,
           context,

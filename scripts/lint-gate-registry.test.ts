@@ -238,6 +238,30 @@ describe("recovery shape", () => {
     expect(findings[0]!.detail).toContain("invalid argv mstar workflow definitely-not-a-verb");
   });
 
+  test("judges each step of a multi-step registration on its own intent", () => {
+    // A code-level lookup would answer for whichever step the code resolves to and
+    // silently pass the prose-only sibling. see packages/commands/src/refusal-recovery.ts (recoveryArgvForStep)
+    const twoSteps: RefusalRecoveryRegistration = {
+      code: "shared.multi",
+      family: "shared-guard",
+      sources: ["packages/commands/src/families/example.ts"],
+      recoveries: [
+        { producingContext: { kind: "precondition", name: "first" }, intent: "input.correct", admissibleContexts: [{ kind: "precondition", name: "first" }] },
+        { producingContext: { kind: "precondition", name: "second" }, intent: "plan.status", admissibleContexts: [{ kind: "precondition", name: "second" }] },
+      ],
+    };
+    const byIntent: RecoveryResolver = {
+      argv: (step) => (step.intent === "input.correct" ? [["mstar", "plan", "status"]] : undefined),
+      action: () => undefined,
+    };
+    const findings = recoveryShapeFindings([twoSteps], byIntent, extractCliGrammar());
+    expect(findings.map((one) => one.context)).toEqual(["precondition:second"]);
+    expect(findings[0]!.detail).toContain("prose-only recovery");
+    // see scripts/lint-gate-registry.ts (recoveryShapeFindings) — both intents clean.
+    const both: RecoveryResolver = { argv: () => [["mstar", "plan", "status"]], action: () => undefined };
+    expect(recoveryShapeFindings([twoSteps], both, extractCliGrammar())).toEqual([]);
+  });
+
   test("the live registry publishes no prose recovery and no invalid argv", () => {
     expect(recoveryShapeFindings()).toEqual([]);
   });

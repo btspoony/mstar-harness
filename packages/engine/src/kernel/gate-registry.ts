@@ -48,7 +48,6 @@ export type GateRecord = Readonly<{ id: string } & (
   | { risk: "read" }
   | {
       risk: "reversible-local-write";
-      /** The receipt table that audits this write; the proof obligation of AC-3. */
       receipt: GateReceiptSurface;
     }
   | {
@@ -58,7 +57,8 @@ export type GateRecord = Readonly<{ id: string } & (
       protectedRisk: string;
       recovery: Readonly<{ registrationId: string }>;
       /**
-       * The executable proof for this gate, as `<test-file>::<test name>`: the
+       * see docs/specs/architecture/agent-navigation.md — the executable proof for this
+       * gate, as `<test-file>::<test name>`: the
        * file must exist and declare that test. A registry whose proof does not
        * run is refused by the checker, not trusted.
        */
@@ -73,6 +73,7 @@ export type GateRecord = Readonly<{ id: string } & (
  */
 export type GateCommandShape = Readonly<{
   id: string;
+  effects?: readonly string[];
   cli: Readonly<{ options: readonly Readonly<{ key: string; required: boolean }>[] }>;
   requirements?: readonly Readonly<{ name: string; tokenKind?: string; required?: boolean }>[];
 }>;
@@ -119,7 +120,30 @@ export function riskForDefinition(
  * read tolerates is not a token it depends on, so `tokenKind` absent is the
  * published form of "no token" (packages/commands/src/families/schema.ts).
  */
+/**
+ * see docs/specs/architecture/agent-navigation.md — effects a read must never declare:
+ * `write` mutates tracked or store state and
+ * `service` holds a listener with its own mutating routes; `process` is omitted
+ * deliberately because a read-only spawn (the secret scan) is still a read.
+ */
+const NON_READ_EFFECTS: Readonly<Record<string, true>> = {
+  write: true,
+  service: true,
+};
+
 function assertCeremonyFreeRead(definition: GateCommandShape): void {
+  // see docs/specs/architecture/agent-navigation.md — a command that declares a mutating or
+  // service effect is not a read, whatever its input ceremony looks like; the mismatch is
+  // the defect, not the missing token.
+  const offending = (definition.effects ?? []).filter((effect) => NON_READ_EFFECTS[effect] === true);
+  if (offending.length > 0) {
+    throw new GateRegistryError(
+      definition.id,
+      `${definition.id}: classified "read" but declares the ${offending.join(", ")} effect. Classify it ` +
+        `"reversible-local-write" when it only writes locally with a receipt, or ` +
+        `"destructive-or-privileged" with its owner, trigger, protected risk, recovery and executable test.`,
+    );
+  }
   const expectOption = definition.cli.options.find((option) => option.key === "expect");
   if (expectOption?.required === true) {
     throw new GateRegistryError(
@@ -140,7 +164,6 @@ function assertCeremonyFreeRead(definition: GateCommandShape): void {
   }
 }
 
-/** Every elevated field that is absent or blank on one record, in declaration order. */
 function missingElevatedFields(record: Extract<GateRecord, { risk: "destructive-or-privileged" }>): string[] {
   const missing: string[] = ELEVATED_FIELDS.filter((field) => !nonBlank(record[field]));
   if (!nonBlank(record.recovery?.registrationId)) missing.push("recovery.registrationId");
