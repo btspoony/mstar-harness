@@ -293,7 +293,11 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     // --operation; reconcile/resolve need --input; abandon needs --reason).
     // see packages/commands/src/families/store-remote-outbox.ts (outboxDefinition)
     const verb = typeof details?.refused_verb === "string" && details.refused_verb !== "" ? details.refused_verb : "bind";
-    const project = text(details?.project, "<project-id>");
+    // A scope-mismatch rejected the requested project, so reusing it would refuse
+    // again: the retry names the placeholder and the operator picks the selected one.
+    // see packages/commands/src/families/store-remote-outbox.ts (refused)
+    const scopeMismatch = details?.refused_code === "remote.scope-mismatch";
+    const project = scopeMismatch ? "<project-id>" : text(details?.project, "<project-id>");
     const operation = text(details?.operation, "<operation-id>");
     // The REFUSED input is what made it refuse, so the resubmission names the
     // placeholder the operator replaces with the corrected document.
