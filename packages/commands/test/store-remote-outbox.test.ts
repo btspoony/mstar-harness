@@ -348,11 +348,10 @@ describe("remote outbox commands", () => {
     // read, never adopted.
     // see packages/commands/src/families/store-remote-outbox.ts (recoveryFor)
     expect(unknown.details?.recovery).toContain("outbox-pending");
-    // The registry next[] reads the recorded intent with outbox-show, never
-    // adopt-issue.
+    // An unknown id has nothing to show or settle: the repair is terminal
+    // guidance, never argv that must refuse again and never adopt-issue.
     // see packages/commands/src/refusal-recovery.ts (remote.inspect-intent)
-    expect(unknown.next?.[0]?.slice(0, 5)).toEqual(["mstar", "store", "collaboration", "remote", "outbox-show"]);
-    expect(unknown.next?.[0]).not.toContain("adopt-issue");
+    expect(unknown.next).toBeUndefined();
     
   });
 
@@ -399,6 +398,11 @@ describe("remote outbox commands", () => {
     }, fixture.repo);
     expect(reconcile).toMatchObject({ status: "refused", code: "remote.input-invalid", exitCode: 1 });
     expect(reconcile.details?.recovery).toContain("outbox-reconcile");
+    // outbox-reconcile's grammar takes --input, never --operation.
+    // see packages/commands/src/families/store-remote-outbox.ts (outboxDefinition)
+    expect(reconcile.next?.[0]?.slice(0, 5)).toEqual(["mstar", "store", "collaboration", "remote", "outbox-reconcile"]);
+    expect(reconcile.next?.[0]).not.toContain("--operation");
+    expect(reconcile.next?.[0]).toContain("--input");
 
     const resolve = await invoke("store.collaboration.remote.outbox-resolve", {
       harness: fixture.harness,
@@ -407,6 +411,11 @@ describe("remote outbox commands", () => {
     }, fixture.repo);
     expect(resolve).toMatchObject({ status: "refused", code: "remote.input-invalid", exitCode: 1 });
     expect(resolve.details?.recovery).toContain("outbox-resolve");
+    // outbox-resolve requires both --operation and --input.
+    // see packages/commands/src/families/store-remote-outbox.ts (outboxDefinition)
+    expect(resolve.next?.[0]?.slice(0, 5)).toEqual(["mstar", "store", "collaboration", "remote", "outbox-resolve"]);
+    expect(resolve.next?.[0]).toContain("--operation");
+    expect(resolve.next?.[0]).toContain("--input");
 
     const receipt = await invoke("store.collaboration.remote.outbox-receipt", {
       harness: fixture.harness,
@@ -414,6 +423,11 @@ describe("remote outbox commands", () => {
     }, fixture.repo);
     expect(receipt).toMatchObject({ status: "refused", code: "remote.input-invalid", exitCode: 1 });
     expect(receipt.details?.recovery).toContain("outbox-receipt");
+    // outbox-receipt's grammar takes --input, never --operation.
+    // see packages/commands/src/families/store-remote-outbox.ts (outboxDefinition)
+    expect(receipt.next?.[0]?.slice(0, 5)).toEqual(["mstar", "store", "collaboration", "remote", "outbox-receipt"]);
+    expect(receipt.next?.[0]).not.toContain("--operation");
+    expect(receipt.next?.[0]).toContain("--input");
   });
 
   test("a receipt records evidence while the outbox state, not the command, says whether the effect landed", async () => {
