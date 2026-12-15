@@ -276,11 +276,13 @@ describe("goal-verification verifier family hint", () => {
     const result = await spawnVerifier(harness, { patterns });
 
     expectVerifierEcho(result, patterns);
+    expect(String(result!.note)).toContain("configured verifier candidate family is unresolved");
+    expect(String(result!.note)).not.toContain("current model family is unresolved");
     expect(String(result!.note)).toContain("cross-family unavailable");
     expect(harness.setModelCalls).toEqual([]);
   });
 
-  test("unavailable parent model reports cross-family unavailable with unchanged model echo", async () => {
+  test("unavailable parent model reports parent-family-unresolved note with unchanged model echo", async () => {
     const harness = await createHarness({
       current: null,
       resolveModel: resolver([["openai/gpt-verifier", OTHER_FAMILY_VERIFIER]]),
@@ -289,7 +291,10 @@ describe("goal-verification verifier family hint", () => {
     const result = await spawnVerifier(harness, { patterns });
 
     expectVerifierEcho(result, patterns);
+    expect(String(result!.note)).toContain("this session's current model family is unresolved");
+    expect(String(result!.note)).not.toContain("configured verifier candidate family is unresolved");
     expect(String(result!.note)).toContain("cross-family unavailable");
+    expect(String(result!.note)).toContain("(candidate configuration, not the final selected model)");
     expect(harness.setModelCalls).toEqual([]);
   });
 

@@ -15,6 +15,8 @@ const VERIFIER_SAME_FAMILY_NOTE =
   `${NOTE_PREFIX} configured verifier candidates stay in this session's model family; cross-family unavailable (candidate configuration, not the final selected model).`;
 const VERIFIER_UNRESOLVED_FAMILY_NOTE =
   `${NOTE_PREFIX} configured verifier candidate family is unresolved; cross-family unavailable (candidate configuration, not the final selected model).`;
+const VERIFIER_PARENT_UNRESOLVED_FAMILY_NOTE =
+  `${NOTE_PREFIX} this session's current model family is unresolved; cross-family unavailable (candidate configuration, not the final selected model).`;
 
 type HostModel = NonNullable<ReturnType<ExtensionContext["models"]["current"]>>;
 
@@ -160,7 +162,9 @@ export default function goalVerificationExtension(pi: ExtensionAPI): void {
     } catch {
       parentFamily = undefined;
     }
-    if (parentFamily === undefined) return { model: event.patterns, note: VERIFIER_UNRESOLVED_FAMILY_NOTE };
+    if (parentFamily === undefined) {
+      return { model: event.patterns, note: VERIFIER_PARENT_UNRESOLVED_FAMILY_NOTE };
+    }
 
     const candidateFamilies: string[] = [];
     for (const pattern of event.patterns) {
