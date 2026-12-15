@@ -65,6 +65,15 @@ describe("the refusal recovery matrix", () => {
     expect(proof.executed).toContain("outbox-dispatch");
     expect(proof.executed).toContain("--input");
     expect(proof.recoveryStatus).toBe("ok");
+    // A reviewed intent refused AFTER --input was supplied (fork/scope validation) still
+    // publishes --input, and its replay reaches that validation instead of "missing input".
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertForkObservation)
+    expect(proof.afterInput.carrier).toMatchObject({ status: "refused", code: "remote.dispatch-refused" });
+    expect((proof.afterInput.carrier.details as { reviewed_resolution?: unknown } | undefined)?.reviewed_resolution).toBe(true);
+    expect(proof.afterInput.published).toContain("--input");
+    expect(proof.afterInput.replayed).toMatchObject({ status: "refused", code: "remote.dispatch-refused" });
+    expect(String(proof.afterInput.replayed.message ?? "")).toContain("fork observation");
+    expect(String(proof.afterInput.replayed.message ?? "")).not.toContain("missing");
     expect(proof.permit).toBe(true);
   }, 120000);
 
