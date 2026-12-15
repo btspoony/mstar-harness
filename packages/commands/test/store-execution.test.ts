@@ -124,6 +124,25 @@ describe("store and execution command surface", () => {
     expect(noBackup.status === "usage" ? noBackup.message : "").toContain("--backup");
   });
 
+  test("store backup without collaboration authority publishes the terminal authority-absent recovery", async () => {
+    const root = fixture("store-backup-no-authority");
+    const harness = join(root, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    const refused = await invoke(definition("store.backup"), { harness, out: join(root, "recovery.json") }, root);
+    expect(refused).toMatchObject({ status: "refused", code: "collaboration.not-initialized" });
+    if (refused.status !== "refused") throw new Error(`store.backup expected refused, got ${refused.status}`);
+    const recovery = refused.details?.recovery;
+    expect(typeof recovery).toBe("string");
+    expect(recovery).toContain("No collaboration authority exists in this checkout");
+    expect(recovery).toContain("mstar store collaboration restore --harness <abs> --backup <abs-manifest>");
+    expect(recovery).not.toContain("run mstar store init");
+    expect(refused.details?.recovery_authoritative).toBeUndefined();
+    expect(refused.details?.navigation).toMatchObject({
+      action: { kind: "terminal", reason: "collaboration-authority-absent" },
+    });
+    expect(refused.next).toBeUndefined();
+  });
+
   test("initializes despite symlinked project residuals, previews migration and backs up an explicitly named fixture store", async () => {
     const root = fixture("store-lifecycle");
     const harness = join(root, ".mstar");

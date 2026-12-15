@@ -46,6 +46,10 @@ describe("self-looping recovery arms publish a typed terminal action", () => {
       const text = renderRecovery(cell.code, { ...cell.details });
       expect(text).toBeDefined();
       expect(text).toMatch(cell.guidance);
+      if (cell.code === "collaboration.not-initialized") {
+        expect(text).toContain("mstar store collaboration restore --harness <abs> --backup <abs-manifest>");
+        expect(text).not.toContain("run mstar store init");
+      }
     });
   }
 });

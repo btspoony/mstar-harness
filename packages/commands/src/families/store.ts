@@ -80,7 +80,12 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
   // This family owns the precise per-cause text below, so the shared registry see docs/specs/architecture/agent-navigation.md
   // must not pre-empt it with the aggregate step's sentence.
   const facts = engineErrorFacts(error, { registryFallback: false });
-  const terminalRegistryAction = recoveryAction(code, facts.details)?.kind === "terminal";
+  const authorityAbsent = code === "collaboration.not-initialized" && (id === "store.backup" || id === "store.collaboration.restore");
+  const routingDetails = {
+    ...(facts.details ?? {}),
+    ...(authorityAbsent ? { store_authority_absent: true } : {}),
+  };
+  const terminalRegistryAction = recoveryAction(code, routingDetails)?.kind === "terminal";
   if (!(error instanceof SddScriptError) && facts.code === undefined) {
     // The shared classifier owns the failure facts and the abort fact.
     // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
@@ -176,13 +181,10 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
       // can route on it; without it a migrate-* refusal looks like a dispatch.
       // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
       details: {
-        ...(facts.details ?? {}),
+        ...routingDetails,
         ...(terminalRegistryAction ? {} : { recovery_authoritative: true }),
         ...(id.startsWith("store.collaboration.remote.")
           ? { refused_verb: id.slice("store.collaboration.remote.".length) }
-          : {}),
-        ...(code === "collaboration.not-initialized" && (id === "store.backup" || id === "store.collaboration.restore")
-          ? { store_authority_absent: true }
           : {}),
       },
     });
