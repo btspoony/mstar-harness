@@ -12,7 +12,7 @@ import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIO
 import type { AssignmentDispatch } from "@mstar-harness/engine/lint";
 import type { DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
 import { validateFindingDoc, validateQcReport } from "@mstar-harness/engine/review-qc";
-import { assertDefaultBranchProtected, assertQcAlignment, assertTriIdentity, assignmentRunLimits, activeLifecyclePlanId, declaredAssignmentBranches, executionModeToN, workflowEntryPreDispatchCheck, assertControlClean, deliveryTreeCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, SddScriptError, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment } from "@mstar-harness/engine/workflow";
+import { assertDefaultBranchProtected, assertQcAlignment, assertTriIdentity, assignmentRunLimits, activeLifecyclePlanId, declaredAssignmentBranches, executionModeToN, workflowEntryPreDispatchCheck, assertControlClean, deliveryTreeCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, SddScriptError, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment, planDeclaredHeaders, PlanPathError } from "@mstar-harness/engine/workflow";
 import type { AssignmentSourceResult, ActiveLifecycleBranch, QcAlignmentAssignment, ExecutionState } from "@mstar-harness/engine/workflow";
 import { refusalEnvelope } from "../envelope.js";
 import { resolveCliPath } from "../host-health.js";
@@ -70,6 +70,67 @@ function isSelectedSeatSet(supplied: readonly string[], selected: readonly strin
 }
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const RECORDED_MAIN_BRANCH_RECOVERY = "Declare `main_worktree_branch: <branch>` in the plan header, then rerun the same command";
+
+type RecordedMainBranchResolution =
+  | { ok: true; branch: string }
+  | { ok: false; code: string; message: string; details: Record<string, unknown> };
+
+function resolveRecordedMainBranch(rows: readonly { planId: string; file: string }[]): RecordedMainBranchResolution {
+  if (rows.length === 0) {
+    return {
+      ok: false,
+      code: "worktree.main.declaration-missing",
+      message: "the workflow has no registered plan row declaring main_worktree_branch",
+      details: { planId: null, path: null },
+    };
+  }
+  const declarations: { planId: string; branch: string }[] = [];
+  for (const row of rows) {
+    let headers: Map<string, string>;
+    try {
+      headers = planDeclaredHeaders(row.file);
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      if (error instanceof PlanPathError || error instanceof DocumentFrontmatterError) {
+        return {
+          ok: false,
+          code: "worktree.main.declaration-malformed",
+          message: `plan "${row.planId}" header ${row.file} has a malformed main_worktree_branch declaration: ${text}`,
+          details: { planId: row.planId, path: row.file, code: error instanceof PlanPathError ? error.code : error.name },
+        };
+      }
+      const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined;
+      return {
+        ok: false,
+        code: "worktree.main.declaration-unreadable",
+        message: `plan "${row.planId}" header ${row.file} cannot be read: ${text}`,
+        details: { planId: row.planId, path: row.file, ...(code === undefined ? {} : { code }) },
+      };
+    }
+    const branch = (headers.get("main worktree branch") ?? "").trim();
+    if (branch === "") {
+      return {
+        ok: false,
+        code: "worktree.main.declaration-missing",
+        message: `plan "${row.planId}" header ${row.file} does not declare a non-empty main_worktree_branch`,
+        details: { planId: row.planId, path: row.file },
+      };
+    }
+    declarations.push({ planId: row.planId, branch });
+  }
+  const distinct = [...new Set(declarations.map((entry) => entry.branch))];
+  if (distinct.length > 1) {
+    return {
+      ok: false,
+      code: "worktree.main.declaration-conflicting",
+      message: `registered plan headers declare conflicting main_worktree_branch values: ${declarations.map((entry) => `${entry.planId}=${entry.branch}`).join(", ")}`,
+      details: { declarations },
+    };
+  }
+  return { ok: true, branch: distinct[0]! };
 }
 
 /** see packages/commands/src/families/validation.test.ts "lint --annotations" — one
@@ -1264,10 +1325,15 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         const deliveryWorktreePath = typeof registered.state.delivery_worktree_path === "string" ? registered.state.delivery_worktree_path : undefined;
         const deliveryHeadRef = typeof registered.state.delivery?.head_ref === "string" ? registered.state.delivery.head_ref : undefined;
         if (input.entry) {
+          const recordedMain = resolveRecordedMainBranch(
+            registered.plans.map(({ plan }) => ({ planId: String(plan.id), file: typeof plan.file === "string" ? plan.file : "" })),
+          );
+          if (!recordedMain.ok) return refusal(id, recordedMain.code, recordedMain.message, { workflowId: workflow, ...recordedMain.details }, RECORDED_MAIN_BRANCH_RECOVERY);
           const gate = workflowEntryPreDispatchCheck({
             workflowType: registered.state.type,
             workflowId: workflow,
             branch: registered.state.branch ?? {},
+            expectedMainBranch: recordedMain.branch,
             deliveryWorktreePath,
             deliveryHeadRef,
             mainWorktree: readMainWorktree(context.cwd),
@@ -1282,13 +1348,16 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         if (!planView) return refusal(id, "worktree.l1.plan-not-found", `plan "${plan}" not found in active execution authority graph workflow "${workflow}"`, { workflowId: workflow, planId: plan, authorityGraph: harness }, `Correct the plan id, keeping your original mode and any --main-branch override, then rerun with mstar ${verbUsage}.`);
         const selectedPlanId = planView.plan.id;
         if (typeof selectedPlanId !== "string") return refusal(id, "worktree.l1.plan-not-found", `the selected plan row in workflow "${workflow}" has no string id`, { workflowId: workflow, authorityGraph: harness }, `Correct the plan row's id, keeping your original mode and any --main-branch override, then rerun with mstar ${verbUsage}.`);
+        const recordedMain = input.mainBranch === undefined
+          ? resolveRecordedMainBranch([{ planId: selectedPlanId, file: typeof planView.plan.file === "string" ? planView.plan.file : "" }])
+          : undefined;
+        if (recordedMain !== undefined && !recordedMain.ok) return refusal(id, recordedMain.code, recordedMain.message, { workflowId: workflow, ...recordedMain.details }, RECORDED_MAIN_BRANCH_RECOVERY);
         const main = await awaitSpawn(context, ["git", "worktree", "list", "--porcelain"]);
         if (!main.ok) return refusal(id, "worktree.probe.unavailable", main.stderr || "main worktree probe failed", undefined, `Rerun your original scoped call (same mode, plan and any --main-branch override) after the main worktree and branch probes succeed, with mstar ${verbUsage}.`);
         const primary = main.stdout.split(/\r?\n/).find((line) => line.startsWith("worktree "))?.slice("worktree ".length);
         if (!primary) return refusal(id, "worktree.probe.unavailable", "main worktree probe returned no worktree", undefined, `Rerun your original scoped call (same mode, plan and any --main-branch override) after the main worktree and branch probes succeed, with mstar ${verbUsage}.`);
         const mainBranch = await awaitSpawn(context, ["git", "branch", "--show-current"], primary);
         if (!mainBranch.ok) return refusal(id, "worktree.probe.unavailable", mainBranch.stderr || "branch probe failed", undefined, `Rerun your original scoped call (same mode, plan and any --main-branch override) after the main worktree and branch probes succeed, with mstar ${verbUsage}.`);
-        const branch = registered.state.branch ?? {};
         const lifecycleBranches = activeGraphLifecycleBranches(graph);
         const metadata = isPlainRecord(planView.plan.metadata) ? planView.plan.metadata : {};
         const gate = l1PreDispatchCheck({
@@ -1296,7 +1365,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           deliveryWorktreePath: deliveryWorktreePath ?? "",
           deliveryHeadRef,
           mainWorktree: { root: primary, branch: mainBranch.stdout.trim() },
-          expectedMainBranch: input.mainBranch ?? String(branch.base ?? ""),
+          expectedMainBranch: input.mainBranch ?? (recordedMain !== undefined && recordedMain.ok ? recordedMain.branch : ""),
           lifecycleBranches,
           rowWorktreePath: typeof metadata.worktree_path === "string" ? metadata.worktree_path : "",
           rowWorkingBranch: typeof metadata.working_branch === "string" ? metadata.working_branch : "",
