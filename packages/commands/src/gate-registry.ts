@@ -255,8 +255,8 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     owner: "project-manager",
     trigger: "records what the provider answered for one dispatched effect",
     protectedRisk: "a receipt that marks an unconfirmed effect as delivered",
-    recovery: { registrationId: "remote.intent-not-found" },
-    testSelector: "packages/commands/test/store-remote-outbox.test.ts::adopt-issue freezes one durable intent and outbox-pending|show disclose it without a permit",
+    recovery: { registrationId: "remote.operation-conflict" },
+    testSelector: "packages/commands/test/store-remote-outbox.test.ts::a malformed or stale document refuses without mutating the recorded intent",
   },
   {
     id: "store.collaboration.remote.outbox-reconcile",
@@ -264,8 +264,8 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     owner: "project-manager",
     trigger: "reconciles a queued effect against the provider's current state",
     protectedRisk: "a reconciliation that resolves an intent the provider never received",
-    recovery: { registrationId: "remote.intent-not-found" },
-    testSelector: "packages/commands/test/store-remote-outbox.test.ts::adopt-issue freezes one durable intent and outbox-pending|show disclose it without a permit",
+    recovery: { registrationId: "remote.input-invalid" },
+    testSelector: "packages/commands/test/store-remote-outbox.test.ts::a refused document names the verb that reads that document, not another DTO's verb",
   },
   {
     id: "store.collaboration.remote.outbox-resolve",

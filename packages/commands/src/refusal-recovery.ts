@@ -295,7 +295,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
       "adopt-issue": ["--project", project, "--issue", issue, "--operation", operation, "--input", input],
       "outbox-pending": ["--project", project],
       "outbox-show": ["--operation", operation],
-      "outbox-dispatch": ["--operation", operation],
+      "outbox-dispatch": ["--operation", operation, "--input", input],
       "outbox-receipt": ["--input", input],
       "outbox-reconcile": ["--input", input],
       "outbox-resolve": ["--operation", operation, "--input", input],

@@ -21,6 +21,8 @@ import {
 import { readHarnessVersion } from "../../../packages/engine/src/kernel/core.js";
 import { initializeStore, openStore } from "../../../packages/engine/src/kernel/store-db.js";
 import { acquireRun, releaseRun } from "../../../packages/engine/src/domains/issue/issue-sync.js";
+import { remoteEventHead } from "../../../packages/engine/src/domains/collaboration/index.js";
+import { recoveryArgv } from "../../../packages/commands/src/refusal-recovery.js";
 import { clearDeferredFenceBlocker, createHistoricalCombinedSourceSchema } from "./combined-source.fixture.js";
 
 type Envelope = {
@@ -602,8 +604,9 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         const pending = cli(fixture.space.repo, ["store", "collaboration", "remote", "outbox-pending", "--project", REMOTE_IDS.projectId, "--harness", fixture.space.harness], fixture.space.env);
         const intents = Array.isArray(pending.data?.intents) ? pending.data.intents as Array<Record<string, unknown>> : [];
         const listed = intents.find((intent) => intent.operationId === recorded);
-        // The recovery reads the real recorded intent outbox-pending lists, not the see docs/specs/architecture/agent-navigation.md
+        // The recovery reads the real recorded intent outbox-pending lists, not the
         // unknown id, and never adopts.
+        // see docs/specs/architecture/agent-navigation.md
         return {
           carrier,
           seen: carrier.status === "refused" && carrier.code === "remote.intent-not-found" && listed !== undefined,
@@ -957,6 +960,144 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
       },
     },
   };
+}
+
+/**
+ * Executable proof for the reviewed-resolution outbox-dispatch retry grammar:
+ * a reviewed resolution refuses without fork evidence, and the published
+ * remote.retry-verb argv carries --input and succeeds with the observation.
+ */
+export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
+  carrier: Envelope;
+  recoveryArgv: readonly string[];
+  recoveryStatus: string;
+  permit: boolean;
+}> {
+  const scratch = realpathSync(mkdtempSync(join(
+    typeof process.env.TMPDIR === "string" && process.env.TMPDIR !== "" ? process.env.TMPDIR : "/tmp",
+    "mstar-dispatch-proof-",
+  )));
+  try {
+    const fixture = remoteFixture(scratch, "dispatch-proof");
+    if (bindPositive(fixture).status !== "ok") throw new Error("proof: bind failed");
+    if (initRemote(fixture).status !== "ok") throw new Error("proof: init failed");
+    const observeDoc = fixture.path("observe", fixture.observeDocument(fixture.check(), 0));
+    if (cli(fixture.space.repo, ["store", "collaboration", "remote", "observe", "--input", observeDoc, "--harness", fixture.space.harness], fixture.space.env).status !== "ok") {
+      throw new Error("proof: observe failed");
+    }
+    const conflictOperation = "99999999-9999-4999-8999-999999999999";
+    const resolutionOperation = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    const adoption = {
+      version: 1,
+      kind: "new",
+      capture: {
+        kind: "bug", severity: "high", impact: "Adopt the native issue.", acceptance: "The resolution is dispatched.",
+        sourceIdentity: "review:dispatch-proof", rootCauseKey: "dispatch.proof", acceptanceKey: "dispatch.accept",
+        occurrenceKey: `occ-${conflictOperation}`, sourceKind: "review", location: "providers.ts",
+        observedBehavior: "Observed unmarked issue.", evidence: ["fixture"], discoveredAt: new Date().toISOString(),
+      },
+    };
+    const adopted = cli(fixture.space.repo, [
+      "store", "collaboration", "remote", "adopt-issue", "--harness", fixture.space.harness,
+      "--project", REMOTE_IDS.projectId, "--issue", REMOTE_IDS.providerOnlyIssueId,
+      "--operation", conflictOperation, "--input", fixture.path("adopt", adoption),
+    ], fixture.space.env);
+    if (adopted.status !== "ok") throw new Error(`proof: adopt refused: ${String(adopted.code)}`);
+    const dispatched = cli(fixture.space.repo, [
+      "store", "collaboration", "remote", "outbox-dispatch", "--operation", conflictOperation, "--harness", fixture.space.harness,
+    ], fixture.space.env);
+    if (dispatched.status !== "ok") throw new Error(`proof: dispatch refused: ${String(dispatched.code)} ${String(dispatched.message ?? "")}`);
+    const permit = dispatched.data?.permit as {
+      attemptId: string;
+      requestHash: string;
+      binding: { selectorCommit: string };
+      frozenRequest: { expectedHeads: unknown; event: Record<string, unknown> };
+    };
+    const frozen = permit.frozenRequest.event;
+    const competing = { ...frozen, operationId: "14141414-1414-4414-8414-141414141414" };
+    const head = remoteEventHead(competing as never);
+    const recordId = "15151515-1515-4515-8515-151515151515";
+    const conflictReceipt = cli(fixture.space.repo, [
+      "store", "collaboration", "remote", "outbox-receipt", "--harness", fixture.space.harness,
+      "--input", fixture.path("conflict", {
+        version: 1,
+        selectorCommit: permit.binding.selectorCommit,
+        generation: 3,
+        projectId: REMOTE_IDS.projectId,
+        operationId: conflictOperation,
+        attemptId: permit.attemptId,
+        requestHash: permit.requestHash,
+        observedAt: new Date().toISOString(),
+        outcome: {
+          kind: "conflict",
+          expectedHeads: permit.frozenRequest.expectedHeads,
+          observedHeads: [head],
+          observedRecords: [{
+            identity: { ...positiveCheck().scope, issueId: REMOTE_IDS.providerOnlyIssueId },
+            recordId,
+            event: competing,
+          }],
+        },
+      }),
+    ], fixture.space.env);
+    if (conflictReceipt.status !== "ok") throw new Error(`proof: conflict receipt refused: ${String(conflictReceipt.code)}`);
+    const adoptedChange = frozen.change as { issueRef?: unknown; mstar?: unknown; kind?: unknown };
+    if (adoptedChange.kind === "project-replace" || typeof adoptedChange.issueRef !== "string" || adoptedChange.mstar === undefined) {
+      throw new Error("proof: adopted event carries no issue replacement payload");
+    }
+    const resolved = cli(fixture.space.repo, [
+      "store", "collaboration", "remote", "outbox-resolve", "--harness", fixture.space.harness,
+      "--operation", conflictOperation,
+      "--input", fixture.path("resolution", {
+        version: 1,
+        operationId: resolutionOperation,
+        operator: "ops",
+        reason: "the reviewed replacement cites both branches",
+        event: {
+          ...frozen,
+          operationId: resolutionOperation,
+          parents: [head],
+          change: { kind: "issue-replace", issueRef: adoptedChange.issueRef, mstar: adoptedChange.mstar },
+        },
+      }),
+    ], fixture.space.env);
+    if (resolved.status !== "ok") throw new Error(`proof: resolution refused: ${String(resolved.code)}`);
+    const competingChange = competing.change as { issueRef?: unknown; kind?: unknown };
+    const competingIssueRef = competingChange.kind === "project-replace"
+      ? "mstar:issue:00000000-0000-4000-8000-000000000000"
+      : String(competingChange.issueRef);
+    const forkPath = fixture.path("fork", {
+      version: 1,
+      selectorCommit: permit.binding.selectorCommit,
+      generation: 3,
+      projectId: REMOTE_IDS.projectId,
+      conflictOperationId: conflictOperation,
+      asOf: new Date(Date.now() + 2_000).toISOString(),
+      coverage: "complete",
+      heads: [{ recordId, issueRef: competingIssueRef, head }],
+    });
+    const carrier = cli(fixture.space.repo, [
+      "store", "collaboration", "remote", "outbox-dispatch", "--operation", resolutionOperation, "--harness", fixture.space.harness,
+    ], fixture.space.env);
+    const published = recoveryArgv("remote.input-invalid", {
+      refused_verb: "outbox-dispatch",
+      operation: resolutionOperation,
+      input: forkPath,
+      harness: fixture.space.harness,
+    })?.[0];
+    if (published === undefined) throw new Error("proof: reviewed-resolution recovery published no argv");
+    const filled = published.map((token) => token === "<input>" ? forkPath : token);
+    if (filled[0] !== "mstar") throw new Error(`proof: unexpected recovery argv ${filled.join(" ")}`);
+    const recovered = cli(fixture.space.repo, filled.slice(1), fixture.space.env);
+    return {
+      carrier,
+      recoveryArgv: filled,
+      recoveryStatus: recovered.status,
+      permit: (recovered.data as { kind?: unknown } | undefined)?.kind === "permit",
+    };
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 /** see docs/specs/architecture/agent-navigation.md — Recovery argv the self-check executes after each driver observes its refusal. */

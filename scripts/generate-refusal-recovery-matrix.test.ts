@@ -3,6 +3,7 @@ import { REFUSAL_RECOVERIES, recoveryFor } from "@mstar-harness/engine/kernel";
 import { recoveryAction, recoveryArgv } from "../packages/commands/src/refusal-recovery";
 import { argvFailure, extractCliGrammar } from "./lint-refusal-quality";
 import { matrixCases, runMatrix, undrivenRows } from "./generate-refusal-recovery-matrix";
+import { runReviewedResolutionDispatchRecoveryProof } from "./fixtures/refusal-recovery/providers";
 
 const grammar = extractCliGrammar();
 
@@ -41,6 +42,16 @@ describe("the refusal recovery matrix", () => {
     const undriven = undrivenRows();
     expect(undriven).toEqual([]);
   });
+
+  test("a reviewed-resolution outbox-dispatch recovery carries --input and executes", async () => {
+    const proof = await runReviewedResolutionDispatchRecoveryProof();
+    expect(proof.carrier).toMatchObject({ status: "refused", code: "remote.dispatch-refused" });
+    expect(proof.recoveryArgv.slice(0, 5)).toEqual(["mstar", "store", "collaboration", "remote", "outbox-dispatch"]);
+    expect(proof.recoveryArgv).toContain("--input");
+    expect(proof.recoveryArgv[proof.recoveryArgv.indexOf("--input") + 1]).not.toBe("<input>");
+    expect(proof.recoveryStatus).toBe("ok");
+    expect(proof.permit).toBe(true);
+  }, 120000);
 
   test("a covered state with no registered step advertises no recovery", () => {
     // AC-4's retention half: a completed lifecycle never amends, so the refusal see docs/specs/architecture/agent-navigation.md

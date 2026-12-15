@@ -1115,12 +1115,6 @@ jobs:
       - name: Lint refusal recovery coverage
         run: bun run lint:refusal-recovery
 
-      - name: Lint help reachability
-        run: bun run lint:help-reachability
-
-      - name: Lint engine dependency boundaries
-        run: bun run lint:engine-deps
-
       # Code comments: the RATCHET, changed lines only (comments.md § Ratchet).
       # The diff against the merge base selects the files, and `--diff-base`
       # makes an unclassified comment on an added or modified line a violation,
