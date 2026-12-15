@@ -135,7 +135,7 @@
         "@qc-specialist"
       ],
       "must_have_artifacts": [
-        "default single qc-specialist seat (qc1)",
+        "default single qc-specialist seat (qc.md)",
         "qc.md and qc-consolidated.md under {SDD_DIR}/review/",
         "consolidated decision with open-findings disclosure"
       ],
@@ -536,7 +536,7 @@
       "must_have_artifacts": [
         "Context Loaded declaration",
         "pause flag parsed — no auto-continue into the next phase",
-        "full Phase 1 run: research → direction → prototype feedback/current-design approval → formal drafts → selected Review & Edit with writer last → PM lock → integration branch",
+        "full Phase 1 run: research → direction → prototype feedback/current-design approval → formal drafts → selected Review & Edit with writer last → PM lock → detached delivery worktree / `phase-1-lock` anchor, no push",
         "command ends with a note to run /iteration-drive to resume"
       ],
       "hard_fail_if": [
