@@ -339,9 +339,7 @@ export interface ParsedEventRecord {
 export type HostId = string;
 
 export interface AgentCallShape {
-  /** Item types that denote a sub-agent/review invocation in this host's event stream. */
   subagentItemTypes: readonly string[];
-  /** Item argument carrying the invoked role id; null when the shape exposes no role. */
   roleArgKey: string | null;
 }
 
@@ -416,9 +414,7 @@ export interface EventStreamScan {
   bundleUnknownCalls: number;
   /** Counted calls whose phases reported contradictory outcomes (not coherent). */
   conflictingOutcomeCalls: number;
-  /** Verified host-shaped sub-agent/review observations, never inferred from generic calls. */
   agentCalls: AgentCallObservation[];
-  /** True only when the host's sub-agent shape is declared in AGENT_CALL_SHAPES. */
   agentCallsObserved: boolean;
 }
 
@@ -616,6 +612,7 @@ export function scanEventRecords(records: ParsedEventRecord[], host: HostId | nu
     agentCallsObserved: shape !== undefined,
   };
   const seenIdentities = new Map<string, number>();
+  const seenAgentIdentities = new Map<string, number>();
   const setOutcome = (target: InvocationCallObservation, next: InvocationOutcome): void => {
     if (target.outcome === next) return;
     if (target.outcome === "failed") scan.failedInvocations -= 1;
@@ -692,10 +689,21 @@ export function scanEventRecords(records: ParsedEventRecord[], host: HostId | nu
         shape.roleArgKey !== null && item !== null && typeof item === "object" && !Array.isArray(item)
           ? item[shape.roleArgKey]
           : null;
+      const role = typeof rawRole === "string" && rawRole !== "" ? rawRole : null;
+      const identity = invocationIdOfRecord(record);
+      if (identity !== null) {
+        const seenAt = seenAgentIdentities.get(identity);
+        if (seenAt !== undefined) {
+          const existing = scan.agentCalls[seenAt]!;
+          if (existing.role === null && role !== null) existing.role = role;
+          continue;
+        }
+        seenAgentIdentities.set(identity, scan.agentCalls.length);
+      }
       scan.agentCalls.push({
         line: record.line,
         itemType,
-        role: typeof rawRole === "string" && rawRole !== "" ? rawRole : null,
+        role,
       });
       continue;
     }
@@ -1052,9 +1060,7 @@ export interface TurnMetrics {
   usageBasis: UsageBasis;
   friction: FrictionObservations;
   readEvidence: ReadEvidence;
- /** Bounded-resolution invocation accounting, straight from this turn's event scan (raw observations, not attribution; unit-scope dedupe is graded by the assertion). */
   invocations: { counted: number; failed: number; unknownOutcome: number; unknownIdentity: number; readShaped: number; bundled: number; bundleUnknown: number; unrecognized: number; conflictingOutcome: number };
-  /** Recorded sub-agent/review call observations for this turn (host shape must be declared). */
   agentCalls: {
     calls: AgentCallObservation[];
     observed: boolean;

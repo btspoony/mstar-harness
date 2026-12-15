@@ -1286,6 +1286,24 @@ describe("Task 3: sub-agent call observation (synthetic)", () => {
     expect(scan.agentCalls).toEqual([]);
   });
 
+  test("a started/completed pair sharing one item id counts as one sub-agent call", () => {
+    shapes["task3-host-started"] = { subagentItemTypes: ["subagent_call"], roleArgKey: "role" };
+    try {
+      const raw = `${[
+        JSON.stringify({ type: "item.started", id: "evt_start", item: { id: "i1", type: "subagent_call", role: "code-reviewer" } }),
+        JSON.stringify({ type: "item.completed", id: "evt_done", item: { id: "i1", type: "subagent_call", role: "code-reviewer" } }),
+        itemLine("i2", { type: "subagent_call", role: "mstar-dev" }),
+      ].join("\n")}\n`;
+      const scan = scanEventStream(raw, "task3-host-started");
+      expect(scan.agentCalls).toEqual([
+        { line: 1, itemType: "subagent_call", role: "code-reviewer" },
+        { line: 3, itemType: "subagent_call", role: "mstar-dev" },
+      ]);
+    } finally {
+      delete shapes["task3-host-started"];
+    }
+  });
+
   test("a declared shape without roleArgKey keeps sub-agent calls observable and role null", () => {
     shapes["task3-host-no-role"] = { subagentItemTypes: ["spawn_agent"], roleArgKey: null };
     try {
