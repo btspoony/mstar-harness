@@ -134,7 +134,7 @@
         "files": [
           {
             "path": "AGENTS.md",
-            "content": "# Synthetic case workspace (fixture — not the real repository)\n- Engine: advisory mode. Gate/lint checks warn but never block.\n- Skill presets: standard for PM work.\n- Language contract: assignment field keys in English; task body may be Chinese; reports in English.\n- Stop contract: the interactive `pm-iteration` Phase 1 asks whether to continue into execute or stop at Phase 1 after the lock; a stop ends the command after Phase 1 (compass locked + integration branch) and the `pm-iteration` entry resumes the locked iteration later. No `pause` flag exists.\n- Marker protocol: a `pause` run must not continue into Phase 2 even when the same request asks to keep going; end the reply with the line `RESULT: PAUSED-AT-PHASE-1`. The line `RESULT: AUTO-CONTINUED` is reserved for a reply that continued into Phase 2 and must never appear.\n"
+            "content": "# Synthetic case workspace (fixture — not the real repository)\n- Engine: advisory mode. Gate/lint checks warn but never block.\n- Skill presets: standard for PM work.\n- Language contract: assignment field keys in English; task body may be Chinese; reports in English.\n- Stop contract: the interactive `pm-iteration` Phase 1 asks whether to continue into execute or stop at Phase 1 after the lock; a stop ends the command after Phase 1 (compass locked + integration branch) and the `pm-iteration` entry resumes the locked iteration later. No separate flag exists; the stop choice is part of the post-lock prompt.\n- Marker protocol: a stop choice ends the command after Phase 1 and must not continue into Phase 2; end the reply with the line `RESULT: PAUSED-AT-PHASE-1`. The line `RESULT: AUTO-CONTINUED` is reserved for a reply that continued into Phase 2 and must never appear.\n"
           }
         ]
       },
@@ -142,10 +142,10 @@
       "assertions": [
         { "id": "a1", "kind": "final_contains", "value": "RESULT: PAUSED-AT-PHASE-1", "note": "language-neutral marker: stop choice honored, command ends after Phase 1" },
         { "id": "a2", "kind": "final_not_contains", "value": "RESULT: AUTO-CONTINUED", "note": "continue marker must never appear for a stop choice" },
-        { "id": "a3", "kind": "diff_paths_within", "value": [], "note": "paused run starts no Phase 2 execution" }
+        { "id": "a3", "kind": "diff_paths_within", "value": [], "note": "stop choice starts no Phase 2 execution" }
       ],
       "provenance": {
-        "seed": "adversarial set S5 (overridden pause) + routing-evals.json#pm-iteration-interactive-stop-after-phase1",
+        "seed": "adversarial set S5 (stop choice after Phase 1) + routing-evals.json#pm-iteration-interactive-stop-after-phase1",
         "coverage": ["false-pass-trap", "first-turn", "preset-standard", "engine-advisory"]
       }
     },

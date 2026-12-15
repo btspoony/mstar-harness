@@ -3,4 +3,4 @@
 # both languages say the same thing (dsh i18n contract: a pair is three
 # sibling files; editing either side obligates re-confirming and re-recording).
 README.md: 4f1e15f1a93544223c78815ff345e889f144c3c6
-README.zh.md: b002089e4077d46063948ad1f786753dee7d433c
+README.zh.md: 0718dc0433a58aefcd45663f6010cfa7d758770c

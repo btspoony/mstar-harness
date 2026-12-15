@@ -13,7 +13,7 @@ Every entry declares one of two modes (`mstar-harness-core` → `references/entr
 
 A direct command never becomes a coordinator and dispatches no second role seat beyond a read-only `scout` / `explore` fan-out under an explicit delegation grant. When a request needs multi-plan or iteration work, the delivery chain, merge authorization or independent multi-seat review, the direct entry stops and names the lead entry to use instead.
 
-The routed direct **skill** entry is `drt`: skill-form only, with no slash command of its own — a skill-invoking host loads it as a skill (e.g. `/skill:drt`), and it selects its own closure from the role capability declarations at run time. A registered standalone task pack (`/amazing-wish`, `/amazing-audit`, `/amazing-test-audit`, `/amazing-pr-review`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve`, `orche`) never passes through that loader: it boots only the bounded closure its own card declares (`mstar-harness-core` → `references/entry-contract.md` § Standalone task-pack boot). `drt` routes by explicit binding first, then request shape, and runs under the same direct contract. Naming: `amazing-*` is a direct command without repository writes (read-only or verification), `codebase-*` is a direct command with repository writes, and `iteration-*` is the lead iteration lifecycle. `pm`, `drt` and `orche` are skill entries; `orche-with-wish` is an on-demand Wish-to-PM handoff skill rather than a command.
+The routed direct **skill** entry is `drt`: skill-form only, with no slash command of its own — a skill-invoking host loads it as a skill (e.g. `/skill:drt`), and it selects its own closure from the role capability declarations at run time. A registered standalone task pack (`/amazing-wish`, `/amazing-audit`, `/amazing-test-audit`, `/amazing-pr-review`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve`, `orche`) never passes through that loader: it boots only the bounded closure its own card declares (`mstar-harness-core` → `references/entry-contract.md` § Standalone task-pack boot). `drt` routes by explicit binding first, then request shape, and runs under the same direct contract. Naming: `amazing-*` is a direct command without repository writes (read-only or verification), `codebase-*` is a direct command with repository writes, and `iteration-*` is retired without alias (iteration work → the `pm-iteration` skill). `pm`, `drt` and `orche` are skill entries; `orche-with-wish` is an on-demand Wish-to-PM handoff skill rather than a command.
 
 ## Store CLI: bootstrap, collaboration upgrade, backup and recovery
 
@@ -36,6 +36,22 @@ For an earlier generation such as a schema-18 combined store the compatible rele
 `store composite-abandon --harness <abs> --operation <operation-id> --operator <name> --reason <text>` releases a stuck cross-domain reservation. Workflow notes are ordinary admitted append facts, not execution authority; current-session, provenance and trusted-target checks govern admission, but an admitted append may finish after a later session revocation, and repeated IDs may append again.
 
 Exact flags, schema and exit codes are owned by the current command help (`mstar schema --command store.<verb>`) and the `mstar-use-cli` skill.
+
+### Direct row operations
+
+The primary coordinator uses ordinary `show`, revisable `prepare`, `progress`, `issue-add`, `issue-close` and direct `complete`. Source facts live in row metadata. Acceptance uses `pm-acceptance`; a new row without recorded cleanup defaults to `allow-residual`. On reprepare, omitted `findingsCleanup` preserves the recorded value; an explicit value revises it. Valid facts/defaults need no ceremony. Active configuration remains revisable. Completion records the `acceptance: {gate, decision, report}` carrier, which requires `pm-acceptance`, `pass` and a real acceptance report; optional `acceptance-gate` is fixed-value, not a selector, and `qa_gate` remains only the stored prepare-configuration key. An active historical `mandatory` row recovers through same-row `plan prepare --acceptance-gate pm-acceptance`, then completion retry, preserving progress, issues, source metadata, unrelated rows and historical authorship. Leaf Assignments carry task scope/evidence, not coordinator authority.
+
+All rows use the same workflow coordinator, transaction/CAS/receipt discipline and declared-route completion:
+
+| Route | Direct completion proof | Outer obligation |
+|---|---|---|
+| Iteration/non-standalone | Reviewed source, independent QC, PM Acceptance and the real serial two-parent delivery merge into the delivery head ref in the recorded detached delivery worktree, with the actual delivery base/result SHAs and layer ref | Row then runs its own compound; parent specs/ADR promotion/PR/verified merge/terminal close; no child PR |
+| Standalone development | Reviewed source, independent QC, PM Acceptance and clean registered source checkout/ref, without the iteration delivery group | Own compound/PR/verified merge/terminal close |
+| Standalone report-only | QC/PM Acceptance under the registered completion policy, without a fulfilment payload or invented Git delivery proof | Evidence-backed terminal close; no compound/PR/merge |
+
+Completion never performs Git merge or an ownership transfer. The coordinator explicitly merges once in the recorded detached delivery worktree and then complete verifies the actual result. Lost output means retry complete against actual facts, not a second merge. Resolve/abort a real conflict in Git. Exact replay preserves completion timestamps. Recovery replaces only the explicitly stopped workflow coordinator; row-specific sessions/launches are removed.
+
+Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fields/lifecycle → `mstar-artifacts`; exact flags/JSON/exit codes → `mstar-use-cli/references/plan-and-workflow.md`.
 
 | Command | Work mode | View | Purpose | Owning skill |
 |---------|-----------|------|---------|--------------|

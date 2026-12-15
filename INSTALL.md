@@ -130,7 +130,7 @@ Custom agent TOMLs must be regular files: Codex can discover a symlinked role bu
 
 #### Codex: project vs global scope
 
-| Scope | Lead skill entries (`pm`, `pm-iteration`) and direct command skills |
+| Scope | Direct command skills (installed by `init`); the `pm` and `pm-iteration` lead skills ship with the plugin at both scopes |
 |-------|-------------------------------------------------------------------------------|
 | **Project** | Installed as project-local skills under `.agents/skills/<name>/SKILL.md` (symlinked from harness `commands/`; left untracked — `init` writes no ignore entry) |
 | **Global** | **Not** installed (avoids polluting other projects); `init` prints a warning — re-run with `--scope project` to enable |
