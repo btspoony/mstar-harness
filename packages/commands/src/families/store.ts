@@ -181,6 +181,9 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
         ...(id.startsWith("store.collaboration.remote.")
           ? { refused_verb: id.slice("store.collaboration.remote.".length) }
           : {}),
+        ...(code === "collaboration.not-initialized" && (id === "store.backup" || id === "store.collaboration.restore")
+          ? { store_authority_absent: true }
+          : {}),
       },
     });
 }

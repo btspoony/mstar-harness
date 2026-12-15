@@ -23,7 +23,7 @@ const CONVERTED = [
     code: "collaboration.not-initialized",
     reason: "collaboration-authority-absent",
     guidance: /No collaboration authority exists in this checkout/,
-    details: {},
+    details: { store_authority_absent: true },
   },
   {
     code: "collaboration.observation-stale",

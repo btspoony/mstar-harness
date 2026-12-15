@@ -29,6 +29,7 @@ describe("the refusal recovery matrix", () => {
       const details = {
         workflow_id: "wf-g", plan_id: "plan-g", path: "/repo/wt", repo_root: "/repo",
         status: state, active_checkout_paths: ["/repo/wt"], launch_directory: true,
+        store_authority_absent: true,
       };
       const argv = recoveryArgv(code, details);
       if (recoveryAction(code, { ...details, file: "/repo/t.jsonl" } as never) !== undefined) continue;

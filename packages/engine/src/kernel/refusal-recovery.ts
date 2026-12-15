@@ -242,7 +242,14 @@ const DELIVERY_VIOLATIONS = [
 ] as const;
 
 /** see docs/specs/architecture/agent-navigation.md — One shared guard registration, produced by one named precondition. */
-function sharedGuard(code: string, source: string, name: string, intent: RecoveryIntent, leaves = name): RefusalRecoveryRegistration {
+function sharedGuard(
+  code: string,
+  source: string,
+  name: string,
+  intent: RecoveryIntent,
+  leaves = name,
+  requires?: readonly string[],
+): RefusalRecoveryRegistration {
   return {
     code,
     family: "shared-guard",
@@ -251,6 +258,7 @@ function sharedGuard(code: string, source: string, name: string, intent: Recover
       producingContext: preconditionContext(name),
       intent,
       admissibleContexts: [preconditionContext(leaves)],
+      ...(requires === undefined ? {} : { requires }),
     }],
   };
 }
@@ -353,9 +361,17 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // see packages/commands/src/families/execution-entries.ts (plan done replay)
   sharedGuard("plan.done-ambiguous", "packages/commands/src/families/execution-entries.ts", "plan-ownership", "plan.done-owning"),
   sharedGuard("collaboration.backup-incomplete", "packages/commands/src/families/store.ts", "backup", "store.backup"),
-  // A restore refused because the checkout lost its collaboration authority cannot
-  // be repaired by taking a backup: the backup needs that same authority.
-  sharedGuard("collaboration.not-initialized", "packages/commands/src/families/store.ts", "collaboration-lane", "store.restore-without-authority"),
+  // A store backup or collaboration restore refused because the checkout lost its
+  // collaboration authority cannot be repaired by taking a backup: the backup needs
+  // that same authority. Other producers of this code keep their family's recovery.
+  sharedGuard(
+    "collaboration.not-initialized",
+    "packages/commands/src/families/store.ts",
+    "collaboration-lane",
+    "store.restore-without-authority",
+    "collaboration-lane",
+    ["store_authority_absent"],
+  ),
   sharedGuard("collaboration.cutover-conflict", "packages/commands/src/families/store.ts", "cutover", "collab.cutover-conflict"),
   sharedGuard("collaboration.cutover-not-quiescent", "packages/commands/src/families/store.ts", "cutover", "sync.apply-run"),
   sharedGuard("collaboration.cutover-required", "packages/commands/src/families/store.ts", "cutover", "collab.cutover-required"),
