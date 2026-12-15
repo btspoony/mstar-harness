@@ -16,7 +16,7 @@ A specialized tool is registered by a host extension rather than published as a 
 | `protocol` | The tool participates in a durable host protocol (session ledger replay, host events, per-process fences) that a child-process command cannot observe. |
 | `measured-gain` | A general primitive covers the capability, and a recorded measurement shows this interface is materially better at a declared task. |
 
-The general primitives are the `mstar` CLI and the folded `mstar_*` MCP command families; each of them projects a CLI command family and is not itself an admission record. A record names the primitive it extends in `complements`. Today three omp tools carry admission records: `mstar_coordinator` (`boundary`), `mstar_model_handoff` (`protocol`) and `mstar_phase2` (`protocol`). The two session-binding tools declare one `primaryInterface` (`session.bind`) and separate the creating bind from the adopting bind in their `distinction`, so that overlap is admitted evidence rather than an undocumented collision.
+The general primitives are the `mstar` CLI and the folded `mstar_*` MCP command families; each of them projects a CLI command family and is not itself an admission record. A record names the primitive it extends in `complements`. Today one omp tool carries an admission record: `mstar_coordinator` (`boundary`), a session-binding tool whose host-derived identity and ACTIVE-DB CAS boundary no generic command can claim.
 
 ### Record shape
 
@@ -57,7 +57,7 @@ The scan parses every `.ts` file with the TypeScript compiler API and walks the 
 
 Each specialized tool's registered description states its own contract: the seat and operation that may call it, the host-derived authority and the caller fields it never accepts, the refusal semantics (a refusal changes nothing and carries its stable code in the result details), what the tool never writes, and its bounded result with the retrieval handle for anything it does not enumerate. The record remains the admission evidence; a description states the model-facing subset and need not restate every protected control.
 
-Results never enumerate an unbounded list. A large collection stays complete in the machine-readable `details` field; the not-ready readiness text renders at most five distinct diagnostic details and at most five distinct next steps, and names the withheld detail count (`N more kept in details.mstarModelHandoff.diagnostics`). Retrieval handles are `mstar plan status --workflow <id> --plan <plan-id>` for plan rows, `mstar status validate` for ACTIVE lifecycles, and the host job tools for running jobs.
+Results never enumerate an unbounded list. A large collection stays complete in the machine-readable `details` field; bounded refusal details carry their stable code and structured fields. Retrieval handles are `mstar plan status --workflow <id> --plan <plan-id>` for plan rows, `mstar status validate` for ACTIVE lifecycles, and the host job tools for running jobs.
 
 ### Selection evidence fixture
 
@@ -95,13 +95,13 @@ The inventory is declarative evidence. It is never a second command schema, a ru
 | Checker and refusal codes | `scripts/lint-tool-admission.ts` |
 | Checker suite | `scripts/lint-tool-admission.test.ts` |
 | CI entry | `package.json` (`lint:tool-admission`); `.github/workflows/ci.yml` lint job |
-| Registration sources | `packages/omp/src/extensions/model-handoff.ts` (registers `mstar_model_handoff` and `mstar_coordinator`), `packages/omp/src/extensions/phase2-orchestration.ts` (`mstar_phase2`), with the coordinator behavior implemented in `packages/omp/src/coordinator-identity.ts` |
-| Protected behavior suites | `packages/omp/test/coordinator-identity.test.ts`, `packages/omp/test/model-handoff-extension.test.ts`, `packages/omp/test/phase2-orchestration-extension.test.ts` |
+| Registration sources | `packages/omp/src/extensions/coordinator.ts` (registers `mstar_coordinator`), with the coordinator behavior implemented in `packages/omp/src/coordinator-identity.ts` |
+| Protected behavior suites | `packages/omp/test/coordinator-identity.test.ts`, `packages/omp/test/coordinator-extension.test.ts` |
 
 ## Change obligations
 
 - **Adding a specialized tool.** Add the registration, its record with `routingIntents`, and its protected behavior suite in one change. A `boundary` or `protocol` tool without controls, or a tool without a justification, fails the checker.
 - **Removing or renaming one.** Migrate every caller and the protected protocol test, then remove or rename the record. A record left behind fails as `unknown-tool`; a registration left unrecorded fails as `missing-record`.
 - **Changing a record field or a refusal code.** Update this page and the checker suite in the same change.
-- **Changing a description or a result boundary.** Keep the tool's record, its registered description, and the test that exercises the result boundary in step; a changed text bound updates `MAX_TEXT_DIAGNOSTICS` behavior and this page.
+- **Changing a description or a result boundary.** Keep the tool's record, its registered description, and the test that exercises the result boundary in step; update the protected behavior suite when the refused or successful result shape changes.
 - **Changing the registration shape.** The registration name is an inline string literal and the callee is `pi.registerTool` or the inline string key `pi["registerTool"]`; an indirect name fails closed as `tool-admission.unscannable-registration` with no ID, so the inventory join reports `unknown-tool` and `missing-record`. A template-literal interpolation is scanned as code, not as text. Update the AST scan and its fixture before shipping the new shape.

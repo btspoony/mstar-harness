@@ -1,8 +1,8 @@
 ---
 title: Make host tool-call input revisions idempotent; carry identity in the command prefix
-module: omp host adapter / model-handoff extension
+module: omp host adapter / coordinator extension
 date: 2026-09-26
-last_updated: 2026-11-10
+last_updated: 2026-12-15
 problem_type: best_practice
 category: best-practices
 severity: high
@@ -24,7 +24,7 @@ related:
 
 ## Context
 
-The omp `model-handoff` extension revises every shell tool call of its session so
+The omp `coordinator` extension revises every shell tool call of its session so
 a child `mstar workflow resume` (plan/assignment form) inherits the host session id
 via `MSTAR_HOST_SESSION_ID` (see
 [host-engine-identity-association](../architecture-patterns/host-engine-identity-association.md)
@@ -50,7 +50,7 @@ properties of the host shape the mechanism:
    the contiguous chain of leading exports and stops at the first statement that
    is not one of them; a re-fire of an already-revised command then returns the
    input unchanged. The producer is `LEADING_EXPORT_RE` plus `alreadyInjected` in
-   `packages/omp/src/extensions/model-handoff.ts`: one statement at a time, a
+   `packages/omp/src/extensions/coordinator.ts`: one statement at a time, a
    name outside the chain ends the scan, and a fixed-value marker additionally
    requires the expected value. Accepted tradeoff: a caller-written export of the
    session id is respected instead of overwritten — convenience channels must
@@ -77,7 +77,7 @@ properties of the host shape the mechanism:
    (`functions.bash`) and diverges from the classifier's notion of a shell call.
    Derive both gates from one list.
 6. **Pin each guard path with a regression**
-   (`packages/omp/test/model-handoff-extension.test.ts`): replaying the revised
+   (`packages/omp/test/coordinator-extension.test.ts`): replaying the revised
    output three times leaves exactly one export per marker; a command that only
    mentions a marker still receives the prefix; a quoted and a substituted value
    are not read as statements; a comment or operator never suppresses the leaf
