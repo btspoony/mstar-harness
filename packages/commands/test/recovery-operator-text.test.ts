@@ -63,8 +63,8 @@ describe("command.invalid-input cause scoping (QC2 R-001)", () => {
 
 describe("harness scoping and concrete cleanup operands (inspector findings)", () => {
   test("the cleanup repairs append --harness only when the refusal carries one", () => {
-    // Each of the four cleanup repairs names --harness only when the refusal does.
-    // see packages/commands/src/refusal-recovery.ts (withHarness)
+    // see packages/commands/src/refusal-recovery.ts (withHarness) — each of the
+    // four cleanup repairs names --harness only when the refusal does.
     const base = { workflow_id: "wf-h", plan_id: "plan-h", path: "/repo/wt", repo_root: "/repo",
       active_checkout_paths: ["/repo/wt"] };
     // Each code is resolved in a state that registers its step.
