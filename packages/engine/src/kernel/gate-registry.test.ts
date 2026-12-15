@@ -90,9 +90,9 @@ describe("gate registry validation", () => {
   });
 
   test("refuses a plain file write presented as an audited receipt", () => {
-    // AC-3: a reversible local write proves one transaction and one receipt. A
-    // file the handler wrote is not a receipt, so it is refused rather than
-    // accepted as weaker proof.
+    // see docs/specs/architecture/agent-navigation.md — AC-3: a reversible local write proves
+    // one transaction and one receipt; a file the handler wrote is refused, not accepted as
+    // weaker proof.
     for (const fake of ["filesystem", "file", "directory", "stdout"]) {
       let failure: unknown;
       try {

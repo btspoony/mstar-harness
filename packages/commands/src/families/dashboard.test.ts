@@ -45,11 +45,10 @@ describe("dashboard command definition", () => {
   });
 
   test("refuses dashboard.harness-unavailable when no harness root resolves", async () => {
-    // No .mstar ancestor above the temp dir, and no --harness override: the command
-    // must refuse before opening a listener.
+    // see packages/commands/src/families/dashboard.ts (failure) — a real Git checkout with
+    // no .mstar anywhere and no --harness: nothing resolves a root, so the command refuses
+    // before it opens a listener.
     const root = mkdtempSync(join(tmpdir(), "mstar-dashboard-refusal-"));
-    // A real Git checkout so the harness selector resolves a root at all; with no
-    // .mstar anywhere, the command must refuse before it opens a listener.
     execFileSync("git", ["init", "-q"], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
     try {
       const definition = getDashboardCommandDefinitions()[0]!;
