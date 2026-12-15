@@ -62,7 +62,7 @@ Also-Read tables, `→` pointers, "Optional by action" lists, `excluded=` segmen
 
 ### Registered packs
 
-The registered `pack` rows are `/amazing-wish`, `/amazing-audit`, `/amazing-test-audit`, `/amazing-pr-review`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve` and `orche`. `/amazing-wish` is a command-form pack whose card is `skills/mstar-wish/SKILL.md`; `orche` is a skill-form pack whose own `SKILL.md` is the card, with its communication report in `references/report.md` behind the `report` token.
+The registered `pack` rows are `/amazing-wish`, `/orche-with-wish`, `/amazing-audit`, `/amazing-test-audit`, `/amazing-pr-review`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve` and `orche`. `/amazing-wish` and `/orche-with-wish` are command-form packs whose cards are `skills/mstar-wish/SKILL.md` and `skills/orche-with-wish/SKILL.md`; `orche` is a skill-form pack whose own `SKILL.md` is the card, with its communication report in `references/report.md` behind the `report` token.
 
 `drt` is the one `tracked exception`: its closure is selected at run time from `mstar-roles/references/capability-declarations.json`, so it ships no `Closure:` line and no bounded file set. Its owning `skills/drt/SKILL.md` names that source, checked by `taskpack.exception.source`; the dynamic selection itself is validated by the role-capability asset checks.
 
@@ -95,6 +95,21 @@ The pack declares two optional references:
 
 `past-read-only` opens the command-entry reference before stopping and handing off. `cross-product-comparison` means comparing two products on one shape; comparing one product's approaches remains ordinary report work. Optional leaves do not route to sibling optional references.
 
+#### `/orche-with-wish`
+
+`commands/orche-with-wish.md` is the router. It declares `direct · writable`, View `none`, and Exit as the Wish report or the handoff evidence; its target is `skill=orche-with-wish`.
+
+`skills/orche-with-wish/SKILL.md` is the unconditional task card. It runs the Wish method when no Wish Prompt exists, then saves the lead-design reference and hands the Wish Prompt to a PM agent session through `orche` and `herdr-core`; it names the HC Agent question and discovery rules on the card and in the handoff reference.
+
+The pack declares two optional references:
+
+| Reference | Trigger tokens |
+| --- | --- |
+| `skills/orche-with-wish/references/wish.md` | `wish` |
+| `skills/orche-with-wish/references/handoff.md` | `handoff` |
+
+`wish` opens when the request has no Wish Prompt; `handoff` opens when one exists to save and send. The handoff writes only the lead-design reference under the project reference directory and ends as the lead PM session takes over.
+
 ### Standalone startup boundary
 
 Each registered pack excludes `mstar-harness-core`, `mstar-roles`, and `mstar-host` from its unconditional startup. Lifecycle, authorization, role, or host needs are an escalation: the session stops and hands off to the `pm` skill or `/iteration-start` rather than loading those dependencies inside the pack.
@@ -123,6 +138,8 @@ The task-pack direction and its rejected alternatives are recorded in [the zero-
 | Concern | Location |
 | --- | --- |
 | `/amazing-wish` router | `commands/amazing-wish.md` |
+| `/orche-with-wish` router | `commands/orche-with-wish.md` |
+| `/orche-with-wish` task card and references | `skills/orche-with-wish/SKILL.md`, `skills/orche-with-wish/references/` |
 | Migrated direct routers | `commands/amazing-audit.md`, `commands/amazing-test-audit.md`, `commands/amazing-pr-review.md`, `commands/amazing-e2e-check.md`, `commands/codebase-comment-cleanup.md`, `commands/codebase-arch-governance.md`, `commands/codebase-skills-improve.md` |
 | Migrated direct cards | `skills/mstar-audit/references/command-entries/`, `skills/mstar-e2e/references/command-entries/`, `skills/mstar-coding-behavior/references/command-entries/`, `skills/mstar-skill-authoring/references/command-entries/` |
 | Migrated direct detail | `skills/mstar-audit/references/direct/`, `skills/mstar-e2e/references/direct/`, `skills/mstar-coding-behavior/references/direct/`, `skills/mstar-skill-authoring/references/direct/` |

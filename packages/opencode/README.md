@@ -48,7 +48,7 @@ The hook refreshes the pinned version spec but keeps every argument after `mcp`,
 |-----------------|----------|
 | `harness-skills/` | `mstar-harness-core`, `mstar-iteration`, `mstar-sdd`, roles, phase/dispatch gates, … |
 | `harness-agents/` | Role shells (`project-manager`, `fullstack-dev`, `qc-specialist`, …) |
-| `harness-commands/` | The eleven bundled commands — lead `/iteration-*`, direct `/amazing-*` and `/codebase-*`; full set → `docs/commands.md` |
+| `harness-commands/` | The twelve bundled commands — lead `/iteration-*`, direct `/amazing-*`, `/codebase-*` and `/orche-with-wish`; full set → `docs/commands.md` |
 
 The plugin resolves **only paths inside this package** — not `process.cwd()/skills`, so your app repo root does not affect harness loading.
 

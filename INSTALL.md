@@ -207,7 +207,7 @@ Install the plugin in Kimi TUI (user-scoped — all projects):
 **Notes:**
 
 - Kimi plugins are **user-scoped** today (no project-level plugin install). Managed copy lives under `$KIMI_CODE_HOME/plugins/managed/`.
-- Plugin commands: the eleven `commands/` entries — `/iteration-*` for the lead lifecycle and `/amazing-*` / `/codebase-*` for direct work. `pm` and `drt` are skill entries, not commands. Full set → [`docs/commands.md`](docs/commands.md).
+- Plugin commands: the twelve `commands/` entries — `/iteration-*` for the lead lifecycle and `/amazing-*` / `/codebase-*` / `/orche-with-wish` for direct work. `pm` and `drt` are skill entries, not commands. Full set → [`docs/commands.md`](docs/commands.md).
 - New sessions auto-load **`pm`** via `sessionStart.skill`; use `/skill:pm` anytime.
 - Project `.agents/skills/` symlinks are **not** required — skills and commands come from the plugin.
 
