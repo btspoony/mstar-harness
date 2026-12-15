@@ -18,6 +18,7 @@ Choose exactly one method from the assigned action. Both methods use `references
 | Collect a new observation | `## Execution` and the relevant surface practice | Producer evidence in the owning report |
 | Judge supplied observations | `## Evaluation`, plus `evaluation/visual.md` for visual evidence | Independent claim rows and optional dimensional ratings |
 | Project producer records for blind review | `references/shared/evidence-contract.md` § Blind packet | The three-input packet, or a named contamination/missingness gap |
+| Run a declared high-risk Goal Checkpoint pulse | `references/shared/evidence-contract.md` § Goal checkpoints | Independent judgment of only the In-slice claims, any counterexample and the smallest missing gap |
 
 A verifier uses evaluation only. Ordinary unit tests stay in their owning test workflow. `unit-lint` and `N/A` plans owe no capture. Real-environment authorization stays in `mstar-e2e`; plan capture and publication gates stay in `mstar-phase-gates`.
 
@@ -45,6 +46,7 @@ Done means every goal and criterion has an independent result, evidence pointer,
 - Preserve the declared evidence kind and original provenance. Repair or block a failed capture; never substitute a still for a flow video or a fixture for an installed product.
 - Keep goal and prototype comparisons independent. A faithful prototype can still defeat the goal; a useful deviation can still violate a confirmed interaction.
 - Report counts for owed, reached and compared states. An empty probe is unknown coverage, not zero defects.
+- Goal Checkpoint pulses are opt-in (`## Goal Checkpoints`): producer observations use the shared contract, the verifier judges only In-slice claims with Deferred-to-later-CP exclusions not counted as drift, and probes stay in the development layer; PM routes the four states and `on-track` needs no human.
 - Keep source, identities, producer verdicts, prior scores and human labels out of a blind packet. PM records reviewer eligibility separately.
 
 ## Evidence

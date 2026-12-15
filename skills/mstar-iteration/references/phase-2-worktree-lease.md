@@ -149,6 +149,8 @@ Phase 2 缺的不是新调度器，而是一个**具名的重新评估时刻** �
 
 PR tracker 返回的结果是 `result-settled` 输入之一：只消费一次，把确认的 finding 作为普通 fix 派发给所属 implementer（每 PR head 一个 pusher），并在下一次 delivery line advance 时按既有 reason 安排传播检查点——不新增第六个 reason，也不把 tracker 报告当成已接受的工作 → `mstar-iteration/references/pr-stack.md`「Tracking」「Propagation」。
 
+本节只管派发调度：`Rescheduling checkpoint` 五个冻结 reason 保持仅用于调度判断。若 plan 声明了可选的 `## Goal Checkpoints`，跨 plan Goal Checkpoint 与之分离——被门控的 plan 落到 `delivery.head_ref` 后、依赖它的 plan 开始构建前，由生产方运行 Checkpoint Probe，PM 将干净盲包交只读 `verifier` 脉冲，并按 `on-track` / `impl-drift` / `goal-or-assumption-break` / `evidence-missing` 路由恢复（契约 → `mstar-verification/references/shared/evidence-contract.md` § Goal checkpoints）；它不新增第六个调度 reason，无关就绪工作继续并行，`on-track` 零人工中断，权威与审阅席位不变。
+
 **Delivery line advance**：每次 coordinator 串行 merge 后，结果提交经 `mstar plan done` 的 `--delivery-base-sha` / `--delivery-result-sha` / `--delivery-layer-ref` 发布为该 plan 的 layer ref，并写入 `delivery.head_ref`；随后把 delivery worktree 对齐到该提交（clean checkout 中 `git checkout --detach <result>`）。交付线没有独立 upstream 同步：push 只按 layer ref 的普通 push cadence（`pr-stack.md`「Opening」）。size stop 只停该 layer PR，从不停已接受的交付线。
 
 **Layer publication**：task-reviewed delivery range（含为某个 dependent task 先合入的 earlier batch）可在其 plan 完成前即按 `pr-stack.md`「Layer」「Opening」发布为 layer；landing 仍等该 accountable plan 的 `Done`。发布被停住（size stop、interruption）的 layer，无论其 plan 行状态如何，都在本 checkpoint 对 compass `PR stack` 记录做对账，并在停止条件解除后发布；发布延迟从不延迟独立实现的派发。

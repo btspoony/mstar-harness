@@ -25,3 +25,5 @@ Exclude source, diffs, identities, plan narrative, task reports, self-assessment
 | `mismatch` | Reached observation contradicts a baseline | Implementer or design owner, routed by PM |
 
 A missing artifact stays missing regardless of a score or human rating. A human rating on exactly the same evidence may cover an abstained dimension only; it never proves the criterion or becomes a blind conclusion. Contamination or unverifiable independence yields a named gap and clean reassignment, never a blind conclusion.
+
+For a Checkpoint Pulse, judge only the packet's In-slice claims; Deferred-to-later-CP exclusions are not drift, and a missing probe observation is `missing`. Return claim rows with any counterexample or the smallest missing gap (`mstar-verification/references/shared/evidence-contract.md` § Goal checkpoints).
