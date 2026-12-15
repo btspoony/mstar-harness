@@ -385,18 +385,19 @@ const HUB_BOOTSTRAP_ASSERTIONS: ReadonlyArray<{ marker: string; why: string }> =
   { marker: "unknown preset", why: "unknown preset / missing identity => Needs Context / Blocked, never infer PM" },
 ];
 
-/** Bounded-boot contract of the one registered standalone task pack. The
- * exception is keyed on the skill name and its Closure target, so a copy of
- * the marker or shape on another topic still needs core-first; a pack must
- * also declare the excluded core and a verifiable stop-and-handoff, and
- * naming an excluded skill outside `excluded=` contradicts that handoff.
+/** Bounded-boot contract of a registered standalone task pack. The exception
+ * is keyed on the registered pack set `lintLoadOrder` receives from the entry
+ * inventory, so a copy of the marker or shape on another topic still needs
+ * core-first; a pack must also declare its own matching Closure target, the
+ * excluded core and a verifiable stop-and-handoff, and naming an excluded
+ * skill outside `excluded=` contradicts that handoff.
  *
  * see skills/mstar-harness-core/references/entry-contract.md § Standalone task-pack boot */
-const STANDALONE_PACK_SKILL = "mstar-wish";
 const STANDALONE_PACK_MARKER = "standalone task pack";
 const STANDALONE_PACK_HANDOFF = "stop and hand off";
-const STANDALONE_PACK_CLOSURE_RE = /(?:^|[\s`])skill=mstar-wish(?:[;\s`]|$)/;
-const STANDALONE_PACK_SHAPE_RE = /(?:^|[\s`])skill=mstar-[a-z0-9-]+/;
+const STANDALONE_PACK_SHAPE_RE = /(?:^|[\s`])skill=[a-z0-9-]+/;
+const hasSelfNamingClosure = (section: string, name: string): boolean =>
+  new RegExp(`(?:^|[\\s\`])skill=${name}(?:[;\\s\`]|$)`).test(section);
 const STANDALONE_PACK_EXCLUDED_CORE_RE = /excluded=[a-z0-9+-]*\bmstar-harness-core\b/;
 const STANDALONE_PACK_EXCLUDED_LIST_RE = /excluded=[a-z0-9+-]*/g;
 const EXCLUDED_SKILL_NAME_RE = /\bmstar-(?:harness-core|roles|host)\b/;
@@ -406,7 +407,7 @@ const EXCLUDED_SKILL_NAME_RE = /\bmstar-(?:harness-core|roles|host)\b/;
  * the next heading of the same or a shallower level). Returns `null` when no
  * such heading exists.
  */
-function extractLoadOrderSection(text: string): string | null {
+export function extractLoadOrderSection(text: string): string | null {
   const lines = text.split(/\r?\n/);
   let start = -1;
   let level = 0;
@@ -435,7 +436,8 @@ function extractLoadOrderSection(text: string): string | null {
  * single role-selection authority).
  *
  * Input: `skillTexts` maps skill name → full SKILL.md text. `mstar-harness-
- * core` itself and non-`mstar-*` skills are exempt.
+ * core` itself and non-`mstar-*` skills are exempt unless registered as a
+ * standalone task pack; topic Load-Order requirements apply only to `mstar-*`.
  *
  * - `mstar-coding-behavior` is independently usable: exempt by exact name
  * from both the Load Order section and the core-first requirement.
@@ -456,11 +458,12 @@ function extractLoadOrderSection(text: string): string | null {
  * instead of core-first (`roles.loadorder.hub.bootstrap.missing` when
  * tokens are missing) and retains the conditional core conflict-authority
  * pointer (`roles.loadorder.core.missing`). Broad exemptions are rejected.
- * - The registered standalone task pack (`mstar-wish`) replaces core-first
- * only with the explicit marker, a matching `skill=mstar-wish` closure, an
- * `excluded=` core and a verifiable stop-and-handoff; any other skill
- * claiming that shape fails as unregistered, and naming an excluded skill
- * outside `excluded=` fails as a contradiction.
+ * - A registered standalone task pack (`registeredPacks`, parsed from the
+ * entry inventory) replaces core-first only with the explicit marker, a
+ * closure naming itself, an `excluded=` core and a verifiable
+ * stop-and-handoff; any other skill claiming that shape fails as
+ * unregistered, and naming an excluded skill outside `excluded=` fails as a
+ * contradiction.
  *
  * see skills/mstar-harness-core/references/entry-contract.md
  *
@@ -470,38 +473,54 @@ function extractLoadOrderSection(text: string): string | null {
  * declaration, or hub section without the core conflict-authority pointer
  * - `roles.loadorder.hub.bootstrap.missing` — hub section missing the
  * identity→none/standard/methods/unknown-preset decision matrix
- * - `roles.loadorder.standalone.unregistered` — a topic other than the
- * registered `mstar-wish` copies the standalone marker or closure shape
+ * - `roles.loadorder.standalone.unregistered` — a topic outside
+ * `registeredPacks` copies the standalone marker or closure shape
  * - `roles.loadorder.standalone.missing` — the registered pack lacks the
- * marker, the matching closure target, the excluded core or the handoff
+ * marker, its own closure target, the excluded core or the handoff
  * - `roles.loadorder.standalone.contradiction` — the pack names an excluded
  * skill outside `excluded=`, an in-pack load its handoff forbids
+ *
+ * `registeredPacks` is the entry inventory's `pack` skill set — the one
+ * registry, never a second hardcoded list (see `task-packs.ts`).
  */
-export function lintLoadOrder(skillTexts: Record<string, string>): GateResult {
+export function lintLoadOrder(skillTexts: Record<string, string>, registeredPacks: ReadonlySet<string> = new Set()): GateResult {
   const violations: ValidationResult[] = [];
   for (const [name, text] of Object.entries(skillTexts)) {
-    if (!name.startsWith("mstar-") || name === "mstar-harness-core") continue;
-    if (name === "mstar-coding-behavior") continue;
+    const isTopic = name.startsWith("mstar-");
+    const isRegistered = registeredPacks.has(name);
+    if (name === "mstar-harness-core") continue;
+    if (isTopic && name === "mstar-coding-behavior") continue;
     // Standalone corpus skill: skips both the Load Order section and the
     // core-first check — it owns document shape and loads no lifecycle topic.
-    if (name === "mstar-doc-corpus") continue;
+    if (isTopic && name === "mstar-doc-corpus") continue;
     // Standalone advice contract: it owns no lifecycle topic, so it skips both checks — see skills/mstar-solution-options/SKILL.md.
-    if (name === "mstar-solution-options") continue;
+    if (isTopic && name === "mstar-solution-options") continue;
     // Standalone export contract: an on-demand report of one task owns no lifecycle topic — see skills/mstar-feedback/SKILL.md.
-    if (name === "mstar-feedback") continue;
+    if (isTopic && name === "mstar-feedback") continue;
     const section = extractLoadOrderSection(text);
     if (section === null) {
-      violations.push(
-        violation(
-          "medium",
-          "roles.loadorder.section.missing",
-          `skill "${name}" has no Load Order / First action section \u2014 mstar-* topics require a load declaration except the exact-name exemptions mstar-coding-behavior, mstar-doc-corpus, mstar-solution-options and mstar-feedback (mstar-harness-core load contract; mstar-roles \u00a7 Load Order)`,
-          `add a "## Load Order" section: topics name mstar-harness-core first; mstar-roles declares the Skill presets decision matrix`,
-        ),
-      );
+      if (isTopic) {
+        violations.push(
+          violation(
+            "medium",
+            "roles.loadorder.section.missing",
+            `skill "${name}" has no Load Order / First action section \u2014 mstar-* topics require a load declaration except the exact-name exemptions mstar-coding-behavior, mstar-doc-corpus, mstar-solution-options and mstar-feedback (mstar-harness-core load contract; mstar-roles \u00a7 Load Order)`,
+            `add a "## Load Order" section: topics name mstar-harness-core first; mstar-roles declares the Skill presets decision matrix`,
+          ),
+        );
+      } else if (isRegistered) {
+        violations.push(
+          violation(
+            "medium",
+            "roles.loadorder.standalone.missing",
+            `skill "${name}" is a registered standalone task pack but has no Load Order section for its pack declaration`,
+            "add a Load Order section with the standalone marker, self-naming closure, excluded core and stop-and-handoff",
+          ),
+        );
+      }
       continue;
     }
-    if (name === "mstar-roles") {
+    if (isTopic && name === "mstar-roles") {
  // The one hub-bootstrap exception (Spec A2): the hub OWNS load
  // selection, so it does not declare core-first; it must declare the
  // identity→preset decision matrix and keep the conditional core
@@ -535,64 +554,67 @@ export function lintLoadOrder(skillTexts: Record<string, string>): GateResult {
       continue;
     }
  // Bounded-boot exception: the registered standalone task pack only. It
- // needs the explicit marker, a matching `skill=mstar-wish` closure, an
+ // needs the explicit marker, a matching self-naming `skill=<name>` closure, an
  // excluded core and a verifiable stop-and-handoff; naming an excluded
  // skill outside `excluded=` contradicts that handoff.
  // see skills/mstar-harness-core/references/entry-contract.md
     const lowerSection = section.toLowerCase();
-    if (lowerSection.includes(STANDALONE_PACK_MARKER) || STANDALONE_PACK_SHAPE_RE.test(section)) {
-      if (name !== STANDALONE_PACK_SKILL) {
+    const packShape =
+      lowerSection.includes(STANDALONE_PACK_MARKER) ||
+      STANDALONE_PACK_SHAPE_RE.test(section) ||
+      hasSelfNamingClosure(section, name);
+    if (isTopic && !packShape) {
+      if (!section.includes("mstar-harness-core")) {
         violations.push(
           violation(
             "medium",
-            "roles.loadorder.standalone.unregistered",
-            `skill "${name}" declares the standalone task pack, but only the registered skill \`${STANDALONE_PACK_SKILL}\` may use that bounded boot (mstar-harness-core load contract; entry contract \u00a7 Entry inventory)`,
-            `name mstar-harness-core first like every other topic; a new standalone pack is registered in the entry inventory and this lint together`,
-          ),
-        );
-        continue;
-      }
-      const gaps = [
-        ...(lowerSection.includes(STANDALONE_PACK_MARKER) ? [] : ["the explicit `standalone task pack` marker"]),
-        ...(STANDALONE_PACK_CLOSURE_RE.test(section)
-          ? []
-          : [`the matching \`skill=${STANDALONE_PACK_SKILL}\` closure target`]),
-        ...(STANDALONE_PACK_EXCLUDED_CORE_RE.test(section)
-          ? []
-          : ["`excluded=mstar-harness-core` in the Closure contract"]),
-        ...(lowerSection.includes(STANDALONE_PACK_HANDOFF) ? [] : ["an explicit `stop and hand off` declaration"]),
-      ];
-      if (gaps.length > 0) {
-        violations.push(
-          violation(
-            "medium",
-            "roles.loadorder.standalone.missing",
-            `skill "${name}" declares the standalone task pack but its Load Order section is missing: ${gaps.join(
-              "; ",
-            )} (mstar-harness-core load contract; entry contract \u00a7 Standalone task-pack boot)`,
-            `declare the marker, the matching \`skill=${STANDALONE_PACK_SKILL}\` closure, the excluded core and the stop-and-handoff, or name mstar-harness-core first`,
-          ),
-        );
-      }
-      if (EXCLUDED_SKILL_NAME_RE.test(section.replace(STANDALONE_PACK_EXCLUDED_LIST_RE, ""))) {
-        violations.push(
-          violation(
-            "medium",
-            "roles.loadorder.standalone.contradiction",
-            `skill "${name}" declares the stop-and-handoff but also names an excluded skill outside the \`excluded=\` list \u2014 an in-pack escalation load contradicts the handoff (entry contract \u00a7 Standalone task-pack boot)`,
-            "state the handoff only; the pack never loads the excluded skills in-pack",
+            "roles.loadorder.core.missing",
+            `skill "${name}" Load Order section does not declare mstar-harness-core as its first dependency (mstar-harness-core load contract: exceptions are the mstar-roles hub bootstrap and the exact standalone mstar-coding-behavior, mstar-doc-corpus, mstar-solution-options and mstar-feedback)`,
+            "name mstar-harness-core first in the Load Order section",
           ),
         );
       }
       continue;
     }
-    if (!section.includes("mstar-harness-core")) {
+    if (!isRegistered && !packShape) continue;
+    if (!isRegistered) {
       violations.push(
         violation(
           "medium",
-          "roles.loadorder.core.missing",
-          `skill "${name}" Load Order section does not declare mstar-harness-core as its first dependency (mstar-harness-core load contract: exceptions are the mstar-roles hub bootstrap and the exact standalone mstar-coding-behavior, mstar-doc-corpus, mstar-solution-options and mstar-feedback)`,
-          "name mstar-harness-core first in the Load Order section",
+          "roles.loadorder.standalone.unregistered",
+          `skill "${name}" declares the standalone task pack, but the entry inventory registers no such pack (mstar-harness-core load contract; entry contract \u00a7 Entry inventory)`,
+          `name mstar-harness-core first like every other topic; a new standalone pack is registered in the entry inventory and this lint together`,
+        ),
+      );
+      continue;
+    }
+    const gaps = [
+      ...(lowerSection.includes(STANDALONE_PACK_MARKER) ? [] : ["the explicit `standalone task pack` marker"]),
+      ...(hasSelfNamingClosure(section, name) ? [] : [`the matching \`skill=${name}\` closure target`]),
+      ...(STANDALONE_PACK_EXCLUDED_CORE_RE.test(section)
+        ? []
+        : ["`excluded=mstar-harness-core` in the Closure contract"]),
+      ...(lowerSection.includes(STANDALONE_PACK_HANDOFF) ? [] : ["an explicit `stop and hand off` declaration"]),
+    ];
+    if (gaps.length > 0) {
+      violations.push(
+        violation(
+          "medium",
+          "roles.loadorder.standalone.missing",
+          `skill "${name}" declares the standalone task pack but its Load Order section is missing: ${gaps.join(
+            "; ",
+          )} (mstar-harness-core load contract; entry contract \u00a7 Standalone task-pack boot)`,
+          `declare the marker, the matching \`skill=${name}\` closure, the excluded core and the stop-and-handoff, or name mstar-harness-core first`,
+        ),
+      );
+    }
+    if (EXCLUDED_SKILL_NAME_RE.test(section.replace(STANDALONE_PACK_EXCLUDED_LIST_RE, ""))) {
+      violations.push(
+        violation(
+          "medium",
+          "roles.loadorder.standalone.contradiction",
+          `skill "${name}" declares the stop-and-handoff but also names an excluded skill outside the \`excluded=\` list \u2014 an in-pack escalation load contradicts the handoff (entry contract \u00a7 Standalone task-pack boot)`,
+          "state the handoff only; the pack never loads the excluded skills in-pack",
         ),
       );
     }

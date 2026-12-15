@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, InMemoryTransport, type CallToolResult } from "@modelcontextprotocol/client";
 import { McpServer } from "@modelcontextprotocol/server";
-import { getCommandDefinitions, getCommandSchemas, isCliOnlyCommand, type CommandDefinition, type CommandEnvelope, type InvocationContext } from "@mstar-harness/commands";
+import { getCommandDefinitions, getCommandSchemas, isCliOnlyCommand, type CommandDefinition, type CommandEnvelope, type InvocationContext, type ToolProfile } from "@mstar-harness/commands";
+import { selectToolProfile } from "@mstar-harness/commands/lazy";
 import { cliOnlyFoldMember, publishedFoldMember, registerMcpCommands, type McpConnectionBasis, type ResolveContext } from "../src/mcp/register";
 import { inputFields } from "../src/schema-branches";
 import { FAMILY_PURPOSE, actionOf, familyOf, familyToolName, foldFamilyTools, publishedTriple } from "../src/mcp/fold";
@@ -58,6 +59,7 @@ async function withClient(
   run: (client: Client, tools: readonly PublishedTool[]) => Promise<void>,
   selected: readonly CommandDefinition[] = definitions,
   connection: Readonly<{ pinned: boolean; callerIdentity: boolean }> = { pinned: true, callerIdentity: true },
+  profile: ToolProfile = "full",
 ): Promise<void> {
   const cwd = mkdtempSync(join(tmpdir(), "mstar-mcp-fold-"));
   const server = new McpServer({ name: "fold-test-server", version: "1.0.0" });
@@ -74,7 +76,10 @@ async function withClient(
     callerIdentity: connection.callerIdentity,
   });
   try {
-    registerMcpCommands(server, selected, resolver);
+    // see packages/cli/test/mcp-transport.test.ts — that suite owns the
+    // per-profile inventory itself; this one opts into `full` to measure what
+    // the fold publishes.
+    registerMcpCommands(server, selectToolProfile(selected, profile).published, resolver);
     await server.connect(serverEnd);
     await client.connect(clientEnd);
     const { tools } = await client.listTools();

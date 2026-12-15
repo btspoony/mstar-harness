@@ -114,9 +114,23 @@ test("mcp is a top-level CLI command and documents its stdio server purpose", as
   expect(result.stdout).not.toContain("--harness <path>");
   expect(result.stdout).not.toContain("MSTAR_HARNESS_DIR");
   expect(result.stdout).toContain("--workspace <path>");
+  // see packages/commands/src/tool-profiles.ts (TOOL_PROFILES) — the tool
+  // profile is a launch fact: the default runtime surface and the full
+  // inventory that recovers a withheld action.
+  expect(result.stdout).toContain("--profile <profile>");
+  expect(result.stdout).toContain("runtime");
   // The shared connection has no identity channel: the retired flag must not
   // be advertised anywhere.
   expect(result.stdout).not.toContain("--identity-env");
+});
+
+test("mcp refuses an unknown tool profile by name, before serving", async () => {
+  // see packages/commands/src/tool-profiles.ts (TOOL_PROFILES) — an unknown
+  // value would publish a surface the launcher never asked for, so the refusal
+  // names both supported profiles instead of defaulting.
+  const result = await run(["mcp", "--profile", "bogus"], undefined, true);
+  expect(result.status).toBe(2);
+  expect(result.stdout).toContain("--profile must be one of runtime, full");
 });
 
 /**
@@ -1397,6 +1411,21 @@ describe("opencode adapter — generation selection", () => {
     expect(server.command).toContain(`@mstar-harness/cli@${pluginVersion}`);
     expect(server.enabled).toBe(false);
   });
+
+  // see packages/cli/src/adapters/opencode.ts (pinServer) — the managed writers
+  // only own the version spec and the `mcp` subcommand: a `--profile full` tail
+  // an operator added is the same keep-tail rule the plugin applies.
+  test.each([["--profile", "full"], ["--profile=full"]])(
+    "init keeps an existing launcher tail (%s) under both generations",
+    async (...tail: string[]) => {
+      for (const generation of ["v1", "v2"] as const) {
+        const server = { type: "local", command: ["npx", "-y", "@mstar-harness/cli@0.0.0", "mcp", ...tail] };
+        const rows = { "morning-star": server };
+        const written = await mutate({ mcp: generation === "v1" ? rows : { servers: rows } }, {}, { generation });
+        expect(server.command).toEqual(["npx", "-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp", ...tail]);
+      }
+    },
+  );
 
   test("the seeded MCP server command is a copy: mutating a written entry leaves later writes intact", async () => {
     const readSeededCommand = async (): Promise<unknown> => {

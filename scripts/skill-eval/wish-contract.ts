@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseClosure } from "@mstar-harness/engine/lint";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -9,6 +10,7 @@ export const WISH_CMD_REF_REL = "references/command-entries/amazing-wish.md";
 export const WISH_PROMPT_REF_REL = "references/wish-prompt.md";
 const SKILLS_DIR = join(REPO_ROOT, "skills");
 
+/** see skills/mstar-harness-core/references/entry-contract.md — the excluded set every standalone pack declares. */
 const WISH_EXCLUDED_SKILLS = ["mstar-harness-core", "mstar-roles", "mstar-host"] as const;
 export const WISH_TOKENS = ["empty", "constrained", "past-read-only", "user-requested-reusable-prompt", "cross-product-comparison"] as const;
 
@@ -74,110 +76,31 @@ export function wishContractPathFromRoot(root: string, relPath: string): string 
   return wishContractPath(root, relPath);
 }
 
+/**
+ * The wish pack's closure reading — the engine's one closure parser, adapted
+ * to this pack's model (a pack-specific grammar would be a second parser).
+ * see packages/engine/src/domains/lint/task-packs.ts `parseClosure`
+ */
 function parseClosureContract(text: string, owner: string): { contract: WishContract | null; violations: WishViolation[] } {
-  const violations: WishViolation[] = [];
-  const lines = text
-    .split(/\r?\n/)
-    .map((line) => line.replace(/^-\s+/, "").replace(/`/g, "").trim())
-    .filter((line) => line.startsWith("Closure:"));
-  if (lines.length !== 1) {
-    violations.push({
-      code: lines.length === 0 ? "wish.contract.missing" : "wish.contract.duplicate",
-      message: `${owner}: expected exactly one Closure line`,
-    });
-    return { contract: null, violations };
-  }
-  const segments = lines[0]
-    .slice("Closure:".length)
-    .split(";")
-    .map((segment) => segment.trim())
-    .filter(Boolean);
-  if (!(segments[0] ?? "").startsWith("skill=")) {
-    violations.push({ code: "wish.contract.malformed", message: `${owner}: Closure must open with skill=` });
-    return { contract: null, violations };
-  }
-  let skill = "";
-  let unconditional: string[] = [];
-  const references: WishReference[] = [];
-  const excluded: string[] = [];
+  const parsed = parseClosure(text, owner);
+  const violations: WishViolation[] = parsed.violations.map((row) => ({ code: row.code, message: row.message }));
+  if (parsed.closure === null) return { contract: null, violations };
+  const { skill, unconditional, excluded, references, memory } = parsed.closure;
+  if (memory) violations.push({ code: "wish.contract.malformed", message: `${owner}: memory= is not a read-only pack segment` });
   const seenTokens = new Map<string, string>();
-  for (const segment of segments) {
-    const separator = segment.indexOf("=");
-    if (separator === -1) {
-      violations.push({ code: "wish.contract.malformed", message: `${owner}: "${segment}"` });
-      continue;
-    }
-    const key = segment.slice(0, separator).trim();
-    const value = segment.slice(separator + 1);
-    if (key === "skill") {
-      if (skill !== "") {
-        violations.push({ code: "wish.contract.duplicate", message: `${owner}: duplicate skill=` });
-        continue;
-      }
-      skill = value.trim();
-      if (!/^[a-z0-9-]+$/.test(skill)) {
-        violations.push({ code: "wish.contract.malformed", message: `${owner}: skill "${skill}"` });
-      }
-      continue;
-    }
-    if (key === "unconditional") {
-      if (unconditional.length > 0) {
-        violations.push({ code: "wish.contract.duplicate", message: `${owner}: duplicate unconditional=` });
-        continue;
-      }
-      unconditional = value
-        .split("+")
-        .map((path) => path.trim())
-        .filter(Boolean);
-      if (unconditional.length === 0) {
-        violations.push({ code: "wish.contract.malformed", message: `${owner}: empty unconditional set` });
-      }
-      continue;
-    }
-    if (key === "excluded") {
-      const names = value
-        .split("+")
-        .map((name) => name.trim())
-        .filter(Boolean);
-      if (names.length === 0) {
-        violations.push({ code: "wish.contract.malformed", message: `${owner}: empty excluded set` });
-      }
-      for (const name of names) {
-        if (!(WISH_EXCLUDED_SKILLS as readonly string[]).includes(name)) {
-          violations.push({ code: "wish.contract.excluded-unknown", message: `${owner}: ${name}` });
-        }
-        if (excluded.includes(name)) {
-          violations.push({ code: "wish.contract.duplicate", message: `${owner}: excluded ${name}` });
-        }
-        excluded.push(name);
-      }
-      continue;
-    }
-    const tokens = value
-      .split("+")
-      .map((token) => token.trim())
-      .filter(Boolean);
-    if (key === "" || tokens.length === 0) {
-      violations.push({ code: "wish.contract.empty-tokens", message: `${owner}: ${key}` });
-      continue;
-    }
-    for (const token of tokens) {
+  for (const reference of references) {
+    for (const token of reference.tokens) {
       if (!(WISH_TOKENS as readonly string[]).includes(token)) {
         violations.push({ code: "wish.contract.unknown-token", message: `${owner}: ${token}` });
       }
       const other = seenTokens.get(token);
       if (other !== undefined) {
-        violations.push({ code: "wish.contract.token-collision", message: `${owner}: ${token} on ${other} and ${key}` });
+        violations.push({ code: "wish.contract.token-collision", message: `${owner}: ${token} on ${other} and ${reference.path}` });
       }
-      seenTokens.set(token, key);
+      seenTokens.set(token, reference.path);
     }
-    references.push({ path: key, tokens });
   }
-  if (skill === "") {
-    violations.push({ code: "wish.contract.skill", message: `${owner}: no skill=<name> target` });
-    return { contract: null, violations };
-  }
-  return { contract: { skill, unconditional, excluded, references }, violations };
+  return { contract: { skill, unconditional: unconditional === "" ? [] : [unconditional], excluded, references }, violations };
 }
 
 function outsideContractViolations(text: string, owner: string): WishViolation[] {

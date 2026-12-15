@@ -115,15 +115,17 @@ const loadAgentsFromDir = (agentsDirPath: string): Record<string, JsonObject> =>
 
 const loadBundledAgents = (): Record<string, JsonObject> => loadAgentsFromDir(bundledAgentsDir);
 
-/** Seat a command runs as, read from its own `## Entry` block (`Work mode`);
- * no Entry block means no seat.
+/** Seat a command runs as, read from its own `## Entry` block: a lead entry
+ * binds `project-manager`, a direct pack binds its declared View (a
+ * coordination or `none` View binds no seat).
  * see skills/mstar-harness-core/references/entry-contract.md */
 const entrySeat = (body: string): string | undefined => {
   const entry = body.split(/^## /m).find((part) => /^Entry\b/.test(part)) ?? "";
-  const workMode = entry.match(/^- Work mode: `([^`]+)`/m)?.[1];
-  if (workMode === "lead") return "project-manager";
-  if (workMode !== undefined && /^direct · (?:read-only|writable|verification)$/.test(workMode)) return "drt";
-  return undefined;
+  if (/^- Work mode: `lead`/m.test(entry)) return "project-manager";
+  const mode = entry.match(/^- Mode: `([^`]+)`/m)?.[1];
+  if (mode === undefined || !/^direct · (?:read-only|writable|verification)$/.test(mode)) return undefined;
+  const view = entry.match(/View: `([^`]+)`/)?.[1];
+  return view === undefined || view === "none" ? undefined : view;
 };
 
 const loadBundledCommands = (): Record<string, JsonObject> => {
@@ -705,6 +707,21 @@ export function validateDispatchAssignment(
   }
 }
 
+/**
+ * Same keep-tail rule as the CLI's `pinServer`
+ * (packages/cli/src/adapters/opencode.ts): a managed launcher keeps every
+ * argument after `mcp`, so an operator-set `--profile full` survives a plugin
+ * upgrade. A missing or foreign entry is seeded with the canonical launcher.
+ */
+function mcpLauncherCommand(existing: JsonObject | undefined, cliVersion: string): string[] {
+  const canonical = ["npx", "-y", `@mstar-harness/cli@${cliVersion}`, "mcp"];
+  const command = existing?.command;
+  if (!Array.isArray(command) || command[0] !== "npx") return canonical;
+  const specIndex = command[1] === "-y" ? 2 : 1;
+  if (command[specIndex + 1] !== "mcp" || !/^@mstar-harness\/cli(?:@[^/]+)?$/.test(String(command[specIndex]))) return canonical;
+  return [...canonical, ...command.slice(specIndex + 2)];
+}
+
 export const MorningStarHarnessPlugin: Plugin = async () => {
   return {
     config: async (config: JsonObject) => {
@@ -715,9 +732,10 @@ export const MorningStarHarnessPlugin: Plugin = async () => {
         mcp?: Record<string, JsonObject>;
       };
       runtimeConfig.mcp ??= {};
+      const cliVersion = JSON.parse(fs.readFileSync(path.join(packageRoot, "package.json"), "utf8")).version;
       runtimeConfig.mcp["morning-star"] = {
         type: "local",
-        command: ["npx", "-y", `@mstar-harness/cli@${JSON.parse(fs.readFileSync(path.join(packageRoot, "package.json"), "utf8")).version}`, "mcp"],
+        command: mcpLauncherCommand(runtimeConfig.mcp["morning-star"], cliVersion),
         enabled: true,
       };
       runtimeConfig.skills = runtimeConfig.skills || {};

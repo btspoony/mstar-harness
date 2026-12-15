@@ -22,6 +22,16 @@ export * from "./effects/process.js";
 export * from "./dashboard-start.js";
 export { getCommandSchemas, getPayloadSchema } from "./families/schema.js";
 export type { CommandSchemaDescriptor, PayloadSchemaQuery } from "./families/schema.js";
+export {
+  DEFAULT_TOOL_PROFILE,
+  MAINTENANCE_TOOL_PROFILE,
+  RUNTIME_TOOL_PROFILE,
+  TOOL_PROFILES,
+  isToolProfile,
+  selectToolProfile,
+  toolProfileOf,
+} from "./tool-profiles.js";
+export type { ToolProfile } from "./tool-profiles.js";
 
 import type { CommandDefinition } from "./types.js";
 import { wrapCommandNavigation } from "./navigation-coverage.js";

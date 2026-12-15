@@ -11,7 +11,7 @@ description: "Use when a product, feature or goal needs a deliberately delusiona
 
 ## Load Order
 
-- Standalone task pack: core excluded, not a precondition. Lifecycle, authorization, role or host needs are an escalation — stop and hand off to the lead entry.
+- Standalone task pack: read-only; core excluded, not a precondition. Lifecycle, authorization, role or host needs are an escalation — stop and hand off to the lead entry.
 - Closure: `skill=mstar-wish; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host; references/command-entries/amazing-wish.md=empty+constrained+past-read-only; references/wish-prompt.md=user-requested-reusable-prompt+cross-product-comparison`
 
 ## Workflow
