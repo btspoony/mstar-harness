@@ -1,6 +1,6 @@
 ---
 name: pm
-description: "PM entry: force `project-manager` orchestration when the user invokes `/pm` or this skill. Bounded direct work belongs to the `drt` skill, not here."
+description: "PM entry: force `project-manager` orchestration for one plan or hotfix when the user invokes this skill (`pm`). Iteration or multi-plan scope stops and names the `pm-iteration` skill; bounded direct work belongs to the `drt` skill."
 ---
 
 # PM (entry shim)
@@ -22,13 +22,13 @@ The `## Entry` Boot chain is authoritative; contract fields and exit semantics �
 
 ## Workflow
 
-Entry spelling differs per host; the **active `mstar-host` reference** (detect → `mstar-host` → its resolved reference) owns it — command form, skill invocation form, session auto-load behaviour, iteration command names and the Plan-mode bridge.
+Entry spelling differs per host; the **active `mstar-host` reference** (detect → `mstar-host` → its resolved reference) owns it — skill invocation form, session auto-load behaviour and the Plan-mode bridge. Both `pm` and `pm-iteration` are skill entries, never slash commands.
 
 | Entry surface | Use |
 |------|-----|
-| Host ships a **`/pm`** command or exposes this **`pm`** skill | → **`project-manager`** for the session (single-plan, hotfix, QC waves, dispatch) |
-| Host with no command entry | Same route via `mstar-roles` → `mstar-roles/references/project-manager.md` |
-| Formal iteration (host **`commands/`** where shipped) | iteration lifecycle and delivery-chain sequencing by the host commands — ordinary per-plan PM still works without one; semantics → **`mstar-iteration`** |
+| Host exposes this **`pm`** skill | → **`project-manager`** for the session (single-plan, hotfix, QC waves, dispatch) |
+| Host with no skill entry | Same route via `mstar-roles` → `mstar-roles/references/project-manager.md` |
+| Iteration or multi-plan lifecycle request | Stop and name the **`pm-iteration`** skill — never silently enter Phase 1; semantics → **`mstar-iteration`** |
 
 **Direct work is not PM work.** The `/amazing-*` and `/codebase-*` commands and the `drt` skill run their own View under the entry contract; PM neither owns their exit nor dispatches for them.
 
@@ -36,7 +36,7 @@ Entry spelling differs per host; the **active `mstar-host` reference** (detect �
 
 1. **Delegate** — PM does not implement, author tests, execute QC or perform ops in-thread; only the narrow acceptance-check exception applies (`mstar-roles/references/project-manager/acceptance.md`).
 2. **Dispatch** — when host has invoke/Task tools: **1 Assignment ⇒ 1 invoke** (`mstar-dispatch-gates`). Markdown alone is not dispatch.
-3. **SSOT** — iteration lifecycle → **`mstar-iteration`**; host Plan mode → the active host reference's plan-mode bridge (nested under `mstar-host`).
+3. **SSOT** — iteration lifecycle → **`mstar-iteration`** (entry → `pm-iteration`); host Plan mode → the active host reference's plan-mode bridge (nested under `mstar-host`).
 4. **Autonomous Execute push** — continuously dispatch implementation and independent QC, perform evidence-backed PM Acceptance, then advance Done/delivery through merge-ready; block only on genuine conflicts or missing prerequisites → **`mstar-iteration` §2.6**.
 
 Conflict priority → **`mstar-harness-core` § 信息源优先级** (Information priority); this file keeps no local ladder.

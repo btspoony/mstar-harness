@@ -39,7 +39,7 @@ const plugin = pluginModule.default;
 if (plugin?.id !== "morning-star-harness") throw new Error("installed entry plugin id must be morning-star-harness");
 if (typeof plugin.effect !== "function") throw new Error("installed entry is missing the Effect lifecycle function");
 requireFile("harness-agents/project-manager.md", "agent asset");
-requireFile("harness-commands/iteration-start.md", "command asset");
+requireFile("harness-commands/amazing-audit.md", "command asset");
 requireFile("harness-skills/mstar-roles/SKILL.md", "skill asset");
 requireFile("harness-skills/mstar-roles/references/project-manager.md", "nested reference asset");
 requireFile("AGENTS.md", "bootstrap asset");

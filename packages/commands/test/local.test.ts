@@ -80,8 +80,8 @@ function writeOmpPluginTree(
   options: { identityExtension?: boolean; registerIdentityExtension?: boolean } = {},
 ): void {
   writeJson(root, "plugin.json", { name: "@mstar-harness/omp" });
-  for (const skill of ["mstar-host", "mstar-harness-core", "pm", "drt"]) writeText(root, `skills/${skill}/SKILL.md`, "synthetic skill");
-  for (const command of ["iteration-start", "iteration-drive", "iteration-loop", "amazing-audit", "codebase-comment-cleanup"]) writeText(root, `commands/${command}.md`, "synthetic command");
+  for (const skill of ["mstar-host", "mstar-harness-core", "pm", "pm-iteration", "drt"]) writeText(root, `skills/${skill}/SKILL.md`, "synthetic skill");
+  for (const command of ["amazing-audit", "codebase-comment-cleanup"]) writeText(root, `commands/${command}.md`, "synthetic command");
   writeText(root, "skills/mstar-host/references/host-quirks.md", "synthetic host reference");
   if (options.identityExtension !== false) writeText(root, "extensions/mcp-identity.js", "synthetic identity extension");
   writeJson(root, "package.json", { omp: { extensions: options.registerIdentityExtension === false ? [] : ["./extensions/mcp-identity.js"] } });

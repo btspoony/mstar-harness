@@ -112,16 +112,7 @@ const alreadyInjected = (command: string, name: string, expectedValue?: string):
   }
 };
 
-/**
- * Route families read from the host's own `InputEvent`. The two iteration
- * commands are the two arming entry forms. Anything else (natural language,
- * skill loading, RPC/extension input) carries no route and is labelled
- * `skill-start` for E1's frozen `entry` field. The route can only *refuse* or
- * *label* — it never authorizes: authorization is the host/engine derivation
- * below.
- */
-const ITERATION_START_RE = /^\/iteration-start(?:[\s]|$)/;
-const ITERATION_LOOP_RE = /^\/iteration-loop(?:[\s]|$)/;
+const PM_ITERATION_RE = /^\/skill:pm-iteration(?:[\s]|$)/;
 
 /** Non-pending states: a binding in one of these is never re-armed or retried. */
 export type HandoffTerminalState = "handed_off" | "cancelled" | "failed" | "uncertain";
@@ -335,8 +326,7 @@ type RouteObservation = Readonly<{ kind: RouteKind; text: string }>;
 /** Route family of one host-observed input, or `null` when it carries no route. */
 function routeOf(text: string): RouteKind | null {
   const trimmed = text.trim();
-  if (ITERATION_START_RE.test(trimmed)) return "iteration-start";
-  if (ITERATION_LOOP_RE.test(trimmed)) return "iteration-loop";
+  if (PM_ITERATION_RE.test(trimmed)) return "pm-iteration";
   return null;
 }
 
@@ -1315,9 +1305,6 @@ export default function modelHandoff(pi: ExtensionAPI): void {
   });
   /* ------------------------------------------------------------ events --- */
 
-  // The host's own input event is the only source of the entry route: it is
-  // observed here and can only refuse (`/iteration-drive …`) or label the frozen
-  // E1 `entry` field. It never authorizes anything.
   pi.on("input", (event, ctx) => {
     const text = typeof event.text === "string" ? event.text : "";
     const kind = routeOf(text);

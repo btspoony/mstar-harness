@@ -83,7 +83,7 @@ function isDirectory(path: string): boolean {
 
 /* ------------------------------------------------------------------ E1 ---- */
 
-export type HandoffEntry = "iteration-start" | "iteration-loop" | "skill-start";
+export type HandoffEntry = "pm-iteration" | "skill-start";
 
 export type HandoffBindingInput = Readonly<{
   workflowId: string;
@@ -124,7 +124,7 @@ export type HandoffBindingResult =
   | { ok: true; binding: HandoffBinding }
   | { ok: false; code: HandoffRefusalCode; message: string };
 
-const HANDOFF_ENTRIES: readonly HandoffEntry[] = ["iteration-start", "iteration-loop", "skill-start"];
+const HANDOFF_ENTRIES: readonly HandoffEntry[] = ["pm-iteration", "skill-start"];
 
 function bindingRefusal(code: HandoffRefusalCode, message: string): HandoffBindingResult {
   return { ok: false, code, message };

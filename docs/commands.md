@@ -1,6 +1,6 @@
 # Command reference
 
-The slash commands this repository ships live in [`commands/`](../commands). This page indexes all eleven: the work mode and view each one runs, what it does, the argument form it accepts, which sibling to reach for, and the skill that owns its semantics.
+The slash commands this repository ships live in [`commands/`](../commands). This page indexes all eight direct commands: the work mode and view each one runs, what it does, the argument form it accepts, which sibling to reach for, and the skill that owns its semantics. Iteration work is reached through the `pm-iteration` skill entry and single-plan/hotfix work through `pm`; the former `/iteration-*` commands are retired with no alias.
 
 Two boundaries hold across the page. Every command is a **user entry point** — none of them is a subagent target, and a leaf executor that receives one refuses it on role grounds. And this page is a **router, not a second protocol home**: the mode contract is **`mstar-harness-core`** → `references/entry-contract.md`, every behavioural rule stays with its owning skill, while the `mstar-harness` binary reference — the `plan` verbs, flags and exit codes — stays with the **`mstar-use-cli`** skill, and install / `init` / `doctor` with [`INSTALL.md`](../INSTALL.md).
 
@@ -8,12 +8,12 @@ Two boundaries hold across the page. Every command is a **user entry point** —
 
 Every entry declares one of two modes (`mstar-harness-core` → `references/entry-contract.md` is the SSOT):
 
-- **`lead`** — `project-manager` owns orchestration: the state machine, QC, PM Acceptance, the delivery chain and Done. The three `/iteration-*` commands are the lead command entries; the `pm` skill entry is the plain single-plan/hotfix route.
+- **`lead`** — `project-manager` owns orchestration: the state machine, QC, PM Acceptance, the delivery chain and Done. No slash command is a lead entry: the `pm` skill entry is the plain single-plan/hotfix route, and `pm-iteration` is the iteration entry (interactive Phase 1 by default, resume of a locked iteration, or autonomous with explicit opt-in or a scale). It does not launch a per-row PM.
 - **`direct`** — no orchestrator: one View completes one bounded unit and stops. `read-only` writes no tracked file and no store row, so the report is the deliverable; `writable` writes tracked files inside the declared scope only, publishing an AC list before the first edit and an `AC | Evidence | Result` table at the end; `verification` runs only explicitly authorized environment checks and delivers their evidence report; `coordination` relays one bounded message with no View, tracked write or lifecycle row and delivers a communication report.
 
 A direct command never becomes a coordinator and dispatches no second role seat beyond a read-only `scout` / `explore` fan-out under an explicit delegation grant. When a request needs multi-plan or iteration work, the delivery chain, merge authorization or independent multi-seat review, the direct entry stops and names the lead entry to use instead.
 
-The routed direct **skill** entry is `drt`: skill-form only, with no slash command of its own — a skill-invoking host loads it as a skill (e.g. `/skill:drt`), and it selects its own closure from the role capability declarations at run time. A registered standalone task pack (`/amazing-wish`, `/amazing-audit`, `/amazing-test-audit`, `/amazing-pr-review`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve`, `orche`) never passes through that loader: it boots only the bounded closure its own card declares (`mstar-harness-core` → `references/entry-contract.md` § Standalone task-pack boot). `drt` routes by explicit binding first, then request shape, and runs under the same direct contract. Naming: `amazing-*` is a direct command without repository writes (read-only or verification), `codebase-*` is a direct command with repository writes, and `iteration-*` is the lead iteration lifecycle. `pm`, `drt` and `orche` are skill entries; `orche-with-wish` is an on-demand Wish-to-PM handoff skill rather than a command.
+The routed direct **skill** entry is `drt`: skill-form only, with no slash command of its own — a skill-invoking host loads it as a skill (e.g. `/skill:drt`), and it selects its own closure from the role capability declarations at run time. A registered standalone task pack (`/amazing-wish`, `/amazing-audit`, `/amazing-test-audit`, `/amazing-pr-review`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve`, `orche`) never passes through that loader: it boots only the bounded closure its own card declares (`mstar-harness-core` → `references/entry-contract.md` § Standalone task-pack boot). `drt` routes by explicit binding first, then request shape, and runs under the same direct contract. Naming: `amazing-*` is a direct command without repository writes (read-only or verification), `codebase-*` is a direct command with repository writes, and `iteration-*` is retired without alias (iteration work → the `pm-iteration` skill). `pm`, `drt` and `orche` are skill entries; `orche-with-wish` is an on-demand Wish-to-PM handoff skill rather than a command.
 
 ## Store CLI: bootstrap, collaboration upgrade, backup and recovery
 
@@ -37,50 +37,6 @@ For an earlier generation such as a schema-18 combined store the compatible rele
 
 Exact flags, schema and exit codes are owned by the current command help (`mstar schema --command store.<verb>`) and the `mstar-use-cli` skill.
 
-| Command | Work mode | View | Purpose | Owning skill |
-|---------|-----------|------|---------|--------------|
-| [`/iteration-start`](#iteration-start) | `lead` | `project-manager` | Start an iteration: interactive direction lock, then the full lifecycle | `mstar-iteration` |
-| [`/iteration-drive`](#iteration-drive) | `lead` | `project-manager` | Drive/resume the selected locked iteration with one primary coordinator | `mstar-iteration` |
-| [`/iteration-loop`](#iteration-loop) | `lead` | `project-manager` | The same lifecycle end to end, autonomous lock, minimal human intervention | `mstar-iteration` |
-| [`/amazing-audit`](#amazing-audit) | `direct · read-only` | `code-reviewer` | Read-only survey of a codebase → a prioritized review report | `mstar-audit` |
-| [`/amazing-wish`](#amazing-wish) | `direct · read-only` | `none` | Delusional-first product wish: three approaches, an order-of-magnitude target and the cheapest falsifying experiment | `mstar-wish` |
-| [`/amazing-test-audit`](#amazing-test-audit) | `direct · read-only` | `code-reviewer` | Read-only test-suite audit → findings to delete / repair / consolidate tests | `mstar-audit` (`tests` focus) |
-| [`/amazing-pr-review`](#amazing-pr-review) | `direct · read-only` | `code-reviewer` | Read-only pre-merge review of a PR / branch / diff → one verdict | `mstar-audit` (`pr` variant) |
-| [`/amazing-e2e-check`](#amazing-e2e-check) | `direct · verification` | `ops-engineer` | Explicitly requested E2E / browser / device / deployment verification | `mstar-e2e` |
-| [`/codebase-comment-cleanup`](#codebase-comment-cleanup) | `direct · writable` | `fullstack-dev` | Triage every code comment into delete / ADR / issue / keep-with-shape, ratcheted per PR | `mstar-coding-behavior` |
-| [`/codebase-arch-governance`](#codebase-arch-governance) | `direct · writable` | `fullstack-dev` | Converge a codebase toward its ideal shape in closed, verified batches | `mstar-coding-behavior` |
-| [`/codebase-skills-improve`](#codebase-skills-improve) | `direct · writable` | `prompt-engineer` | Audit agent-facing text and lift each requirement to its strongest carrier | `mstar-skill-authoring` |
-
-iteration-start locks interactively, iteration-drive resumes an already locked iteration, and iteration-loop runs the whole lifecycle autonomously. None launches a per-row PM.
-
-## /iteration-start
-
-```text
-/iteration-start [direction] [pause]
-```
-
-**Purpose** — Phase 1 of an iteration: research, interactive direction lock with `grill-me`, compass and plans, the Review & Edit chain, PM lock, registration (`branch.base` / `branch.target`) and its detached delivery worktree — then auto-continue into execute, close and the delivery chain.
-
-**When** — you are starting a new iteration and want to converge on its direction with the PM. `pause` stops after Phase 1 (lock + recorded detached delivery worktree) so you can inspect the artifacts and continue later with `/iteration-drive`; `/iteration-loop` is the same lifecycle with an autonomous lock instead.
-
-**Args** — `direction` is a free-text hint that narrows the candidate scope and seeds `grill-me`; it is not a lock, and the lock stays interactive. A token that is exactly `pause` (case-insensitive) is the flag; the remaining tokens join into `direction`, so `/iteration-start pause` is a pause with an empty hint.
-
-**Hosts** — Cursor Plan mode takes the alternate Phase 1 path (empty CreatePlan scaffold → feedback loop → deferred grill) instead of the plain path; every other host runs the plain path. It is the only command that reads the bundled, non-`mstar-*` `skills/grill-me/` skill.
-
-**Defined in** — [`commands/iteration-start.md`](../commands/iteration-start.md); semantics → `mstar-iteration` (`references/phase-1-prepare.md` for Phase 1 detail, `references/command-shared-invariants.md` for the shared invariants from execute through delivery); host dispatch → `mstar-host`.
-
-## /iteration-drive
-
-```text
-/iteration-drive
-```
-
-**Purpose** — drive the active iteration to completion: Autonomous Execute with layered PRs published and driven to merge-ready alongside it, then authorized and merged in stack order during execution or afterward → iteration-close → any nonempty close-delta layer → the whole-chain proof → Workflow Close Out. Done is Workflow Close Out complete (Terminal write → Unregister → Projection reconciliation → Cleanup handoff); neither an open PR, nor a merged PR, nor a merge-ready exit is Done by itself.
-
-**When/arguments** — resume or advance an already locked iteration, with no arguments. Reject every nonempty argument shape before boot; never reinterpret unsupported input as whole-iteration authorization. PM stays in the primary session; a leaf receiving this command refuses it.
-
-**Defined in** — [`commands/iteration-drive.md`](../commands/iteration-drive.md); phase route and transition gates → `mstar-iteration` (`references/phase-2-worktree-lease.md`, `references/phase-3-iteration-close.md`, `mstar-roles/references/project-manager/pr-delivery.md`, `mstar-roles/references/project-manager/workflow-close.md`); helper-skill discovery → `references/pr-helper-discovery.md`.
-
 ### Direct row operations
 
 The primary coordinator uses ordinary `show`, revisable `prepare`, `progress`, `issue-add`, `issue-close` and direct `complete`. Source facts live in row metadata. Acceptance uses `pm-acceptance`; a new row without recorded cleanup defaults to `allow-residual`. On reprepare, omitted `findingsCleanup` preserves the recorded value; an explicit value revises it. Valid facts/defaults need no ceremony. Active configuration remains revisable. Completion records the `acceptance: {gate, decision, report}` carrier, which requires `pm-acceptance`, `pass` and a real acceptance report; optional `acceptance-gate` is fixed-value, not a selector, and `qa_gate` remains only the stored prepare-configuration key. An active historical `mandatory` row recovers through same-row `plan prepare --acceptance-gate pm-acceptance`, then completion retry, preserving progress, issues, source metadata, unrelated rows and historical authorship. Leaf Assignments carry task scope/evidence, not coordinator authority.
@@ -97,21 +53,16 @@ Completion never performs Git merge or an ownership transfer. The coordinator ex
 
 Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fields/lifecycle → `mstar-artifacts`; exact flags/JSON/exit codes → `mstar-use-cli/references/plan-and-workflow.md`.
 
-## /iteration-loop
-
-```text
-/iteration-loop [direction] [scale]
-```
-
-**Purpose** — the whole lifecycle end to end with minimal human intervention: code-first research and an **autonomous** direction lock (no `grill-me`), then the same chain — execute with layered PRs (published and driven to merge-ready alongside it, then authorization and verified merge in stack order during execution or afterward) → iteration-close → any nonempty close-delta layer → whole-chain proof → Workflow Close Out. Done is Workflow Close Out complete (Terminal write → Unregister → Projection reconciliation → Cleanup handoff).
-
-**When** — unattended or cloud runs that should not wait on a direction dialogue. `/iteration-start` locks interactively and `/iteration-drive` resumes an already locked iteration.
-
-**Args** — `direction` is free text that constrains the lock; it may be empty. A trailing token of exactly `S` / `M` / `L` / `XL` (case-insensitive) is `scale`, and the remaining text joins into `direction`, so a lone scale token means an empty direction.
-
-**Scale** — budgets the iteration's **business** plans: `S` 1, `M` 2–3, `L` 3–4, `XL` more than 4. The budget rules — including what the budget does not count — live in `mstar-iteration`.
-
-**Defined in** — [`commands/iteration-loop.md`](../commands/iteration-loop.md); semantics → `mstar-iteration` (`references/phase-1-prepare.md` and `references/autonomous-direction-lock.md` for Phase 1; execute through Workflow Close Out are delegated to the `/iteration-drive` route) plus `references/command-shared-invariants.md`.
+| Command | Work mode | View | Purpose | Owning skill |
+|---------|-----------|------|---------|--------------|
+| [`/amazing-audit`](#amazing-audit) | `direct · read-only` | `code-reviewer` | Read-only survey of a codebase → a prioritized review report | `mstar-audit` |
+| [`/amazing-wish`](#amazing-wish) | `direct · read-only` | `none` | Delusional-first product wish: three approaches, an order-of-magnitude target and the cheapest falsifying experiment | `mstar-wish` |
+| [`/amazing-test-audit`](#amazing-test-audit) | `direct · read-only` | `code-reviewer` | Read-only test-suite audit → findings to delete / repair / consolidate tests | `mstar-audit` (`tests` focus) |
+| [`/amazing-pr-review`](#amazing-pr-review) | `direct · read-only` | `code-reviewer` | Read-only pre-merge review of a PR / branch / diff → one verdict | `mstar-audit` (`pr` variant) |
+| [`/amazing-e2e-check`](#amazing-e2e-check) | `direct · verification` | `ops-engineer` | Explicitly requested E2E / browser / device / deployment verification | `mstar-e2e` |
+| [`/codebase-comment-cleanup`](#codebase-comment-cleanup) | `direct · writable` | `fullstack-dev` | Triage every code comment into delete / ADR / issue / keep-with-shape, ratcheted per PR | `mstar-coding-behavior` |
+| [`/codebase-arch-governance`](#codebase-arch-governance) | `direct · writable` | `fullstack-dev` | Converge a codebase toward its ideal shape in closed, verified batches | `mstar-coding-behavior` |
+| [`/codebase-skills-improve`](#codebase-skills-improve) | `direct · writable` | `prompt-engineer` | Audit agent-facing text and lift each requirement to its strongest carrier | `mstar-skill-authoring` |
 
 ## /amazing-audit
 
@@ -121,7 +72,7 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 
 **Purpose** — a read-only survey of a codebase as a senior advisor, producing a prioritized, evidence-backed review report under the review tree (`{REVIEW_DIR}/<date>-codebase-<level>-<round>/`). No source edits, no workflow or plan write, no commits: the audit is advisory and its only deliverable is the report. Findings stay in the report — nothing is captured to the issue store unless the user separately asks.
 
-**When** — before `/iteration-start`, to discover what is worth doing; or standalone, to build a prioritized backlog. `/amazing-pr-review` reviews an existing change rather than surveying the codebase, `/amazing-test-audit` audits the test suite rather than the whole codebase, and `/amazing-e2e-check` verifies behaviour rather than reading code.
+**When** — before an iteration (`pm-iteration`), to discover what is worth doing; or standalone, to build a prioritized backlog. `/amazing-pr-review` reviews an existing change rather than surveying the codebase, `/amazing-test-audit` audits the test suite rather than the whole codebase, and `/amazing-e2e-check` verifies behaviour rather than reading code.
 
 **Args** — `quick` / `deep` set the effort level; an optional scope keyword narrows the pass (a category focus such as `bug`, `security`, `perf`, `tech-debt`, or the `branch` / `next` / `roadmap` scopes); the `simplify` variant runs a debt-focused deep pass over dead, duplicated, speculative and over-built surfaces. The `prompt` and `harness` scopes audit agent-visible text and runtime structure for target-model fit: assumptions, provenance, dated patterns, keep/measure decisions and a proposed change list, with no source edits or model calls.
 
@@ -215,11 +166,11 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 /amazing-pr-review [pr|branch|scope] [quick]
 ```
 
-**Purpose** — a read-only, evidence-first single-seat review of a PR / branch / diff. It returns findings, single-seat verdict evidence and an archived report; it never approves, requests changes, merges, edits source or posts a GitHub Review. State `single-seat direct review - not the tier's independent synthesis`; a request needing independent seats, synthesis or posting stops and names the lead route (`pm` or `/iteration-start`).
+**Purpose** — a read-only, evidence-first single-seat review of a PR / branch / diff. It returns findings, single-seat verdict evidence and an archived report; it never approves, requests changes, merges, edits source or posts a GitHub Review. State `single-seat direct review - not the tier's independent synthesis`; a request needing independent seats, synthesis or posting stops and names the lead route (`pm` or `pm-iteration`).
 
 **When** — assessing a change you did not author. Do not use it to self-check your own work.
 
-**Tiers** — `quick` is the direct single-seat path. `default` and `deep` require the lead pipeline; this direct entry stops and names `pm` or `/iteration-start` rather than claiming a tier verdict. Two tier tokens together hard-stop and ask the user. Lead-only tier contracts and wall-clock budgets live in `mstar-audit` → `references/pr-review.md`.
+**Tiers** — `quick` is the direct single-seat path. `default` and `deep` require the lead pipeline; this direct entry stops and names `pm` or `pm-iteration` rather than claiming a tier verdict. Two tier tokens together hard-stop and ask the user. Lead-only tier contracts and wall-clock budgets live in `mstar-audit` → `references/pr-review.md`.
 
 **Hosts** — the direct entry owns no seat dispatch. The lead-only `deep` tier uses dsh's native `workflow` tool; that pipeline is not the direct startup path.
 

@@ -24,7 +24,7 @@ Classify each doc → Keep / Update / Consolidate / Replace / Delete. Apply chan
 
 #### Phase 4: Verify document placement (no registration)
 
-1. Every kept/updated/consolidated/replaced document lives under the resolved `{KNOWLEDGE_DIR}` so `listDocuments` / `getDocument` discover it; its frontmatter `lifecycle` (`active` / `archived` / `superseded`) matches the verdict. A doc deleted outside the iteration-start §1.6 archive gate leaves git history as its record — there is no row that could dangle.
+1. Every kept/updated/consolidated/replaced document lives under the resolved `{KNOWLEDGE_DIR}` so `listDocuments` / `getDocument` discover it; its frontmatter `lifecycle` (`active` / `archived` / `superseded`) matches the verdict. A doc deleted outside the Phase 1 §1.6 archive gate leaves git history as its record — there is no row that could dangle.
 2. A document under the configured root whose frontmatter omits or misstates its lifecycle is a schema gap the validator reports; fix the document, do not create a registry. `{KNOWLEDGE_DIR}/README.md` tables are **not** maintained as a register — README is prose.
 3. Provenance and supersession are prose source references in the body. Snapshot `plans[].metadata.knowledge_refs` and root status knowledge metadata are migration-source read-only, not write targets.
 

@@ -48,7 +48,7 @@ Small, composable techniques for specific authoring problems; each maps onto one
 
 5. **Questions ≠ write authority** (serves P6) — interaction and calibration gates never change edit authority; only the evaluation does. In this harness: `grill-me` interviews without editing, and `mstar-sdd` keeps the per-task reviewer's report separate from the implementer's application.
 
-6. **Invocation boundary** (adjacent to P3) — declare expensive workflows user-invocable only; never put them in a skill load order. In this harness: the `/iteration-*` lifecycle lives in `commands/`; `mstar-harness-core` keeps command-layer references out of the `mstar-*` load matrix.
+6. **Invocation boundary** (adjacent to P3) — declare expensive workflows user-invocable only; never put them in a skill load order. In this harness: the iteration lifecycle is user-invocable only through the `pm-iteration` skill entry; `mstar-harness-core` keeps entry-layer references out of the `mstar-*` load matrix.
 
 ## Layout mapping (optional, this harness)
 

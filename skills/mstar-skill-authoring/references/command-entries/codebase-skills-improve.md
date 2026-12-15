@@ -6,7 +6,7 @@
 - Authority: agent-facing text edits inside the requested `path|subsystem`, plus the ADR that settles one decision; no issue capture, merge, plan file or workflow row.
 - Dry-run: `dry-run` publishes the claim inventory with carrier classes and gaps, writes no edit and claims no byte result.
 - Gate: publish the AC list before the first edit — every claim cited with `file:line`, every deletion carrying its replacement proof, every unvalidated candidate kept and reported, every gap named with its owning check.
-- Escalation: a pending decision, a product decision, or multi-plan work stops and hands off to the `pm` skill or `/iteration-start`.
+- Escalation: a pending decision, a product decision, or multi-plan work stops and hands off to the `pm` skill or the `pm-iteration` skill.
 - Exit: the scorecard row per file plus `AC | Evidence | Result`.
 - Constraints: never delete prose without an executable replacement, a validated canonical link or a no-op probe; never treat a passing static check as efficacy; recovery and safety text is not disposable; a settled durable decision moves to `{ADR_DIR}`; no plan file or workflow row is written.
 

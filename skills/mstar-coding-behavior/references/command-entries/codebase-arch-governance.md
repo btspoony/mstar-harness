@@ -6,7 +6,7 @@
 - Authority: one closed batch per round inside the requested `path|subsystem`; no merge, destructive migration, plan file or workflow row.
 - Dry-run: `dry-run` performs recon and returns the six inventories with the ranked candidates, writes nothing and claims no net-complexity figure.
 - Gate: publish the batch AC before the first edit — every live caller accounted for, replaced path absent, behaviour baseline observed, settled rule constrained or authorized residual recorded.
-- Escalation: a product or architecture decision, a destructive migration, or multi-plan work stops the round and hands off to the `pm` skill or `/iteration-start`.
+- Escalation: a product or architecture decision, a destructive migration, or multi-plan work stops the round and hands off to the `pm` skill or the `pm-iteration` skill.
 - Exit: `AC | Evidence | Result` table with each batch's move, removed path, caller churn, baseline, constraint and stop condition.
 - Constraints: no batch without a completed recon; a caller the batch cannot migrate rejects the move; never leave the old and new path both live; never widen one batch into a rewrite; a candidate without a behaviour baseline is skipped with its missing evidence named.
 

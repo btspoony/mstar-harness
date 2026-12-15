@@ -95,7 +95,7 @@ function isDirectMode(mode: string): boolean {
 
 /**
  * Parse the entry inventory table: `Entry | Mode | View | Closure`. An entry
- * cell may name several entries (`/iteration-start`, `/iteration-drive`) and
+ * cell may name several entries (`/amazing-audit`, `pm-iteration skill`) and
  * may carry the `(standalone pack)` qualifier; `drt skill` is skill form.
  */
 export function parseEntryInventory(text: string): { rows: EntryInventoryRow[]; violations: ValidationResult[] } {
@@ -362,7 +362,7 @@ type Pack = {
  *   grammar, the fixed excluded set, memory only for coordination, and every
  *   declared path inside its owning skill;
  * - `taskpack.card.constraint` \u2014 the card carries its Mode's critical tokens
- *   before its procedure and an escalation naming `pm` or `/iteration-start`;
+ *   before its procedure and an escalation naming `pm` or `pm-iteration`;
  * - `taskpack.budget.router|card|reference|files|bytes` \u2014 UTF-8 byte and file
  *   ceilings per closure;
  * - `taskpack.exception.source` \u2014 a `tracked exception` row names
@@ -678,12 +678,12 @@ export function lintTaskPacks(input: TaskPackInput): GateResult {
         }
       }
     }
-    if (!/\bpm\b|\/iteration-start/.test(preProcedureText)) {
+    if (!/\bpm\b|pm-iteration/.test(preProcedureText)) {
       violations.push(
         violation(
           "medium",
           "taskpack.card.constraint",
-          `${pack.card}: no escalation naming \`pm\` or \`/iteration-start\``,
+          `${pack.card}: no escalation naming \`pm\` or \`pm-iteration\``,
           "state the lead entry the pack hands off to",
         ),
       );

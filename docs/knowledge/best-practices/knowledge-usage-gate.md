@@ -14,7 +14,7 @@ tags:
   - pre-implement
 applies_when:
   - 任何 mstar 项目开始非平凡工作前
-  - iteration-start Research 阶段
+  - iteration Phase 1 Research 阶段
   - implement 派发前
 ---
 
@@ -24,7 +24,7 @@ applies_when:
 
 `{KNOWLEDGE_DIR}` 是项目经验结晶的 SSOT（iteration-close 经 `mstar-knowledge` 写入）。但「只结晶不使用」会让知识库沦为死档案：101 篇知识文档若无消费路径，等于没有。
 
-Audit 2026-08-22 发现：原 harness 中 knowledge 的使用是**条件式**的——implement 前读取依赖 `plans[].metadata` 登记了 `primary_spec`/`spec_refs` 等链接；PM 若忘了登记，implementer 默认不读知识库。核心入口（信息源优先级、iteration-start Research）也没有 knowledge 索引。
+Audit 2026-08-22 发现：原 harness 中 knowledge 的使用是**条件式**的——implement 前读取依赖 `plans[].metadata` 登记了 `primary_spec`/`spec_refs` 等链接；PM 若忘了登记，implementer 默认不读知识库。核心入口（信息源优先级、iteration Phase 1 Research）也没有 knowledge 索引。
 
 ## Guidance
 
@@ -36,7 +36,7 @@ Audit 2026-08-22 发现：原 harness 中 knowledge 的使用是**条件式**的
    - 只读筛选元数据（title/description/lifecycle）再读命中正文，不要求通读全库。
 2. **链接级输入（增强）**：`plans[].metadata` 的 `primary_spec` / `spec_refs` / `iteration_compass` / `iteration_refs` 仍须读取（`knowledge-and-designs.md`）——冻结输入是强约束，发现式扫描是默认义务。
 
-**生命周期位置**：iteration-start §1.1 Research 直接扫描 `{KNOWLEDGE_DIR}` 取 knowledge 候选；implement 派工前默认扫描（即使 metadata 无链接）；iteration-close 结晶时同时检查旧知识是否过时（`mstar-knowledge` `## Workflow — Maintain`）。
+**生命周期位置**：iteration Phase 1 §1.1 Research 直接扫描 `{KNOWLEDGE_DIR}` 取 knowledge 候选；implement 派工前默认扫描（即使 metadata 无链接）；iteration-close 结晶时同时检查旧知识是否过时（`mstar-knowledge` `## Workflow — Maintain`）。
 
 ## Why This Matters
 

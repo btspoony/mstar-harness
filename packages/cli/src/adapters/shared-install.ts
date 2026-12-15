@@ -12,14 +12,12 @@ export const HARNESS_REPO_PATH = path.join(os.homedir(), ".mstar", "harness");
 
 /** Command names the old install linked but the harness no longer ships: the
  *  entry contract's naming rule keeps `codebase-*` for writes and names the
- *  read-only audit `amazing-audit`.
+ *  read-only audit `amazing-audit`; iteration-* moved to the `pm-iteration`
+ *  skill entry.
  *  see skills/mstar-harness-core/references/entry-contract.md */
-const LEGACY_PROJECT_COMMAND_NAMES = ["codebase-audit"] as const;
+const LEGACY_PROJECT_COMMAND_NAMES = ["codebase-audit", "iteration-start", "iteration-drive", "iteration-loop"] as const;
 
 export const PROJECT_COMMAND_NAMES = [
-  "iteration-start",
-  "iteration-drive",
-  "iteration-loop",
   "amazing-audit",
   "codebase-comment-cleanup",
   "codebase-arch-governance",
@@ -288,7 +286,7 @@ function inspectLegacyCommandSkillLink(skillName: string): LegacyCommandSkillLin
   return { linkPath, target, managed: pointsIntoHarnessRepo(target) };
 }
 
-/** Drop the managed `codebase-audit` skill link the old install left behind after the rename. */
+/** Drop the managed skill links the old install left behind for retired commands. */
 export function retireLegacyProjectCommandSkillLinks(dryRun: boolean): string[] {
   const notes: string[] = [];
   for (const skillName of LEGACY_PROJECT_COMMAND_NAMES) {

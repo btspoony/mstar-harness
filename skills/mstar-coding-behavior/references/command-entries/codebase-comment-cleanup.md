@@ -6,7 +6,7 @@
 - Authority: comment lines inside the requested `path|subsystem`, plus the ADR those comments point at; no issue capture, merge, plan file or workflow row.
 - Dry-run: `dry-run` publishes the triage report and optional measured baseline, writes no edit and claims no net change.
 - Gate: publish the AC list before the first edit — every deletion justified by one class, every Excuse captured before its comment falls, every Decision Record homed in its ADR, the closing `unclassified-comment net change` measured.
-- Escalation: issue capture, a pending decision, or multi-plan work stops that item and hands off to the `pm` skill or `/iteration-start`.
+- Escalation: issue capture, a pending decision, or multi-plan work stops that item and hands off to the `pm` skill or the `pm-iteration` skill.
 - Exit: `AC | Evidence | Result` table with the per-root net change.
 - Constraints: never delete a comment whose unique information has no home at HEAD; never edit an `@generated` block; a failed capture keeps the comment; one bounded batch per pass; the changed-lines ratchet is the gate and no corpus floor is asserted.
 

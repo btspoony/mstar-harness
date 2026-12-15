@@ -1,16 +1,12 @@
-# Iteration 命令共享 invariants + preflight
+# Iteration entry 共享 invariants + preflight
 
-本文件是 `commands/iteration-*.md`（`iteration-start` / `iteration-drive` / `iteration-loop`）**重叠内容**的单一共享副本（SSOT）。**只收录出现在 ≥2 个命令中的行**；命令专属内容迁入 **`references/command-entries/`**，命令正文只保留 Entry 与一行指针：
+本文件是 `pm-iteration` skill entry 各模式共享 invariants / preflight / 进度里程碑 / STOP 的单一共享副本（SSOT）。模式路由 → `skills/pm-iteration/SKILL.md`；模式细节 → `skills/pm-iteration/references/entry-modes.md`；生命周期语义仍由 `mstar-iteration` 拥有，本文件不重复定义生命周期规则。
 
-- `iteration-start` interactive direction lock、Plan-mode Phase 1、`pause` 与 report — `command-entries/iteration-start.md`
-- `iteration-loop` no-grill-me、autonomous 进度里程碑、scale 与 report — `command-entries/iteration-loop.md`
-- `iteration-drive` no-args、resume recovery、merge authorization 与 report — `command-entries/iteration-drive.md`
+entry 经一行指针引用本文件，不重复定义以下 invariants / preflight / progress milestones / STOP。
 
-命令正文经一行指针引用本文件，不重复定义以下 invariants / preflight / progress milestones / STOP。
+## PM invariants（entry 共享）
 
-## PM invariants（重叠行）
-
-Execute 到 close 全程有效（drive + loop 共有的行）：
+Execute 到 close 全程有效（resume/drive 与 autonomous 共有的行）：
 
 | 禁止（PM 线程） | 必须 |
 |-----------------|------|
@@ -40,7 +36,7 @@ if command -v mstar-harness >/dev/null 2>&1; then mstar-harness dispatch validat
 
 > 路径必须加引号且替换为具体文件（如最新 `{SDD_DIR}/task-N-brief.md`，勿留尖括号）——agent 代入的路径不得进入 shell 无引号展开。
 
-## Progress tracking（重叠行；drive + loop 共有）
+## Progress tracking（entry 共享）
 
 The primary coordinator tracks the entire selected iteration in Morning Star's own `{HARNESS_DIR}/store.db`, `{PLAN_DIR}`, `{SDD_DIR}/progress.md`, and compass `PR stack` without invoking host Todo tools; a row completing does not discharge its parent delivery obligations.
 
@@ -53,7 +49,7 @@ The primary coordinator tracks the entire selected iteration in Morning Star's o
 
 Phase/gate 转换按 ACTIVE 执行行、authored plan 证据与 compass `PR stack` 刷新自有进度板（参见 **`mstar-host`** § `3. Plan & /goal Projections (No Host Todo Tools)`）：不调用宿主 Todo 工具，也不由投影授权转换。
 
-## Continuous execution STOP list（重叠行；start / drive / loop 共有）
+## Continuous execution STOP list（entry 共享模式共有）
 
 Execute **`mstar-iteration` §2.6**（Continuous execution SSOT：自 execute 入口至 whole-chain proof 与 Workflow Close Out 前 PM **连续编排**，进度汇报后下一条必须是 dispatch 或下一 gate 动作，不向用户例行 yes/no check-in；每层 merge 授权与 `owner-gated` 的停等 → `mstar-roles/references/project-manager/pr-delivery.md`「Merge authorization」）。
 

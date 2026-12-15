@@ -1700,7 +1700,7 @@ export function runBoundedUnit(
     return refuse(
       "roles.direct.escalate",
       "a direct unit does not run iteration work",
-      "stop the unit and start the iteration route with /iteration-start",
+      "stop the unit and start the iteration route with the pm-iteration skill",
     );
   }
   if (intent !== "bounded-unit") {

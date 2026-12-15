@@ -227,7 +227,7 @@ Plan body.
   }
 
   const reservation = await reserveHandoffBinding(
-    { workflowId, entry: "iteration-start", intent: "new-iteration", authority: "coordinator" },
+    { workflowId, entry: "pm-iteration", intent: "new-iteration", authority: "coordinator" },
     { sessionId, cwd: main, taskSession: false, executionBinding: executionBindingOf(harness, bound.data) },
   );
   if (!reservation.ok) throw new Error(`ACTIVE fixture reservation refused: ${reservation.code} ${reservation.message}`);
@@ -271,7 +271,7 @@ Plan body.
 
 /** The E1 input of one ACTIVE-route start. */
 function activeBindingInput(workflowId: string): HandoffBindingInput {
-  return { workflowId, entry: "iteration-start", intent: "new-iteration", authority: "coordinator" };
+  return { workflowId, entry: "pm-iteration", intent: "new-iteration", authority: "coordinator" };
 }
 
 describe("E1 explicit binding on the ACTIVE route", () => {

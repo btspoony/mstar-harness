@@ -42,8 +42,8 @@ describe("agyAdapter dry-run", () => {
       const { location, notes } = await dryRun("project", root);
       expect(location).toBe(join(root, ".gemini", "config", "plugins", "morning-star-harness"));
       expect(notes.some((n) => n.includes("Would run: agy plugin install"))).toBe(true);
-      const source = join(root, ".mstar", "harness", "commands", "iteration-start.md");
-      const destination = resolve(root, ".agents", "skills", "iteration-start", "SKILL.md");
+      const source = join(root, ".mstar", "harness", "commands", "amazing-audit.md");
+      const destination = resolve(root, ".agents", "skills", "amazing-audit", "SKILL.md");
       expect(notes).toContain(`Linked ${destination} -> ${source}`);
       expect(notes.some((n) => n.includes(join(root, ".agents", "agents")))).toBe(true);
       expect(readdirSync(root)).toEqual([]);
@@ -56,7 +56,7 @@ describe("agyAdapter dry-run", () => {
     const root = mkdtempSync(join(tmpdir(), "mstar-agy-dry-"));
     try {
       const { notes } = await dryRun("global", root);
-      expect(notes.some((n) => n.startsWith("Linked ") && n.includes("iteration-start"))).toBe(false);
+      expect(notes.some((n) => n.startsWith("Linked ") && n.includes("amazing-audit"))).toBe(false);
       expect(notes.some((n) => n.includes("--scope project"))).toBe(true);
       expect(notes.some((n) => n.includes(join(root, ".gemini", "config", "agents")))).toBe(true);
       expect(readdirSync(root)).toEqual([]);

@@ -261,7 +261,7 @@ describe("execution-omp-harness-root — the fixed root is the Git main worktree
 describe("execution-omp-readiness — file-credential consumers refuse not-ready under an ACTIVE authority (S3)", () => {
   const bindingInput = {
     workflowId: WORKFLOW_ID,
-    entry: "iteration-start",
+    entry: "pm-iteration",
     intent: "new-iteration",
     authority: "coordinator",
   } as const;

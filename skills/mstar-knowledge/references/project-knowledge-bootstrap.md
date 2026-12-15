@@ -2,7 +2,7 @@
 
 Distill a coherent knowledge baseline from the current project — useful when the project has no `STRATEGY.md` / `CONCEPTS.md` / `{KNOWLEDGE_DIR}`, has partial or outdated ones, or has accumulated documentation debt.
 
-**Goal**: produce a minimal, accurate, opinionated knowledge foundation that future iteration-start and plan-work can ground in.
+**Goal**: produce a minimal, accurate, opinionated knowledge foundation that future iteration and plan work can ground in.
 
 ## Load order (bootstrap)
 
