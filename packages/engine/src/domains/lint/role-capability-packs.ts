@@ -257,6 +257,7 @@ export const DIRECT_REQUEST_KINDS: Readonly<
   "no-tested-rollback": { roleId: "ops-engineer", triggers: ["high-risk"] },
   e2e: { roleId: "ops-engineer", triggers: ["e2e"] },
   documentation: { roleId: "writing-specialist", triggers: ["doc-corpus"] },
+  prose: { roleId: "writing-specialist", triggers: ["prose"] },
   "harness-text": { roleId: "prompt-engineer", triggers: ["harness-text"] },
   "feedback-export": { roleId: "writing-specialist", triggers: ["feedback-export"] },
 };

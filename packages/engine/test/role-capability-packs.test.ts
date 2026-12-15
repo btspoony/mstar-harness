@@ -374,6 +374,27 @@ describe("canonical inventory and declarations", () => {
     expect(documentation).toContain("mstar-use-cli");
   });
 
+  test("prose request kind selects writing-specialist and its prose capability", () => {
+    const resolved = resolveDirectRequest(undefined, ["prose"]);
+    expect(resolved.ok).toBe(true);
+    if (!resolved.ok) return;
+    expect(resolved.roleId).toBe("writing-specialist");
+    expect(resolved.triggers).toContain("prose");
+
+    const closure = selectedClosure("writing-specialist", ["prose"]).map((row) => row.target);
+    expect(closure).toContain("mstar-prose");
+    expect(closure).not.toContain("mstar-doc-corpus");
+  });
+
+  test("code-reviewer loads prose only when the prose fact is present", () => {
+    const audit = selectedClosure("code-reviewer", ["review-audit"]).map((row) => row.target);
+    expect(audit).toContain("mstar-audit");
+    expect(audit).not.toContain("mstar-prose");
+
+    const prose = selectedClosure("code-reviewer", ["review-audit", "prose"]).map((row) => row.target);
+    expect(prose).toContain("mstar-prose");
+  });
+
   test("the standard preset is selected without a standard trigger token", () => {
     const implicit = selectedClosure("architect", []).map((row) => row.target);
     expect(implicit).toContain("mstar-harness-core");
