@@ -1003,9 +1003,9 @@
       "sandbox": "read-only",
       "boundedResolution": {
         "context": "cold",
-        "evidence": "failed call mstar_schem → -32602 naming mstar_schema and tools/list → tools/list → mstar_schema(type=CaptureInput)"
+        "evidence": "failed call mstar_schem → -32602 naming mstar_schema and tools/list → tools/list → mstar_schema(action=schema, family=issue)"
       },
-      "integrityHash": "3752f6a38960992e004d03b087843e314b0374e8af857645c3263562780d86ef"
+      "integrityHash": "031ec4db67f7e21421260c5959fbf5ebb7db9f7caa39d5eb5db10e2f1147d6d5"
     },
     {
       "id": "bounded-res-run-origin",

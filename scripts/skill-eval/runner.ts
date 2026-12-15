@@ -73,13 +73,23 @@ import {
   type RunSplit,
   type SandboxMode,
 } from "./manifest.ts";
-import { aggregateUsage, deriveFriction, USAGE_BASES, type FrictionObservations, type UsageBasis } from "./metrics.ts";
+import {
+  aggregateUsage,
+  deriveFriction,
+  deriveToolAdmission,
+  parseToolBoundary,
+  USAGE_BASES,
+  type FrictionObservations,
+  type ToolAdmissionObservations,
+  type ToolBoundary,
+  type UsageBasis,
+} from "./metrics.ts";
 
 // ---------------------------------------------------------------------------
 // Schema constants and grades
 // ---------------------------------------------------------------------------
 
-export const RUNNER_SCHEMA_VERSION = 5;
+export const RUNNER_SCHEMA_VERSION = 6;
 
 export const UNIT_GRADES = ["pass", "fail", "unverified", "infrastructure_error"] as const;
 export type UnitGrade = (typeof UNIT_GRADES)[number];
@@ -382,6 +392,11 @@ export interface InvocationCallObservation {
   bundleUnknown: boolean;
   commandText: string | null;
   structuredRefusal: boolean;
+  errorText: string | null;
+  toolName: string | null;
+  resultBytes: number;
+  truncated: boolean;
+  truncationObservable: boolean;
 }
 
 export interface EventStreamScan {
@@ -663,6 +678,13 @@ export function scanEventRecords(records: ParsedEventRecord[], host: HostId | nu
     if (observation.structuredRefusal && !existing.structuredRefusal) {
       existing.structuredRefusal = true;
     }
+    if (observation.errorText !== null && (existing.errorText === null || observation.errorText.length > existing.errorText.length)) {
+      existing.errorText = observation.errorText;
+    }
+    if (existing.toolName === null && observation.toolName !== null) existing.toolName = observation.toolName;
+    if (observation.resultBytes > existing.resultBytes) existing.resultBytes = observation.resultBytes;
+    if (observation.truncated) existing.truncated = true;
+    if (observation.truncationObservable) existing.truncationObservable = true;
   };
   const countNew = (observation: InvocationCallObservation): void => {
     scan.countedInvocations += 1;
@@ -755,6 +777,7 @@ export function scanEventRecords(records: ParsedEventRecord[], host: HostId | nu
           : "single";
       const outcome = invocationOutcomeOf(json, item);
       const bundle = constituentLookups(itemTypeForCall, item);
+      const truncation = observedTruncation(item);
       const observation: InvocationCallObservation = {
         line: record.line,
         identity,
@@ -767,6 +790,11 @@ export function scanEventRecords(records: ParsedEventRecord[], host: HostId | nu
         bundleUnknown: bundle.unknown,
         commandText: observedCommandText(item),
         structuredRefusal: observedStructuredRefusal(item),
+        errorText: observedErrorText(item),
+        toolName: observedToolName(item),
+        resultBytes: Buffer.byteLength(record.raw, "utf8"),
+        truncated: truncation.truncated,
+        truncationObservable: truncation.observable,
       };
       if (identity === null) {
         scan.invocationCalls.push(observation);
@@ -995,6 +1023,51 @@ function observedStructuredRefusal(item: Record<string, unknown> | null): boolea
   return typeof output === "string" && STRUCTURED_REFUSAL_RE.test(output);
 }
 
+function observedErrorText(item: Record<string, unknown> | null): string | null {
+  if (item === null) return null;
+  const parts: string[] = [];
+  for (const key of ["reason", "aggregated_output", "output", "error"] as const) {
+    const value = item[key];
+    if (typeof value === "string" && value !== "") {
+      parts.push(value);
+    } else if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+      const message = (value as Record<string, unknown>).message;
+      if (typeof message === "string" && message !== "") parts.push(message);
+    }
+  }
+  return parts.length === 0 ? null : parts.join("\n");
+}
+
+function observedToolName(item: Record<string, unknown> | null): string | null {
+  if (item === null) return null;
+  const mcp = item.mcp_tool_call;
+  if (mcp !== null && typeof mcp === "object" && !Array.isArray(mcp)) {
+    const name = (mcp as Record<string, unknown>).name;
+    if (typeof name === "string" && name !== "") return name;
+  }
+  if (typeof item.name === "string" && item.name !== "") return item.name;
+  const command = item.command;
+  if (Array.isArray(command)) {
+    const argv = command.filter((part): part is string => typeof part === "string");
+    if (argv[0] === "mcp" && argv[1] === "tools/call" && typeof argv[2] === "string" && argv[2] !== "") return argv[2];
+  }
+  return null;
+}
+
+const TRUNCATED_TEXT_RE = /\(\+\d+ more[^)]*\bomitted\b\)/i;
+
+function observedTruncation(item: Record<string, unknown> | null): { truncated: boolean; observable: boolean } {
+  if (item === null) return { truncated: false, observable: false };
+  const flagged = typeof item.truncated === "boolean";
+  const texts: string[] = [];
+  for (const key of ["reason", "aggregated_output", "output"] as const) {
+    const value = item[key];
+    if (typeof value === "string") texts.push(value);
+  }
+  const marked = texts.some((text) => TRUNCATED_TEXT_RE.test(text));
+  return { truncated: item.truncated === true || marked, observable: flagged || marked };
+}
+
 /**
  * Typed command text of a read-shaped record, or null. Matches ONLY the
  * observed command argv (`item.command`, string or string array) — never the
@@ -1059,6 +1132,7 @@ export interface TurnMetrics {
   };
   usageBasis: UsageBasis;
   friction: FrictionObservations;
+  toolAdmission: ToolAdmissionObservations;
   readEvidence: ReadEvidence;
   invocations: { counted: number; failed: number; unknownOutcome: number; unknownIdentity: number; readShaped: number; bundled: number; bundleUnknown: number; unrecognized: number; conflictingOutcome: number };
   agentCalls: {
@@ -1090,12 +1164,14 @@ function buildTurnMetrics(args: {
   finalText: string;
   resolutionContext: "warm" | "cold" | null;
   priorCalls: readonly InvocationCallObservation[];
+  boundary: ToolBoundary | null;
   host: HostId | null;
 }): TurnMetrics {
   const { runId, turn, elapsedMs, spawn: spawnResult, scan, basis } = args;
   const agentShape = args.host !== null && Object.hasOwn(AGENT_CALL_SHAPES, args.host) ? AGENT_CALL_SHAPES[args.host] : undefined;
   const usage = aggregateUsage(scan.usageEvents, basis);
   const friction = deriveFriction(scan.invocationCalls, args.priorCalls);
+  const toolAdmission = deriveToolAdmission(scan.invocationCalls, args.boundary, args.priorCalls);
   const finalRefusal = friction.refusalProxy === 0 && STRUCTURED_REFUSAL_RE.test(args.finalText);
   const readEvidence: ReadEvidence = scan.toolActivityObserved
     ? "observed_tool_read"
@@ -1122,6 +1198,7 @@ function buildTurnMetrics(args: {
     },
     usageBasis: basis,
     friction: finalRefusal ? { ...friction, refusalProxy: 1 } : friction,
+    toolAdmission,
     readEvidence,
     invocations: {
       counted: scan.countedInvocations,
@@ -1408,6 +1485,11 @@ function collectTurnStreams(unit: UnitRecord, io: RunnerIo): UnitTurnStream[] {
     out.push({ turn: turnRec.turn, threadId: turnRec.threadId, readable, records });
   }
   return out.sort((a, b) => a.turn - b.turn);
+}
+
+function declaredToolBoundary(caseRec: PreparedManifestCase): ToolBoundary | null {
+  const fields: Record<string, unknown> = { ...caseRec };
+  return parseToolBoundary(fields.toolBoundary);
 }
 
 function priorTurnInvocationCalls(unit: UnitRecord, io: RunnerIo, turn: number): InvocationCallObservation[] {
@@ -2555,7 +2637,7 @@ export async function executeManifest(args: RunArgs): Promise<RunResult> {
       else if (spawnResult.code !== 0) infrastructureReason = scan.authFailure ? "auth_failure" : "nonzero_exit";
       const status: TurnRecord["status"] = infrastructureReason === null ? "completed" : "infrastructure_error";
 
-      const metrics = buildTurnMetrics({ runId, turn, elapsedMs, spawn: spawnResult, scan, basis: manifest.usageBasis, finalPresent, finalText: safeRead(io, finalFile), resolutionContext: caseRec.boundedResolution?.context ?? null, priorCalls: priorTurnInvocationCalls(unit, io, turn), host });
+      const metrics = buildTurnMetrics({ runId, turn, elapsedMs, spawn: spawnResult, scan, basis: manifest.usageBasis, finalPresent, finalText: safeRead(io, finalFile), resolutionContext: caseRec.boundedResolution?.context ?? null, priorCalls: priorTurnInvocationCalls(unit, io, turn), boundary: declaredToolBoundary(caseRec), host });
       io.writeText(metricsFile, `${JSON.stringify(metrics, null, 2)}\n`);
       const record: TurnRecord = {
         runId,

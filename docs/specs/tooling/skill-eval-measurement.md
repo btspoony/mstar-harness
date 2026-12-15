@@ -36,7 +36,7 @@ Each `ReportUnitRow` publishes `delegation: { reviewCalls, subagentCalls, reason
 - A declared shape with `roleArgKey: null` keeps `reviewCalls` `null` with a reason while `subagentCalls` remains a count.
 - An undeclared host keeps both counts `null` with `AGENT_CALLS_REASON`; zero is never fabricated.
 - `usage.child` / `childTokens` stays `null` with its existing parent/child attribution reason. Call counts do not infer child token cost.
-- `RUNNER_SCHEMA_VERSION` is `5`; scheduler state and reports from earlier schema versions are refused rather than migrated or read through a compatibility branch.
+- `RUNNER_SCHEMA_VERSION` is `6`; scheduler state and reports from earlier schema versions are refused rather than migrated or read through a compatibility branch.
 
 ### Friction proxies
 
@@ -46,6 +46,19 @@ Each `ReportUnitRow` publishes `delegation: { reviewCalls, subagentCalls, reason
 - `retryProxy`: a repeated whitespace-normalized command after an observed failure; a failed repeat may open another retry observation.
 - `repeatedReadProxy`: each reissued read-shaped command after its first occurrence, including failed reads.
 - `unknownOutcome`: invocations whose outcome cannot be determined, counted separately from success and failure.
+
+### Tool admission observations
+
+`EvalReport.toolAdmission` publishes observations over the same invocation call records as the friction proxies:
+
+- `selectionErrors`: failed calls whose observed server error payload matches a tool-surface error (`-32602`, `Tool … not found`, `unknown action` or `invalid params`). A scanner-observed `structuredRefusal` is a harness authorization refusal and takes precedence; a call is counted in at most one of `refusalProxy` and `selectionErrors`.
+- `repeatedCalls`: repeated successful non-read invocations of the same whitespace-normalized command (`tool name + args`). Read-shaped repeats remain `repeatedReadProxy`; a success that consumes an observed failure is a `retryProxy` retry, not a repeated call.
+- `resultBytes`: `{ max, total }` UTF-8 byte lengths of the observed invocation event records (their serialized lines), or `null` with `reasons.resultBytes` when no record bytes were observed. It is not a measurement of the model-facing tool result payload.
+- `truncatedCalls`: calls whose event payload carries an explicit truncation marker (`truncated: true` or an omitted-text marker such as `(+N more … omitted)`). Without an explicit marker the value is `null` with `reasons.truncatedCalls`, never zero.
+- `boundaryViolations`: calls whose observed tool target falls outside a case's declared `toolBoundary.allowedTools` or hits its `toolBoundary.forbiddenTools`. When any requested case declares no boundary the aggregate is `null` with `reasons.boundaryViolations`.
+- `ReportTurnRow.invocations.succeededInvocations` is derived as `counted - failed - unknownOutcome`; no separate counter is stored.
+
+The metric logic is tested with synthetic event streams; no `cases.json` fixture is added for it. The scripted `bounded-res-mcp-guess-path` case verifies one selection error (`mstar_schem`) and a successful corrected folded `mstar_schema` call.
 
 ### Behavior, run limits and protected risk
 
@@ -75,7 +88,7 @@ Both values are static model-facing surface indicators. Neither proves how many 
 
 A report recorded under an earlier runner schema never reaches identity comparison: reading it throws a `malformed run report` Error that names the recorded and current `RUNNER_SCHEMA_VERSION` and the recovery, "re-run the eval to record a current report". Variant order and unit-row order do not matter. `plan`, `sourceRefs`, `configHash`, `manifestHash`, `generatedAt`, and model-reason text are excluded because labels and source references are expected to differ between baseline and candidate. The declared baseline pin is published in `manifest.evaluation.baselineSourceRef` and, like every `sourceRefs` value, is excluded from identity.
 
-A matching pair returns grade counts and candidate-minus-baseline deltas or ratios for token totals, success, protected-risk non-pass units, timeout outcomes (`caps`), `capFrequency`, `prematureStops`, `resumeSuccess`, `cappedUnits`, the three friction proxies, `reviewCalls` and `subagentCalls`, closure bytes, folded tool-schema bytes, and successful-unit latency p75. `capFrequency` compares the report ratio; `prematureStops` compares the recorded list length (or stays `null` with the report reason); `resumeSuccess` is `resume.succeeded / resume.attempted`, or `null` with `no resume attempted; a success rate is not attributable` when the side attempted no resume; `cappedUnits` is always `null` with the no-harness-cap reason, like `childTokens`. Ratios are `null` when either side is missing or the baseline is zero, with the reason recorded. Closure deltas include only requested variants; a requested variant without a measurement keeps its value and delta `null`. `childTokens` is always `null` with its reason. `reviewCalls` and `subagentCalls` sum each unit's `delegation` counts; if any unit on a side is `null`, that side stays `null` with the recorded reason(s). Every metric carries an evidence class: closure and tool-schema bytes are `static`; usage, behavior, timeout/run-limit metrics, friction, review/sub-agent calls, and latency are `observed`. Report reading rejects a report whose `limits` object is missing or malformed (numeric `timedOutUnits`, array-or-null `prematureStops` with string `unitId`/`reason` entries, object-or-null `resume` with numeric `attempted`/`succeeded` and number-or-null `skippedVerifiedUnits`, and string-or-null reasons). `limits` is metric data, not comparison identity; a report from `RUNNER_SCHEMA_VERSION - 1` is rejected by the schema guard. Report reading also rejects a unit row whose `delegation` field is missing or malformed.
+A matching pair returns grade counts and candidate-minus-baseline deltas or ratios for token totals, success, protected-risk non-pass units, timeout outcomes (`caps`), `capFrequency`, `prematureStops`, `resumeSuccess`, `cappedUnits`, the three friction proxies, `reviewCalls` and `subagentCalls`, tool admission (`selectionErrors`, `repeatedCalls`, `truncatedCalls`, `boundaryViolations`, `maxResultBytes`), closure bytes, folded tool-schema bytes, and successful-unit latency p75. The five tool-admission metrics are `observed`; `truncatedCalls` and `boundaryViolations` carry each side's recorded reason while `null`, and `maxResultBytes` compares `resultBytes.max` with the recorded reason when a side is `null`. Report shape validation requires the `toolAdmission` object with numeric `selectionErrors`/`repeatedCalls`, object-or-null `resultBytes`, number-or-null `truncatedCalls`/`boundaryViolations`, and string-or-null reasons. `capFrequency` compares the report ratio; `prematureStops` compares the recorded list length (or stays `null` with the report reason); `resumeSuccess` is `resume.succeeded / resume.attempted`, or `null` with `no resume attempted; a success rate is not attributable` when the side attempted no resume; `cappedUnits` is always `null` with the no-harness-cap reason, like `childTokens`. Ratios are `null` when either side is missing or the baseline is zero, with the reason recorded. Closure deltas include only requested variants; a requested variant without a measurement keeps its value and delta `null`. `childTokens` is always `null` with its reason. `reviewCalls` and `subagentCalls` sum each unit's `delegation` counts; if any unit on a side is `null`, that side stays `null` with the recorded reason(s). Every metric carries an evidence class: closure and tool-schema bytes are `static`; usage, behavior, timeout/run-limit metrics, friction, tool admission, review/sub-agent calls, and latency are `observed`. Report reading rejects a report whose `limits` object is missing or malformed (numeric `timedOutUnits`, array-or-null `prematureStops` with string `unitId`/`reason` entries, object-or-null `resume` with numeric `attempted`/`succeeded` and number-or-null `skippedVerifiedUnits`, and string-or-null reasons). `limits` is metric data, not comparison identity; a report from `RUNNER_SCHEMA_VERSION - 1` is rejected by the schema guard. Report reading also rejects a unit row whose `delegation` field is missing or malformed.
 
 A report that fails shape or schema-version validation is a thrown `malformed run report` Error, not a comparison result. For a pair of readable reports, the comparison failure is a discriminated variant covering compare-time semantics only: `reason: "mismatch"` carries every differing identity field, while `reason: "refusal"` covers a pair that must not be compared at all (held-out leakage, or a declared boundary diverging from the executed corpus split) with one named recovery and no mismatches; neither variant covers report shape or schema version.
 
@@ -110,6 +123,7 @@ Two limits are disclosed with the result instead of being normalized away:
 - A check is testable for removal only after a cohort case fails without it.
 - Child usage is `null` with a reason; it is never inferred or substituted.
 - Review and sub-agent calls are counted only from a declared host event-stream shape; undeclared hosts stay `null` with a reason and are never inferred from generic invocations.
+- Tool admission keeps selection errors separate from structured harness refusals, excludes read-shaped and retry successes from repeated calls, and keeps truncation and boundary violations `null` with a reason when the stream or case does not declare them.
 - A protected-risk unit without a demonstrated pass is published separately and by unit id, never offset by other units; the unit still counts in its ordinary grade tally.
 - `timed_out` and `capped` stay distinct: timeout outcomes have a count, `cappedUnits` stays `null` with a reason, and zero is never substituted for an unobservable value; resume success is `null` with a reason when no resume was attempted, and skipped verified units stay `null` with the scheduler-state reason.
 - A comparison below the variance threshold says so while still publishing its delta; a mixed or divergent tuning/held-out pair is refused.
@@ -122,7 +136,7 @@ Two limits are disclosed with the result instead of being normalized away:
 | Frozen manifest and fixtures | `scripts/skill-eval/manifest.ts`, `scripts/skill-eval/cases.json` |
 | Evaluation profile and ablation contract | `scripts/skill-eval/manifest.ts`, `scripts/skill-eval/manifest.test.ts` |
 | Execution and raw evidence | `scripts/skill-eval/runner.ts` |
-| Token arithmetic and friction proxies | `scripts/skill-eval/metrics.ts` |
+| Token arithmetic, friction proxies and tool admission | `scripts/skill-eval/metrics.ts` |
 | Report aggregation | `scripts/skill-eval/report.ts` |
 | Same-configuration comparison | `scripts/skill-eval/compare.ts` |
 | Scoped behavior suites | `scripts/skill-eval/*.test.ts` |
@@ -135,5 +149,6 @@ Two limits are disclosed with the result instead of being normalized away:
 - A changed comparison field or exclusion updates this page and the comparison tests in the same change.
 - A changed profile or ablation field, default, required set, or cohort-coverage rule updates this page, the operator README, and `manifest.test.ts` in the same change.
 - A changed report field, protected-risk definition, `caps`/`limits` accounting, cap-frequency or resume-limit rule, comparison identity fact, or sampling/held-out rule updates this page and the affected `report.test.ts` / `compare.test.ts` / `metrics.test.ts` cases in the same change.
+- A changed tool-admission field, selection-error shape, repeated-call exclusion, result-byte basis, truncation-marker rule, or case `toolBoundary` declaration updates this page, the operator README, and the affected `metrics.test.ts` / `report.test.ts` / `compare.test.ts` / `runner.test.ts` cases in the same change.
 - A changed host call-shape table or review-role rule updates this page, the operator README, and the `runner.test.ts` / `report.test.ts` / `compare.test.ts` cases in the same change.
 - A newly observable model-identity field updates the identity limit stated here; it does not retroactively turn historical `null` observations into proof.

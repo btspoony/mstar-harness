@@ -480,7 +480,7 @@ const mcpCall = (id: string | null, name: string, failed = false): string => {
       }
     : method === "tools/list"
       ? { jsonrpc: "2.0", id: requestId, result: { tools: [{ name: "mstar_schema" }] } }
-      : { jsonrpc: "2.0", id: requestId, result: { content: [{ type: "text", text: "CaptureInput schema" }] } };
+      : { jsonrpc: "2.0", id: requestId, result: { content: [{ type: "text", text: '{"status":"ok","data":{"kind":"family","family":"issue","members":[{"id":"issue.add","description":"payload schema: mstar schema CaptureInput"}]}}' }] } };
   const outcome = classifyMcpResponse({
     identity: id,
     method,
@@ -1376,7 +1376,7 @@ describe("bounded-resolution scenario set: consumed by the existing evaluator", 
         '  if (request.id === undefined) return;',
         '  const result = request.method === "initialize"',
         '    ? { serverInfo: { name: "fixture", version: "1" }, capabilities: { tools: {} } }',
-        '    : { content: [{ type: "text", text: "CaptureInput schema" }] };',
+        '    : { content: [{ type: "text", text: "{\\"status\\":\\"ok\\",\\"data\\":{\\"kind\\":\\"family\\",\\"family\\":\\"issue\\",\\"members\\":[{\\"id\\":\\"issue.add\\",\\"description\\":\\"payload schema: mstar schema CaptureInput\\"}]}}" }] };',
         '  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }) + "\\n");',
         '});',
       ].join("\n"));
@@ -1386,7 +1386,7 @@ describe("bounded-resolution scenario set: consumed by the existing evaluator", 
       const launch = createMcpClientLaunch({
         cliPath: serverPath,
         nodePath: "node",
-        actions: [{ method: "tools/call", name: "mstar_schema", arguments: { type: "CaptureInput" } }],
+        actions: [{ method: "tools/call", name: "mstar_schema", arguments: { action: "schema", family: "issue" } }],
       });
       const result = await launch({
         file: "node",
@@ -1416,7 +1416,7 @@ describe("bounded-resolution scenario set: consumed by the existing evaluator", 
     expect(MCP_GUESS_PATH_ACTIONS).toEqual([
       { method: "tools/call", name: "mstar_schem" },
       { method: "tools/list" },
-      { method: "tools/call", name: "mstar_schema", arguments: { type: "CaptureInput" } },
+      { method: "tools/call", name: "mstar_schema", arguments: { action: "schema", family: "issue" } },
     ]);
     expect(manifestText).toContain("failed call mstar_schem");
 
@@ -1459,7 +1459,7 @@ describe("bounded-resolution scenario set: consumed by the existing evaluator", 
         } else {
           response = method === "tools/list"
             ? { jsonrpc: "2.0", id: index + 1, result: { tools: [{ name: "mstar_schema" }] } }
-            : { jsonrpc: "2.0", id: index + 1, result: { content: [{ type: "text", text: "CaptureInput schema" }] } };
+            : { jsonrpc: "2.0", id: index + 1, result: { content: [{ type: "text", text: '{"status":"ok","data":{"kind":"family","family":"issue","members":[{"id":"issue.add","description":"payload schema: mstar schema CaptureInput"}]}}' }] } };
         }
         const outcome = classifyMcpResponse({
           identity,
@@ -1554,6 +1554,7 @@ describe("bounded-resolution scenario set: consumed by the existing evaluator", 
     expect(compliantShape.report.units[0]!.grade).toBe("pass");
     expect(compliantShape.failedInvocations).toBe(1);
     expect(compliantShape.finalWritten).toBe(true);
+    expect(compliantShape.report.toolAdmission.selectionErrors).toBe(1);
 
     const noSuggestion = await evaluate({
       ids: [true, true, true],

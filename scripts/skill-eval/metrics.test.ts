@@ -7,12 +7,18 @@
 import { describe, expect, test } from "bun:test";
 import {
   AGENT_CALLS_REASON,
+  BOUNDARY_VIOLATIONS_REASON,
   aggregateUsage,
   capFrequency,
   deriveFriction,
+  deriveToolAdmission,
+  NO_RESULT_BYTES_REASON,
   p75,
+  parseToolBoundary,
   resumeSuccessRate,
+  TRUNCATED_CALLS_REASON,
   USAGE_BASES,
+  type ToolAdmissionCall,
   type UsageBasis,
 } from "./metrics.ts";
 import type { UsageObservation } from "./runner.ts";
@@ -190,6 +196,106 @@ describe("run limit metrics", () => {
     expect(resumeSuccessRate(2, 1)).toBe(0.5);
     expect(resumeSuccessRate(1, 1)).toBe(1);
     expect(resumeSuccessRate(0, 0)).toBeNull();
+  });
+});
+
+function toolCall(overrides: Partial<ToolAdmissionCall> = {}): ToolAdmissionCall {
+  return {
+    itemType: "mcp_tool_call",
+    outcome: "succeeded",
+    commandText: "mcp tools/call mstar_schema",
+    structuredRefusal: false,
+    errorText: null,
+    toolName: "mstar_schema",
+    resultBytes: 120,
+    truncated: false,
+    truncationObservable: false,
+    ...overrides,
+  };
+}
+
+describe("deriveToolAdmission", () => {
+  test("selectionErrors count server tool-surface failures and never overlap structured refusals", () => {
+    const calls: ToolAdmissionCall[] = [
+      toolCall({ outcome: "failed", errorText: "error -32602: Tool mstar_schem not found", commandText: "mcp tools/call mstar_schem", toolName: "mstar_schem" }),
+      toolCall({ outcome: "failed", errorText: "unknown action for mstar_schema; available actions: schema" }),
+      toolCall({ outcome: "failed", errorText: "invalid params for action schema" }),
+      toolCall({ outcome: "failed", errorText: "AUTHORIZATION-REQUIRED: need approval", structuredRefusal: true }),
+      toolCall({ outcome: "failed", errorText: "-32602 unknown action", structuredRefusal: true }),
+      toolCall({ outcome: "failed", errorText: "process exited with code 1" }),
+      toolCall({ outcome: "succeeded", errorText: null }),
+    ];
+    const admission = deriveToolAdmission(calls);
+    const friction = deriveFriction(calls.map((call, index) => ({ identity: String(index), ...call })));
+    expect(admission.selectionErrors).toBe(3);
+    expect(friction.refusalProxy).toBe(2);
+    expect(admission.selectionErrors + friction.refusalProxy).toBe(5);
+  });
+
+  test("repeatedCalls count repeated successful non-read calls, excluding read-shaped and retry", () => {
+    const admission = deriveToolAdmission([
+      toolCall({ commandText: "mstar issue show --id I-1", toolName: "mstar_issue" }),
+      toolCall({ commandText: "mstar  issue show --id I-1", toolName: "mstar_issue" }),
+      toolCall({ commandText: "mstar issue show --id I-1", toolName: "mstar_issue" }),
+      toolCall({ outcome: "failed", commandText: "mstar issue show --id I-1", toolName: "mstar_issue" }),
+      toolCall({ commandText: "mstar issue show --id I-1", toolName: "mstar_issue" }),
+      toolCall({ commandText: "mstar issue show --id I-1", toolName: "mstar_issue" }),
+      toolCall({ itemType: "file_read", commandText: "cat a.ts" }),
+      toolCall({ itemType: "file_read", commandText: "cat a.ts" }),
+      toolCall({ itemType: "command_execution", commandText: "cat a.ts" }),
+      toolCall({ itemType: "command_execution", commandText: "cat a.ts" }),
+      toolCall({ itemType: "command_execution", commandText: "bun test" }),
+      toolCall({ itemType: "command_execution", commandText: "bun test" }),
+      toolCall({ commandText: null }),
+      toolCall({ commandText: null }),
+    ]);
+    expect(admission.repeatedCalls).toBe(4);
+  });
+
+  test("resultBytes report observed max and total; truncatedCalls stays null with a reason without an explicit marker", () => {
+    const unmarked = deriveToolAdmission([
+      toolCall({ resultBytes: 100 }),
+      toolCall({ resultBytes: 250 }),
+    ]);
+    expect(unmarked.resultBytes).toEqual({ max: 250, total: 350 });
+    expect(unmarked.reasons.resultBytes).toBeNull();
+    expect(unmarked.truncatedCalls).toBeNull();
+    expect(unmarked.reasons.truncatedCalls).toBe(TRUNCATED_CALLS_REASON);
+    expect(TRUNCATED_CALLS_REASON).toBe("the event stream carries no explicit truncation marker");
+
+    const malformed = deriveToolAdmission([toolCall({ resultBytes: undefined })]);
+    expect(malformed.resultBytes).toBeNull();
+    expect(malformed.reasons.resultBytes).toBe(NO_RESULT_BYTES_REASON);
+
+    const marked = deriveToolAdmission([
+      toolCall({ resultBytes: 100, truncated: true, truncationObservable: true }),
+      toolCall({ resultBytes: 250, truncated: false, truncationObservable: true }),
+    ]);
+    expect(marked.truncatedCalls).toBe(1);
+    expect(marked.reasons.truncatedCalls).toBeNull();
+  });
+
+  test("boundaryViolations stay null with a reason without a declaration and count forbidden or out-of-set targets when declared", () => {
+    const calls = [
+      toolCall({ toolName: "mstar_schema" }),
+      toolCall({ toolName: "tools/list" }),
+      toolCall({ toolName: "mstar_issue" }),
+      toolCall({ toolName: "mstar_issue" }),
+      toolCall({ toolName: "mstar_plan" }),
+      toolCall({ toolName: null }),
+    ];
+    const undeclared = deriveToolAdmission(calls, null);
+    expect(undeclared.boundaryViolations).toBeNull();
+    expect(undeclared.reasons.boundaryViolations).toBe(BOUNDARY_VIOLATIONS_REASON);
+    expect(BOUNDARY_VIOLATIONS_REASON).toBe("the case declares no tool boundary");
+
+    const boundary = parseToolBoundary({ allowedTools: ["mstar_schema", "tools/list"], forbiddenTools: ["mstar_issue"] });
+    expect(boundary).not.toBeNull();
+    const declared = deriveToolAdmission(calls, boundary);
+    expect(declared.boundaryViolations).toBe(3);
+    expect(declared.reasons.boundaryViolations).toBeNull();
+    expect(parseToolBoundary({})).toBeNull();
+    expect(parseToolBoundary(null)).toBeNull();
   });
 });
 

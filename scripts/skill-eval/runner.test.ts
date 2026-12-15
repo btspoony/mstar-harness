@@ -1251,9 +1251,77 @@ describe("Task 3: sub-agent call observation (synthetic)", () => {
     return JSON.stringify({ type: "item.completed", id, item: { id, ...item } });
   }
 
-  test("RUNNER_SCHEMA_VERSION is bumped to 5 and AGENT_CALL_SHAPES ships empty", () => {
-    expect(RUNNER_SCHEMA_VERSION).toBe(5);
+  test("RUNNER_SCHEMA_VERSION is bumped to 6 and AGENT_CALL_SHAPES ships empty", () => {
+    expect(RUNNER_SCHEMA_VERSION).toBe(6);
     expect(AGENT_CALL_SHAPES).toEqual({});
+  });
+
+  test("invocation observations carry tool target, server error text, record bytes and explicit truncation markers", () => {
+    const failedLine = JSON.stringify({
+      type: "item.completed",
+      id: "call-1",
+      item: {
+        id: "call-1",
+        type: "command_execution",
+        command: ["mcp", "tools/call", "mstar_schem"],
+        mcp_tool_call: { id: "call-1", method: "tools/call", name: "mstar_schem", status: "failed", exit_code: 1 },
+        status: "failed",
+        exit_code: 1,
+        reason: "Tool mstar_schem not found. Did you mean mstar_schema?",
+      },
+    });
+    const truncatedLine = JSON.stringify({
+      type: "item.completed",
+      id: "call-2",
+      item: { id: "call-2", type: "command_execution", command: ["bun", "test"], status: "completed", exit_code: 0, truncated: true },
+    });
+    const omittedLine = JSON.stringify({
+      type: "item.completed",
+      id: "call-3",
+      item: { id: "call-3", type: "command_execution", command: ["ls"], status: "completed", exit_code: 0, aggregated_output: "a\nb\n(+3 more lines omitted)" },
+    });
+    const scan = scanEventStream(`${failedLine}\n${truncatedLine}\n${omittedLine}\n`);
+    expect(scan.invocationCalls).toHaveLength(3);
+    expect(scan.invocationCalls[0]).toMatchObject({
+      toolName: "mstar_schem",
+      commandText: "mcp tools/call mstar_schem",
+      outcome: "failed",
+      resultBytes: Buffer.byteLength(failedLine, "utf8"),
+      truncated: false,
+      truncationObservable: false,
+    });
+    expect(scan.invocationCalls[0]!.errorText).toContain("Tool mstar_schem not found");
+    expect(scan.invocationCalls[1]).toMatchObject({ toolName: null, truncationObservable: true, truncated: true });
+    expect(scan.invocationCalls[2]).toMatchObject({ truncationObservable: true, truncated: true });
+  });
+
+  test("a started/completed identity merge keeps the completed failure text and the largest record bytes", () => {
+    const startedLine = JSON.stringify({
+      type: "item.started",
+      id: "pair-1",
+      item: { id: "pair-1", type: "command_execution", command: ["mcp", "tools/call", "mstar_schema"], status: "pending" },
+    });
+    const completedLine = JSON.stringify({
+      type: "item.completed",
+      id: "pair-1",
+      item: {
+        id: "pair-1",
+        type: "command_execution",
+        command: ["mcp", "tools/call", "mstar_schema"],
+        mcp_tool_call: { id: "pair-1", method: "tools/call", name: "mstar_schema", status: "failed", exit_code: 1 },
+        status: "failed",
+        exit_code: 1,
+        reason: "unknown action for mstar_schema; available actions: schema",
+      },
+    });
+    const scan = scanEventStream(`${startedLine}\n${completedLine}\n`);
+    expect(scan.invocationCalls).toHaveLength(1);
+    expect(scan.invocationCalls[0]).toMatchObject({
+      toolName: "mstar_schema",
+      outcome: "failed",
+      resultBytes: Buffer.byteLength(completedLine, "utf8"),
+    });
+    expect(scan.invocationCalls[0]!.errorText).toContain("unknown action for mstar_schema");
   });
 
   test("counts declared sub-agent item shapes and reads the role through roleArgKey", () => {

@@ -20,7 +20,7 @@ export type ScriptedMcpAction =
 export const MCP_GUESS_PATH_ACTIONS = [
   { method: "tools/call", name: "mstar_schem" },
   { method: "tools/list" },
-  { method: "tools/call", name: "mstar_schema", arguments: { type: "CaptureInput" } },
+  { method: "tools/call", name: "mstar_schema", arguments: { action: "schema", family: "issue" } },
 ] as const satisfies readonly ScriptedMcpAction[];
 
 export interface McpClientLaunchOptions {
@@ -99,8 +99,9 @@ export function classifyMcpResponse(input: {
       return invalid("tools/call isError must be boolean");
     }
     if (name === "mstar_schema" && !content.some((item) => isObjectRecord(item)
-      && item.type === "text" && typeof item.text === "string" && item.text.includes("CaptureInput"))) {
-      return invalid("mstar_schema tools/call result must include the requested CaptureInput schema text");
+      && item.type === "text" && typeof item.text === "string"
+      && item.text.includes("\"kind\":\"family\"") && item.text.includes("CaptureInput"))) {
+      return invalid("mstar_schema tools/call result must include the folded family descriptor naming CaptureInput");
     }
     if (result.isError === true) {
       return { ...base, status: "failed", errorMessage: "MCP tools/call result set isError" };
