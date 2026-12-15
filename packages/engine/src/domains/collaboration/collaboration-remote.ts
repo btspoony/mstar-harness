@@ -5612,29 +5612,29 @@ function assertDispatchBase(
   observation: ForkObservation | null,
 ): void {
   const scope = scopeRow(db, row.generation, row.projectKey);
-  const refuse = (detail: string): never => {
+  const refuse = (detail: string, facts: Record<string, unknown> = {}): never => {
     throw new StoreError(
       "remote.dispatch-refused",
       `${detail} Operation ${row.operationId} is not dispatched; re-observe the scope and prepare a fresh base, or ` +
         `abandon the intent while it is provably unsent.`,
-      { operationId: row.operationId, reviewed_resolution: row.resolves !== null },
+      { operationId: row.operationId, reviewed_resolution: row.resolves !== null, ...facts },
     );
   };
   const event = stored.request.event;
   const target = stored.request.target;
   const expected = stored.request.expectedHeads;
   if (!sameHeads(expected, event.parents)) {
-    return refuse(`The frozen base and the frozen parents of ${row.operationId} disagree.`);
+    return refuse(`The frozen base and the frozen parents of ${row.operationId} disagree.`, { base_unrecoverable: true });
   }
   if (row.resolves !== null) {
     let recorded: Extract<RemoteReceiptOutcome, { kind: "conflict" }>;
     try {
       recorded = recordedFork(db, row.resolves);
     } catch {
-      return refuse(`The resolution of ${row.resolves} has no readable fork evidence to prove its base against.`);
+      return refuse(`The resolution of ${row.resolves} has no readable fork evidence to prove its base against.`, { base_unrecoverable: true });
     }
     if (!sameHeads(recorded.observedHeads, event.parents)) {
-      return refuse(`The resolution's parents are not the fork heads ${row.resolves} recorded.`);
+      return refuse(`The resolution's parents are not the fork heads ${row.resolves} recorded.`, { base_unrecoverable: true });
     }
     if (observation === null) {
       return refuse(
