@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CoordinationError } from "../../kernel/coordination-primitives.js";
 import { initializeStore, openStore, type StoreDb } from "../../kernel/store-db.js";
-import type { ExecutionDiscardFacts, ExecutionDiscardRefusal } from "./execution-discard.js";
+import type { ExecutionDiscardFacts, ExecutionDiscardReceipt, ExecutionDiscardRefusal } from "./execution-discard.js";
 import { discardExecutionWorkflow, discardRefusal, repairTerminalDeliveryEvidence } from "./execution-discard.js";
 import { executionContextFor } from "./execution-session.js";
-import type { ExecutionContext } from "./execution-store.js";
+import type { ExecutionContext, ExecutionReceipt } from "./execution-store.js";
 import type { PlanRow } from "./status.js";
 import type { WorkflowSnapshot } from "./workflow.js";
 
@@ -415,6 +415,49 @@ describe("discardExecutionWorkflow: delete set, receipt count and attestation ho
       rmSync(f.harnessDir, { recursive: true, force: true });
     }
   });
+
+  for (const expectedRevision of [undefined, 3] as const) {
+    test(`concurrent terminal discards with expectedRevision=${expectedRevision ?? "omitted"} delete once and leave one receipt`, async () => {
+      const f = await fixture();
+      try {
+        const operationIds = ["discard-race-a", "discard-race-b"];
+        const settled = await Promise.allSettled(
+          operationIds.map((operationId) =>
+            discardExecutionWorkflow(f.context, {
+              workflowId: WF,
+              ...(expectedRevision === undefined ? {} : { expectedRevision }),
+              reason: "cleanup",
+              operationId,
+            }),
+          ),
+        );
+        const fulfilled = settled.filter((result): result is PromiseFulfilledResult<ExecutionReceipt<ExecutionDiscardReceipt>> =>
+          result.status === "fulfilled");
+        const rejected = settled.filter((result): result is PromiseRejectedResult => result.status === "rejected");
+        expect(fulfilled).toHaveLength(1);
+        expect(rejected).toHaveLength(1);
+        const winner = fulfilled[0]!;
+        expect(winner.value.replayed).toBe(false);
+        expect(winner.value.data.discarded).toEqual({ plans: 0, sessions: 1, inputs: 0, receipts: 2 });
+        expect(rejected[0]!.reason).toMatchObject({ code: "workflow.discard-unknown" });
+
+        const operations = f.db.prepare("select operation_id from execution_operations order by operation_id").all() as Array<{
+          operation_id: string;
+        }>;
+        expect(operations.map((row) => row.operation_id)).toEqual([winner.value.operationId, "prior-discard-anchor"]);
+        for (const table of [
+          "execution_workflows", "execution_sessions", "execution_plans", "execution_inputs",
+          "execution_integration_leases", "dsh_ledger_events", "dsh_accepted_identities",
+          "dsh_scan_bounds", "projection_plans", "projection_leases",
+        ]) {
+          expect(count(f.db, `select count(*) as n from ${table} where workflow_id = ?`, WF), table).toBe(0);
+        }
+      } finally {
+        f.close();
+        rmSync(f.harnessDir, { recursive: true, force: true });
+      }
+    });
+  }
 });
 
 describe("repairTerminalDeliveryEvidence: repair provenance", () => {

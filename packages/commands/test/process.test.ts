@@ -2896,6 +2896,49 @@ describe("process command family", () => {
     expect(result.code).not.toBe("command.internal");
   });
 
+  test("concurrent review prepare on one target path creates one worktree and refuses the collided add", async () => {
+    const { ctx, repo } = setupRepo();
+    const target = path.join(repo, ".worktrees", "collision");
+    const reached = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const calls: string[][] = [];
+    let adds = 0;
+    ctx.effects.spawn = async (request) => {
+      calls.push([...request.argv]);
+      if (request.argv[0] === "git" && request.argv[1] === "worktree" && request.argv[2] === "add") {
+        adds += 1;
+        if (adds === 1) {
+          reached.resolve();
+          await release.promise;
+        }
+      }
+      return spawnProcess(request);
+    };
+    const execute = definition("review.prepare").execute;
+    const input = { branch: "feature/topic", targetPath: target };
+    const first = execute(input, ctx);
+    await reached.promise;
+    const second = await execute(input, ctx);
+    release.resolve();
+    const firstResult = await first;
+
+    expect([firstResult, second].filter((result) => result.status === "ok")).toHaveLength(1);
+    expect(second).toMatchObject({ status: "ok", data: { worktreePath: target } });
+    expect(firstResult).toMatchObject({ status: "refused", code: "prreview.setup.worktree-add-failed", exitCode: 1 });
+    expect(firstResult.details).toMatchObject({ worktreePath: target });
+
+    const registered = git(["worktree", "list", "--porcelain"], repo)
+      .split(/\r?\n/)
+      .filter((line) => line === `worktree ${realpathSync(target)}`);
+    expect(registered).toHaveLength(1);
+    expect(readdirSync(path.dirname(target)).sort()).toEqual([
+      ".collision.prreview.diff", ".collision.prreview.json", "collision",
+    ]);
+    expect(calls.some((argv) => argv.includes("prune"))).toBe(false);
+    expect(calls.some((argv) => argv.includes("-D"))).toBe(false);
+    expect(calls.some((argv) => argv.includes("remove"))).toBe(false);
+  });
+
   test("review setup keeps an unexpected spawn fault internal", async () => {
     const { ctx } = setupRepo();
     ctx.effects.spawn = async () => { throw new TypeError("spawn exploded"); };
