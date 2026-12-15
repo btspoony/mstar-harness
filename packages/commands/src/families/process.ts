@@ -108,9 +108,7 @@ export function failure(id: string, error: unknown, context?: InvocationContext)
           : id === "worktree.cleanup"
             ? "Correct the reported ownership, merge-evidence, checkout, or worktree-state blocker before cleanup. Run mstar worktree cleanup --workflow <workflow-id>."
             : `Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar review prepare --path <worktree-path> --branch <branch>.`,
-        ...(code === "prreview.setup.rollback-incomplete" && details !== undefined
-          ? {}
-          : {})});
+      });
 }
 
 /** A child launch only ever reads the origin its lead published; it never mints

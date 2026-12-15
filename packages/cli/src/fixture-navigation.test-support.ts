@@ -16,8 +16,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFixtureRepoId } from "../test/harness";
-// see docs/specs/architecture/object-first-command-surface.md — the one shared plan
-// renderer is a plain .mjs used by the bun-test suites, inside the CLI's tsc project.
+// The one shared plan renderer is a plain .mjs used by the bun-test suites; this
+// module is inside the CLI's tsc project, which types no test support.
+// see packages/cli/test/harness.ts (tmpRoot) — the sibling test-support seam.
 // @ts-expect-error -- untyped .mjs test support, resolved at runtime by bun.
 import { planFrontMatter } from "../test/support/plan-frontmatter.mjs";
 

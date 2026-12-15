@@ -200,10 +200,13 @@ function temporaryCheckoutRecord(stdout: string, checkout: string): TemporaryChe
 export type CheckoutPathKind = "tracked" | "untracked" | "ignored";
 export type CheckoutPath = Readonly<{ path: string; kind: CheckoutPathKind }>;
 
-/** What the checkout held before the final command ran, keyed by path. */
+/** see docs/knowledge/tooling-decisions/worktree-cleanup-evidence-bounds-and-scope.md — the checkout's
+ * own pre-command state; `at` names which command boundary the capture represents, so a retention
+ * message states the moment that actually happened. */
 export type CheckoutBaseline = Readonly<{
   entries: ReadonlyMap<string, CheckoutPathKind>;
   detail: string;
+  at?: "before-final-command" | "before-any-command";
 }>;
 
 /**
@@ -386,8 +389,9 @@ async function readHeadReflog(gitPath: string, checkout: string, env: NodeJS.Pro
   const trouble = (run: RunResult): string | undefined => run.status !== 0 || run.timedOut || run.overflowed || run.error !== undefined
     ? run.stderr.trim() || run.error || (run.overflowed ? "output overflowed" : run.timedOut ? "timed out" : `exited ${run.status}`)
     : undefined;
-  // see docs/knowledge/tooling-decisions/worktree-cleanup-evidence-bounds-and-scope.md — Git's default
-  // for a non-bare repository is enabled; an explicit false/0/no/off disables the log silently.
+  // Git's default for a non-bare repository is enabled; an explicit false/0/no/off
+  // disables the log silently, which is why a disabled reflog is retained unproven.
+  // see packages/engine/src/domains/workflow/delivery-check.ts (postCleanReachability)
   const configured = await runProcess(gitPath, ["-C", checkout, "config", "--get", "core.logAllRefUpdates"], checkout, gitProbeTimeoutMs(), env, signal);
   if (configured.status === 0 && configured.error === undefined && !configured.timedOut && !configured.overflowed) {
     const value = configured.stdout.trim().toLowerCase();
@@ -492,6 +496,9 @@ async function postCleanReachability(gitPath: string, repo: string, env: NodeJS.
 }
 
 async function checkoutRetentionBlocker(gitPath: string, repo: string, env: NodeJS.ProcessEnv, checkout: string, temp: string, headSha: string, record: TemporaryCheckoutRecord, baseline: CheckoutBaseline): Promise<CheckoutRetention | undefined> {
+  // see packages/engine/src/domains/workflow/delivery-check.ts (captureCheckoutBaseline) — the
+  // retained text names the moment the baseline was actually captured.
+  const baselineMoment = baseline.at === "before-any-command" ? "before any command ran" : "before the final command ran";
   const signal = new AbortController().signal;
   const probe = (args: readonly string[]): Promise<RunResult> => runProcess(gitPath, ["-C", checkout, ...args], checkout, gitProbeTimeoutMs(), env, signal);
   const trouble = (run: RunResult): string | undefined => run.status !== 0 || run.timedOut || run.overflowed || run.error !== undefined
@@ -556,13 +563,13 @@ async function checkoutRetentionBlocker(gitPath: string, repo: string, env: Node
     case "status-unreadable":
       return retain(`its working tree state could not be read (${statusDetail})`, `Run git -C ${shellQuote(checkout)} status --porcelain --ignored, then ${removeStep} once it is clean.`);
     case "baseline-unreadable":
-      return retain(`its working tree state could not be read before the final command ran (${baseline.detail})`, inspectKeep);
+      return retain(`its working tree state could not be read ${baselineMoment} (${baseline.detail})`, inspectKeep);
     case "baseline": {
       const foreign = pathsOf(decision.foreign);
       const owned = pathsOf(decision.owned);
       const detail = decision.foreign.length === 0
-        ? `it was already dirty before the final command ran; the paths it held are no longer dirty, so this refusal names only what the run wrote (${owned})`
-        : `it was already dirty before the final command ran (${foreign})${decision.owned.length === 0 ? "" : `; the final command also wrote ${owned}`}`;
+        ? `it was already dirty ${baselineMoment}; the paths it held are no longer dirty, so this refusal names only what the run wrote (${owned})`
+        : `it was already dirty ${baselineMoment} (${foreign})${decision.owned.length === 0 ? "" : `; the final command also wrote ${owned}`}`;
       return retain(detail, inspectKeep);
     }
   }
@@ -750,7 +757,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
       // current state IS the pre-command state; a clean one is removable while an unreadable
       // or dirty one still retains through the ordinary baseline/reflog guards.
       if (!addSucceeded) {
-        baseline = await captureCheckoutBaseline(gitPath, checkout, env);
+        baseline = { ...(await captureCheckoutBaseline(gitPath, checkout, env)), at: "before-any-command" };
         reflog = await readHeadReflog(gitPath, checkout, env);
       }
       // The checkout is only this check's to delete while it is still the one it
