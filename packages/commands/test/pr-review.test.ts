@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { getCommandDefinitions, executeCommand } from "../src/index.js";
@@ -384,10 +385,18 @@ describe("pr-review command family", () => {
     writeFileSync(bodyFile, "Review summary head guard");
     const staleHead = "abcdef0123456";
     const advancedHead = "fedcba9876543210";
+    const provider = "review-family-head-guard";
     let resolveCalls = 0;
     let head = staleHead;
     const posted: Array<{ commitId?: string }> = [];
-    registerReviewPublisher("review-family-head-guard", {
+    // see packages/commands/src/families/pr-review.impl.ts (publicationReceipt) — why: the stale and current heads name distinct receipts, so the refusal's footprint is the file this publication would have written.
+    const receiptPath = (commitId: string) => {
+      const marker = `<!-- mstar-review:${commitId}:${createHash("sha256").update(JSON.stringify({ body: "Review summary head guard", comments: [] })).digest("hex").slice(0, 32)} -->`;
+      const identity = createHash("sha256").update(`${provider}\u0000forge.example\u0000acme/proj\u000042\u0000${commitId}\u0000${marker}`).digest("hex").slice(0, 16);
+      const scope = createHash("sha256").update(cwd).digest("hex").slice(0, 16);
+      return path.join(os.tmpdir(), "mstar-review-publications", scope, `acme-proj-42-${commitId.slice(0, 12)}-${identity}.json`);
+    };
+    registerReviewPublisher(provider, {
       async resolve() {
         resolveCalls += 1;
         if (resolveCalls === 2) head = advancedHead;
@@ -396,23 +405,27 @@ describe("pr-review command family", () => {
       async diff() { throw new Error("fixture has no diff"); },
       async postReview(input) { posted.push({ commitId: input.commitId }); return { ok: true, value: { reviewUrl: "https://forge.example/acme/proj/pull/42#review-1" } }; },
     });
-    const refused = await command("pr.review.post").execute({ pr: "42", bodyFile, provider: "review-family-head-guard" }, context);
+    const refused = await command("pr.review.post").execute({ pr: "42", bodyFile, provider }, context);
     expect(refused).toMatchObject({
       status: "refused", code: "pr.review.post.head-advanced", exitCode: 1,
       details: { pr: 42, inspHead: staleHead, currentHead: advancedHead },
     });
     expect(posted).toHaveLength(0);
     expect(resolveCalls).toBe(2);
+    // see packages/commands/src/families/pr-review.impl.ts (head guard) — no receipt may exist for the head the guard refused.
+    expect(existsSync(receiptPath(staleHead))).toBe(false);
     const recovery = refused.status === "ok" ? "" : String(refused.details?.recovery);
     expect(recovery).toContain(advancedHead);
     expect(recovery).toContain("--body-file <review.md>");
 
     // see packages/commands/src/families/pr-review.impl.ts (head guard) — the refusal precedes the pending receipt, so the same body posts cleanly on the current head.
-    const retried = await command("pr.review.post").execute({ pr: "42", bodyFile, provider: "review-family-head-guard" }, context);
+    const retried = await command("pr.review.post").execute({ pr: "42", bodyFile, provider }, context);
     expect(retried).toMatchObject({ status: "ok" });
     expect(retried.status === "ok" ? retried.data : {}).toMatchObject({ posted: true, comments: "posted" });
     expect(posted).toEqual([{ commitId: advancedHead }]);
     expect(resolveCalls).toBe(4);
+    // see packages/commands/src/families/pr-review.impl.ts (publicationReceipt) — why: the successful retry proves the helper names the same record the command writes, so the stale-head absence above is a real no-write proof.
+    expect(existsSync(receiptPath(advancedHead))).toBe(true);
   });
 
   test("a 422 fold-retry republishes the verified head without re-resolving", async () => {
