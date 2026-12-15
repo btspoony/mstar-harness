@@ -125,6 +125,10 @@ describe("non-repairable dispatch causes publish a typed terminal recovery (QC2 
     ["a confirmed reservation", { operationId: "op-8", reason: "reservation-confirmed", refused_verb: "outbox-dispatch" }, "remote-reservation-confirmed"],
     ["a receipt on a never-dispatched intent", { operationId: "op-9", refused_verb: "outbox-receipt" }, "remote-verb-outbox-receipt"],
     ["a reconciliation", { operationId: "op-10", refused_verb: "outbox-reconcile" }, "remote-verb-outbox-reconcile"],
+    // An ahead intent blocks every send until it is settled, so re-dispatching self-loops.
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (ahead/FIFO)
+    ["an ahead intent still enqueued", { operationId: "op-11", refused_verb: "outbox-dispatch", ahead: "op-11a", aheadState: "enqueued" }, "remote-ahead-enqueued"],
+    ["an ahead intent in conflict", { operationId: "op-12", refused_verb: "outbox-dispatch", ahead: "op-12a", aheadState: "conflict" }, "remote-ahead-conflict"],
   ];
 
   for (const [label, details, reason] of cases) {
@@ -133,6 +137,23 @@ describe("non-repairable dispatch causes publish a typed terminal recovery (QC2 
       expect(recoveryArgvForStep({ intent: "remote.observe-dispatch" }, details)).toBeUndefined();
     });
   }
+
+  test("an unrecoverable frozen base publishes the abandon repair, never observe + dispatch", () => {
+    // The frozen request and its frozen parents are recorded data: a re-dispatch cannot
+    // repair them, and the engine's own sentence names abandonment as the lawful repair.
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertDispatchBase)
+    const details = {
+      operationId: "op-base", refused_verb: "outbox-dispatch", base_unrecoverable: true, harness: "/abs/.mstar",
+    };
+    expect(recoveryActionForStep({ intent: "remote.observe-dispatch" }, details)).toBeUndefined();
+    const argv = recoveryArgvForStep({ intent: "remote.observe-dispatch" }, details);
+    expect(argv).toHaveLength(1);
+    expect(argv?.[0]?.slice(3, 6)).toEqual(["remote", "outbox-abandon", "--operation"]);
+    // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch) — no dispatch step,
+    // so this failure cannot loop.
+    expect(argv?.[0]).not.toContain("outbox-dispatch");
+    expect(argv?.[0]).not.toContain("observe");
+  });
 
   test("a genuinely dispatchable cause still publishes observe + dispatch", () => {
     // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch) — the counterpart

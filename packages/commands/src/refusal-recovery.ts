@@ -367,6 +367,32 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     // migrate refusal names a verb whose own state cannot be repaired by dispatching again.
     const verb = typeof details?.refused_verb === "string" ? details.refused_verb : undefined;
     const nonDispatchVerb = verb !== undefined && verb !== "outbox-dispatch";
+    // An intent AHEAD of this one blocks every send until it is settled, so dispatching this
+    // one again can never succeed: the repair is to inspect and settle the ahead intent.
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (the ahead/FIFO refusals)
+    const ahead = typeof details?.ahead === "string" && details.ahead !== "" ? details.ahead : undefined;
+    const aheadState = typeof details?.aheadState === "string" && details.aheadState !== "" ? details.aheadState : undefined;
+    if (ahead !== undefined) {
+      return {
+        action: { kind: "terminal", reason: `remote-ahead-${aheadState ?? "unknown"}` },
+        prose: `Operation ${ahead} is ahead of this intent and still ${aheadState ?? "unsettled"}; sends are serialized per binding, ` +
+          `so this one cannot be dispatched until that intent is settled. Inspect it with ` +
+          `mstar store collaboration remote outbox-show --harness <abs> --operation ${ahead}, settle it under its recorded ` +
+          `state, then dispatch this intent again.`,
+      };
+    }
+    // The frozen request and the frozen parents are recorded data, so re-dispatching can
+    // never repair a disagreement between them. The engine's own sentence names the lawful
+    // repair: abandon the intent while it is provably unsent.
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertDispatchBase)
+    if (details?.base_unrecoverable === true) {
+      return {
+        argv: [withHarness(["mstar", "store", "collaboration", "remote", "outbox-abandon",
+          "--operation", text(details?.operation ?? details?.operationId, "<operation-id>"),
+          "--reason", "<text>"], details)],
+        prose: "This intent's frozen base can never be proven, so it can only be withdrawn: abandon it while it is provably unsent and issue a new write under a new operation id.",
+      };
+    }
     const terminalReasons: Record<string, string> = {
       "reservation-absent": "remote-reservation-absent",
       "reservation-declined": "remote-reservation-declined",
