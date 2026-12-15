@@ -2,7 +2,7 @@
 title: Make host tool-call input revisions idempotent; carry identity in the command prefix
 module: omp host adapter / coordinator extension
 date: 2026-09-26
-last_updated: 2026-11-10
+last_updated: 2026-12-15
 problem_type: best_practice
 category: best-practices
 severity: high
