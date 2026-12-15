@@ -26,7 +26,7 @@
   ],
   "scripts": {
     "bundle-assets": "bun run scripts/bundle-harness-assets.ts",
-    "build": "bun run bundle-assets && rm -rf dist hooks tools extensions && bun build src/hooks/pre/mstar-gates.ts --target node --outfile dist/hooks/pre/mstar-gates.js && bun build src/extensions/coordinator.ts --target node --external '@oh-my-pi/*' --outfile dist/extensions/coordinator.js && bun build src/extensions/mcp-identity.ts --target node --external '@oh-my-pi/*' --outfile dist/extensions/mcp-identity.js && bunx tsc && cp -R dist/hooks hooks && cp -R dist/extensions extensions",
+    "build": "bun run bundle-assets && rm -rf dist hooks tools extensions && bun build src/hooks/pre/mstar-gates.ts --target node --outfile dist/hooks/pre/mstar-gates.js && bun build src/extensions/coordinator.ts --target node --external '@oh-my-pi/*' --outfile dist/extensions/coordinator.js && bun build src/extensions/goal-verification.ts --target node --external '@oh-my-pi/*' --outfile dist/extensions/goal-verification.js && bun build src/extensions/mcp-identity.ts --target node --external '@oh-my-pi/*' --outfile dist/extensions/mcp-identity.js && bunx tsc && cp -R dist/hooks hooks && cp -R dist/extensions extensions",
     "test": "bun test",
     "prepublishOnly": "bun run build"
   },
@@ -39,8 +39,16 @@
     "description": "Morning Star multi-agent harness skills and iteration commands for omp.",
     "extensions": [
       "./extensions/coordinator.js",
+      "./extensions/goal-verification.js",
       "./extensions/mcp-identity.js"
-    ]
+    ],
+    "settings": {
+      "prepareSlow": {
+        "type": "boolean",
+        "default": false,
+        "description": "Switch a top-level session to @slow while mstar-prepare runs and restore the prior model once a plan Goal Contract is owner-confirmed."
+      }
+    }
   },
   "publishConfig": {
     "access": "public"
