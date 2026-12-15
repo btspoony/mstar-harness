@@ -5,7 +5,16 @@
  * aggregation vocabulary, never a real model's token consumption.
  */
 import { describe, expect, test } from "bun:test";
-import { aggregateUsage, deriveFriction, p75, USAGE_BASES, type UsageBasis } from "./metrics.ts";
+import {
+  AGENT_CALLS_REASON,
+  aggregateUsage,
+  capFrequency,
+  deriveFriction,
+  p75,
+  resumeSuccessRate,
+  USAGE_BASES,
+  type UsageBasis,
+} from "./metrics.ts";
 import type { UsageObservation } from "./runner.ts";
 
 function usageEvent(line: number, usage: Record<string, number>): UsageObservation {
@@ -159,6 +168,28 @@ describe("deriveFriction", () => {
     ]);
 
     expect(friction).toEqual({ refusalProxy: 0, retryProxy: 0, repeatedReadProxy: 0, unknownOutcome: 0 });
+  });
+});
+
+describe("observed call-count limitation", () => {
+  test("AGENT_CALLS_REASON names the missing verified sub-agent shape", () => {
+    expect(AGENT_CALLS_REASON).toContain("no verified sub-agent invocation shape");
+    expect(AGENT_CALLS_REASON).toContain("host");
+  });
+});
+
+describe("run limit metrics", () => {
+  test("capFrequency divides timed_out units by requested units and stays null for zero requested", () => {
+    expect(capFrequency(1, 4)).toBe(0.25);
+    expect(capFrequency(0, 4)).toBe(0);
+    expect(capFrequency(0, 0)).toBeNull();
+    expect(capFrequency(1, 0)).toBeNull();
+  });
+
+  test("resumeSuccessRate divides succeeded by attempted and stays null without an attempt", () => {
+    expect(resumeSuccessRate(2, 1)).toBe(0.5);
+    expect(resumeSuccessRate(1, 1)).toBe(1);
+    expect(resumeSuccessRate(0, 0)).toBeNull();
   });
 });
 

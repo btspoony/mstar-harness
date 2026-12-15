@@ -89,6 +89,28 @@ for every requested unit. Missing turns, missing counters and pending units keep
 the affected unit or report total `null`, with coverage counts and a reason in
 `report.json` / `report.md`.
 
+### Review and sub-agent calls
+
+Each report unit row carries `delegation: { reviewCalls, subagentCalls, reason }`.
+Counts come from `AGENT_CALL_SHAPES` in `runner.ts`, a table declaring, per
+host, the verified event-stream shape of a sub-agent call: the item types that
+represent it (`subagentItemTypes`) and the item argument carrying the role id
+(`roleArgKey`, or `null` when the shape exposes no role). The shipped table is
+**empty**: no host shape has been verified against real event streams, and
+generic tool invocations are never reclassified as agent calls.
+
+- When the host shape is declared, every matching observation counts toward
+  `subagentCalls`; roles starting with `code-reviewer` or `qc-specialist` also
+  count toward `reviewCalls`. A declared shape with `roleArgKey: null` keeps
+  `reviewCalls` `null` with a reason while still counting `subagentCalls`.
+- An undeclared host keeps both counts `null` with `AGENT_CALLS_REASON`;
+  zero is never fabricated.
+- `usage.child` / `childTokens` stays `null` with its existing parent/child
+  attribution reason; call counts do not infer child token cost.
+- The runner schema is now version 5. Earlier scheduler state and reports are
+  refused with the version difference and the fresh-run recovery; no
+  compatibility reader is provided.
+
 ### Friction proxies
 
 `deriveFriction` publishes conservative observations, not semantic judgments:
@@ -104,6 +126,37 @@ the affected unit or report total `null`, with coverage counts and a reason in
   occurrence, including failed read attempts.
 - `unknownOutcome`: invocations whose outcome cannot be determined, counted
   separately rather than treated as success or failure.
+
+### Run limits (`timed_out`, `capped`, premature stops, resume)
+
+`caps` keeps its shape `{ timedOutTurns, timedOutUnitIds }` and counts units
+ended by the **per-unit timeout** (`timed_out`) — it is not harness cap
+accounting. A timed-out unit is not a completed task and is never reported as
+`capped`.
+
+`report.json` also publishes `limits`:
+
+- `timedOutUnits`: count of timed-out units (`caps.timedOutUnitIds.length`).
+- `cappedUnits`: always `null` with `reasons.cappedUnits` (never `0`). The
+  runner enforces no harness cap and no turn record exposes a capped outcome.
+- `capFrequency`: `timedOutUnits / denominator.requestedUnits`; `null` when no
+  unit was requested.
+- `prematureStops`: list of `{ unitId, reason }` for every unit graded
+  `infrastructure_error`, `unverified` or `pending`, or carrying an unverified
+  assertion; `reason` is `failureReason ?? turn infrastructureReason ?? first
+  unverified assertion id ?? unit stopped at grade <grade>` (the last fallback
+  is reachable for an `infrastructure_error` / `pending` unit with no recorded
+  `failureReason`, no turn `infrastructureReason` and no unverified assertion).
+  Empty `[]` when no unit stopped prematurely.
+- `resume`: `{ attempted, succeeded, skippedVerifiedUnits }`. `attempted` counts
+  units with a recorded turn 2; `succeeded` counts those whose turn 2 is
+  `completed` and whose `thread_reused` assertion is `pass` (`0/0` when no
+  resume occurred). `skippedVerifiedUnits` is `null` with `reasons.resume`
+  because scheduler state records no skipped-unit fact; the report never adds
+  one.
+- `reasons`: `{ cappedUnits, prematureStops, resume }`, each a string or `null`.
+
+The same fields appear in `report.md`.
 
 ### Surface-byte basis
 
@@ -182,28 +235,52 @@ observed behavior of each unit; the comparison reads those rows only:
   unit still counts in its ordinary grade tally and denominator, so the separate
   count is an additional, undiluted reading — not an exclusion from the success
   rate.
-- **Cap outcomes:** `caps` counts units ended by the per-unit timeout cap. A
-  timed-out unit is not a completed task.
+- **Timeout outcomes and run limits:** `caps` keeps its shape
+  `{ timedOutTurns, timedOutUnitIds }` and counts units ended by the per-unit
+  timeout (`timed_out`); a timed-out unit is not a completed task and is never
+  called `capped`. `limits` publishes `timedOutUnits`, `cappedUnits` (`null`
+  with a reason — no harness cap outcome is observable), `capFrequency`
+  (`timedOutUnits / requestedUnits`, `null` for zero requested units),
+  `prematureStops` (`{ unitId, reason }` for `infrastructure_error`,
+  `unverified` or `pending` units, or units with an unverified assertion), and
+  `resume` (`attempted` from turn 2, `succeeded` from completed `thread_reused`,
+  `skippedVerifiedUnits` `null` with a reason — scheduler state records no
+  skipped-unit fact).
 - **Evidence:** `manifest.evaluation` projects the declared finding, removed
   checks, held-out ids, baseline pin and profile (model, host, effort, request
   settings, usage basis, resume and tool loading); `null` means the run declares
   no experiment.
 
 A matching pair returns per-grade counts and deltas/ratios for token totals,
-success rate, protected-risk non-pass units, cap outcomes, the three compared
-friction proxies, closure bytes, folded tool-schema bytes and successful-unit
-latency p75.
+success rate, protected-risk non-pass units, timeout outcomes (`caps`), cap
+frequency, premature stops, resume success, capped outcomes (`null` with a
+reason), the three compared friction proxies, review and sub-agent call counts,
+closure bytes, folded tool-schema bytes and successful-unit latency p75.
 `delta = candidate - baseline`; `ratio` is `null` when either value is missing or
 the baseline is zero, with the reason recorded. The closure delta sums only
 variants named in `report.request.variants`; unrequested arms never contribute. A
 requested variant with no recorded closure measurement keeps the value and delta
 `null` with a reason naming the missing variant(s), while a recorded zero remains
 a real zero. `childTokens` is always `null` with its reason: usage events carry
-no parent/child attribution, so a child total cannot be produced.
+no parent/child attribution, so a child total cannot be produced. `cappedUnits`
+is likewise always `null` with the no-harness-cap reason. `capFrequency` uses
+the report's ratio (or `null` when no unit was requested); `prematureStops`
+compares the recorded list length (or stays `null` with the report reason).
+`resumeSuccess` is `resume.succeeded / resume.attempted`, or `null` with
+`no resume attempted; a success rate is not attributable` when that side
+attempted no resume. All four are `observed` evidence. Report shape validation
+requires `limits` with numeric `timedOutUnits`, array-or-null
+`prematureStops`, object-or-null `resume`, and string-or-null reasons;
+`schemaVersion` and comparison identity are unchanged by `limits`, and a
+`schemaVersion - 1` report is still rejected as not migrated. `reviewCalls`
+and `subagentCalls` sum each unit's `delegation` counts; if any unit on one side
+is `null`, that side stays `null` with the recorded reason(s), and the delta is
+`null`.
 
 The result also labels every metric's evidence class: `evidence.closureBytes` and
-`evidence.toolSchemaBytes` are `static`; usage, behavior, friction and latency are
-`observed`. A static byte change is never reported as a model or token saving.
+`evidence.toolSchemaBytes` are `static`; usage, behavior, timeout and run-limit
+metrics, friction, review and sub-agent calls, and latency are `observed`. A static byte change is never
+reported as a model or token saving.
 
 Comparison refuses or discloses the experiment's limits before any delta is
 read:

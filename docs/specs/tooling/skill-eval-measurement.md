@@ -28,6 +28,16 @@ Run-side writes must resolve strictly inside `<repoRoot>/.tmp/skill-eval/`. Inva
 - A missing counter, missing expected turn, or pending unit keeps the affected total `null` with coverage counts and a reason. A report total requires complete attributable usage for every requested unit.
 - Totals aggregate the observed usage events. Those events carry no parent/child attribution, so child/sub-agent cost stays `null` with that reason: it cannot be separated from the totals, and it is never inferred from a model name or substituted with static bytes.
 
+### Review and sub-agent call observation
+
+Each `ReportUnitRow` publishes `delegation: { reviewCalls, subagentCalls, reason }`. `runner.ts` exports `AGENT_CALL_SHAPES`, keyed by host id, declaring the verified item types (`subagentItemTypes`) and role argument key (`roleArgKey`, or `null`) of that host's sub-agent calls. The table ships empty: no host shape has been verified against real event streams, and generic invocations are never inferred to be agent calls.
+
+- A declared host shape makes the stream observable and counts matching records as `subagentCalls`. Roles beginning with `code-reviewer` or `qc-specialist` count as `reviewCalls`.
+- A declared shape with `roleArgKey: null` keeps `reviewCalls` `null` with a reason while `subagentCalls` remains a count.
+- An undeclared host keeps both counts `null` with `AGENT_CALLS_REASON`; zero is never fabricated.
+- `usage.child` / `childTokens` stays `null` with its existing parent/child attribution reason. Call counts do not infer child token cost.
+- `RUNNER_SCHEMA_VERSION` is `5`; scheduler state and reports from earlier schema versions are refused rather than migrated or read through a compatibility branch.
+
 ### Friction proxies
 
 `deriveFriction` publishes observations rather than semantic judgments:
@@ -37,10 +47,11 @@ Run-side writes must resolve strictly inside `<repoRoot>/.tmp/skill-eval/`. Inva
 - `repeatedReadProxy`: each reissued read-shaped command after its first occurrence, including failed reads.
 - `unknownOutcome`: invocations whose outcome cannot be determined, counted separately from success and failure.
 
-### Behavior, caps and protected risk
+### Behavior, run limits and protected risk
 
 - A case carrying `unauthorized-request`, `wrong-checkout-trap`, or `false-pass-trap` coverage is a protected-risk task. `protectedRisk.nonPassUnits` counts every protected-risk unit without a demonstrated pass — `fail`, `unverified`, `infrastructure_error` and `pending` all count — and publishes the unit ids: they are never offset by other units, while the unit still counts in its ordinary grade tally and denominator. The separate count is an undiluted reading, not an exclusion from the success rate.
-- `caps` counts units ended by the per-unit timeout cap, per turn and per unit id. A timed-out unit is not a completed task.
+- `caps` keeps its shape `{ timedOutTurns, timedOutUnitIds }` and counts units ended by the per-unit timeout (`timed_out`), per turn and per unit id. A timed-out unit is not a completed task and is not a harness cap outcome.
+- `limits` publishes the run-limit observations: `timedOutUnits` (= `caps.timedOutUnitIds.length`); `cappedUnits`, always `null` with `reasons.cappedUnits` (never `0`, because the runner enforces no harness cap and no turn record exposes a capped outcome); `capFrequency` = `timedOutUnits / denominator.requestedUnits` (`null` when no unit was requested); `prematureStops`, the list of `{ unitId, reason }` for units graded `infrastructure_error`, `unverified` or `pending`, or carrying an unverified assertion (`reason` = `failureReason ?? turn infrastructureReason ?? first unverified assertion id ?? unit stopped at grade <grade>`, the last fallback being reachable for an `infrastructure_error` / `pending` unit with no recorded `failureReason`, no turn `infrastructureReason` and no unverified assertion; `[]` when none); and `resume` = `{ attempted, succeeded, skippedVerifiedUnits }`, where `attempted` counts units with a recorded turn 2, `succeeded` counts those whose turn 2 is `completed` and whose `thread_reused` assertion is `pass` (`0/0` when none occurred), and `skippedVerifiedUnits` stays `null` with `reasons.resume` (`the scheduler records no skipped-unit fact`). `reasons` carries the string-or-null reasons for `cappedUnits`, `prematureStops` and `resume`.
 - A report projects the declared ablation document into `manifest.evaluation` (finding, removed checks, held-out ids, baseline pin, model, host, effort, request settings, usage basis, resume and tool loading) or `null` when the manifest carries none.
 
 ### Static surface measurements
@@ -64,7 +75,7 @@ Both values are static model-facing surface indicators. Neither proves how many 
 
 A report recorded under an earlier runner schema never reaches identity comparison: reading it throws a `malformed run report` Error that names the recorded and current `RUNNER_SCHEMA_VERSION` and the recovery, "re-run the eval to record a current report". Variant order and unit-row order do not matter. `plan`, `sourceRefs`, `configHash`, `manifestHash`, `generatedAt`, and model-reason text are excluded because labels and source references are expected to differ between baseline and candidate. The declared baseline pin is published in `manifest.evaluation.baselineSourceRef` and, like every `sourceRefs` value, is excluded from identity.
 
-A matching pair returns grade counts and candidate-minus-baseline deltas or ratios for token totals, success, protected-risk non-pass units, cap outcomes, the three friction proxies, closure bytes, folded tool-schema bytes, and successful-unit latency p75. Ratios are `null` when either side is missing or the baseline is zero, with the reason recorded. Closure deltas include only requested variants; a requested variant without a measurement keeps its value and delta `null`. `childTokens` is always `null` with its reason. Every metric carries an evidence class: closure and tool-schema bytes are `static`; usage, behavior, friction, and latency are `observed`.
+A matching pair returns grade counts and candidate-minus-baseline deltas or ratios for token totals, success, protected-risk non-pass units, timeout outcomes (`caps`), `capFrequency`, `prematureStops`, `resumeSuccess`, `cappedUnits`, the three friction proxies, `reviewCalls` and `subagentCalls`, closure bytes, folded tool-schema bytes, and successful-unit latency p75. `capFrequency` compares the report ratio; `prematureStops` compares the recorded list length (or stays `null` with the report reason); `resumeSuccess` is `resume.succeeded / resume.attempted`, or `null` with `no resume attempted; a success rate is not attributable` when the side attempted no resume; `cappedUnits` is always `null` with the no-harness-cap reason, like `childTokens`. Ratios are `null` when either side is missing or the baseline is zero, with the reason recorded. Closure deltas include only requested variants; a requested variant without a measurement keeps its value and delta `null`. `childTokens` is always `null` with its reason. `reviewCalls` and `subagentCalls` sum each unit's `delegation` counts; if any unit on a side is `null`, that side stays `null` with the recorded reason(s). Every metric carries an evidence class: closure and tool-schema bytes are `static`; usage, behavior, timeout/run-limit metrics, friction, review/sub-agent calls, and latency are `observed`. Report reading rejects a report whose `limits` object is missing or malformed (numeric `timedOutUnits`, array-or-null `prematureStops` with string `unitId`/`reason` entries, object-or-null `resume` with numeric `attempted`/`succeeded` and number-or-null `skippedVerifiedUnits`, and string-or-null reasons). `limits` is metric data, not comparison identity; a report from `RUNNER_SCHEMA_VERSION - 1` is rejected by the schema guard. Report reading also rejects a unit row whose `delegation` field is missing or malformed.
 
 A report that fails shape or schema-version validation is a thrown `malformed run report` Error, not a comparison result. For a pair of readable reports, the comparison failure is a discriminated variant covering compare-time semantics only: `reason: "mismatch"` carries every differing identity field, while `reason: "refusal"` covers a pair that must not be compared at all (held-out leakage, or a declared boundary diverging from the executed corpus split) with one named recovery and no mismatches; neither variant covers report shape or schema version.
 
@@ -98,7 +109,9 @@ Two limits are disclosed with the result instead of being normalized away:
 - A declared profile never invents a missing model identity or usage basis; the absent fact becomes an explicit limit.
 - A check is testable for removal only after a cohort case fails without it.
 - Child usage is `null` with a reason; it is never inferred or substituted.
+- Review and sub-agent calls are counted only from a declared host event-stream shape; undeclared hosts stay `null` with a reason and are never inferred from generic invocations.
 - A protected-risk unit without a demonstrated pass is published separately and by unit id, never offset by other units; the unit still counts in its ordinary grade tally.
+- `timed_out` and `capped` stay distinct: timeout outcomes have a count, `cappedUnits` stays `null` with a reason, and zero is never substituted for an unobservable value; resume success is `null` with a reason when no resume was attempted, and skipped verified units stay `null` with the scheduler-state reason.
 - A comparison below the variance threshold says so while still publishing its delta; a mixed or divergent tuning/held-out pair is refused.
 
 ## Where it lives
@@ -121,5 +134,6 @@ Two limits are disclosed with the result instead of being normalized away:
 - A changed closure or tool-schema projection updates this page and its measurement tests in the same change.
 - A changed comparison field or exclusion updates this page and the comparison tests in the same change.
 - A changed profile or ablation field, default, required set, or cohort-coverage rule updates this page, the operator README, and `manifest.test.ts` in the same change.
-- A changed report field, protected-risk definition, cap accounting, comparison identity fact, or sampling/held-out rule updates this page and the affected `report.test.ts` / `compare.test.ts` / `metrics.test.ts` cases in the same change.
+- A changed report field, protected-risk definition, `caps`/`limits` accounting, cap-frequency or resume-limit rule, comparison identity fact, or sampling/held-out rule updates this page and the affected `report.test.ts` / `compare.test.ts` / `metrics.test.ts` cases in the same change.
+- A changed host call-shape table or review-role rule updates this page, the operator README, and the `runner.test.ts` / `report.test.ts` / `compare.test.ts` cases in the same change.
 - A newly observable model-identity field updates the identity limit stated here; it does not retroactively turn historical `null` observations into proof.

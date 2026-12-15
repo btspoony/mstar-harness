@@ -21,7 +21,7 @@ Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit ta
 - **`Execution mode: sdd`**：全部 task 完成后对**集成交付物** review **一次**。默认**单席** `qc-specialist` → `qc1.md`；具名 risk 追加其 lens 席位（映射见 **`mstar-roles`** § QC reviewer），具名 handoff 或 protected control 另选 task-level review（未选中则选择结果为 `taskReview: none`，无 L2 报告）；tri 仅作显式 override（`--tri "<owner>: <reason>"` → `qc1.md`…`qc3.md`）。**每种选择都写** `{SDD_DIR}/review/` 下该波次的 consolidated 决策并回写主 plan durable summary。
 - **`Execution mode: inline`**：单席 `qc-specialist`（**N=1**）→ `{SDD_DIR}/review/qc.md` + `qc-consolidated.md`，或按 hotfix 路由跳过；`QC report path` 由 Assignment 具名指定（`N/A` 仅限显式 conversation-only review），coordinator 不得转录会话内容代写。
 - **After `Request Changes` (default)**：**Targeted re-review** — 只派 raised blocking findings 的席位；各席原位更新**当前波次**的同一份报告（`## Revalidation`；首波 `qcN.md`，full tri 新波次后为对应 `qcN-rev2.md`），targeted **不另开波次**。命名 → **`mstar-artifacts/references/plan-files-and-reports.md`** § QC 触发时机。
-- **Tri re-review**：仅当三席都有受影响 findings；`QC re-review: full tri-review` 只表示席位数，不扩大范围，且用新波次文件名（`qcN-rev2.md`、`qc-consolidated-rev2.md`）保留首波——targeted re-review 只在**当前波次**的报告原位更新。
+- **Tri re-review**（仅显式 `--tri` override；默认单席或具名 risk lens）：仅当三席都有受影响 findings；`QC re-review: full tri-review` 只表示席位数，不扩大范围，且用新波次文件名（`qcN-rev2.md`、`qc-consolidated-rev2.md`）保留首波——targeted re-review 只在**当前波次**的报告原位更新。
 
 > **On dsh:** the selected QC seats are read-only and settle in one round, so they run as fresh-context delegated children on that host's read-only fan-out channel; when the Assignment gives seats a report file (`QC report path`), the host routes them through a writable channel instead — channel mechanics, seat budget, and wake discipline are owned by `mstar-host` → `mstar-host/references/host-quirks.md` § `dsh` (with `workflow` unmounted, the one-`subagent`-per-seat fallback is unchanged).
 
@@ -63,7 +63,7 @@ Leaf reviewers apply verdict per **`mstar-roles/references/qc-specialist/report-
 
 ### 席位预算与截断（PM）
 
-- **座次不放宽范围。** N=3 只增加视角：每个席位仍只审其 diff pack 与直接影响接口，预算也不因席位增加而变宽。PM 用 Assignment `budget` 收紧；默认与数字 SSOT → **`mstar-harness-core`** § 定向执行与验证边界。
+- **座次不放宽范围。** N=3 只增加视角：每个席位仍只审其 diff pack 与直接影响接口，预算也不因席位增加而变宽。PM 用 Assignment `budget` 收紧；默认与数字 SSOT → **`mstar-harness-core`** § 定向执行与验证边界。逐 limit 五要素（含 `review-seat-expansion` 与 PR-review tier caps，`capped` ≠ `timed_out`）→ **`mstar-harness-core/references/run-outcome.md`** § Per-limit facts。
 - **截断报告保留 verdict。** 席位因触达预算而声明 `Truncated coverage:` 时，其 verdict 有效，PM **不得**因此升级为 `Unconfirmed`——`Unconfirmed` 仍是证据通道失败态（见上条传导规则）。
 - **未覆盖范围不改写门禁。** 席位 verdict 只涵盖其已审范围：当 Assignment 范围未被完整覆盖时，**gate decision 不得为 `Approve`**。PM 二选一——把未覆盖范围按 targeted re-review 重新派发（席位在预算内补完），或显式收窄 `Review range` 并把收窄依据记入 `qc-consolidated.md` 后再收敛。截断范围仍按「未提及 = 未审查」在 `qc-consolidated.md` 中如实标注 `unreviewed`，PM 不重审无关内容来补全它。
 

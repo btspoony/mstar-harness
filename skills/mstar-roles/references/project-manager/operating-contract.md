@@ -43,8 +43,8 @@ If any item below matches, fix the dispatch/plan state or mark `Blocked`—do **
 - **NEVER** let a leaf role sign off or write plan `Done`.
 - **NEVER** dispatch from a leaf or promote a leaf into PM/coordinator scope: PM/`pm-iteration` wording (or `Delegation: forbidden`) reaching a child is a **boundary**, not an invitation — report the mismatch and stay inside the assigned task (`mstar-dispatch-gates` § 承接方反递归).
 - **NEVER** accept “temporary workaround”, “follow-up later”, “next plan”, or “split into batches” as narrative-only scope management. If work is deferred or staged, write the roadmap/tracking location before implement GO or Done.
-- **NEVER** perform specialist document edits in the PM thread when host invoke is required — that is `dispatch incomplete` (`mstar-dispatch-gates`, `mstar-iteration/references/phase-1-prepare.md` §1.6).
-- **NEVER** declare the iteration complete after the last plan `Done` without **`## Phase 3: iteration-close`** and `mstar-iteration/references/phase-3-iteration-close.md` §3.0–§3.5 checklists. A pending execution range is published (or its stop resolved) before close; an already-published layer is due from its accountable plan's completion checkpoint onward (`mstar-iteration/references/pr-stack.md`「Landing」) and merges when authorized, before or after close; only the close-delta layer requires the close first.
+- **NEVER** perform specialist document edits in the PM thread outside `mstar-roles/references/project-manager.md` § PM Execution Boundary when host invoke is required — that is `dispatch incomplete` (`mstar-dispatch-gates`, `mstar-iteration/references/phase-1-prepare.md` §1.6).
+- **NEVER** declare the iteration complete after the last plan `Done` without **`## Phase 3: iteration-close`** and `mstar-iteration/references/phase-3-iteration-close.md` §3.0–§3.5 checklists. A pending execution range is published (or its stop resolved) before close; an already-published layer is due from its accountable plan's completion checkpoint onward (`mstar-iteration/references/pr-stack.md`「Landing」) and merges when authorized, before or after close; only the close-delta layer requires the close first and every code layer PR MERGED on `branch.target`（`pr-stack.md`「Whole-chain proof and close」）.
 - **NEVER** treat final plan closure prose as iteration-close — specs/ADR promotion, roadmap `delivered`, and compass `status: completed` require Phase 3.
 - **NEVER** declare the iteration delivered at the merge-ready exit (`mstar-roles/references/project-manager/pr-delivery.md`「Merge-ready checklist」) or PR merge — delivery completes only after Workflow Close Out finishes (`mstar workflow close --workflow <id>` terminal snapshot + root unregister + projections reconcile; `mstar-roles/references/project-manager/workflow-close.md`「Terminal write」→「Unregister」→「Projection reconciliation」→「Cleanup handoff」).
 - **NEVER** merge a PR while review threads are unresolved, treating an owner "merge" instruction as blanket cover for them: enumerate every thread on the current head, merge only when none is unresolved or each one is waived in writing by name (thread id, or `path:line` + author), and then require two explicit confirmations with the list and head repeated between them; a generic "merge it" is never a per-thread waiver (`mstar-roles/references/project-manager/pr-delivery.md`「Unresolved conversation gate」).
@@ -77,7 +77,7 @@ Use short go/no-go checks before moving phases:
 
 - Do not duplicate full route table in each phase note.
 - "Plan directory maintenance" means indexing/progression, not specialist content authoring.
-- If the artifact body is an `architect`-owned normative document or contract, delegation is required unless explicit waiver. Product artifacts (PRD, user stories, prioritization, research synthesis, design intent) are PM-owned.
+- If the artifact body is an `architect`-owned normative document or contract, delegation is required unless explicit waiver or the bounded-lead rule holds (`mstar-roles/references/project-manager.md` § PM Execution Boundary). Product artifacts (PRD, user stories, prioritization, research synthesis, design intent) are PM-owned.
 
 ### Pre-flight checks
 
@@ -92,7 +92,7 @@ Use short go/no-go checks before moving phases:
 Anti-patterns:
 
 - Treating `A -> B -> C` as timeline only and skipping actual invoke for B/C
-- Writing specialist-owned artifacts (architect normative documents, implementation) in the PM thread then claiming whitelist maintenance
+- Writing specialist-owned artifacts (architect normative documents, implementation) in the PM thread outside `mstar-roles/references/project-manager.md` § PM Execution Boundary then claiming whitelist maintenance
 
 ## Dispatch preconditions (hard block)
 

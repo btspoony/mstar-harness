@@ -9,7 +9,12 @@
 import { join } from "node:path";
 import { canonicalJson } from "./manifest.ts";
 import type { EvalReport } from "./report.ts";
-import { CHILD_USAGE_REASON } from "./metrics.ts";
+import {
+  CAPPED_UNITS_REASON,
+  CHILD_USAGE_REASON,
+  NO_RESUME_ATTEMPTED_REASON,
+  resumeSuccessRate,
+} from "./metrics.ts";
 import { nodeRunnerIo, RUNNER_SCHEMA_VERSION, type RunnerIo, type UnitGrade } from "./runner.ts";
 
 export type MetricDelta = Readonly<{
@@ -31,10 +36,16 @@ type MetricName =
   | "successRate"
   | "protectedRiskNonPass"
   | "caps"
+  | "capFrequency"
+  | "prematureStops"
+  | "resumeSuccess"
+  | "cappedUnits"
   | "retryProxy"
   | "repeatedReadProxy"
   | "refusalProxy"
   | "childTokens"
+  | "reviewCalls"
+  | "subagentCalls"
   | "closureBytes"
   | "toolSchemaBytes"
   | "latencyP75Ms";
@@ -54,10 +65,16 @@ export const METRIC_EVIDENCE: Readonly<Record<MetricName, "static" | "observed">
   successRate: "observed",
   protectedRiskNonPass: "observed",
   caps: "observed",
+  capFrequency: "observed",
+  prematureStops: "observed",
+  resumeSuccess: "observed",
+  cappedUnits: "observed",
   retryProxy: "observed",
   repeatedReadProxy: "observed",
   refusalProxy: "observed",
   childTokens: "observed",
+  reviewCalls: "observed",
+  subagentCalls: "observed",
   closureBytes: "static",
   toolSchemaBytes: "static",
   latencyP75Ms: "observed",
@@ -128,7 +145,10 @@ const NO_CLOSURE_BYTES = "no variant closure bytes are recorded";
 const NO_TOOL_SCHEMA_BYTES = "tool-schema bytes are not recorded";
 const NO_LATENCY_SAMPLES = "no successful-unit latency samples are recorded";
 const NO_PROTECTED_RISK = "protected-risk accounting is not recorded (the report predates it)";
-const NO_CAP_ACCOUNTING = "cap accounting is not recorded (the report predates it)";
+const NO_TIMEOUT_ACCOUNTING = "timeout outcomes are not recorded (the report predates them)";
+const NO_CAP_FREQUENCY = "no requested units; a cap frequency is not attributable";
+const NO_PREMATURE_STOPS = "premature stops are not recorded";
+const NO_RESUME_ACCOUNTING = "resume accounting is not recorded";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -209,6 +229,20 @@ function reportShapeProblem(value: unknown): string | null {
   if (value.units.some((unit) => !isRecord(unit) || !Number.isInteger(unit.repeat) || (unit.repeat as number) < 1)) {
     return "units contains a row without a positive-integer repeat";
   }
+  for (const unit of value.units) {
+    if (!isRecord(unit) || !isRecord(unit.delegation)) {
+      return "units contains a row without a delegation object";
+    }
+    const delegation = unit.delegation;
+    for (const key of ["reviewCalls", "subagentCalls"] as const) {
+      if (delegation[key] !== null && typeof delegation[key] !== "number") {
+        return `units[].delegation.${key} is not a number or null`;
+      }
+    }
+    if (delegation.reason !== null && typeof delegation.reason !== "string") {
+      return "units[].delegation.reason is not a string or null";
+    }
+  }
 
   const grades = value.grades;
   if (!isRecord(grades)) return "grades is not an object";
@@ -244,6 +278,37 @@ function reportShapeProblem(value: unknown): string | null {
 
   if (value.caps !== undefined && (!isRecord(value.caps) || !Array.isArray(value.caps.timedOutUnitIds))) {
     return "caps.timedOutUnitIds is not an array";
+  }
+
+  const limits = value.limits;
+  if (!isRecord(limits)) return "limits is not an object";
+  if (typeof limits.timedOutUnits !== "number") return "limits.timedOutUnits is not a number";
+  if (limits.cappedUnits !== null && typeof limits.cappedUnits !== "number") {
+    return "limits.cappedUnits is not a number or null";
+  }
+  if (limits.capFrequency !== null && typeof limits.capFrequency !== "number") {
+    return "limits.capFrequency is not a number or null";
+  }
+  if (limits.prematureStops !== null) {
+    if (!Array.isArray(limits.prematureStops)) return "limits.prematureStops is not an array or null";
+    for (const stop of limits.prematureStops) {
+      if (!isRecord(stop) || typeof stop.unitId !== "string" || typeof stop.reason !== "string") {
+        return "limits.prematureStops entries need string unitId and reason";
+      }
+    }
+  }
+  if (limits.resume !== null) {
+    if (!isRecord(limits.resume)) return "limits.resume is not an object or null";
+    if (typeof limits.resume.attempted !== "number") return "limits.resume.attempted is not a number";
+    if (typeof limits.resume.succeeded !== "number") return "limits.resume.succeeded is not a number";
+    if (limits.resume.skippedVerifiedUnits !== null && typeof limits.resume.skippedVerifiedUnits !== "number") {
+      return "limits.resume.skippedVerifiedUnits is not a number or null";
+    }
+  }
+  if (!isRecord(limits.reasons)) return "limits.reasons is not an object";
+  for (const key of ["cappedUnits", "prematureStops", "resume"] as const) {
+    const reason = limits.reasons[key];
+    if (reason !== null && typeof reason !== "string") return `limits.reasons.${key} is not a string or null`;
   }
 
   if (!isRecord(value.friction)) return "friction is not an object";
@@ -354,6 +419,38 @@ function metricDelta(
     ratio: baseline === 0 ? null : candidate / baseline,
     reason: baseline === 0 ? "ratio is null because the baseline value is zero" : null,
   };
+}
+
+function delegationCount(
+  report: EvalReport,
+  key: "reviewCalls" | "subagentCalls",
+): { value: number | null; reason: string | null } {
+  const reasons = new Set<string>();
+  let sum = 0;
+  for (const unit of report.units) {
+    const value = unit.delegation[key];
+    if (value === null) {
+      reasons.add(unit.delegation.reason ?? "value is not recorded");
+    } else {
+      sum += value;
+    }
+  }
+  if (reasons.size > 0) return { value: null, reason: [...reasons].join("; ") };
+  return { value: sum, reason: null };
+}
+
+function prematureStopsOf(report: EvalReport): { value: number | null; reason: string | null } {
+  if (report.limits.prematureStops === null) {
+    return { value: null, reason: report.limits.reasons.prematureStops ?? NO_PREMATURE_STOPS };
+  }
+  return { value: report.limits.prematureStops.length, reason: null };
+}
+
+function resumeSuccessOf(report: EvalReport): { value: number | null; reason: string | null } {
+  const resume = report.limits.resume;
+  if (resume === null) return { value: null, reason: report.limits.reasons.resume ?? NO_RESUME_ACCOUNTING };
+  const value = resumeSuccessRate(resume.attempted, resume.succeeded);
+  return { value, reason: value === null ? NO_RESUME_ATTEMPTED_REASON : null };
 }
 
 function requestedClosureBytes(report: EvalReport): { bytes: number | null; reason: string | null } {
@@ -498,6 +595,10 @@ export function compareRunDirectories(args: {
 
   const baselineClosure = requestedClosureBytes(baseline);
   const candidateClosure = requestedClosureBytes(candidate);
+  const baselineReview = delegationCount(baseline, "reviewCalls");
+  const candidateReview = delegationCount(candidate, "reviewCalls");
+  const baselineSubagent = delegationCount(baseline, "subagentCalls");
+  const candidateSubagent = delegationCount(candidate, "subagentCalls");
   const baselineSuccessRate =
     baseline.denominator.requestedUnits === 0
       ? null
@@ -506,6 +607,10 @@ export function compareRunDirectories(args: {
     candidate.denominator.requestedUnits === 0
       ? null
       : candidate.outcomes.success / candidate.denominator.requestedUnits;
+  const baselineStops = prematureStopsOf(baseline);
+  const candidateStops = prematureStopsOf(candidate);
+  const baselineResume = resumeSuccessOf(baseline);
+  const candidateResume = resumeSuccessOf(candidate);
 
   const grades: Record<GradeKey, MetricDelta> = {
     pass: metricDelta(baseline.grades.pass, candidate.grades.pass),
@@ -531,13 +636,39 @@ export function compareRunDirectories(args: {
     caps: metricDelta(
       baseline.caps?.timedOutUnitIds.length ?? null,
       candidate.caps?.timedOutUnitIds.length ?? null,
-      NO_CAP_ACCOUNTING,
-      NO_CAP_ACCOUNTING,
+      NO_TIMEOUT_ACCOUNTING,
+      NO_TIMEOUT_ACCOUNTING,
     ),
+    capFrequency: metricDelta(
+      baseline.limits.capFrequency,
+      candidate.limits.capFrequency,
+      NO_CAP_FREQUENCY,
+      NO_CAP_FREQUENCY,
+    ),
+    prematureStops: metricDelta(
+      baselineStops.value,
+      candidateStops.value,
+      baselineStops.reason,
+      candidateStops.reason,
+    ),
+    resumeSuccess: metricDelta(
+      baselineResume.value,
+      candidateResume.value,
+      baselineResume.reason,
+      candidateResume.reason,
+    ),
+    cappedUnits: metricDelta(null, null, CAPPED_UNITS_REASON, CAPPED_UNITS_REASON),
     refusalProxy: metricDelta(baseline.friction.refusalProxy, candidate.friction.refusalProxy),
     retryProxy: metricDelta(baseline.friction.retryProxy, candidate.friction.retryProxy),
     repeatedReadProxy: metricDelta(baseline.friction.repeatedReadProxy, candidate.friction.repeatedReadProxy),
     childTokens: metricDelta(null, null, CHILD_USAGE_REASON, CHILD_USAGE_REASON),
+    reviewCalls: metricDelta(baselineReview.value, candidateReview.value, baselineReview.reason, candidateReview.reason),
+    subagentCalls: metricDelta(
+      baselineSubagent.value,
+      candidateSubagent.value,
+      baselineSubagent.reason,
+      candidateSubagent.reason,
+    ),
     closureBytes: metricDelta(
       baselineClosure.bytes,
       candidateClosure.bytes,

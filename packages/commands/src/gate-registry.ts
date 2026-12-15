@@ -95,7 +95,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "upgrades a store's schema to this build",
     protectedRisk: "a store written by a newer build silently downgraded, or a one-way migration applied over live authority",
     recovery: { registrationId: "store.schema-unsupported" },
-    testSelector: "packages/omp/test/model-handoff-extension.test.ts::a newer store schema surfaces the loaded build's own refusal and its running-module provenance",
+    testSelector: "packages/omp/test/coordinator-extension.test.ts::a newer store schema surfaces the loaded build's own refusal and its running-module provenance",
   },
   {
     id: "store.migrate",

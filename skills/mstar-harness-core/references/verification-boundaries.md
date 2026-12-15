@@ -1,6 +1,6 @@
 # Verification boundaries
 
-本节是全部角色的范围与验证授权 SSOT；角色方法只展开其执行细节，`Skill presets: none` 仍由共享 leaf 边界承接这些限制。Run outcome 与恢复细则 → **`references/run-outcome.md`**；只在启动、恢复或解释受限运行时读取。
+本节是全部角色的范围与验证授权 SSOT；角色方法只展开其执行细节，`Skill presets: none` 仍由共享 leaf 边界承接这些限制。Run outcome 与恢复细则（逐 limit 五要素、`capped`/`timed_out` 区分、checkpoint/resume 与 unsupported 披露）→ **`references/run-outcome.md`**；只在启动、恢复或解释受限运行时读取。
 
 - **本地全量测试默认禁止，完整套件交 CI。** 只有用户明确许可才能例外；Assignment 的 `Constraints` 引用许可，`Evidence Required` 写明命令、范围、环境与次数。PM 字段、风险等级、缺证据、fix wave 和早期探索都不产生许可；不得拆成多个无关“小测试”绕过全量边界。
 - **Scoped investigation:** implementation, fixes, QC and acceptance inspect only the change, directly affected interfaces and relevant knowledge. Do not restart repository-wide scans, tests or review; report exact missing scope instead of expanding it.

@@ -30,7 +30,18 @@ import {
   type UnitGrade,
   type UnitRecord,
 } from "./runner.ts";
-import { CHILD_USAGE_REASON, isProtectedRiskCase, p75, type FrictionObservations, type TokenTotals, type UsageBasis } from "./metrics.ts";
+import {
+  CAPPED_UNITS_REASON,
+  CHILD_USAGE_REASON,
+  SKIPPED_VERIFIED_UNITS_REASON,
+  agentCallsReason,
+  capFrequency,
+  isProtectedRiskCase,
+  p75,
+  type FrictionObservations,
+  type TokenTotals,
+  type UsageBasis,
+} from "./metrics.ts";
 
 // ---------------------------------------------------------------------------
 // Report document
@@ -71,6 +82,7 @@ export interface ReportUnitRow {
   friction: FrictionObservations;
   closureBytes: number | null;
   protectedRisk: boolean;
+  delegation: { reviewCalls: number | null; subagentCalls: number | null; reason: string | null };
 }
 
 /** Projection of the manifest's authored ablation document; null when none is declared. */
@@ -137,6 +149,14 @@ export interface EvalReport {
   outcomes: { success: number; refusal: number; unknown: number };
   protectedRisk: { units: number; nonPassUnits: number; nonPassUnitIds: string[] };
   caps: { timedOutTurns: number; timedOutUnitIds: string[] };
+  limits: {
+    timedOutUnits: number;
+    cappedUnits: number | null;
+    capFrequency: number | null;
+    prematureStops: { unitId: string; reason: string }[] | null;
+    resume: { attempted: number; succeeded: number; skippedVerifiedUnits: number | null } | null;
+    reasons: { cappedUnits: string | null; prematureStops: string | null; resume: string | null };
+  };
   friction: FrictionObservations;
   closureBytes: { byVariant: Record<string, number> };
   toolSchemaBytes: ToolSchemaMeasurement | null;
@@ -197,9 +217,11 @@ export interface ReportResult {
 const HONESTY_NOTES = [
   "token totals are summed only when the manifest declares per_turn and every requested unit's turns report every required counter; otherwise report totals stay null with a reason and coverage counts (AC1)",
   "usage events carry no parent/child attribution, so child/sub-agent cost stays null with a reason and is never separated from the observed totals",
+  "review and sub-agent calls are counted only from a verified host event-stream shape; undeclared hosts stay null with a reason and are never inferred from generic invocations",
   "a unit outcome is success only for a passing grade, refusal only for a failing grade with an observed refusal proxy, and unknown otherwise; grades are never relabeled",
   "protected-risk non-pass units (authorization, wrong checkout, false pass) are counted separately and listed by unit id; a unit clears the protection only with a demonstrated pass, so fail, unverified, infrastructure_error and pending all count, while the ordinary grade tallies still include the unit",
-  "cap outcomes count units ended by the per-unit timeout cap; a timed-out unit is not a completed task",
+  "timeout outcomes (timed_out) count units ended by the per-unit timeout; a timed-out unit is not a completed task and is never reported as capped",
+  "capped outcomes are not observable in a turn record and stay null with a reason; premature stops list infrastructure_error, unverified and pending units; resume attempted/succeeded come from turn 2 and thread_reused, while skipped verified units stay null with a reason",
   "closure and tool-schema bytes are static model-facing surface indicators, never model-visible token proof",
   "missing token counters are null with a reason — they are never reported as zero (AC3)",
   "cost is null unless observed usage and a recorded price source both exist; no price lookup is performed",
@@ -292,6 +314,34 @@ function unitUsage(unit: UnitRecord): { usage: TokenTotals | null; reason: strin
   };
 }
 
+const REVIEW_ROLE_PREFIXES = ["code-reviewer", "qc-specialist"] as const;
+const NO_TURNS_CALLS_REASON = "no recorded turns; review and sub-agent calls are not observed";
+
+function unitDelegation(turns: readonly TurnRecord[]): ReportUnitRow["delegation"] {
+  if (turns.length === 0) {
+    return { reviewCalls: null, subagentCalls: null, reason: NO_TURNS_CALLS_REASON };
+  }
+  const agentCalls = turns.map((t) => t.metrics.agentCalls);
+  const host = agentCalls[0]!.host;
+  if (!agentCalls.every((entry) => entry.observed)) {
+    return { reviewCalls: null, subagentCalls: null, reason: agentCallsReason(host) };
+  }
+  const calls = agentCalls.flatMap((entry) => entry.calls);
+  const subagentCalls = calls.length;
+  if (!agentCalls.every((entry) => entry.roleObservable)) {
+    return {
+      reviewCalls: null,
+      subagentCalls,
+      reason: `the declared sub-agent call shape for host ${host ?? "<unknown>"} exposes no role argument; review calls are not inferred`,
+    };
+  }
+  const reviewCalls = calls.filter((call) => {
+    const role = call.role;
+    return role !== null && REVIEW_ROLE_PREFIXES.some((prefix) => role.startsWith(prefix));
+  }).length;
+  return { reviewCalls, subagentCalls, reason: null };
+}
+
 function unitRow(unit: UnitRecord, grade: UnitGrade | "pending", manifest: EvalManifest): ReportUnitRow {
   const ordered = Object.values(unit.turns).sort((a, b) => a.turn - b.turn);
   const turns = ordered.map((t) => ({
@@ -336,6 +386,7 @@ function unitRow(unit: UnitRecord, grade: UnitGrade | "pending", manifest: EvalM
     friction,
     closureBytes: manifest.variants.find((v) => v.id === unit.variant)?.closureBytes ?? null,
     protectedRisk: isProtectedRiskCase(coverage),
+    delegation: unitDelegation(ordered),
   };
 }
 
@@ -401,7 +452,23 @@ function toMarkdown(report: EvalReport): string {
     `- protected-risk non-pass units: ${report.protectedRisk.nonPassUnits} of ${report.protectedRisk.units} protected-risk units${report.protectedRisk.nonPassUnitIds.length === 0 ? "" : ` (${report.protectedRisk.nonPassUnitIds.join(", ")})`}`,
   );
   lines.push(
-    `- cap outcomes (per-unit timeout): ${report.caps.timedOutUnitIds.length} units / ${report.caps.timedOutTurns} turns${report.caps.timedOutUnitIds.length === 0 ? "" : ` (${report.caps.timedOutUnitIds.join(", ")})`}`,
+    `- timeout outcomes (timed_out): ${report.caps.timedOutUnitIds.length} units / ${report.caps.timedOutTurns} turns${report.caps.timedOutUnitIds.length === 0 ? "" : ` (${report.caps.timedOutUnitIds.join(", ")})`}`,
+  );
+  lines.push(
+    `- capped outcomes: ${report.limits.cappedUnits === null ? `null (${report.limits.reasons.cappedUnits ?? "reason not recorded"})` : report.limits.cappedUnits}`,
+  );
+  lines.push(
+    `- cap frequency: ${report.limits.capFrequency === null ? "null" : report.limits.capFrequency} (timed_out units / requested units)`,
+  );
+  lines.push(
+    report.limits.prematureStops === null
+      ? `- premature stops: null (${report.limits.reasons.prematureStops ?? "reason not recorded"})`
+      : `- premature stops: ${report.limits.prematureStops.length}${report.limits.prematureStops.length === 0 ? "" : ` (${report.limits.prematureStops.map((stop) => `${stop.unitId}: ${stop.reason}`).join("; ")})`}`,
+  );
+  lines.push(
+    report.limits.resume === null
+      ? `- resume: null (${report.limits.reasons.resume ?? "reason not recorded"})`
+      : `- resume: attempted=${report.limits.resume.attempted} succeeded=${report.limits.resume.succeeded} skippedVerifiedUnits=${report.limits.resume.skippedVerifiedUnits === null ? `null (${report.limits.reasons.resume ?? "reason not recorded"})` : report.limits.resume.skippedVerifiedUnits}`,
   );
   lines.push(
     `- friction proxies: refusal=${report.friction.refusalProxy} retry=${report.friction.retryProxy} repeated-read=${report.friction.repeatedReadProxy} unknown-outcome=${report.friction.unknownOutcome}`,
@@ -431,6 +498,15 @@ function toMarkdown(report: EvalReport): string {
   for (const u of report.units) {
     lines.push(
       `| ${u.unitId} | ${u.caseSplit} | ${u.grade} | ${u.turns.map((t) => `t${t.turn}:${t.status}${t.infrastructureReason ? `(${t.infrastructureReason})` : ""}[c${t.invocations.counted}/f${t.invocations.failed}/o${t.invocations.unknownOutcome}/u${t.invocations.unknownIdentity}/rs${t.invocations.readShaped}/b${t.invocations.bundled}]`).join(" ")} | ${u.failureReason ?? ""} |`,
+    );
+  }
+  lines.push("");
+  lines.push("### Review and sub-agent calls");
+  lines.push("");
+  for (const u of report.units) {
+    const d = u.delegation;
+    lines.push(
+      `- ${u.unitId}: reviewCalls=${d.reviewCalls ?? "null"} subagentCalls=${d.subagentCalls ?? "null"}${d.reason ? ` (${d.reason})` : ""}`,
     );
   }
   const unverified = report.units.flatMap((u) => u.unverifiedAssertions.map((a) => `${u.unitId} ${a}`));
@@ -515,6 +591,18 @@ export function buildReport(args: ReportArgs): ReportResult {
       outcomes: { success: 0, refusal: 0, unknown: 0 },
       protectedRisk: { units: 0, nonPassUnits: 0, nonPassUnitIds: [] },
       caps: { timedOutTurns: 0, timedOutUnitIds: [] },
+      limits: {
+        timedOutUnits: 0,
+        cappedUnits: null,
+        capFrequency: null,
+        prematureStops: null,
+        resume: null,
+        reasons: {
+          cappedUnits: CAPPED_UNITS_REASON,
+          prematureStops: errors[0] ?? "report failed before aggregation",
+          resume: errors[0] ?? "report failed before aggregation",
+        },
+      },
       friction: ZERO_FRICTION,
       closureBytes: { byVariant: {} },
       toolSchemaBytes: null,
@@ -608,6 +696,8 @@ export function buildReport(args: ReportArgs): ReportResult {
   const outcomes = { success: 0, refusal: 0, unknown: 0 };
   const protectedRisk = { units: 0, nonPassUnits: 0, nonPassUnitIds: [] as string[] };
   const caps = { timedOutTurns: 0, timedOutUnitIds: [] as string[] };
+  const prematureStops: { unitId: string; reason: string }[] = [];
+  const resume = { attempted: 0, succeeded: 0 };
   let frictionTotals: FrictionObservations = ZERO_FRICTION;
   let unitsWithCompleteUsage = 0;
   const usageSum = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 };
@@ -655,6 +745,7 @@ export function buildReport(args: ReportArgs): ReportResult {
         friction: ZERO_FRICTION,
         closureBytes: manifest.variants.find((v) => v.id === variant)?.closureBytes ?? null,
         protectedRisk: isProtectedRiskCase(coverage),
+        delegation: { reviewCalls: null, subagentCalls: null, reason: NO_TURNS_CALLS_REASON },
       };
       bounded.unitsContextUnknown += 1;
     } else {
@@ -704,6 +795,26 @@ export function buildReport(args: ReportArgs): ReportResult {
     if (timedOut.length > 0) {
       caps.timedOutTurns += timedOut.length;
       caps.timedOutUnitIds.push(row.unitId);
+    }
+    const turn2 = row.turns.find((t) => t.turn === 2);
+    if (turn2) {
+      resume.attempted += 1;
+      const threadReused = unit?.grading?.assertions.some((a) => a.kind === "thread_reused" && a.grade === "pass") ?? false;
+      if (turn2.status === "completed" && threadReused) resume.succeeded += 1;
+    }
+    if (
+      row.grade === "infrastructure_error" ||
+      row.grade === "unverified" ||
+      row.grade === "pending" ||
+      row.unverifiedAssertions.length > 0
+    ) {
+      const infrastructureReason = row.turns.find((t) => t.infrastructureReason !== null)?.infrastructureReason ?? null;
+      const assertionId =
+        unit?.grading?.assertions.find((a) => a.grade === "unverified")?.assertionId ?? row.unverifiedAssertions[0] ?? null;
+      prematureStops.push({
+        unitId: row.unitId,
+        reason: row.failureReason ?? infrastructureReason ?? assertionId ?? `unit stopped at grade ${row.grade}`,
+      });
     }
     frictionTotals = addFriction(frictionTotals, row.friction);
     if (row.usage) {
@@ -767,6 +878,18 @@ export function buildReport(args: ReportArgs): ReportResult {
     outcomes,
     protectedRisk,
     caps,
+    limits: {
+      timedOutUnits: caps.timedOutUnitIds.length,
+      cappedUnits: null,
+      capFrequency: capFrequency(caps.timedOutUnitIds.length, requested.length),
+      prematureStops,
+      resume: { attempted: resume.attempted, succeeded: resume.succeeded, skippedVerifiedUnits: null },
+      reasons: {
+        cappedUnits: CAPPED_UNITS_REASON,
+        prematureStops: null,
+        resume: SKIPPED_VERIFIED_UNITS_REASON,
+      },
+    },
     friction: frictionTotals,
     closureBytes: { byVariant: Object.fromEntries(manifest.variants.map((v) => [v.id, v.closureBytes])) },
     toolSchemaBytes: manifest.toolSchemaBytes ?? null,
