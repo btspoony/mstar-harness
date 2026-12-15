@@ -579,31 +579,44 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         if (cli(fixture.space.repo, ["store", "collaboration", "remote", "observe", "--input", observeDoc, "--harness", fixture.space.harness], fixture.space.env).status !== "ok") {
           throw new Error("fixture: observe failed");
         }
-        const operation = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-        const carrier = cli(fixture.space.repo, ["store", "collaboration", "remote", "outbox-show", "--operation", operation, "--harness", fixture.space.harness], fixture.space.env);
+        const unknown = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+        const recorded = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
         const adoption = {
           version: 1,
           kind: "new",
           capture: {
             kind: "bug", severity: "high", impact: "Freeze one adoption intent.", acceptance: "The named operation exists.",
             sourceIdentity: "review:intent", rootCauseKey: "intent.root", acceptanceKey: "intent.accept",
-            occurrenceKey: `occ-${operation}`, sourceKind: "review", location: "providers.ts",
+            occurrenceKey: `occ-${recorded}`, sourceKind: "review", location: "providers.ts",
             observedBehavior: "Observed unmarked issue.", evidence: ["fixture"], discoveredAt: new Date().toISOString(),
           },
         };
+        const adoptDoc = fixture.path("adopt", adoption);
+        const adopted = cli(fixture.space.repo, [
+          "store", "collaboration", "remote", "adopt-issue", "--harness", fixture.space.harness,
+          "--project", REMOTE_IDS.projectId, "--issue", REMOTE_IDS.providerOnlyIssueId,
+          "--operation", recorded, "--input", adoptDoc,
+        ], fixture.space.env);
+        if (adopted.status !== "ok") throw new Error(`fixture: adopt refused: ${adopted.code}`);
+        const carrier = cli(fixture.space.repo, ["store", "collaboration", "remote", "outbox-show", "--operation", unknown, "--harness", fixture.space.harness], fixture.space.env);
+        const pending = cli(fixture.space.repo, ["store", "collaboration", "remote", "outbox-pending", "--project", REMOTE_IDS.projectId, "--harness", fixture.space.harness], fixture.space.env);
+        const intents = Array.isArray(pending.data?.intents) ? pending.data.intents as Array<Record<string, unknown>> : [];
+        const listed = intents.find((intent) => intent.operationId === recorded);
+        // The recovery reads the real recorded intent outbox-pending lists, not the see docs/specs/architecture/agent-navigation.md
+        // unknown id, and never adopts.
         return {
           carrier,
-          seen: carrier.status === "refused" && carrier.code === "remote.intent-not-found",
+          seen: carrier.status === "refused" && carrier.code === "remote.intent-not-found" && listed !== undefined,
           facts: {
             "<project-id>": REMOTE_IDS.projectId,
             "<provider-issue-id>": REMOTE_IDS.providerOnlyIssueId,
-            "<operation-id>": operation,
-            "<input>": fixture.path("adopt", adoption),
+            "<operation-id>": recorded,
+            "<input>": adoptDoc,
             "<harness>": fixture.space.harness,
           },
           env: { HOME: fixture.space.home },
           cleared: () => {
-            const shown = cli(fixture.space.repo, ["store", "collaboration", "remote", "outbox-show", "--operation", operation, "--harness", fixture.space.harness], fixture.space.env);
+            const shown = cli(fixture.space.repo, ["store", "collaboration", "remote", "outbox-show", "--operation", recorded, "--harness", fixture.space.harness], fixture.space.env);
             return shown.status === "ok" && shown.data?.state === "enqueued";
           },
         };
@@ -965,7 +978,7 @@ const SELF_CHECK_RECOVERY: Readonly<Record<string, readonly (readonly string[])[
     ["mstar", "store", "collaboration", "activate", "--harness", "<harness>", "--manifest", "<manifest>", "--operator", "<operator>", "--attestation", "<attestation>"],
   ],
   "collaboration.observation-stale": [["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", "<harness>"]],
-  "collaboration.stale-binding": [["mstar", "store", "collaboration", "adopt", "--harness", "<harness>", "--expect-store", "<store-id>"]],
+  "collaboration.stale-binding": [["mstar", "store", "collaboration", "adopt", "--harness", "<abs>", "--expect-store", "<store-id>"]],
   "remote.denied": [["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "<harness>"]],
   "remote.dispatch-refused": [
     ["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", "<harness>"],
@@ -973,7 +986,7 @@ const SELF_CHECK_RECOVERY: Readonly<Record<string, readonly (readonly string[])[
   ],
   "remote.input-invalid": [["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "<harness>"]],
   "remote.intent-not-found": [
-    ["mstar", "store", "collaboration", "remote", "adopt-issue", "--project", "<project-id>", "--issue", "<provider-issue-id>", "--operation", "<operation-id>", "--input", "<input>", "--harness", "<harness>"],
+    ["mstar", "store", "collaboration", "remote", "outbox-show", "--operation", "<operation-id>", "--harness", "<harness>"],
   ],
   "remote.operation-conflict": [["mstar", "store", "collaboration", "remote", "outbox-receipt", "--input", "<input>", "--harness", "<harness>"]],
   "remote.revoked": [["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "<harness>"]],

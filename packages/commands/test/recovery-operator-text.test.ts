@@ -67,7 +67,7 @@ describe("harness scoping and concrete cleanup operands (inspector findings)", (
     // see packages/commands/src/refusal-recovery.ts (withHarness)
     const base = { workflow_id: "wf-h", plan_id: "plan-h", path: "/repo/wt", repo_root: "/repo",
       active_checkout_paths: ["/repo/wt"] };
-    // Each code is resolved in a state that registers its step.
+    // Each code is resolved in a state that registers its step. see docs/specs/architecture/agent-navigation.md
     for (const [code, status] of [["cleanup.refuse.protective-path", "paused"],
       ["cleanup.refuse.operation-active", "failed"], ["cleanup.refuse.locked-worktree", "running"],
       ["cleanup.refuse.dirty-worktree", "running"]] as const) {
@@ -138,7 +138,7 @@ describe("refused envelopes publish the registry continuation (PM finding)", () 
 
   test("a remote bind refusal names the real harness and input operands", () => {
     expect(recoveryArgv("remote.input-invalid", { harness: "/abs/.mstar", input: "/tmp/in.json" })?.[0])
-      .toEqual(["mstar", "store", "collaboration", "remote", "bind", "--input", "/tmp/in.json", "--harness", "/abs/.mstar"]);
+      .toEqual(["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "/abs/.mstar"]);
     expect(recoveryArgv("remote.input-invalid", {})?.[0])
       .toEqual(["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "<harness>"]);
   });
@@ -165,5 +165,28 @@ describe("cause selection keeps the producer's precise text (PM cause-scoping)",
   test("the adopt step names the absolute-harness placeholder the contract uses", () => {
     expect(recoveryArgv("collaboration.stale-binding", {})?.[0])
       .toEqual(["mstar", "store", "collaboration", "adopt", "--harness", "<abs>", "--expect-store", "<store-id>"]);
+  });
+});
+
+describe("remote.retry-verb matches each verb's real grammar", () => {
+  test("per-verb operands follow outboxDefinition", () => {
+    const base = { refused_verb: "", project: "proj-1", operation: "op-1", input: "/tmp/in.json", reason: "why", harness: "/abs/.mstar" };
+    const argsOf = (verb: string) => (recoveryArgv("remote.input-invalid", { ...base, refused_verb: verb })?.[0] ?? []).slice(5);
+    expect(argsOf("outbox-pending")).toEqual(["--project", "proj-1", "--harness", "/abs/.mstar"]);
+    expect(argsOf("outbox-receipt")).toEqual(["--input", "<input>", "--harness", "/abs/.mstar"]);
+    expect(argsOf("outbox-reconcile")).toEqual(["--input", "<input>", "--harness", "/abs/.mstar"]);
+    expect(argsOf("outbox-receipt")).not.toContain("--operation");
+    expect(argsOf("outbox-reconcile")).not.toContain("--operation");
+    expect(argsOf("outbox-resolve")).toEqual(["--operation", "op-1", "--input", "<input>", "--harness", "/abs/.mstar"]);
+    expect(argsOf("outbox-abandon")).toEqual(["--operation", "op-1", "--reason", "why", "--harness", "/abs/.mstar"]);
+    expect(argsOf("outbox-dispatch")).toEqual(["--operation", "op-1", "--harness", "/abs/.mstar"]);
+    expect(argsOf("outbox-show")).toEqual(["--operation", "op-1", "--harness", "/abs/.mstar"]);
+    expect(argsOf("bind")).toEqual(["--input", "<input>", "--harness", "/abs/.mstar"]);
+  });
+  test("an unknown intent is terminal guidance with no self-looping argv", () => {
+    expect(recoveryArgv("remote.intent-not-found", { operation: "op-x", harness: "/abs/.mstar" })).toBeUndefined();
+    expect(recoveryAction("remote.intent-not-found", {})?.kind).toBe("terminal");
+    expect(renderRecovery("remote.intent-not-found", {})).toContain("outbox-pending");
+    expect(renderRecovery("remote.intent-not-found", {})).not.toContain("outbox-show --operation <operation-id> --harness");
   });
 });
