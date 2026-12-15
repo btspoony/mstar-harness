@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { getCommandDefinitions, executeCommand } from "../src/index.js";
@@ -279,10 +280,11 @@ describe("pr-review command family", () => {
     };
     const authorized = await post.execute({ pr: "42", bodyFile }, context);
     expect(authorized.status).toBe("ok");
-    expect(calls).toHaveLength(2);
-    expect(calls[1]!.argv).toEqual(["gh", "api", "--method", "POST", "repos/owner/repo/pulls/42/reviews", "--input", "-"]);
-    expect(calls[1]!.env.GH_HOST).toBe("github.com");
-    expect(JSON.parse(calls[1]!.stdin ?? "")).toMatchObject({ event: "COMMENT", body: expect.stringContaining("Review summary"), commit_id: "abcdef0123456" });
+    expect(calls).toHaveLength(3);
+    expect(calls[1]!.argv).toEqual(["gh", "pr", "view", "42", "--json", "url,headRefOid,baseRefOid"]);
+    expect(calls[2]!.argv).toEqual(["gh", "api", "--method", "POST", "repos/owner/repo/pulls/42/reviews", "--input", "-"]);
+    expect(calls[2]!.env.GH_HOST).toBe("github.com");
+    expect(JSON.parse(calls[2]!.stdin ?? "")).toMatchObject({ event: "COMMENT", body: expect.stringContaining("Review summary"), commit_id: "abcdef0123456" });
   });
 
   test("an unregistered posting provider refuses: registered ids fix a typo only, an unmatched forge takes the pr-delivery path or STOPs", async () => {
@@ -377,6 +379,78 @@ describe("pr-review command family", () => {
     expect(posted).toBe(1);
   });
 
+  test("a PR head that advances after the plan refuses before any receipt or POST, and a clean retry posts on the new head", async () => {
+    const { cwd, context } = fixture();
+    const bodyFile = path.join(cwd, "body.md");
+    writeFileSync(bodyFile, "Review summary head guard");
+    const staleHead = "abcdef0123456";
+    const advancedHead = "fedcba9876543210";
+    const provider = "review-family-head-guard";
+    let resolveCalls = 0;
+    let head = staleHead;
+    const posted: Array<{ commitId?: string }> = [];
+    // see packages/commands/src/families/pr-review.impl.ts (publicationReceipt) — why: the stale and current heads name distinct receipts, so the refusal's footprint is the file this publication would have written.
+    const receiptPath = (commitId: string) => {
+      const marker = `<!-- mstar-review:${commitId}:${createHash("sha256").update(JSON.stringify({ body: "Review summary head guard", comments: [] })).digest("hex").slice(0, 32)} -->`;
+      const identity = createHash("sha256").update(`${provider}\u0000forge.example\u0000acme/proj\u000042\u0000${commitId}\u0000${marker}`).digest("hex").slice(0, 16);
+      const scope = createHash("sha256").update(cwd).digest("hex").slice(0, 16);
+      return path.join(os.tmpdir(), "mstar-review-publications", scope, `acme-proj-42-${commitId.slice(0, 12)}-${identity}.json`);
+    };
+    registerReviewPublisher(provider, {
+      async resolve() {
+        resolveCalls += 1;
+        if (resolveCalls === 2) head = advancedHead;
+        return { ok: true, value: { url: "https://forge.example/acme/proj/pull/42", head, base: "1234567" } };
+      },
+      async diff() { throw new Error("fixture has no diff"); },
+      async postReview(input) { posted.push({ commitId: input.commitId }); return { ok: true, value: { reviewUrl: "https://forge.example/acme/proj/pull/42#review-1" } }; },
+    });
+    const refused = await command("pr.review.post").execute({ pr: "42", bodyFile, provider }, context);
+    expect(refused).toMatchObject({
+      status: "refused", code: "pr.review.post.head-advanced", exitCode: 1,
+      details: { pr: 42, inspHead: staleHead, currentHead: advancedHead },
+    });
+    expect(posted).toHaveLength(0);
+    expect(resolveCalls).toBe(2);
+    // see packages/commands/src/families/pr-review.impl.ts (head guard) — no receipt may exist for the head the guard refused.
+    expect(existsSync(receiptPath(staleHead))).toBe(false);
+    const recovery = refused.status === "ok" ? "" : String(refused.details?.recovery);
+    expect(recovery).toContain(advancedHead);
+    expect(recovery).toContain("--body-file <review.md>");
+
+    // see packages/commands/src/families/pr-review.impl.ts (head guard) — the refusal precedes the pending receipt, so the same body posts cleanly on the current head.
+    const retried = await command("pr.review.post").execute({ pr: "42", bodyFile, provider }, context);
+    expect(retried).toMatchObject({ status: "ok" });
+    expect(retried.status === "ok" ? retried.data : {}).toMatchObject({ posted: true, comments: "posted" });
+    expect(posted).toEqual([{ commitId: advancedHead }]);
+    expect(resolveCalls).toBe(4);
+    // see packages/commands/src/families/pr-review.impl.ts (publicationReceipt) — why: the successful retry proves the helper names the same record the command writes, so the stale-head absence above is a real no-write proof.
+    expect(existsSync(receiptPath(advancedHead))).toBe(true);
+  });
+
+  test("a 422 fold-retry republishes the verified head without re-resolving", async () => {
+    const { cwd, context } = fixture();
+    const bodyFile = path.join(cwd, "body.md");
+    writeFileSync(bodyFile, "Review summary retry head");
+    const findings = path.join(cwd, "findings.json");
+    writeFileSync(findings, JSON.stringify([{ path: "src/a.ts", line: 3, body: "Finding" }]));
+    let resolveCalls = 0;
+    const posted: Array<{ commitId?: string }> = [];
+    registerReviewPublisher("review-family-retry-head", {
+      async resolve() { resolveCalls += 1; return { ok: true, value: { url: "https://forge.example/acme/proj/pull/42", head: "abcdef0123456", base: "1234567" } }; },
+      async diff() { throw new Error("fixture has no diff"); },
+      async postReview(input) {
+        posted.push({ commitId: input.commitId });
+        if (posted.length === 1) return { ok: false, failure: { cause: "rejected", status: 422, detail: "inline comments rejected" } };
+        return { ok: true, value: { reviewUrl: "https://forge.example/acme/proj/pull/42#review-1" } };
+      },
+    });
+    const result = await command("pr.review.post").execute({ pr: "42", bodyFile, findings, provider: "review-family-retry-head" }, context);
+    expect(result).toMatchObject({ status: "ok" });
+    expect(resolveCalls).toBe(2);
+    expect(posted).toEqual([{ commitId: "abcdef0123456" }, { commitId: "abcdef0123456" }]);
+  });
+
   test("a publisher registered under a second id posts through --provider with no gh call", async () => {
     const { cwd, context, calls } = fixture();
     const bodyFile = path.join(cwd, "body.md");
@@ -444,14 +518,14 @@ describe("pr-review command family", () => {
     expect(result.status).toBe("ok");
     expect(calls[1]!.argv).toEqual(["gh", "api", "-H", "Accept: application/vnd.github.v3.diff", "repos/owner/repo/compare/1234567...abcdef0123456"]);
     expect(calls[1]!.env.GH_HOST).toBe("github.com");
-    expect(JSON.parse(calls[2]!.stdin ?? "")).toMatchObject({
+    expect(JSON.parse(calls[3]!.stdin ?? "")).toMatchObject({
       comments: [
         { path: "src/a.ts", line: 4, side: "RIGHT", start_line: 2, start_side: "RIGHT", body: "Range finding" },
         { path: "src/b.ts", line: 4, side: "RIGHT", body: "Single-line finding" },
       ],
     });
     // why: this stdin is the payload the command itself serialized above.
-    const body = JSON.parse(calls[2]!.stdin ?? "") as { comments: Record<string, unknown>[] };
+    const body = JSON.parse(calls[3]!.stdin ?? "") as { comments: Record<string, unknown>[] };
     const single = body.comments[1]!;
     expect(Object.keys(single)).toEqual(["path", "line", "side", "body"]);
     // why: a backwards range is a caller mistake, never a 422-fold candidate.
@@ -482,12 +556,12 @@ describe("pr-review command family", () => {
     };
     const result = await command("pr.review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(result.status).toBe("ok");
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(4);
     expect(calls[0]!.argv).toEqual(["gh", "pr", "view", "42", "--json", "url,headRefOid,baseRefOid"]);
     expect(calls[1]!.argv).toEqual(["gh", "api", "-H", "Accept: application/vnd.github.v3.diff", "repos/owner/repo/compare/1234567...abcdef0123456"]);
     expect(calls[1]!.env.GH_HOST).toBe("git.acme.example");
-    expect(calls[2]!.argv).toEqual(["gh", "api", "--method", "POST", "repos/owner/repo/pulls/42/reviews", "--input", "-"]);
-    expect(calls[2]!.env.GH_HOST).toBe("git.acme.example");
+    expect(calls[3]!.argv).toEqual(["gh", "api", "--method", "POST", "repos/owner/repo/pulls/42/reviews", "--input", "-"]);
+    expect(calls[3]!.env.GH_HOST).toBe("git.acme.example");
   });
 
   test("a port-bearing Enterprise URL still reaches gh api through GH_HOST, never --hostname", async () => {
@@ -510,12 +584,12 @@ describe("pr-review command family", () => {
     };
     const result = await command("pr.review.post").execute({ pr: "7", bodyFile, findings }, context);
     expect(result.status).toBe("ok");
-    expect(calls).toHaveLength(3);
-    for (const apiCall of calls.slice(1)) {
+    expect(calls).toHaveLength(4);
+    for (const apiCall of calls.filter((call) => call.argv[1] === "api")) {
       expect(apiCall.argv).not.toContain("--hostname");
       expect(apiCall.env.GH_HOST).toBe("ghe.example:8443");
     }
-    expect(calls[2]!.argv).toEqual(["gh", "api", "--method", "POST", "repos/owner/repo/pulls/7/reviews", "--input", "-"]);
+    expect(calls[3]!.argv).toEqual(["gh", "api", "--method", "POST", "repos/owner/repo/pulls/7/reviews", "--input", "-"]);
   });
 
   test("a cross-hunk range folds into the summary while verified ranges and single lines stay inline", async () => {
@@ -539,8 +613,8 @@ describe("pr-review command family", () => {
     };
     const okResult = await command("pr.review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(okResult.status).toBe("ok");
-    expect(calls.map((call) => call.argv.includes("-H") ? "compare" : call.argv[1] === "pr" ? "view" : "post")).toEqual(["view", "compare", "post"]);
-    const payload = JSON.parse(calls[2]!.stdin ?? "") as { body: string; comments?: unknown[] };
+    expect(calls.map((call) => call.argv.includes("-H") ? "compare" : call.argv[1] === "pr" ? "view" : "post")).toEqual(["view", "compare", "view", "post"]);
+    const payload = JSON.parse(calls[3]!.stdin ?? "") as { body: string; comments?: unknown[] };
     // see skills/mstar-audit/references/pr-review.md
     // why: only the cross-hunk anchor is unverifiable; the verified range keeps
     // its anchor and the single-line comment is untouched.
@@ -719,8 +793,8 @@ describe("pr-review command family", () => {
     // see skills/mstar-audit/references/pr-review.md
     // why: no base means no verify diff, so the range folds instead of the
     // whole review and nothing is checked against a moving head.
-    expect(calls.map((call) => call.argv.includes("-H") ? "compare" : call.argv[1] === "pr" ? "view" : "post")).toEqual(["view", "post"]);
-    const payload = JSON.parse(calls[1]!.stdin ?? "") as { body: string; comments?: unknown[] };
+    expect(calls.map((call) => call.argv.includes("-H") ? "compare" : call.argv[1] === "pr" ? "view" : "post")).toEqual(["view", "view", "post"]);
+    const payload = JSON.parse(calls[2]!.stdin ?? "") as { body: string; comments?: unknown[] };
     expect(payload.body).toContain("`src/a.ts:2-4` — Range finding");
     expect(payload.comments).toEqual([{ path: "src/b.ts", line: 4, side: "RIGHT", body: "Single-line finding" }]);
   });
@@ -933,8 +1007,8 @@ describe("pr-review command family", () => {
     };
     const result = await command("pr.review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(result.status).toBe("ok");
-    expect(calls).toHaveLength(4);
-    const retried = JSON.parse(calls[3]!.stdin ?? "") as { body: string; comments?: unknown };
+    expect(calls).toHaveLength(5);
+    const retried = JSON.parse(calls[4]!.stdin ?? "") as { body: string; comments?: unknown };
     expect(retried.comments).toBeUndefined();
     expect(retried.body).toContain("## Inline comments folded into this summary");
     // why: a range comment keeps its start anchor in the fold; single-line
@@ -1538,7 +1612,7 @@ describe("pr-review command family", () => {
       status: "error", code: "pr.review.post.unknown-outcome",
       details: { outcome: "unknown", pr: 42, commitId: "abcdef0123456" },
     });
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(3);
   });
 
 });
