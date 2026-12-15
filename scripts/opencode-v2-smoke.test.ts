@@ -15,7 +15,7 @@ function installedFixture(options: { id?: string; effect?: boolean; nestedRefere
   const assets = {
     "AGENTS.md": "# Harness rules\n",
     "harness-agents/project-manager.md": "---\nname: project-manager\n---\n",
-    "harness-commands/iteration-start.md": "---\nname: iteration-start\n---\n",
+    "harness-commands/amazing-audit.md": "---\nname: amazing-audit\n---\n",
     "harness-skills/mstar-roles/SKILL.md": "---\nname: mstar-roles\n---\n",
   };
   if (options.bootstrap === false) delete (assets as Partial<typeof assets>)["AGENTS.md"];

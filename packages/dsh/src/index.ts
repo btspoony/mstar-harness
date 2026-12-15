@@ -363,11 +363,6 @@ function registerMstarCommands(ctx: Context): void {
           // execute; a user-source message is what makes the model act on
           // the mstar command body.
           const rawInput = invocation.rawInput.trim()
-          // A claimed execution can carry user-typed follow-up args
-          // (`/iteration-start <direction>`); append them to the steered
-          // text so the model receives the prompt alongside the command
-          // body. A bare execute (`/iteration-start`) has an empty rawInput
-          // and steers the body alone.
           const text = rawInput === ''
             ? parsed.body
             : `${parsed.body}\n\n## User input\n\n${rawInput}`

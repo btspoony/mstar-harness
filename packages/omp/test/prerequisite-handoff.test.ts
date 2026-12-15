@@ -41,7 +41,7 @@ async function activeFixture(type: "plan" | "iteration" = "plan") {
   return { fixture, session: bound.data, executionBinding: executionBindingOf(fixture.harness, bound.data) };
 }
 
-const handoffInput = { workflowId: WORKFLOW_ID, entry: "iteration-start", intent: "new-iteration", authority: "coordinator" } as const;
+const handoffInput = { workflowId: WORKFLOW_ID, entry: "pm-iteration", intent: "new-iteration", authority: "coordinator" } as const;
 
 describe("ACTIVE prerequisite handoff and write gates", () => {
   test("a missing ACTIVE root fails closed instead of reserving a file binding", async () => {

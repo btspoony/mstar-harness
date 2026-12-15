@@ -607,9 +607,13 @@ describe("@mstar-harness/omp packed artifact", () => {
         for (const dir of ["skills", "harness-skills"]) {
           expect(existsSync(join(pkgRoot, dir, "mstar-harness-core", "SKILL.md"))).toBe(true);
           expect(existsSync(join(pkgRoot, dir, "pm", "SKILL.md"))).toBe(true);
+          expect(existsSync(join(pkgRoot, dir, "pm-iteration", "SKILL.md"))).toBe(true);
+        }
+        for (const cmd of ["amazing-audit", "amazing-e2e-check", "codebase-comment-cleanup"]) {
+          expect(existsSync(join(pkgRoot, "commands", `${cmd}.md`))).toBe(true);
         }
         for (const cmd of ["iteration-start", "iteration-drive", "iteration-loop"]) {
-          expect(existsSync(join(pkgRoot, "commands", `${cmd}.md`))).toBe(true);
+          expect(existsSync(join(pkgRoot, "commands", `${cmd}.md`))).toBe(false);
         }
         // PM ships no agent shell here: the `mode: primary` project-manager
         // shell is OpenCode-only (packages/opencode/agents/) — omp registers

@@ -2,7 +2,7 @@
 
 Morning Star harness plugin for [OpenCode](https://opencode.ai).
 
-Install this package via OpenCode’s `plugin` array — it bundles `mstar-*` skills, role agents, and iteration commands so multi-role workflows (PM routing, SDD implement, QC tri-review, iteration lifecycle) work the same way as in the Cursor and Codex plugins.
+Install this package via OpenCode’s `plugin` array — it bundles `mstar-*` skills, role agents, and the shipped commands so multi-role workflows (PM routing, SDD implement, QC tri-review, iteration lifecycle) work the same way as in the Cursor and Codex plugins.
 
 The published plugin is a `--target node` bundle for the OpenCode host process — a Node entry with a **Node >=24.18.0** floor (`node:sqlite`). The installer CLI is the same Node entrypoint with the same floor, including when it is invoked through `npx`: one runtime requirement covers both, and neither asks you to install a second runtime.
 
@@ -46,9 +46,9 @@ The hook refreshes the pinned version spec but keeps every argument after `mcp`,
 
 | Path in package | Contents |
 |-----------------|----------|
-| `harness-skills/` | `mstar-harness-core`, `mstar-iteration`, `mstar-sdd`, roles, phase/dispatch gates, … |
+| `harness-skills/` | `mstar-harness-core`, `mstar-iteration`, `mstar-sdd`, roles, phase/dispatch gates, …, plus the `pm`, `pm-iteration` and `drt` entries |
 | `harness-agents/` | Role shells (`project-manager`, `fullstack-dev`, `qc-specialist`, …) |
-| `harness-commands/` | The eleven bundled commands — lead `/iteration-*`, direct `/amazing-*` and `/codebase-*`; full set → `docs/commands.md` |
+| `harness-commands/` | The eight bundled commands — `/amazing-*` and `/codebase-*`; full set → `docs/commands.md` |
 
 The plugin resolves **only paths inside this package** — not `process.cwd()/skills`, so your app repo root does not affect harness loading.
 
@@ -74,11 +74,11 @@ The plugin registers a non-blocking `tool.execute.before` lint for the `task` to
 
 1. Install the plugin (above).
 2. In OpenCode, start with the **Project Manager** agent (`project-manager`) for lead entries, or the **Direct** agent (`drt`) for direct entries.
-3. For a full iteration: run **`/iteration-start`** (Phase 1 grill-me → auto-continues Phase 2→5; add `pause` to stop after Phase 1), or one-shot **`/iteration-loop`** (autonomous Phase 1→5). Use **`/iteration-drive`** to resume an interrupted iteration.
+3. For a full iteration: invoke the **`pm-iteration`** skill — it resumes an active locked iteration or starts Phase 1 (interactive grill-me, or autonomous with an explicit opt-in or scale token). The `project-manager` agent handles single-plan/hotfix work via the `pm` skill only; an iteration-scoped request stops there and names `pm-iteration`.
 
 Entry skill: **`mstar-harness-core`** (loaded before other `mstar-*` skills).
 
-`/iteration-drive` accepts no arguments; nonempty scoped/extra input refuses before boot rather than broadening scope. One primary PM directly prepares/progresses/completes all selected workflow rows and dispatches native leaf tasks, never another per-row primary. Configuration is revisable with mandatory QA/allow-residual defaults; normal SDD, QC tri, QA, checkout isolation and actual serial integration remain. Iteration rows run compound after Done and leave parent specs/ADR promotion and delivery intact; standalone development keeps compound/PR/verified-merge/close; report-only follows its registered completion policy and closes from evidence without compound, Git or PR. Command details live in `mstar-use-cli/references/plan-and-workflow.md`; Cursor and OpenCode use this same canonical policy.
+The `pm-iteration` skill takes intent, not command flags. One primary PM directly prepares/progresses/completes all selected workflow rows and dispatches native leaf tasks, never another per-row primary. One primary PM directly prepares/progresses/completes all selected workflow rows and dispatches native leaf tasks, never another per-row primary. Configuration is revisable with mandatory QA/allow-residual defaults; normal SDD, QC tri, QA, checkout isolation and actual serial integration remain. Iteration rows run compound after Done and leave parent specs/ADR promotion and delivery intact; standalone development keeps compound/PR/verified-merge/close; report-only follows its registered completion policy and closes from evidence without compound, Git or PR. Command details live in `mstar-use-cli/references/plan-and-workflow.md`; Cursor and OpenCode use this same canonical policy.
 
 ## Docs
 

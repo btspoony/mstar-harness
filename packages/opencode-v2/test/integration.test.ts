@@ -150,21 +150,16 @@ describe("built OpenCode V2 package integration", () => {
     expect(fixture.prompts[0]?.agents).toEqual([{ name: "code-reviewer" }]);
   });
 
-  test("selects the lead seat from a command's own Entry block", async () => {
+  test("iterations route through the pm-iteration entry skill and no iteration-* command ships", async () => {
     const fixture = hostFixture();
     await setup(fixture);
-    // The command's `## Entry` block is the only seat binding: no `agent:`
-    // frontmatter ships.
-    // see skills/mstar-harness-core/references/entry-contract.md
-    const command = fixture.commands["iteration-start"];
-    expect(command).toBeDefined();
-    if (!command) return;
-    await Effect.runPromise(command.execute({
-      sessionID: "session-1",
-      prompt: { text: "start an iteration", files: [], agents: [], skills: [] },
-      delivery: "default",
-    }));
-    expect(fixture.prompts[0]?.agents).toEqual([{ name: "project-manager" }]);
+    expect(fixture.commands["iteration-start"]).toBeUndefined();
+    expect(fixture.commands["iteration-drive"]).toBeUndefined();
+    expect(fixture.commands["iteration-loop"]).toBeUndefined();
+    const skill = fixture.skills["pm-iteration"];
+    expect(skill).toBeDefined();
+    if (!skill) return;
+    expect(skill.content).toContain("View: `project-manager`");
   });
 
   test("resolves and reads nested role references from the registered skill location", async () => {

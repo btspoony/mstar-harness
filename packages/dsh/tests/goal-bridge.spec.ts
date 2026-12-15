@@ -74,7 +74,7 @@ const PAUSED_DRIFTED_GOAL = {
   phase: 'paused',
   maxGoalRounds: 256,
   objective:
-    "Run iteration iter-0001-old through the complete flow to its exit: iteration-start → per-plan cycles → iteration-close → PR delivery → merge-ready. Exit: the iteration's delivery PR is merged to the target branch and the merge-ready loop closes; the harness status.json stays the source of truth.",
+    "Run iteration iter-0001-old through the complete flow to its exit: pm-iteration (direction lock → execute → iteration-close → whole-chain proof → Workflow Close Out) → PR delivery → merge-ready. Exit: the iteration's delivery PR is merged to the target branch and the merge-ready loop closes; the harness status.json stays the source of truth.",
 }
 
 /**
@@ -87,7 +87,7 @@ const PAUSED_MATCHING_GOAL = {
   phase: 'paused',
   maxGoalRounds: 256,
   objective:
-    "Run iteration iter-0001-match through the complete flow to its exit: iteration-start → per-plan cycles → iteration-close → PR delivery → merge-ready. Exit: the iteration's delivery PR is merged to the target branch and the merge-ready loop closes; the harness status.json stays the source of truth.",
+    "Run iteration iter-0001-match through the complete flow to its exit: pm-iteration (direction lock → execute → iteration-close → whole-chain proof → Workflow Close Out) → PR delivery → merge-ready. Exit: the iteration's delivery PR is merged to the target branch and the merge-ready loop closes; the harness status.json stays the source of truth.",
 }
 
 /** One recorded goals-service call (`op` = the service method name). */
@@ -295,7 +295,7 @@ function goalChangeEnvelope(overrides: {
         revision: 3,
         objective:
           overrides.objective ??
-          'Run iteration iter-00000816-advisory through the complete flow: iteration-start → per-plan cycles → iteration-close → PR delivery → merge-ready. Exit: merged.',
+          'Run iteration iter-00000816-advisory through the complete flow: pm-iteration (direction lock → execute → iteration-close → whole-chain proof → Workflow Close Out) → PR delivery → merge-ready. Exit: merged.',
         phase: overrides.phase ?? 'active',
         ...(overrides.blockedReason !== undefined ? { blockedReason: overrides.blockedReason } : {}),
         maxGoalRounds: 256,

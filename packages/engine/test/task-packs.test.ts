@@ -33,7 +33,7 @@ const INVENTORY = [
   "| Entry | Mode | View | Closure |",
   "|-------|------|------|---------|",
   "| `pm` skill | `lead` | `project-manager` | `lead` |",
-  "| `/iteration-start`, `/iteration-drive` | `lead` | `project-manager` | `lead` |",
+  "| `pm-iteration` skill | `lead` | `project-manager` | `lead` |",
   "| `/amazing-wish` (standalone pack) | `direct · read-only` | `none` | `pack` |",
   "",
 ].join("\n");
@@ -41,14 +41,14 @@ const INVENTORY = [
 const CLEAN_ROUTER =
   "---\nname: amazing-wish\n---\n# Wish\n\n## Entry\n\n" +
   "- Mode: `direct · read-only`; Exit: report.\n" +
-  "- Escalation: hand off to the `pm` skill or `/iteration-start`.\n" +
+  "- Escalation: hand off to the `pm` skill or `pm-iteration`.\n" +
   "- Closure: `skill=mstar-wish; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host; references/command-entries/amazing-wish.md=empty`\n";
 
 const CLEAN_CARD =
   "---\nname: mstar-wish\n---\n# Wish\n\n## Entry\n\n" +
   "- Mode: `direct · read-only`; Exit: report. One seat.\n" +
   "- Authority: read-only report.\n" +
-  "- Escalation: work beyond it hands off to `pm` or `/iteration-start`.\n" +
+  "- Escalation: work beyond it hands off to `pm` or `pm-iteration`.\n" +
   "- Closure: `skill=mstar-wish; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host; references/command-entries/amazing-wish.md=empty`\n\n" +
   "## Workflow\n\n1. Read-only: no edit, no commit.\n";
 
@@ -124,15 +124,13 @@ describe("entry inventory", () => {
     expect(violations).toEqual([]);
     expect(rows.map((row) => `${row.form}:${row.name}=${row.closure}`)).toEqual([
       "skill:pm=lead",
-      "command:iteration-start=lead",
-      "command:iteration-drive=lead",
+      "skill:pm-iteration=lead",
       "command:amazing-wish=pack",
     ]);
     const extras = `${INVENTORY}| \`orche\` skill (standalone pack) | \`direct · coordination\` | \`none\` | \`pack\` |\n| \`drt\` skill | routed direct | bound View | \`tracked exception\` |\n`;
     expect(parseEntryInventory(extras).rows.map((row) => `${row.form}:${row.name}=${row.closure}`)).toEqual([
       "skill:pm=lead",
-      "command:iteration-start=lead",
-      "command:iteration-drive=lead",
+      "skill:pm-iteration=lead",
       "command:amazing-wish=pack",
       "skill:orche=pack",
       "skill:drt=tracked exception",
@@ -423,24 +421,24 @@ describe("card constraints", () => {
     );
   });
 
-  test("every card carries an escalation naming pm or /iteration-start", () => {
-    const noEscalation = CLEAN_CARD.replace("- Escalation: work beyond it hands off to `pm` or `/iteration-start`.\n", "");
+  test("every card carries an escalation naming pm or pm-iteration", () => {
+    const noEscalation = CLEAN_CARD.replace("- Escalation: work beyond it hands off to `pm` or `pm-iteration`.\n", "");
     expect(codes({ skills: { "mstar-wish": noEscalation }, files: { ...input().files, "skills/mstar-wish/SKILL.md": noEscalation } })).toContain(
       "taskpack.card.constraint",
     );
   });
 
   test("an incidental pm outside the Escalation statement does not satisfy the escalation check", () => {
-    const incidental = CLEAN_CARD.replace("- Escalation: work beyond it hands off to `pm` or `/iteration-start`.\n", "").replace(
+    const incidental = CLEAN_CARD.replace("- Escalation: work beyond it hands off to `pm` or `pm-iteration`.\n", "").replace(
       "## Workflow",
-      "## Workflow\n\nMention `pm` and `/iteration-start` here only.",
+      "## Workflow\n\nMention `pm` and `pm-iteration` here only.",
     );
     expect(codes({ skills: { "mstar-wish": incidental }, files: { ...input().files, "skills/mstar-wish/SKILL.md": incidental } })).toContain(
       "taskpack.card.constraint",
     );
-    const frontmatter = CLEAN_CARD.replace("- Escalation: work beyond it hands off to `pm` or `/iteration-start`.\n", "").replace(
+    const frontmatter = CLEAN_CARD.replace("- Escalation: work beyond it hands off to `pm` or `pm-iteration`.\n", "").replace(
       "description: \"",
-      "description: \"pm or /iteration-start ",
+      "description: \"pm or pm-iteration ",
     );
     expect(codes({ skills: { "mstar-wish": frontmatter }, files: { ...input().files, "skills/mstar-wish/SKILL.md": frontmatter } })).toContain(
       "taskpack.card.constraint",
