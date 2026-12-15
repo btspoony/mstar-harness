@@ -173,8 +173,14 @@ describe("admitted execution capability", () => {
   test("runs the admitted definition once with the schema-parsed value and the admitted selector", async () => {
     const alphaCalls = { count: 0 };
     const alpha = tracked("fixture.alpha", alphaCalls);
-    const admitted = admit(alpha, { name: "Ada", sessionId: "seat-1", extra: "dropped" });
+    const admitted = admit(alpha, { name: "Ada", sessionId: "seat-1" });
     if (!admitted.success) throw new Error("expected admission to succeed");
+    const refused = admit(alpha, { name: "Ada", sessionId: "seat-1", extra: "dropped" });
+    expect(refused.success).toBe(false);
+    if (!refused.success) {
+      expect(refused.envelope.code).toBe("command.invalid-input");
+      expect(refused.envelope.details?.diagnostics).toContainEqual(expect.objectContaining({ code: "unrecognized_keys" }));
+    }
     // Admission alone must not run a handler.
     expect(alphaCalls.count).toBe(0);
 

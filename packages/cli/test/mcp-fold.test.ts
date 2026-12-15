@@ -224,6 +224,23 @@ describe("folded MCP command families", () => {
     }
   });
 
+  test("plan issue verbs publish exactly their CLI fields to MCP", () => {
+    const folded = foldFamilyTools(publishedMembers().map((entry) => entry.member));
+    for (const id of ["plan.issue-add", "plan.issue-close"]) {
+      const definition = definitions.find((candidate) => candidate.id === id);
+      if (definition === undefined) throw new Error(`missing command: ${id}`);
+      const family = folded.find((candidate) => candidate.definitions.some((member) => member.id === id));
+      if (family === undefined) throw new Error(`unfolded command: ${id}`);
+      const accepted = family.acceptedFields.get(actionOf(id));
+      if (accepted === undefined) throw new Error(`unpublished action: ${id}`);
+      const syntax = [
+        ...definition.cli.arguments.map(({ key }) => key),
+        ...definition.cli.options.filter(({ context }) => context === undefined).map(({ key }) => key),
+      ].sort();
+      expect({ id, accepted: [...accepted].sort() }).toEqual({ id, accepted: syntax });
+    }
+  });
+
   /**
    * The projection registration publishes: composed properties, descriptor
    * defaults and overrides, plus the connection facts. `SHARED_CONNECTION` is

@@ -1,7 +1,7 @@
 import { classifyUnexpectedCommandError } from "@mstar-harness/engine/kernel";
 import { z } from "zod";
 import { refusalEnvelope } from "./envelope.js";
-import { decodeInputDiagnostics, safeReceivedValue } from "./input-diagnostics.js";
+import { decodeInputDiagnostics, safeReceivedValue, sanitizeInputScalar } from "./input-diagnostics.js";
 import type { CommandSchemaDescriptor } from "./families/schema.js";
 import type { CommandDefinition, CommandEnvelope, CommandRequirement, InvocationContext } from "./types.js";
 
@@ -315,8 +315,22 @@ export function admitCommandInput(
     && objectSchema.shape[selector.key] === undefined && Object.hasOwn(effectiveRecord, selector.key)) {
     schemaInput = Object.fromEntries(Object.entries(effectiveRecord).filter(([key]) => key !== selector.key));
   }
+  // why: non-strict zod objects silently strip unknown top-level keys; refuse
+  // them before safeParse at the single admission seam instead of per schema.
+  // see packages/commands/src/input-diagnostics.ts (decodeInputDiagnostics)
+  const unknownKeys = schema instanceof z.ZodObject && schemaInput !== null
+    && typeof schemaInput === "object" && !Array.isArray(schemaInput)
+    ? Object.keys(schemaInput).filter((key) => !Object.hasOwn(schema.shape, key))
+    : [];
   const parsed = schema.safeParse(schemaInput);
   const diagnostics = parsed.success ? [] : decodeInputDiagnostics(parsed.error, schemaInput);
+  const unknownDiagnostics = unknownKeys.length === 0 || diagnostics.some((entry) => entry.code === "unrecognized_keys") ? [] : [{
+    path: "",
+    code: "unrecognized_keys",
+    message: sanitizeInputScalar(`Unrecognized key${unknownKeys.length === 1 ? "" : "s"}: ${unknownKeys.map((key) => JSON.stringify(key)).join(", ")}`),
+    expected: "recognized keys",
+    received: "object",
+  }];
   const selectorInvalid = selectorValue !== undefined && (typeof selectorValue !== "string" || selectorValue.trim() === "");
   const selectorDiagnostic = selectorInvalid && selector !== undefined && !diagnostics.some((entry) => entry.path === selector.key)
     ? [{
@@ -401,9 +415,9 @@ export function admitCommandInput(
     const received = selected.map((member) => `${member.name}${member.whenTrue === true ? "=true" : ""}`).join(" | ") || "none";
     return [{ path: members.join("|"), code: alternatives.cardinality === "at-most-one" ? "exclusive" : "alternative-required", message: `${expected}; received ${received}`, expected, received }];
   });
-  const allDiagnostics = [...diagnostics, ...requiredDiagnostics, ...forbiddenDiagnostics, ...allowedValueDiagnostics, ...alternativeDiagnostics, ...selectorDiagnostic];
+  const allDiagnostics = [...diagnostics, ...unknownDiagnostics, ...requiredDiagnostics, ...forbiddenDiagnostics, ...allowedValueDiagnostics, ...alternativeDiagnostics, ...selectorDiagnostic];
   const conditionalRequirementFacts = contract.requirements.filter(carriesConditionalRequirement);
-  if (!parsed.success || missing.length > 0 || forbiddenDiagnostics.length > 0 || allowedValueDiagnostics.length > 0 || alternativeDiagnostics.length > 0 || selectorInvalid) {
+  if (!parsed.success || unknownDiagnostics.length > 0 || missing.length > 0 || forbiddenDiagnostics.length > 0 || allowedValueDiagnostics.length > 0 || alternativeDiagnostics.length > 0 || selectorInvalid) {
     const first = allDiagnostics[0];
     const facts = first?.path === undefined || first.expected === undefined || first.received === undefined
       ? undefined

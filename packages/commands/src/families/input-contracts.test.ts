@@ -1,5 +1,6 @@
 // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md §1 — support-family actions admit only the fields their handler consumes; a sibling verb's field is refused, and a conditional field is stated instead of dropped at execution.
 import { describe, expect, test } from "bun:test";
+import { z } from "zod";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -92,6 +93,16 @@ function conditionalRequirementsOf(envelope: CommandEnvelope): readonly Record<s
 }
 
 describe("owned support-family input contracts", () => {
+  test("every definition whose input is not a ZodObject is an explicit exemption", () => {
+    // see packages/commands/src/admission.ts (admitCommandInput) — the generic
+    // unknown-key guard covers ZodObject inputs; this is the exhaustive list of
+    // the composed schemas outside it, so none is skipped silently.
+    const exempt = getCommandDefinitions()
+      .filter((definition) => !(definition.input instanceof z.ZodObject))
+      .map((definition) => definition.id);
+    expect(exempt).toEqual(["schema"]);
+  });
+
   test("each action publishes exactly the CLI syntax fields its schema declares", () => {
     for (const id of OWNED) {
       const definition = definitionOf(id);
