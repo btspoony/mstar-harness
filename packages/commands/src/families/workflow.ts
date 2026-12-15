@@ -51,7 +51,7 @@ export function schema() {
     purpose: z.enum(WORKFLOW_OPERATION_CHECKOUT_PURPOSES).optional(),
     compass: z.string().min(1).optional(), policy: z.unknown().optional(), json: z.boolean().optional(),
     row: z.array(z.unknown()).optional(), branchBase: z.string().min(1).optional(),
-    headRef: z.string().min(1).optional(), headSha: z.string().min(1).optional(),
+    headRef: z.string().min(1).optional(), headSha: z.string().min(1).optional(), acceptRewritten: z.boolean().optional(),
     branchTargetIteration: z.string().min(1).optional(), compassRef: z.string().min(1).optional(),
   });
 }
@@ -247,9 +247,11 @@ export function makeDefinition(
           // Only `iteration.register` takes a repeatable `--project` (C4); the
           // plan registration keeps its single-value flag.
           (id === "iteration.run.register" && key === "project");
+        const boolean = field instanceof z.ZodBoolean || (field instanceof z.ZodOptional && field.unwrap() instanceof z.ZodBoolean);
+        const flag = `--${key.replace(/[A-Z]/g, (x) => `-${x.toLowerCase()}`)}`;
         return {
           key,
-          flags: `--${key.replace(/[A-Z]/g, (x) => `-${x.toLowerCase()}`)} <value${variadic ? "..." : ""}>`,
+          flags: boolean ? flag : `${flag} <value${variadic ? "..." : ""}>`,
           required: false,
           ...(variadic ? { variadic: true } : {}),
           ...(optionHelp[key] === undefined ? {} : { help: optionHelp[key] }),
@@ -356,15 +358,16 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
     }),
     makeDefinition(
       "workflow.delivery-snapshot",
-      "Replace a RUNNING iteration workflow's recorded accepted close snapshot (`delivery.accepted_floor`) under the workflow CAS token, after the reviewed delivery line advanced past that snapshot. `--head-ref` names the replacement workflow-owned layer ref (iteration-stack/<workflow-id>/sNN) and `--head-sha` its commit; `--reason` is required. The engine proves, in the recorded delivery checkout, that the replacement is a commit of that checkout, strictly descends from the recorded accepted snapshot, and is already contained in both the current delivery line (`delivery.head_sha`) and the resolved delivery target; a stale, foreign, unmerged or non-descendant replacement is refused with the recorded state untouched. ONLY `delivery.accepted_floor` changes: the branch anchors, the delivery head and every plan row stay exactly as recorded, and every plan must already be Done. Revisable and repeatable for as long as the iteration keeps running; a closed lifecycle is refused by the pre-existing amend guard.",
+      "Replace a RUNNING iteration workflow's recorded accepted close snapshot (`delivery.accepted_floor`) under the workflow CAS token, after the reviewed delivery line advanced past that snapshot. `--head-ref` names the replacement workflow-owned layer ref (iteration-stack/<workflow-id>/sNN) and `--head-sha` its commit; `--reason` is required. By default the engine proves, in the recorded delivery checkout, that the replacement is a commit of that checkout, strictly descends from the recorded accepted snapshot, and is already contained in both the current delivery line (`delivery.head_sha`) and the resolved delivery target; a stale, foreign, unmerged or non-descendant replacement is refused with the recorded state untouched. With `--accept-rewritten` (boolean, no value), the replacement must resolve from `--head-ref` to `--head-sha` in the recorded checkout, strictly descend from the recorded `delivery.base_sha` pin when present, and prove the shared landed-delivery proof against the resolved delivery target; the previous accepted snapshot may be floor-present or floorless and is no longer required to exist or be an ancestor, and the transaction records the landed layer as the delivery head and accepted floor with rewrite provenance. ONLY the delivery record changes: the branch anchors and every plan row stay exactly as recorded, and every plan must already be Done. Revisable and repeatable for as long as the iteration keeps running; a closed lifecycle is refused by the pre-existing amend guard.",
       "write",
-      ["workflow", "headRef", "headSha", "reason", "sessionRef", "expect", "operation", "harness"],
+      ["workflow", "headRef", "headSha", "acceptRewritten", "reason", "sessionRef", "expect", "operation", "harness"],
       run("workflow.delivery-snapshot"),
       [{ key: "sessionId", context: "sessionId" }],
       {
         workflow: "The RUNNING iteration workflow whose accepted snapshot is replaced.",
-        headRef: "The replacement layer ref to record as delivery.accepted_floor.head_ref: this workflow's own iteration-stack/<workflow-id>/sNN (optionally refs/heads/-prefixed). Any other ref is refused.",
-        headSha: "The replacement commit to record as delivery.accepted_floor.head_sha: a full lowercase 40- or 64-hex Git object id already contained in the recorded delivery line and target.",
+        headRef: "The replacement layer ref to record: this workflow's own iteration-stack/<workflow-id>/sNN (optionally refs/heads/-prefixed). Any other ref is refused.",
+        headSha: "The replacement commit to record: a full lowercase 40- or 64-hex Git object id. The strict route requires it to descend from the accepted snapshot and be contained in the delivery line and target; --accept-rewritten requires it to resolve from --head-ref and prove the landed delivery.",
+        acceptRewritten: "Explicit rewrite opt-in (no value): accept a landed layer that rewrote the previously accepted snapshot instead of strictly descending from it; requires a non-empty --reason and the coordinator identity.",
         reason: "Required. Why the recorded accepted snapshot is being replaced; recorded with the operation so the repair is auditable.",
         expect: `CAS expectation: ${TOKEN_SUPPLIES.workflow}`,
         sessionRef: `session transport: ${SESSION_REF_SUPPLIES}`,

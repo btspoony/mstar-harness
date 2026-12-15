@@ -321,13 +321,17 @@ export async function workflowRefusedNext(
       return scopedNext([["mstar", "workflow", "close", "--workflow", workflow, "--outcome", "failed", "--reason", "<text>"]], scope);
     }
     // The accepted-snapshot repair applies only where the engine proved a running
-    // iteration carries a replaceable floor; every other merge refusal keeps the
-    // generic recovery instead of advertising a verb that would refuse.
-    // see packages/engine/src/domains/workflow/coordination.ts (snapshotRepairSupported)
+    // iteration carries a replaceable floor; a rewritten landed layer advertises
+    // the explicit recovery only when the engine proved that branch instead.
+    // see packages/engine/src/domains/workflow/coordination.ts (snapshotRepairAdmissibility)
     if (details.code === "PHASE6_DELIVERY_MERGE_UNPROVEN") {
-      if (details.snapshot_repair_supported !== true) return undefined;
+      if (details.snapshot_repair_supported === true) {
+        return scopedNext([["mstar", "workflow", "delivery-snapshot", "--workflow", workflow,
+          "--head-ref", "<ref>", "--head-sha", "<sha>", "--reason", "<text>"]], scope);
+      }
+      if (details.snapshot_rewrite_supported !== true) return undefined;
       return scopedNext([["mstar", "workflow", "delivery-snapshot", "--workflow", workflow,
-        "--head-ref", "<ref>", "--head-sha", "<sha>", "--reason", "<text>"]], scope);
+        "--head-ref", "<ref>", "--head-sha", "<sha>", "--accept-rewritten", "--reason", "<text>"]], scope);
     }
     return undefined;
   }
@@ -998,7 +1002,9 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
             ? ["--head-sha is required: name the replacement commit contained in the delivery line and target."]
             : []),
           ...((input.reason ?? "").trim() === ""
-            ? ["a non-empty reason is required: state why the accepted close snapshot is being replaced, so the repair is auditable."]
+            ? [input.acceptRewritten === true
+              ? "a non-empty --reason is required with --accept-rewritten: state why the rewritten landed layer is being accepted, so the recovery is auditable."
+              : "a non-empty reason is required: state why the accepted close snapshot is being replaced, so the repair is auditable."]
             : []),
         ];
         if (input.workflow === undefined || missing.length > 0) {
@@ -1020,6 +1026,7 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
           kind: "delivery-snapshot",
           head_ref: input.headRef ?? "",
           head_sha: input.headSha ?? "",
+          ...(input.acceptRewritten === true ? { accept_rewritten: true as const } : {}),
           reason: input.reason ?? "",
         };
         const applied = await mutateExecutionWorkflow(executionContextFor({ harnessDir: root }, identity), {
