@@ -450,6 +450,25 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         };
       },
     },
+    "collaboration.not-initialized": {
+      "collaboration-lane": async (state) => {
+        // A local scope with no published collaboration authority: every store verb
+        // that needs the lane refuses with this code until the initializer creates it.
+        const space = workspace(state.scratch, "not-initialized", "[collaboration]\nmode=local\n");
+        const fresh = join(space.base, "fresh-backup.json");
+        const carrier = cli(space.repo, ["store", "backup", "--out", fresh, "--harness", space.harness], space.env);
+        return {
+          carrier,
+          seen: carrier.status === "refused" && carrier.code === "collaboration.not-initialized",
+          facts: { "<path>": fresh, "<harness>": space.harness, "<abs>": space.harness, "<operator>": "ops-engineer" },
+          env: { HOME: space.home },
+          // The guidance's fresh initializer clears the condition: store init creates
+          // the lane and the same backup then succeeds.
+          cleared: () => cli(space.repo, ["store", "init", "--harness", space.harness], space.env).status === "ok"
+            && cli(space.repo, ["store", "backup", "--out", join(space.base, "after-init.json"), "--harness", space.harness], space.env).status === "ok",
+        };
+      },
+    },
     "collaboration.observation-stale": {
       observation: async (state) => {
         const fixture = remoteFixture(state.scratch, "observe");
@@ -1010,10 +1029,12 @@ async function runSelfCheck(): Promise<number> {
   mkdirSync(work, { recursive: true });
   const state: FixtureState = { root, harness: join(root, ".mstar"), context: {}, scratch: work, workflowId: "wf" };
   const drivers = providerGuardDrivers();
-  const codes = Object.keys(drivers);
   let failed = 0;
   try {
-    if (codes.length !== 19) throw new Error(`expected 19 provider drivers, found ${String(codes.length)}`);
+    // Derived, never pinned: a driver that names no producing state is a dead row.
+    for (const [code, states] of Object.entries(drivers)) {
+      if (Object.keys(states).length === 0) throw new Error(`provider driver ${code} drives no producing state`);
+    }
     for (const code of Object.keys(SELF_CHECK_RECOVERY)) {
       const entry = Object.entries(drivers[code] ?? {})[0];
       if (entry === undefined) { console.log(`FAIL ${code}: no driver`); failed += 1; continue; }

@@ -283,7 +283,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   "collab.adopt": ({ details }) => ({
     // The observed generation is what the refusal carries, so the retry names the
     // authority that actually exists instead of a token the operator must guess.
-    argv: [["mstar", "store", "collaboration", "adopt", "--harness", text(details?.harness, "<harness>"), "--expect-store", text(details?.store_id, "<store-id>")]],
+    argv: [["mstar", "store", "collaboration", "adopt", "--harness", text(details?.harness, "<abs>"), "--expect-store", text(details?.store_id, "<store-id>")]],
     prose: "Adopt the published collaboration authority binding with the absolute harness and published store id, then rerun the refused command.",
   }),
   "remote.retry-verb": ({ details }) => {

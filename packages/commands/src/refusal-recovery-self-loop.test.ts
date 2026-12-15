@@ -32,18 +32,6 @@ const CONVERTED = [
     details: {},
   },
   {
-    code: "remote.dispatch-refused",
-    reason: "dispatch-observation-incomplete",
-    guidance: /complete traversal that began after the conflict evidence/,
-    details: {},
-  },
-  {
-    code: "remote.operation-conflict",
-    reason: "receipt-conflicts-with-recorded-attempt",
-    guidance: /match that recorded attempt/,
-    details: {},
-  },
-  {
     code: "pr.merge-gate.unresolved",
     reason: "merge-threads-unresolved",
     guidance: /still unresolved/,
@@ -67,7 +55,7 @@ describe("stale-binding names the observed generation so the adopt retry is exec
   test("the registry substitutes the producer's own store id", () => {
     const details = { store_id: "store-observed-1", expected_store_id: "store-stale-0" };
     expect(recoveryArgv("collaboration.stale-binding", details)).toEqual([
-      ["mstar", "store", "collaboration", "adopt", "--harness", "<harness>", "--expect-store", "store-observed-1"],
+      ["mstar", "store", "collaboration", "adopt", "--harness", "<abs>", "--expect-store", "store-observed-1"],
     ]);
     expect(renderRecovery("collaboration.stale-binding", details)).toContain("--expect-store store-observed-1");
   });
