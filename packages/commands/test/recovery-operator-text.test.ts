@@ -136,6 +136,31 @@ describe("refused envelopes publish the registry continuation (PM finding)", () 
     expect(explicit.next).toEqual([["mstar", "custom", "step"]]);
   });
 
+  test("the refused message carries exactly the registry argv the envelope publishes", () => {
+    // see packages/commands/src/envelope.ts (refusalSuffix) — the suffix must render
+    // registryNext, not the producer's raw next, so an MCP republish strips the exact
+    // block it rebuilds instead of appending a second Next section.
+    const registry = refusalEnvelope({
+      command: "worktree.cleanup", status: "refused", code: "worktree.cleanup.refused", exitCode: 1,
+      message: "cleanup blocked", details: {},
+    });
+    if (registry.status === "ok") throw new Error("expected a refusal");
+    const published = (registry.next ?? []).map((one) => one.join(" "));
+    expect(published.length).toBeGreaterThan(0);
+    for (const command of published) expect(registry.message).toContain(command);
+    expect(registry.message.match(/Next:/g)?.length).toBe(1);
+
+    // The producer's own next wins in both places: env next[] and the message suffix.
+    const explicit = refusalEnvelope({
+      command: "worktree.cleanup", status: "refused", code: "worktree.cleanup.refused", exitCode: 1,
+      message: "cleanup blocked", details: {}, next: [["mstar", "custom", "step"]],
+    });
+    if (explicit.status === "ok") throw new Error("expected a refusal");
+    expect(explicit.next).toEqual([["mstar", "custom", "step"]]);
+    expect(explicit.message).toContain("Next: mstar custom step");
+    expect(explicit.message.match(/Next:/g)?.length).toBe(1);
+  });
+
   test("a remote bind refusal names the real harness and input operands", () => {
     expect(recoveryArgv("remote.input-invalid", { harness: "/abs/.mstar", input: "/tmp/in.json" })?.[0])
       .toEqual(["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "/abs/.mstar"]);
