@@ -10,8 +10,8 @@
  *    engine row only; it cannot reach the dsh plugin's own store slot;
  * 2. it is a capability the MCP surface does not publish at all —
  *    `mstar_audit_validate` (the review-report credential scan behind
- *    `mstar audit report`; the `mstar_audit` family publishes `scaffold` /
- *    `secret-scan` / `supply-chain`, none of which validates a report) and
+ *    `mstar audit report`; the `mstar_audit` family publishes the `report` /
+ *    `scan` actions, neither of which validates an existing report file) and
  *    `mstar_execution_clear` (there is no shared `execution.clear` command).
  *
  * Everything else is the MCP surface (`mcp__mstar__<family>` with an `action`),
@@ -826,11 +826,14 @@ function nativeCommandTool(
   const commandId = definition.id
   const required = descriptor.required.length === 0 ? '' : ` Required inputs: ${descriptor.required.join(', ')}.`
   return defineTool({
-    name: commandId === resolvedNativeCommandId && commandId === NATIVE_COMMAND_ID ? 'mstar_plan_bind' : nativeCommandToolName(commandId),
+    name: 'mstar_plan_bind',
     description:
       `${definition.description} Command id: ${commandId}.${required} ` +
-      'The sessionId is injected from the calling agent identity (exec.agent.id) and a session id argument is ignored; ' +
-      'engine refusals surface verbatim in the returned envelope (status refused/usage + message + recovery).',
+      'Coordinator seat only: a known leaf seat is refused fail-closed before admission with the named leaf-seat refusal. ' +
+      'The session id is host-derived from the calling agent identity (exec.agent.id); a model-supplied sessionId argument is ignored and identity is never model-choosable. ' +
+      'Success means the engine coordinator row is bound AND this plugin\'s dsh-local executionBinding slot and in-process adoption receipt are written; a refused bind never rewrites either record, and engine refusals surface verbatim in the returned envelope (status refused/usage + message + recovery). ' +
+      'Writes only the dsh-local executionBinding slot and adoption receipt (never the user\'s workflow selection, exclusion floor, or any file outside that store) and runs no shell. ' +
+      'Result is one bounded command envelope (no lists, no pagination handle); confirm the bound coordinator with `mstar plan status --workflow <id> --plan <plan-id>`.',
     parameters: parameterSpecOf(descriptor),
     output: {
       schema: { type: 'json' },
@@ -940,10 +943,12 @@ function executionClearTool(
     name: 'mstar_execution_clear',
     description:
       "Clear the calling session's own durable mstar execution binding — the `executionBinding` slot a successful workflow resume recorded in this session's control-root store. " +
-      'The session id comes from the calling agent identity (exec.agent.id) — there are no parameters and identity is never model-choosable; ' +
-      "the user's workflow selection and exclusion floor are preserved. " +
-      'Clearing a session whose binding is not reachable from the resolved control root is a named refusal (no clearable execution binding) naming the `harnessDir` config route, ' +
-      'and an unreadable or refused binding record is a refusal carrying the store reason, never a silent no-op.',
+      'Coordinator seat only: a known leaf seat is refused fail-closed before any store read with the named leaf-seat refusal. ' +
+      'The session id comes from the calling agent identity (exec.agent.id) — there are no parameters and identity is never model-choosable. ' +
+      'Success returns the single envelope execution.clear.ok with data null. ' +
+      "Refusals are structured envelopes with codes execution.clear.no-harness, execution.clear.no-binding, and execution.clear.store-refused (the last carrying data.recordedCwd on a workspace mismatch); an unreadable or refused binding record is never a silent no-op. " +
+      "Clears only the calling session's own executionBinding slot and drops its adoption receipt; the user's workflow selection and exclusion floor are preserved, and it never writes anywhere else. " +
+      'The result is one bounded command envelope (no lists, no pagination handle).',
     parameters: {},
     output: {
       schema: { type: 'json' },
@@ -1014,6 +1019,9 @@ function executionClearTool(
   })
 }
 
+/** Max rows per list per call; `page.nextOffset` is the retrieval handle. see docs/specs/tooling/tool-admission.md */
+export const AUDIT_VALIDATE_PAGE_SIZE = 25
+
 /** One violation row of `auditValidateTool`'s output schema — its only consumer, and not a public surface. */
 const AUDIT_VALIDATE_VIOLATION_SCHEMA = {
   type: 'object',
@@ -1026,18 +1034,54 @@ const AUDIT_VALIDATE_VIOLATION_SCHEMA = {
   },
 } as const
 
+const AUDIT_VALIDATE_REFUSED_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    code: { type: 'string', required: true },
+    message: { type: 'string', required: true },
+    recovery: { type: 'string', required: true },
+  },
+} as const
+
+/** Build one audit validate refusal result. see packages/dsh/src/gates/native-commands.ts (auditValidateTool) */
+function auditValidateRefusal(code: string, message: string, recovery: string) {
+  return {
+    ok: false,
+    violations: [],
+    secrets: [],
+    counts: { violations: 0, secrets: 0 },
+    page: { list: null, offset: 0, nextOffset: null },
+    refused: { code, message, recovery },
+  }
+}
 
 function auditValidateTool() {
   return defineTool({
     name: 'mstar_audit_validate',
     description:
-      'Validate a review report under {REVIEW_DIR}: the credential scan of mstar-audit Hard ' +
-      'Rule 4 (redactSecrets) — no CLI equivalent, the validator behind `mstar audit report`.',
+      'Validate a review report at a review report file path (typically under `{REVIEW_DIR}`; path containment is not enforced by this tool): the credential scan of mstar-audit Hard ' +
+      'Rule 4 (redactSecrets) — no CLI equivalent, the validator behind `mstar audit report`; the mstar_audit MCP family publishes no report validator. ' +
+      'Read-only: available to any calling seat and never writes files, stores, or control-root state; it takes no session identity. ' +
+      `Result: ok, full counts {violations, secrets} before truncation, and bounded pages of up to ${AUDIT_VALIDATE_PAGE_SIZE} rows per list per call; ` +
+      'omit list for the first page of both lists, or pass list: "violations" | "secrets" with offset to page one list independently. ' +
+      'page.nextOffset is the retrieval handle: call again with the same report_path and list with offset = page.nextOffset until page.nextOffset is null. ' +
+      'secrets rows carry only {line, type} and secret values are never reproduced. ' +
+      'Refusal: a missing report returns ok false with refused.code audit.validate.report-missing, an unreadable report returns refused.code audit.validate.report-unreadable (each with message and recovery), never a thrown error.',
     parameters: {
       report_path: {
         type: 'string',
         required: true,
-        description: 'Review report file under `{REVIEW_DIR}`.',
+        description: 'Path to one review report file (typically under `{REVIEW_DIR}`; containment is not enforced by this tool).',
+      },
+      list: {
+        type: 'string',
+        enum: ['violations', 'secrets'],
+        description: 'Which list to page; omit to return the first page of both lists.',
+      },
+      offset: {
+        type: 'integer',
+        description: 'Zero-based row offset for the requested list (default 0); pass page.nextOffset to fetch the next page.',
       },
     },
     output: {
@@ -1059,24 +1103,96 @@ function auditValidateTool() {
               },
             },
           },
+          counts: {
+            type: 'object',
+            required: true,
+            additionalProperties: false,
+            properties: {
+              violations: { type: 'integer', required: true },
+              secrets: { type: 'integer', required: true },
+            },
+          },
+          page: {
+            type: 'object',
+            required: true,
+            additionalProperties: false,
+            properties: {
+              list: {
+                required: true,
+                oneOf: [{ type: 'string', enum: ['violations', 'secrets'] }, { type: 'null' }],
+              },
+              offset: { type: 'integer', required: true },
+              nextOffset: {
+                required: true,
+                oneOf: [{ type: 'integer' }, { type: 'null' }],
+              },
+            },
+          },
+          refused: {
+            required: true,
+            oneOf: [AUDIT_VALIDATE_REFUSED_SCHEMA, { type: 'null' }],
+          },
         },
       },
-      render: (_args, value) => [
-        { type: 'text', text: `audit validate: ${value.ok ? 'PASS' : 'FAIL'} (${value.secrets.length} secret finding${value.secrets.length === 1 ? '' : 's'})` },
-      ],
+      render: (_args, value) => {
+        if (value.refused !== null) {
+          return [{ type: 'text', text: `audit validate: REFUSED ${value.refused.code}` }]
+        }
+        const findings = value.counts.secrets
+        return [{
+          type: 'text',
+          text: `audit validate: ${value.ok ? 'PASS' : 'FAIL'} (${findings} secret finding${findings === 1 ? '' : 's'}; page ${value.page.offset}.., nextOffset ${value.page.nextOffset ?? 'null'})`,
+        }]
+      },
     },
     presentCall: args => ({ card: 'generic', title: 'Validate review report', kind: 'other', rawInput: args.report_path }),
     // Read-only evaluation — exclusive anyway (registry default).
     isConcurrencySafe: () => false,
     async execute(args) {
       const abs = resolve(args.report_path)
-      if (!existsSync(abs)) throw new Error(`report file not found: ${abs}`)
-      const text = readFileSync(abs, 'utf8')
-      // Shared gate validator (validateSeamDoc → gateSeamIntent path): the
-      // credential scan. The tool layers the findings summary (line + type only —
-      // secret values are never reproduced, mstar-audit Hard Rule 4) on top.
+      if (!existsSync(abs)) {
+        return auditValidateRefusal(
+          'audit.validate.report-missing',
+          `report file not found: ${abs}`,
+          'Confirm report_path is an absolute path to an existing review report; resolve {REVIEW_DIR} with `mstar harness paths`.',
+        )
+      }
+      let text: string
+      try {
+        text = readFileSync(abs, 'utf8')
+      } catch (error) {
+        const reason = (error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : 'read failed')
+        return auditValidateRefusal(
+          'audit.validate.report-unreadable',
+          `report file unreadable (${reason}): ${abs}`,
+          'Confirm report_path names a readable regular file, not a directory or permission-denied path; resolve {REVIEW_DIR} with `mstar harness paths`.',
+        )
+      }
+      // Shared gate validator; secret findings carry line + type only. see packages/dsh/src/gates/seams.ts (validateAuditDoc)
       const result = validateAuditDoc(text, abs)
-      return { ok: result.ok, violations: result.violations.map(iterationViolationView), secrets: result.findings }
+      const violations = result.violations.map(iterationViolationView)
+      const secrets = result.findings
+      const offset = typeof args.offset === 'number' && Number.isFinite(args.offset) && args.offset > 0 ? Math.floor(args.offset) : 0
+      const pageOf = <T>(rows: readonly T[]) => {
+        const end = offset + AUDIT_VALIDATE_PAGE_SIZE
+        return { rows: rows.slice(offset, end), nextOffset: end < rows.length ? end : null }
+      }
+      const requested = args.list ?? null
+      const violationsPage = requested === 'secrets' ? { rows: [], nextOffset: null } : pageOf(violations)
+      const secretsPage = requested === 'violations' ? { rows: [], nextOffset: null } : pageOf(secrets)
+      const nextOffset = requested === 'violations'
+        ? violationsPage.nextOffset
+        : requested === 'secrets'
+          ? secretsPage.nextOffset
+          : null
+      return {
+        ok: result.ok,
+        violations: violationsPage.rows,
+        secrets: secretsPage.rows,
+        counts: { violations: violations.length, secrets: secrets.length },
+        page: { list: requested, offset, nextOffset },
+        refused: null,
+      }
     },
   })
 }

@@ -60,7 +60,13 @@ import {
   installExecutionBindingRootStore,
   type ExecutionBindingRootStore,
 } from '../src/gates/execution-binding-roots-domain.ts'
-import { adoptionRecoveryText, nativeMissingDefinitionRefusal, postCommitAdoptionRefusal, resolveNativeCommandDefinition } from '../src/gates/native-commands.ts'
+import {
+  AUDIT_VALIDATE_PAGE_SIZE,
+  adoptionRecoveryText,
+  nativeMissingDefinitionRefusal,
+  postCommitAdoptionRefusal,
+  resolveNativeCommandDefinition,
+} from '../src/gates/native-commands.ts'
 import { getCommandDefinitions } from '@mstar-harness/commands'
 import { readWorkflowSessionBinding, updateWorkflowSessionBinding } from '../src/engine-status-store.ts'
 import type { WorkflowSessionBinding } from '../src/engine-status-store.ts'
@@ -387,6 +393,57 @@ describe('native tool surface — three tools, no MCP duplicates', () => {
       // connection (`mcp__mstar__<family>` with an `action`).
       expect(app.ctx.tools.get(name), name).toBeUndefined()
     }
+  })
+
+  it('publishes result, refusal, identity and write contracts in all three descriptions', async () => {
+    const app = booted = await bootApp()
+    const bind = app.ctx.tools.get(BIND_TOOL)!.description
+    for (const fragment of [
+      'Coordinator seat only',
+      'leaf seat',
+      'fail-closed',
+      'exec.agent.id',
+      'ignored',
+      'engine coordinator row is bound',
+      'adoption receipt',
+      'never rewrites',
+      'verbatim',
+      'executionBinding slot',
+      'bounded command envelope',
+      'mstar plan status',
+    ]) expect(bind, fragment).toContain(fragment)
+
+    const clear = app.ctx.tools.get(CLEAR_TOOL)!.description
+    for (const fragment of [
+      'leaf seat',
+      'fail-closed',
+      'exec.agent.id',
+      'never model-choosable',
+      'execution.clear.ok',
+      'execution.clear.no-harness',
+      'execution.clear.no-binding',
+      'execution.clear.store-refused',
+      'recordedCwd',
+      'executionBinding slot',
+      'workflow selection',
+      'exclusion floor',
+      'bounded command envelope',
+      'never writes anywhere else',
+    ]) expect(clear, fragment).toContain(fragment)
+
+    const audit = app.ctx.tools.get(AUDIT_TOOL)!.description
+    for (const fragment of [
+      'Read-only',
+      'never writes',
+      'counts',
+      'page.nextOffset',
+      'audit.validate.report-missing',
+      'audit.validate.report-unreadable',
+      'secret values are never reproduced',
+      'containment is not enforced',
+      `up to ${AUDIT_VALIDATE_PAGE_SIZE} rows per list per call`,
+      'no CLI equivalent',
+    ]) expect(audit, fragment).toContain(fragment)
   })
 
   it('unregisters every native tool on fiber.dispose (HMR: a post-dispose lookup finds none)', async () => {
