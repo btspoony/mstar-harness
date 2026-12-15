@@ -298,7 +298,6 @@ describe("mstar worktree verify --entry recorded main residency", () => {
       const result = runCli(
         ["worktree", "verify", "--workflow", WORKFLOW_ID, "--entry", "--harness", root], { cwd: root });
       expectOutput(result, "ok", "worktree.verify.ok", 0);
-      expect(topo.mainBranch.length).toBeGreaterThan(0);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

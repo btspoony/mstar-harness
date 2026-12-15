@@ -1706,13 +1706,14 @@ describe("workflowEntryPreDispatchCheck", () => {
       const checkouts = worktreeFixture(root, ["integration"]);
       const repo = join(root, "repo");
       git(["-C", checkouts.get("integration")!, "checkout", "-q", "--detach"], repo);
+      const main = mainInfo(repo);
       const result = workflowEntryPreDispatchCheck({
         workflowId: "wf",
         workflowType: "iteration",
         branch: { base: "origin/main", target: "main" },
-        expectedMainBranch: "main",
+        expectedMainBranch: main.branch,
         deliveryWorktreePath: checkouts.get("integration")!,
-        mainWorktree: mainInfo(repo),
+        mainWorktree: main,
         lifecycleBranches: [],
       });
       expect(result.ok).toBe(true);

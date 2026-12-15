@@ -532,8 +532,8 @@ export function l1PreDispatchCheck(input: L1PreDispatchInput, opts: BranchProbeO
         violation(
           "high",
           "worktree.main.expected-branch-missing",
-          `neither a recorded main-worktree branch nor an explicit branch.base is available for plan "${planId}" \u2014 the expectation is never the branch observed at check time`,
-          "record the main worktree branch at lifecycle start (plan header / --main-branch) or carry the explicit branch.base",
+          `plan "${planId}" has no recorded \`main_worktree_branch\` plan-header declaration and no L1-only \`--main-branch\` override \u2014 the expectation is never the branch observed at check time`,
+          `Declare \`main_worktree_branch: <branch>\` in the plan header, or pass the L1-only \`mstar worktree verify <plan-id> --workflow <workflow-id> --main-branch <branch>\` override`,
         ),
       );
     } else {
