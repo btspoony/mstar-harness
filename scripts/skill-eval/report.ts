@@ -40,7 +40,6 @@ import {
   agentCallsReason,
   capFrequency,
   isProtectedRiskCase,
-  parseToolBoundary,
   p75,
   type FrictionObservations,
   type TokenTotals,
@@ -401,9 +400,7 @@ function unitRow(unit: UnitRecord, grade: UnitGrade | "pending", manifest: EvalM
 }
 
 function caseToolBoundary(caseRecord: PreparedManifestCase | undefined): ToolBoundary | null {
-  if (caseRecord === undefined) return null;
-  const fields: Record<string, unknown> = { ...caseRecord };
-  return parseToolBoundary(fields.toolBoundary);
+  return caseRecord?.toolBoundary ?? null;
 }
 
 function toolSchemaLine(measurement: ToolSchemaMeasurement | null): string {

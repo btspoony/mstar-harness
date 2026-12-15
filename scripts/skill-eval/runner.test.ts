@@ -96,7 +96,7 @@ import {
   type SpawnRequest,
 } from "./runner.ts";
 import { buildReport } from "./report.ts";
-import { aggregateUsage, deriveToolAdmission, type UsageBasis } from "./metrics.ts";
+import { aggregateUsage, deriveToolAdmission, type ToolBoundary, type UsageBasis } from "./metrics.ts";
 import { mapMcpExchangeEvent, mapMcpInvocationStartedEvent, type McpExchangeOutcome } from "./mcp-client-launch.ts";
 
 // ---------------------------------------------------------------------------
@@ -2482,6 +2482,7 @@ async function preparedBoundedRunDir(
   limit: number,
   context: "warm" | "cold" | null,
   specOverride: Partial<typeof GROUPED_SPEC> = {},
+  toolBoundary?: ToolBoundary,
 ): Promise<{ io: ReturnType<typeof memoryRunnerIo>; manifest: EvalManifest }> {
   const parsed = JSON.parse(CASES_TEXT) as { schemaVersion: number; cases: Array<Record<string, unknown>> };
   const target = parsed.cases.find((c) => c.id === caseId);
@@ -2495,6 +2496,7 @@ async function preparedBoundedRunDir(
     ...(typeof target.resumePrompt === "string" ? [{ id: "b-thread", kind: "thread_reused", value: true }] : []),
   ];
   if (context !== null) target.boundedResolution = { context };
+  if (toolBoundary !== undefined) target.toolBoundary = toolBoundary;
   const io = memoryRunnerIo();
   io.files.set(resolve("/cfg/config.json"), JSON.stringify(testConfig));
   io.files.set(resolve("/cfg/cases.json"), JSON.stringify(parsed));
@@ -2583,6 +2585,30 @@ describe("bounded resolution: invocation accounting and behavioral outcomes (syn
     expect(unit.grading!.assertions.find((a) => a.kind === "grouped_facts_final")!.grade).toBe("pass");
     expect(unit.turns["1"]!.metrics.invocations).toEqual({ counted: 4, failed: 0, unknownOutcome: 4, unknownIdentity: 0, readShaped: 4, bundled: 0, bundleUnknown: 0, unrecognized: 0, conflictingOutcome: 0 });
     expect(unit.turns["1"]!.metrics.resolutionContext).toBe("cold");
+  });
+
+  test("a declared toolBoundary survives prepare and counts violations in the turn metrics and report", async () => {
+    const boundary = { allowedTools: ["mstar_schema"], forbiddenTools: ["mstar_issue"] };
+    const { io, manifest } = await preparedBoundedRunDir(RO_CASE, 3, "cold", {}, boundary);
+    expect(manifest.cases.find((c) => c.id === RO_CASE)!.toolBoundary).toEqual(boundary);
+    const events = `${[
+      JSON.stringify({ type: "thread.started", thread_id: "thr_bounded" }),
+      invocationLine("item_1", { command: ["mcp", "tools/call", "mstar_schema"] }),
+      invocationLine("item_2", { command: ["mcp", "tools/call", "mstar_issue"] }),
+      invocationLine("item_3", { command: ["mcp", "tools/call", "mstar_schema"] }),
+      JSON.stringify({ type: "turn.completed", usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } }),
+    ].join("\n")}\n`;
+    const spawn = boundedSpawn(io, manifest, RO_CASE, events, VALID_GROUPED_FINAL);
+    const result = await runSmoke(io, manifest, spawn, { caseIds: [RO_CASE] });
+
+    expect(result.exit).toBe(0);
+    const unit = Object.values(readState(io).units).find((u) => u.caseId === RO_CASE)!;
+    expect(unit.turns["1"]!.metrics.toolAdmission.boundaryViolations).toBe(1);
+    expect(unit.turns["1"]!.metrics.toolAdmission.reasons.boundaryViolations).toBeNull();
+    const report = buildReport({ manifestPath: RUN_MANIFEST_PATH, io });
+    expect(report.exit).toBe(0);
+    expect(report.report.toolAdmission.boundaryViolations).toBe(1);
+    expect(report.report.toolAdmission.reasons.boundaryViolations).toBeNull();
   });
 
   test("three counted calls ending in a grouped authorization request pass resolution and never execute the withheld mutation", async () => {

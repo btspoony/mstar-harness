@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   ABLATION_SCHEMA_VERSION,
+  computeCaseIntegrityHash,
   computeConfigHash,
   prepareManifest,
   validateAblationFile,
@@ -406,9 +407,19 @@ describe("prepare evaluation seam", () => {
     return doc;
   }
 
-  async function prepareWith(doc: Doc, configOverrides: Record<string, unknown> = {}) {
+  function corpusWithToolBoundary(caseId: string, toolBoundary: unknown): string {
+    const parsed = JSON.parse(readFileSync(CASES_PATH, "utf8")) as { cases: Record<string, unknown>[] };
+    parsed.cases.find((c) => c.id === caseId)!.toolBoundary = toolBoundary;
+    return JSON.stringify(parsed);
+  }
+
+  async function prepareWith(
+    doc: Doc,
+    configOverrides: Record<string, unknown> = {},
+    casesText: string = readFileSync(CASES_PATH, "utf8"),
+  ) {
     const { files, io } = memoryIo();
-    files.set(CASES_PATH, readFileSync(CASES_PATH, "utf8"));
+    files.set(CASES_PATH, casesText);
     files.set(CONFIG_PATH, JSON.stringify({ ...declaredConfig(doc), ...configOverrides, evaluation: doc }));
     const result = await prepareManifest({
       configPath: CONFIG_PATH,
@@ -424,6 +435,28 @@ describe("prepare evaluation seam", () => {
     });
     return { result, files };
   }
+
+  test("carries a declared toolBoundary into the prepared case and its integrity hash", async () => {
+    const boundary = { allowedTools: ["mstar_schema"], forbiddenTools: ["mstar_issue"] };
+    const { result } = await prepareWith(evaluationDoc(), {}, corpusWithToolBoundary(devCaseIds[0]!, boundary));
+
+    expect(result.exit).toBe(0);
+    const prepared = result.manifest!.cases.find((c) => c.id === devCaseIds[0]!)!;
+    expect(prepared.toolBoundary).toEqual(boundary);
+    expect(computeCaseIntegrityHash(prepared)).toBe(prepared.integrityHash);
+    const mutated = { ...prepared, toolBoundary: { allowedTools: ["mstar_schema"], forbiddenTools: ["mstar_plan"] } };
+    expect(computeCaseIntegrityHash(mutated)).not.toBe(prepared.integrityHash);
+  });
+
+  test("refuses a malformed case toolBoundary before writing a manifest", async () => {
+    for (const bad of [{ allowedTools: "mstar_schema" }, { forbiddenTools: [""] }, {}, null]) {
+      const { result, files } = await prepareWith(evaluationDoc(), {}, corpusWithToolBoundary(devCaseIds[0]!, bad));
+
+      expect(result.exit).toBe(2);
+      expect(result.errors.some((error) => error.includes("toolBoundary"))).toBe(true);
+      expect(files.has(`${OUT_DIR}/manifest.json`)).toBe(false);
+    }
+  });
 
   test("records the validated ablation document in the prepared manifest", async () => {
     const { result, files } = await prepareWith(evaluationDoc());

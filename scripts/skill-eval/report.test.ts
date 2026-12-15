@@ -28,6 +28,7 @@ import {
   SKIPPED_VERIFIED_UNITS_REASON,
   TRUNCATED_CALLS_REASON,
   type FrictionObservations,
+  type ToolBoundary,
 } from "./metrics.ts";
 import { buildReport } from "./report.ts";
 import {
@@ -74,7 +75,7 @@ const TOOL_SCHEMA_BYTES = {
   source: { commit: "a".repeat(40), dirty: false },
 } as const;
 
-function preparedCase(id: string, coverage: string[] = [], toolBoundary?: Record<string, unknown>): PreparedManifestCase {
+function preparedCase(id: string, coverage: string[] = [], toolBoundary?: ToolBoundary): PreparedManifestCase {
   return {
     id,
     route: "dev",
@@ -86,13 +87,13 @@ function preparedCase(id: string, coverage: string[] = [], toolBoundary?: Record
     sandbox: "read-only",
     integrityHash: sha256Hex(`integrity:${id}`),
     ...(toolBoundary === undefined ? {} : { toolBoundary }),
-  } as PreparedManifestCase;
+  };
 }
 
 type ManifestOptions = {
   coverage?: Record<string, string[]>;
   evaluation?: AblationFile;
-  toolBoundary?: Record<string, Record<string, unknown>>;
+  toolBoundary?: Record<string, ToolBoundary>;
 };
 
 function manifestFor(caseIds: string[], options: ManifestOptions = {}): EvalManifest {

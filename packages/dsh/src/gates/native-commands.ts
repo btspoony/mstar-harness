@@ -826,7 +826,7 @@ function nativeCommandTool(
       `${definition.description} Command id: ${commandId}.${required} ` +
       'Coordinator seat only: a known leaf seat is refused fail-closed before admission with the named leaf-seat refusal. ' +
       'The session id is host-derived from the calling agent identity (exec.agent.id); a model-supplied sessionId argument is ignored and identity is never model-choosable. ' +
-      'Success means the engine coordinator row is bound AND this plugin\'s dsh-local executionBinding slot and in-process adoption receipt are written; a refused bind never rewrites either record, and engine refusals surface verbatim in the returned envelope (status refused/usage + message + recovery). ' +
+      'Success means the engine coordinator row is bound AND this plugin\'s dsh-local executionBinding slot and in-process adoption receipt are written; a bind refused before admission rewrites neither record, while a post-commit adoption refusal (after the shared workflow.resume committed) leaves the committed engine coordinator row bound and names the bound holder, and engine refusals surface verbatim in the returned envelope (status refused/usage + message + recovery). ' +
       'Writes only the dsh-local executionBinding slot and adoption receipt (never the user\'s workflow selection, exclusion floor, or any file outside that store) and runs no shell. ' +
       'Result is one bounded command envelope (no lists, no pagination handle); confirm the bound coordinator with `mstar plan status --workflow <id> --plan <plan-id>`.',
     parameters: parameterSpecOf(descriptor),
