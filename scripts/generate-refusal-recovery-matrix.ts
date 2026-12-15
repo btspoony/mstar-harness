@@ -1148,8 +1148,8 @@ async function runRecoveryAction(
     return { envelope: await executeWorkflowNoteCoverage(input, { cwd: state.root } as never) as unknown as Envelope };
   }
   if (action.kind === "terminal") {
-    // Guidance-only outcome: the matrix executes no rerun; cleared() proves the see docs/specs/architecture/agent-navigation.md
-    // terminal condition and operator guidance are accurate.
+    // see docs/specs/architecture/agent-navigation.md — A terminal action runs
+    // no local argv; the matrix records the typed guidance outcome only.
     executed.push(`terminal:${action.reason}`);
     return { envelope: { status: "ok", code: "terminal.guidance" } };
   }
@@ -1186,7 +1186,17 @@ export async function runRow(code: string, producingState: string): Promise<Matr
       return { code, producingState, registered: stepRegistered, argv: [], executed: [], ok: false,
         detail: `the fixture did not observe ${code} (carrier answered ${observed.carrier.status} ${observed.carrier.code})` };
     }
-    const executionDetails = observed.carrier.details ?? { ...observed.facts, status: producingState };
+    // Route on the carrier's OWN refusal facts, never on fixture-supplied overrides: a
+    // fixture cannot overwrite a real `base_unrecoverable: true` or invent a repairable cause.
+    // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
+    const carrierDetails = observed.carrier.details ?? {};
+    const executionDetails = {
+      ...observed.facts,
+      ...carrierDetails,
+      // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch) — the producing state is
+      // the fixture's, not a carrier detail; resolvers read `status`.
+      ...(carrierDetails.status === undefined ? { status: producingState } : {}),
+    };
     const action = recoveryAction(code, executionDetails);
     if (action !== undefined) {
       const executed: string[] = [];
@@ -1208,6 +1218,13 @@ export async function runRow(code: string, producingState: string): Promise<Matr
       if (ran.envelope.status !== "ok") {
         return { code, producingState, registered: true, argv: [], executed, ok: false,
           detail: `structured action refused: ${executed.join(" ")} -> ${ran.envelope.code}: ${ran.envelope.message ?? ""}` };
+      }
+      if (action.kind === "terminal") {
+        return { code, producingState, registered: true, argv: [], executed, ok: true };
+      }
+      if (observed.cleared === undefined) {
+        return { code, producingState, registered: true, argv: [], executed, ok: false,
+          detail: "the non-terminal driver supplied no cleared probe" };
       }
       const cleared = await observed.cleared(ran.env);
       return { code, producingState, registered: true, argv: [], executed, ok: cleared,
@@ -1234,6 +1251,10 @@ export async function runRow(code: string, producingState: string): Promise<Matr
         return { code, producingState, registered: true, argv: argv.map((one) => one.join(" ")), executed, ok: false,
           detail: `step refused: ${filled.join(" ")} -> ${answered.code}: ${answered.message ?? ""}` };
       }
+    }
+    if (observed.cleared === undefined) {
+      return { code, producingState, registered: true, argv: argv.map((one) => one.join(" ")), executed, ok: false,
+        detail: "the non-terminal driver supplied no cleared probe" };
     }
     const cleared = await observed.cleared();
     return { code, producingState, registered: true, argv: argv.map((one) => one.join(" ")), executed,

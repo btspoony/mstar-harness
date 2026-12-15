@@ -12,6 +12,7 @@ import { withLeafSeat } from "../identity-supplies.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
+import { bindArgv, recoverArgv, withNavigation, type NavigationOutcome, type NavigationScope, type TerminalReason } from "./navigation.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
 const command = <I, O>(definition: CommandDefinition<I, O>): CommandDefinition<I, O> => definition;
@@ -247,6 +248,33 @@ type BindingState =
   | "failed"
   | "stopped";
 
+function sessionScope(context: InvocationContext, harness?: string): NavigationScope {
+  return {
+    cwd: context.cwd,
+    sessionId: context.sessionId,
+    sessionIdSource: context.sessionIdSource,
+    ...(harness === undefined ? {} : { harness }),
+  };
+}
+
+function terminalOutcome(reason: TerminalReason, detail: string): NavigationOutcome {
+  return { terminal: { reason, detail } };
+}
+
+function unboundNext(state: BindingState, workflow: string, holder: string | undefined): NavigationOutcome {
+  if (state === "ownerless") return { next: [bindArgv(workflow)] };
+  if (state === "stale-epoch" || state === "foreign-holder") {
+    return { next: [recoverArgv(workflow, holder ?? "<holder-session-id>")] };
+  }
+  if (state === "paused" || state === "failed" || state === "stopped") {
+    return { next: [["mstar", "workflow", "resume", "--workflow", workflow, "--reason", "<text>"]] };
+  }
+  if (state === "completed") {
+    return { next: [["mstar", "workflow", "cleanup", "--workflow", workflow, "--reason", "<text>"]] };
+  }
+  return { next: [["mstar", "plan", "run", "--plan-file", "<absolute-plan.md>"]] };
+}
+
 function unboundRecovery(state: BindingState, workflow: string): string {
   // Every branch is a return: the recovery proof follows the arms of a helper, and a
   // switch without a default can fall out in that proof even when the union is closed.
@@ -298,42 +326,48 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
         // see packages/commands/src/families/iteration.ts — the shell leaf marker is
         // fail-closed before the spawn effect, exactly as the MCP/dsh seat gates are.
         if (context.leafSeat === true) {
-          return refusalEnvelope({
+          return withNavigation(refusalEnvelope({
             command: "session.run", status: "refused", code: "session.run.leaf-seat", exitCode: 1,
             message: "known leaf sessions cannot hold a workflow coordinator seat; session.run is coordinator-only",
             details: { leafSeat: true },
             recovery: "Run mstar session run --workflow <id> --role coordinator -- <argv> from the non-leaf coordinating session.",
-          });
+          }), terminalOutcome("external-action-required", "run session.run from a non-leaf coordinating session"), sessionScope(context));
         }
         const { workflow, role, argv = [], harness } = raw as z.infer<typeof runInput>;
+        const scope = sessionScope(context, harness);
         if (role !== "coordinator" || argv.length === 0 || argv[0]!.trim() === "") {
-          return refusalEnvelope({ command: "session.run", status: "usage", code: "command.invalid-input", exitCode: 2, message: "session run requires --workflow, --role coordinator, and a child argv" });
+          return withNavigation(
+            refusalEnvelope({ command: "session.run", status: "usage", code: "command.invalid-input", exitCode: 2, message: "session run requires --workflow, --role coordinator, and a child argv" }),
+            terminalOutcome("usage-correction", "supply --workflow, --role coordinator, and a non-empty child argv"),
+            scope,
+          );
         }
         const claimedId = context.sessionId?.trim() ?? "";
         if (claimedId === "") {
-          return refusalEnvelope({
+          return withNavigation(refusalEnvelope({
             command: "session.run", status: "usage", code: "command.invalid-input", exitCode: 2,
             message: "session run requires the operator's session identity",
             diagnostics: [{
               path: "sessionId", code: "required",
               message: "session run verifies the operator's session identity; supply --session-id or launch from a session whose identity channel is set",
             }],
-          });
+          }), terminalOutcome("usage-correction", "supply the operator's acquired session identity"), scope);
         }
         const root = resolveProcessHarnessDir(context.cwd, harness);
         let observed: BindingState | null = null;
+        let observedHolder: string | undefined;
         let coordinator: ExecutionSessionRef | null = null;
         // The inherited launch identity declares the one workflow it may address:
         // a child launched for another lifecycle never becomes this one's
         // coordinator just because it holds a live session id.
         const declaredWorkflow = context.executionIdentity?.workflowId;
         if (declaredWorkflow !== undefined && declaredWorkflow !== workflow) {
-          return refusalEnvelope({
+          return withNavigation(refusalEnvelope({
             command: "session.run", status: "usage", code: "command.invalid-input", exitCode: 2,
             message: `session.run cannot launch workflow "${workflow}" from an identity launched for workflow "${declaredWorkflow}".`,
             details: { workflowId: workflow, declaredWorkflowId: declaredWorkflow },
             recovery: "Launch under the workflow the inherited identity declares, or rerun mstar session run --workflow <workflow-id> --role coordinator <command>.",
-          });
+          }), terminalOutcome("usage-correction", "name the workflow the inherited identity declares"), scope);
         }
         if (root === null) {
           observed = "unregistered";
@@ -358,8 +392,10 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
               // so a row left at an earlier authority generation is visible but
               // authorizes nothing: only the current epoch's binding launches.
               observed = "stale-epoch";
+              observedHolder = held.coordinator.sessionId;
             } else if (held.coordinator.sessionId !== claimedId) {
               observed = "foreign-holder";
+              observedHolder = held.coordinator.sessionId;
             } else {
               coordinator = held.coordinator;
             }
@@ -367,19 +403,23 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
             if (engineErrorFacts(error).code !== "store.not-initialized") {
               return engineErrorFacts(error).code === undefined
                 ? unexpectedThrowFailure("session.run", error, context)
-                : engineRefusal("session.run", error);
+                : withNavigation(
+                  engineRefusal("session.run", error),
+                  terminalOutcome("caller-decides", "correct the reported session condition, then rerun session run"),
+                  scope,
+                );
             }
             observed = "no-store";
           }
         }
         if (coordinator === null) {
           const state = observed ?? "unregistered";
-          return refusalEnvelope({
+          return withNavigation(refusalEnvelope({
             command: "session.run", status: "refused", code: "session.run-unbound", exitCode: 1,
             message: `session.run cannot launch workflow "${workflow}" under session "${claimedId}": that identity is not the running lifecycle's live coordinator (${state}).`,
             details: { workflowId: workflow, claimedSessionId: claimedId, state },
             recovery: unboundRecovery(state, workflow),
-          });
+          }), unboundNext(state, workflow, observedHolder), scope);
         }
         // The verified binding is the whole launch fact: the child receives the
         // identity the store already holds, and this route writes no session row,
@@ -398,14 +438,14 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
           try {
             origin = readRunOrigin(process.env) ?? mintRunOrigin();
           } catch (error) {
-            return refusalEnvelope({
+            return withNavigation(refusalEnvelope({
               command: "session.run",
               status: "refused",
               code: "session.run.run-origin-invalid",
               exitCode: 1,
               message: error instanceof Error ? error.message : String(error),
               recovery: "Unset MSTAR_RUN_ORIGIN so this command mints the new run's origin, or set it to the JSON {runId, startedAt} a lead published; the launched lead and its children then share that one origin. Then rerun mstar session run --workflow <id> --role coordinator <argv>.",
-            });
+            }), terminalOutcome("external-action-required", "unset or correct MSTAR_RUN_ORIGIN in the caller environment, then rerun session run"), scope);
           }
           const env: Record<string, string> = { ...process.env as Record<string, string>, MSTAR_EXECUTION_IDENTITY: serializeExecutionValue(identity), [RUN_ORIGIN_ENV]: JSON.stringify(origin) };
           delete env.MSTAR_HOST_SESSION_ID;
@@ -417,12 +457,16 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
             ? child.exitCode ?? 0
             : 128 + (constants.signals[child.signal as keyof typeof constants.signals] ?? 0);
           const launched = { identity, binding, exitCode: childCode, signal: child.signal, stdout: child.stdout, stderr: child.stderr };
-          if (childCode === 0) return ok("session.run", launched);
-          return {
+          if (childCode === 0) {
+            return withNavigation(ok("session.run", launched), {
+              next: [["mstar", "workflow", "status", "--workflow", workflow]],
+            }, scope);
+          }
+          return withNavigation({
             version: 1, command: "session.run", status: "error", code: "session.child-exit", exitCode: childCode,
             message: child.signal === null ? `child exited with status ${childCode}` : `child terminated by ${child.signal}`,
             details: launched,
-          };
+          }, terminalOutcome("caller-decides", "the child exited non-zero; inspect its output and decide whether to fix and rerun"), scope);
         } catch (error) {
           // A child that never started still carries the exit code its own
           // admission assigned (a missing executable is 127): the launcher
@@ -430,16 +474,19 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
           // flattening it to the launcher's generic refusal code.
           const admitted = admittedChildExit(error);
           if (admitted === undefined) {
-            return engineErrorFacts(error).code === undefined
-              ? unexpectedThrowFailure("session.run", error, context)
-              : engineRefusal("session.run", error);
+            if (engineErrorFacts(error).code === undefined) return unexpectedThrowFailure("session.run", error, context);
+            return withNavigation(
+              engineRefusal("session.run", error),
+              terminalOutcome("caller-decides", "correct the reported session condition, then rerun session run"),
+              scope,
+            );
           }
-          return {
+          return withNavigation({
             version: 1, command: "session.run", status: "error", code: "session.child-exit", exitCode: admitted,
             message: error instanceof Error ? error.message : String(error),
             details: { identity, binding, exitCode: admitted, signal: null, stdout: "", stderr: "" },
             recovery: "Correct the reported executable or working directory, then rerun mstar session run.",
-          };
+          }, terminalOutcome("usage-correction", "correct the executable or working directory"), scope);
         }
       },
     }),
@@ -475,7 +522,9 @@ export async function executeSessionRecover(raw: unknown, context: InvocationCon
             ...(expect === undefined ? {} : { expected: expect as never }), operationId: operation, priorSessionId, reason,
             ...(parsedAttestation === undefined ? {} : { attestation: parsedAttestation }),
           });
-          return ok("workflow.resume", receipt);
+          return withNavigation(ok("workflow.resume", receipt), {
+            next: [["mstar", "plan", "status", "--workflow", workflow, "--plan", "<plan-id>"]],
+          }, sessionScope(context, harness));
         } catch (error) {
           if (error instanceof RecoveryInputError) {
             // The refusal shape is a discriminated pair of branches, so status

@@ -1,4 +1,4 @@
-import { expect, beforeAll, afterAll, spyOn, test } from "bun:test";
+import { expect, beforeAll, afterAll, describe, spyOn, test } from "bun:test";
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as nodeFs from "node:fs";
@@ -12,6 +12,7 @@ import { ACTIVATION_PROTOCOL_VERSION, COLLABORATION_MIGRATIONS, WORKFLOW_SNAPSHO
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 import { executeCommand, getCommandDefinitions } from "../definitions.js";
 import { getStoreCommandDefinitions } from "../index.js";
+import { assertFamilyInventory, assertWrapperOutcome, assertClassifiedEnvelope } from "./navigation-family.test-support.js";
 
 
 type EngineManifest = { engines?: { node?: string } };
@@ -1229,6 +1230,13 @@ test("store.upgrade refuses a combined source at the cutover gate without advanc
     // see docs/specs/architecture/store-authority.md — a combined source is
     // redirected to the reviewed cutover, and nothing is written.
     expect(refused.message).toContain("store collaboration plan");
+    expect(refused.details?.recovery).toContain("only the release that wrote it can stage");
+    expect(refused.details?.recovery).not.toContain("mstar store collaboration plan --harness");
+    expect(refused.next).toBeUndefined();
+    expect(refused.details?.navigation).toMatchObject({
+      reason: "caller-decides",
+      action: { kind: "terminal", reason: "cutover-source-incomplete" },
+    });
 
     const store = await openStore({ harnessDir: harness }, "read");
     try {
@@ -1543,4 +1551,33 @@ test("a staged discard whose directory barrier fails keeps the discard recovery"
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+describe("store family navigation", () => {
+  test("every store and outbox outcome has an explicit wrapped classification", () => {
+    const ids = getCommandDefinitions().filter((definition) => definition.cli.path[0] === "store").map((definition) => definition.id);
+    assertFamilyInventory(ids);
+    for (const id of ids) assertWrapperOutcome(id);
+  });
+
+  test("store.init ok carries classified navigation", async () => {
+    const root = mkdtempSync(join(tmpdir(), "nav-store-"));
+    try {
+      execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root, stdio: "ignore" });
+      const harness = join(root, ".mstar");
+      const context: InvocationContext = {
+        cwd: root, controlRoot: null, versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
+        signal: new AbortController().signal,
+        effects: {
+          readInput: async () => "", spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
+          startDashboard: async () => { throw new Error("unused"); }, openBrowser: async () => { throw new Error("unused"); },
+        },
+      };
+      const result = await executeCommand("store.init", { harness }, context);
+      expect(["ok", "refused"]).toContain(result.status);
+      assertClassifiedEnvelope(result);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

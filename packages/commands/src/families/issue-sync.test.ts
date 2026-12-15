@@ -9,7 +9,8 @@ import { readItem, readRun, PUSH_DIRECTION, normalizeRepoRemote } from "@mstar-h
 import type { ProviderItem } from "@mstar-harness/engine/issue";
 import { initializeCollaborationStore, openCollaborationStore, readCollaborationAuthority, resolveCollaborationLocation, withCollaborationWrite, writeCollaborationBinding } from "@mstar-harness/engine/kernel";
 import type { StoreDb } from "@mstar-harness/engine/kernel";
-import { executeCommand } from "../definitions.js";
+import { executeCommand, getCommandDefinitions } from "../definitions.js";
+import { assertClassifiedEnvelope, assertFamilyInventory, assertWrapperOutcome } from "./navigation-family.test-support.js";
 import type { InvocationContext } from "../types.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-issue-sync-command-"));
@@ -944,5 +945,20 @@ describe("ingest", () => {
     const noExternalId = await run("ingest", { records: bodyFile(f, "no-external.json", [{ updatedAt: 1 }]) }, f.context);
     expect(noExternalId.status).toBe("usage");
     expect(noExternalId.message).toContain("externalId");
+  });
+});
+
+describe("issue-sync family navigation", () => {
+  test("every outcome has an explicit wrapped classification", () => {
+    const ids = getCommandDefinitions().filter((definition) => definition.cli.path[0] === "issue-sync").map((definition) => definition.id);
+    assertFamilyInventory(ids);
+    for (const id of ids) assertWrapperOutcome(id);
+  });
+
+  test("issue-sync.pending carries readable navigation in a refusal", async () => {
+    const f = await fixture("navigation-pending");
+    const result = await executeCommand("issue-sync.pending", { project: PROJECT }, f.context);
+    expect(["ok", "refused"]).toContain(result.status);
+    assertClassifiedEnvelope(result);
   });
 });

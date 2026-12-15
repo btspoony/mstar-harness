@@ -65,7 +65,7 @@ Edit canonical sources, never the generated `harness-skills/` or `harness-agents
 - Change shared semantics first, then only the affected host adapters and docs. Keep supported hosts consistent; document necessary host differences at their owning adapter.
 - Keep `SKILL.md` focused on the execution path and trigger contract; move detailed variants to `references/`. Do not embed repository maintenance manuals in runtime skills.
 - For new skills or major rewrites, follow [mstar-skill-authoring](skills/mstar-skill-authoring/SKILL.md). Do not hard-code a maintainer's home-directory paths or require another host's tools, and preserve the [standalone contract](skills/mstar-harness-core/SKILL.md): external authoring tools are maintenance aids, not runtime load-order dependencies.
-- Verify behavior-shaping changes with affected regressions, evaluations, or concrete before/after evidence. Explain the expected outcome improvement; wording preference alone is insufficient. Use `.cursor/skills/mstar-routing-eval/` for affected Cursor routing/gate regressions, and check changed references for stale paths.
+- Verify behavior-shaping changes with affected regressions, evaluations, or concrete before/after evidence. Explain the expected outcome improvement; wording preference alone is insufficient. Use `.agents/skills/mstar-routing-eval/` for affected Cursor routing/gate regressions, and check changed references for stale paths.
 
 ## Documentation
 

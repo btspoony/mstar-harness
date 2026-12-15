@@ -54,6 +54,8 @@ PM-owned activation; the omission / `none` / named-preset / resume / unknown-pre
 | `writing-specialist` | `mstar-prose` when the deliverable's prose is judged against HEAD (on demand, never a default load); `mstar-conventions` (deliverable paths); `mstar-doc-corpus` (knowledge / specs shape), `mstar-artifacts` (plan trees); `mstar-skill-authoring` when the deliverable is a skill body; `mstar-use-cli` when the round runs or interprets CLI commands |
 | `prompt-engineer` | The topic skills it touches when editing harness text, except the implementer-discipline skills it does not load (`mstar-coding-behavior`); `mstar-use-cli` when the round runs or interprets CLI commands |
 
+Prose rounds: `mstar roles direct --request-kind prose` binds `writing-specialist` with the `prose` fact; an audit seat opts in with `--role code-reviewer --trigger prose`. Neither path is a default load.
+
 Use skill names (not absolute filesystem paths) in role references. `mstar-feedback` is task-selected on the `feedback-export` request for the roles that execute bounded units — lead, prototyper, architect, the dev family, ops, writing and prompt — and never for the read-only review, QC and verifier seats. Producers load `references/evidence-collection.md` only on the `evidence-collection` action; the verifier's `references/verifier-methods.md` is identity-owned and remains available under `none`.
 
 Role `references/*.md` files include explicit **`NEVER`** sections (anti-recursion, tool misuse, Git discipline). Treat those bullets as **hard gates** alongside `mstar-harness-core`; do not treat them as optional style tips.

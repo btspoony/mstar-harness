@@ -3,7 +3,7 @@ import { REFUSAL_RECOVERIES, recoveryFor } from "@mstar-harness/engine/kernel";
 import { recoveryAction, recoveryArgv } from "../packages/commands/src/refusal-recovery";
 import { argvFailure, extractCliGrammar } from "./lint-refusal-quality";
 import { matrixCases, undrivenRows } from "./generate-refusal-recovery-matrix";
-import { runReviewedResolutionDispatchRecoveryProof } from "./fixtures/refusal-recovery/providers";
+import { runReviewedResolutionDispatchRecoveryProof, runSelfCheck } from "./fixtures/refusal-recovery/providers";
 
 const grammar = extractCliGrammar();
 
@@ -29,6 +29,7 @@ describe("the refusal recovery matrix", () => {
       const details = {
         workflow_id: "wf-g", plan_id: "plan-g", path: "/repo/wt", repo_root: "/repo",
         status: state, active_checkout_paths: ["/repo/wt"], launch_directory: true,
+        store_authority_absent: true,
       };
       const argv = recoveryArgv(code, details);
       if (recoveryAction(code, { ...details, file: "/repo/t.jsonl" } as never) !== undefined) continue;
@@ -39,6 +40,10 @@ describe("the refusal recovery matrix", () => {
       }
     }
   });
+
+  test("provider self-check derives coverage and accepts terminal registry drivers", async () => {
+    expect(await runSelfCheck(["collaboration.not-initialized", "collaboration.cutover-conflict"])).toBe(0);
+  }, 120000);
 
   test("no registered row is left undriven", () => {
     // The gate this review demanded: a registered row that no fixture can drive is see docs/specs/architecture/agent-navigation.md

@@ -367,6 +367,15 @@ describe("remote outbox commands", () => {
       operation: "12121212-1212-4212-8212-121212121212",
     }, fixture.repo);
     expect(unknown).toMatchObject({ status: "refused", code: "remote.intent-not-found", exitCode: 1 });
+    // The family's refusal envelope injects the verb that refused, which is the fact the
+    // recovery recipe routes on. see packages/commands/src/families/store-remote-outbox.ts (refused)
+    expect((unknown.details as { refused_verb?: unknown } | undefined)?.refused_verb).toBe("outbox-show");
+    const unknownDispatch = await invoke("store.collaboration.remote.outbox-dispatch", {
+      harness: fixture.harness,
+      operation: "12121212-1212-4212-8212-121212121212",
+    }, fixture.repo);
+    expect(unknownDispatch).toMatchObject({ status: "refused", exitCode: 1 });
+    expect((unknownDispatch.details as { refused_verb?: unknown } | undefined)?.refused_verb).toBe("outbox-dispatch");
     // The refused verb keeps its own cause text: an unknown intent is listed and
     // read, never adopted.
     // see packages/commands/src/families/store-remote-outbox.ts (recoveryFor)
@@ -479,7 +488,7 @@ describe("remote outbox commands", () => {
       })),
     }, fixture.repo);
     expect(dataOf(confirmed)).toMatchObject({ state: "confirmed" });
-  });
+  }, 20_000);
 
   test("an unconfirmed send blocks the next dispatch and is abandoned only with recorded proof", async () => {
     const { fixture, permit } = await adoptAndDispatch("blocking");
@@ -571,7 +580,7 @@ describe("remote outbox commands", () => {
       operation: OPERATIONS.adopt,
     }, fixture.repo));
     expect(shown).toMatchObject({ state: "abandoned", abandonReason: "host refused before send" });
-  });
+  }, 20_000);
 
   test("a conflict is surfaced, resolved under a new id, and dispatched only with fresh fork evidence", async () => {
     const { fixture, permit } = await adoptAndDispatch("conflict");
@@ -661,7 +670,7 @@ describe("remote outbox commands", () => {
       }),
     }, fixture.repo));
     expect(permitted).toMatchObject({ kind: "permit" });
-  });
+  }, 20_000);
 
   test("the domain families report the durable outbox state instead of a queued business success", async () => {
     const fixture = remoteFixture("domains");

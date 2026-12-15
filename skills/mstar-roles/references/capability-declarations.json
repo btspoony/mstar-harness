@@ -233,6 +233,12 @@
         "doc-corpus"
       ]
     },
+    "prose": {
+      "roleId": "writing-specialist",
+      "triggers": [
+        "prose"
+      ]
+    },
     "harness-text": {
       "roleId": "prompt-engineer",
       "triggers": [
@@ -371,6 +377,7 @@
     {"role_id":"code-reviewer","load_class":"task-selected","target":"mstar-conventions","trigger":"standard","delegation":"forbidden"},
     {"role_id":"code-reviewer","load_class":"task-selected","target":"mstar-sdd","trigger":"sdd","delegation":"forbidden"},
     {"role_id":"code-reviewer","load_class":"task-selected","target":"mstar-audit","trigger":"review-audit","delegation":"forbidden"},
+    {"role_id":"code-reviewer","load_class":"task-selected","target":"mstar-prose","trigger":"prose","delegation":"forbidden"},
     {"role_id":"code-reviewer","load_class":"task-selected","target":"mstar-branch-worktree","trigger":"pr-review","delegation":"forbidden"},
     {"role_id":"code-reviewer","load_class":"task-selected","target":"mstar-use-cli","trigger":"cli","delegation":"forbidden"},
     {"role_id":"fullstack-dev","load_class":"task-selected","target":"mstar-harness-core","trigger":"standard","delegation":"forbidden"},

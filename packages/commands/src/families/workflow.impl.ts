@@ -105,7 +105,7 @@ async function workflowNext(id: string, workflowId: unknown, data: unknown, call
   // held: the bind is lawful only for an identified caller the store does not
   // already bind elsewhere.
   // see packages/engine/src/domains/workflow/execution-store.ts (bindExecutionSession)
-  if (id === "plan.run" || id === "workflow.resume") {
+  if (id === "plan.run" || id === "workflow.resume.reopen") {
     // A different LIVE holder keeps the seat across a reopen: only recovery replaces it.
     // see packages/engine/src/application/execution-workflow.ts (reopenExecutionWorkflow preserves the coordinator binding)
     const held = (data as { data?: { workflows?: Array<{ state?: { id?: unknown }; coordinator?: { sessionId?: unknown } | null }> } } | null)
@@ -114,7 +114,7 @@ async function workflowNext(id: string, workflowId: unknown, data: unknown, call
     // No projection means no live seat: adoption kept the former holder's
     // revoked row, which the bind and the creator fence both refuse.
     // see packages/engine/src/domains/workflow/execution-store.ts (adoptTerminalWorkflow revokes the holder row)
-    const revoked = id === "workflow.resume" && (held === undefined || held === "")
+    const revoked = id === "workflow.resume.reopen" && (held === undefined || held === "")
       ? await recordedHolder(call, workflow)
       : undefined;
     // Lawful from a distinct replacement identity, states a NEW --session-id.
@@ -140,7 +140,7 @@ async function workflowNext(id: string, workflowId: unknown, data: unknown, call
   // Adoption terminalizes a never-closed header to stopped, and only a completed
   // header admits the unregistered close replay.
   // see packages/engine/src/domains/workflow/execution-store.ts (adoptTerminalWorkflow)
-  if (id === "workflow.resume") {
+  if (id === "workflow.resume.adopt") {
     return scopedNext([status === "failed" || status === "stopped"
       ? ["mstar", "workflow", "resume", "--workflow", workflow, "--reason", "<text>"]
       : ["mstar", "workflow", "close", "--workflow", workflow, "--reason", "<text>"]], scope);
@@ -412,7 +412,8 @@ export async function workflowRefusedNext(
     // addressed root; a foreign invocation reads that store through --harness.
     // see packages/commands/src/families/navigation.ts (statusRead)
     const read = statusRead(scope, ["mstar", "status", "validate"]);
-    return read.length === 0 ? undefined : scopedNext(read, scope);
+    // see packages/commands/src/families/navigation.ts (scopedNext) — an unresolved named root yields undefined.
+    return read?.length === 0 ? undefined : scopedNext(read, scope);
   }
   return undefined;
 }
@@ -1107,7 +1108,7 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
           // let the engine generate the settlement proof instead.
           // see packages/engine/src/domains/workflow/execution-store.ts (adoptTerminalWorkflow)
           const call: Call = { context, harness: input.harness, ...(input.attestation === undefined ? {} : { attestation: input.attestation }) };
-          return ok(id, adopted, await workflowNext(id, workflowId, adopted, call));
+          return ok(id, adopted, await workflowNext("workflow.resume.adopt", workflowId, adopted, call));
         } catch (error) {
           return await engineRefusal(id, error, {
             context, harness: input.harness,
@@ -1154,7 +1155,7 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
           // The receipt carries the PRESERVED coordinator binding, which decides
           // whether this caller may bind or must recover over that holder.
           // see packages/engine/src/application/execution-workflow.ts (reopenExecutionWorkflow)
-          return ok(id, reopened, await workflowNext(id, workflowId, reopened, { context, harness: input.harness }));
+          return ok(id, reopened, await workflowNext("workflow.resume.reopen", workflowId, reopened, { context, harness: input.harness }));
         } catch (error) {
           // see packages/commands/src/families/workflow.ts (workflowRefusedNext: an undefined selector falls back to its placeholder)
           return await engineRefusal(id, error, { context, harness: input.harness }, input.workflow);

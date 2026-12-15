@@ -124,6 +124,25 @@ describe("store and execution command surface", () => {
     expect(noBackup.status === "usage" ? noBackup.message : "").toContain("--backup");
   });
 
+  test("store backup without collaboration authority publishes the terminal authority-absent recovery", async () => {
+    const root = fixture("store-backup-no-authority");
+    const harness = join(root, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    const refused = await invoke(definition("store.backup"), { harness, out: join(root, "recovery.json") }, root);
+    expect(refused).toMatchObject({ status: "refused", code: "collaboration.not-initialized" });
+    if (refused.status !== "refused") throw new Error(`store.backup expected refused, got ${refused.status}`);
+    const recovery = refused.details?.recovery;
+    expect(typeof recovery).toBe("string");
+    expect(recovery).toContain("No collaboration authority exists in this checkout");
+    expect(recovery).toContain("mstar store collaboration restore --harness <abs> --backup <abs-manifest>");
+    expect(recovery).not.toContain("run mstar store init");
+    expect(refused.details?.recovery_authoritative).toBeUndefined();
+    expect(refused.details?.navigation).toMatchObject({
+      action: { kind: "terminal", reason: "collaboration-authority-absent" },
+    });
+    expect(refused.next).toBeUndefined();
+  });
+
   test("initializes despite symlinked project residuals, previews migration and backs up an explicitly named fixture store", async () => {
     const root = fixture("store-lifecycle");
     const harness = join(root, ".mstar");
@@ -331,6 +350,29 @@ describe("remote migrate-admit", () => {
     expect(compact.digests.length).toBeGreaterThan(0);
     for (const digest of compact.digests) expect(digest).toMatch(/^[0-9a-f]{64}$/);
   }, 60_000);
+
+  test("a remote-family refusal injects refused_verb for the migrate verbs", async () => {
+    // store.ts refused() is the injection point for the whole remote family; the outbox
+    // family tests cover their own. A checkout with no collaboration authority reaches the
+    // engine through the family and refuses with the verb it names.
+    // see packages/commands/src/families/store.ts (refused)
+    const root = fixture("migrate-refused-verb");
+    const document = join(root, "refused-verb-doc.json");
+    writeFileSync(document, JSON.stringify({
+      manifestVersion: "migration-manifest.v1", migrationId: "11111111-1111-4111-8111-111111111111",
+      projectId: REMOTE_IDS.projectId, items: [],
+    }));
+    const harness = join(root, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    for (const [id, verb, extra] of [
+      ["store.collaboration.remote.migrate-dispatch", "migrate-dispatch", { operation: "22222222-2222-4222-8222-222222222222" }],
+      ["store.collaboration.remote.migrate-admit", "migrate-admit", {}],
+    ] as const) {
+      const refused = await invoke(definition(id), { harness, input: document, project: REMOTE_IDS.projectId, ...extra }, root);
+      expect(refused.status).toBe("refused");
+      expect((refused.details as { refused_verb?: unknown } | undefined)?.refused_verb).toBe(verb);
+    }
+  });
 
   test("refuses an input file that is not valid UTF-8", async () => {
     const root = fixture("migrate-admit-bytes");

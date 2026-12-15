@@ -241,36 +241,55 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     argv: [["mstar", "store", "backup", "--out", "<path>", "--harness", "<harness>"]],
     prose: "Take a verified backup of the active store, then rerun the refused command.",
   }),
-  "collab.plan-apply": () => ({
-    argv: [
-      ["mstar", "store", "collaboration", "plan", "--harness", "<harness>", "--out", "<manifest>"],
-      ["mstar", "store", "collaboration", "apply", "--harness", "<harness>", "--manifest", "<manifest>"],
-    ],
-    prose: "Plan and apply the collaboration transition that clears the conflict, then rerun the refused command.",
+  // A restore whose collaboration authority is gone cannot be repaired by taking a
+  // backup first: `store backup` needs that authority, so its own retry is the same
+  // refusal. The lawful step is to re-establish the lane from its recorded backup.
+  // see packages/engine/src/application/store-activation.ts (backupRepositoryStores)
+  "store.restore-without-authority": () => ({
+    action: { kind: "terminal", reason: "collaboration-authority-absent" },
+    prose: "No collaboration authority exists in this checkout, so no backup can be taken and the refused restore cannot be retried as-is. Restore the recorded repository backup with mstar store collaboration restore --harness <abs> --backup <abs-manifest> --operator <name> --attestation <abs-json> from the release that published it, or initialize a fresh lane with mstar store upgrade --operator <name> --harness <abs> when the recorded backup is intentionally abandoned.",
+  }),
+  // A manifest this build refuses is not repaired by planning another one: `plan`
+  // re-reads the same combined source and the `apply` retry lands on the same
+  // conflict. The cause is a manifest written by another release, so the repair is
+  // to re-plan with the release that wrote it.
+  // see packages/engine/src/domains/collaboration/collaboration-cutover.ts
+  "collab.cutover-conflict": () => ({
+    action: { kind: "terminal", reason: "cutover-manifest-foreign" },
+    prose: "The supplied cutover manifest was not written by this build, so re-planning it here reproduces the same conflict. Run mstar store collaboration plan --harness <abs> --out <abs-manifest> with the release that wrote the combined source, review its output, then apply and activate that manifest.",
   }),
   "sync.apply-run": () => ({
     argv: [["mstar", "issue-sync", "apply", "--project", "<project-id>", "--results", "<results-file>", "--run", "<run-id>", "--harness", "<harness>"]],
     prose: "Apply the settled sync run so the cutover is quiescent, then retry the refused command.",
   }),
-  "collab.plan-apply-activate": () => ({
-    argv: [
-      ["mstar", "store", "collaboration", "plan", "--harness", "<harness>", "--out", "<manifest>"],
-      ["mstar", "store", "collaboration", "apply", "--harness", "<harness>", "--manifest", "<manifest>"],
-      ["mstar", "store", "collaboration", "activate", "--harness", "<harness>", "--manifest", "<manifest>", "--operator", "<operator>", "--attestation", "<attestation>"],
-    ],
-    prose: "Plan, apply and activate the reviewed collaboration transition, then rerun the refused command.",
+  // The combined store carries no project identity, so `plan` refuses with this SAME
+  // code: emitting plan/apply/activate would teach a loop. Identity is fixed by the
+  // release that wrote the store, never by re-planning it here.
+  // see packages/engine/src/domains/collaboration/collaboration-cutover.ts (readSourceProjects)
+  "collab.cutover-required": () => ({
+    action: { kind: "terminal", reason: "cutover-source-incomplete" },
+    prose: "This combined store carries no project identity, which only the release that wrote it can stage: run the cutover (mstar store collaboration plan, then apply, then activate) with that release, then re-plan here. Nothing was written, and this build never upgrades an earlier combined source.",
   }),
   "collab.activate": () => ({
     argv: [["mstar", "store", "collaboration", "activate", "--harness", "<harness>", "--manifest", "<manifest>", "--operator", "<operator>", "--attestation", "<attestation>"]],
     prose: "Complete the reviewed activation with its manifest, operator and attestation, then rerun the refused command.",
   }),
+  // Re-submitting the observation the refusal reports as stale cannot clear it: the
+  // operator has to bring back a NEW traversal of the selector.
+  // see packages/commands/src/families/store-remote-outbox.ts (observation staleness)
   "remote.observe": () => ({
-    argv: [["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", "<harness>"]],
-    prose: "Refresh the remote observation for the checked selector, then rerun the refused command.",
+    action: { kind: "terminal", reason: "observation-refresh-required" },
+    prose: "The recorded observation is stale, so resubmitting it cannot clear the refusal. Restore Git access to the canonical origin and the protected selector ref, take a fresh host traversal of that selector, then submit it with mstar store collaboration remote observe --harness <abs> --input <abs-json>.",
   }),
-  "collab.adopt": () => ({
-    argv: [["mstar", "store", "collaboration", "adopt", "--harness", "<abs>", "--expect-store", "<store-id>"]],
+  "collab.adopt": ({ details }) => ({
+    // see packages/commands/src/families/store.ts (store.collaboration.adopt) — the
+    // harness stays a placeholder, while the observed generation substitutes --expect-store.
+    argv: [["mstar", "store", "collaboration", "adopt", "--harness", "<abs>", "--expect-store", text(details?.store_id, "<store-id>")]],
     prose: "Adopt the published collaboration authority binding with the absolute harness and published store id, then rerun the refused command.",
+  }),
+  "remote.adopt-issue": () => ({
+    argv: [["mstar", "store", "collaboration", "remote", "adopt-issue", "--project", "<project-id>", "--issue", "<provider-issue-id>", "--operation", "<operation-id>", "--input", "<input>", "--harness", "<harness>"]],
+    prose: "Adopt the provider issue through its recorded intent, then rerun the refused command.",
   }),
   "remote.retry-verb": ({ details }) => {
     // The refusal names the verb it refused; the corrected input is resubmitted
@@ -290,7 +309,11 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     const input = "<input>";
     const reason = text(details?.reason, "<text>");
     const issue = text(details?.issue, "<provider-issue-id>");
+    // Every verb in store.ts remoteVerbs must publish ITS OWN option set: a default
+    // `--input` argv is grammar-invalid for status (--harness/--project only) and for the
+    // migrate verbs (--operation/--batch/--next). see packages/commands/src/families/store.ts (remoteDefinition)
     const argsByVerb: Readonly<Record<string, readonly string[]>> = {
+      "status": ["--project", project],
       "bind": ["--input", input],
       "observe": ["--input", input],
       "adopt-issue": ["--project", project, "--issue", issue, "--operation", operation, "--input", input],
@@ -301,6 +324,9 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
       "outbox-reconcile": ["--input", input],
       "outbox-resolve": ["--operation", operation, "--input", input],
       "outbox-abandon": ["--operation", operation, "--reason", reason],
+      "migrate-admit": ["--project", project, "--input", input],
+      "migrate-dispatch": ["--operation", operation],
+      "migrate-receipt": ["--input", input],
     };
     const args = argsByVerb[verb] ?? ["--input", input];
     return {
@@ -338,36 +364,123 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     };
   },
   "remote.observe-dispatch": ({ details }) => {
-    // see packages/engine/src/domains/collaboration/collaboration-remote.ts — a REVIEWED
-    // resolution's dispatch evidence is a fork document, so that step carries --input; an
-    // ordinary intent is admitted by the base re-check alone, and passing a document there
-    // would refuse again. The refusal's own `input` fact decides which shape to publish.
-    // The intent's OWN resolution nature decides this, never the invocation operand: a
-    // reviewed-resolution intent dispatched without --input refuses with only operationId,
-    // and an ordinary intent that was handed a stray --input refuses too.
-    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertDispatchBase)
-    const reviewed = details?.refused_verb === "outbox-dispatch" && details?.reviewed_resolution === true;
-    const dispatch = ["mstar", "store", "collaboration", "remote", "outbox-dispatch",
-      "--operation", text(details?.operation ?? details?.operationId, "<operation-id>")];
-    if (reviewed) dispatch.push("--input", "<input>");
-    dispatch.push("--harness", text(details?.harness, "<harness>"));
-    return {
-      argv: [
-        ["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", text(details?.harness, "<harness>")],
-        dispatch,
-      ],
-      prose: reviewed
-        ? "Observe the selector, then dispatch the recorded outbox intent with its reviewed-resolution document."
-        : "Observe the selector, then dispatch the recorded outbox intent.",
+    // ALLOWLIST, not a blacklist: only a cause whose own facts prove a re-observation can
+    // change the answer gets observe + dispatch argv. Every other remote.dispatch-refused
+    // cause — a settled/abandoned/confirmed/conflicted intent, an ahead intent, a batch
+    // item, a reservation state, a frozen or moved base, a draining selector, another
+    // verb's refusal, or a fact this recipe does not know — publishes a typed terminal
+    // action, so a cause added later cannot silently loop.
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals)
+    const text_ = (value: unknown, fallback: string): string =>
+      typeof value === "string" && value !== "" ? value : fallback;
+    const operationId = text_(details?.operation ?? details?.operationId, "<operation-id>");
+    const harness = text_(details?.harness, "<harness>");
+    const verb = typeof details?.refused_verb === "string" && details.refused_verb !== "" ? details.refused_verb : undefined;
+    const state = typeof details?.state === "string" ? details.state : undefined;
+    const cause = typeof details?.reason === "string" ? details.reason : undefined;
+    const ahead = typeof details?.ahead === "string" && details.ahead !== "" ? details.ahead : undefined;
+
+    const terminal = (reason: string, prose: string) =>
+      ({ action: { kind: "terminal", reason }, prose }) as const;
+
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — an AHEAD intent blocks every send until it is settled, so re-dispatching self-loops.
+    if (ahead !== undefined) {
+      const aheadState = text_(details?.aheadState, "unsettled");
+      return terminal(`remote-ahead-${aheadState}`,
+        `Operation ${ahead} is ahead of this intent and still ${aheadState}; sends are serialized per binding, so this one ` +
+          `cannot be dispatched until that intent is settled. Inspect it with mstar store collaboration remote outbox-show ` +
+          `--harness ${harness} --operation ${ahead}, settle it under its recorded state, then dispatch this intent again.`);
+    }
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — a settled no-change claim means the authority already carried the write.
+    if (details?.settled_no_change === true) {
+      return terminal("remote-settled-no-change",
+        "This intent holds a settled no-change claim: the authority already carried the write, nothing was sent, and no " +
+          "dispatch, receipt, reconciliation, resolution or abandonment applies. A new write needs a new operation id.");
+    }
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — an unrecoverable frozen base is recorded data a re-dispatch can never revise, so the
+    // engine's own sentence's abandonment repair is published and there is no dispatch step.
+    if (details?.base_unrecoverable === true) {
+      return {
+        argv: [["mstar", "store", "collaboration", "remote", "outbox-abandon",
+          "--operation", operationId, "--reason", "<text>", "--harness", harness]],
+        prose: "This intent's frozen base can never be proven, so it can only be withdrawn: abandon it while it is provably " +
+          "unsent and issue a new write under a new operation id.",
+      };
+    }
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — a draining or unavailable selector cannot be repaired by dispatching again.
+    if (cause === "selector-draining") {
+      return terminal(`remote-${cause}`,
+        "The checked selector generation cannot admit a dispatch: complete the reviewed collaboration transition, then " +
+          "dispatch again. Re-dispatching now would refuse identically.");
+    }
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — reservation and batch causes name a state only their own verb settles.
+    const reservation: Record<string, string> = {
+      "reservation-absent": "remote-reservation-absent",
+      "reservation-declined": "remote-reservation-declined",
+      "reservation-confirmed": "remote-reservation-confirmed",
+      "batch-item": "remote-batch-item",
+      "not-a-batch-item": "remote-not-a-batch-item",
+      "not-a-member": "remote-not-a-member",
+      "permit-expired": "remote-permit-expired",
+      "access-revoked": "remote-access-revoked",
     };
+    if (cause !== undefined && reservation[cause] !== undefined) {
+      return terminal(reservation[cause]!, "This refusal names a composite or batch state that only its own verb settles; " +
+        "inspect the operation and settle it there before issuing a new write.");
+    }
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — a mutable intent state is settled under its own state.
+    if (state !== undefined && state !== "enqueued") {
+      return terminal(`remote-intent-${state}`,
+        `This intent is ${state}; inspect it with outbox-show and settle it under its recorded state. A fresh dispatch ` +
+          `would refuse identically.`);
+    }
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — a non-dispatch verb's refusal cannot be retried by dispatching.
+    if (verb !== undefined && verb !== "outbox-dispatch") {
+      return terminal(`remote-verb-${verb}`,
+        `This refusal came from ${verb}, not from a dispatch: the operation's own verb replays or settles it, so a fresh ` +
+          `observe + dispatch cannot repair it. Inspect it with outbox-show, then rerun that verb.`);
+    }
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — only a cause the engine marks repairable by re-observation gets argv; the reviewed
+    // distinction is the intent's OWN nature, never the invocation operand.
+    // A stray fork document on an ORDINARY intent is repaired by dispatching WITHOUT it.
+    if (details?.dispatch_without_input === true) {
+      return {
+        argv: [["mstar", "store", "collaboration", "remote", "outbox-dispatch",
+          "--operation", operationId, "--harness", harness]],
+        prose: "This intent is not a reviewed resolution: drop the fork document and dispatch it with its base re-check.",
+      };
+    }
+    const reviewed = verb === "outbox-dispatch" && details?.reviewed_resolution === true;
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — only
+    // the two facts the engine emits for a repairable cause; there is deliberately no bare
+    // "no reason" fallback, which would admit a future non-repairable site.
+    const repairable = details?.requires_fresh_observation === true || details?.input_required === true;
+    if (repairable) {
+      const dispatch = ["mstar", "store", "collaboration", "remote", "outbox-dispatch", "--operation", operationId];
+      if (reviewed) dispatch.push("--input", "<input>");
+      dispatch.push("--harness", harness);
+      return {
+        argv: [
+          ["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", harness],
+          dispatch,
+        ],
+        prose: reviewed
+          ? "Observe the selector, then dispatch the recorded outbox intent with its reviewed-resolution document."
+          : "Observe the selector, then dispatch the recorded outbox intent.",
+      };
+    }
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — an unclassified cause gets no argv: an unknown fact is never assumed repairable.
+    return terminal("remote-dispatch-unclassified",
+      `This dispatch refusal carries no fact this registry proves repairable by re-observation, so no argv is published: ` +
+        `inspect the intent with outbox-show and settle it under its recorded state${cause === undefined ? "" : ` (cause ${cause})`}.`);
   },
-  "remote.adopt-issue": () => ({
-    argv: [["mstar", "store", "collaboration", "remote", "adopt-issue", "--project", "<project-id>", "--issue", "<provider-issue-id>", "--operation", "<operation-id>", "--input", "<input>", "--harness", "<harness>"]],
-    prose: "Adopt the provider issue through its recorded intent, then rerun the refused command.",
-  }),
+  // The refused receipt did not match the recorded attempt (request hash, attempt or
+  // generation), so re-posting a document built from the same permit reproduces the
+  // conflict. The receipt must describe the attempt the outbox actually recorded.
+  // see packages/commands/src/families/store-remote-outbox.ts (outbox-receipt)
   "remote.outbox-receipt": () => ({
-    argv: [["mstar", "store", "collaboration", "remote", "outbox-receipt", "--input", "<input>", "--harness", "<harness>"]],
-    prose: "Record the outbox receipt that resolves the operation conflict, then rerun the refused command.",
+    action: { kind: "terminal", reason: "receipt-conflicts-with-recorded-attempt" },
+    prose: "The receipt conflicts with the attempt the outbox recorded. Read it with mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>, then submit a receipt whose attemptId, requestHash and generation match that recorded attempt using mstar store collaboration remote outbox-receipt --harness <abs> --input <abs-json>.",
   }),
   "linear.fix-mstarc": () => ({
     argv: [["cp", "<fixed-mstarc>", "<mstarc>"]],
@@ -381,9 +494,12 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     argv: [["mstar", "issue-sync", "apply", "--project", "<project-id>", "--results", "<results-file>", "--take-run", "--harness", "<harness>"]],
     prose: "Take the held sync run, then rerun the refused command.",
   }),
+  // Re-running the gate with the same unresolved threads reproduces the refusal;
+  // the threads themselves must change (or a recorded waiver must cover them).
+  // see packages/commands/src/families/pr.impl.ts (mergeGate)
   "pr.merge-gate": () => ({
-    argv: [["mstar", "pr", "merge-gate", "--pr", "<pr>"]],
-    prose: "Resolve the pull-request merge condition, then rerun the merge gate.",
+    action: { kind: "terminal", reason: "merge-threads-unresolved" },
+    prose: "The listed review threads are still unresolved, so rerunning the gate reproduces this refusal. Resolve every thread the refusal names, or record a two-confirmation per-thread waiver in {head, confirmations: 2, threads: [...], digest} and rerun mstar pr merge-gate --pr <n> with that confirmation.",
   }),
   "linear.rebind-own-project": () => ({
     argv: [

@@ -23,7 +23,7 @@ import { initializeStore, openStore } from "../../../packages/engine/src/kernel/
 import { acquireRun, releaseRun } from "../../../packages/engine/src/domains/issue/issue-sync.js";
 import { REFUSAL_RECOVERIES } from "../../../packages/engine/src/kernel/refusal-recovery.js";
 import { remoteEventHead } from "../../../packages/engine/src/domains/collaboration/index.js";
-import { recoveryArgv } from "../../../packages/commands/src/refusal-recovery.js";
+import { recoveryAction, recoveryArgv } from "../../../packages/commands/src/refusal-recovery.js";
 import { clearDeferredFenceBlocker, createHistoricalCombinedSourceSchema } from "./combined-source.fixture.js";
 
 type Envelope = {
@@ -39,8 +39,9 @@ type Observation = Readonly<{
   carrier: Envelope;
   seen: boolean;
   facts: Record<string, string>;
-  cleared: () => boolean;
+  cleared?: () => boolean;
   env?: Record<string, string>;
+  inputs?: readonly string[];
 }>;
 
 type FixtureState = Readonly<{
@@ -453,6 +454,20 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         };
       },
     },
+    "collaboration.not-initialized": {
+      "collaboration-lane": async (state) => {
+        // see packages/commands/src/families/store.ts (store.backup) — a local scope with no collaboration authority refuses here.
+        const space = workspace(state.scratch, "not-initialized", "[collaboration]\nmode=local\n");
+        const fresh = join(space.base, "fresh-backup.json");
+        const carrier = cli(space.repo, ["store", "backup", "--out", fresh, "--harness", space.harness], space.env);
+        return {
+          carrier,
+          seen: carrier.status === "refused" && carrier.code === "collaboration.not-initialized",
+          facts: { "<path>": fresh, "<harness>": space.harness, "<abs>": space.harness, "<operator>": "ops-engineer" },
+          env: { HOME: space.home },
+        };
+      },
+    },
     "collaboration.observation-stale": {
       observation: async (state) => {
         const fixture = remoteFixture(state.scratch, "observe");
@@ -470,11 +485,6 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
           seen: carrier.status === "refused" && carrier.code === "collaboration.observation-stale",
           facts: { "<input>": good, "<harness>": fixture.space.harness },
           env: { HOME: fixture.space.home },
-          cleared: () => {
-            const status = cli(fixture.space.repo, ["store", "collaboration", "remote", "status", "--harness", fixture.space.harness], fixture.space.env);
-            const projects = status.data?.projects as Array<Record<string, unknown>> | undefined;
-            return status.status === "ok" && projects?.[0]?.completeness === "complete";
-          },
         };
       },
     },
@@ -565,7 +575,10 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
           seen: carrier.status === "refused" && carrier.code === "remote.dispatch-refused",
           // An ordinary intent: only the observe step takes a document; dispatch takes none.
           // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
-          facts: { "<operation-id>": operation, "<harness>": fixture.space.harness },
+          facts: {
+            "<operation-id>": operation,
+            "<harness>": fixture.space.harness,
+          },
           inputs: [refreshed],
           env: { HOME: fixture.space.home },
           cleared: () => {
@@ -621,10 +634,6 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
             "<harness>": fixture.space.harness,
           },
           env: { HOME: fixture.space.home },
-          cleared: () => {
-            const shown = cli(fixture.space.repo, ["store", "collaboration", "remote", "outbox-show", "--operation", recorded, "--harness", fixture.space.harness], fixture.space.env);
-            return shown.status === "ok" && shown.data?.state === "enqueued";
-          },
         };
       },
     },
@@ -679,10 +688,6 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
           seen: carrier.status === "refused" && carrier.code === "remote.operation-conflict",
           facts: { "<input>": fixture.path("good-receipt", receipt(requestHash)), "<harness>": fixture.space.harness },
           env: { HOME: fixture.space.home },
-          cleared: () => {
-            const shown = cli(fixture.space.repo, ["store", "collaboration", "remote", "outbox-show", "--operation", operation, "--harness", fixture.space.harness], fixture.space.env);
-            return shown.status === "ok" && shown.data?.state === "unconfirmed" && shown.data?.attemptId === attemptId;
-          },
         };
       },
     },
@@ -781,10 +786,6 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
           seen: carrier.status === "refused" && carrier.code === "pr.merge-gate.unresolved",
           facts: { "<pr>": "42" },
           env: { HOME: env.HOME, PATH: env.PATH },
-          cleared: () => {
-            const retried = cli(state.root, ["pr", "merge-gate", "--pr", "42"], env);
-            return retried.status === "ok" && retried.data?.mergeAllowed === true;
-          },
         };
       },
     },
@@ -824,11 +825,6 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
           seen: carrier.status === "refused" && carrier.code === "collaboration.cutover-conflict",
           facts: { "<manifest>": fresh, "<harness>": space.harness },
           env: { HOME: space.home },
-          cleared: () => {
-            if (!existsSync(fresh)) return false;
-            const replay = cli(space.repo, ["store", "collaboration", "apply", "--harness", space.harness, "--manifest", fresh], space.env);
-            return replay.status === "ok";
-          },
         };
       },
     },
@@ -924,7 +920,6 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
             "<harness>": space.harness,
           },
           env: { HOME: space.home },
-          cleared: () => cli(space.repo, ["issue", "list", "--harness", space.harness], space.env).status === "ok",
         };
       },
     },
@@ -1098,14 +1093,15 @@ export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
     if (observedCode === "") throw new Error("proof: the dispatch carrier published no refusal code");
     const published = recoveryArgv(observedCode, {
       refused_verb: typeof carrier.details?.refused_verb === "string" ? carrier.details.refused_verb : "outbox-dispatch",
-      // The refusal's own fact decides whether dispatch needs a document; the proof must not
-      // fabricate it. see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertDispatchBase)
+      // The refusal's own facts decide whether dispatch needs a document; the proof must not
+      // fabricate them. see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertDispatchBase)
       reviewed_resolution: carrier.details?.reviewed_resolution === true,
+      input_required: carrier.details?.input_required === true,
       operation: resolutionOperation,
       input: forkPath,
       harness: fixture.space.harness,
     });
-    if (published === undefined || published.length === 0) throw new Error("proof: reviewed-resolution recovery published no argv");
+    if (published === undefined || published.length === 0) throw new Error(`proof: reviewed-resolution recovery published no argv (carrier ${String(carrier.code)} ${JSON.stringify(carrier.details).slice(0, 300)})`);
     // The registered sequence is observe -> outbox-dispatch. `observe` re-reads the current
     // selector state; `outbox-dispatch` takes the reviewed-resolution fork document. Each
     // step gets the operand its own verb requires, and the whole sequence must reach ok.
@@ -1128,6 +1124,9 @@ export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
     const afterInputPublished = recoveryArgv(mismatchCarrier.code ?? "remote.dispatch-refused", {
       refused_verb: "outbox-dispatch",
       reviewed_resolution: mismatchCarrier.details?.reviewed_resolution === true,
+      // see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertForkObservation) —
+      // the post-input refusal is still the repairable fork cause, so it carries the fact too.
+      input_required: mismatchCarrier.details?.input_required === true,
       operation: resolutionOperation, input: mismatch, harness: fixture.space.harness,
     })?.[1] ?? [];
     const afterInputReplay = afterInputPublished.length === 0
@@ -1167,47 +1166,6 @@ export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
   }
 }
 
-/** see docs/specs/architecture/agent-navigation.md — Recovery argv the self-check executes after each driver observes its refusal. */
-const SELF_CHECK_RECOVERY: Readonly<Record<string, readonly (readonly string[])[]>> = {
-  "collaboration.backup-incomplete": [["mstar", "store", "backup", "--out", "<path>", "--harness", "<harness>"]],
-  "collaboration.cutover-conflict": [
-    ["mstar", "store", "collaboration", "plan", "--harness", "<harness>", "--out", "<manifest>"],
-    ["mstar", "store", "collaboration", "apply", "--harness", "<harness>", "--manifest", "<manifest>"],
-  ],
-  "collaboration.cutover-not-quiescent": [
-    ["mstar", "issue-sync", "apply", "--project", "<project-id>", "--results", "<results-file>", "--run", "<run-id>", "--harness", "<harness>"],
-  ],
-  "collaboration.cutover-required": [
-    ["mstar", "store", "collaboration", "plan", "--harness", "<harness>", "--out", "<manifest>"],
-    ["mstar", "store", "collaboration", "apply", "--harness", "<harness>", "--manifest", "<manifest>"],
-    ["mstar", "store", "collaboration", "activate", "--harness", "<harness>", "--manifest", "<manifest>", "--operator", "<operator>", "--attestation", "<attestation>"],
-  ],
-  "collaboration.cutover-unconfirmed": [
-    ["mstar", "store", "collaboration", "activate", "--harness", "<harness>", "--manifest", "<manifest>", "--operator", "<operator>", "--attestation", "<attestation>"],
-  ],
-  "collaboration.observation-stale": [["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", "<harness>"]],
-  "collaboration.stale-binding": [["mstar", "store", "collaboration", "adopt", "--harness", "<abs>", "--expect-store", "<store-id>"]],
-  "remote.denied": [["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "<harness>"]],
-  "remote.dispatch-refused": [
-    ["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", "<harness>"],
-    ["mstar", "store", "collaboration", "remote", "outbox-dispatch", "--operation", "<operation-id>", "--input", "<input>", "--harness", "<harness>"],
-  ],
-  "remote.input-invalid": [["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "<harness>"]],
-  "remote.intent-not-found": [
-    ["mstar", "store", "collaboration", "remote", "outbox-show", "--operation", "<operation-id>", "--harness", "<harness>"],
-  ],
-  "remote.operation-conflict": [["mstar", "store", "collaboration", "remote", "outbox-receipt", "--input", "<input>", "--harness", "<harness>"]],
-  "remote.revoked": [["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "<harness>"]],
-  "remote.scope-mismatch": [["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "<harness>"]],
-  "linear.binding-incomplete": [["cp", "<fixed-mstarc>", "<mstarc>"]],
-  "sync.illegal-transition": [
-    ["mstar", "issue-sync", "apply", "--project", "<project-id>", "--results", "<results-file>", "--adopt", "<adopt-pair>", "--harness", "<harness>"],
-  ],
-  "sync.run-held": [["mstar", "issue-sync", "apply", "--project", "<project-id>", "--results", "<results-file>", "--take-run", "--harness", "<harness>"]],
-  "pr.merge-gate.unresolved": [["mstar", "pr", "merge-gate", "--pr", "<pr>"]],
-  "pr.review.post.wrong-target": [["mstar", "pr", "review", "post", "--pr", "<pr>", "--body-file", "<body-file>"]],
-};
-
 function selfCheckEnv(overrides: Record<string, string> | undefined): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
@@ -1217,7 +1175,8 @@ function selfCheckEnv(overrides: Record<string, string> | undefined): Record<str
   return { ...env, ...GIT_ENV, ...(overrides ?? {}) };
 }
 
-async function runSelfCheck(): Promise<number> {
+/** see docs/specs/architecture/agent-navigation.md — Run the provider drivers and verify each registry recovery step; an optional code list bounds the driver subset. */
+export async function runSelfCheck(only?: readonly string[]): Promise<number> {
   const scratch = realpathSync(mkdtempSync(join(typeof process.env.TMPDIR === "string" && process.env.TMPDIR !== "" ? process.env.TMPDIR : "/tmp", "mstar-provider-self-check-")));
   const root = join(scratch, "root");
   mkdirSync(root, { recursive: true });
@@ -1245,10 +1204,14 @@ async function runSelfCheck(): Promise<number> {
       registration.sources.some((source) =>
         /families\/(?:store|store-remote-outbox|issue-sync|pr|pr-review)(?:\.impl)?\.ts$/.test(source))).length;
     if (codes.length !== expected) throw new Error(`expected ${String(expected)} provider drivers, found ${String(codes.length)}`);
-    for (const code of Object.keys(SELF_CHECK_RECOVERY)) {
+    // see packages/engine/src/kernel/refusal-recovery.ts — a driver that names no producing state is a dead row.
+    for (const [code, states] of Object.entries(drivers)) {
+      if (Object.keys(states).length === 0) throw new Error(`provider driver ${code} drives no producing state`);
+    }
+    for (const code of only ?? codes) {
       const entry = Object.entries(drivers[code] ?? {})[0];
       if (entry === undefined) { console.log(`FAIL ${code}: no driver`); failed += 1; continue; }
-      const [, driver] = entry;
+      const [producingState, driver] = entry;
       try {
         const observed = await driver(state);
         if (!observed.seen) {
@@ -1256,10 +1219,44 @@ async function runSelfCheck(): Promise<number> {
           failed += 1;
           continue;
         }
+        const carrierDetails = observed.carrier.details ?? {};
+        const details = {
+          ...observed.facts,
+          ...carrierDetails,
+          ...(carrierDetails.status === undefined ? { status: producingState } : {}),
+        };
+        const action = recoveryAction(code, details);
+        if (action !== undefined) {
+          if (action.kind !== "terminal") {
+            console.log(`FAIL ${code}: provider self-check cannot execute ${action.kind} action`);
+            failed += 1;
+            continue;
+          }
+          if (typeof action.reason !== "string" || action.reason.trim() === "") {
+            console.log(`FAIL ${code}: terminal action names no reason`);
+            failed += 1;
+            continue;
+          }
+          if (recoveryArgv(code, details) !== undefined) {
+            console.log(`FAIL ${code}: terminal action published argv`);
+            failed += 1;
+            continue;
+          }
+          console.log(`OK   ${code} (carrier ${String(observed.carrier.code)}, terminal=${action.reason})`);
+          continue;
+        }
+        const argv = recoveryArgv(code, details);
+        if (argv === undefined || argv.length === 0) {
+          console.log(`FAIL ${code}: no registry recovery argv`);
+          failed += 1;
+          continue;
+        }
         const env = selfCheckEnv(observed.env);
         let recovered = true;
-        for (const argv of SELF_CHECK_RECOVERY[code]!) {
-          const filled = argv.map((token) => observed.facts[token] ?? token);
+        for (const [stepIndex, one] of argv.entries()) {
+          const stepInput = observed.inputs?.[stepIndex];
+          const facts = stepInput === undefined ? observed.facts : { ...observed.facts, "<input>": stepInput };
+          const filled = one.map((token) => facts[token] ?? token);
           if (filled[0] === "mstar") {
             const answer = cli(root, filled.slice(1), env);
             if (answer.status !== "ok") {
@@ -1272,7 +1269,12 @@ async function runSelfCheck(): Promise<number> {
           }
         }
         if (!recovered) { failed += 1; continue; }
-        const cleared = observed.cleared();
+        if (observed.cleared === undefined) {
+          console.log(`FAIL ${code}: non-terminal driver supplied no cleared probe`);
+          failed += 1;
+          continue;
+        }
+        const cleared = await observed.cleared();
         console.log(`${cleared ? "OK  " : "FAIL"} ${code} (carrier ${String(observed.carrier.code)}, cleared=${String(cleared)})`);
         if (!cleared) failed += 1;
       } catch (error) {

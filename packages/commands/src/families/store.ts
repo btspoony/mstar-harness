@@ -24,6 +24,7 @@ import { resolveCliPath } from "../host-health.js";
 import type { CommandDefinition, CommandEffect, CommandEnvelope, InvocationContext } from "../types.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { refusalEnvelope } from "../envelope.js";
+import { recoveryAction } from "../refusal-recovery.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 
 const inputSchema = z.object({
@@ -79,6 +80,12 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
   // This family owns the precise per-cause text below, so the shared registry see docs/specs/architecture/agent-navigation.md
   // must not pre-empt it with the aggregate step's sentence.
   const facts = engineErrorFacts(error, { registryFallback: false });
+  const authorityAbsent = code === "collaboration.not-initialized" && (id === "store.backup" || id === "store.collaboration.restore");
+  const routingDetails = {
+    ...(facts.details ?? {}),
+    ...(authorityAbsent ? { store_authority_absent: true } : {}),
+  };
+  const terminalRegistryAction = recoveryAction(code, routingDetails)?.kind === "terminal";
   if (!(error instanceof SddScriptError) && facts.code === undefined) {
     // The shared classifier owns the failure facts and the abort fact.
     // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
@@ -170,7 +177,16 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
                           : id === "store.activate"
                             ? "Align the migration manifest and activation state to the same verified store state. Run mstar store activate --manifest <path> --operator <name>."
                             : "Resolve the retirement preconditions and recorded activation evidence named by the diagnostic. Run mstar store retire."),
-      details: { ...(facts.details ?? {}), recovery_authoritative: true },
+      // The remote family's shared code names the verb that refused it, so the recovery recipe
+      // can route on it; without it a migrate-* refusal looks like a dispatch.
+      // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
+      details: {
+        ...routingDetails,
+        ...(terminalRegistryAction ? {} : { recovery_authoritative: true }),
+        ...(id.startsWith("store.collaboration.remote.")
+          ? { refused_verb: id.slice("store.collaboration.remote.".length) }
+          : {}),
+      },
     });
 }
 

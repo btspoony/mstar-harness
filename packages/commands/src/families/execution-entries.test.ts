@@ -6,7 +6,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { executeCommand } from "../definitions.js";
+import { executeCommand, getCommandDefinitions } from "../definitions.js";
+import { assertClassifiedEnvelope, assertFamilyInventory, assertWrapperOutcome } from "./navigation-family.test-support.js";
 import { executeWorkflow } from "./workflow.impl.js";
 import { executePlan } from "./plan.js";
 import { planFrontMatter } from "../../../engine/src/plan-frontmatter.test-support.js";
@@ -539,6 +540,37 @@ describe("workflow.status is the leaf-readable workflow read", () => {
     // see skills/mstar-use-cli/references/checks-and-lints.md (workflow status --close-check) — read-only: the check neither writes a lifecycle row nor publishes a token.
     expect(await storedExecution(world.harness)).toEqual(before);
     expect(JSON.stringify(checked)).not.toContain("workflowToken");
+  });
+
+  test("close-check prioritizes a held lease repair over workflow close for coexisting violations", async () => {
+    const world = await fixture();
+    await runPlan(world);
+    const store = await openStore({ harnessDir: world.harness }, "write");
+    try {
+      const meta = store.db.prepare("select authority_epoch from store_meta where id = 1").get() as { authority_epoch: number };
+      store.db.prepare("update execution_workflows set state_json = json_set(state_json, '$.status', 'stopped', '$.ended_at', ?) where workflow_id = ?")
+        .run(new Date().toISOString(), PLAN);
+      store.db.prepare("insert or replace into execution_integration_leases(workflow_id, revision, owner_epoch, lease_json) values (?, 1, ?, ?)")
+        .run(PLAN, meta.authority_epoch, JSON.stringify({
+          holder: SESSION,
+          claimed_at: new Date().toISOString(),
+          plan_id: PLAN,
+          source_branch: "feature/entry",
+          target_branch: "main",
+        }));
+    } finally {
+      store.close();
+    }
+    const checked = await executeCommand("workflow.status", { workflow: PLAN, closeCheck: true, harness: world.harness }, { ...context(false), cwd: world.base });
+    expect(checked).toMatchObject({ status: "refused", code: "workflow.close-check-failed", exitCode: 1 });
+    const details = checked.details as { violations?: Array<{ code?: unknown }> };
+    const codes = (details.violations ?? []).map((entry) => entry.code);
+    expect(codes).toContain("PHASE6_ROOT_ENTRY_PRESENT");
+    expect(codes).toContain("PHASE6_DANGLING_LEASE");
+    const next = checked.next ?? [];
+    expect(next[0]).toEqual(["mstar", "status", "validate", "--harness", world.harness]);
+    expect(next.some((argv) => argv[0] === "mstar" && argv[1] === "workflow" && argv[2] === "resume")).toBe(true);
+    expect(next.some((argv) => argv[0] === "mstar" && argv[1] === "workflow" && argv[2] === "close")).toBe(true);
   });
 
   test("close-check passes a completed, unregistered lifecycle and keeps the plain read unchanged", async () => {
@@ -1340,5 +1372,23 @@ describe("the coordinator-only entries claim no leaf route", () => {
     for (const id of ["plan.status", "workflow.status"]) {
       expect(isCoordinatorSeatCommand(id)).toBe(false);
     }
+  });
+});
+
+describe("execution cohort navigation inventory", () => {
+  test("worktree, iteration and workflow-note outcomes have explicit wrapped classifications", () => {
+    const ids = getCommandDefinitions()
+      .filter((definition) => definition.cli.path[0] === "worktree" || definition.cli.path[0] === "iteration" || definition.id === "workflow-note.append")
+      .map((definition) => definition.id);
+    assertFamilyInventory(ids);
+    for (const id of ids) assertWrapperOutcome(id);
+  });
+
+  test("workflow.status ok carries classified navigation", async () => {
+    const world = await fixture();
+    await runPlan(world);
+    const result = await executeCommand("workflow.status", { workflow: PLAN, harness: world.harness }, { ...context(), cwd: world.base });
+    expect(["ok", "refused"]).toContain(result.status);
+    assertClassifiedEnvelope(result);
   });
 });

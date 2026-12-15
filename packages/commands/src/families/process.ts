@@ -10,7 +10,7 @@ import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, CommandRequirement, InvocationContext } from "../types.js";
 import { refusalEnvelope } from "../envelope.js";
-import { recoveryArgv, renderRecovery } from "../refusal-recovery.js";
+import { renderRecovery } from "../refusal-recovery.js";
 import type { ProcessResult } from "../effects/process.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
 import { executeReviewVerb } from "./pr-review.impl.js";
@@ -555,7 +555,7 @@ async function setupReviewWorktree(input: ReviewPrepareInput, invocation: Invoca
         );
       }
     }
-    return ok(command.id, { reviewBranch: null, worktreePath: repoRoot, base: null, mergeBase: null, diffCmd: mode === "diff" ? "(provided changeset)" : "git diff + git diff --cached + ls-files --others", diffFile: null });
+    return { ...ok(command.id, { reviewBranch: null, worktreePath: repoRoot, base: null, mergeBase: null, diffCmd: mode === "diff" ? "(provided changeset)" : "git diff + git diff --cached + ls-files --others", diffFile: null }), next: [["mstar", "review", "budget"]] };
   }
   let baseRef = "";
   let headSpec = input.commit ?? input.branch ?? "";
@@ -689,7 +689,7 @@ async function setupReviewWorktree(input: ReviewPrepareInput, invocation: Invoca
     diffFd = undefined;
     fs.closeSync(sidecarFd);
     sidecarFd = undefined;
-    return ok(command.id, { reviewBranch: mode === "pr" ? reviewBranch : null, worktreePath, base: recordedBase, mergeBase: mergeBase || null, diffCmd, diffFile });
+    return { ...ok(command.id, { reviewBranch: mode === "pr" ? reviewBranch : null, worktreePath, base: recordedBase, mergeBase: mergeBase || null, diffCmd, diffFile }), next: [["mstar", "review", "budget"]] };
   } catch (error) {
     if (diffFd !== undefined) {
       const openStat = fs.fstatSync(diffFd);

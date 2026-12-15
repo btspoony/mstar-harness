@@ -423,7 +423,7 @@ type PostCleanBlocker = Readonly<{ reason: string; recovery: string }>;
  * be read retains with the reflog read failure named, never a guessed commit.
  * see packages/engine/src/domains/workflow/delivery-check.ts (checkoutRetentionBlocker)
  */
-async function postCleanReachability(gitPath: string, repo: string, env: NodeJS.ProcessEnv, checkout: string, headSha: string, baseline: HeadReflog): Promise<PostCleanBlocker | undefined> {
+async function postCleanReachability(gitPath: string, repo: string, env: NodeJS.ProcessEnv, checkout: string, headSha: string, baseline: HeadReflog, baselineAt?: CheckoutBaseline["at"]): Promise<PostCleanBlocker | undefined> {
   const signal = new AbortController().signal;
   const removeStep = `run git -C ${shellQuote(repo)} worktree remove ${shellQuote(checkout)}`;
   const preserved = "The checkout was preserved.";
@@ -454,7 +454,7 @@ async function postCleanReachability(gitPath: string, repo: string, env: NodeJS.
   }
   if (baseline.detail !== "") {
     return {
-      reason: `its HEAD reflog could not be read before the final command ran (${baseline.detail})`,
+      reason: `its HEAD reflog could not be read ${baselineAt === "before-any-command" ? "before any command ran" : "before the final command ran"} (${baseline.detail})`,
       recovery: `Run git -C ${shellQuote(checkout)} reflog show HEAD to see why the checkout reflog cannot be read and enable core.logAllRefUpdates, then ${removeStep}. ${preserved}`,
     };
   }
@@ -787,7 +787,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
       }
       // see packages/engine/src/domains/workflow/delivery-check.ts (postCleanReachability) - before the checkout is
       // removed, prove no commit this checkout recorded during the run is left with no surviving ref.
-      const reachability = await postCleanReachability(gitPath, repo, env, checkout, headSha, reflog);
+      const reachability = await postCleanReachability(gitPath, repo, env, checkout, headSha, reflog, baseline.at);
       if (reachability !== undefined) {
         throw new DeliveryCleanupError(
           `temporary checkout ${checkout} was preserved because ${reachability.reason} (root ${root})`,
