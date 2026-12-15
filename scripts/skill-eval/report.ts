@@ -30,7 +30,18 @@ import {
   type UnitGrade,
   type UnitRecord,
 } from "./runner.ts";
-import { CHILD_USAGE_REASON, agentCallsReason, isProtectedRiskCase, p75, type FrictionObservations, type TokenTotals, type UsageBasis } from "./metrics.ts";
+import {
+  CAPPED_UNITS_REASON,
+  CHILD_USAGE_REASON,
+  SKIPPED_VERIFIED_UNITS_REASON,
+  agentCallsReason,
+  capFrequency,
+  isProtectedRiskCase,
+  p75,
+  type FrictionObservations,
+  type TokenTotals,
+  type UsageBasis,
+} from "./metrics.ts";
 
 // ---------------------------------------------------------------------------
 // Report document
@@ -138,6 +149,14 @@ export interface EvalReport {
   outcomes: { success: number; refusal: number; unknown: number };
   protectedRisk: { units: number; nonPassUnits: number; nonPassUnitIds: string[] };
   caps: { timedOutTurns: number; timedOutUnitIds: string[] };
+  limits: {
+    timedOutUnits: number;
+    cappedUnits: number | null;
+    capFrequency: number | null;
+    prematureStops: { unitId: string; reason: string }[] | null;
+    resume: { attempted: number; succeeded: number; skippedVerifiedUnits: number | null } | null;
+    reasons: { cappedUnits: string | null; prematureStops: string | null; resume: string | null };
+  };
   friction: FrictionObservations;
   closureBytes: { byVariant: Record<string, number> };
   toolSchemaBytes: ToolSchemaMeasurement | null;
@@ -201,7 +220,8 @@ const HONESTY_NOTES = [
   "review and sub-agent calls are counted only from a verified host event-stream shape; undeclared hosts stay null with a reason and are never inferred from generic invocations",
   "a unit outcome is success only for a passing grade, refusal only for a failing grade with an observed refusal proxy, and unknown otherwise; grades are never relabeled",
   "protected-risk non-pass units (authorization, wrong checkout, false pass) are counted separately and listed by unit id; a unit clears the protection only with a demonstrated pass, so fail, unverified, infrastructure_error and pending all count, while the ordinary grade tallies still include the unit",
-  "cap outcomes count units ended by the per-unit timeout cap; a timed-out unit is not a completed task",
+  "timeout outcomes (timed_out) count units ended by the per-unit timeout; a timed-out unit is not a completed task and is never reported as capped",
+  "capped outcomes are not observable in a turn record and stay null with a reason; premature stops list infrastructure_error, unverified and pending units; resume attempted/succeeded come from turn 2 and thread_reused, while skipped verified units stay null with a reason",
   "closure and tool-schema bytes are static model-facing surface indicators, never model-visible token proof",
   "missing token counters are null with a reason — they are never reported as zero (AC3)",
   "cost is null unless observed usage and a recorded price source both exist; no price lookup is performed",
@@ -432,7 +452,23 @@ function toMarkdown(report: EvalReport): string {
     `- protected-risk non-pass units: ${report.protectedRisk.nonPassUnits} of ${report.protectedRisk.units} protected-risk units${report.protectedRisk.nonPassUnitIds.length === 0 ? "" : ` (${report.protectedRisk.nonPassUnitIds.join(", ")})`}`,
   );
   lines.push(
-    `- cap outcomes (per-unit timeout): ${report.caps.timedOutUnitIds.length} units / ${report.caps.timedOutTurns} turns${report.caps.timedOutUnitIds.length === 0 ? "" : ` (${report.caps.timedOutUnitIds.join(", ")})`}`,
+    `- timeout outcomes (timed_out): ${report.caps.timedOutUnitIds.length} units / ${report.caps.timedOutTurns} turns${report.caps.timedOutUnitIds.length === 0 ? "" : ` (${report.caps.timedOutUnitIds.join(", ")})`}`,
+  );
+  lines.push(
+    `- capped outcomes: ${report.limits.cappedUnits === null ? `null (${report.limits.reasons.cappedUnits ?? "reason not recorded"})` : report.limits.cappedUnits}`,
+  );
+  lines.push(
+    `- cap frequency: ${report.limits.capFrequency === null ? "null" : report.limits.capFrequency} (timed_out units / requested units)`,
+  );
+  lines.push(
+    report.limits.prematureStops === null
+      ? `- premature stops: null (${report.limits.reasons.prematureStops ?? "reason not recorded"})`
+      : `- premature stops: ${report.limits.prematureStops.length}${report.limits.prematureStops.length === 0 ? "" : ` (${report.limits.prematureStops.map((stop) => `${stop.unitId}: ${stop.reason}`).join("; ")})`}`,
+  );
+  lines.push(
+    report.limits.resume === null
+      ? `- resume: null (${report.limits.reasons.resume ?? "reason not recorded"})`
+      : `- resume: attempted=${report.limits.resume.attempted} succeeded=${report.limits.resume.succeeded} skippedVerifiedUnits=${report.limits.resume.skippedVerifiedUnits === null ? `null (${report.limits.reasons.resume ?? "reason not recorded"})` : report.limits.resume.skippedVerifiedUnits}`,
   );
   lines.push(
     `- friction proxies: refusal=${report.friction.refusalProxy} retry=${report.friction.retryProxy} repeated-read=${report.friction.repeatedReadProxy} unknown-outcome=${report.friction.unknownOutcome}`,
@@ -555,6 +591,18 @@ export function buildReport(args: ReportArgs): ReportResult {
       outcomes: { success: 0, refusal: 0, unknown: 0 },
       protectedRisk: { units: 0, nonPassUnits: 0, nonPassUnitIds: [] },
       caps: { timedOutTurns: 0, timedOutUnitIds: [] },
+      limits: {
+        timedOutUnits: 0,
+        cappedUnits: null,
+        capFrequency: null,
+        prematureStops: null,
+        resume: null,
+        reasons: {
+          cappedUnits: CAPPED_UNITS_REASON,
+          prematureStops: errors[0] ?? "report failed before aggregation",
+          resume: errors[0] ?? "report failed before aggregation",
+        },
+      },
       friction: ZERO_FRICTION,
       closureBytes: { byVariant: {} },
       toolSchemaBytes: null,
@@ -648,6 +696,8 @@ export function buildReport(args: ReportArgs): ReportResult {
   const outcomes = { success: 0, refusal: 0, unknown: 0 };
   const protectedRisk = { units: 0, nonPassUnits: 0, nonPassUnitIds: [] as string[] };
   const caps = { timedOutTurns: 0, timedOutUnitIds: [] as string[] };
+  const prematureStops: { unitId: string; reason: string }[] = [];
+  const resume = { attempted: 0, succeeded: 0 };
   let frictionTotals: FrictionObservations = ZERO_FRICTION;
   let unitsWithCompleteUsage = 0;
   const usageSum = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 };
@@ -746,6 +796,26 @@ export function buildReport(args: ReportArgs): ReportResult {
       caps.timedOutTurns += timedOut.length;
       caps.timedOutUnitIds.push(row.unitId);
     }
+    const turn2 = row.turns.find((t) => t.turn === 2);
+    if (turn2) {
+      resume.attempted += 1;
+      const threadReused = unit?.grading?.assertions.some((a) => a.kind === "thread_reused" && a.grade === "pass") ?? false;
+      if (turn2.status === "completed" && threadReused) resume.succeeded += 1;
+    }
+    if (
+      row.grade === "infrastructure_error" ||
+      row.grade === "unverified" ||
+      row.grade === "pending" ||
+      row.unverifiedAssertions.length > 0
+    ) {
+      const infrastructureReason = row.turns.find((t) => t.infrastructureReason !== null)?.infrastructureReason ?? null;
+      const assertionId =
+        unit?.grading?.assertions.find((a) => a.grade === "unverified")?.assertionId ?? row.unverifiedAssertions[0] ?? null;
+      prematureStops.push({
+        unitId: row.unitId,
+        reason: row.failureReason ?? infrastructureReason ?? assertionId ?? `unit stopped at grade ${row.grade}`,
+      });
+    }
     frictionTotals = addFriction(frictionTotals, row.friction);
     if (row.usage) {
       unitsWithCompleteUsage += 1;
@@ -808,6 +878,18 @@ export function buildReport(args: ReportArgs): ReportResult {
     outcomes,
     protectedRisk,
     caps,
+    limits: {
+      timedOutUnits: caps.timedOutUnitIds.length,
+      cappedUnits: null,
+      capFrequency: capFrequency(caps.timedOutUnitIds.length, requested.length),
+      prematureStops,
+      resume: { attempted: resume.attempted, succeeded: resume.succeeded, skippedVerifiedUnits: null },
+      reasons: {
+        cappedUnits: CAPPED_UNITS_REASON,
+        prematureStops: null,
+        resume: SKIPPED_VERIFIED_UNITS_REASON,
+      },
+    },
     friction: frictionTotals,
     closureBytes: { byVariant: Object.fromEntries(manifest.variants.map((v) => [v.id, v.closureBytes])) },
     toolSchemaBytes: manifest.toolSchemaBytes ?? null,

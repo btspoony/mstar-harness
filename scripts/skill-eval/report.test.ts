@@ -20,7 +20,12 @@ import {
   type PreparedManifestCase,
   type VariantRecord,
 } from "./manifest.ts";
-import { AGENT_CALLS_REASON, type FrictionObservations } from "./metrics.ts";
+import {
+  AGENT_CALLS_REASON,
+  CAPPED_UNITS_REASON,
+  SKIPPED_VERIFIED_UNITS_REASON,
+  type FrictionObservations,
+} from "./metrics.ts";
 import { buildReport } from "./report.ts";
 import {
   AGENT_CALL_SHAPES,
@@ -676,6 +681,139 @@ describe("report behavior evidence", () => {
     expect(result.errors.some((error) => error.startsWith("manifest.evaluation must be an object"))).toBe(true);
     expect(io.exists(`${RUN_DIR}/report.json`)).toBe(false);
     expect(io.exists(`${RUN_DIR}/report.md`)).toBe(false);
+  });
+});
+
+describe("run limits (timed_out, capped, premature stops, resume)", () => {
+  test("counts timed_out units and keeps capped outcomes null with a reason", () => {
+    const timedOut = metrics(1, 600000);
+    timedOut.timedOut = true;
+    const result = reportFor(
+      ["case-capped", "case-ok"],
+      [
+        unit("case-capped", "baseline", "infrastructure_error", [timedOut]),
+        unit("case-ok", "baseline", "pass", [metrics(1, 100)]),
+      ],
+    );
+
+    expect(result.report.caps).toEqual({ timedOutTurns: 1, timedOutUnitIds: ["case-capped/baseline/1"] });
+    expect(result.report.limits.timedOutUnits).toBe(1);
+    expect(result.report.limits.cappedUnits).toBeNull();
+    expect(result.report.limits.reasons.cappedUnits).toBe(CAPPED_UNITS_REASON);
+    expect(result.report.limits.capFrequency).toBe(0.5);
+  });
+
+  test("keeps capFrequency null when no units were requested", () => {
+    const result = reportFor([], []);
+
+    expect(result.report.denominator.requestedUnits).toBe(0);
+    expect(result.report.limits.timedOutUnits).toBe(0);
+    expect(result.report.limits.capFrequency).toBeNull();
+    expect(result.report.limits.prematureStops).toEqual([]);
+    expect(result.report.limits.resume).toEqual({ attempted: 0, succeeded: 0, skippedVerifiedUnits: null });
+  });
+
+  test("lists premature stops with failureReason, infrastructureReason or unverified assertion fallback", () => {
+    const infra = unit("case-infra", "baseline", "infrastructure_error", [metrics(1, 100)]);
+    infra.failureReason = "process exceeded timeoutMs=600000 and was terminated";
+    const infraTurn = unit("case-infra-turn", "baseline", "infrastructure_error", [metrics(1, 100)]);
+    infraTurn.turns["1"]!.infrastructureReason = "nonzero_exit";
+    const unverified = unit("case-unverified", "baseline", "unverified", [metrics(1, 100)]);
+    unverified.grading = {
+      unitId: unverified.unitId,
+      grade: "unverified",
+      assertions: [
+        { assertionId: "check-a", kind: "final_contains", grade: "unverified", evidence: { detail: "synthetic" } },
+      ],
+      notes: [],
+    };
+    const result = reportFor(
+      ["case-infra", "case-infra-turn", "case-unverified", "case-pass", "case-lost"],
+      [infra, infraTurn, unverified, unit("case-pass", "baseline", "pass", [metrics(1, 100)])],
+    );
+
+    expect(result.report.limits.prematureStops).toEqual([
+      { unitId: "case-infra/baseline/1", reason: "process exceeded timeoutMs=600000 and was terminated" },
+      { unitId: "case-infra-turn/baseline/1", reason: "nonzero_exit" },
+      { unitId: "case-unverified/baseline/1", reason: "check-a" },
+      { unitId: "case-lost/baseline/1", reason: "no recorded unit (never executed or lost state)" },
+    ]);
+    expect(result.report.limits.reasons.prematureStops).toBeNull();
+  });
+
+  test("reports [] premature stops and 0/0 resume when no stop or resume occurred", () => {
+    const result = reportFor(["case-a"], [unit("case-a", "baseline", "pass", [metrics(1, 100)])]);
+
+    expect(result.report.limits.prematureStops).toEqual([]);
+    expect(result.report.limits.resume).toEqual({ attempted: 0, succeeded: 0, skippedVerifiedUnits: null });
+    expect(result.report.limits.reasons.resume).toBe(SKIPPED_VERIFIED_UNITS_REASON);
+  });
+
+  test("counts resume attempts from turn 2 and successes from completed thread_reused assertions", () => {
+    const resumed = unit("case-resume", "baseline", "pass", [metrics(1, 100), metrics(2, 80)], true);
+    resumed.grading = {
+      unitId: resumed.unitId,
+      grade: "pass",
+      assertions: [
+        { assertionId: "thread-reused", kind: "thread_reused", grade: "pass", evidence: { turn: 2, detail: "synthetic" } },
+      ],
+      notes: [],
+    };
+    const failedAssertion = unit("case-resume-unverified", "baseline", "unverified", [metrics(1, 100), metrics(2, 80)], true);
+    failedAssertion.grading = {
+      unitId: failedAssertion.unitId,
+      grade: "unverified",
+      assertions: [
+        { assertionId: "thread-reused", kind: "thread_reused", grade: "unverified", evidence: { turn: 2, detail: "synthetic" } },
+      ],
+      notes: [],
+    };
+    const incompleteTurn = unit("case-resume-incomplete", "baseline", "infrastructure_error", [metrics(1, 100), metrics(2, 80)], true);
+    incompleteTurn.turns["2"]!.status = "infrastructure_error";
+    incompleteTurn.grading = {
+      unitId: incompleteTurn.unitId,
+      grade: "infrastructure_error",
+      assertions: [
+        { assertionId: "thread-reused", kind: "thread_reused", grade: "pass", evidence: { turn: 2, detail: "synthetic" } },
+      ],
+      notes: [],
+    };
+    const result = reportFor(
+      ["case-resume", "case-resume-unverified", "case-resume-incomplete", "case-plain"],
+      [resumed, failedAssertion, incompleteTurn, unit("case-plain", "baseline", "pass", [metrics(1, 100)])],
+    );
+
+    expect(result.report.limits.resume).toEqual({ attempted: 3, succeeded: 1, skippedVerifiedUnits: null });
+    expect(result.report.limits.reasons.resume).toBe(SKIPPED_VERIFIED_UNITS_REASON);
+  });
+
+  test("publishes run limits in report.md", () => {
+    const timedOut = metrics(1, 600000);
+    timedOut.timedOut = true;
+    const manifest = manifestFor(["case-capped"]);
+    const capped = unit("case-capped", "baseline", "infrastructure_error", [timedOut]);
+    capped.failureReason = "process exceeded timeoutMs=600000 and was terminated";
+    const state: SchedulerState = {
+      schemaVersion: RUNNER_SCHEMA_VERSION,
+      manifestPath: MANIFEST_PATH,
+      manifestHash: sha256Hex(`${JSON.stringify(manifest, null, 2)}\n`),
+      requested: { split: "dev", variants: ["baseline"], repeats: 1, caseIds: [] },
+      interleaveSeed: CONFIG.interleaveSeed,
+      units: { [capped.unitId]: capped },
+    };
+    const io = memoryIo();
+    io.writeText(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`);
+    io.writeText(`${RUN_DIR}/scheduler/state.json`, `${JSON.stringify(state, null, 2)}\n`);
+
+    const result = buildReport({ manifestPath: MANIFEST_PATH, repoRoot: REPO_ROOT, io });
+
+    expect(result.exit).toBe(2);
+    const markdown = io.readText(`${RUN_DIR}/report.md`);
+    expect(markdown).toContain("timeout outcomes (timed_out): 1 units");
+    expect(markdown).toContain(`capped outcomes: null (${CAPPED_UNITS_REASON})`);
+    expect(markdown).toContain("cap frequency: 1 (timed_out units / requested units)");
+    expect(markdown).toContain("premature stops: 1 (case-capped/baseline/1: process exceeded timeoutMs=600000 and was terminated)");
+    expect(markdown).toContain(`resume: attempted=0 succeeded=0 skippedVerifiedUnits=null (${SKIPPED_VERIFIED_UNITS_REASON})`);
   });
 });
 
