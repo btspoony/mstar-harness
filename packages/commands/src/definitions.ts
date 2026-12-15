@@ -27,6 +27,8 @@ import { getDashboardCommandDefinitions } from "./families/dashboard.js";
 import { getLocalCommandDefinitions } from "./families/local.js";
 import { getReportCommandDefinitions } from "./families/report.js";
 import { getCommandSchemas, getSchemaCommandDefinitions } from "./families/schema.js";
+import { GATE_RECORD_LIST } from "./gate-registry.js";
+import { validateGateRegistry } from "@mstar-harness/engine/kernel";
 export {
   CommandDefinitionError,
   admitCommandInput,
@@ -107,6 +109,7 @@ function validateNavigationIdentityGrammar(): void {
   }
 }
 validateNavigationIdentityGrammar();
+validateGateRegistry(canonicalDefinitions, GATE_RECORD_LIST);
 const commandSchemasById = new Map(getCommandSchemas(canonicalDefinitions).map((descriptor) => [descriptor.id, descriptor] as const));
 
 export function getCommandDefinitions(): readonly CommandDefinition[] {

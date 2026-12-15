@@ -234,7 +234,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   // The shared guards (#1080's join): each names the verb that clears its own
   // precondition, in the family that raises it. The operand placeholders keep the
   // argv provable while naming the exact command the operator reruns.
-  // see packages/commands/src/gate-registry.ts (recovery.registrationId)
+  // see packages/commands/src/families/store.ts (collab.adopt)
   // A structured engine action, not a fake CLI verb: coverage is an engine read.
   "store.backup": () => ({
     argv: [["mstar", "store", "backup", "--out", "<path>", "--harness", "<harness>"]],
@@ -273,34 +273,51 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   }),
   "remote.retry-verb": ({ details }) => {
     // The refusal names the verb it refused; the corrected input is resubmitted
-    // with the SAME verb and operation id, never through a different command.
-    // see packages/commands/src/families/store-remote-outbox.ts (recoveryFor)
+    // with the SAME verb and only the operands that verb's own CLI grammar
+    // requires (outbox-pending needs --project; outbox-receipt/reconcile take no
+    // --operation; reconcile/resolve need --input; abandon needs --reason).
+    // see packages/commands/src/families/store-remote-outbox.ts (outboxDefinition)
     const verb = typeof details?.refused_verb === "string" && details.refused_verb !== "" ? details.refused_verb : "bind";
+    // A scope-mismatch rejected the requested project, so reusing it would refuse
+    // again: the retry names the placeholder and the operator picks the selected one.
+    // see packages/commands/src/families/store-remote-outbox.ts (refused)
+    const scopeMismatch = details?.refused_code === "remote.scope-mismatch";
+    const project = scopeMismatch ? "<project-id>" : text(details?.project, "<project-id>");
     const operation = text(details?.operation, "<operation-id>");
-    const needsOperation = ["outbox-dispatch", "outbox-receipt", "outbox-reconcile", "outbox-resolve", "outbox-abandon", "outbox-show", "adopt-issue"].includes(verb);
-    const needsInput = ["bind", "observe", "outbox-dispatch", "outbox-receipt", "adopt-issue"].includes(verb);
-    const input = text(details?.input, "<input>");
+    // The REFUSED input is what made it refuse, so the resubmission names the see docs/specs/architecture/agent-navigation.md
+    // placeholder the operator replaces with the corrected document.
+    const input = "<input>";
+    const reason = text(details?.reason, "<text>");
+    const issue = text(details?.issue, "<provider-issue-id>");
+    const argsByVerb: Readonly<Record<string, readonly string[]>> = {
+      "bind": ["--input", input],
+      "observe": ["--input", input],
+      "adopt-issue": ["--project", project, "--issue", issue, "--operation", operation, "--input", input],
+      "outbox-pending": ["--project", project],
+      "outbox-show": ["--operation", operation],
+      "outbox-dispatch": ["--operation", operation],
+      "outbox-receipt": ["--input", input],
+      "outbox-reconcile": ["--input", input],
+      "outbox-resolve": ["--operation", operation, "--input", input],
+      "outbox-abandon": ["--operation", operation, "--reason", reason],
+    };
+    const args = argsByVerb[verb] ?? ["--input", input];
     return {
       argv: [[
         "mstar", "store", "collaboration", "remote", verb,
-        ...(verb === "adopt-issue" ? ["--project", text(details?.project, "<project-id>"), "--issue", text(details?.issue, "<provider-issue-id>")] : []),
-        ...(needsOperation ? ["--operation", operation] : []),
-        ...(needsInput ? ["--input", input] : []),
+        ...args,
         "--harness", text(details?.harness, "<harness>"),
       ]],
       prose: "Correct the refused input, then resubmit the same remote verb with the same operation id.",
     };
   },
-  "remote.inspect-intent": ({ details }) => ({
-    // An intent the batch could not find is read and settled, never adopted or
-    // re-bound: the operation id is the only durable handle on it.
+  "remote.inspect-intent": () => ({
+    // An unknown operation id has nothing to show, dispatch or settle under it, so
+    // any argv naming it would only refuse again. The repair is guidance: list the
+    // durable intents, then inspect and settle the operation they name.
     // see packages/commands/src/families/store-remote-outbox.ts (recoveryFor)
-    argv: [[
-      "mstar", "store", "collaboration", "remote", "outbox-show",
-      "--operation", text(details?.operation, "<operation-id>"),
-      "--harness", text(details?.harness, "<harness>"),
-    ]],
-    prose: "Inspect the recorded intent with outbox-show, settle its state with outbox-reconcile or outbox-resolve, then rerun the refused verb with the same operation id.",
+    action: { kind: "terminal", reason: "remote-intent-not-found" },
+    prose: "No outbox intent is recorded for that operation id, so there is nothing to show, dispatch or settle under it. List this project's durable intents with mstar store collaboration remote outbox-pending --project <project-id> --harness <harness>, inspect the operation id that lists with outbox-show --operation <operation-id>, and settle it with outbox-reconcile or outbox-resolve; an unknown id is never regenerated and never adopted.",
   }),
   "remote.bind": ({ details }) => {
     const verb = typeof details?.read_verb === "string" && details.read_verb !== "" ? details.read_verb : undefined;
@@ -749,7 +766,11 @@ export function recoveryAction(
 ): RecoveryAction | undefined {
   const status = details?.status;
   const state = typeof status === "string" ? status : undefined;
-  const step = resolveStep(code, state, details);
+  // Structural actions are judged on the registered step, not on the producer's
+  // sentence marker: a terminal action is still the repair even when the family
+  // authored the sentence.
+  // see scripts/generate-refusal-recovery-matrix.ts (runRow)
+  const step = resolveStep(code, state, details, { deferToProducer: false });
   if (step === undefined) return undefined;
   return RECOVERY_ARGV[step.intent]({ details, state }).action;
 }

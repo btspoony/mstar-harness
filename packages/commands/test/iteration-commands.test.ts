@@ -295,6 +295,14 @@ describe("iteration.run", () => {
     expect(after.state.phase).toBe("phase-1-prepare");
   });
 
+  test("refuses a compass with no base-branch anchor and no explicit value", async () => {
+    const fixture = await iterationFixture();
+    const compassPath = join(fixture.harness, fixture.compassRef);
+    writeFileSync(compassPath, readFileSync(compassPath, "utf8").replace("iteration_base_branch: main\n", ""));
+    const refused = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, context(fixture.root, "iteration-session"));
+    expect(refused).toMatchObject({ status: "usage", code: "iteration.run.anchor-missing" });
+  });
+
   test("authors explicit fallbacks into the compass for later consumers", async () => {
     const fixture = await iterationFixture();
     const compassPath = join(fixture.harness, fixture.compassRef);

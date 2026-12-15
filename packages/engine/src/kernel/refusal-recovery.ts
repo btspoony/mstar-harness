@@ -355,7 +355,7 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   sharedGuard("remote.denied", "packages/commands/src/families/store-remote-outbox.ts", "remote-authority", "remote.retry-verb"),
   sharedGuard("remote.dispatch-refused", "packages/commands/src/families/store-remote-outbox.ts", "remote-dispatch", "remote.observe-dispatch"),
   sharedGuard("remote.input-invalid", "packages/commands/src/families/store-remote-outbox.ts", "remote-input", "remote.retry-verb"),
-  sharedGuard("remote.intent-not-found", "packages/commands/src/families/store-remote-outbox.ts", "remote-intent", "remote.adopt-issue"),
+  sharedGuard("remote.intent-not-found", "packages/commands/src/families/store-remote-outbox.ts", "remote-intent", "remote.inspect-intent"),
   sharedGuard("remote.operation-conflict", "packages/commands/src/families/store-remote-outbox.ts", "remote-operation", "remote.outbox-receipt"),
   sharedGuard("remote.revoked", "packages/commands/src/families/store-remote-outbox.ts", "remote-operation", "remote.retry-verb"),
   sharedGuard("remote.scope-mismatch", "packages/commands/src/families/store-remote-outbox.ts", "remote-scope", "remote.retry-verb"),
