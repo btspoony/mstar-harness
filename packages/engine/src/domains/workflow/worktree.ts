@@ -32,8 +32,8 @@ export type WorktreeTrack = {
 /**
  * Primary-residency equality primitive: the main worktree must be on the
  * branch RECORDED at lifecycle start (`expectedBranch` — callers transport
- * the recorded value or the explicit `branch.base` fallback, never the
- * branch observed at check time as its own expected value). Detached main
+ * the recorded main-branch value, never the branch observed at check time as
+ * its own expected value). Detached main
  * (`branch: ""`) and any mismatch are `worktree.main.residency-switched`
  * (high). Never switch main to satisfy this check.
  */
@@ -193,11 +193,12 @@ export type BranchProbeOptions = {
   timeoutMs?: number;
 };
 
-export type WorkflowEntryPreDispatchInput = {
-  workflowId: string;
-  workflowType: WorkflowLifecycleType;
-  branch: WorkflowBranchAnchors;
-  deliveryWorktreePath?: string;
+ export type WorkflowEntryPreDispatchInput = {
+   workflowId: string;
+   workflowType: WorkflowLifecycleType;
+   branch: WorkflowBranchAnchors;
+   expectedMainBranch?: string;
+   deliveryWorktreePath?: string;
   deliveryHeadRef?: string;
   mainWorktree: MainWorktreeInfo | null;
   lifecycleBranches: readonly ActiveLifecycleBranch[];
@@ -300,11 +301,11 @@ export function workflowEntryPreDispatchCheck(input: WorkflowEntryPreDispatchInp
       violations.push(violation("high", `worktree.entry.branch-${key}-missing`, `workflow "${input.workflowId}" has no registered branch.${key}`, anchorRecovery(input.workflowId, key)));
     }
   }
-  const expected = (iteration ? base : target).trim();
+  const expected = input.expectedMainBranch?.trim() ?? "";
   if (input.mainWorktree === null) {
     violations.push(violation("high", "worktree.main.unresolved", `main worktree identity cannot be proved for workflow "${input.workflowId}"`, "Run git worktree list --porcelain from an accessible repository checkout, then rerun mstar worktree verify --workflow <id> --entry."));
   } else {
-    if (expected === "") violations.push(violation("high", "worktree.main.expected-branch-missing", `workflow "${input.workflowId}" has no recorded main branch expectation`, anchorRecovery(input.workflowId, iteration ? "base" : "target")));
+    if (expected === "") violations.push(violation("high", "worktree.main.expected-branch-missing", `workflow "${input.workflowId}" has no recorded main branch expectation`, "Declare `main_worktree_branch: <branch>` in every registered plan header, then rerun mstar worktree verify --workflow <id> --entry."));
     else violations.push(...assertMainWorktreeResidency(input.mainWorktree, expected).violations);
     const owner = input.lifecycleBranches.find((entry) => entry.branch === input.mainWorktree!.branch && entry.branch !== expected);
     if (owner) {

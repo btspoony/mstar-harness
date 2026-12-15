@@ -1442,6 +1442,7 @@ describe("workflowEntryPreDispatchCheck", () => {
         workflowId: "wf",
         workflowType: "iteration",
         branch: { base: main.branch, target: "release" },
+        expectedMainBranch: main.branch,
         deliveryWorktreePath: checkouts.get("integration")!,
         mainWorktree: main,
         lifecycleBranches: [],
@@ -1463,6 +1464,7 @@ describe("workflowEntryPreDispatchCheck", () => {
         workflowId: "wf",
         workflowType: "iteration",
         branch: { base: "main", target: "" },
+        expectedMainBranch: "main",
         deliveryWorktreePath: delivery,
         mainWorktree: mainInfo(repo),
         lifecycleBranches: [],
@@ -1499,6 +1501,7 @@ describe("workflowEntryPreDispatchCheck", () => {
       workflowId: "wf",
       workflowType: "iteration",
       branch: { base: "main", target: "release" },
+      expectedMainBranch: "main",
       deliveryWorktreePath: "/missing/delivery",
       mainWorktree: null,
       lifecycleBranches: [],
@@ -1513,6 +1516,7 @@ describe("workflowEntryPreDispatchCheck", () => {
       workflowId: "wf",
       workflowType: "iteration",
       branch: { base: "main", target: "release" },
+      expectedMainBranch: "main",
       deliveryWorktreePath: "/missing/delivery",
       deliveryHeadRef: "iteration-stack/wf/s1",
       mainWorktree: null,
@@ -1537,6 +1541,7 @@ describe("workflowEntryPreDispatchCheck", () => {
         workflowId: "wf",
         workflowType: "iteration" as const,
         branch: { base: mainInfo(repo).branch, target: "release" },
+        expectedMainBranch: mainInfo(repo).branch,
         deliveryWorktreePath: delivery,
         deliveryHeadRef: "iteration-stack/wf/s01",
         mainWorktree: mainInfo(repo),
@@ -1559,6 +1564,7 @@ describe("workflowEntryPreDispatchCheck", () => {
         workflowId: "wf",
         workflowType: "iteration",
         branch: { base: mainInfo(repo).branch, target: "release" },
+        expectedMainBranch: mainInfo(repo).branch,
         deliveryWorktreePath: checkouts.get("integration")!,
         deliveryHeadRef: "iteration-stack/wf/s99",
         mainWorktree: mainInfo(repo),
@@ -1582,6 +1588,7 @@ describe("workflowEntryPreDispatchCheck", () => {
         workflowId: "wf",
         workflowType: "iteration",
         branch: { base: mainInfo(repo).branch, target: "release" },
+        expectedMainBranch: mainInfo(repo).branch,
         deliveryWorktreePath: delivery,
         deliveryHeadRef: "iteration-stack/wf/s01",
         mainWorktree: mainInfo(repo),
@@ -1601,6 +1608,7 @@ describe("workflowEntryPreDispatchCheck", () => {
         workflowId: "wf",
         workflowType: "iteration",
         branch: { base: main.branch, target: "release" },
+        expectedMainBranch: main.branch,
         deliveryWorktreePath: repo,
         mainWorktree: main,
         lifecycleBranches: [],
@@ -1620,6 +1628,7 @@ describe("workflowEntryPreDispatchCheck", () => {
         workflowId: "wf-plan",
         workflowType: "plan",
         branch: { source: "feature/plan", target: main.branch },
+        expectedMainBranch: main.branch,
         mainWorktree: main,
         lifecycleBranches: [],
       });
@@ -1638,6 +1647,7 @@ describe("workflowEntryPreDispatchCheck", () => {
         workflowId: "wf-plan",
         workflowType: "plan",
         branch: { base: main.branch, work: "feature/plan", target: main.branch },
+        expectedMainBranch: main.branch,
         mainWorktree: main,
         lifecycleBranches: [],
       });
@@ -1651,6 +1661,7 @@ describe("workflowEntryPreDispatchCheck", () => {
       workflowId: "wf-plan",
       workflowType: "plan",
       branch: { target: "main" },
+      expectedMainBranch: "main",
       mainWorktree: { root: "/repo/main", branch: "main" },
       lifecycleBranches: [],
     });
@@ -1664,9 +1675,9 @@ describe("workflowEntryPreDispatchCheck", () => {
 
 
   // Issue #499 review F1, iteration side: the `base` anchor is repairable, so
-  // neither the anchor refusal nor the derived main-branch expectation sends the
-  // operator to a replacement iteration.
-  test("points an iteration missing its base anchor at the repair", () => {
+  // the anchor refusal sends the operator to the repair; residency expectation
+  // instead names the recorded plan-header declaration.
+  test("points an iteration missing its base anchor at the repair and names the plan-header expectation", () => {
     const result = workflowEntryPreDispatchCheck({
       workflowId: "wf-iteration",
       workflowType: "iteration",
@@ -1683,10 +1694,92 @@ describe("workflowEntryPreDispatchCheck", () => {
     ]);
     expect(fixOf("worktree.entry.branch-base-missing")).toContain("mstar workflow delivery-anchors");
     expect(fixOf("worktree.entry.branch-base-missing")).toContain("--branch-base <branch>");
-    expect(fixOf("worktree.main.expected-branch-missing")).toContain("mstar workflow delivery-anchors");
-    expect(fixOf("worktree.main.expected-branch-missing")).toContain("--branch-base <branch>");
+    expect(fixOf("worktree.main.expected-branch-missing")).toContain("main_worktree_branch");
+    expect(fixOf("worktree.main.expected-branch-missing")).not.toContain("mstar workflow delivery-anchors");
     expect(fixOf("worktree.entry.branch-base-missing")).not.toContain("replacement");
     expect(fixOf("worktree.main.expected-branch-missing")).not.toContain("replacement");
+  });
+
+  test("passes with an origin/main base anchor and a recorded main branch resident on main", () => {
+    const root = tmpRoot("wt-entry-origin-main-");
+    try {
+      const checkouts = worktreeFixture(root, ["integration"]);
+      const repo = join(root, "repo");
+      git(["-C", checkouts.get("integration")!, "checkout", "-q", "--detach"], repo);
+      const result = workflowEntryPreDispatchCheck({
+        workflowId: "wf",
+        workflowType: "iteration",
+        branch: { base: "origin/main", target: "main" },
+        expectedMainBranch: "main",
+        deliveryWorktreePath: checkouts.get("integration")!,
+        mainWorktree: mainInfo(repo),
+        lifecycleBranches: [],
+      });
+      expect(result.ok).toBe(true);
+      expect(result.violations).toEqual([]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test("refuses a switched or detached main checkout even when the recorded branch matches branch.target", () => {
+    const root = tmpRoot("wt-entry-switched-");
+    try {
+      const repo = gitRepo(root);
+      git(["checkout", "-q", "-b", "switched"], repo);
+      const input = {
+        workflowId: "wf",
+        workflowType: "iteration" as const,
+        branch: { base: "origin/main", target: "main" },
+        expectedMainBranch: "main",
+        mainWorktree: mainInfo(repo),
+        lifecycleBranches: [],
+      };
+      const switched = workflowEntryPreDispatchCheck(input);
+      expect(switched.violations.map((entry) => entry.code)).toContain("worktree.main.residency-switched");
+      git(["checkout", "-q", "--detach"], repo);
+      const detached = workflowEntryPreDispatchCheck({ ...input, mainWorktree: mainInfo(repo) });
+      expect(detached.violations.map((entry) => entry.code)).toContain("worktree.main.residency-switched");
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test("refuses missing or blank recorded main-branch expectations without falling back to branch anchors", () => {
+    for (const expectedMainBranch of [undefined, "", "   "]) {
+      const result = workflowEntryPreDispatchCheck({
+        workflowId: "wf",
+        workflowType: "iteration",
+        branch: { base: "origin/main", target: "main" },
+        expectedMainBranch,
+        mainWorktree: { root: "/repo/main", branch: "main" },
+        lifecycleBranches: [],
+      });
+      const codes = result.violations.map((entry) => entry.code);
+      expect(result.ok).toBe(false);
+      expect(codes).toContain("worktree.main.expected-branch-missing");
+      expect(codes).not.toContain("worktree.main.residency-switched");
+      const missing = result.violations.find((entry) => entry.code === "worktree.main.expected-branch-missing");
+      expect(missing?.fix).toContain("main_worktree_branch");
+      expect(missing?.fix).not.toContain("delivery-anchors");
+    }
+  });
+
+  test("uses the recorded main branch for standalone plans and refuses without it", () => {
+    const main = { root: "/repo/main", branch: "main" };
+    const withExpectation = workflowEntryPreDispatchCheck({
+      workflowId: "wf-plan",
+      workflowType: "plan",
+      branch: { source: "feature/plan", target: "release" },
+      expectedMainBranch: "main",
+      mainWorktree: main,
+      lifecycleBranches: [],
+    });
+    expect(withExpectation.ok).toBe(true);
+    const withoutExpectation = workflowEntryPreDispatchCheck({
+      workflowId: "wf-plan",
+      workflowType: "plan",
+      branch: { source: "feature/plan", target: "release" },
+      mainWorktree: main,
+      lifecycleBranches: [],
+    });
+    expect(withoutExpectation.violations.map((entry) => entry.code)).toEqual(["worktree.main.expected-branch-missing"]);
   });
 });
 test("workflow entry recovery identifies the owner before switching main", () => {
@@ -1694,6 +1787,7 @@ test("workflow entry recovery identifies the owner before switching main", () =>
     workflowId: "wf-current",
     workflowType: "iteration",
     branch: { base: "main", target: "release" },
+    expectedMainBranch: "main",
     deliveryWorktreePath: "/missing/delivery",
     mainWorktree: { root: "/repo/main", branch: "integration/wf-owner" },
     lifecycleBranches: [{ branch: "integration/wf-owner", workflowId: "wf-owner", planId: "plan-owner" }],
