@@ -36,7 +36,7 @@ Shipped entry surfaces come in two forms: skill directories under `skills/` and 
    - skill-budgets manifest (per-file ceilings follow moved paths);
    - host-health smoke lists (skill smoke vs command smoke);
    - installer `PROJECT_COMMAND_NAMES` plus managed legacy-link cleanup (remove managed stale links; preserve and report unmanaged ones);
-   - omp model-handoff arming route and `HandoffEntry` fixtures;
+   - omp `package.json` `omp.extensions` registration and bundle-smoke fixtures;
    - engine lint escalation token and message packs;
    - package READMEs, including dsh i18n hashes when a translated pair changes;
    - root README pair parity (semantic counterpart plus pairing hashes in the same change);
