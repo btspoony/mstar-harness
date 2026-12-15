@@ -621,7 +621,7 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         const pending = cli(fixture.space.repo, ["store", "collaboration", "remote", "outbox-pending", "--project", REMOTE_IDS.projectId, "--harness", fixture.space.harness], fixture.space.env);
         const intents = Array.isArray(pending.data?.intents) ? pending.data.intents as Array<Record<string, unknown>> : [];
         const listed = intents.find((intent) => intent.operationId === recorded);
-        // The recovery reads the real recorded intent outbox-pending lists, not the
+        // The recovery reads the real recorded intent outbox-pending lists, not the see docs/specs/architecture/agent-navigation.md
         // unknown id, and never adopts.
         return {
           carrier,
@@ -997,7 +997,7 @@ const SELF_CHECK_RECOVERY: Readonly<Record<string, readonly (readonly string[])[
     ["mstar", "store", "collaboration", "activate", "--harness", "<harness>", "--manifest", "<manifest>", "--operator", "<operator>", "--attestation", "<attestation>"],
   ],
   "collaboration.observation-stale": [["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", "<harness>"]],
-  "collaboration.stale-binding": [["mstar", "store", "collaboration", "adopt", "--harness", "<harness>", "--expect-store", "<store-id>"]],
+  "collaboration.stale-binding": [["mstar", "store", "collaboration", "adopt", "--harness", "<abs>", "--expect-store", "<store-id>"]],
   "remote.denied": [["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "<harness>"]],
   "remote.dispatch-refused": [
     ["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", "<harness>"],
