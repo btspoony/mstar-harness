@@ -5658,7 +5658,7 @@ function assertDispatchBase(
     }
   }
   if (snapshot === null || scope?.completeness !== "complete") {
-    return refuse(`The current observation of ${row.projectKey} is not complete, so no base can be proven for it.`);
+    return refuse(`The current observation of ${row.projectKey} is not complete, so no base can be proven for it.`, { requires_fresh_observation: true });
   }
   if (event.change.kind === "issue-create") {
     const created = event.change.issueRef;
@@ -5670,7 +5670,7 @@ function assertDispatchBase(
   }
   if (event.change.kind === "issue-adopt") {
     const native = snapshot.issues.find((issue) => issue.identity.issueId === target);
-    if (native === undefined) return refuse(`Provider issue ${String(target)} is not observed in ${row.projectKey}.`);
+    if (native === undefined) return refuse(`Provider issue ${String(target)} is not observed in ${row.projectKey}.`, { base_unrecoverable: true });
     if (native.mstar !== null) return refuse(`Provider issue ${String(target)} already carries the MStar marker ${native.mstar.issueRef}.`, { base_unrecoverable: true });
     if (expected.length !== 0) return refuse("An adoption starts from an empty base.", { base_unrecoverable: true });
     return;
@@ -5679,6 +5679,7 @@ function assertDispatchBase(
     return refuse(
       `The observed head of the addressed record is not the frozen base of ${row.operationId}; the provider base moved ` +
         `since the intent was prepared.`,
+      { base_unrecoverable: true },
     );
   }
 }
@@ -5749,7 +5750,7 @@ function assertForkObservation(
   }
   const conflictAt = conflictEvidenceRecordedAt(db, row.resolves!);
   if (conflictAt === null) {
-    return refuse(`The conflict of ${row.operationId} carries no recorded evidence time to prove the observation is newer.`);
+    return refuse(`The conflict of ${row.operationId} carries no recorded evidence time to prove the observation is newer.`, { base_unrecoverable: true });
   }
   if (Date.parse(observation.asOf) <= Date.parse(conflictAt)) {
     return refuse(
@@ -5766,18 +5767,29 @@ function assertScopeCurrent(
   traversal = true,
 ): void {
   if (scope === undefined) {
-    return refuse(`The cache records no binding for ${binding.projectKey} at generation ${String(binding.generation)}.`);
+    return refuse(`The cache records no binding for ${binding.projectKey} at generation ${String(binding.generation)}.`, { requires_fresh_observation: true });
   }
   const writerId = typeof scope.writer_id === "string" ? scope.writer_id : null;
-  if (binding.writerId === null || writerId !== binding.writerId) {
+  if (binding.writerId === null) {
+    // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch) — the frozen binding
+    // names no writer at all, so no observation can supply one and only abandoning is lawful.
     return refuse(
-      `The binding records no verified writer equal to ${String(binding.writerId)}, so there is no sender ` +
-        `this generation authorizes.`,
+      `The binding records no writer, so there is no sender this generation authorizes.`,
       { base_unrecoverable: true },
     );
   }
+  if (writerId !== binding.writerId) {
+    // The cached scope had its writer nulled by a denied observation; a fresh verified
+    // observation restores it, so this cause is repairable by re-observing.
+    // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
+    return refuse(
+      `The binding records no verified writer equal to ${String(binding.writerId)}, so there is no sender ` +
+        `this generation authorizes.`,
+      { requires_fresh_observation: true },
+    );
+  }
   if (typeof scope.verification_json !== "string" || outcomeLabel(scope.verification_json) !== "verified") {
-    return refuse(`The latest access check of ${binding.projectKey} is not a verified scope.`);
+    return refuse(`The latest access check of ${binding.projectKey} is not a verified scope.`, { requires_fresh_observation: true });
   }
   const verifiedAt = typeof scope.verified_at === "string" ? scope.verified_at : "";
   if (Math.abs(Date.now() - Date.parse(verifiedAt)) > REMOTE_SCOPE_TTL_MS) {
@@ -6105,7 +6117,7 @@ export async function dispatchRemoteIntent(
       throw new StoreError(
         "collaboration.stale-binding",
         `The cache records no binding for ${row.projectKey} at generation ${String(row.generation)}; nothing was sent.`,
-        { operationId: target },
+        { operationId: target, requires_fresh_observation: true },
       );
     }
     assertDispatchScope(scope, stored, target, row.resolves !== null);

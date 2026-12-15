@@ -130,14 +130,15 @@ describe("non-repairable dispatch causes publish a typed terminal recovery (QC2 
     ["an ahead intent still enqueued", { operationId: "op-11", refused_verb: "outbox-dispatch", ahead: "op-11a", aheadState: "enqueued" }, "remote-ahead-enqueued"],
     ["an ahead intent in conflict", { operationId: "op-12", refused_verb: "outbox-dispatch", ahead: "op-12a", aheadState: "conflict" }, "remote-ahead-conflict"],
     // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — every
-    // remaining cause the engine can raise with this code.
+    // cause the engine actually emits with this code.
     ["a draining selector", { operationId: "op-13", refused_verb: "outbox-dispatch", reason: "selector-draining" }, "remote-selector-draining"],
-    ["an unavailable selector", { operationId: "op-14", refused_verb: "outbox-dispatch", reason: "selector-unavailable" }, "remote-selector-unavailable"],
-    ["a concurrent intent state change", { operationId: "op-15", refused_verb: "outbox-dispatch", state: "unconfirmed" }, "remote-intent-unconfirmed"],
-    ["a migrate-dispatch refusal", { operationId: "op-16", refused_verb: "migrate-dispatch" }, "remote-verb-migrate-dispatch"],
-    ["a migrate-admit refusal", { operationId: "op-17", refused_verb: "migrate-admit" }, "remote-verb-migrate-admit"],
-    ["a migrate-receipt refusal", { operationId: "op-18", refused_verb: "migrate-receipt" }, "remote-verb-migrate-receipt"],
-    ["an unclassified cause", { operationId: "op-19", refused_verb: "outbox-dispatch", reason: "some-future-cause" }, "remote-dispatch-unclassified"],
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatchRemoteIntent) — a non-enqueued state reported by dispatch itself.
+    ["a confirmed intent met by dispatch", { operationId: "op-15", refused_verb: "outbox-dispatch", state: "confirmed" }, "remote-intent-confirmed"],
+    ["an already abandoned intent", { operationId: "op-16", refused_verb: "outbox-abandon", state: "abandoned" }, "remote-intent-abandoned"],
+    ["a migrate-dispatch refusal", { operationId: "op-17", refused_verb: "migrate-dispatch" }, "remote-verb-migrate-dispatch"],
+    ["a migrate-admit refusal", { operationId: "op-18", refused_verb: "migrate-admit" }, "remote-verb-migrate-admit"],
+    ["a migrate-receipt refusal", { operationId: "op-19", refused_verb: "migrate-receipt" }, "remote-verb-migrate-receipt"],
+    ["an unclassified cause", { operationId: "op-21", refused_verb: "outbox-dispatch", reason: "some-future-cause" }, "remote-dispatch-unclassified"],
   ];
 
   for (const [label, details, reason] of cases) {
@@ -146,6 +147,16 @@ describe("non-repairable dispatch causes publish a typed terminal recovery (QC2 
       expect(recoveryArgvForStep({ intent: "remote.observe-dispatch" }, details)).toBeUndefined();
     });
   }
+
+  test("a moved provider base publishes the abandon repair, never observe + dispatch", () => {
+    // The observed head no longer matches the frozen base: recorded data a re-observe cannot
+    // revise. see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertDispatchBase)
+    const details = { operationId: "op-moved", refused_verb: "outbox-dispatch", base_unrecoverable: true, harness: "/abs/.mstar" };
+    expect(recoveryActionForStep({ intent: "remote.observe-dispatch" }, details)).toBeUndefined();
+    const argv = recoveryArgvForStep({ intent: "remote.observe-dispatch" }, details);
+    expect(argv?.[0]).toContain("outbox-abandon");
+    expect(argv?.[0]).not.toContain("outbox-dispatch");
+  });
 
   test("an unrecoverable frozen base publishes the abandon repair, never observe + dispatch", () => {
     // The frozen request and its frozen parents are recorded data: a re-dispatch cannot
@@ -177,18 +188,24 @@ describe("non-repairable dispatch causes publish a typed terminal recovery (QC2 
     expect(argv?.[1]).toContain("--input");
   });
 
-  test("a stale observation is repaired by re-observing", () => {
-    // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch) — a stale observation is
-    // the allowlist's repairable family: the selector still accepts a fresh read.
-    const details = { operationId: "op-stale", refused_verb: "outbox-dispatch", reason: "observation-stale", harness: "/abs/.mstar" };
+  test("an unobserved adopt target publishes the abandon repair, never observe + dispatch", () => {
+    // assertDispatchBase marks the absent adopt target base_unrecoverable (collaboration-remote.ts:5673):
+    // no re-observation can observe a provider issue that is not there.
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertDispatchBase)
+    const details = {
+      operationId: "op-adopt", refused_verb: "outbox-dispatch", base_unrecoverable: true, harness: "/abs/.mstar",
+    };
+    expect(recoveryActionForStep({ intent: "remote.observe-dispatch" }, details)).toBeUndefined();
     const argv = recoveryArgvForStep({ intent: "remote.observe-dispatch" }, details);
-    expect(argv?.map((one) => one[4])).toEqual(["observe", "outbox-dispatch"]);
+    expect(argv?.[0]).toContain("outbox-abandon");
+    expect(argv?.[0]).not.toContain("outbox-dispatch");
   });
 
   test("a genuinely dispatchable cause still publishes observe + dispatch", () => {
-    // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch) — the counterpart
-    // case: a base-recheck rejection is repaired by the documented sequence.
-    const details = { operationId: "op-ok", refused_verb: "outbox-dispatch", harness: "/abs/.mstar" };
+    // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch) — the engine emits
+    // requires_fresh_observation when the cached observation is missing or incomplete, which a
+    // fresh observation does repair.
+    const details = { operationId: "op-ok", refused_verb: "outbox-dispatch", requires_fresh_observation: true, harness: "/abs/.mstar" };
     const argv = recoveryArgvForStep({ intent: "remote.observe-dispatch" }, details);
     expect(argv?.map((one) => one[4])).toEqual(["observe", "outbox-dispatch"]);
   });
