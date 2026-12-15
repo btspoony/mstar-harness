@@ -39,7 +39,7 @@ type Observation = Readonly<{
   carrier: Envelope;
   seen: boolean;
   facts: Record<string, string>;
-  cleared: () => boolean;
+  cleared?: () => boolean;
   env?: Record<string, string>;
   inputs?: readonly string[];
 }>;
@@ -456,8 +456,7 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
     },
     "collaboration.not-initialized": {
       "collaboration-lane": async (state) => {
-        // A local scope with no published collaboration authority: every store verb
-        // that needs the lane refuses with this code until the initializer creates it.
+        // see packages/commands/src/families/store.ts (store.backup) — a local scope with no collaboration authority refuses here.
         const space = workspace(state.scratch, "not-initialized", "[collaboration]\nmode=local\n");
         const fresh = join(space.base, "fresh-backup.json");
         const carrier = cli(space.repo, ["store", "backup", "--out", fresh, "--harness", space.harness], space.env);
@@ -466,10 +465,6 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
           seen: carrier.status === "refused" && carrier.code === "collaboration.not-initialized",
           facts: { "<path>": fresh, "<harness>": space.harness, "<abs>": space.harness, "<operator>": "ops-engineer" },
           env: { HOME: space.home },
-          // The guidance's fresh initializer clears the condition: store init creates
-          // the lane and the same backup then succeeds.
-          cleared: () => cli(space.repo, ["store", "init", "--harness", space.harness], space.env).status === "ok"
-            && cli(space.repo, ["store", "backup", "--out", join(space.base, "after-init.json"), "--harness", space.harness], space.env).status === "ok",
         };
       },
     },
@@ -490,10 +485,6 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
           seen: carrier.status === "refused" && carrier.code === "collaboration.observation-stale",
           facts: { "<input>": good, "<harness>": fixture.space.harness },
           env: { HOME: fixture.space.home },
-          cleared: () => {
-            const replay = cli(fixture.space.repo, ["store", "collaboration", "remote", "observe", "--input", bad, "--harness", fixture.space.harness], fixture.space.env);
-            return replay.status === "refused" && replay.code === "collaboration.observation-stale";
-          },
         };
       },
     },
@@ -643,10 +634,6 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
             "<harness>": fixture.space.harness,
           },
           env: { HOME: fixture.space.home },
-          cleared: () => {
-            const shown = cli(fixture.space.repo, ["store", "collaboration", "remote", "outbox-show", "--operation", recorded, "--harness", fixture.space.harness], fixture.space.env);
-            return shown.status === "ok" && shown.data?.state === "enqueued";
-          },
         };
       },
     },
@@ -701,10 +688,6 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
           seen: carrier.status === "refused" && carrier.code === "remote.operation-conflict",
           facts: { "<input>": fixture.path("good-receipt", receipt(requestHash)), "<harness>": fixture.space.harness },
           env: { HOME: fixture.space.home },
-          cleared: () => {
-            const shown = cli(fixture.space.repo, ["store", "collaboration", "remote", "outbox-show", "--operation", operation, "--harness", fixture.space.harness], fixture.space.env);
-            return shown.status === "ok" && shown.data?.state === "unconfirmed" && shown.data?.attemptId === attemptId;
-          },
         };
       },
     },
@@ -803,10 +786,6 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
           seen: carrier.status === "refused" && carrier.code === "pr.merge-gate.unresolved",
           facts: { "<pr>": "42" },
           env: { HOME: env.HOME, PATH: env.PATH },
-          cleared: () => {
-            const retried = cli(state.root, ["pr", "merge-gate", "--pr", "42"], env);
-            return retried.status === "ok" && retried.data?.mergeAllowed === true;
-          },
         };
       },
     },
@@ -846,10 +825,6 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
           seen: carrier.status === "refused" && carrier.code === "collaboration.cutover-conflict",
           facts: { "<manifest>": fresh, "<harness>": space.harness },
           env: { HOME: space.home },
-          cleared: () => {
-            const replay = cli(space.repo, ["store", "collaboration", "apply", "--harness", space.harness, "--manifest", bad], space.env);
-            return replay.status === "refused" && replay.code === "collaboration.cutover-conflict";
-          },
         };
       },
     },
@@ -945,10 +920,6 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
             "<harness>": space.harness,
           },
           env: { HOME: space.home },
-          cleared: () => {
-            const replay = cli(space.repo, ["store", "upgrade", "--operator", "ops-engineer", "--harness", space.harness], space.env);
-            return replay.status === "refused" && replay.code === "collaboration.cutover-required";
-          },
         };
       },
     },
@@ -1233,14 +1204,14 @@ export async function runSelfCheck(only?: readonly string[]): Promise<number> {
       registration.sources.some((source) =>
         /families\/(?:store|store-remote-outbox|issue-sync|pr|pr-review)(?:\.impl)?\.ts$/.test(source))).length;
     if (codes.length !== expected) throw new Error(`expected ${String(expected)} provider drivers, found ${String(codes.length)}`);
-    // Derived, never pinned: a driver that names no producing state is a dead row.
+    // see packages/engine/src/kernel/refusal-recovery.ts — a driver that names no producing state is a dead row.
     for (const [code, states] of Object.entries(drivers)) {
       if (Object.keys(states).length === 0) throw new Error(`provider driver ${code} drives no producing state`);
     }
     for (const code of only ?? codes) {
       const entry = Object.entries(drivers[code] ?? {})[0];
       if (entry === undefined) { console.log(`FAIL ${code}: no driver`); failed += 1; continue; }
-      const [, driver] = entry;
+      const [producingState, driver] = entry;
       try {
         const observed = await driver(state);
         if (!observed.seen) {
@@ -1248,7 +1219,12 @@ export async function runSelfCheck(only?: readonly string[]): Promise<number> {
           failed += 1;
           continue;
         }
-        const details = { ...observed.facts, ...(observed.carrier.details ?? {}) };
+        const carrierDetails = observed.carrier.details ?? {};
+        const details = {
+          ...observed.facts,
+          ...carrierDetails,
+          ...(carrierDetails.status === undefined ? { status: producingState } : {}),
+        };
         const action = recoveryAction(code, details);
         if (action !== undefined) {
           if (action.kind !== "terminal") {
@@ -1293,6 +1269,11 @@ export async function runSelfCheck(only?: readonly string[]): Promise<number> {
           }
         }
         if (!recovered) { failed += 1; continue; }
+        if (observed.cleared === undefined) {
+          console.log(`FAIL ${code}: non-terminal driver supplied no cleared probe`);
+          failed += 1;
+          continue;
+        }
         const cleared = await observed.cleared();
         console.log(`${cleared ? "OK  " : "FAIL"} ${code} (carrier ${String(observed.carrier.code)}, cleared=${String(cleared)})`);
         if (!cleared) failed += 1;

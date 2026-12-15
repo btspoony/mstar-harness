@@ -1,5 +1,6 @@
 /**
  * Iteration/workflow (group A) navigation fixture matrix.
+ * see docs/specs/architecture/agent-navigation.md
  *
  * Every GROUP_IDS command proves its ok and refused outcomes through the real
  * command layer; every emitted next[] is executed through the built CLI, and
@@ -134,7 +135,7 @@ function expectEmittedNextOk(f: Fixture, result: CommandEnvelope): void {
   }
 }
 
-/** A closeable development plan workflow: its only row is Done on a merged plan checkout. */
+/** see docs/specs/architecture/agent-navigation.md — A closeable development plan workflow: its only row is Done on a merged plan checkout. */
 async function deliveryPlanWorld(f: Fixture): Promise<{ workflow: string; planId: string }> {
   const workflow = f.planId;
   const planCheckout = join(f.scratch, "plan-checkout");
@@ -178,7 +179,7 @@ function planTokenOf(status: Result, planId: string): string {
   throw new Error(`fixture status read published no plan token for ${planId}`);
 }
 
-/** One snapshot repair world: an accepted floor s1, a later layer s2 on main and the delivery line. */
+/** see docs/specs/architecture/agent-navigation.md — One snapshot repair world: an accepted floor s1, a later layer s2 on main and the delivery line. */
 async function snapshotWorld(f: Fixture): Promise<{ workflow: string; headRef: string; headSha: string }> {
   const world = await boundWorkflow(f, { status: "Done" });
   const first = execFileSync("git", ["rev-parse", "HEAD"], { cwd: f.root, encoding: "utf8" }).trim();

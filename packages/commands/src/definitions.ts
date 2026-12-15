@@ -80,7 +80,7 @@ catalogWithoutSchema.push(...getSchemaCommandDefinitions(catalogWithoutSchema));
 const catalogue: readonly CommandDefinition[] = catalogWithoutSchema;
 validateCommandDefinitions(catalogue);
 validateOutcomeClassification(catalogue);
-// Producer-owned next is preserved; missing refused outcomes derive their
+// see packages/commands/src/navigation-coverage.ts (withClassifiedNavigation) — producer next is preserved; missing refused outcomes derive their
 // argv from code/details via the recovery registry or their terminal reason.
 const canonicalDefinitions: readonly CommandDefinition[] = catalogue.map(wrapCommandNavigation);
 /**

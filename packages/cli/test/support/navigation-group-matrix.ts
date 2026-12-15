@@ -18,16 +18,23 @@ function nextSlots(f: Fixture): Record<string, string> {
   };
 }
 
-// Producer cycles (status <-> progress) are followed to a bounded depth; the
+// see docs/specs/architecture/agent-navigation.md — Producer cycles (status <-> progress) are followed to a bounded depth; the
 // visited set stops a continuation that repeats an argv already executed.
 const MAX_CONTINUATION_DEPTH = 2;
 
-/**
- * Every argv this run executed to `ok`, keyed by its own tokens. A group whose
- * probes build their own specialized store executes continuations there; the
- * runner still requires that execution to have happened.
- */
-const executedToOk = new Set<string>();
+/** see packages/cli/test/support/navigation-group-matrix.ts — per-test memo of executed argv keys; never shared across fixtures. */
+let activeExecutedToOk: Set<string> | undefined;
+
+/** see packages/cli/test/support/navigation-group-matrix.ts — bind one memo to one test's probe and continuation run. */
+export async function withExecutionMemo<T>(memo: Set<string>, fn: () => Promise<T>): Promise<T> {
+  const previous = activeExecutedToOk;
+  activeExecutedToOk = memo;
+  try {
+    return await fn();
+  } finally {
+    activeExecutedToOk = previous;
+  }
+}
 
 /**
  * Execute one emitted argv and every continuation it publishes, requiring `ok`
@@ -38,6 +45,7 @@ export function assertContinuationsOk(
   run: (argv: readonly string[]) => { status: string; code: string; message?: string; next?: string[][] },
   depth = 0,
   visited = new Set<string>(),
+  memo: Set<string> | undefined = activeExecutedToOk,
 ): void {
   const key = argv.join("\0");
   if (visited.has(key)) return;
@@ -45,27 +53,27 @@ export function assertContinuationsOk(
   const nextVisited = new Set(visited).add(key);
   const result = run(argv);
   expect(result.status, `${argv.join(" ")} -> ${result.status} ${result.code}: ${result.message ?? ""}`).toBe("ok");
-  executedToOk.add(key);
+  memo?.add(key);
   if (result.next !== undefined) {
-    for (const next of result.next) assertContinuationsOk(next, run, depth + 1, nextVisited);
+    for (const next of result.next) assertContinuationsOk(next, run, depth + 1, nextVisited, memo);
   }
 }
 
 /**
- * Execute every emitted argv, including continuations of continuations, in the
+ * see docs/specs/architecture/agent-navigation.md — Execute every emitted argv, including continuations of continuations, in the
  * shared fixture. AC-2: each one must SUCCEED.
  */
-function executeNext(f: Fixture, argv: readonly string[]): void {
-  // One recovery is one chain: the memo carries the manifest an `--out` step wrote
+function executeNext(f: Fixture, argv: readonly string[], executedToOk: Set<string>): void {
+  // see packages/cli/test/support/navigation-group-matrix.ts — one recovery is one chain: the memo carries the manifest an `--out` step wrote
   // into the `--manifest` step that applies it, and `run` resolves every argv
   // (nested continuations included) from the same fixture facts.
   const chain = new Map<string, string>();
   const resolve = (one: readonly string[]): string[] => fillHoles(one, f, nextSlots(f), chain);
-  assertContinuationsOk(argv, (one) => envelope(runCli(resolve(one), f.root, f.sessionId).stdout));
+  assertContinuationsOk(argv, (one) => envelope(runCli(resolve(one), f.root, f.sessionId).stdout), 0, new Set<string>(), executedToOk);
 }
 
 /**
- * An argv whose operands all belong to the shared fixture is executed here; one
+ * see docs/specs/architecture/agent-navigation.md — An argv whose operands all belong to the shared fixture is executed here; one
  * that names a store, worktree or manifest this fixture does not own is executed
  * by the probe in the fixture that does. Either way it must be recorded as having
  * reached `ok`.
@@ -89,6 +97,7 @@ export function defineGroupMatrix(groupName: string, ids: readonly string[], pro
       for (const kind of ["ok", "refused"] as const) {
         test(`${id} ${kind} executes emitted next[] or proves terminal`, async () => {
           const f = await newFixture();
+          const executedToOk = new Set<string>();
           try {
             const probe = probes[id]![kind];
             if (isUnreachableOutcome(probe)) {
@@ -104,7 +113,7 @@ export function defineGroupMatrix(groupName: string, ids: readonly string[], pro
               }
               return;
             }
-            const outcome = await probe(f);
+            const outcome = await withExecutionMemo(executedToOk, () => probe(f));
             assertOutcomeNavigation(outcome, id, kind);
             if (outcome.next !== undefined) {
               for (const argv of outcome.next) {
@@ -112,7 +121,7 @@ export function defineGroupMatrix(groupName: string, ids: readonly string[], pro
                 if (!ownsOperands(f, argv)) {
                   throw new Error(`${id}.${kind}: ${argv.join(" ")} names operands this fixture does not own and the probe did not execute it to ok`);
                 }
-                executeNext(f, argv);
+                executeNext(f, argv, executedToOk);
               }
             }
           } finally {

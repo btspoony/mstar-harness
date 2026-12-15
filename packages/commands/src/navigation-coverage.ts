@@ -3,15 +3,15 @@ import { withNavigation, type NavigationScope, type TerminalReason, type Termina
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "./types.js";
 
 /**
- * An ok outcome's navigation contract: producer-owned argv, or a terminal
- * reason when no state-derived continuation exists. Refused cells are always a
- * TerminalReason fallback; a covered refusal derives argv dynamically from its
- * code/details through the #1049 recovery registry (`recoveryArgv`).
+ * A navigation fallback reason. A producer owns its ok argv; the classification
+ * carries no duplicate argv literal, and a covered refusal derives argv
+ * dynamically from its code/details through the #1049 recovery registry
+ * (`recoveryArgv`).
  */
-export type OutcomeCell = readonly string[] | TerminalReason;
+export type OutcomeCell = TerminalReason;
 
 export type CommandOutcomeCells = Readonly<{
-  ok: OutcomeCell;
+  ok: TerminalReason;
   refused: TerminalReason;
 }>;
 
@@ -25,13 +25,10 @@ const TERMINAL_REASONS: Readonly<Record<TerminalReason, true>> = {
   "peer-owned-surface": true,
 };
 
-const PLAN_STATUS = ["mstar", "plan", "status", "--workflow", "<workflow-id>", "--plan", "<plan-id>"] as const;
-const REVIEW_BUDGET = ["mstar", "review", "budget"] as const;
-
 /**
  * Explicit per-command outcome cells. No family-wide defaults and no static
- * refused argv: the catalogue validation in `definitions.ts` refuses any live
- * command without a row, any stale row, and any refused argv cell.
+ * argv: the catalogue validation in `definitions.ts` refuses any live command
+ * without a row, any stale row, and any argv cell.
  */
 export const OUTCOME_CLASSIFICATION: OutcomeClassification = {
   "status.validate": { ok: "caller-decides", refused: "caller-decides" },
@@ -41,27 +38,27 @@ export const OUTCOME_CLASSIFICATION: OutcomeClassification = {
   "persist.get": { ok: "caller-decides", refused: "caller-decides" },
   "persist.list": { ok: "caller-decides", refused: "caller-decides" },
   "persist.delete": { ok: "caller-decides", refused: "caller-decides" },
-  "plan.prepare": { ok: PLAN_STATUS, refused: "caller-decides" },
-  "plan.progress": { ok: PLAN_STATUS, refused: "caller-decides" },
-  "plan.issue-add": { ok: PLAN_STATUS, refused: "caller-decides" },
-  "plan.issue-close": { ok: PLAN_STATUS, refused: "caller-decides" },
-  "plan.run": { ok: PLAN_STATUS, refused: "caller-decides" },
-  "plan.status": { ok: ["mstar", "plan", "progress", "--workflow", "<workflow-id>", "--plan", "<plan-id>", "--progress", "<json-progress-object>"], refused: "caller-decides" },
-  "plan.done": { ok: ["mstar", "workflow", "close", "--workflow", "<workflow-id>", "--reason", "<text>"], refused: "caller-decides" },
-  "workflow.status": { ok: PLAN_STATUS, refused: "caller-decides" },
-  "workflow.resume": { ok: PLAN_STATUS, refused: "caller-decides" },
-  "workflow.close": { ok: ["mstar", "status", "validate"], refused: "caller-decides" },
-  "workflow.cleanup": { ok: ["mstar", "status", "validate"], refused: "caller-decides" },
-  "session.run": { ok: ["mstar", "workflow", "status", "--workflow", "<workflow-id>"], refused: "caller-decides" },
+  "plan.prepare": { ok: "caller-decides", refused: "caller-decides" },
+  "plan.progress": { ok: "caller-decides", refused: "caller-decides" },
+  "plan.issue-add": { ok: "caller-decides", refused: "caller-decides" },
+  "plan.issue-close": { ok: "caller-decides", refused: "caller-decides" },
+  "plan.run": { ok: "caller-decides", refused: "caller-decides" },
+  "plan.status": { ok: "caller-decides", refused: "caller-decides" },
+  "plan.done": { ok: "caller-decides", refused: "caller-decides" },
+  "workflow.status": { ok: "caller-decides", refused: "caller-decides" },
+  "workflow.resume": { ok: "caller-decides", refused: "caller-decides" },
+  "workflow.close": { ok: "caller-decides", refused: "caller-decides" },
+  "workflow.cleanup": { ok: "caller-decides", refused: "caller-decides" },
+  "session.run": { ok: "caller-decides", refused: "caller-decides" },
   "iteration.run": { ok: "caller-decides", refused: "caller-decides" },
   "iteration.status": { ok: "caller-decides", refused: "caller-decides" },
   "iteration.next": { ok: "caller-decides", refused: "caller-decides" },
   "iteration.push-check": { ok: "caller-decides", refused: "caller-decides" },
-  "workflow.evidence": { ok: PLAN_STATUS, refused: "caller-decides" },
-  "workflow.delivery-anchors": { ok: PLAN_STATUS, refused: "caller-decides" },
-  "workflow.delivery-snapshot": { ok: PLAN_STATUS, refused: "caller-decides" },
-  "workflow.compass-ref": { ok: PLAN_STATUS, refused: "caller-decides" },
-  "worktree.register": { ok: ["mstar", "worktree", "verify", "--workflow", "<workflow-id>", "--entry"], refused: "caller-decides" },
+  "workflow.evidence": { ok: "caller-decides", refused: "caller-decides" },
+  "workflow.delivery-anchors": { ok: "caller-decides", refused: "caller-decides" },
+  "workflow.delivery-snapshot": { ok: "caller-decides", refused: "caller-decides" },
+  "workflow.compass-ref": { ok: "caller-decides", refused: "caller-decides" },
+  "worktree.register": { ok: "caller-decides", refused: "caller-decides" },
   "issue.add": { ok: "caller-decides", refused: "caller-decides" },
   "issue.list": { ok: "caller-decides", refused: "caller-decides" },
   "issue.show": { ok: "caller-decides", refused: "caller-decides" },
@@ -137,8 +134,8 @@ export const OUTCOME_CLASSIFICATION: OutcomeClassification = {
   "roles.validate": { ok: "caller-decides", refused: "caller-decides" },
   "roles.direct": { ok: "caller-decides", refused: "caller-decides" },
   "qc.validate-report": { ok: "caller-decides", refused: "caller-decides" },
-  "review.run": { ok: REVIEW_BUDGET, refused: "caller-decides" },
-  "review.prepare": { ok: REVIEW_BUDGET, refused: "caller-decides" },
+  "review.run": { ok: "caller-decides", refused: "caller-decides" },
+  "review.prepare": { ok: "caller-decides", refused: "caller-decides" },
   "review.size": { ok: "caller-decides", refused: "caller-decides" },
   "review.seat-prompt": { ok: "caller-decides", refused: "caller-decides" },
   "review.budget": { ok: "caller-decides", refused: "caller-decides" },
@@ -165,12 +162,6 @@ function isTerminalReason(value: unknown): value is TerminalReason {
   return typeof value === "string" && Object.hasOwn(TERMINAL_REASONS, value);
 }
 
-function isArgv(value: unknown): value is readonly string[] {
-  return Array.isArray(value)
-    && value.length > 0
-    && value.every((token) => typeof token === "string" && token.length > 0);
-}
-
 function terminalDetail(command: string, reason: TerminalReason): string {
   if (reason === "caller-decides") return `${command}: the next step depends on the outcome facts the caller reads`;
   if (reason === "usage-correction") return `${command}: correct the rejected input before retrying`;
@@ -195,8 +186,7 @@ export function terminalActionNavigation(
 
 /**
  * The fail-closed gate: every live command must have exactly one explicit row,
- * with a well-formed ok cell and a TerminalReason refused fallback. Static
- * refused argv cells are refused by the gate.
+ * with TerminalReason ok and refused cells. Static argv cells are refused.
  */
 export function validateOutcomeClassification(
   definitions: readonly CommandDefinition[],
@@ -210,8 +200,8 @@ export function validateOutcomeClassification(
     throw new Error(`outcome classification mismatch: unclassified [${missing.join(", ")}]; unknown [${extra.join(", ")}]`);
   }
   for (const [id, cells] of Object.entries(classification)) {
-    if (!isTerminalReason(cells.ok) && !isArgv(cells.ok)) {
-      throw new Error(`outcome classification for ${id}.ok is not an argv or a TerminalReason`);
+    if (!isTerminalReason(cells.ok)) {
+      throw new Error(`outcome classification for ${id}.ok must be a TerminalReason; ok argv is producer-owned`);
     }
     if (!isTerminalReason(cells.refused)) {
       throw new Error(`outcome classification for ${id}.refused must be a TerminalReason; refused argv derives from recoveryArgv`);
@@ -242,10 +232,7 @@ export function withClassifiedNavigation<T extends CommandEnvelope>(envelope: T,
     if (envelope.next !== undefined || envelope.details?.navigation !== undefined) return envelope;
     const cells = OUTCOME_CLASSIFICATION[envelope.command];
     if (cells === undefined) throw new Error(`unclassified command outcome: ${envelope.command}`);
-    if (typeof cells.ok === "string") {
-      return withNavigation(envelope, { terminal: { reason: cells.ok, detail: terminalDetail(envelope.command, cells.ok) } }, scope);
-    }
-    return envelope;
+    return withNavigation(envelope, { terminal: { reason: cells.ok, detail: terminalDetail(envelope.command, cells.ok) } }, scope);
   }
   if (envelope.status === "refused") {
     if (envelope.next !== undefined || envelope.details?.navigation !== undefined) return envelope;

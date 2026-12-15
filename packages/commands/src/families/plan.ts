@@ -233,7 +233,7 @@ function planRefusedNext(
   // see packages/commands/src/families/status.ts (status.validate --harness)
   if (code === "coordination.plan-not-found") {
     const read = statusRead(scope, ["mstar", "status", "validate"]);
-    // An unresolved named root yields undefined; scopedNext then yields undefined too.
+    // see packages/commands/src/families/navigation.ts (scopedNext) — an unresolved named root yields undefined.
     return read?.length === 0 ? undefined : scopedNext(read, scope);
   }
   // Every plan read/write resolves the caller's own live row first.
@@ -273,7 +273,7 @@ function planRefusedNext(
   }
   if (code === "coordination.prepare-status") {
     const read = statusRead(scope, ["mstar", "plan", "status", "--workflow", workflow, "--plan", plan]);
-    // An unresolved named root yields undefined; scopedNext then yields undefined too.
+    // see packages/commands/src/families/navigation.ts (scopedNext) — an unresolved named root yields undefined.
     return read?.length === 0 ? undefined : scopedNext(read, scope);
   }
   // see packages/engine/src/application/execution-coordination.ts (planScopeOf)

@@ -1,5 +1,6 @@
 /**
  * SDD/review/process (group C) navigation fixture matrix.
+ * see docs/specs/architecture/agent-navigation.md
  *
  * Every GROUP_IDS command proves both ok and refused outcomes through the
  * shared fixture helper; emitted next[] runs through the real CLI, terminal
@@ -43,7 +44,7 @@ export const GROUP_IDS = [
   "worktree.cleanup",
 ] as const;
 
-// Commands in the same top-level families that belong to other fixture groups.
+// see docs/specs/architecture/agent-navigation.md — Commands in the same top-level families that belong to other fixture groups.
 const OTHER_GROUP_COMMANDS = ["worktree.register", "review.size", "review.budget", "review.validate-report"] as const;
 
 type SpawnEffect = InvocationContext["effects"]["spawn"];
@@ -53,7 +54,7 @@ function dataOf<T = Record<string, unknown>>(envelope: CommandEnvelope): T {
   if (!("data" in envelope) || envelope.data === null || typeof envelope.data !== "object" || Array.isArray(envelope.data)) {
     return {} as T;
   }
-  // Probe assertions name the ok payload type for this command.
+  // see docs/specs/architecture/agent-navigation.md — Probe assertions name the ok payload type for this command.
   return envelope.data as T;
 }
 

@@ -1194,8 +1194,8 @@ export async function runRow(code: string, producingState: string): Promise<Matr
       ...observed.facts,
       ...carrierDetails,
       // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch) — the producing state is
-      // the fixture's, not a carrier detail.
-      ...(carrierDetails.state === undefined ? { status: producingState } : {}),
+      // the fixture's, not a carrier detail; resolvers read `status`.
+      ...(carrierDetails.status === undefined ? { status: producingState } : {}),
     };
     const action = recoveryAction(code, executionDetails);
     if (action !== undefined) {
@@ -1222,6 +1222,10 @@ export async function runRow(code: string, producingState: string): Promise<Matr
       if (action.kind === "terminal") {
         return { code, producingState, registered: true, argv: [], executed, ok: true };
       }
+      if (observed.cleared === undefined) {
+        return { code, producingState, registered: true, argv: [], executed, ok: false,
+          detail: "the non-terminal driver supplied no cleared probe" };
+      }
       const cleared = await observed.cleared(ran.env);
       return { code, producingState, registered: true, argv: [], executed, ok: cleared,
         detail: cleared ? undefined : "the structured action ran but the producing condition is still present" };
@@ -1247,6 +1251,10 @@ export async function runRow(code: string, producingState: string): Promise<Matr
         return { code, producingState, registered: true, argv: argv.map((one) => one.join(" ")), executed, ok: false,
           detail: `step refused: ${filled.join(" ")} -> ${answered.code}: ${answered.message ?? ""}` };
       }
+    }
+    if (observed.cleared === undefined) {
+      return { code, producingState, registered: true, argv: argv.map((one) => one.join(" ")), executed, ok: false,
+        detail: "the non-terminal driver supplied no cleared probe" };
     }
     const cleared = await observed.cleared();
     return { code, producingState, registered: true, argv: argv.map((one) => one.join(" ")), executed,

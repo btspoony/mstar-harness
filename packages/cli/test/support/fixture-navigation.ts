@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFixtureRepoId } from "../harness";
-// The one shared plan renderer is a plain .mjs used by the bun-test suites; this
+// see docs/specs/architecture/agent-navigation.md — The one shared plan renderer is a plain .mjs used by the bun-test suites; this
 // module is inside the CLI's tsc project, which types no test support.
 // @ts-expect-error -- untyped .mjs test support, resolved at runtime by bun.
 import { planFrontMatter } from "./plan-frontmatter.mjs";
@@ -129,7 +129,7 @@ export function readTokens(fixture: Fixture): Tokens {
   return { root: read.data.token as string, workflow, plan };
 }
 
-/** The placeholders every published command in this plan uses, plus one written attestation. */
+/** see docs/specs/architecture/agent-navigation.md — The placeholders every published command in this plan uses, plus one written attestation. */
 /**
  * One recovery is a CHAIN of argv: the manifest an `--out` step writes is the one a
  * later `--manifest` step applies. `memo` carries those resolved paths across the
@@ -177,12 +177,12 @@ export function fillHoles(
     try {
       execFileSync("git", ["-c", "user.email=fixture@example.test", "-c", "user.name=Fixture", "commit", "-q", "--allow-empty", "-m", "fixture base"], { cwd: fixture.root, stdio: "ignore" });
       gitHead = execFileSync("git", ["rev-parse", "HEAD"], { cwd: fixture.root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    } catch { /* no git fact available */ }
+    } catch { /* see docs/specs/architecture/agent-navigation.md — no git fact available */ }
   }
   const deliveryLayerRef = `iteration-stack/${fixture.workflowId}/s01`;
   const replacementLayerRef = `iteration-stack/${fixture.workflowId}/s02`;
   if (argv.includes("<ref>")) {
-    try { execFileSync("git", ["update-ref", `refs/heads/${replacementLayerRef}`, gitHead], { cwd: fixture.root, stdio: "ignore" }); } catch { /* the fixture head remains the ref fact */ }
+    try { execFileSync("git", ["update-ref", `refs/heads/${replacementLayerRef}`, gitHead], { cwd: fixture.root, stdio: "ignore" }); } catch { /* see docs/specs/architecture/agent-navigation.md — the fixture head remains the ref fact */ }
   }
   let absoluteManifest = jsonFile("recovery-manifest.json", {});
   if (argv.includes("<absolute-manifest.json>")) {
@@ -191,7 +191,7 @@ export function fillHoles(
       try {
         const migrated = envelope(runCli(["store", "migrate", "--harness", fixture.harness, "--out", manifestPath], fixture.root).stdout);
         if (migrated.status === "ok" && existsSync(manifestPath)) absoluteManifest = manifestPath;
-      } catch { /* keep the fallback path */ }
+      } catch { /* see docs/specs/architecture/agent-navigation.md — keep the fallback path */ }
     } else {
       absoluteManifest = manifestPath;
     }
@@ -205,9 +205,9 @@ export function fillHoles(
       execFileSync("git", ["-c", "user.email=fixture@example.test", "-c", "user.name=Fixture", "commit", "-q", "-m", "delivery fixture"], { cwd: fixture.root, stdio: "ignore" });
       resultSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: fixture.root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
       execFileSync("git", ["update-ref", `refs/heads/${deliveryLayerRef}`, resultSha], { cwd: fixture.root, stdio: "ignore" });
-    } catch { /* keep the already-resolved fixture head */ }
+    } catch { /* see docs/specs/architecture/agent-navigation.md — keep the already-resolved fixture head */ }
   }
-  // A recovery argv names the harness it repairs; when that harness published a
+  // see docs/specs/architecture/agent-navigation.md — A recovery argv names the harness it repairs; when that harness published a
   // collaboration binding, its store id is the only id that argv may carry.
   const harnessAt = (candidate: string | undefined): string | undefined => {
     if (candidate === undefined || candidate === "" || !candidate.startsWith("/")) return undefined;
@@ -217,12 +217,12 @@ export function fillHoles(
       return typeof id === "string" && id !== "" ? id : undefined;
     } catch { return undefined; }
   };
-  // Only the fixture's own published binding is authoritative here: a probe that
+  // see docs/specs/architecture/agent-navigation.md — Only the fixture's own published binding is authoritative here: a probe that
   // isolates HOME would otherwise read another store's generation.
   const argvHarness = argv.indexOf("--harness") >= 0 ? argv[argv.indexOf("--harness") + 1] : undefined;
   const storeId = harnessAt(argvHarness) ?? harnessAt(fixture.harness) ?? "<store-id>";
   const planId = fixture.planId ?? fixture.workflowId ?? "plan-a";
-  // The control harness must live OUTSIDE the feature checkout it gates, so the
+  // see docs/specs/architecture/agent-navigation.md — The control harness must live OUTSIDE the feature checkout it gates, so the
   // context names a sibling directory of the fixture root as its feature worktree.
   const sddDir = path.join(fixture.harness, "sdd", planId);
   mkdirSync(sddDir, { recursive: true });
@@ -239,7 +239,7 @@ export function fillHoles(
   const bodyFile = textFile("recovery-body.md", "review body\n");
   const completionFile = jsonFile("recovery-completion.json", { qc: { decision: "Approve", reports: [] }, acceptance: { gate: "pm-acceptance", decision: "pass" } });
   const resultsFile = jsonFile("recovery-results.json", []);
-  // A settle argv names the operation the plan actually recorded; the fixture
+  // see docs/specs/architecture/agent-navigation.md — A settle argv names the operation the plan actually recorded; the fixture
   // reads that from the checkpoint the refusal was raised on.
   const recordedOperation = (): { id: string; task: string } | undefined => {
     try {
@@ -262,7 +262,7 @@ export function fillHoles(
       const entry = workflows.find((workflow) => workflow.id === fixture.workflowId) ?? workflows[0];
       const coordinator = entry?.coordinator !== null && typeof entry?.coordinator === "object" ? (entry.coordinator as Record<string, unknown>).sessionId : undefined;
       if (typeof coordinator === "string" && coordinator !== "") holder = coordinator;
-    } catch { /* fallback to the shared fixture session */ }
+    } catch { /* see docs/specs/architecture/agent-navigation.md — fallback to the shared fixture session */ }
   }
   const needsWorktree = argv.some((token) => token === "<absolute-path>" || token === "<worktree-path>");
   let worktreePath = fixture.root;
@@ -334,7 +334,7 @@ export function fillHoles(
     "<context>": sddContext,
     "<absolute-context.json>": sddContext,
     "<task>": recordedOperation()?.task ?? "1",
-    // A launch target is a path the child starts in, so it must sit inside the
+    // see docs/specs/architecture/agent-navigation.md — A launch target is a path the child starts in, so it must sit inside the
     // context's feature worktree, not the control checkout.
     "<target>": featureCwd,
     "<kind>": "launch",
@@ -376,17 +376,17 @@ export function fillHoles(
     "<placeholder>": "value",
     ...extra,
   };
-  // A recovery names a DESTINATION (`--out`, `--manifest`) that must not already
+  // see docs/specs/architecture/agent-navigation.md — A recovery names a DESTINATION (`--out`, `--manifest`) that must not already
   // hold the refused artifact, so those positions take a fresh path rather than a
   // shared one: repeating the same `--out` is what a backup refusal forbids.
   // A create-only destination must not exist yet: the recovery publishes it, so
   // the fixture hands it a fresh FILE path inside a fresh directory.
   const destinations = new Set(["--out"]);
-  // One recovery is one sequence: the manifest a later `--manifest` names is the
+  // see docs/specs/architecture/agent-navigation.md — One recovery is one sequence: the manifest a later `--manifest` names is the
   // one the earlier `--out` step in the SAME chain just planned.
   const chain = memo ?? new Map<string, string>();
   let prior = "";
-  // A published next[] names the program (`mstar ...`); the CLI entry takes the
+  // see docs/specs/architecture/agent-navigation.md — A published next[] names the program (`mstar ...`); the CLI entry takes the
   // arguments after it. Both forms resolve to the same runnable tokens.
   const words = argv[0] === "mstar" ? argv.slice(1) : [...argv];
   return words.map((token) => {
@@ -399,7 +399,7 @@ export function fillHoles(
       mkdirSync(dir, { recursive: true });
       const file = path.join(dir, "manifest.json");
       chain.set(token, file);
-      // One recovery plans a manifest and then applies THAT manifest: both names
+      // see docs/specs/architecture/agent-navigation.md — One recovery plans a manifest and then applies THAT manifest: both names
       // resolve to the single path this chain wrote, never to two different files.
       chain.set("<out>", file);
       chain.set("<manifest>", file);

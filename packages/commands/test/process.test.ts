@@ -3018,7 +3018,7 @@ describe("process command family", () => {
       expect(String(result.details?.recovery)).toContain("Preserve the retained review work first");
       const [stash, remove, retry] = result.next ?? [];
       expect(stash).toEqual(["git", "-C", target, "stash", "push", "--include-untracked", "-m", "review-setup-rollback"]);
-      // The producer canonicalizes the repository path the registry renders.
+      // see packages/commands/src/refusal-recovery.ts (review.prepare-recover) — the producer canonicalizes the repository path the registry renders.
       expect(remove?.[0]).toBe("git");
       expect(remove?.[1]).toBe("-C");
       expect(remove?.[2]).toEndWith("/repo");

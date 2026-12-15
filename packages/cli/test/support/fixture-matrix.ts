@@ -5,11 +5,12 @@ import { readExecutionAuthority, createExecutionWorkflow, executionContextFor } 
 import { executeCommand } from "../../../commands/src/definitions.js";
 import { OUTCOME_CLASSIFICATION } from "../../../commands/src/navigation-coverage.js";
 import { recoveryArgv } from "../../../commands/src/refusal-recovery.js";
+import { dshFallbacksVersion } from "../../../commands/src/host-health/dsh.js";
 import type { CommandEnvelope, InvocationContext } from "../../../commands/src/types.js";
 import { planFrontMatter } from "../../../engine/src/plan-frontmatter.test-support.js";
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -148,7 +149,6 @@ export const PROBES: Record<string, Probe> = {};
 const ok = async (p: Promise<CommandEnvelope>) => { const e = await p; if (e.status !== "ok") throw new Error(`expected ok got ${e.status} ${e.code} ${"message" in e ? e.message : ""}`); return e; };
 const refused = async (p: Promise<CommandEnvelope>) => { const e = await p; if (e.status !== "refused") throw new Error(`expected refused got ${e.status} ${e.code} ${"message" in e ? e.message : ""}`); return e; };
 
-// status
 PROBES["status.validate"] = {
   ok: (f) => ok(run(f, "status.validate", { harness: f.harness })),
   refused: (f) => refused(run(f, "status.validate", { harness: f.harness, path: "status.json" })),
@@ -161,7 +161,6 @@ PROBES["status.tech-debt"] = {
   ok: (f) => ok(run(f, "status.tech-debt", { harness: f.harness })),
   refused: (f) => refused(run(f, "status.tech-debt", { harness: join(f.root, "missing-harness") })),
 };
-// persist
 PROBES["persist.write"] = {
   ok: (f) => ok(run(f, "persist.write", { kind: "review", key: "k1", input: JSON.stringify({ schema: "mstar.review/v1", verdict: "ship it", summary_md: "ok", findings: [] }), harness: f.harness })),
   refused: (f) => refused(run(f, "persist.write", { kind: "review", key: "k1", input: "{}", harness: f.harness })),
@@ -178,7 +177,6 @@ PROBES["persist.delete"] = {
   ok: (f) => ok(run(f, "persist.delete", { kind: "review", key: "k1", harness: f.harness })),
   refused: (f) => refused(run(f, "persist.delete", { kind: "review", key: "../bad", harness: f.harness })),
 };
-// plan / workflow cohort
 PROBES["plan.run"] = {
   ok: (f) => ok(regDev(f)),
   refused: async (f) => {
@@ -269,7 +267,6 @@ PROBES["iteration.push-check"] = {
   ok: (f) => ok(run(f, "iteration.push-check", { iteration: f.planId })),
   refused: (f) => refused(run(f, "iteration.push-check", { iteration: f.planId, ciRunning: true })),
 };
-// project
 PROBES["project.register"] = {
   ok: (f) => ok(run(f, "project.register", { project: "p-reg", title: "Reg", operation: "reg-1", harness: f.harness })),
   refused: (f) => refused(run(f, "project.register", { project: "p-reg", title: "Reg", operation: "reg-1", harness: join(f.root, "missing-harness") })),
@@ -291,7 +288,6 @@ PROBES["project.update"] = {
   ok: async (f) => { await addProject(f); return ok(run(f, "project.update", { project: "proj-a", title: "Updated", expect: 1, operation: "upd-1", harness: f.harness })); },
   refused: (f) => refused(run(f, "project.update", { project: "missing", title: "Updated", expect: 1, operation: "upd-2", harness: f.harness })),
 };
-// milestone
 PROBES["milestone.add"] = {
   ok: async (f) => { await addProject(f); return ok(run(f, "milestone.add", { project: "proj-a", name: "First", ordinal: 0, expectStore: 1, operation: "ms-add-1", harness: f.harness })); },
   refused: async (f) => { await addProject(f); return refused(run(f, "milestone.add", { project: "missing", name: "First", ordinal: 0, expectStore: 1, operation: "ms-add-2", harness: f.harness })); },
@@ -357,7 +353,6 @@ export async function reportOnlyWorld(f: Fixture, status: "Todo" | "Done") {
   return { workflow, planId, ctx, evidenceFile };
 }
 
-// issue family
 const capturePayload = (overrides: Record<string, unknown> = {}) => ({
   projectId: "proj-a", title: "Finding", kind: "bug", severity: "high", impact: "impact", acceptance: "acceptance",
   sourceIdentity: "review/1", rootCauseKey: "root-1", acceptanceKey: "accept-1", occurrenceKey: `occ-${Math.random().toString(36).slice(2)}`,
@@ -441,7 +436,6 @@ PROBES["issue.batch"] = {
   refused: (f) => refused(run(f, "issue.batch", { file: join(f.root, "missing-batch.json"), actor: "project-manager" })),
 };
 
-// easy local / validation / review cohort
 PROBES["run.origin"] = {
   ok: (f) => ok(run(f, "run.origin", {})),
   refused: {
@@ -483,7 +477,46 @@ PROBES["harness.paths"] = {
   refused: (f) => refused(run(f, "harness.paths", {}, { cwd: f.scratch, controlRoot: null })),
 };
 PROBES["doctor"] = {
-  ok: (f) => ok(run(f, "doctor", { target: "dsh" }, { cwd: f.root })),
+  ok: async (f) => {
+    // see packages/commands/src/host-health/dsh.ts — hermetic fake dsh + profile versions so CI's real PATH/home never decides health.
+    const root = join(f.scratch, "doctor-dsh");
+    const binDir = join(root, "bin");
+    const dshHome = join(root, "home");
+    const profileDir = join(dshHome, "profiles", "web");
+    mkdirSync(binDir, { recursive: true });
+    mkdirSync(join(profileDir, "node_modules", "@mstar-harness", "dsh"), { recursive: true });
+    mkdirSync(join(profileDir, "node_modules", "dsh-llm-fallbacks"), { recursive: true });
+    mkdirSync(join(profileDir, "node_modules", "@deepseek-ai", "dsh-mcp-client"), { recursive: true });
+    writeFileSync(join(profileDir, "node_modules", "@deepseek-ai", "dsh-mcp-client", "package.json"), JSON.stringify({ name: "@deepseek-ai/dsh-mcp-client", version: "0.0.0-fixture" }));
+    writeFileSync(join(profileDir, "node_modules", "@mstar-harness", "dsh", "package.json"), JSON.stringify({ name: "@mstar-harness/dsh", version: "0.0.0-fixture" }));
+    writeFileSync(join(profileDir, "node_modules", "dsh-llm-fallbacks", "package.json"), JSON.stringify({ name: "dsh-llm-fallbacks", version: dshFallbacksVersion() }));
+    const binPath = join(binDir, "dsh");
+    writeFileSync(binPath, [
+      "#!/bin/sh",
+      'if [ "$1" = "--version" ]; then exit 0; fi',
+      'if [ "$1" = "--profile" ] && [ "$3" = "--dump-config" ]; then',
+      "  printf '%s\\n' '- id: mstar' \"  name: '@mstar-harness/dsh'\" '- id: fallbacks' '  name: dsh-llm-fallbacks' '- id: mcp' \"  name: '@deepseek-ai/dsh-mcp-client'\" '  serverName: mstar'",
+      "  exit 0",
+      "fi",
+      "exit 1",
+    ].join("\n") + "\n");
+    chmodSync(binPath, 0o755);
+    const nodePath = join(binDir, "node");
+    writeFileSync(nodePath, "#!/bin/sh\nprintf '%s\\n' 'v99.0.0'\n");
+    chmodSync(nodePath, 0o755);
+    const previousPath = process.env.PATH;
+    const previousDshHome = process.env.DSH_HOME;
+    process.env.PATH = binDir;
+    process.env.DSH_HOME = dshHome;
+    try {
+      return await ok(run(f, "doctor", { target: "dsh" }, { cwd: f.root }));
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+      if (previousDshHome === undefined) delete process.env.DSH_HOME;
+      else process.env.DSH_HOME = previousDshHome;
+    }
+  },
   refused: (f) => refused(run(f, "doctor", { target: "omp" }, { cwd: join(f.root, "missing-dir") })),
 };
 PROBES["plugin.validate"] = {
@@ -588,9 +621,6 @@ export function assertOutcomeNavigation(envelope: CommandEnvelope, id: string, k
     }
     return;
   }
-  if (kind === "ok" && typeof cell.ok !== "string") {
-    throw new Error(`${id}.ok: classification expects producer argv but no next[] was published`);
-  }
   const expectedReason = kind === "ok" ? cell.ok : cell.refused;
   if (typeof expectedReason !== "string") throw new Error(`${id}.${kind}: refused/ok cell misconfigured`);
   const navigation = envelope.details?.navigation;
@@ -600,6 +630,6 @@ export function assertOutcomeNavigation(envelope: CommandEnvelope, id: string, k
   const record = navigation as Record<string, unknown>;
   if (record.reason !== expectedReason) throw new Error(`${id}.${kind}: terminal reason ${String(record.reason)} != ${expectedReason}`);
   if (typeof record.detail !== "string" || record.detail.trim() === "") throw new Error(`${id}.${kind}: terminal detail missing`);
-  // Concrete no-argv observation: the recovery registry must not resolve an argv for this outcome.
+  // see packages/commands/src/refusal-recovery.ts (recoveryArgv) — Concrete no-argv observation: the registry must not resolve an argv for this outcome.
   if (recoveryArgv(envelope.code, envelope.details) !== undefined) throw new Error(`${id}.${kind}: terminal reason published although recoveryArgv resolves`);
 }

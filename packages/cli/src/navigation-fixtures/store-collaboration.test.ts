@@ -1,5 +1,6 @@
 /**
  * Store/collaboration (group B) navigation fixture matrix.
+ * see docs/specs/architecture/agent-navigation.md
  *
  * Every GROUP_IDS entry is proved in both ok and refused outcomes through the
  * real CLI entry on a disposable fixture. Emitted next[] is grammar-checked and
@@ -118,7 +119,7 @@ const ADOPTION_DOCUMENT = (at: string) => ({
   },
 });
 
-/** HOME is the engine's collaboration-store root; isolate it for every CLI child. */
+/** see docs/specs/architecture/agent-navigation.md — HOME is the engine's collaboration-store root; isolate it for every CLI child. */
 function withHome<T>(home: string, fn: () => T): T {
   const previous = process.env.HOME;
   process.env.HOME = home;
@@ -174,7 +175,7 @@ type NavigationFixture = Readonly<{
   workflowId: string;
   run(args: readonly string[]): CliResult;
   cleanup(): void;
-  /* The operands a recovery must name for this fixture's own store. */
+  /* see docs/specs/architecture/agent-navigation.md — The operands a recovery must name for this fixture's own store. */
   recoveryFacts(kind?: string): Record<string, string>;
 }>;
 
@@ -189,19 +190,19 @@ function fillHolesFixture(fixture: NavigationFixture): Fixture {
 }
 
 /**
- * The operands a recovery must name for THIS fixture. A local fixture whose
+ * see docs/specs/architecture/agent-navigation.md — The operands a recovery must name for THIS fixture. A local fixture whose
  * binding was deleted still has a live authority, and its id is readable from
  * the store it owns — so the adoption retry names the generation that exists
  * instead of a token.
  */
 function localRecoveryFacts(fixture: Pick<NavigationFixture, "root" | "harness">): Record<string, string> {
-  // A probe may delete the binding, so the generation is read from the binding
+  // see docs/specs/architecture/agent-navigation.md — A probe may delete the binding, so the generation is read from the binding
   // the fixture published at build time — the store it actually owns.
   let id: string | undefined;
   try {
     const binding = JSON.parse(readFileSync(path.join(fixture.harness, "collaboration-binding.json"), "utf8")) as { storeId?: unknown };
     if (typeof binding.storeId === "string" && binding.storeId !== "") id = binding.storeId;
-  } catch { /* a fixture without a published binding names no generation */ }
+  } catch { /* see docs/specs/architecture/agent-navigation.md — a fixture without a published binding names no generation */ }
   return {
     "<harness>": fixture.harness,
     "<path>": fixture.root,
@@ -225,7 +226,7 @@ function proveOutcome(
   options: Readonly<{
     code?: string;
     evidence?: (output: Envelope & { command?: string }) => void;
-    // The corrected operands this fixture can actually produce: a recovery names
+    // see docs/specs/architecture/agent-navigation.md — The corrected operands this fixture can actually produce: a recovery names
     // the state it wants repaired, and only the probe knows the valid document,
     // store generation or destination for that state.
     slots?: Record<string, string> | ((argv: readonly string[]) => Record<string, string>);
@@ -245,7 +246,7 @@ function proveOutcome(
   if (output.next !== undefined) {
     expect(Array.isArray(output.next)).toBe(true);
     expect(output.next.length).toBeGreaterThan(0);
-    // This group's probes build the store the emitted argv names (remote binding,
+    // see docs/specs/architecture/agent-navigation.md — This group's probes build the store the emitted argv names (remote binding,
     // cutover manifest, SDD checkpoint), so the argv runs HERE on its own operands
     // and must reach `ok`; each nested continuation is resolved from the same facts.
     for (const argv of output.next) {
@@ -254,13 +255,13 @@ function proveOutcome(
         expect(typeof token).toBe("string");
         expect(token.length).toBeGreaterThan(0);
       }
-      // Resolve this argv from the fixture's own facts, then run it; a nested
+      // see docs/specs/architecture/agent-navigation.md — Resolve this argv from the fixture's own facts, then run it; a nested
       // continuation is resolved the same way.
       const slots = options.slots;
       const chain = new Map<string, string>();
       const fill = (one: readonly string[]): string[] => fillHoles(one, fillHolesFixture(fixture),
         typeof slots === "function" ? slots(one) : slots, chain);
-      // The RAW argv is what the shared runner sees, so it is what this probe
+      // see docs/specs/architecture/agent-navigation.md — The RAW argv is what the shared runner sees, so it is what this probe
       // records as executed; `run` resolves it from these facts before executing.
       assertContinuationsOk(argv, (one) => envelope(fixture.run(fill(one)).stdout) as {
         status: string; code: string; message?: string; next?: string[][];
@@ -298,7 +299,7 @@ function makeLocalFixture(prefix: string): NavigationFixture {
     planFile: base.planFile,
     workflowId: base.workflowId,
     run: (args) => withHome(home, () => runCli(args, base.root)),
-    // The id is captured while the binding exists, so a probe that deletes it
+    // see docs/specs/architecture/agent-navigation.md — The id is captured while the binding exists, so a probe that deletes it
     // still names the live generation its recovery must adopt.
     recoveryFacts: (() => {
       const facts = localRecoveryFacts(base);
@@ -581,7 +582,7 @@ function makeIssueSyncFixture(prefix: string): NavigationFixture {
 }
 
 /**
- * The document a recovery's `--input` must carry, read from the verb the
+ * see docs/specs/architecture/agent-navigation.md — The document a recovery's `--input` must carry, read from the verb the
  * recovery itself publishes: `observe` takes an observation, `adopt-issue` an
  * adoption, the outbox receipt verbs a receipt, and everything else a bind.
  */
@@ -601,7 +602,7 @@ type RemoteFixture = NavigationFixture & {
   check: Record<string, unknown>;
   remote(args: readonly string[]): CliResult;
   writeJson(name: string, value: unknown): string;
-  /* The operands a recovery for THIS fixture must name to be lawful. */
+  /* see docs/specs/architecture/agent-navigation.md — The operands a recovery for THIS fixture must name to be lawful. */
   recoveryFacts(
     kind?: "bind" | "observe" | "adopt" | "receipt",
     context?: Readonly<{ permit?: SendPermit; operation?: string }>,
@@ -697,7 +698,7 @@ function makeRemoteFixture(prefix: string, options: { publish?: boolean } = {}):
       }
       return result;
     },
-    // A recovery's `--input` names the document THAT repair consumes, so the probe
+    // see docs/specs/architecture/agent-navigation.md — A recovery's `--input` names the document THAT repair consumes, so the probe
     // states which one it is; each is built from this fixture's own real facts.
     recoveryFacts: (kind = "bind", context = {}) => {
       const binding = (() => {
@@ -705,7 +706,7 @@ function makeRemoteFixture(prefix: string, options: { publish?: boolean } = {}):
           return JSON.parse(readFileSync(path.join(harness, "collaboration-binding.json"), "utf8")) as { storeId?: unknown };
         } catch { return {} as { storeId?: unknown }; }
       })();
-      // A refresh is a NEW observation: the stale one is what the refusal reported,
+      // see docs/specs/architecture/agent-navigation.md — A refresh is a NEW observation: the stale one is what the refusal reported,
       // so re-submitting its unchanged `checkedAt` could never clear it.
       const freshCheck = { ...check, checkedAt: new Date().toISOString() };
       const document = ((): unknown => {
@@ -724,7 +725,7 @@ function makeRemoteFixture(prefix: string, options: { publish?: boolean } = {}):
           };
         }
         if (kind === "adopt") return ADOPTION_DOCUMENT(new Date(Date.now() - 10_000).toISOString());
-        // A receipt settles the intent the refusal is about; it never dispatches a
+        // see docs/specs/architecture/agent-navigation.md — A receipt settles the intent the refusal is about; it never dispatches a
         // new one, so the probe's own permit (or a recorded intent) is used.
         const permit = context.permit ?? (context.operation === undefined ? undefined : dispatchIntent(fixture, context.operation));
         if (permit === undefined) return { version: 1 };
@@ -821,9 +822,7 @@ function enqueueAndDispatch(fixture: RemoteFixture, operation: string): SendPerm
   return dispatchIntent(fixture, operation);
 }
 
-// ---------------------------------------------------------------------------
-// Track B command proofs
-// ---------------------------------------------------------------------------
+// see docs/specs/architecture/agent-navigation.md — Track B command proofs
 
 type CommandProof = Readonly<{ id: string; ok: () => void | Promise<void>; refused: () => void | Promise<void> }>;
 
@@ -1430,7 +1429,7 @@ const PROOFS: readonly CommandProof[] = [
     refused: () => {
       const fixture = makeRemoteFixture("nav-remote-bind-ref-");
       try {
-        // A document that does not verify every selected project: its recovery is
+        // see docs/specs/architecture/agent-navigation.md — A document that does not verify every selected project: its recovery is
         // `remote bind` with the corrected document for the checked selector.
         const input = fixture.writeJson("bind", {
           version: 1, selectorCommit: fixture.commit, generation: fixture.generation, checks: [],
@@ -1852,7 +1851,7 @@ const PROOFS: readonly CommandProof[] = [
           "--harness", fixture.harness,
           "--input", input,
         ], "refused", {
-          // The receipt settles THIS intent: its own permit supplies the operands.
+          // see docs/specs/architecture/agent-navigation.md — The receipt settles THIS intent: its own permit supplies the operands.
           slots: (argv) => fixture.recoveryFacts(recoveryDocumentKind(argv), { permit }),
         });
       } finally {
@@ -2015,7 +2014,7 @@ function requiredProbeOutcome(expectedId: string): CommandEnvelope {
   if (lastOutcome === undefined || lastProvenId !== expectedId) {
     throw new Error(`${expectedId}: probe returned without proving its own command outcome`);
   }
-  // The CLI envelope was already parsed and status/navigation-checked above; this adapter only satisfies the shared Probe return type.
+  // see docs/specs/architecture/agent-navigation.md — The CLI envelope was already parsed and status/navigation-checked above; this adapter only satisfies the shared Probe return type.
   return lastOutcome as unknown as CommandEnvelope;
 }
 

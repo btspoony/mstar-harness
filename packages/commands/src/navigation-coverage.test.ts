@@ -102,8 +102,7 @@ describe("withNavigation policy", () => {
     expect(unresolved.details?.next).toBeUndefined();
     expect(statusRead({ cwd: root, harness: "" }, ["mstar", "status", "validate"])).toBeUndefined();
 
-    // The defect this policy replaces: a continuation builder that mapped an
-    // unresolved root to [] must never return next: [].
+    // see packages/commands/src/families/navigation.ts (withNavigation) — a continuation builder must never publish next: [].
     expect(() => withNavigation(okEnvelope(), { next: [] }, { cwd: root })).toThrow(/at least one argv/);
   });
 

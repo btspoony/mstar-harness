@@ -2,9 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { recoveryAction, recoveryArgv, renderRecovery } from "../src/refusal-recovery.js";
 
 /**
- * The seven cells whose retry provably lands on the refusal that published it.
- * Each publishes ONE typed terminal action and no argv, so no operator is taught
- * to repeat an invalid command. The guidance names the fact that must change.
+ * see packages/commands/src/refusal-recovery.ts (terminal) — the converted cells publish
+ * ONE typed terminal action and no argv, so no operator is taught to repeat an invalid command.
  */
 const CONVERTED = [
   {

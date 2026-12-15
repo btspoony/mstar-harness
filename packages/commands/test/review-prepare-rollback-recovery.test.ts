@@ -20,7 +20,7 @@ describe("review prepare rollback-incomplete producer (navigation F-003)", () =>
       ["git", "-C", "/repo", "worktree", "remove", "/repo/wt"],
       ["mstar", "review", "prepare", "--path", "/repo/wt", "--commit", "abc123"],
     ]);
-    // Every published argv must be an executable command, not a sentence.
+    // see packages/commands/src/refusal-recovery.ts (review.prepare-recover) — every published argv must be an executable command, not a sentence.
     for (const argv of envelope.next ?? []) expect(argv[0]).not.toBe("<");
   });
 });
