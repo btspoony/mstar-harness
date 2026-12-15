@@ -272,6 +272,10 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     argv: [["mstar", "store", "collaboration", "adopt", "--harness", "<abs>", "--expect-store", "<store-id>"]],
     prose: "Adopt the published collaboration authority binding with the absolute harness and published store id, then rerun the refused command.",
   }),
+  "remote.adopt-issue": () => ({
+    argv: [["mstar", "store", "collaboration", "remote", "adopt-issue", "--project", "<project-id>", "--issue", "<provider-issue-id>", "--operation", "<operation-id>", "--input", "<input>", "--harness", "<harness>"]],
+    prose: "Adopt the provider issue through its recorded intent, then rerun the refused command.",
+  }),
   "remote.retry-verb": ({ details }) => {
     // The refusal names the verb it refused; the corrected input is resubmitted
     // with the SAME verb and only the operands that verb's own CLI grammar
@@ -338,10 +342,38 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     };
   },
   "remote.observe-dispatch": ({ details }) => {
-    // see packages/engine/src/domains/collaboration/collaboration-remote.ts — a REVIEWED
-    // resolution's dispatch evidence is a fork document, so that step carries --input; an
-    // ordinary intent is admitted by the base re-check alone, and passing a document there
-    // would refuse again. The refusal's own `input` fact decides which shape to publish.
+    // Only a cause a dispatch can LAWFULLY retry gets observe + dispatch argv. Every other
+    // remote.dispatch-refused cause names a settled, abandoned, confirmed, conflicted,
+    // reserved, batched or non-dispatch verb state, where the same argv would refuse
+    // identically forever — a self-loop. Those publish a typed terminal action instead.
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (noSettledClaim, abandonRemoteIntent, settleRemoteReceipt)
+    const cause = typeof details?.reason === "string" ? details.reason : undefined;
+    const state = typeof details?.state === "string" ? details.state : undefined;
+    // see packages/commands/src/families/store-remote-outbox.ts (refused) — only a dispatch
+    // verb's refusal can be retried by observe+dispatch; a receipt, reconcile, abandon or
+    // migrate refusal names a verb whose own state cannot be repaired by dispatching again.
+    const verb = typeof details?.refused_verb === "string" ? details.refused_verb : undefined;
+    const nonDispatchVerb = verb !== undefined && verb !== "outbox-dispatch";
+    const terminalReasons: Record<string, string> = {
+      "reservation-absent": "remote-reservation-absent",
+      "reservation-declined": "remote-reservation-declined",
+      "reservation-confirmed": "remote-reservation-confirmed",
+      "batch-item": "remote-batch-item",
+    };
+    const settled = details?.settled_no_change === true;
+    const terminal = settled
+      ? "remote-settled-no-change"
+      : (cause !== undefined ? terminalReasons[cause] : undefined)
+        ?? (state !== undefined ? `remote-intent-${state}` : undefined)
+        ?? (nonDispatchVerb ? `remote-verb-${verb}` : undefined);
+    if (terminal !== undefined) {
+      return {
+        action: { kind: "terminal", reason: terminal },
+        prose: settled
+          ? "This intent holds a settled no-change claim: the authority already carried the write, nothing was sent, and no dispatch, receipt, reconciliation, resolution or abandonment applies. A new write needs a new operation id."
+          : "This refusal names an intent state a dispatch cannot repair; inspect or settle it under its recorded state before issuing a new write.",
+      };
+    }
     // The intent's OWN resolution nature decides this, never the invocation operand: a
     // reviewed-resolution intent dispatched without --input refuses with only operationId,
     // and an ordinary intent that was handed a stray --input refuses too.
@@ -361,10 +393,6 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
         : "Observe the selector, then dispatch the recorded outbox intent.",
     };
   },
-  "remote.adopt-issue": () => ({
-    argv: [["mstar", "store", "collaboration", "remote", "adopt-issue", "--project", "<project-id>", "--issue", "<provider-issue-id>", "--operation", "<operation-id>", "--input", "<input>", "--harness", "<harness>"]],
-    prose: "Adopt the provider issue through its recorded intent, then rerun the refused command.",
-  }),
   "remote.outbox-receipt": () => ({
     argv: [["mstar", "store", "collaboration", "remote", "outbox-receipt", "--input", "<input>", "--harness", "<harness>"]],
     prose: "Record the outbox receipt that resolves the operation conflict, then rerun the refused command.",

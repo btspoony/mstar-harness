@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { refusalEnvelope } from "../src/envelope.js";
-import { recoveryAction, recoveryArgv, recoveryNext, renderRecovery } from "../src/refusal-recovery.js";
+import { recoveryAction, recoveryActionForStep, recoveryArgv, recoveryArgvForStep, recoveryNext, renderRecovery } from "../src/refusal-recovery.js";
 
 /** see docs/specs/architecture/agent-navigation.md — Operator-visible recovery text and argv must never carry fixture identity. */
 describe("recovery operator text (QC waves)", () => {
@@ -106,6 +106,40 @@ describe("launch-directory refusal renders from the registry in the shipped enve
     expect(envelope.details?.launch_directory).toBe(true);
     expect(envelope.details?.recovery).toContain("mstar mcp --workspace");
     expect((envelope.next ?? []).map((one) => one.join(" ")).join(" | ")).toContain("mstar mcp --workspace");
+  });
+});
+
+describe("non-repairable dispatch causes publish a typed terminal recovery (QC2 F-07)", () => {
+  // A remote.dispatch-refused cause a dispatch cannot lawfully retry must never publish
+  // observe + outbox-dispatch: that argv would refuse identically forever. Each cause below
+  // is a real fact set the engine publishes.
+  // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
+  const cases: ReadonlyArray<readonly [string, Record<string, unknown>, string]> = [
+    ["a settled no-change claim", { operationId: "op-1", settled_no_change: true, refused_verb: "outbox-dispatch" }, "remote-settled-no-change"],
+    ["an abandoned intent", { operationId: "op-2", state: "abandoned", refused_verb: "outbox-abandon" }, "remote-intent-abandoned"],
+    ["a confirmed intent", { operationId: "op-3", state: "confirmed", refused_verb: "outbox-abandon" }, "remote-intent-confirmed"],
+    ["a conflicted intent", { operationId: "op-4", state: "conflict", refused_verb: "outbox-abandon" }, "remote-intent-conflict"],
+    ["a batch item", { operationId: "op-5", reason: "batch-item", batchId: "b-1", refused_verb: "outbox-dispatch" }, "remote-batch-item"],
+    ["an absent reservation", { operationId: "op-6", reason: "reservation-absent", refused_verb: "outbox-dispatch" }, "remote-reservation-absent"],
+    ["a declined reservation", { operationId: "op-7", reason: "reservation-declined", refused_verb: "outbox-dispatch" }, "remote-reservation-declined"],
+    ["a confirmed reservation", { operationId: "op-8", reason: "reservation-confirmed", refused_verb: "outbox-dispatch" }, "remote-reservation-confirmed"],
+    ["a receipt on a never-dispatched intent", { operationId: "op-9", refused_verb: "outbox-receipt" }, "remote-verb-outbox-receipt"],
+    ["a reconciliation", { operationId: "op-10", refused_verb: "outbox-reconcile" }, "remote-verb-outbox-reconcile"],
+  ];
+
+  for (const [label, details, reason] of cases) {
+    test(`${label}: typed terminal, no argv, no self-loop`, () => {
+      expect(recoveryActionForStep({ intent: "remote.observe-dispatch" }, details)).toMatchObject({ kind: "terminal", reason });
+      expect(recoveryArgvForStep({ intent: "remote.observe-dispatch" }, details)).toBeUndefined();
+    });
+  }
+
+  test("a genuinely dispatchable cause still publishes observe + dispatch", () => {
+    // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch) — the counterpart
+    // case: a base-recheck rejection is repaired by the documented sequence.
+    const details = { operationId: "op-ok", refused_verb: "outbox-dispatch", harness: "/abs/.mstar" };
+    const argv = recoveryArgvForStep({ intent: "remote.observe-dispatch" }, details);
+    expect(argv?.map((one) => one[4])).toEqual(["observe", "outbox-dispatch"]);
   });
 });
 
