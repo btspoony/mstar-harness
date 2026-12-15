@@ -337,13 +337,26 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
       prose: "Correct the document or the verified remote scope, then resubmit the bind.",
     };
   },
-  "remote.observe-dispatch": () => ({
-    argv: [
-      ["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", "<harness>"],
-      ["mstar", "store", "collaboration", "remote", "outbox-dispatch", "--operation", "<operation-id>", "--harness", "<harness>"],
-    ],
-    prose: "Observe the selector, then dispatch the recorded outbox intent.",
-  }),
+  "remote.observe-dispatch": ({ details }) => {
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts — a REVIEWED
+    // resolution's dispatch evidence is a fork document, so that step carries --input; an
+    // ordinary intent is admitted by the base re-check alone, and passing a document there
+    // would refuse again. The refusal's own `input` fact decides which shape to publish.
+    const reviewed = typeof details?.input === "string" && details.input !== "" && details.input !== "<input>";
+    const dispatch = ["mstar", "store", "collaboration", "remote", "outbox-dispatch",
+      "--operation", text(details?.operation, "<operation-id>")];
+    if (reviewed) dispatch.push("--input", "<input>");
+    dispatch.push("--harness", text(details?.harness, "<harness>"));
+    return {
+      argv: [
+        ["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", text(details?.harness, "<harness>")],
+        dispatch,
+      ],
+      prose: reviewed
+        ? "Observe the selector, then dispatch the recorded outbox intent with its reviewed-resolution document."
+        : "Observe the selector, then dispatch the recorded outbox intent.",
+    };
+  },
   "remote.adopt-issue": () => ({
     argv: [["mstar", "store", "collaboration", "remote", "adopt-issue", "--project", "<project-id>", "--issue", "<provider-issue-id>", "--operation", "<operation-id>", "--input", "<input>", "--harness", "<harness>"]],
     prose: "Adopt the provider issue through its recorded intent, then rerun the refused command.",

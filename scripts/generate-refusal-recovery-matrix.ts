@@ -302,6 +302,12 @@ export type Observation = Readonly<{
   cleared: (env?: Record<string, string>) => boolean | Promise<boolean>;
   /** see docs/specs/architecture/agent-navigation.md — Identity a published step runs under, when the repair addresses the caller. */
   env?: Record<string, string>;
+  /**
+   * One `<input>` document per published step, for a recipe whose steps take different
+   * documents (observe reads an observation; dispatch reads a reviewed-resolution fork).
+   * see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
+   */
+  inputs?: readonly string[];
 }>;
 
 export type Driver = (state: Fixture) => Promise<Observation>;
@@ -1213,8 +1219,10 @@ export async function runRow(code: string, producingState: string): Promise<Matr
         detail: "the registered step published no argv" };
     }
     const executed: string[] = [];
-    for (const command of argv) {
-      const filled = fill(command, observed.facts);
+    for (const [stepIndex, command] of argv.entries()) {
+      const stepInput = observed.inputs?.[stepIndex];
+      const facts = stepInput === undefined ? observed.facts : { ...observed.facts, "<input>": stepInput };
+      const filled = fill(command, facts);
       executed.push(filled.join(" "));
       if (filled[0] !== "mstar") {
         execFileSync(filled[0]!, filled.slice(1), { cwd: state.root, encoding: "utf8", env: cliEnv(), stdio: ["ignore", "pipe", "pipe"] });

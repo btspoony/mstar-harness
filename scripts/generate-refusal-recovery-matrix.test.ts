@@ -52,7 +52,9 @@ describe("the refusal recovery matrix", () => {
   test("a reviewed-resolution outbox-dispatch recovery carries --input and executes", async () => {
     const proof = await runReviewedResolutionDispatchRecoveryProof();
     expect(proof.carrier).toMatchObject({ status: "refused", code: "remote.dispatch-refused" });
-    expect(proof.recoveryArgv.slice(0, 5)).toEqual(["mstar", "store", "collaboration", "remote", "outbox-dispatch"]);
+    // The lawful sequence is observe -> outbox-dispatch, and BOTH carry --input.
+    // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
+    expect(proof.recoveryArgv.slice(0, 5)).toEqual(["mstar", "store", "collaboration", "remote", "observe"]);
     expect(proof.recoveryArgv).toContain("--input");
     // The product carries the placeholder; the executed command carried the real file
     // and still reached ok, which is the proof the placeholder is substitutable.
