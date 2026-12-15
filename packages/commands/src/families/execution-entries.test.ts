@@ -6,7 +6,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { executeCommand } from "../definitions.js";
+import { executeCommand, getCommandDefinitions } from "../definitions.js";
+import { assertClassifiedEnvelope, assertFamilyInventory, assertWrapperOutcome } from "./navigation-family.test-support.js";
 import { executeWorkflow } from "./workflow.impl.js";
 import { executePlan } from "./plan.js";
 import { planFrontMatter } from "../../../engine/src/plan-frontmatter.test-support.js";
@@ -1340,5 +1341,23 @@ describe("the coordinator-only entries claim no leaf route", () => {
     for (const id of ["plan.status", "workflow.status"]) {
       expect(isCoordinatorSeatCommand(id)).toBe(false);
     }
+  });
+});
+
+describe("execution cohort navigation inventory", () => {
+  test("worktree, iteration and workflow-note outcomes have explicit wrapped classifications", () => {
+    const ids = getCommandDefinitions()
+      .filter((definition) => definition.cli.path[0] === "worktree" || definition.cli.path[0] === "iteration" || definition.id === "workflow-note.append")
+      .map((definition) => definition.id);
+    assertFamilyInventory(ids);
+    for (const id of ids) assertWrapperOutcome(id);
+  });
+
+  test("workflow.status ok carries classified navigation", async () => {
+    const world = await fixture();
+    await runPlan(world);
+    const result = await executeCommand("workflow.status", { workflow: PLAN, harness: world.harness }, { ...context(), cwd: world.base });
+    expect(["ok", "refused"]).toContain(result.status);
+    assertClassifiedEnvelope(result);
   });
 });

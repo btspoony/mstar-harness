@@ -3011,9 +3011,21 @@ describe("process command family", () => {
     expect(result).toMatchObject({ status: "refused", code: "prreview.setup.rollback-incomplete", exitCode: 1 });
     expect(result.message).toContain("was retained because it has uncommitted changes");
     expect(result.message).toContain("scratch.txt");
-    expect(result.message).toContain("Preserve the retained review work first, then remove the checkout and rerun the review setup.");
-    expect(result.message).toContain("stash push --include-untracked -m review-setup-rollback");
     expect(result.message).toContain("mstar review prepare --path");
+    // see packages/commands/src/families/process.ts (failure) - the live registry arm
+    // publishes the same executable sequence as next[], not prose alone.
+    if (result.status === "refused") {
+      expect(String(result.details?.recovery)).toContain("Preserve the retained review work first");
+      const [stash, remove, retry] = result.next ?? [];
+      expect(stash).toEqual(["git", "-C", target, "stash", "push", "--include-untracked", "-m", "review-setup-rollback"]);
+      // The producer canonicalizes the repository path the registry renders.
+      expect(remove?.[0]).toBe("git");
+      expect(remove?.[1]).toBe("-C");
+      expect(remove?.[2]).toEndWith("/repo");
+      expect(remove?.slice(3, 5)).toEqual(["worktree", "remove"]);
+      expect(remove?.[5]).toBe(target);
+      expect(retry).toEqual(["mstar", "review", "prepare", "--path", target, "--commit", commit]);
+    }
     expect(existsSync(target)).toBe(true);
     expect(git(["status", "--porcelain"], target)).toContain("scratch.txt");
     expect(calls.some((argv) => argv.includes("prune"))).toBe(false);

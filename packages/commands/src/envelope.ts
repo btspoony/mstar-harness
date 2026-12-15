@@ -142,6 +142,12 @@ export function refusalMessageBody(message: string, helpRoute: string, recovery?
   return message.endsWith(suffix) ? message.slice(0, -suffix.length) : message;
 }
 
+/** Drop the retired `details.next` key while keeping every other detail key. */
+export function withoutRetiredDetails(details: Record<string, unknown> | undefined): Record<string, unknown> {
+  const { next: _retiredNext, ...rest } = details ?? {};
+  return rest;
+}
+
 /** Build the shared refusal shape without rewriting engine-authored messages. */
 export function refusalEnvelope(input: RefusalInput): CommandEnvelope<never> {
   const helpRoute = input.helpRoute ?? `mstar ${input.command.replaceAll(".", " ")} --help`;
@@ -157,7 +163,7 @@ export function refusalEnvelope(input: RefusalInput): CommandEnvelope<never> {
       : undefined);
   const { diagnostics, details, rejected, next: inputNext } = input;
   const next: string[][] | undefined = inputNext?.map((one) => [...one]);
-  const { next: _retiredNext, ...detailFields } = details ?? {};
+  const detailFields = withoutRetiredDetails(details);
   const summary = input.status === "usage" && diagnostics !== undefined && diagnostics.length > 1
     ? diagnosticSummary(diagnostics)
     : undefined;

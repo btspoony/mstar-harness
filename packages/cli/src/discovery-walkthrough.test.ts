@@ -27,7 +27,14 @@ import path from "node:path";
 // every navigation suite; the scenarios below are unchanged by the move.
 import {
   cleanupFixture, envelope, fillHoles, fixtureStore, readTokens, registerFixtureWorkflow, runCli, sessionRef,
-} from "./fixture-navigation.test-support.js";
+} from "../test/support/fixture-navigation.js";
+import { getCommandDefinitions } from "@mstar-harness/commands";
+import { validateCommandOutcome } from "./mcp/outcome.js";
+import { PROBES as CORE_PROBES } from "../test/support/fixture-matrix.js";
+import "./navigation-fixtures/core.test.js";
+import { GROUP_IDS as ITERATION_WORKFLOW_IDS } from "./navigation-fixtures/iteration-workflow.test.js";
+import { GROUP_IDS as STORE_COLLABORATION_IDS } from "./navigation-fixtures/store-collaboration.test.js";
+import { GROUP_IDS as SDD_REVIEW_PROCESS_IDS } from "./navigation-fixtures/sdd-review-process.test.js";
 
 const WORKFLOW_ID = "p-walk";
 
@@ -175,6 +182,78 @@ describe("#324 fixture discovery walkthrough", () => {
         "coordination.plan-not-found",
         "coordination.invalid-transition",
       ]);
+    } finally {
+      cleanupFixture(fixture);
+    }
+  }, 60000);
+
+
+  test("the committed fixture inventory partitions every live command exactly once", () => {
+    const live = getCommandDefinitions().map((definition) => definition.id).sort();
+    const groups = [
+      ...Object.keys(CORE_PROBES),
+      ...ITERATION_WORKFLOW_IDS,
+      ...STORE_COLLABORATION_IDS,
+      ...SDD_REVIEW_PROCESS_IDS,
+    ];
+    expect(groups.length).toBe(live.length);
+    expect([...new Set(groups)].sort()).toEqual(live);
+  });
+
+  test("review prepare publishes and executes the state-derived review budget continuation", () => {
+    const fixture = fixtureStore("mstar-review-prepare-next-");
+    try {
+      const prepared = envelope(runCli(["review", "prepare", "--diff"], fixture.root).stdout);
+      expect(prepared).toMatchObject({ status: "ok", code: "review.prepare.ok" });
+      expect(prepared.next?.[0]).toEqual(["mstar", "review", "budget"]);
+      const filled = fillHoles(prepared.next![0]!, fixture);
+      const budget = envelope(runCli(filled, fixture.root).stdout);
+      expect(budget.status).toBe("ok");
+    } finally {
+      cleanupFixture(fixture);
+    }
+  }, 60000);
+
+  test("a lazy CLI family attaches classified navigation to ok and refused outcomes", () => {
+    const fixture = fixtureStore("mstar-lazy-navigation-");
+    try {
+      const ok = envelope(runCli(["issue", "list"], fixture.root).stdout);
+      expect(ok).toMatchObject({ status: "ok", code: "issue.list.ok" });
+      expect(ok.next).toBeUndefined();
+      expect(ok.details?.navigation).toMatchObject({ reason: "caller-decides", detail: expect.any(String) });
+      expect(ok.details).not.toHaveProperty("next");
+
+      const refused = envelope(runCli(["issue", "show", "--id", "I-999999"], fixture.root).stdout);
+      expect(refused).toMatchObject({ status: "refused", code: "issue.not-found" });
+      expect(refused.next).toBeUndefined();
+      expect(refused.details?.navigation).toMatchObject({ reason: "caller-decides", detail: expect.any(String) });
+      expect(refused.details).not.toHaveProperty("next");
+    } finally {
+      cleanupFixture(fixture);
+    }
+  }, 60000);
+
+  test("validateCommandOutcome preserves top-level navigation and strips retired details.next", () => {
+    const fixture = fixtureStore("mstar-324-parity-");
+    try {
+      registerFixtureWorkflow(fixture, "walk-holder");
+      const blockedClose = envelope(runCli([
+        "workflow", "close", "--workflow", WORKFLOW_ID, "--session-id", "walk-holder",
+        "--operation", "op-close-parity", "--harness", fixture.harness,
+      ], fixture.root).stdout);
+      expect(blockedClose).toMatchObject({ status: "refused", code: "coordination.invalid-transition" });
+      const definition = getCommandDefinitions().find(({ id }) => id === "workflow.close");
+      if (definition === undefined) throw new Error("missing workflow.close definition");
+      const next = [["mstar", "plan", "status", "--workflow", WORKFLOW_ID, "--plan", WORKFLOW_ID]];
+      const projected = validateCommandOutcome(definition, {
+        ...blockedClose,
+        next,
+        details: { ...blockedClose.details, next: [["mstar", "status", "validate"]] },
+      });
+      expect(projected.next).toEqual(next);
+      expect(projected.next!.length).toBeGreaterThan(0);
+      expect(projected.details).not.toHaveProperty("next");
+      expect(projected.code).toBe(blockedClose.code);
     } finally {
       cleanupFixture(fixture);
     }

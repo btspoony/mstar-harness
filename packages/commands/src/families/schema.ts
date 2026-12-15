@@ -4,7 +4,8 @@ import type { IssuePayloadName, IssuePayloadSpec, PayloadFieldSchema } from "@ms
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { isCliOnlyCommand } from "../cli-only.js";
-import type { CommandDefinition, CommandEffect, CommandEnvelope, CommandRequirement } from "../types.js";
+import { withNavigation, type NavigationScope } from "./navigation.js";
+import type { CommandDefinition, CommandEffect, CommandEnvelope, CommandRequirement, InvocationContext } from "../types.js";
 
 export type PayloadSchemaField = { name: string } & PayloadFieldSchema;
 export type PayloadSchemaQuery = {
@@ -55,15 +56,25 @@ export class CommandSchemaSelectionError extends RangeError {
     this.selectorKeys = selectorKeys;
   }
 }
-export function failure(id: string, error: CommandSchemaSelectionError): CommandEnvelope<never> {
-  return refusalEnvelope({
+export function failure(id: string, error: CommandSchemaSelectionError, scope: NavigationScope): CommandEnvelope<never> {
+  return withNavigation(refusalEnvelope({
     command: id,
     status: "usage",
     code: "command.invalid-input",
     exitCode: 2,
     message: error.message,
     details: { selectors: error.selectorKeys },
-  });
+  }), {
+    terminal: { reason: "usage-correction", detail: "correct the schema selector to exactly one of command, family, or type" },
+  }, scope);
+}
+
+function schemaScope(context: InvocationContext): NavigationScope {
+  return {
+    cwd: context.cwd,
+    sessionId: context.sessionId,
+    sessionIdSource: context.sessionIdSource,
+  };
 }
 
 export type CommandSchemaSelector = Readonly<{
@@ -326,14 +337,19 @@ export function getSchemaCommandDefinitions(
       { name: "command", ownership: "caller", route: "mcp", help: "canonical command id field" },
       { name: "family", ownership: "caller", route: "mcp", help: "family name field" },
     ],
-    async execute(input) {
+    async execute(input, context) {
+      const scope = schemaScope(context);
       try {
         const selection = selectCommandSchema(input, definitions);
         const data = selection.kind === "payload" ? selection.schema : selection;
-        return { version: 1, command: id, status: "ok", code: "schema.ok", exitCode: 0, data };
+        return withNavigation(
+          { version: 1, command: id, status: "ok", code: "schema.ok", exitCode: 0, data },
+          { terminal: { reason: "caller-decides", detail: "schema discovery is diagnostic; choose the next command from the contract you read" } },
+          scope,
+        );
       } catch (error) {
         if (!(error instanceof CommandSchemaSelectionError)) throw error;
-        return failure(id, error);
+        return failure(id, error, scope);
       }
     },
   };

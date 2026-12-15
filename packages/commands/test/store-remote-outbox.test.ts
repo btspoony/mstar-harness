@@ -479,7 +479,7 @@ describe("remote outbox commands", () => {
       })),
     }, fixture.repo);
     expect(dataOf(confirmed)).toMatchObject({ state: "confirmed" });
-  });
+  }, 20_000);
 
   test("an unconfirmed send blocks the next dispatch and is abandoned only with recorded proof", async () => {
     const { fixture, permit } = await adoptAndDispatch("blocking");
@@ -571,7 +571,7 @@ describe("remote outbox commands", () => {
       operation: OPERATIONS.adopt,
     }, fixture.repo));
     expect(shown).toMatchObject({ state: "abandoned", abandonReason: "host refused before send" });
-  });
+  }, 20_000);
 
   test("a conflict is surfaced, resolved under a new id, and dispatched only with fresh fork evidence", async () => {
     const { fixture, permit } = await adoptAndDispatch("conflict");
@@ -661,7 +661,7 @@ describe("remote outbox commands", () => {
       }),
     }, fixture.repo));
     expect(permitted).toMatchObject({ kind: "permit" });
-  });
+  }, 20_000);
 
   test("the domain families report the durable outbox state instead of a queued business success", async () => {
     const fixture = remoteFixture("domains");

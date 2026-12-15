@@ -16,7 +16,7 @@ import { executePlan } from "./plan.js";
 import { withLeafSeat } from "../identity-supplies.js";
 import { committedRegistrationReceipt, executeWorkflow, workflowRefusalNext } from "./workflow.impl.js";
 import type { WorkflowInput } from "./workflow.js";
-import { scopedNext, statusRead, type NavigationScope } from "./navigation.js";
+import { scopedNext, withNavigation, type NavigationOutcome, type NavigationScope } from "./navigation.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
 function errorCodeOf(error: unknown): string | undefined {
@@ -169,22 +169,24 @@ function coordinationOf(workflow: Workflows[number], planId: string): Record<str
 }
 
 /** The repair each close-check violation code names; one argv per distinct cause. see packages/engine/src/domains/workflow/iteration.ts */
-function closeCheckNext(codes: readonly string[], workflow: string, scope: NavigationScope): string[][] | undefined {
-  const close = codes.includes("PHASE6_ROOT_ENTRY_PRESENT") || codes.includes("PHASE6_NOT_TERMINAL");
-  const lease = codes.includes("PHASE6_DANGLING_LEASE");
-  const plan = codes.includes("PHASE6_PLAN_ROW_NOT_DONE");
-  const invalid = codes.includes("PHASE6_INVALID_ROOT") || codes.includes("PHASE6_INVALID_SNAPSHOT");
-  if (!close && !lease && !plan && !invalid) return undefined;
-  return scopedNext([
-    lease || invalid
-      ? ["mstar", "status", "validate"]
-      : close
-        ? ["mstar", "workflow", "close", "--workflow", workflow, "--reason", "<text>"]
-        : ["mstar", "plan", "status", "--workflow", workflow, "--plan", "<plan-id>"],
-    ...(lease ? [["mstar", "workflow", "resume", "--workflow", workflow, "--recover", "--prior-session", "<holder>", "--reason", "<text>", "--attestation", "<absolute-json>", "--operation", "<id>"]] : []),
-    ...(close && (lease || invalid) ? [["mstar", "workflow", "close", "--workflow", workflow, "--reason", "<text>"]] : []),
-    ...(plan && (lease || invalid || close) ? [["mstar", "plan", "status", "--workflow", workflow, "--plan", "<plan-id>"]] : []),
-  ], scope);
+function closeCheckNext(codes: readonly string[], workflow: string): string[][] | undefined {
+  const steps: string[][] = [];
+  const add = (argv: string[]): void => {
+    if (!steps.some((seen) => seen.join(" ") === argv.join(" "))) steps.push(argv);
+  };
+  for (const code of codes) {
+    if (code === "PHASE6_ROOT_ENTRY_PRESENT" || code === "PHASE6_NOT_TERMINAL") {
+      add(["mstar", "workflow", "close", "--workflow", workflow, "--reason", "<text>"]);
+    } else if (code === "PHASE6_DANGLING_LEASE") {
+      add(["mstar", "status", "validate"]);
+      add(["mstar", "workflow", "resume", "--workflow", workflow, "--recover", "--prior-session", "<holder>", "--reason", "<text>", "--attestation", "<absolute-json>", "--operation", "<id>"]);
+    } else if (code === "PHASE6_PLAN_ROW_NOT_DONE") {
+      add(["mstar", "plan", "status", "--workflow", workflow, "--plan", "<plan-id>"]);
+    } else if (code === "PHASE6_INVALID_ROOT" || code === "PHASE6_INVALID_SNAPSHOT") {
+      add(["mstar", "status", "validate"]);
+    }
+  }
+  return steps.length === 0 ? undefined : steps;
 }
 
 /**
@@ -216,7 +218,8 @@ async function closeCheckVerdict(
     ...(entry.fix === undefined ? {} : { recovery: entry.fix }),
   }));
   const codes = [...new Set(violations.map((entry) => entry.code))];
-  return refusalEnvelope({
+  const next = closeCheckNext(codes, workflow);
+  return withNavigation(refusalEnvelope({
     command: id,
     status: "refused",
     code: "workflow.close-check-failed",
@@ -224,8 +227,9 @@ async function closeCheckVerdict(
     message: `post-merge close check failed for workflow ${workflow}: ${codes.join(", ")}`,
     recovery: "Resolve every listed violation, then rerun mstar workflow status --workflow <workflow-id> --close-check.",
     details: { workflow_id: workflow, violations },
-    next: closeCheckNext(codes, workflow, scope),
-  });
+  }), next === undefined
+    ? { terminal: { reason: "external-action-required", detail: "resolve the listed close-check violations; no single local argv repairs every violation" } }
+    : { next }, scope);
 }
 
 /** The terminal identity row an unregistered lifecycle still publishes in one authority read. see packages/engine/src/domains/workflow/execution-store.ts */
@@ -251,13 +255,15 @@ function declaredScalars(file: string): Map<string, string> {
 }
 
 /** The lawful next step after a recorded completion: the terminal close is separate. see packages/engine/src/domains/workflow/workflow.ts */
-function closeNext(workflowId: string | undefined, scope: NavigationScope, integration = false): string[][] {
+function closeNext(workflowId: string | undefined, integration = false): NavigationOutcome {
   const workflow = workflowId ?? "<workflow-id>";
-  return scopedNext([
-    ["mstar", "workflow", "close", "--workflow", workflow, "--reason", "<text>"],
-    ...(integration ? [["mstar", "plan", "done", "--workflow", workflow, "--plan", "<plan-id>", "--file", "<absolute-evidence.json>",
-      "--delivery-base-sha", "<delivery-base-sha>", "--delivery-result-sha", "<delivery-result-sha>", "--delivery-layer-ref", "<delivery-layer-ref>"]] : []),
-  ], scope) ?? [];
+  return {
+    next: [
+      ["mstar", "workflow", "close", "--workflow", workflow, "--reason", "<text>"],
+      ...(integration ? [["mstar", "plan", "done", "--workflow", workflow, "--plan", "<plan-id>", "--file", "<absolute-evidence.json>",
+        "--delivery-base-sha", "<delivery-base-sha>", "--delivery-result-sha", "<delivery-result-sha>", "--delivery-layer-ref", "<delivery-layer-ref>"]] : []),
+    ],
+  };
 }
 
 function planStatusNext(workflowId: string, planId: string, status: unknown, integration = false): string[][] {
@@ -837,7 +843,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
                 const recorded = replay.coordination.completion ?? null;
                 const findings = (replay.plan.metadata as { completion_findings?: unknown } | undefined)?.completion_findings ?? replay.coordination.progress ?? null;
                 const authorizedReplay = input.sessionRef !== undefined || input.operation !== undefined;
-                return ok(id, {
+                return withNavigation(ok(id, {
                   workflowId: replay.workflowId,
                   planId: input.plan,
                   status: "completed",
@@ -861,7 +867,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
                     delivery: { complete: true, terminal: true, unknown: false, recorded: recorded !== null, source: "terminal close receipt" },
                   },
                   recorded: { completion: recorded, findings, progress: replay.coordination.progress ?? null },
-                }, closeNext(replay.workflowId, scopeOf(context, input.harness)));
+                }), closeNext(replay.workflowId), scopeOf(context, input.harness));
               }
             }
           }
@@ -909,13 +915,13 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         });
         const resolved = resolveProcessHarnessDir(context.cwd, input.harness);
         if (resolved === null) {
-          return ok(id, { ...withoutTokens(receiptData) as Record<string, unknown>, completion: completion({ complete: null, terminal: null, unknown: true, reason: "no control harness resolved, so the terminal receipt is unread" }) }, closeNext(workflowId, scopeOf(context, input.harness), receiptData !== undefined && "data" in receiptData && typeof receiptData.data === "object" && receiptData.data !== null && "deliveryRoute" in receiptData.data && receiptData.data.deliveryRoute === "integration"));
+          return withNavigation(ok(id, { ...withoutTokens(receiptData) as Record<string, unknown>, completion: completion({ complete: null, terminal: null, unknown: true, reason: "no control harness resolved, so the terminal receipt is unread" }) }), closeNext(workflowId, receiptData !== undefined && "data" in receiptData && typeof receiptData.data === "object" && receiptData.data !== null && "deliveryRoute" in receiptData.data && receiptData.data.deliveryRoute === "integration"), scopeOf(context, input.harness));
         }
         try {
           const state = (await readExecutionState({ harnessDir: resolved })).data;
           const active = workflowId === undefined ? undefined : state.workflows.find((entry) => entry.state.id === workflowId)?.state;
           const terminal = workflowId === undefined ? undefined : terminalOf(state, workflowId);
-          return ok(id, {
+          return withNavigation(ok(id, {
             ...withoutTokens(receiptData) as Record<string, unknown>,
             completion: completion({
               complete: terminal?.status === "completed",
@@ -925,15 +931,15 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
               status: terminal?.status ?? active?.status ?? null,
               note: "delivery completion is the workflow's terminal close receipt; plan done never closes and never merges",
             }),
-          }, closeNext(workflowId, scopeOf(context, input.harness), receiptData !== undefined && "data" in receiptData && typeof receiptData.data === "object" && receiptData.data !== null && "deliveryRoute" in receiptData.data && receiptData.data.deliveryRoute === "integration"));
+          }), closeNext(workflowId, receiptData !== undefined && "data" in receiptData && typeof receiptData.data === "object" && receiptData.data !== null && "deliveryRoute" in receiptData.data && receiptData.data.deliveryRoute === "integration"), scopeOf(context, input.harness));
         } catch {
           // A failed read leaves the delivery fact UNKNOWN: a successful completion
           // is never downgraded to "not delivered" by an unreadable store.
           // see packages/engine/src/domains/workflow/execution-store.ts
-          return ok(id, {
+          return withNavigation(ok(id, {
             ...withoutTokens(receiptData) as Record<string, unknown>,
             completion: completion({ complete: null, terminal: null, unknown: true, reason: "the execution authority could not be read; re-read it with mstar workflow status" }),
-          }, closeNext(workflowId, scopeOf(context, input.harness), receiptData !== undefined && "data" in receiptData && typeof receiptData.data === "object" && receiptData.data !== null && "deliveryRoute" in receiptData.data && receiptData.data.deliveryRoute === "integration"));
+          }), closeNext(workflowId, receiptData !== undefined && "data" in receiptData && typeof receiptData.data === "object" && receiptData.data !== null && "deliveryRoute" in receiptData.data && receiptData.data.deliveryRoute === "integration"), scopeOf(context, input.harness));
         }
       },
     },
@@ -1304,7 +1310,11 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           return next === undefined ? translated : { ...translated, next };
         }
         const scope = scopeOf(context, input.harness);
-        return ok(id, { workflowId: workflow, deleted: true, receipt: withoutTokens(discarded.data) }, scopedNext(statusRead(scope, ["mstar", "status", "validate"]), scope));
+        return withNavigation(
+          ok(id, { workflowId: workflow, deleted: true, receipt: withoutTokens(discarded.data) }),
+          { next: [["mstar", "status", "validate"]] },
+          scope,
+        );
       },
     },
   ];

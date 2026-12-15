@@ -12,6 +12,7 @@ import path, { dirname, join } from "node:path";
 import type { CommandEffects, CommandEnvelope, InvocationContext } from "../types.js";
 import { getCommandDefinitions } from "../definitions.js";
 import { getCommandSchemas } from "./schema.js";
+import { assertFamilyInventory, assertWrapperOutcome } from "./navigation-family.test-support.js";
 
 function invocation(cwd: string): InvocationContext {
   return {
@@ -2177,5 +2178,15 @@ describe("dispatch validate run limits", () => {
       expect(limits.map(({ id, declared, declaration }) => ({ id, declared, field: declaration.field })))
         .toEqual([{ id: "review-seat-expansion", declared: false, field: "budget" }]);
     });
+  });
+});
+
+describe("validation family navigation", () => {
+  test("every validation outcome has an explicit wrapped classification", () => {
+    const ids = getCommandDefinitions()
+      .filter((definition) => ["dispatch.validate", "worktree.verify", "worktree.qc-alignment", "review.seats", "lint", "design-md.validate", "compound.validate", "skill.lint", "roles.validate", "roles.direct", "qc.validate-report"].includes(definition.id))
+      .map((definition) => definition.id);
+    assertFamilyInventory(ids);
+    for (const id of ids) assertWrapperOutcome(id);
   });
 });

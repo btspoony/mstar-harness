@@ -3787,6 +3787,9 @@ export async function adoptCollaborationBinding(
       "collaboration.stale-binding",
       `The live authority at ${location.dbPath} is store ${authority.storeId}, not the expected ${options.expectStoreId}; ` +
         `adoption refuses rather than binding the wrong generation. Nothing was written.`,
+      // The retry must name the generation that exists; this refusal is the only
+      // reader that knows it, so the observed id travels in its own details.
+      { store_id: authority.storeId, expected_store_id: options.expectStoreId },
     );
   }
   const kindPriority = ["restore", "activation", "creation", "cutover"] as const;

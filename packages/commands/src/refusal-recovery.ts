@@ -240,35 +240,50 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     argv: [["mstar", "store", "backup", "--out", "<path>", "--harness", "<harness>"]],
     prose: "Take a verified backup of the active store, then rerun the refused command.",
   }),
-  "collab.plan-apply": () => ({
-    argv: [
-      ["mstar", "store", "collaboration", "plan", "--harness", "<harness>", "--out", "<manifest>"],
-      ["mstar", "store", "collaboration", "apply", "--harness", "<harness>", "--manifest", "<manifest>"],
-    ],
-    prose: "Plan and apply the collaboration transition that clears the conflict, then rerun the refused command.",
+  // A restore whose collaboration authority is gone cannot be repaired by taking a
+  // backup first: `store backup` needs that authority, so its own retry is the same
+  // refusal. The lawful step is to re-establish the lane from its recorded backup.
+  // see packages/engine/src/application/store-activation.ts (backupRepositoryStores)
+  "store.restore-without-authority": () => ({
+    action: { kind: "terminal", reason: "collaboration-authority-absent" },
+    prose: "No collaboration authority exists in this checkout, so no backup can be taken and the refused restore cannot be retried as-is. Restore the recorded repository backup with mstar store collaboration restore --harness <abs> --backup <abs-manifest> --operator <name> --attestation <abs-json> from the release that published it, or initialize a fresh lane with mstar store upgrade --operator <name> --harness <abs> when the recorded backup is intentionally abandoned.",
+  }),
+  // A manifest this build refuses is not repaired by planning another one: `plan`
+  // re-reads the same combined source and the `apply` retry lands on the same
+  // conflict. The cause is a manifest written by another release, so the repair is
+  // to re-plan with the release that wrote it.
+  // see packages/engine/src/domains/collaboration/collaboration-cutover.ts
+  "collab.cutover-conflict": () => ({
+    action: { kind: "terminal", reason: "cutover-manifest-foreign" },
+    prose: "The supplied cutover manifest was not written by this build, so re-planning it here reproduces the same conflict. Run mstar store collaboration plan --harness <abs> --out <abs-manifest> with the release that wrote the combined source, review its output, then apply and activate that manifest.",
   }),
   "sync.apply-run": () => ({
     argv: [["mstar", "issue-sync", "apply", "--project", "<project-id>", "--results", "<results-file>", "--run", "<run-id>", "--harness", "<harness>"]],
     prose: "Apply the settled sync run so the cutover is quiescent, then retry the refused command.",
   }),
-  "collab.plan-apply-activate": () => ({
-    argv: [
-      ["mstar", "store", "collaboration", "plan", "--harness", "<harness>", "--out", "<manifest>"],
-      ["mstar", "store", "collaboration", "apply", "--harness", "<harness>", "--manifest", "<manifest>"],
-      ["mstar", "store", "collaboration", "activate", "--harness", "<harness>", "--manifest", "<manifest>", "--operator", "<operator>", "--attestation", "<attestation>"],
-    ],
-    prose: "Plan, apply and activate the reviewed collaboration transition, then rerun the refused command.",
+  // The combined store carries no project identity, so `plan` refuses with this SAME
+  // code: emitting plan/apply/activate would teach a loop. Identity is fixed by the
+  // release that wrote the store, never by re-planning it here.
+  // see packages/engine/src/domains/collaboration/collaboration-cutover.ts (readSourceProjects)
+  "collab.cutover-required": () => ({
+    action: { kind: "terminal", reason: "cutover-source-incomplete" },
+    prose: "This combined store carries no project identity, which only the release that wrote it can stage: run the cutover (mstar store collaboration plan, then apply, then activate) with that release, then re-plan here. Nothing was written, and this build never upgrades an earlier combined source.",
   }),
   "collab.activate": () => ({
     argv: [["mstar", "store", "collaboration", "activate", "--harness", "<harness>", "--manifest", "<manifest>", "--operator", "<operator>", "--attestation", "<attestation>"]],
     prose: "Complete the reviewed activation with its manifest, operator and attestation, then rerun the refused command.",
   }),
+  // Re-submitting the observation the refusal reports as stale cannot clear it: the
+  // operator has to bring back a NEW traversal of the selector.
+  // see packages/commands/src/families/store-remote-outbox.ts (observation staleness)
   "remote.observe": () => ({
-    argv: [["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", "<harness>"]],
-    prose: "Refresh the remote observation for the checked selector, then rerun the refused command.",
+    action: { kind: "terminal", reason: "observation-refresh-required" },
+    prose: "The recorded observation is stale, so resubmitting it cannot clear the refusal. Restore Git access to the canonical origin and the protected selector ref, take a fresh host traversal of that selector, then submit it with mstar store collaboration remote observe --harness <abs> --input <abs-json>.",
   }),
-  "collab.adopt": () => ({
-    argv: [["mstar", "store", "collaboration", "adopt", "--harness", "<abs>", "--expect-store", "<store-id>"]],
+  "collab.adopt": ({ details }) => ({
+    // The observed generation is what the refusal carries, so the retry names the
+    // authority that actually exists instead of a token the operator must guess.
+    argv: [["mstar", "store", "collaboration", "adopt", "--harness", text(details?.harness, "<abs>"), "--expect-store", text(details?.store_id, "<store-id>")]],
     prose: "Adopt the published collaboration authority binding with the absolute harness and published store id, then rerun the refused command.",
   }),
   "remote.retry-verb": ({ details }) => {
@@ -337,19 +352,20 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     };
   },
   "remote.observe-dispatch": () => ({
-    argv: [
-      ["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", "<harness>"],
-      ["mstar", "store", "collaboration", "remote", "outbox-dispatch", "--operation", "<operation-id>", "--harness", "<harness>"],
-    ],
-    prose: "Observe the selector, then dispatch the recorded outbox intent.",
+    action: { kind: "terminal", reason: "dispatch-observation-incomplete" },
+    prose: "The dispatch was refused for the host fork observation it names, so the same observation cannot be resent. Take a complete traversal that began after the conflict evidence, then dispatch the recorded intent with mstar store collaboration remote outbox-dispatch --harness <abs> --operation <uuid> --input <abs-json>.",
   }),
   "remote.adopt-issue": () => ({
     argv: [["mstar", "store", "collaboration", "remote", "adopt-issue", "--project", "<project-id>", "--issue", "<provider-issue-id>", "--operation", "<operation-id>", "--input", "<input>", "--harness", "<harness>"]],
     prose: "Adopt the provider issue through its recorded intent, then rerun the refused command.",
   }),
+  // The refused receipt did not match the recorded attempt (request hash, attempt or
+  // generation), so re-posting a document built from the same permit reproduces the
+  // conflict. The receipt must describe the attempt the outbox actually recorded.
+  // see packages/commands/src/families/store-remote-outbox.ts (outbox-receipt)
   "remote.outbox-receipt": () => ({
-    argv: [["mstar", "store", "collaboration", "remote", "outbox-receipt", "--input", "<input>", "--harness", "<harness>"]],
-    prose: "Record the outbox receipt that resolves the operation conflict, then rerun the refused command.",
+    action: { kind: "terminal", reason: "receipt-conflicts-with-recorded-attempt" },
+    prose: "The receipt conflicts with the attempt the outbox recorded. Read it with mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>, then submit a receipt whose attemptId, requestHash and generation match that recorded attempt using mstar store collaboration remote outbox-receipt --harness <abs> --input <abs-json>.",
   }),
   "linear.fix-mstarc": () => ({
     argv: [["cp", "<fixed-mstarc>", "<mstarc>"]],
@@ -363,9 +379,12 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     argv: [["mstar", "issue-sync", "apply", "--project", "<project-id>", "--results", "<results-file>", "--take-run", "--harness", "<harness>"]],
     prose: "Take the held sync run, then rerun the refused command.",
   }),
+  // Re-running the gate with the same unresolved threads reproduces the refusal;
+  // the threads themselves must change (or a recorded waiver must cover them).
+  // see packages/commands/src/families/pr.impl.ts (mergeGate)
   "pr.merge-gate": () => ({
-    argv: [["mstar", "pr", "merge-gate", "--pr", "<pr>"]],
-    prose: "Resolve the pull-request merge condition, then rerun the merge gate.",
+    action: { kind: "terminal", reason: "merge-threads-unresolved" },
+    prose: "The listed review threads are still unresolved, so rerunning the gate reproduces this refusal. Resolve every thread the refusal names, or record a two-confirmation per-thread waiver in {head, confirmations: 2, threads: [...], digest} and rerun mstar pr merge-gate --pr <n> with that confirmation.",
   }),
   "linear.rebind-own-project": () => ({
     argv: [

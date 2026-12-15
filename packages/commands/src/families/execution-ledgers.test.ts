@@ -14,6 +14,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WORKFLOW_NOTES_LEDGER_READ_BYTES, normalizeWorkflowNotesCoverage } from "@mstar-harness/engine/workflow";
 import { readLedgerBytes } from "./execution-ledgers.js";
+import { getCommandDefinitions } from "../definitions.js";
+import { assertFamilyInventory, assertWrapperOutcome } from "./navigation-family.test-support.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -192,4 +194,13 @@ describe("execution-ledgers (command family): the coverage read window", () => {
     expect(facts.counts).toEqual({ historical: 0, records: 1, unrecognized: 0 });
     expect(facts.records.map((entry) => entry.id)).toEqual(["note-1"]);
   });
+});
+
+describe("workflow-note family navigation", () => {
+  test("workflow-note.append has an explicit wrapped classification", () => {
+    const ids = getCommandDefinitions().filter((definition) => definition.cli.path[0] === "workflow-note").map((definition) => definition.id);
+    assertFamilyInventory(ids);
+    for (const id of ids) assertWrapperOutcome(id);
+  });
+
 });
