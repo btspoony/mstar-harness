@@ -5969,8 +5969,14 @@ export async function dispatchRemoteIntent(
   const selection = remoteSelection(location);
   if (selection.phase !== "active") {
     // The refusal still publishes the intent's own nature, read under the same handle the
-    // dispatch would use. see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
-    const drained = withRemoteCacheRecoveryWrite(context, (handle) => intentRow(handle.db, target).resolves !== null);
+    // dispatch would use; a draining selector admits the previous generation's rows for the
+    // read, exactly as the other recovery writes do.
+    // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
+    const drained = await withRemoteCacheRecoveryWrite(
+      context,
+      (handle) => intentRow(handle.db, target).resolves !== null,
+      { previousDuringDraining: true },
+    );
     throw new StoreError(
       "remote.dispatch-refused",
       `The checked selector generation ${String(selection.generation)} is draining, so no dispatch is admitted. ` +
