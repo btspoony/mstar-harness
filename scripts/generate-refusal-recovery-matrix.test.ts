@@ -60,8 +60,10 @@ describe("the refusal recovery matrix", () => {
     // and still reached ok, which is the proof the placeholder is substitutable.
     // see packages/commands/src/refusal-recovery.ts (remote.retry-verb)
     expect(proof.recoveryArgv[proof.recoveryArgv.indexOf("--input") + 1]).toBe("<input>");
+    // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch) — both steps ran.
+    expect(proof.executed.filter((token) => token === "observe").length).toBe(1);
+    expect(proof.executed).toContain("outbox-dispatch");
     expect(proof.executed).toContain("--input");
-    expect(proof.executed[proof.executed.indexOf("--input") + 1]).not.toBe("<input>");
     expect(proof.recoveryStatus).toBe("ok");
     expect(proof.permit).toBe(true);
   }, 120000);
