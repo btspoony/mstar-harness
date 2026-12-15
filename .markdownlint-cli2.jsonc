@@ -5,7 +5,7 @@
     "agents/*.md",
     "skills/mstar-*/**/*.md",
     "packages/opencode/skills/mstar-*/**/*.md",
-    ".agents/skills/mstar-*/**/*.md"
+    ".agents/skills/skills-routing-eval/**/*.md"
   ],
   "config": {
     "default": true,

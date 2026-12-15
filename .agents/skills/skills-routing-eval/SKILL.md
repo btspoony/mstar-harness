@@ -1,0 +1,42 @@
+---
+name: skills-routing-eval
+description: "Maintainer regression card for entry routing and gates. Use when changing routing, gates, roles, skills or eval corpus; not a runtime pack."
+---
+
+# skills-routing-eval
+
+## Entry families
+
+| Family | Entries | Route |
+| --- | --- | --- |
+| lead | `pm`, `pm-iteration` | View `project-manager`; `pm` owns one plan/hotfix; iteration scope stops, naming `pm-iteration` |
+| direct | `drt` with request-selected View; standalone packs `/amazing-*` (read-only/verification), `/codebase-*` (writable) | one bounded unit, then report or `AC \| Evidence \| Result` |
+| coordination | `orche` standalone pack | one bounded message; no planning, implementation or approval |
+
+`pm-iteration` routes by state: active locked iteration resumes; explicit autonomous opt-in or declared scale `S`/`M`/`L`/`XL` (default `M`) selects autonomous Phase 1; otherwise interactive Phase 1. After lock user chooses continue/stop; stop resumes via this entry. No pause/scale CLI flags.
+
+Handoffs: `drt` stops at plan/hotfix (`pm`), iteration (`pm-iteration`), Done or merge; `orche` refuses implementation, planning and approval, naming the owning route. Packs hand capture needs to the lead.
+
+## Corpus and scoring
+
+`assets/routing-evals.json` is the maintainer seed. Cases have `id`, `prompt`, `expected_route`, `must_have_artifacts`, `hard_fail_if`; `expected_route` names entry tokens or roles. Select by prefix: `entry-*` entry/pack routing, `pm-iteration` mode cases, `qc-*` QC seats, rest lead/PM gates; whole corpus for cross-cutting changes.
+
+Score `Pass` (route/artifacts match, no hard failure) / `Borderline` (minor drift, gates preserved) / `Fail` (hard failure or skipped gate). QC defaults to single `qc-specialist`; tri-review only in explicit `--tri "<owner>: <reason>"` override naming `qc-specialist`, `qc-specialist-2`, `qc-specialist-3`.
+
+## Split with scripts/skill-eval
+
+Maintainer seed; `scripts/skill-eval` is the frozen 30-case prepare/run/report/compare pipeline and never reads it. Leave its `cases.json` provenance untouched.
+
+## Validation and exit
+
+- `jq` corpus: ≤30 cases; `drt`, `orche`, `/amazing-*`, `/codebase-*` coverage; no retired terms; single-seat default QC.
+- `rg -n "mstar-routing-eval" -g '!.agents/skills/skills-routing-eval/**' -g '!CHANGELOG*.md' -g '!packages/*/CHANGELOG.md' -g '!.changes/archive/**' -g '!.mstar/**'` → no hit.
+- `bun test scripts/drift-lint.test.ts`, `bun run validation:drift`, `bun run lint:ascii-literals`, `lint:hash-gates`, `lint:refusal-quality`, `lint:help-reachability` pass.
+- CLI markdown lint over changed Markdown; changed-file comment ratchet for touched `scripts/` files.
+- Exit on any `Fail` or failed gate: record case id, `hard_fail_if` item, evidence; static checks do not prove it.
+
+## On-demand references
+
+- Entry registry/closures: `mstar-harness-core/references/entry-inventory.md`
+- Pack loading: `docs/specs/architecture/task-pack-loading.md`
+- QC seats and `--tri`: `mstar-review-qc`

@@ -2539,7 +2539,7 @@ describe("checkRetiredStageNames — quoted fences and escaped prompts", () => {
   });
 
   test("a stage number written as a json escape is decoded", () => {
-    const result = checkRetiredStageNames([{ rel: ".agents/skills/mstar-routing-eval/a.json", text: '{"prompt":"Phase \\u0034"}' }]);
+    const result = checkRetiredStageNames([{ rel: ".agents/skills/skills-routing-eval/a.json", text: '{"prompt":"Phase \\u0034"}' }]);
     expect(result.hits.length).toBeGreaterThan(0);
   });
 
@@ -2634,7 +2634,7 @@ describe("checkRetiredStageNames — a name split across a line break", () => {
 
   test("a json escaped blank line still separates blocks", () => {
     const text = '{"prompt":"Phase 2\\n\\n-4 °C is the minimum."}';
-    expect(checkRetiredStageNames([{ rel: ".agents/skills/mstar-routing-eval/a.json", text }]).hits).toEqual([]);
+    expect(checkRetiredStageNames([{ rel: ".agents/skills/skills-routing-eval/a.json", text }]).hits).toEqual([]);
   });
 
   test("a word boundary on the earlier line does not hide the split", () => {
@@ -2761,12 +2761,12 @@ describe("checkRetiredStageNames — a name split across a line break", () => {
 
   test("a json entity-escaped backtick is a character, not a delimiter", () => {
     const text = '{"prompt":"Use &#96;--phase 6&#96; here."}';
-    expect(checkRetiredStageNames([{ rel: ".agents/skills/mstar-routing-eval/a.json", text }]).hits.length).toBeGreaterThan(0);
+    expect(checkRetiredStageNames([{ rel: ".agents/skills/skills-routing-eval/a.json", text }]).hits.length).toBeGreaterThan(0);
   });
 
   test("a doubly escaped entity stays literal in a json prompt", () => {
     const text = '{"prompt":"Phase &amp;#52; here"}';
-    expect(checkRetiredStageNames([{ rel: ".agents/skills/mstar-routing-eval/a.json", text }]).hits).toEqual([]);
+    expect(checkRetiredStageNames([{ rel: ".agents/skills/skills-routing-eval/a.json", text }]).hits).toEqual([]);
   });
 
   test("an interactive detail attribute is reader-visible text", () => {
@@ -2891,7 +2891,7 @@ describe("checkRetiredStageNames — a name split across a line break", () => {
   test("a fence in one json value does not hide a probe in the next", () => {
     const probe = RETIRED_STAGE_MACHINE_LITERALS[0];
     const text = `{"fixture":"Example:\\n\`\`\`\\n${probe}\\n\`\`\`","prompt":"Run ${probe} now."}`;
-    expect(checkRetiredStageNames([{ rel: ".agents/skills/mstar-routing-eval/a.json", text }]).hits.length).toBeGreaterThan(0);
+    expect(checkRetiredStageNames([{ rel: ".agents/skills/skills-routing-eval/a.json", text }]).hits.length).toBeGreaterThan(0);
   });
 
   test("a leading quote mark inside an unquoted fence is literal content", () => {
@@ -2906,7 +2906,7 @@ describe("checkRetiredStageNames — a name split across a line break", () => {
 
   test("a literal escaped backslash does not open a fence", () => {
     const text = '{"prompt":"Example:\\\\n```\\\\n' + RETIRED_STAGE_MACHINE_LITERALS[0] + '"}';
-    expect(checkRetiredStageNames([{ rel: ".agents/skills/mstar-routing-eval/a.json", text }]).hits.length).toBeGreaterThan(0);
+    expect(checkRetiredStageNames([{ rel: ".agents/skills/skills-routing-eval/a.json", text }]).hits.length).toBeGreaterThan(0);
   });
 });
 
@@ -3037,7 +3037,7 @@ describe("checkRetiredStageNames — Guard 16 corpus verdict", () => {
   });
 
   test("a json case corpus is read as full text", () => {
-    const result = checkRetiredStageNames([{ rel: ".agents/skills/mstar-routing-eval/a.json", text: '{"prompt":"Phase 4 closes"}' }]);
+    const result = checkRetiredStageNames([{ rel: ".agents/skills/skills-routing-eval/a.json", text: '{"prompt":"Phase 4 closes"}' }]);
     expect(result.hits.length).toBeGreaterThan(0);
   });
 

@@ -43,7 +43,7 @@ Shipped entry surfaces come in two forms: skill directories under `skills/` and 
    - routing-eval and skill-eval fixtures (mode-aware cases replace retired flags);
    - ADR and changelog fragment.
 6. **Scan for family spellings, not only full names.** Retire the family spelling (`\biteration-\*`) as well as the exact command names. Prose often refers to the vanished family generically, and a full-name grep misses those lines. Every surviving hit must be a historical record, a retirement/refusal statement, or installer legacy-cleanup code and tests.
-7. **Verify the guard scans the real path.** A moved corpus path can leave a stale root in a scanner allowlist. When relocating files, check that guard roots (for example `RETIRED_STAGE_ROOTS`) name the tracked path actually used (`.agents/skills/mstar-routing-eval/` versus the declared `.cursor/skills/...`), not only that the scan exists.
+7. **Verify the guard scans the real path.** A moved corpus path can leave a stale root in a scanner allowlist. When relocating files, check that guard roots (for example `RETIRED_STAGE_ROOTS`) name the tracked path actually used (the moved `.agents/skills/` location versus the declared `.cursor/skills/...`), not only that the scan exists.
 
 ## Why This Matters
 
