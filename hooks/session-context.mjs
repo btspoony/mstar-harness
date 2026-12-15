@@ -6670,7 +6670,7 @@ var init_index_4n6163ym = __esm(() => {
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-h98wzcqg.js
+// packages/engine/dist/chunks/index-3asjetqp.js
 import { createRequire } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -9457,7 +9457,7 @@ update remote_observations
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
 `, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, COLLABORATION_CUTOVER_TABLES2, COLLABORATION_SOURCE_DROP_TABLES2, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, REMOTE_CACHE_REBUILD_ROUTE2, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
-var init_index_h98wzcqg = __esm(() => {
+var init_index_3asjetqp = __esm(() => {
   init_index_4n6163ym();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
@@ -10273,7 +10273,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// packages/engine/dist/chunks/index-afrbpe6h.js
+// packages/engine/dist/chunks/index-effq6yxe.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -10381,9 +10381,9 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_afrbpe6h = __esm(() => {
+var init_index_effq6yxe = __esm(() => {
   init_index_4n6163ym();
-  init_index_h98wzcqg();
+  init_index_3asjetqp();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -10430,7 +10430,7 @@ var init_index_mj3ctmdw = __esm(() => {
   init_index_4n6163ym();
 });
 
-// packages/engine/dist/chunks/index-5ewq192j.js
+// packages/engine/dist/chunks/index-6160ws5y.js
 import { basename as basename6, isAbsolute as isAbsolute2, join as join33, relative as relative3, resolve as resolve23, sep as sep3 } from "node:path";
 function violation2(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
@@ -11099,10 +11099,10 @@ async function readExecutionAuthority2(context, selection = {}) {
   return { data: view, token, storeId: state.storeId, epoch: state.epoch };
 }
 var OPERATION_CHECKOUT_KEYS, DELIVERY_COMMIT_RE, GitInputPinError2, COMMIT_PATTERN, SHA256_PATTERN, SESSION_DECODER, GIT_CAPTURE_MAX_BYTES2;
-var init_index_5ewq192j = __esm(() => {
+var init_index_6160ws5y = __esm(() => {
   init_index_4n6163ym();
-  init_index_h98wzcqg();
-  init_index_afrbpe6h();
+  init_index_3asjetqp();
+  init_index_effq6yxe();
   init_index_6xakpa81();
   init_index_pww3yfan();
   init_index_mj3ctmdw();
@@ -11133,17 +11133,19 @@ var init_index_5ewq192j = __esm(() => {
 
 // packages/engine/dist/domains/workflow/index.js
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
-var invocation, MAX_OUTPUT_BYTES, MAX_STATUS_CONTENT_LENGTH, STORE_AUTHORITY_FILES, STORE_AUTHORITY_NAMES, fsStoreInstances, NOTE_KEYS, NOTE_KEY_ORDER, MARKER_KEYS, MARKER_KEY_ORDER, DROPPED_KEYS, DROPPED_KEY_ORDER;
+var invocation, MAX_OUTPUT_BYTES, REFLOG_DISABLED, REFLOG_ENABLED, MAX_STATUS_CONTENT_LENGTH, STORE_AUTHORITY_FILES, STORE_AUTHORITY_NAMES, fsStoreInstances, NOTE_KEYS, NOTE_KEY_ORDER, MARKER_KEYS, MARKER_KEY_ORDER, DROPPED_KEYS, DROPPED_KEY_ORDER;
 var init_workflow = __esm(() => {
   init_index_4n6163ym();
-  init_index_h98wzcqg();
-  init_index_afrbpe6h();
-  init_index_5ewq192j();
+  init_index_3asjetqp();
+  init_index_effq6yxe();
+  init_index_6160ws5y();
   init_index_6xakpa81();
   init_index_pww3yfan();
   init_index_mj3ctmdw();
   invocation = new AsyncLocalStorage3;
   MAX_OUTPUT_BYTES = 1024 * 1024;
+  REFLOG_DISABLED = new Set(["false", "0", "no", "off"]);
+  REFLOG_ENABLED = new Set(["true", "1", "yes", "on", "always"]);
   MAX_STATUS_CONTENT_LENGTH = 2 * 1024 * 1024;
   STORE_AUTHORITY_FILES = [
     "store.db",

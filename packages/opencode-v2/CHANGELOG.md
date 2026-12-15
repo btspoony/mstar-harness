@@ -1,6 +1,17 @@
 # @mstar-harness/opencode-v2 Changelog
 
 
+## [6.0.0-alpha.4] - 2026-12-15
+
+### Changed
+
+- Replaced the three lead iteration slash commands `/iteration-start`, `/iteration-drive` and `/iteration-loop` with one `pm-iteration` skill entry, retiring those commands with no alias; managed legacy links are removed on install. The lead entries are now exactly two skills: `pm` for one plan or hotfix, and `pm-iteration` for an iteration. `pm-iteration` routes by state and intent — resumes an active locked iteration, runs autonomous Phase 1 only on explicit opt-in or a declared scale (`S`/`M`/`L`/`XL`, default `M`), and otherwise runs interactive Phase 1 with a post-lock continue or stop choice. `pm` stops at iteration scope and names `pm-iteration`. The eight direct `amazing-*` / `codebase-*` commands are unchanged.
+- The escalation token in lint packs and evaluation fixtures is now `pm-iteration`, omp model-handoff arming matches `/skill:pm-iteration`, and routing/skill-eval fixtures, root docs, architecture specs and package READMEs describe the two-entry model.
+
+- Version alignment with harness **6.0.0-alpha.4**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-alpha.4**.
+
 ## [6.0.0-alpha.3] - 2026-12-14
 
 - Version alignment with harness **6.0.0-alpha.3**.
