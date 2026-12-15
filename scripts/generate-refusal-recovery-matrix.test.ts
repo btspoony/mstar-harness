@@ -7,11 +7,17 @@ import { matrixCases, runMatrix, undrivenRows } from "./generate-refusal-recover
 const grammar = extractCliGrammar();
 
 describe("the refusal recovery matrix", () => {
-  test("a row exists for every registered code and producing state", () => {
-    // Derived, never pinned: a registration without a row (or the reverse) fails. see docs/specs/architecture/agent-navigation.md
-    const registered = REFUSAL_RECOVERIES.flatMap((registration) =>
-      registration.recoveries.map((step) => `${registration.code}@${step.producingContext.kind === "lifecycle-state" ? step.producingContext.state : step.producingContext.name}`)).sort();
-    expect(matrixCases().map((one) => `${one.code}@${one.state}`).sort()).toEqual(registered);
+  test("every registered row is driven, and an unknown row is not a matrix case", () => {
+    // see docs/specs/architecture/agent-navigation.md — the driver coverage is the
+    // executable proof; the negative side proves the generator does not invent rows.
+    expect(undrivenRows()).toEqual([]);
+    const cases = matrixCases();
+    expect(cases.length).toBeGreaterThan(0);
+    expect(cases.some((one) => one.code === "no.such.code")).toBe(false);
+    for (const { code, state } of cases) {
+      expect(recoveryFor(code, state), `${code}@${state}`).toBeDefined();
+    }
+    expect(recoveryFor("no.such.code", "nope")).toBeUndefined();
   });
 
   test("every registered step publishes argv the live grammar accepts", () => {

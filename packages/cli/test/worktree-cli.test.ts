@@ -608,6 +608,22 @@ describe("mstar worktree check — final PR tree (--delivery-check)", () => {
     }
   });
 
+  // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryCleanupTimeoutMs) - no payload field carries the
+  // cleanup budget, so the environment knob is the only CLI path into it and an invalid value still refuses.
+  test("an out-of-range cleanup budget from the environment refuses the delivery check", () => {
+    const root = tmpRoot("mstar-wt-delivery-cleanup-budget-");
+    try {
+      const { repo } = boundaryFixture(root);
+      const result = runCli(
+        ["worktree", "verify", "--delivery-check", JSON.stringify({ repo, head: "HEAD", testCommand: "true" })],
+        { env: { MSTAR_GIT_CLEANUP_TIMEOUT_MS: "0" } },
+      );
+      expect(violationCodes(result)).toEqual(["worktree.delivery.options-invalid"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("--delivery-check conflicts with every other selector", () => {
     const payload = JSON.stringify({ repo: "/abs/repo", head: "HEAD", testCommand: "true" });
     for (const [args, token] of [

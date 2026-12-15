@@ -124,6 +124,14 @@ function surfaceFiles(): { file: string; root: string; recoveryOnly: boolean }[]
   return files;
 }
 
+/** True when the line names the retirement itself ("the removed `iteration gate`"),
+ * which documents an absence rather than a shipped spelling.
+ * see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md */
+function documentsRetirement(line: string, spelling: string): boolean {
+  const escaped = spelling.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp("\\b(?:removed|retired|superseded)\\s+`?" + escaped + "`?", "i").test(line);
+}
+
 function boundary(id: string): RegExp {
   const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`(?<![\\w.-])${escaped}(?![\\w.(-])`);
@@ -138,6 +146,7 @@ function offendersFor(ids: readonly string[]): Map<string, Offender[]> {
     const escaped = spelling.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     return {
       id,
+      spelling,
       dotted: boundary(id),
       spaced: boundary(spelling),
       command: new RegExp(`(mstar ${escaped})|(\`[^\`]*${escaped}[^\`]*\`)`),
@@ -151,7 +160,7 @@ function offendersFor(ids: readonly string[]): Map<string, Offender[]> {
     } catch {
       continue;
     }
-    for (const { id, dotted, spaced, command } of patterns) {
+    for (const { id, spelling, dotted, spaced, command } of patterns) {
       const matches: Offender[] = [];
       for (const [index, line] of lines.entries()) {
         const normalized = line.replace(/"\s*,\s*"/g, " ").replace(/\s+/g, " ");
@@ -160,6 +169,8 @@ function offendersFor(ids: readonly string[]): Map<string, Offender[]> {
         if (!dottedHit && !spacedHit) continue;
         // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md -- concept prose ("workflow lifecycle") is not a command spelling.
         if (!dottedHit && markdown && !command.test(line) && !command.test(normalized)) continue;
+        // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md -- a doc naming the retirement states an absence; every other spelling still counts.
+        if (markdown && documentsRetirement(line, spelling)) continue;
         if (!markdown) {
           const trimmed = line.trim();
           if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) continue;
