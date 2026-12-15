@@ -685,10 +685,18 @@ function makeRemoteFixture(prefix: string, options: { publish?: boolean } = {}):
       mstar: null,
     }],
   });
+  let observationRevision = 0;
   const fixture: RemoteFixture = {
     root, harness, home, scratch: repo, planFile: path.join(harness, "plan.md"), workflowId: "plan",
     repo, bare, commit, generation, scope, check, run, writeJson,
-    remote: (args) => run(["store", "collaboration", "remote", ...args]),
+    remote: (args) => {
+      const result = run(["store", "collaboration", "remote", ...args]);
+      if (args[0] === "observe") {
+        const output = envelope(result.stdout);
+        if (output.status === "ok" && typeof output.data?.revision === "number") observationRevision = output.data.revision;
+      }
+      return result;
+    },
     // A recovery's `--input` names the document THAT repair consumes, so the probe
     // states which one it is; each is built from this fixture's own real facts.
     recoveryFacts: (kind = "bind", context = {}) => {
@@ -703,7 +711,7 @@ function makeRemoteFixture(prefix: string, options: { publish?: boolean } = {}):
       const document = ((): unknown => {
         if (kind === "bind") return { version: 1, selectorCommit: commit, generation, checks: [freshCheck] };
         if (kind === "observe") {
-          return { version: 1, selectorCommit: commit, generation, check: freshCheck, expectRevision: 0, snapshot: snapshot() };
+          return { version: 1, selectorCommit: commit, generation, check: freshCheck, expectRevision: observationRevision, snapshot: snapshot() };
         }
         if (kind === "adopt") return ADOPTION_DOCUMENT(new Date(Date.now() - 10_000).toISOString());
         // A receipt settles the intent the refusal is about; it never dispatches a
