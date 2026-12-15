@@ -129,6 +129,15 @@ describe("non-repairable dispatch causes publish a typed terminal recovery (QC2 
     // see packages/engine/src/domains/collaboration/collaboration-remote.ts (ahead/FIFO)
     ["an ahead intent still enqueued", { operationId: "op-11", refused_verb: "outbox-dispatch", ahead: "op-11a", aheadState: "enqueued" }, "remote-ahead-enqueued"],
     ["an ahead intent in conflict", { operationId: "op-12", refused_verb: "outbox-dispatch", ahead: "op-12a", aheadState: "conflict" }, "remote-ahead-conflict"],
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — every
+    // remaining cause the engine can raise with this code.
+    ["a draining selector", { operationId: "op-13", refused_verb: "outbox-dispatch", reason: "selector-draining" }, "remote-selector-draining"],
+    ["an unavailable selector", { operationId: "op-14", refused_verb: "outbox-dispatch", reason: "selector-unavailable" }, "remote-selector-unavailable"],
+    ["a concurrent intent state change", { operationId: "op-15", refused_verb: "outbox-dispatch", state: "unconfirmed" }, "remote-intent-unconfirmed"],
+    ["a migrate-dispatch refusal", { operationId: "op-16", refused_verb: "migrate-dispatch" }, "remote-verb-migrate-dispatch"],
+    ["a migrate-admit refusal", { operationId: "op-17", refused_verb: "migrate-admit" }, "remote-verb-migrate-admit"],
+    ["a migrate-receipt refusal", { operationId: "op-18", refused_verb: "migrate-receipt" }, "remote-verb-migrate-receipt"],
+    ["an unclassified cause", { operationId: "op-19", refused_verb: "outbox-dispatch", reason: "some-future-cause" }, "remote-dispatch-unclassified"],
   ];
 
   for (const [label, details, reason] of cases) {
@@ -153,6 +162,27 @@ describe("non-repairable dispatch causes publish a typed terminal recovery (QC2 
     // so this failure cannot loop.
     expect(argv?.[0]).not.toContain("outbox-dispatch");
     expect(argv?.[0]).not.toContain("observe");
+  });
+
+  test("a malformed host observation is repaired by supplying one, not by dropping --input", () => {
+    // forkObservationOf refuses with the operation and `input_required`, so the recipe still
+    // publishes the dispatch step WITH --input for a reviewed intent.
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (forkObservationOf)
+    const details = {
+      operationId: "op-fork", refused_verb: "outbox-dispatch", reviewed_resolution: true, input_required: true,
+      harness: "/abs/.mstar",
+    };
+    const argv = recoveryArgvForStep({ intent: "remote.observe-dispatch" }, details);
+    expect(argv?.map((one) => one[4])).toEqual(["observe", "outbox-dispatch"]);
+    expect(argv?.[1]).toContain("--input");
+  });
+
+  test("a stale observation is repaired by re-observing", () => {
+    // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch) — a stale observation is
+    // the allowlist's repairable family: the selector still accepts a fresh read.
+    const details = { operationId: "op-stale", refused_verb: "outbox-dispatch", reason: "observation-stale", harness: "/abs/.mstar" };
+    const argv = recoveryArgvForStep({ intent: "remote.observe-dispatch" }, details);
+    expect(argv?.map((one) => one[4])).toEqual(["observe", "outbox-dispatch"]);
   });
 
   test("a genuinely dispatchable cause still publishes observe + dispatch", () => {

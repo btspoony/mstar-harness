@@ -302,6 +302,9 @@ export type Observation = Readonly<{
   cleared: (env?: Record<string, string>) => boolean | Promise<boolean>;
   /** see docs/specs/architecture/agent-navigation.md — Identity a published step runs under, when the repair addresses the caller. */
   env?: Record<string, string>;
+  /** see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch) — facts the recipe
+   * routes on, merged over the carrier's own details when those carry harness-only keys. */
+  routingDetails?: Record<string, unknown>;
   /**
    * One `<input>` document per published step, for a recipe whose steps take different
    * documents (observe reads an observation; dispatch reads a reviewed-resolution fork).
@@ -1186,7 +1189,7 @@ export async function runRow(code: string, producingState: string): Promise<Matr
       return { code, producingState, registered: stepRegistered, argv: [], executed: [], ok: false,
         detail: `the fixture did not observe ${code} (carrier answered ${observed.carrier.status} ${observed.carrier.code})` };
     }
-    const executionDetails = observed.carrier.details ?? { ...observed.facts, status: producingState };
+    const executionDetails = { ...(observed.carrier.details ?? {}), ...(observed.routingDetails ?? {}), status: producingState };
     const action = recoveryAction(code, executionDetails);
     if (action !== undefined) {
       const executed: string[] = [];

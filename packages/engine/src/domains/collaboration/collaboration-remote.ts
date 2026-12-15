@@ -5548,13 +5548,17 @@ function conflictEvidenceRecordedAt(db: StoreDb, conflicted: string): string | n
   return typeof row?.recorded_at === "string" ? row.recorded_at : null;
 }
 
-function forkObservationOf(raw: unknown): ForkObservation {
+function forkObservationOf(raw: unknown, operationId?: string): ForkObservation {
+  // A malformed or absent host observation is repaired by supplying a correct one, so the
+  // refusal carries the operation and the reviewed intent fact; the recipe then publishes the
+  // dispatch step WITH --input instead of a dataless retry.
+  // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
   const refuse = (detail: string, details: Record<string, unknown> = {}): never => {
     throw new StoreError(
       "remote.dispatch-refused",
       `The fork observation ${detail}; a reviewed resolution needs a complete host-attested traversal that began ` +
         `after the conflict evidence. Nothing was sent.`,
-      details,
+      { ...(operationId === undefined ? {} : { operationId }), reviewed_resolution: true, input_required: true, ...details },
     );
   };
   if (!isRecord(raw)) return refuse("is missing or not an object");
@@ -5659,16 +5663,16 @@ function assertDispatchBase(
   if (event.change.kind === "issue-create") {
     const created = event.change.issueRef;
     if (snapshot.issues.some((issue) => issue.mstar !== null && issue.mstar.issueRef === created)) {
-      return refuse(`The reference of the create is already bound in the observed project, so it would duplicate a record.`);
+      return refuse(`The reference of the create is already bound in the observed project, so it would duplicate a record.`, { base_unrecoverable: true });
     }
-    if (expected.length !== 0) return refuse("A create starts from an empty base.");
+    if (expected.length !== 0) return refuse("A create starts from an empty base.", { base_unrecoverable: true });
     return;
   }
   if (event.change.kind === "issue-adopt") {
     const native = snapshot.issues.find((issue) => issue.identity.issueId === target);
     if (native === undefined) return refuse(`Provider issue ${String(target)} is not observed in ${row.projectKey}.`);
-    if (native.mstar !== null) return refuse(`Provider issue ${String(target)} already carries the MStar marker ${native.mstar.issueRef}.`);
-    if (expected.length !== 0) return refuse("An adoption starts from an empty base.");
+    if (native.mstar !== null) return refuse(`Provider issue ${String(target)} already carries the MStar marker ${native.mstar.issueRef}.`, { base_unrecoverable: true });
+    if (expected.length !== 0) return refuse("An adoption starts from an empty base.", { base_unrecoverable: true });
     return;
   }
   if (!sameHeads(observedHeads(snapshot, event, target), expected)) {
@@ -5758,7 +5762,7 @@ function assertForkObservation(
 function assertScopeCurrent(
   scope: Record<string, unknown> | undefined,
   binding: RemoteIntentBinding,
-  refuse: (detail: string) => never,
+  refuse: (detail: string, facts?: Record<string, unknown>) => never,
   traversal = true,
 ): void {
   if (scope === undefined) {
@@ -5769,6 +5773,7 @@ function assertScopeCurrent(
     return refuse(
       `The binding records no verified writer equal to ${String(binding.writerId)}, so there is no sender ` +
         `this generation authorizes.`,
+      { base_unrecoverable: true },
     );
   }
   if (typeof scope.verification_json !== "string" || outcomeLabel(scope.verification_json) !== "verified") {
@@ -5793,11 +5798,11 @@ function assertDispatchScope(
   operationId: string,
   resolution: boolean,
 ): void {
-  const refuse = (detail: string): never => {
+  const refuse = (detail: string, facts: Record<string, unknown> = {}): never => {
     throw new StoreError(
       "remote.dispatch-refused",
       `${detail} Operation ${operationId} is not dispatched and no send permit was issued.`,
-      { operationId, reviewed_resolution: resolution },
+      { operationId, reviewed_resolution: resolution, ...facts },
     );
   };
   assertScopeCurrent(scope, stored.request.binding, refuse, !resolution);
@@ -5981,7 +5986,7 @@ export async function dispatchRemoteIntent(
       "remote.dispatch-refused",
       `The checked selector generation ${String(selection.generation)} is draining, so no dispatch is admitted. ` +
         `Reconcile the outstanding intents under the previous binding and complete the reviewed transition; nothing was sent.`,
-      { operationId: target, reviewed_resolution: drained },
+      { operationId: target, reviewed_resolution: drained, reason: "selector-draining" },
     );
   }
   const binding = readCollaborationBinding(context);
@@ -6053,7 +6058,7 @@ export async function dispatchRemoteIntent(
       );
     }
     const observation =
-      resolution && forkObservation !== undefined && forkObservation !== null ? forkObservationOf(forkObservation) : null;
+      resolution && forkObservation !== undefined && forkObservation !== null ? forkObservationOf(forkObservation, target) : null;
     const chain = outboxChain(db, row.generation, row.projectKey);
     const snapshot = storedSnapshot(db, row.generation, row.projectKey);
     const blocking = db

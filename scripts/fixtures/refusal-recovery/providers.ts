@@ -563,9 +563,20 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         return {
           carrier,
           seen: carrier.status === "refused" && carrier.code === "remote.dispatch-refused",
+          // The matrix prefers the carrier's own details; strip the fixture's internal state key
+          // so the arm routes on the dispatch facts, not on a test harness field.
+          // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
+          routingDetails: { refused_verb: "outbox-dispatch", reviewed_resolution: false, base_unrecoverable: false },
           // An ordinary intent: only the observe step takes a document; dispatch takes none.
           // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
-          facts: { "<operation-id>": operation, "<harness>": fixture.space.harness },
+          facts: {
+            "<operation-id>": operation,
+            "<harness>": fixture.space.harness,
+            // The arm routes on these; they mirror the carrier's own facts.
+            // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
+            refused_verb: "outbox-dispatch",
+            reviewed_resolution: false,
+          },
           inputs: [refreshed],
           env: { HOME: fixture.space.home },
           cleared: () => {
