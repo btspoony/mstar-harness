@@ -922,6 +922,28 @@ describe("tool admission aggregation", () => {
     expect(mixed.report.toolAdmission.reasons.boundaryViolations).toBe(BOUNDARY_VIOLATIONS_REASON);
   });
 
+  test("fails closed on a malformed on-disk toolBoundary instead of treating it as declared", () => {
+    const turn = metrics(1, 100);
+    turn.toolAdmission = {
+      selectionErrors: 0,
+      repeatedCalls: 0,
+      resultBytes: null,
+      truncatedCalls: null,
+      boundaryViolations: 2,
+      reasons: { resultBytes: NO_RESULT_BYTES_REASON, truncatedCalls: TRUNCATED_CALLS_REASON, boundaryViolations: null },
+    };
+    const malformedBoundary = { allowedTools: "mstar_schema" } as unknown as ToolBoundary;
+    const result = reportFor(
+      ["case-malformed"],
+      [unit("case-malformed", "baseline", "pass", [turn])],
+      ["baseline"],
+      { toolBoundary: { "case-malformed": malformedBoundary } },
+    );
+
+    expect(result.report.toolAdmission.boundaryViolations).toBeNull();
+    expect(result.report.toolAdmission.reasons.boundaryViolations).toBe(BOUNDARY_VIOLATIONS_REASON);
+  });
+
   test("publishes tool admission in report.md", () => {
     const turn = metrics(1, 100);
     turn.toolAdmission = {

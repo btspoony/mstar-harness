@@ -27,6 +27,7 @@ import {
   selectCases,
   type RunnerIo,
   type SchedulerState,
+  type TurnRecord,
   type UnitGrade,
   type UnitRecord,
 } from "./runner.ts";
@@ -40,6 +41,7 @@ import {
   agentCallsReason,
   capFrequency,
   isProtectedRiskCase,
+  parseToolBoundary,
   p75,
   type FrictionObservations,
   type TokenTotals,
@@ -400,7 +402,7 @@ function unitRow(unit: UnitRecord, grade: UnitGrade | "pending", manifest: EvalM
 }
 
 function caseToolBoundary(caseRecord: PreparedManifestCase | undefined): ToolBoundary | null {
-  return caseRecord?.toolBoundary ?? null;
+  return parseToolBoundary(caseRecord?.toolBoundary);
 }
 
 function toolSchemaLine(measurement: ToolSchemaMeasurement | null): string {

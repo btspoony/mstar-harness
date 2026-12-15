@@ -77,6 +77,7 @@ import {
   aggregateUsage,
   deriveFriction,
   deriveToolAdmission,
+  parseToolBoundary,
   USAGE_BASES,
   type FrictionObservations,
   type ToolAdmissionObservations,
@@ -1504,7 +1505,7 @@ function collectTurnStreams(unit: UnitRecord, io: RunnerIo): UnitTurnStream[] {
 }
 
 function declaredToolBoundary(caseRec: PreparedManifestCase): ToolBoundary | null {
-  return caseRec.toolBoundary ?? null;
+  return parseToolBoundary(caseRec.toolBoundary);
 }
 
 function priorTurnInvocationCalls(unit: UnitRecord, io: RunnerIo, turn: number): InvocationCallObservation[] {

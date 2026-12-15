@@ -212,6 +212,8 @@ export interface RawCase {
   sandbox?: SandboxMode;
  /** Optional declared bounded-resolution bootstrap context. */
   boundedResolution?: BoundedResolutionContext;
+ /** Tool-admission boundary (absent = undeclared); see scripts/skill-eval/README.md */
+  toolBoundary?: ToolBoundary;
 }
 
 export interface CasesFile {
@@ -234,6 +236,8 @@ export interface PreparedManifestCase {
   sandbox: SandboxMode;
  /** Declared bounded-resolution bootstrap context (absent = undeclared). */
   boundedResolution?: BoundedResolutionContext;
+ /** Tool-admission boundary (absent = undeclared); see scripts/skill-eval/README.md */
+  toolBoundary?: ToolBoundary;
   integrityHash: string;
 }
 
