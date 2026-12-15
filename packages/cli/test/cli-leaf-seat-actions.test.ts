@@ -136,6 +136,30 @@ describe("CLI leaf shell with an existing coordinator binding", () => {
         const refusedLeaf = await executeCommand(id, probe, leaf);
         expect(refusedLeaf, id).toMatchObject({ status: "refused", code: "coordination.leaf-seat" });
       }
+      const iterationRun = await executeCommand("iteration.run", { compass: "iter-leaf", harness: root }, leaf);
+      expect(iterationRun).toMatchObject({ status: "refused", code: "iteration.run.leaf-seat" });
+      const sessionRun = await executeCommand("session.run", {
+        workflow: PLAN_ID, role: "coordinator", argv: ["true"], harness: root,
+      }, leaf);
+      expect(sessionRun).toMatchObject({ status: "refused", code: "session.run.leaf-seat" });
+      const registerWorktree = await executeCommand("worktree.register", {
+        workflow: PLAN_ID, path: worktree, purpose: "review", reason: "leaf checkout", harness: root,
+      }, leaf);
+      expect(registerWorktree).toMatchObject({ status: "refused", code: "coordination.leaf-seat" });
+
+      const unboundLeaf = cliContext(base, root, "unbound-leaf-session", true);
+      for (const [id, probe] of [
+        ["plan.prepare", { workflow: PLAN_ID, plan: PLAN_ID, worktreePath: worktree, workingBranch: "feature/leaf", harness: root }],
+        ["plan.progress", { workflow: PLAN_ID, plan: PLAN_ID, progress: { status: "InProgress", summary: "unbound", evidence_paths: [] }, harness: root }],
+        ["plan.issue-add", { workflow: PLAN_ID, plan: PLAN_ID, entries: [residualEntry("cli-unbound-issue")], operation: "cli-unbound-issue-add", harness: root }],
+        ["plan.issue-close", {
+          workflow: PLAN_ID, plan: PLAN_ID, issue: "missing-issue", disposition: "resolved", expectIssue: 0,
+          evidence: { reason: "fixed", references: ["p-1"], alignmentRef: "qa-gate:accepted" }, operation: "cli-unbound-issue-close", harness: root,
+        }],
+      ] as const) {
+        const refusedUnbound = await executeCommand(id, probe, unboundLeaf);
+        expect(refusedUnbound, id).toMatchObject({ status: "refused", code: "coordination.identity-mismatch" });
+      }
     } finally {
       rmSync(base, { recursive: true, force: true });
     }

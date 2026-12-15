@@ -1204,6 +1204,42 @@ describe("the independent-review regressions", () => {
       const refusedLeaf = await executeCommand(id, probe, leaf);
       expect(refusedLeaf, id).toMatchObject({ status: "refused", code: "coordination.leaf-seat" });
     }
+    const registerWorktree = featureWorktree(world, "feature/leaf-register", "leaf-register-checkout");
+    const before = await storedExecution(world.harness);
+    const worktreeRegister = await executeCommand("worktree.register", {
+      workflow: PLAN, path: registerWorktree, purpose: "review", reason: "leaf checkout", harness: world.harness,
+    }, leaf);
+    expect(worktreeRegister).toMatchObject({ status: "refused", code: "coordination.leaf-seat" });
+    const iterationRun = await executeCommand("iteration.run", { compass: "iter-leaf", harness: world.harness }, leaf);
+    expect(iterationRun).toMatchObject({ status: "refused", code: "iteration.run.leaf-seat" });
+    const sessionRun = await executeCommand("session.run", {
+      workflow: PLAN, role: "coordinator", argv: ["true"], harness: world.harness,
+    }, leaf);
+    expect(sessionRun).toMatchObject({ status: "refused", code: "session.run.leaf-seat" });
+    expect(await storedExecution(world.harness)).toEqual(before);
+  });
+
+  test("a leaf without an existing coordinator binding is refused on binding-through plan actions", async () => {
+    const world = await fixture();
+    await runPlan(world);
+    const unboundLeaf = { ...context(), sessionId: "unbound-leaf-session", cwd: world.base, leafSeat: true as const };
+    const before = await storedExecution(world.harness);
+    const issueCount = (await listIssues({ harnessDir: world.harness }, {})).total;
+    const probes = [
+      ["plan.prepare", { workflow: PLAN, plan: PLAN, worktreePath: join(world.base, "unbound-checkout"), workingBranch: "feature/unbound", harness: world.harness }],
+      ["plan.progress", { workflow: PLAN, plan: PLAN, progress: { status: "InProgress", summary: "unbound", evidence_paths: [] }, harness: world.harness }],
+      ["plan.issue-add", { workflow: PLAN, plan: PLAN, entries: [residualEntry("unbound-issue")], operation: "unbound-issue-add", harness: world.harness }],
+      ["plan.issue-close", {
+        workflow: PLAN, plan: PLAN, issue: "missing-issue", disposition: "resolved", expectIssue: 0,
+        evidence: { reason: "fixed", references: ["p-1"], alignmentRef: "qa-gate:accepted" }, operation: "unbound-issue-close", harness: world.harness,
+      }],
+    ] as const;
+    for (const [id, probe] of probes) {
+      const refusedLeaf = await executeCommand(id, probe, unboundLeaf);
+      expect(refusedLeaf, id).toMatchObject({ status: "refused", code: "coordination.identity-mismatch" });
+    }
+    expect(await storedExecution(world.harness)).toEqual(before);
+    expect((await listIssues({ harnessDir: world.harness }, {})).total).toBe(issueCount);
   });
 
   test("every new coordinator entry refuses a leaf before any store work", async () => {
