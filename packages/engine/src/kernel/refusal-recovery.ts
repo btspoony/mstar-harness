@@ -525,8 +525,6 @@ export function recoveryFor(code: string, observed?: string): RecoveryStep | und
   const match = steps.find((step) => step.producingContext.kind === "lifecycle-state"
     ? step.producingContext.state === observed
     : step.producingContext.name === observed);
-  // A shared guard carries one precondition; a bare call still resolves it. see docs/specs/architecture/agent-navigation.md
-  if (match === undefined && steps.length === 1 && steps[0]!.producingContext.kind === "precondition") return steps[0];
   return match;
 }
 
