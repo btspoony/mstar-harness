@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { openStore } from "@mstar-harness/engine/kernel";
 import { defineGroupMatrix } from "../../test/support/navigation-group-matrix.js";
 import { fillHoles, envelope, runCli } from "../../test/support/fixture-navigation.js";
-import { PROBES, boundWorkflow, cleanupAll, newFixture, run } from "./fixture-matrix.test-support.js";
+import { PROBES, boundWorkflow, cleanupAll, newFixture, run } from "../../test/support/fixture-matrix.js";
 
 afterAll(() => cleanupAll());
 

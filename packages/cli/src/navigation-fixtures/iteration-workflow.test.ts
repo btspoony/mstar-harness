@@ -22,7 +22,7 @@ import {
   run,
   type Fixture,
   type Probe,
-} from "./fixture-matrix.test-support.js";
+} from "../../test/support/fixture-matrix.js";
 
 export const GROUP_IDS = [
   "iteration.run",

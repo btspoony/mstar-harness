@@ -18,7 +18,7 @@ import { defineGroupMatrix } from "../../test/support/navigation-group-matrix.js
 import {
   regDev, run,
   type Fixture, type Probe, type UnreachableOutcome,
-} from "./fixture-matrix.test-support.js";
+} from "../../test/support/fixture-matrix.js";
 
 export const GROUP_IDS = [
   "sdd.workspace",

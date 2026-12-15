@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { envelope, fillHoles, runCli } from "./fixture-navigation.js";
 import {
   assertOutcomeNavigation, cleanupAll, isUnreachableOutcome, newFixture, type Fixture, type Probe,
-} from "../../src/navigation-fixtures/fixture-matrix.test-support.js";
+} from "./fixture-matrix.js";
 
 function nextSlots(f: Fixture): Record<string, string> {
   return {

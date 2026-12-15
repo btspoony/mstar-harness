@@ -34,7 +34,7 @@ import {
   type Envelope,
   type Fixture,
 } from "../../test/support/fixture-navigation.js";
-import type { Fixture as MatrixFixture, Probe } from "./fixture-matrix.test-support.js";
+import type { Fixture as MatrixFixture, Probe } from "../../test/support/fixture-matrix.js";
 
 export const GROUP_IDS = [
   "issue-sync.pending",
