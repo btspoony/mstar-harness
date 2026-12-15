@@ -588,8 +588,8 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
           inputs: [refreshed],
           env: { HOME: fixture.space.home },
           cleared: () => {
-            const replay = cli(fixture.space.repo, ["store", "collaboration", "remote", "outbox-dispatch", "--operation", operation, "--harness", fixture.space.harness], fixture.space.env);
-            return replay.status === "refused" && replay.code === "remote.dispatch-refused";
+            const shown = cli(fixture.space.repo, ["store", "collaboration", "remote", "outbox-show", "--operation", operation, "--harness", fixture.space.harness], fixture.space.env);
+            return shown.status === "ok" && shown.data?.state === "unconfirmed";
           },
         };
       },
