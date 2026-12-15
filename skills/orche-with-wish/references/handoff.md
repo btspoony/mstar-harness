@@ -10,7 +10,7 @@ When the request says `dry-run`, stop after Discover and the AC list: report the
 
 Find each value from the invocation, Wish Prompt and workspace first; ask once only for what stays missing or ambiguous.
 
-- **HC Agent** — the invocation context (for example the `orche-with-wish` skill with the HC Agent `omp` and the Wish Prompt), the Wish Prompt, or the user's words. Never guess or default one when none is named: ask which HC Agent to launch, using `hc templates` or the installed CLI list as context.
+- **HC Agent** — the invocation context (the `orche-with-wish` skill naming the HC Agent and carrying the Wish Prompt), the Wish Prompt, or the user's words. Never guess or default one when none is named: ask which HC Agent to launch, using `hc templates` or the installed CLI list as context.
 - **Project reference directory** — the project id under the harness projects root (default `.mstar/projects/<id>/references/`; honor `.mstarc` and the CLI path resolver when available). Use the existing matching project directory; when several match or none can be inferred, ask. Create the references directory when absent.
 - **Design file name** — `<wish-slug>-lead-design.md` in that directory; never overwrite an existing file without asking.
 - **Repository cwd and session name** — the current repository root and a short non-colliding `hc` name (read live terminals first); derive them when clear.
