@@ -7158,7 +7158,7 @@ var init_index_np82w2d7 = __esm(() => {
   }).strict();
 });
 
-// packages/engine/dist/chunks/index-h98wzcqg.js
+// packages/engine/dist/chunks/index-3asjetqp.js
 import { createRequire } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -10015,7 +10015,7 @@ update remote_observations
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
 `, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, COLLABORATION_CUTOVER_TABLES2, COLLABORATION_SOURCE_DROP_TABLES2, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, REMOTE_CACHE_REBUILD_ROUTE2, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
-var init_index_h98wzcqg = __esm(() => {
+var init_index_3asjetqp = __esm(() => {
   init_index_4n6163ym();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
@@ -10831,7 +10831,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// packages/engine/dist/chunks/index-afrbpe6h.js
+// packages/engine/dist/chunks/index-effq6yxe.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -10950,9 +10950,9 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_afrbpe6h = __esm(() => {
+var init_index_effq6yxe = __esm(() => {
   init_index_4n6163ym();
-  init_index_h98wzcqg();
+  init_index_3asjetqp();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -10967,13 +10967,13 @@ var init_index_afrbpe6h = __esm(() => {
 // packages/engine/dist/chunks/index-z69hq3wn.js
 var init_index_z69hq3wn = () => {};
 
-// packages/engine/dist/chunks/index-ka7qjmyn.js
+// packages/engine/dist/chunks/index-ffa8mp86.js
 var gitObjectId, rfc3339, providerScope, providerIssueIdentity, scopeCapabilities, scopeOutcome, scopeCheck, mstarSubjectFields, occurrenceRecord, closureEvidence, importedRecordSpellings, importedRecord, transitionRecord, relationRecord, provenanceKinds, provenanceRecord, projectMoveRecord, subjectHistory, issueSubject, portableSubject, remoteIssue, milestoneDocument, projectIdentityDocument, projectDocument, snapshotProjectDocument, remoteSnapshotSchema2, frozenEvent, remoteBindDocumentSchema2, remoteObserveDocumentSchema2, remoteAdoptionDocumentSchema2, confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome, receiptEnvelopeFields, remoteReceiptDocumentSchema2, remoteReconcileDocumentSchema2, migrationIssueDocument, remoteMigrationManifestSchema2, remoteBatchReceiptDocumentSchema2, remoteResolutionDocumentSchema2, remoteForkObservationDocumentSchema2, IMPORTED_RECORD_FIELDS, IMPORTED_RECORD_KEYS, TERMINAL, INSTANT_SECONDS_END;
-var init_index_ka7qjmyn = __esm(() => {
+var init_index_ffa8mp86 = __esm(() => {
   init_index_4n6163ym();
   init_index_np82w2d7();
-  init_index_h98wzcqg();
-  init_index_afrbpe6h();
+  init_index_3asjetqp();
+  init_index_effq6yxe();
   init_index_z69hq3wn();
   gitObjectId = string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "a Git object id");
   rfc3339 = string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/, "a UTC RFC 3339 instant");
@@ -11308,11 +11308,11 @@ var init_index_ka7qjmyn = __esm(() => {
   INSTANT_SECONDS_END = "YYYY-MM-DDTHH:MM:SS".length;
 });
 
-// packages/engine/dist/chunks/index-rxb0rg40.js
+// packages/engine/dist/chunks/index-kwj0dzd4.js
 var DISPOSITIONS, ISSUE_KIND_MAP, ISSUE_SEVERITY_MAP, TERMINAL2, OTHER_RETIRED_DISPOSITION_SQL;
-var init_index_rxb0rg40 = __esm(() => {
+var init_index_kwj0dzd4 = __esm(() => {
   init_index_4n6163ym();
-  init_index_h98wzcqg();
+  init_index_3asjetqp();
   init_index_z69hq3wn();
   DISPOSITIONS = vocabularyMap2(ISSUE_DISPOSITIONS2);
   ISSUE_KIND_MAP = vocabularyMap2(ISSUE_KINDS2);
@@ -11321,13 +11321,13 @@ var init_index_rxb0rg40 = __esm(() => {
   OTHER_RETIRED_DISPOSITION_SQL = TERMINAL_DISPOSITIONS2.filter((value) => value !== "resolved").map((value) => `'${value}'`).join(",");
 });
 
-// packages/engine/dist/chunks/index-nh2j7azp.js
-var init_index_nh2j7azp = __esm(() => {
+// packages/engine/dist/chunks/index-7tn89ptb.js
+var init_index_7tn89ptb = __esm(() => {
   init_index_4n6163ym();
-  init_index_h98wzcqg();
-  init_index_afrbpe6h();
-  init_index_ka7qjmyn();
-  init_index_rxb0rg40();
+  init_index_3asjetqp();
+  init_index_effq6yxe();
+  init_index_ffa8mp86();
+  init_index_kwj0dzd4();
   init_index_z69hq3wn();
 });
 
@@ -11367,8 +11367,8 @@ var MAX_DOCUMENT_BYTES2 = 1024 * 1024;
 var NO_PATHS = new Set;
 
 // packages/engine/dist/kernel/index.js
-init_index_h98wzcqg();
-init_index_afrbpe6h();
+init_index_3asjetqp();
+init_index_effq6yxe();
 
 // packages/engine/dist/chunks/index-h0gag5fr.js
 init_index_4n6163ym();
@@ -11376,25 +11376,206 @@ init_index_4n6163ym();
 // packages/engine/dist/chunks/index-pww3yfan.js
 init_index_4n6163ym();
 
-// packages/engine/dist/chunks/index-8cem2pfp.js
+// packages/engine/dist/chunks/index-1vf16mrx.js
 init_index_4n6163ym();
-init_index_h98wzcqg();
+init_index_3asjetqp();
 
 // packages/engine/dist/chunks/index-mj3ctmdw.js
 init_index_4n6163ym();
 
 // packages/engine/dist/kernel/index.js
 init_index_z69hq3wn();
+var OPERATION_RISKS = ["read", "reversible-local-write", "destructive-or-privileged"];
+var GATE_RECEIPT_SURFACES = ["execution_operations", "collaboration_operations"];
+var RISK_SET = new Set(OPERATION_RISKS);
+var RECEIPT_SET = new Set(GATE_RECEIPT_SURFACES);
+function lifecycleContext(state) {
+  return { kind: "lifecycle-state", state };
+}
+function preconditionContext(name) {
+  return { kind: "precondition", name };
+}
+function stateIndependent(intent) {
+  return [{ producingContext: lifecycleContext("running"), intent, admissibleContexts: [lifecycleContext("running")] }];
+}
+function lifecycleStep(state, intent, leaves) {
+  return { producingContext: lifecycleContext(state), intent, admissibleContexts: leaves.map(lifecycleContext) };
+}
+var REPAIRABLE_STATES = ["running", "paused", "failed", "stopped"];
+var DELIVERY_SOURCE = "packages/engine/src/domains/workflow/delivery-check.ts";
+var CLEANUP_SOURCE = "packages/engine/src/domains/workflow/cleanup.ts";
+var PROCESS_SOURCE = "packages/commands/src/families/process.ts";
+var DELIVERY_VIOLATIONS = [
+  "worktree.delivery.failed",
+  "worktree.delivery.head-invalid",
+  "worktree.delivery.repo-invalid",
+  "worktree.delivery.test-command-invalid",
+  "worktree.delivery.timeout",
+  "worktree.delivery.cancelled",
+  "worktree.delivery.cleanup-failed",
+  "worktree.delivery.checkout-failed",
+  "worktree.delivery.env-unresolved",
+  "worktree.delivery.options-invalid"
+];
+function sharedGuard(code, source, name, intent, leaves = name, requires) {
+  return {
+    code,
+    family: "shared-guard",
+    sources: [source],
+    recoveries: [{
+      producingContext: preconditionContext(name),
+      intent,
+      admissibleContexts: [preconditionContext(leaves)],
+      ...requires === undefined ? {} : { requires }
+    }]
+  };
+}
+var SHARED_GUARDS = [
+  sharedGuard("store.already-exists", "packages/commands/src/families/store.ts", "store-exists", "input.correct"),
+  sharedGuard("path.harness-not-found", "packages/commands/src/families/local.ts", "harness-dir", "harness.paths"),
+  sharedGuard("dashboard.harness-unavailable", "packages/commands/src/families/dashboard.ts", "harness-dir", "harness.paths"),
+  sharedGuard("persist.write-refused", "packages/commands/src/families/persist.impl.ts", "persist-write", "persist.write"),
+  sharedGuard("plan.run-quality", "packages/commands/src/families/execution-entries.ts", "plan-quality", "plan.run"),
+  sharedGuard("execution.session-unavailable", "packages/engine/src/application/execution-workflow.ts", "session-binding", "workflow.resume-recover"),
+  sharedGuard("iteration.run.anchor-missing", "packages/commands/src/families/workflow.impl.ts", "iteration-anchor", "iteration.run"),
+  sharedGuard("project.conflict", "packages/commands/src/families/project.ts", "project-conflict", "project.update"),
+  sharedGuard("persist.delete-refused", "packages/commands/src/families/persist.impl.ts", "persist-delete", "persist.delete"),
+  sharedGuard("session.run-unbound", "packages/commands/src/families/session.ts", "session-binding", "session.run-recover"),
+  sharedGuard("audit.scaffold.refused", "packages/commands/src/families/audit.impl.ts", "audit-findings", "audit.findings-retry"),
+  sharedGuard("worktree.cleanup.refused", "packages/commands/src/families/process.ts", "cleanup-apply", "worktree.cleanup"),
+  sharedGuard("prreview.setup.rollback-incomplete", "packages/commands/src/families/process.ts", "review-setup", "review.prepare-recover"),
+  sharedGuard("store.schema-unsupported", "packages/engine/src/kernel/store-db.ts", "store-schema", "store.fresh-init"),
+  sharedGuard("workflow.discard-not-terminal", "packages/engine/src/domains/workflow/execution-discard.ts", "discard-precondition", "workflow.close-recover"),
+  sharedGuard("execution-ledgers.target-untrusted", "packages/engine/src/domains/workflow/execution-ledgers.ts", "ledger-target", "ledger.coverage-recover"),
+  sharedGuard("sdd.check-context.refused", "packages/commands/src/families/sdd.ts", "sdd-context", "sdd.check-context"),
+  sharedGuard("sdd.exec.run-origin-missing", "packages/commands/src/families/process.ts", "run-origin", "env.run-origin"),
+  sharedGuard("resume.ledger-unreadable", "packages/commands/src/families/process.ts", "ledger-read", "sdd.resume-ledger"),
+  sharedGuard("resume.ambiguous-operation", "packages/engine/src/domains/workflow/run-resume.ts", "in-flight-operation", "sdd.settle-operation"),
+  sharedGuard("review.run.unusable-range", "packages/commands/src/families/review.impl.ts", "review-range", "review.run-range"),
+  sharedGuard("plan.done-ambiguous", "packages/commands/src/families/execution-entries.ts", "plan-ownership", "plan.done-owning"),
+  sharedGuard("collaboration.backup-incomplete", "packages/commands/src/families/store.ts", "backup", "store.backup"),
+  sharedGuard("collaboration.not-initialized", "packages/commands/src/families/store.ts", "collaboration-lane", "store.restore-without-authority", "collaboration-lane", ["store_authority_absent"]),
+  sharedGuard("collaboration.cutover-conflict", "packages/commands/src/families/store.ts", "cutover", "collab.cutover-conflict"),
+  sharedGuard("collaboration.cutover-not-quiescent", "packages/commands/src/families/store.ts", "cutover", "sync.apply-run"),
+  sharedGuard("collaboration.cutover-required", "packages/commands/src/families/store.ts", "cutover", "collab.cutover-required"),
+  sharedGuard("collaboration.cutover-unconfirmed", "packages/commands/src/families/store.ts", "cutover", "collab.activate"),
+  sharedGuard("collaboration.observation-stale", "packages/commands/src/families/store-remote-outbox.ts", "observation", "remote.observe"),
+  sharedGuard("collaboration.stale-binding", "packages/commands/src/families/issue-sync.ts", "binding", "collab.adopt"),
+  sharedGuard("remote.denied", "packages/commands/src/families/store-remote-outbox.ts", "remote-authority", "remote.retry-verb"),
+  sharedGuard("remote.dispatch-refused", "packages/commands/src/families/store-remote-outbox.ts", "remote-dispatch", "remote.observe-dispatch"),
+  sharedGuard("remote.input-invalid", "packages/commands/src/families/store-remote-outbox.ts", "remote-input", "remote.retry-verb"),
+  sharedGuard("remote.intent-not-found", "packages/commands/src/families/store-remote-outbox.ts", "remote-intent", "remote.inspect-intent"),
+  sharedGuard("remote.operation-conflict", "packages/commands/src/families/store-remote-outbox.ts", "remote-operation", "remote.outbox-receipt"),
+  sharedGuard("remote.revoked", "packages/commands/src/families/store-remote-outbox.ts", "remote-operation", "remote.retry-verb"),
+  sharedGuard("remote.scope-mismatch", "packages/commands/src/families/store-remote-outbox.ts", "remote-scope", "remote.retry-verb"),
+  sharedGuard("linear.binding-incomplete", "packages/commands/src/families/issue-sync.ts", "provider-binding", "linear.fix-mstarc"),
+  sharedGuard("sync.illegal-transition", "packages/commands/src/families/issue-sync.ts", "sync-transition", "sync.apply-adopt"),
+  sharedGuard("sync.run-held", "packages/commands/src/families/issue-sync.ts", "sync-run", "sync.apply-take-run"),
+  sharedGuard("pr.merge-gate.unresolved", "packages/commands/src/families/pr.impl.ts", "merge-gate", "pr.merge-gate"),
+  sharedGuard("pr.review.post.wrong-target", "packages/commands/src/families/pr-review.impl.ts", "review-target", "pr.review.post"),
+  sharedGuard("linear.rebind-refused", "packages/engine/src/domains/collaboration/project.ts", "provider-rebind", "linear.rebind-own-project"),
+  sharedGuard("cleanup.refuse.active-lease", CLEANUP_SOURCE, "active-lease", "cleanup.terminal-guard"),
+  sharedGuard("cleanup.refuse.foreign-worktree", CLEANUP_SOURCE, "foreign-worktree", "cleanup.terminal-guard"),
+  sharedGuard("cleanup.refuse.foreign-branch", CLEANUP_SOURCE, "foreign-branch", "cleanup.terminal-guard"),
+  sharedGuard("cleanup.refuse.non-terminal", CLEANUP_SOURCE, "non-terminal", "cleanup.terminal-guard"),
+  sharedGuard("cleanup.refuse.open-pr-base", CLEANUP_SOURCE, "open-pr-base", "cleanup.terminal-guard"),
+  sharedGuard("cleanup.refuse.checked-out", CLEANUP_SOURCE, "checked-out", "cleanup.git-checkout-detach"),
+  sharedGuard("cleanup.refuse.unmerged", CLEANUP_SOURCE, "unmerged", "cleanup.git-merge"),
+  sharedGuard("cleanup.refuse.unreferenced-commit", CLEANUP_SOURCE, "unreferenced-commit", "cleanup.git-branch"),
+  sharedGuard("cleanup.refuse.operation-changed", CLEANUP_SOURCE, "operation-changed", "cleanup.git-recorded-head"),
+  {
+    code: "command.invalid-input",
+    family: "shared-guard",
+    sources: ["packages/commands/src/families/launch-workspace.ts"],
+    recoveries: [{
+      producingContext: preconditionContext("launch-directory"),
+      intent: "usage.launch-directory",
+      admissibleContexts: [preconditionContext("launch-directory")],
+      requires: ["launch_directory"]
+    }]
+  }
+];
+var REFUSAL_RECOVERIES = [
+  ...DELIVERY_VIOLATIONS.map((code) => ({
+    code,
+    family: "delivery-check",
+    sources: [DELIVERY_SOURCE],
+    recoveries: stateIndependent("worktree.verify-delivery"),
+    stateIndependent: true
+  })),
+  {
+    code: "worktree.delivery.platform-unsupported",
+    family: "delivery-check",
+    sources: [DELIVERY_SOURCE],
+    recoveries: stateIndependent("worktree.verify-terminal"),
+    stateIndependent: true
+  },
+  {
+    code: "coordination.workflow-not-running",
+    family: "checkout-lifecycle",
+    sources: ["packages/engine/src/application/execution-coordination.ts"],
+    recoveries: [
+      lifecycleStep("paused", "workflow.resume", ["running"]),
+      lifecycleStep("failed", "workflow.resume", ["running"]),
+      lifecycleStep("stopped", "workflow.resume", ["running"])
+    ]
+  },
+  {
+    code: "coordination.invalid-transition",
+    family: "checkout-lifecycle",
+    sources: ["packages/engine/src/application/execution-workflow.ts"],
+    recoveries: [{
+      producingContext: lifecycleContext("running"),
+      intent: "worktree.register-release",
+      admissibleContexts: [lifecycleContext("completed")],
+      requires: ["active_checkout_paths"]
+    }]
+  },
+  {
+    code: "cleanup.refuse.protective-path",
+    family: "checkout-lifecycle",
+    sources: [CLEANUP_SOURCE],
+    recoveries: [
+      lifecycleStep("running", "plan.unprotect-then-cleanup", ["running"]),
+      lifecycleStep("paused", "plan.unprotect-then-cleanup", ["running"])
+    ]
+  },
+  {
+    code: "cleanup.refuse.operation-active",
+    family: "checkout-lifecycle",
+    sources: [CLEANUP_SOURCE],
+    recoveries: [
+      lifecycleStep("running", "worktree.release-then-cleanup", ["running"]),
+      lifecycleStep("paused", "worktree.release-then-cleanup", ["paused"]),
+      lifecycleStep("failed", "worktree.release-then-cleanup", ["running"]),
+      lifecycleStep("stopped", "worktree.release-then-cleanup", ["running"])
+    ]
+  },
+  {
+    code: "cleanup.refuse.locked-worktree",
+    family: "checkout-lifecycle",
+    sources: [CLEANUP_SOURCE, PROCESS_SOURCE],
+    recoveries: REPAIRABLE_STATES.map((state) => lifecycleStep(state, "worktree.unlock-then-cleanup", [state]))
+  },
+  {
+    code: "cleanup.refuse.dirty-worktree",
+    family: "checkout-lifecycle",
+    sources: [CLEANUP_SOURCE, PROCESS_SOURCE],
+    recoveries: REPAIRABLE_STATES.map((state) => lifecycleStep(state, "worktree.commit-then-cleanup", [state]))
+  },
+  ...SHARED_GUARDS
+];
+var BY_CODE = new Map(REFUSAL_RECOVERIES.map((registration) => [registration.code, registration]));
 
 // packages/engine/dist/domains/workflow/index.js
 init_index_4n6163ym();
-init_index_h98wzcqg();
-init_index_afrbpe6h();
+init_index_3asjetqp();
+init_index_effq6yxe();
 
-// packages/engine/dist/chunks/index-5ewq192j.js
+// packages/engine/dist/chunks/index-6160ws5y.js
 init_index_4n6163ym();
-init_index_h98wzcqg();
-init_index_afrbpe6h();
+init_index_3asjetqp();
+init_index_effq6yxe();
 import { existsSync as existsSync4, readFileSync as readFileSync5, readdirSync, realpathSync } from "node:fs";
 import { dirname as dirname7, join as join7, resolve as resolve7, sep as sep3 } from "node:path";
 import { basename as basename6, isAbsolute as isAbsolute22, join as join33, relative as relative4, resolve as resolve23, sep as sep32 } from "node:path";
@@ -11917,6 +12098,8 @@ import { readlinkSync, realpathSync as realpathSync22 } from "node:fs";
 import { basename as basename23, dirname as dirname23, relative as relative22, resolve as resolve33 } from "node:path";
 var invocation = new AsyncLocalStorage3;
 var MAX_OUTPUT_BYTES = 1024 * 1024;
+var REFLOG_DISABLED = new Set(["false", "0", "no", "off"]);
+var REFLOG_ENABLED = new Set(["true", "1", "yes", "on", "always"]);
 var STATUS_FILE = "status.json";
 var SNAPSHOT_FILE = "snapshot.json";
 var REGISTER_FILE = "residuals.json";
@@ -12194,12 +12377,12 @@ var DROPPED_KEY_ORDER = [...DROPPED_KEYS].sort();
 
 // packages/engine/dist/application/index.js
 init_index_4n6163ym();
-init_index_h98wzcqg();
-init_index_afrbpe6h();
-init_index_ka7qjmyn();
+init_index_3asjetqp();
+init_index_effq6yxe();
+init_index_ffa8mp86();
 init_index_np82w2d7();
-init_index_rxb0rg40();
-init_index_nh2j7azp();
+init_index_kwj0dzd4();
+init_index_7tn89ptb();
 
 // packages/engine/dist/chunks/index-69ceps9h.js
 init_index_4n6163ym();
@@ -12258,9 +12441,9 @@ var SCENARIO_RESULT_FIELDS = ["Contract result", "Prototype result"];
 var SCENARIO_FIELD_NAMES = [...SCENARIO_BASELINE_FIELDS, ...SCENARIO_RESULT_FIELDS, "Artifact"];
 var SCENARIO_FIELD_KEYS = new Map(SCENARIO_FIELD_NAMES.map((name) => [name.toLowerCase(), name]));
 
-// packages/engine/dist/chunks/index-dqprfz4g.js
+// packages/engine/dist/chunks/index-3natma7d.js
 init_index_4n6163ym();
-init_index_h98wzcqg();
+init_index_3asjetqp();
 
 // packages/engine/dist/application/index.js
 init_index_z69hq3wn();

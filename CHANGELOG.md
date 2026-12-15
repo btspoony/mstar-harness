@@ -8,6 +8,48 @@ Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG
 
 ## [Unreleased]
 
+## [6.0.0-alpha.4] - 2026-12-15
+
+### Added
+
+- Added **full-surface executable `next[]` navigation**: every live command's `ok` and `refused` outcomes now publish state-derived continuation argv or a terminal rejection reason with no fabricated argv.
+- Added **lazy CLI parity**: lazy-loaded CLI families apply the same classified navigation policy as the canonical catalogue, preserving producer-owned `next[]`.
+- Added **state-derived refusal recovery**: refused outcomes without producer navigation derive executable argv from their code and details through the recovery registry instead of static defaults.
+- Added **fixture-proven terminal reasons**: structurally unreachable outcomes record concrete source observations and are verified alongside executed continuations in the full-surface fixture matrix.
+- Added an **MCP tool profile** selector: `mstar mcp --profile <runtime|full>`. The default `runtime` connection publishes the executing surface a leaf or coordinator unit calls, `status.validate` and `lint` included; `full` adds the ten maintenance commands (`status.findings-cleanup`, `status.tech-debt`, `planboard.check`, `issue-sync.*`, `design-md.validate`, `skill.lint`, `roles.validate`, `plugin.validate`). A maintenance action inside a tool the runtime profile still publishes refuses as `<id>.profile-hidden` and names the reconnect recovery; a family whose every action is maintenance publishes no tool, and `mstar schema --family <family>` discovers it.
+- A host launcher that omits `--profile` inherits the default, so the shipped host configurations need no edit. OpenCode's plugin `config` hook now keeps an operator's trailing arguments (`--profile full`, `--profile=full`) when it refreshes the pinned CLI version, matching the CLI installer's `pinServer` rule.
+- `store.*` stays CLI-only on both profiles, and a host's own native tools are unaffected by the flag.
+- Added the **`orche-with-wish`** skill — an on-demand, single-seat skill with no slash command of its own. When no Wish Prompt exists, it runs the Wish method and returns the report plus a reusable Wish Prompt; when one exists, it saves the lead design as a project reference and hands the Wish Prompt to a PM agent session through `orche` and `herdr-core`. It asks for the HC Agent only when the invocation, Wish Prompt and conversation do not name it, and discovers the project directory, cwd, session name and channel from the workspace first.
+- The skill lives in **`skills/orche-with-wish/`** (`references/wish.md` and `references/handoff.md` behind the `wish` and `handoff` tokens) and keeps the no-write `dry-run` handoff preview; it is not a task pack or a command.
+- Added a **structured refusal-recovery registry and executable matrix**. Lifecycle and non-lifecycle precondition contexts now publish lawful argv or typed recovery actions; CI executes every registered code/context row and rejects undriven, prose-only or grammar-invalid recovery.
+- Added an **executable operational-risk gate registry**. Every elevated command now declares its real guard and recovery registration; CI verifies the live catalogue, authorization boundaries and offline recovery proof. Ordinary reads remain ceremony-free.
+- Added the **refusal recovery** and **command risk tier** architecture specs, covering discriminated producing contexts, cause markers, typed terminal actions, the generated recovery matrix, the three operational-risk tiers, dashboard service classification, and gate-registry checker obligations.
+- Updated agent navigation documentation with the full-surface outcome classification and linked both new contracts; amended the proposed zero-ceremony ADR to record full-surface `next[]` navigation and the risk-gate registry as delivered slices while keeping the remaining packs, host profiles, GitHub adaptor, and token target unfinished.
+
+### Changed
+
+- Added the explicit **`prose` direct request kind**: `mstar roles direct --request-kind prose` binds `writing-specialist` with the `prose` capability fact.
+- Added **`mstar-prose`** as an opt-in task capability for `code-reviewer` on the `prose` fact; audit and review rounds keep it unloaded unless they request prose.
+- Documented the prose entry in the role hub and audit references, and trimmed `mstar-prose`'s duplicated seat lists, workflow/evidence overlap and merged review/ADR rules.
+- Replaced the three lead iteration slash commands `/iteration-start`, `/iteration-drive` and `/iteration-loop` with one `pm-iteration` skill entry, retiring those commands with no alias; managed legacy links are removed on install. The lead entries are now exactly two skills: `pm` for one plan or hotfix, and `pm-iteration` for an iteration. `pm-iteration` routes by state and intent — resumes an active locked iteration, runs autonomous Phase 1 only on explicit opt-in or a declared scale (`S`/`M`/`L`/`XL`, default `M`), and otherwise runs interactive Phase 1 with a post-lock continue or stop choice. `pm` stops at iteration scope and names `pm-iteration`. The eight direct `amazing-*` / `codebase-*` commands are unchanged.
+- The escalation token in lint packs and evaluation fixtures is now `pm-iteration`, omp model-handoff arming matches `/skill:pm-iteration`, and routing/skill-eval fixtures, root docs, architecture specs and package READMEs describe the two-entry model.
+- Renamed the maintainer routing evaluation skill to `.agents/skills/skills-routing-eval/` and replaced its 23 KB manual with a compact three-entry card covering lead (`pm` + `pm-iteration`), direct (`drt` + `/amazing-*`/`/codebase-*` packs) and coordination (`orche`) routing, corpus scoring, the `scripts/skill-eval` split, and validation/exit conditions.
+- Trimmed `assets/routing-evals.json` to 30 mode-aware cases aligned to the lead/direct/coordination entries, including `pm-iteration` mode routing; QC defaults to the single `qc-specialist` seat with tri-review only as an explicit `--tri` override.
+- Synchronized hard path references in `AGENTS.md`, `.markdownlint-cli2.jsonc`, `scripts/drift-lint.ts`, `scripts/drift-lint.test.ts` and `scripts/skill-eval/README.md`.
+- Migrated `/codebase-comment-cleanup`, `/codebase-arch-governance` and `/codebase-skills-improve` to bounded command-form task packs: each router now declares Mode/View/Authority/Escalation plus one `Closure:` line, and each card keeps its writable gate — `dry-run` writes nothing, the AC list precedes the first edit, and issue capture, lifecycle rows, plan files and merges stay outside the pack.
+- Added the three triggered detail references `references/direct/comment-cleanup.md` (`classify`), `architecture-governance.md` (`batch`) and `agent-text-ablation.md` (`method`), each under 4,096 bytes, and registered them in the skill budget manifest.
+- Closed the entry inventory: every direct row is now a bounded pack, and `drt` is registered as the one `tracked exception` whose closure comes from `mstar-roles/references/capability-declarations.json`; the retired `drt` Closure value is now a `taskpack.inventory.untracked` finding instead of a transient row.
+
+### Fixed
+
+- Repointed maintainer routing-eval references from the removed `.cursor/` tree to `.agents/skills/skills-routing-eval/`: skill metadata, repo guidance, markdownlint globs, drift-lint retired-stage scanning, and skill-eval docs now track the new location; dropped the stale `.cursor/LOCAL-VALIDATION.md` version-pin baseline row.
+- Added **guard counterfactual and cleanup-safety coverage**: covered guards now name the fact they prove, degenerate self-comparison and absolute-cleanliness shapes are lint-detectable, and delivery-probe cleanup uses a path-level baseline with a separate bounded cleanup budget. Foreign dirt and newly unreachable commits remain protected.
+- Added **`mstar workflow status --close-check`**, a read-only post-merge close probe that preserves every `PHASE6_*` violation and publishes lawful recovery steps. Close-procedure references now name the shipped command; retired `iteration gate` and `iteration next --phase 6 --workflow` forms remain usage refusals.
+
+### Version alignment
+
+- Bump monorepo root, `@mstar-harness/opencode`, `@mstar-harness/opencode-v2`, `@mstar-harness/cli`, `@mstar-harness/engine`, `@mstar-harness/dsh`, Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode plugin manifests, the portable Agent Plugins manifest, and all three marketplace manifests: **→ 6.0.0-alpha.4**.
+
 ## [6.0.0-alpha.3] - 2026-12-14
 
 ### Added

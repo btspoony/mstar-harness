@@ -6,6 +6,48 @@
 
 ## [Unreleased]
 
+## [6.0.0-alpha.4] - 2026-12-15
+
+### Added
+
+- 新增**全表面可执行 `next[]` 导航**：所有 live 命令的 `ok` 与 `refused` 结果现在都会发布由状态推导的后续 argv，或给出不虚构 argv 的终态拒绝原因。
+- 新增 **lazy CLI 一致性**：懒加载的 CLI 命令族与规范目录应用同一套分类导航策略，并保留生产者自有的 `next[]`。
+- 新增**由状态推导的拒绝恢复**：缺少生产者导航的 refused 结果通过恢复注册表根据实际 code 与 details 推导可执行 argv，不再使用静态默认值。
+- 新增**fixture 验证的终态原因**：结构上不可达的结果会记录具体的源码观察，并和已执行的后续命令一起在全表面 fixture 矩阵中验证。
+- 新增 **MCP 工具档位**选择：`mstar mcp --profile <runtime|full>`。默认 `runtime` 连接发布叶子与协调单元实际调用的执行面，包含 `status.validate` 与 `lint`；`full` 追加十条维护类命令（`status.findings-cleanup`、`status.tech-debt`、`planboard.check`、`issue-sync.*`、`design-md.validate`、`skill.lint`、`roles.validate`、`plugin.validate`）。仍被发布的工具里被隐藏的 action 会以 `<id>.profile-hidden` 拒绝，并给出重连恢复方式；整族都被隐藏的工具不再发布，可用 `mstar schema --family <family>` 发现。
+- 未写 `--profile` 的宿主启动配置继承默认档位，随包仓库的宿主配置无需修改。OpenCode 插件的 `config` 钩子在刷新固定的 CLI 版本时会保留操作者追加的参数（`--profile full`、`--profile=full`），与 CLI 安装器的 `pinServer` 规则一致。
+- `store.*` 在两个档位下都仅限 CLI；宿主自带的原生工具不受该参数影响。
+- 新增 **`orche-with-wish`** skill —— 一个按需加载、单席位的 skill，没有自己的斜杠命令。尚无 Wish Prompt 时运行 Wish 方法并返回报告与可复用 Wish Prompt；已有 Wish Prompt 时把主推设计落盘为项目参考，并通过 `orche` 与 `herdr-core` 把 Wish Prompt 交给 PM agent 会话。只有调用、Wish Prompt 与会话都未指明 HC Agent 时才询问；项目目录、cwd、会话名与通道优先从工作区发现。
+- 该 skill 位于 **`skills/orche-with-wish/`**（`wish` / `handoff` token 分别打开 `references/wish.md` 与 `references/handoff.md`），并保留 handoff 的 `dry-run` 无写入预览；它不是 task pack，也不是命令。
+- 新增**结构化拒绝恢复注册表与可执行矩阵**。生命周期和非生命周期前置条件现在发布合法 argv 或类型化恢复动作；CI 执行每个已登记的 code/context 行，并拒绝未驱动、仅散文或语法非法的恢复。
+- 新增**可执行的操作风险门禁注册表**。每个 elevated 命令都声明真实守卫与恢复注册；CI 校验实时目录、授权边界和离线恢复证明。普通读取保持无仪式。
+- 新增**拒绝恢复**与**命令风险分级**两篇架构规格，覆盖可区分产生上下文、原因标记、类型化终态动作、生成式恢复矩阵、三级操作风险、dashboard 服务分类及门禁注册表校验义务。
+- 更新智能体导航文档，补充全表面结果分类并链接两篇新规格；修订拟议中的零仪式 ADR，将全表面 `next[]` 导航与风险门禁注册表记为已交付切片，同时保留剩余任务包、host 配置、GitHub 适配器与 token 目标为未完成状态。
+
+### Changed
+
+- 新增显式的 **`prose` direct request kind**：`mstar roles direct --request-kind prose` 以 `prose` 能力事实绑定 `writing-specialist`。
+- 为 `code-reviewer` 新增 **`mstar-prose`** 的按需任务能力，仅在 `prose` 事实上加载；审计与评审轮次未请求 prose 时不会加载。
+- 在角色 hub 与 audit 参考中记录 prose 入口；精简 `mstar-prose` 重复的席位列表、workflow/evidence 重叠，并合并 review/ADR 规则条目。
+- 用单个 `pm-iteration` skill 入口取代三个迭代主导斜杠命令 `/iteration-start`、`/iteration-drive` 与 `/iteration-loop`，这些命令退役且没有别名；安装时会清理托管遗留链接。主导入口现在恰好是两个 skill：处理单个 plan 或 hotfix 的 `pm`，以及处理迭代的 `pm-iteration`。`pm-iteration` 按状态与意图路由 —— 恢复已锁定的活跃迭代；仅在显式选择自主模式或给出 `scale`（`S`/`M`/`L`/`XL`，默认 `M`）时运行自主 Phase 1；否则运行交互式 Phase 1，锁定后由用户选择继续或停止。`pm` 停在迭代范围并指向 `pm-iteration`。八个直接的 `amazing-*` / `codebase-*` 命令不变。
+- lint 包与评估夹具中的升级 token 改为 `pm-iteration`，omp model-handoff 武装匹配 `/skill:pm-iteration`；路由与 skill-eval 夹具、根文档、架构规格和包 README 均已改为两个入口的模型。
+- 将维护用路由评估 skill 重命名为 `.agents/skills/skills-routing-eval/`，并以精简的三入口卡片取代 23 KB 手册，覆盖 lead（`pm` + `pm-iteration`）、direct（`drt` + `/amazing-*`/`/codebase-*` packs）与 coordination（`orche`）路由、场景集评分、`scripts/skill-eval` 分工以及验证/退出条件。
+- 将 `assets/routing-evals.json` 精简为对齐 lead/direct/coordination 入口的 30 条模式感知场景（含 `pm-iteration` 模式路由）；QC 默认单席 `qc-specialist`，三审仅在显式 `--tri` override 时出现。
+- 同步更新 `AGENTS.md`、`.markdownlint-cli2.jsonc`、`scripts/drift-lint.ts`、`scripts/drift-lint.test.ts` 与 `scripts/skill-eval/README.md` 中的硬路径引用。
+- 将 `/codebase-comment-cleanup`、`/codebase-arch-governance`、`/codebase-skills-improve` 迁移为有界命令行式任务包：每个路由改为声明 Mode/View/Authority/Escalation 加一行 `Closure:`，每张卡片保留其可写门禁——`dry-run` 不写任何内容、AC 列表先于首次编辑发布，issue 捕获、生命周期行、plan 文件与合并留在包外。
+- 新增三个按 token 触发的细节引用 `references/direct/comment-cleanup.md`（`classify`）、`architecture-governance.md`（`batch`）与 `agent-text-ablation.md`（`method`），各小于 4,096 字节，并登记到 skill 预算清单。
+- 收口 entry inventory：每个 direct 行现在都是有界包，`drt` 登记为唯一的 `tracked exception`，其闭包在运行时由 `mstar-roles/references/capability-declarations.json` 选取；已退休的 `drt` Closure 值现在产生 `taskpack.inventory.untracked` 发现，而不再是过渡行。
+
+### Fixed
+
+- 维护用 routing-eval 的引用从已移除的 `.cursor/` 目录改指向 `.agents/skills/skills-routing-eval/`：skill 元数据、仓库指引、markdownlint glob、drift-lint retired-stage 扫描与 skill-eval 文档同步新位置；删除过期的 `.cursor/LOCAL-VALIDATION.md` version-pin 基线行。
+- 新增**守卫反事实与清理安全覆盖**：受控守卫声明其证明的事实，自比较和绝对洁净度退化形态可被 lint 检测；交付验证清理改用路径级基线和独立有界预算，继续保护外部改动与新产生的不可达提交。
+- 新增 **`mstar workflow status --close-check`** 只读合并后关闭检查，保留全部 `PHASE6_*` 违规事实并发布合法恢复步骤。关闭流程文档改用已发布命令；已退役的 `iteration gate` 与 `iteration next --phase 6 --workflow` 仍返回用法拒绝。
+
+### 版本对齐
+
+- 提升 monorepo 根、`@mstar-harness/opencode`、`@mstar-harness/opencode-v2`、`@mstar-harness/cli`、`@mstar-harness/engine`、`@mstar-harness/dsh`、Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode 插件清单、便携式 Agent Plugins 清单及三份 marketplace 清单：**→ 6.0.0-alpha.4**。
+
 ## [6.0.0-alpha.3] - 2026-12-14
 
 ### Added
