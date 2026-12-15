@@ -1664,9 +1664,6 @@
       "amazing-wish": {
         "excluded": "requires a chosen product and its measured user evidence; no synthetic input/output pair authored in this set"
       },
-      "orche-with-wish": {
-        "excluded": "requires a Wish Prompt plus a live herdr-core carrier and PM agent; no synthetic input/output pair authored in this set"
-      },
       "amazing-e2e-check": {
         "excluded": "requires installed deployments and real devices"
       },

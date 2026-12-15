@@ -83,23 +83,24 @@ describe("shipped direct-entry registry", () => {
     expect(result.violations.map((violation) => `${violation.code}: ${violation.message}`)).toEqual([]);
   });
 
-  test("orche-with-wish registers its bounded closure, two routed references and writable card constraints", () => {
+  test("orche-with-wish registers as a bounded skill-form pack with two routed references and writable card constraints", () => {
     const corpus = readShippedPackCorpus(SKILLS_ROOT);
-    const router = corpus.commands["commands/orche-with-wish.md"] ?? "";
     const card = corpus.files["skills/orche-with-wish/SKILL.md"] ?? "";
-    const parsed = parseClosure(router, "commands/orche-with-wish.md");
+    const parsed = parseClosure(card, "skills/orche-with-wish/SKILL.md");
     expect(parsed.violations).toEqual([]);
     expect(parsed.closure?.skill).toBe("orche-with-wish");
+    expect(parsed.closure?.unconditional).toBe("SKILL.md");
     expect(parsed.closure?.references).toEqual([
       { path: "references/wish.md", tokens: ["wish"] },
       { path: "references/handoff.md", tokens: ["handoff"] },
     ]);
-    expect(rows.some((row) => row.form === "command" && row.name === "orche-with-wish" && row.closure === "pack")).toBe(true);
+    expect(corpus.commands["commands/orche-with-wish.md"]).toBeUndefined();
+    expect(rows.some((row) => row.form === "skill" && row.name === "orche-with-wish" && row.closure === "pack")).toBe(true);
+    expect(rows.some((row) => row.form === "command" && row.name === "orche-with-wish")).toBe(false);
     expect(corpus.files["skills/orche-with-wish/references/wish.md"]).toBeDefined();
     expect(corpus.files["skills/orche-with-wish/references/handoff.md"]).toBeDefined();
-    expect(Buffer.byteLength(router)).toBeLessThanOrEqual(CLOSURE_LIMITS.router);
     expect(Buffer.byteLength(card)).toBeLessThanOrEqual(CLOSURE_LIMITS.card);
-    expect(Buffer.byteLength(router) + Buffer.byteLength(card)).toBeLessThanOrEqual(CLOSURE_LIMITS.unconditionalBytes);
+    expect(Buffer.byteLength(card)).toBeLessThanOrEqual(CLOSURE_LIMITS.unconditionalBytes);
     const procedureAt = card.search(PROCEDURE_HEADING);
     expect(procedureAt).toBeGreaterThan(-1);
     for (const token of ["dry-run", "before the first edit", "AC"]) {

@@ -1,6 +1,6 @@
 # Command reference
 
-The slash commands this repository ships live in [`commands/`](../commands). This page indexes all twelve: the work mode and view each one runs, what it does, the argument form it accepts, which sibling to reach for, and the skill that owns its semantics.
+The slash commands this repository ships live in [`commands/`](../commands). This page indexes all eleven: the work mode and view each one runs, what it does, the argument form it accepts, which sibling to reach for, and the skill that owns its semantics.
 
 Two boundaries hold across the page. Every command is a **user entry point** — none of them is a subagent target, and a leaf executor that receives one refuses it on role grounds. And this page is a **router, not a second protocol home**: the mode contract is **`mstar-harness-core`** → `references/entry-contract.md`, every behavioural rule stays with its owning skill, while the `mstar-harness` binary reference — the `plan` verbs, flags and exit codes — stays with the **`mstar-use-cli`** skill, and install / `init` / `doctor` with [`INSTALL.md`](../INSTALL.md).
 
@@ -13,7 +13,7 @@ Every entry declares one of two modes (`mstar-harness-core` → `references/entr
 
 A direct command never becomes a coordinator and dispatches no second role seat beyond a read-only `scout` / `explore` fan-out under an explicit delegation grant. When a request needs multi-plan or iteration work, the delivery chain, merge authorization or independent multi-seat review, the direct entry stops and names the lead entry to use instead.
 
-The routed direct **skill** entry is `drt`: skill-form only, with no slash command of its own — a skill-invoking host loads it as a skill (e.g. `/skill:drt`), and it selects its own closure from the role capability declarations at run time. A registered standalone task pack (`/amazing-wish`, `/orche-with-wish`, `/amazing-audit`, `/amazing-test-audit`, `/amazing-pr-review`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve`, `orche`) never passes through that loader: it boots only the bounded closure its own card declares (`mstar-harness-core` → `references/entry-contract.md` § Standalone task-pack boot). `drt` routes by explicit binding first, then request shape, and runs under the same direct contract. Naming: `amazing-*` is a direct command without repository writes (read-only or verification), `codebase-*` is a direct command with repository writes, and `iteration-*` is the lead iteration lifecycle; `orche-with-wish` is the standalone Wish-to-PM handoff command. `pm`, `drt` and `orche` are the three skill entries; `orche` is the standalone coordination entry.
+The routed direct **skill** entry is `drt`: skill-form only, with no slash command of its own — a skill-invoking host loads it as a skill (e.g. `/skill:drt`), and it selects its own closure from the role capability declarations at run time. A registered standalone task pack (`/amazing-wish`, `/amazing-audit`, `/amazing-test-audit`, `/amazing-pr-review`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve`, `orche`, `orche-with-wish`) never passes through that loader: it boots only the bounded closure its own card declares (`mstar-harness-core` → `references/entry-contract.md` § Standalone task-pack boot). `drt` routes by explicit binding first, then request shape, and runs under the same direct contract. Naming: `amazing-*` is a direct command without repository writes (read-only or verification), `codebase-*` is a direct command with repository writes, and `iteration-*` is the lead iteration lifecycle. `pm`, `drt`, `orche` and `orche-with-wish` are skill entries; `orche` is the standalone coordination entry and `orche-with-wish` is the standalone Wish-to-PM handoff entry.
 
 ## Store CLI: bootstrap, collaboration upgrade, backup and recovery
 
@@ -44,7 +44,6 @@ Exact flags, schema and exit codes are owned by the current command help (`mstar
 | [`/iteration-loop`](#iteration-loop) | `lead` | `project-manager` | The same lifecycle end to end, autonomous lock, minimal human intervention | `mstar-iteration` |
 | [`/amazing-audit`](#amazing-audit) | `direct · read-only` | `code-reviewer` | Read-only survey of a codebase → a prioritized review report | `mstar-audit` |
 | [`/amazing-wish`](#amazing-wish) | `direct · read-only` | `none` | Delusional-first product wish: three approaches, an order-of-magnitude target and the cheapest falsifying experiment | `mstar-wish` |
-| [`/orche-with-wish`](#orche-with-wish) | `direct · writable` | `none` | Wish report when no Wish Prompt exists; otherwise save the lead design and send the Wish Prompt to a PM agent session through `orche` / `herdr-core` | `orche-with-wish` |
 | [`/amazing-test-audit`](#amazing-test-audit) | `direct · read-only` | `code-reviewer` | Read-only test-suite audit → findings to delete / repair / consolidate tests | `mstar-audit` (`tests` focus) |
 | [`/amazing-pr-review`](#amazing-pr-review) | `direct · read-only` | `code-reviewer` | Read-only pre-merge review of a PR / branch / diff → one verdict | `mstar-audit` (`pr` variant) |
 | [`/amazing-e2e-check`](#amazing-e2e-check) | `direct · verification` | `ops-engineer` | Explicitly requested E2E / browser / device / deployment verification | `mstar-e2e` |
@@ -145,20 +144,6 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 **Method** — first-principles reframing → evidence pass → hard-constraint/assumption split → problem-existence challenge → delusional / ambitious / conservative approaches → metric and falsifying experiment → rewritten wish prompt. The method, its anti-gaming rules and the reusable prompt live in `mstar-wish`.
 
 **Defined in** — [`commands/amazing-wish.md`](../commands/amazing-wish.md); procedure → `mstar-wish` (`SKILL.md`, reusable prompt and report contract in `references/wish-prompt.md`).
-
-## /orche-with-wish
-
-```text
-/orche-with-wish [hc-agent] [product|goal|wish-prompt]
-```
-
-**Purpose** — bridge a product Wish into a running PM session. When no Wish Prompt exists yet, it runs the read-only Wish pass (`mstar-wish`) on the goal and returns the report plus reusable Wish Prompt. When a Wish Prompt exists, it saves the lead design as a project reference, launches the chosen HC Agent as a PM session through `herdr-core` (its `hc` CLI) and sends the Wish Prompt with the reference path via `orche`.
-
-**When** — after `/amazing-wish` produced a Wish Prompt you want a PM session to pick up; or pass a product goal first to do the Wish pass inside this entry. The invocation argument names the HC Agent (for example `omp`); when it is missing, the entry asks instead of guessing, after discovering the project, reference path, cwd and channel from the workspace.
-
-**Boundary** — writes only the lead-design reference under the project reference directory; no source edits, issues, plan rows, commits or merges. The launched PM owns the lifecycle.
-
-**Defined in** — [`commands/orche-with-wish.md`](../commands/orche-with-wish.md); task card → `orche-with-wish` (`SKILL.md`, `references/wish.md`, `references/handoff.md`); communication and carrier rules stay with `orche` and `herdr-core`.
 
 ## /codebase-comment-cleanup
 
