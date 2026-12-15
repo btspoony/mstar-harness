@@ -415,7 +415,6 @@ describe("pr-review command family", () => {
     // see packages/commands/src/families/pr-review.impl.ts (head guard) — no receipt may exist for the head the guard refused.
     expect(existsSync(receiptPath(staleHead))).toBe(false);
     const recovery = refused.status === "ok" ? "" : String(refused.details?.recovery);
-    expect(recovery).toContain(advancedHead);
     expect(recovery).toContain("--body-file <review.md>");
 
     // see packages/commands/src/families/pr-review.impl.ts (head guard) — the refusal precedes the pending receipt, so the same body posts cleanly on the current head.

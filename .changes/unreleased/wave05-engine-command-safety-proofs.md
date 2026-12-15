@@ -1,6 +1,6 @@
 ---
 category: Fixed
-packages: root, commands
+packages: root, commands, engine
 ---
 
 - **`pr.review.post` refuses a moved PR head before submitting:** after the publication plan is formed and before any receipt is written, the command resolves the PR head a second time. A head that advanced past the planned commit refuses with `pr.review.post.head-advanced` (details `pr`, `inspHead`, `currentHead`) and a recovery naming the current head; it sends no POST and leaves no pending receipt, so a rerun on the current head posts cleanly. The 422 fold-retry republishes the verified head without a second resolve, and the replay-head, unknown-outcome and duplicate-prevention behavior is unchanged (I-001471).

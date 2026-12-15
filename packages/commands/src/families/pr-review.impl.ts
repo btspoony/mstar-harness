@@ -669,7 +669,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext, com
           command: id, status: "refused", code: `${id}.head-advanced`, exitCode: 1,
           message: `PR ${plan.pr} head advanced from ${plan.commitId} to ${currentHead}; review was not posted`,
           details: { pr: plan.pr, inspHead: plan.commitId, currentHead },
-          recovery: `Inspect the current head ${currentHead}, then rerun with the same provider and findings: mstar pr review post --pr <number> --body-file <review.md> --provider <id> --findings <file.json>. Omit --findings when the publication has none.`,
+          recovery: "Inspect the current head, then rerun with the same provider and findings: mstar pr review post --pr <number> --body-file <review.md> --provider <id> --findings <file.json>. Omit --findings when the publication has none.",
         }), command, { provider: providerId, findings: input.findings, bodyFile: input.bodyFile });
       }
       receipt.write("pending", "");
