@@ -2031,8 +2031,8 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
     ]);
     const fulfilled = settled
       .map((result, index) => ({ result, index }))
-      .filter(({ result }): result is { result: PromiseFulfilledResult<ExecutionReceipt<ExecutionSessionRef>>; index: number } =>
-        result.status === "fulfilled");
+      .filter((slot): slot is { result: PromiseFulfilledResult<ExecutionReceipt<ExecutionSessionRef>>; index: number } =>
+        slot.result.status === "fulfilled");
     expect(fulfilled).toHaveLength(1);
     const winnerSlot = fulfilled[0]!;
     const winner = contenders[winnerSlot.index]!;
