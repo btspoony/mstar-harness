@@ -1646,15 +1646,6 @@
       }
     },
     "slashDispositions": {
-      "iteration-start": {
-        "scenario": "bounded-res-slash-iteration-cold"
-      },
-      "iteration-drive": {
-        "excluded": "requires a live coordinator session across phases; no concrete input/output pair authored"
-      },
-      "iteration-loop": {
-        "excluded": "long-running live loop; no concrete input/output pair authored"
-      },
       "amazing-test-audit": {
         "excluded": "requires the repository under audit and QC artifacts"
       },

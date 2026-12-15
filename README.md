@@ -91,16 +91,14 @@ Two entry families cover two work modes. Enter a **lead** entry once per session
 
 ### Lead entries
 
-`pm` and the `/iteration-*` commands run the lifecycle: state machine, independent QC, PM Acceptance, the delivery chain, and Done.
+`pm` and `pm-iteration` are the two skill entries that run the lifecycle: state machine, independent QC, PM Acceptance, the delivery chain, and Done.
 
 | Entry | When |
 |-------|------|
-| `pm` skill / `/pm` | One request or hotfix — for example, *"Add rate limiting to the public API and cover it with tests."* The PM clarifies the gaps, writes a plan, runs the work on a feature branch, and drives it through implement → independent QC review → acceptance → done. Confirmed problems that are not fixed in this round are captured as issues instead of being dropped. |
-| `/iteration-start [direction] [pause]` | Phase 1: an interactive direction lock (grill-me) that produces the iteration's compass and plans, then continues automatically through execution with its layered pull requests, iteration-close, and Workflow Close Out. `pause` stops after Phase 1; continue with `/iteration-drive`. |
-| `/iteration-drive` | Resume or advance an already locked iteration. Takes no arguments. |
-| `/iteration-loop [direction] [scale]` | The same lifecycle end to end without the interactive phase. `scale` (`S` / `M` / `L` / `XL`) caps how many plans the iteration takes on. |
+| `pm` skill / `/pm` | One request or hotfix — for example, *"Add rate limiting to the public API and cover it with tests."* The PM clarifies the gaps, writes a plan, runs the work on a feature branch, and drives it through implement → independent QC review → acceptance → done. Confirmed problems that are not fixed in this round are captured as issues instead of being dropped. `/pm` stops at iteration scope and names the `pm-iteration` skill instead of entering Phase 1. |
+| `pm-iteration` skill | An iteration: interactive direction lock (grill-me) in Phase 1 by default, then continue through execution with its layered pull requests, iteration-close, and Workflow Close Out; resumes an already locked iteration; runs autonomously when you opt in or pass a scale (`S` / `M` / `L` / `XL`), which caps how many plans the iteration takes on. |
 
-An iteration ends only after Workflow Close Out: a closed phase, an open pull request, or a merged pull request is not completion by itself. Command spelling differs per host — some hosts require a plugin prefix, and Codex installs the command skills at project scope only; argument forms and per-host details are in [`docs/commands.md`](docs/commands.md).
+An iteration ends only after Workflow Close Out: a closed phase, an open pull request, or a merged pull request is not completion by itself. Direct work stays on the eight slash commands — `/amazing-*` and `/codebase-*` — listed in [`docs/commands.md`](docs/commands.md); the retired `/iteration-*` commands have no alias. Command spelling differs per host — some hosts require a plugin prefix.
 
 ### Direct entries
 
@@ -247,7 +245,7 @@ Host wiring, the issue and roadmap command families, and the details behind thes
 
 - [`docs/runtime-reference.md`](docs/runtime-reference.md) — components, storage layout, roles and skills, CLI and MCP reference.
 - [`INSTALL.md`](INSTALL.md) — install and verification per host, plus the `report` command in detail.
-- [`docs/commands.md`](docs/commands.md) — the eleven slash commands: arguments, when to use, owning skill.
+- [`docs/commands.md`](docs/commands.md) — the eight direct slash commands and the two lead skill entries: arguments, when to use, owning skill.
 - [`docs/migration-5.0.md`](docs/migration-5.0.md) — upgrading from 4.9.x to the 5.0 collaboration authority: what breaks, the cutover ladder, and refusal recovery.
 - [`CONCEPTS.md`](CONCEPTS.md) — the vocabulary the harness uses across skills and docs.
 - Release notes: [`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG_CN.md`](CHANGELOG_CN.md). CLI flags: the **`mstar-use-cli`** skill.

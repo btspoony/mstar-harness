@@ -200,7 +200,7 @@ describe("owned entry closure (/amazing-wish task pack)", () => {
 
   test("legitimate handoff prose and the canonical leaf declaration stay valid", () => {
     expect(codesFor(routerText, cardText, { [WISH_CMD_REF_REL]: leafText(WISH_CMD_REF_REL) })).toEqual([]);
-    const handoff = `${leafText(WISH_CMD_REF_REL)}\nWork beyond the report hands off to the pm skill or /iteration-start.\n`;
+    const handoff = `${leafText(WISH_CMD_REF_REL)}\nWork beyond the report hands off to the pm skill or the pm-iteration skill.\n`;
     expect(codesFor(routerText, cardText, { [WISH_CMD_REF_REL]: handoff })).toEqual([]);
     const alwaysHandoff = `${leafText(WISH_CMD_REF_REL)}\nAlways hand off implementation to the pm skill.\n`;
     expect(codesFor(routerText, cardText, { [WISH_CMD_REF_REL]: alwaysHandoff })).toEqual([]);
@@ -249,7 +249,7 @@ describe("owned entry closure (/amazing-wish task pack)", () => {
     );
     expect(codesFor(routerText, `${cardText}\n- Load the host adapter on every request\n`)).toContain("wish.load.instruction");
     expect(codesFor(routerText, `${cardText}\n- Read the wish prompt reference for every request\n`)).toContain("wish.load.instruction");
-    const escalationArrow = routerText.replace("or `/iteration-start`.", "or `/iteration-start`; for every request → wish-prompt.md.");
+    const escalationArrow = routerText.replace("or the `pm-iteration` skill.", "or the `pm-iteration` skill; for every request → wish-prompt.md.");
     expect(codesFor(escalationArrow, cardText)).toContain("wish.load.arrow");
   });
 });

@@ -7,7 +7,7 @@ description: "Wish then hand off: run the Wish method when no Wish Prompt exists
 
 ## Load Order
 
-On demand only: no lifecycle topic, role preset or host reference loads at startup. The `wish` stage uses skill `mstar-wish`; the `handoff` stage uses skill `orche` and its herdr-core carrier page. Lifecycle, authorization or host needs beyond the handoff go to `pm` or `/iteration-start`.
+On demand only: no lifecycle topic, role preset or host reference loads at startup. The `wish` stage uses skill `mstar-wish`; the `handoff` stage uses skill `orche` and its herdr-core carrier page. Lifecycle, authorization or host needs beyond the handoff go to `pm` or the `pm-iteration` skill.
 
 ## Boundary
 
@@ -15,7 +15,7 @@ On demand only: no lifecycle topic, role preset or host reference loads at start
 - The Wish stage writes nothing. The handoff stage writes only the lead-design reference under the project reference directory; no source edits, issue capture, plan/workflow row, commit or merge.
 - Save the design before launching or sending; the launched PM session owns all later work.
 - `dry-run` is the handoff's no-write exit: publish the discovery plan, AC list and proposed handoff, write no file, launch no session and send nothing.
-- Planning, implementation, lifecycle or multi-plan work beyond the handoff belongs to `pm` or `/iteration-start`.
+- Planning, implementation, lifecycle or multi-plan work beyond the handoff belongs to `pm` or the `pm-iteration` skill.
 
 ## Workflow
 

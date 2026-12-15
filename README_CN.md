@@ -92,16 +92,14 @@ Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支�
 
 ### lead 入口
 
-`pm` 与 `/iteration-*` 命令负责跑生命周期：状态机、独立 QC、PM Acceptance、交付链与 Done。
+`pm` 与 `pm-iteration` 是两个负责跑生命周期的 skill 入口：状态机、独立 QC、PM Acceptance、交付链与 Done。
 
 | 入口 | 何时 |
 |------|------|
-| `pm` skill / `/pm` | 一个具体请求或 hotfix —— 例如*“给公开 API 加上限流，并补上测试。”* PM 补全模糊之处、写计划，在功能分支上走完 实现 → 独立 QC 审查 → 验收 → 完成。本轮没有修掉的已确认问题会被记录为 issue，而不是丢掉。 |
-| `/iteration-start [direction] [pause]` | Phase 1：通过交互式方向锁定（grill-me）产出本次迭代的 compass 与计划，随后自动推进执行（含分层 PR）、iteration-close 直到 Workflow Close Out。`pause` 停在 Phase 1，稍后用 `/iteration-drive` 继续。 |
-| `/iteration-drive` | 恢复或继续推进已锁定的迭代，不接受参数。 |
-| `/iteration-loop [direction] [scale]` | 同样的生命周期全程自动，但没有交互阶段。`scale`（`S` / `M` / `L` / `XL`）限制本次迭代承接的 plan 数量。 |
+| `pm` skill / `/pm` | 一个具体请求或 hotfix —— 例如*“给公开 API 加上限流，并补上测试。”* PM 补全模糊之处、写计划，在功能分支上走完 实现 → 独立 QC 审查 → 验收 → 完成。本轮没有修掉的已确认问题会被记录为 issue，而不是丢掉。`/pm` 停在迭代范围并指向 `pm-iteration` skill，不会直接进入 Phase 1。 |
+| `pm-iteration` skill | 一次迭代：默认在 Phase 1 进行交互式方向锁定（grill-me），随后继续推进执行（含分层 PR）、iteration-close 直到 Workflow Close Out；也可恢复已锁定的迭代；显式选择自主模式或给出 `scale`（`S` / `M` / `L` / `XL`，限制本次迭代承接的 plan 数量）时全程自动。 |
 
-一次迭代只有走完 Workflow Close Out 才算结束：已关闭的阶段、处于打开状态的 PR、已合并的 PR，单独都不构成完成。各宿主的命令拼写不同 —— 有的需要插件前缀，Codex 只在 project scope 安装命令 skill；参数形式与各宿主差异见 [`docs/commands.md`](docs/commands.md)。
+一次迭代只有走完 Workflow Close Out 才算结束：已关闭的阶段、处于打开状态的 PR、已合并的 PR，单独都不构成完成。直接工作仍走八个斜杠命令 —— `/amazing-*` 与 `/codebase-*` —— 清单见 [`docs/commands.md`](docs/commands.md)；已退役的 `/iteration-*` 命令没有别名。各宿主的命令拼写不同 —— 有的需要插件前缀。
 
 ### direct 入口
 
@@ -248,7 +246,7 @@ mstar-harness schema --command issue.close  # 同一份契约的机器可读 JSO
 
 - [`docs/runtime-reference.md`](docs/runtime-reference.md) —— 组件、存储布局、角色与技能、CLI 与 MCP 参考。
 - [`INSTALL.md`](INSTALL.md) —— 各宿主的安装与校验，以及 `report` 命令的完整说明。
-- [`docs/commands.md`](docs/commands.md) —— 十一条斜杠命令：参数、适用场景、归属 skill。
+- [`docs/commands.md`](docs/commands.md) —— 八个直接斜杠命令与两个 lead skill 入口：参数、适用场景、归属 skill。
 - [`docs/migration-5.0.md`](docs/migration-5.0.md) —— 从 4.9.x 升级到 5.0 协作权威：有哪些破坏性变更、cutover 阶梯，以及拒绝后的恢复。
 - [`CONCEPTS.md`](CONCEPTS.md) —— harness 在 skills 与文档中使用的术语表。
 - 更新说明：[`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG_CN.md`](CHANGELOG_CN.md)。CLI 参数：**`mstar-use-cli`** skill。

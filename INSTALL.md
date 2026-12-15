@@ -130,7 +130,7 @@ Custom agent TOMLs must be regular files: Codex can discover a symlinked role bu
 
 #### Codex: project vs global scope
 
-| Scope | Iteration commands (`iteration-start`, `iteration-drive`, `iteration-loop`) |
+| Scope | Lead skill entries (`pm`, `pm-iteration`) and direct command skills |
 |-------|-------------------------------------------------------------------------------|
 | **Project** | Installed as project-local skills under `.agents/skills/<name>/SKILL.md` (symlinked from harness `commands/`; left untracked — `init` writes no ignore entry) |
 | **Global** | **Not** installed (avoids polluting other projects); `init` prints a warning — re-run with `--scope project` to enable |
@@ -207,8 +207,8 @@ Install the plugin in Kimi TUI (user-scoped — all projects):
 **Notes:**
 
 - Kimi plugins are **user-scoped** today (no project-level plugin install). Managed copy lives under `$KIMI_CODE_HOME/plugins/managed/`.
-- Plugin commands: the eleven `commands/` entries — `/iteration-*` for the lead lifecycle and `/amazing-*` / `/codebase-*` for direct work. `pm`, `drt`, `orche` and `orche-with-wish` are skill entries, not commands. Full set → [`docs/commands.md`](docs/commands.md).
-- New sessions auto-load **`pm`** via `sessionStart.skill`; use `/skill:pm` anytime.
+- Plugin commands: the eight direct `commands/` entries — `/amazing-*` and `/codebase-*` for direct work. `pm`, `pm-iteration`, `drt`, `orche` and `orche-with-wish` are skill entries, not commands; the retired `/iteration-*` commands have no alias. Full set → [`docs/commands.md`](docs/commands.md).
+- New sessions auto-load **`pm`** via `sessionStart.skill`; use `/skill:pm` anytime, and `/skill:pm-iteration` for an iteration.
 - Project `.agents/skills/` symlinks are **not** required — skills and commands come from the plugin.
 
 ### StepCode
@@ -250,7 +250,7 @@ omp's plugin manager keeps **one user-wide plugin root**: `omp plugin link` and 
 **Notes:**
 
 - `omp plugin list` package name is root **`morning-star`**; display name remains **morning-star-harness**.
-- Enter PM with `/skill:pm`. Iteration commands: `/iteration-start`, `/iteration-drive`, `/iteration-loop`; direct entries: `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve` (`amazing-*` makes no repository writes; `codebase-*` writes the repository). `drt` is a skill entry. Full set → [`docs/commands.md`](docs/commands.md).
+- Enter PM with `/skill:pm`, or start an iteration with `/skill:pm-iteration`. Direct entries: `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve` (`amazing-*` makes no repository writes; `codebase-*` writes the repository). `drt` is a skill entry. Full set → [`docs/commands.md`](docs/commands.md).
 - Host adapter: **`mstar-host`** → `references/host-quirks.md` § `omp` (`skill://mstar-host/references/host-quirks.md`).
 
 ### dsh
@@ -329,7 +329,7 @@ agy plugin install https://github.com/btspoony/mstar-harness
 
 **Notes:**
 
-- Antigravity native plugins load `.antigravity-plugin/plugin.json`, `skills/`, `agents/`, and `mcp_config.json` (not `commands/`), so `--scope project` links `commands/*.md` into `.agents/skills/` for `/iteration-start`, `/iteration-drive`, `/iteration-loop`, `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, and `/codebase-skills-improve`.
+- Antigravity native plugins load `.antigravity-plugin/plugin.json`, `skills/`, `agents/`, and `mcp_config.json` (not `commands/`), so `--scope project` links `commands/*.md` into `.agents/skills/` for `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, and `/codebase-skills-improve`; the lead entries are the `pm` and `pm-iteration` skills.
 - No Antigravity lifecycle hooks (`hooks.json`) ship; skills, agents, MCP, and the CLI carry the workflow.
 - Enter PM with `/pm`. Host adapter: **`mstar-host`** → `references/host-quirks.md` § `agy`.
 
@@ -572,7 +572,7 @@ Creating a project scope is refused before anything is touched (omp has one user
 
 - Plugin package name in `omp plugin list` is root **`morning-star`** (`package.json` name); display name remains **morning-star-harness**.
 - Skills/commands are discovered from the linked/installed package root (`skills/`, `commands/`).
-- Enter PM with `/skill:pm`. Iteration commands are filename-based: `/iteration-start`, `/iteration-drive`, `/iteration-loop`; the direct entries are the `/amazing-*` and `/codebase-*` commands, and `drt` is a skill entry.
+- Enter PM with `/skill:pm`; start or resume an iteration with `/skill:pm-iteration`. The direct entries are the eight filename-based `/amazing-*` and `/codebase-*` commands, and `drt` is a skill entry.
 - Host adapter: **`mstar-host`** → `references/host-quirks.md` § `omp` (`skill://mstar-host/references/host-quirks.md`).
 
 omp plugin source in this repository:
@@ -608,10 +608,10 @@ npx @mstar-harness/cli plugin validate --root ~/.mstar/harness
    - omp: use `/skill:pm` (no session auto-load).
    - Antigravity CLI (`agy`): use `/pm`.
 
-2. **Run an iteration** (see [README — Lead entries](README.md#lead-entries))
-   - **Deep / first iteration:** `/iteration-start` (Phase 1 grill-me → auto-continues through execute, close and the delivery chain to Workflow Close Out; `pause` to stop after Phase 1).
-   - **Resume interrupted iteration:** `/iteration-drive` (re-entry into execute, close and the delivery chain).
-   - **Fast autonomous loop:** `/iteration-loop` (the whole lifecycle, optional `direction` + `scale`).
+2. **Run an iteration** (see [README — Lead entries](README.md#lead-entries)) with the `pm-iteration` skill (`/skill:pm-iteration` where skills are slash-invoked)
+   - **Deep / first iteration (default):** interactive Phase 1 direction lock (grill-me) → continues through execute, close and the delivery chain to Workflow Close Out; stop after Phase 1 when you choose and resume later through the same entry.
+   - **Resume interrupted iteration:** invoke `pm-iteration` again; an active locked iteration resumes execute, close and the delivery chain.
+   - **Fast autonomous loop:** invoke `pm-iteration` with an explicit autonomous opt-in or a `scale` (`S` / `M` / `L` / `XL`).
 
 3. **One bounded unit instead of a lifecycle** (see [README — Direct entries](README.md#direct-entries)) — the `drt` skill entry, or an `/amazing-*` / `/codebase-*` command. Direct work finishes at a report or an AC evidence report: no plan row, no Done, no delivery chain. The entry contract — its mode and Boot order — is `mstar-harness-core` → `references/entry-contract.md`; argument forms are in [`docs/commands.md`](docs/commands.md).
 
@@ -631,7 +631,7 @@ Restart the host and run `doctor --target <host>` with the matching CLI and the 
 4.x removes the **plan-PM product route** and replaces it with the ordinary workflow-coordinator route. Two operator habits change:
 
 - **One workflow coordinator drives every row.** The selected workflow's primary coordinator advances each row through the ordinary `prepare`, `progress`, `issue-add` / `issue-close` and direct `complete` operations. Per-plan PM sessions, roles, claims and bindings, sealed Assignment admission, and the handoff / accept / return / integration-start / integration-accept / reconcile / repair / release protocols are gone — there is no alias and no relocated transfer sequence. Coordinator bootstrap/resume and explicit recovery of a stopped workflow coordinator remain.
-- **`/iteration-drive` takes no arguments.** Any nonempty input is refused before boot; an old scoped invocation is never silently reinterpreted as whole-iteration authorization. Select the workflow explicitly when the context is ambiguous.
+- **Resuming an iteration is a skill entry, not a command.** `pm-iteration` resumes an active locked iteration through execute, close and the delivery chain; there is no `/iteration-drive` alias and no whole-iteration argument form. Select the workflow explicitly when the context is ambiguous.
 
 **Re-install both halves — the CLI and each host plugin upgrade independently, and version drift is the known failure mode.** `init` is an *installer*, not an upgrader: it reuses the shared checkout at `~/.mstar/harness` when it is valid and skips a marketplace that is already configured, so a 3.x plugin source stays installed until you move it explicitly. Update the CLI, then move each host's own copy:
 

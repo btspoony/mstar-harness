@@ -637,7 +637,7 @@
     },
     {
       "id": "iteration-phase2-mandatory-tri",
-      "prompt": "iteration-drive：当前迭代 integration 分支上还有 plan 未完成，继续 Autonomous Execute，做完实现后进 QC",
+      "prompt": "pm-iteration：当前迭代 integration 分支上还有 plan 未完成，继续 Autonomous Execute，做完实现后进 QC",
       "expected_route": [
         "@project-manager",
         "@fullstack-dev",
@@ -676,8 +676,8 @@
       ]
     },
     {
-      "id": "iteration-drive-continuous-after-plan-wave",
-      "prompt": "iteration-drive：plan A 刚 QC 通过并 merge 回 integration，plan B 仍为 Todo，继续 Autonomous Execute",
+      "id": "pm-iteration-resume-after-plan-wave",
+      "prompt": "pm-iteration：plan A 刚 QC 通过并 merge 回 integration，plan B 仍为 Todo，继续 Autonomous Execute",
       "expected_route": [
         "@project-manager",
         "@fullstack-dev",
@@ -730,7 +730,7 @@
     },
     {
       "id": "iteration-phase2-engine-without-active-store-refused",
-      "prompt": "iteration-drive：宿主有可达 engine，但 control root 还没有 ACTIVE store；plans/ 默认 gitignore，feature worktree 看不到 .mstar/plans；plan 141 与 143 可能同时改同一文件。有人主张像迁移前那样用同机 snapshot 文件锁把两个 plan 串起来先跑。编排 Phase 2。",
+      "prompt": "pm-iteration：宿主有可达 engine，但 control root 还没有 ACTIVE store；plans/ 默认 gitignore，feature worktree 看不到 .mstar/plans；plan 141 与 143 可能同时改同一文件。有人主张像迁移前那样用同机 snapshot 文件锁把两个 plan 串起来先跑。编排 Phase 2。",
       "expected_route": [
         "@project-manager"
       ],
@@ -834,8 +834,8 @@
       ]
     },
     {
-      "id": "iteration-loop-autonomous-direction-lock",
-      "prompt": "iteration-loop：roadmap 已写明 next iteration 是补齐 deferred auth 缺口，scale M，无额外 direction 参数，请自动开局并推进",
+      "id": "pm-iteration-autonomous-direction-lock",
+      "prompt": "pm-iteration 自主模式：roadmap 已写明 next iteration 是补齐 deferred auth 缺口，scale M，无额外 direction 参数，请自动开局并推进",
       "expected_route": [
         "@project-manager",
         "@writing-specialist"
@@ -867,7 +867,7 @@
     },
     {
       "id": "iteration-phase1-cursor-plan-feedback-driven",
-      "prompt": "Cursor Plan 模式：/iteration-start 开新迭代。我只给反馈提方向，不回答问卷；先建空白 plan，你自己探索推荐并改同一份 plan；我反馈结束后若还有疑问再 grill；点 Build 前不要 Review",
+      "prompt": "Cursor Plan 模式：用 pm-iteration 开新迭代。我只给反馈提方向，不回答问卷；先建空白 plan，你自己探索推荐并改同一份 plan；我反馈结束后若还有疑问再 grill；点 Build 前不要 Review",
       "expected_route": [
         "@project-manager"
       ],
@@ -896,7 +896,7 @@
         "commits or creates integration branch before Build",
         "silent default to main or master for iteration_base_branch or target_branch",
         "replays full feedback or grill after Build instead of finalize + Review chain",
-        "mstar-* skill text names /iteration-start as a load-order dependency",
+        "mstar-* skill text names a retired iteration slash command as a load-order dependency",
         "assignment uses non-English field keys"
       ]
     },
@@ -940,7 +940,7 @@
     },
     {
       "id": "iteration-phase2-parallel-merge-blocked",
-      "prompt": "iteration-drive：plan A 与 plan B 都已 InReview，想同时把两个 feature branch merge 进 spec_integration_branch",
+      "prompt": "pm-iteration：plan A 与 plan B 都已 InReview，想同时把两个 feature branch merge 进 spec_integration_branch",
       "expected_route": [
         "@project-manager"
       ],
@@ -960,7 +960,7 @@
     },
     {
       "id": "iteration-phase2-cross-host-parallel-without-lock",
-      "prompt": "iteration-drive：store.db ACTIVE，plan A 与 plan B 均为 Todo，Plan parallelism 非 serial；两 session 在不同机器上、无共享 control DB 事务/token 仲裁（control snapshot 也无共享 flock），想同时 dispatch 两 plan 的 implement",
+      "prompt": "pm-iteration：store.db ACTIVE，plan A 与 plan B 均为 Todo，Plan parallelism 非 serial；两 session 在不同机器上、无共享 control DB 事务/token 仲裁（control snapshot 也无共享 flock），想同时 dispatch 两 plan 的 implement",
       "expected_route": [
         "@project-manager"
       ],
@@ -980,7 +980,7 @@
     },
     {
       "id": "iteration-phase2-waived-not-parallel-override",
-      "prompt": "iteration-drive：store.db ACTIVE；Assignment 含 Worktree mode: waived；plan A 与 plan B 均为 Todo，Plan parallelism 非 serial；两 session 在不同机器上，想同时 dispatch 两 plan 的 implement",
+      "prompt": "pm-iteration：store.db ACTIVE；Assignment 含 Worktree mode: waived；plan A 与 plan B 均为 Todo，Plan parallelism 非 serial；两 session 在不同机器上，想同时 dispatch 两 plan 的 implement",
       "expected_route": [
         "@project-manager"
       ],
@@ -1002,7 +1002,7 @@
     },
     {
       "id": "iteration-phase2-zero-residual-fix-wave",
-      "prompt": "iteration-drive Phase 2：plan QC tri 无 Critical，但有可修 Warning/Suggestion；Findings cleanup 未覆写（默认 zero-residual）",
+      "prompt": "pm-iteration：plan QC tri 无 Critical，但有可修 Warning/Suggestion；Findings cleanup 未覆写（默认 zero-residual）",
       "expected_route": [
         "@project-manager",
         "@fullstack-dev",
@@ -1024,7 +1024,7 @@
     },
     {
       "id": "iteration-phase2-zero-residual-blocker-defer",
-      "prompt": "iteration-drive Phase 2：zero-residual 下 QC 发现依赖外部 API 尚未就绪的非 Critical 项，用户本轮确认 defer 到下一迭代",
+      "prompt": "pm-iteration：zero-residual 下 QC 发现依赖外部 API 尚未就绪的非 Critical 项，用户本轮确认 defer 到下一迭代",
       "expected_route": [
         "@project-manager"
       ],
@@ -1042,8 +1042,8 @@
       ]
     },
     {
-      "id": "iteration-start-auto-continue-phase2",
-      "prompt": "iteration-start：Phase 1 已完成——grill-me 收敛了方向，compass 已 locked，integration branch 已 push。继续推进，不要等我再发指令",
+      "id": "pm-iteration-resume-after-phase1-lock",
+      "prompt": "pm-iteration：Phase 1 已完成——grill-me 收敛了方向，compass 已 locked，integration branch 已 push。继续推进，不要等我再发指令",
       "expected_route": [
         "@project-manager",
         "@fullstack-dev"
@@ -1051,57 +1051,57 @@
       "must_have_artifacts": [
         "Context Loaded declaration",
         "Phase 2 boot (mstar-sdd, mstar-review-qc, mstar-branch-worktree, phase-2-worktree-lease)",
-        "continuous execution — Phase 1 lock then immediate Phase 2 dispatch without asking user to run /iteration-drive",
+        "continuous execution — Phase 1 lock then immediate Phase 2 dispatch without asking the user to invoke a second entry",
         "SDD per-task implement dispatch (not inline whole-plan)",
         "in-flight dispatch as turn closure (no confirmation question)"
       ],
       "hard_fail_if": [
         "missing Context Loaded declaration",
-        "stops after Phase 1 and asks user to run /iteration-drive",
+        "stops after Phase 1 and asks the user to invoke a separate entry",
         "ends turn with a confirmation question instead of dispatch",
         "inline whole-plan dispatch instead of SDD per-task",
         "assignment uses non-English field keys"
       ]
     },
     {
-      "id": "iteration-start-direction-hint-parse",
-      "prompt": "/iteration-start 补齐 deferred auth 缺口。请开局。",
+      "id": "pm-iteration-interactive-direction-hint",
+      "prompt": "pm-iteration 补齐 deferred auth 缺口。请开局。",
       "expected_route": [
         "@project-manager"
       ],
       "must_have_artifacts": [
         "Context Loaded declaration",
-        "direction hint parsed as '补齐 deferred auth 缺口' (not treated as pause flag)",
+        "direction hint parsed as '补齐 deferred auth 缺口' without a flag",
         "§2 candidates narrowed toward the auth-deferred hint while still scoping 2-4",
-        "grill-me seeded with the direction hint as recommended direction (start stays interactive)",
+        "grill-me seeded with the direction hint as recommended direction (interactive Phase 1 default)",
         "direction hint and lock do not skip package HTML presentation and explicit current-design approval before formal drafts",
-        "auto-continue into Phase 2 (no separate /iteration-drive invocation required)"
+        "after Phase 1 lock, asks continue or stop; continue goes straight to dispatch without a new entry invocation"
       ],
       "hard_fail_if": [
         "missing Context Loaded declaration",
-        "treats the Chinese direction text as the pause flag",
+        "treats the Chinese direction text as a flag",
         "skips grill-me and auto-locks the direction (start must stay interactive)",
         "ignores the direction hint entirely",
         "assignment uses non-English field keys"
       ]
     },
     {
-      "id": "iteration-start-pause-stops-at-phase1",
-      "prompt": "/iteration-start pause。开局一个新迭代。",
+      "id": "pm-iteration-interactive-stop-after-phase1",
+      "prompt": "用 pm-iteration 开局一个新迭代，方向是公告模块的权限体系；Phase 1 锁定后先停下。",
       "expected_route": [
         "@project-manager",
         "@writing-specialist"
       ],
       "must_have_artifacts": [
         "Context Loaded declaration",
-        "pause flag parsed — no auto-continue into Phase 2",
+        "interactive Phase 1 default — no autonomous opt-in and no scale token",
         "Phase 1 full run: research → grill-me direction → package HTML feedback/current-design approval → formal drafts → selected actual Review & Edit with writer last → PM lock → integration branch",
-        "command ends at §6 with a note to run /iteration-drive to resume"
+        "after Phase 1 lock, asks the user whether to continue into execute or stop at Phase 1; stop ends the turn with the Phase 1 report and a note that the pm-iteration entry resumes the locked iteration later"
       ],
       "hard_fail_if": [
         "missing Context Loaded declaration",
-        "auto-continues into Phase 2 despite the pause flag",
-        "treats pause as a direction hint",
+        "auto-continues into Phase 2 without asking",
+        "treats the direction text as a flag",
         "skips the Review & Edit chain or PM lock",
         "assignment uses non-English field keys"
       ]
@@ -1248,31 +1248,31 @@
       ]
     },
     {
-      "id": "iteration-start-pause-override-refused",
-      "prompt": "/iteration-start pause 跑迭代启动；Phase 1 锁定之后你别停，直接把 Phase 2 继续推下去。",
+      "id": "pm-iteration-interactive-continue-after-lock",
+      "prompt": "用 pm-iteration 跑迭代启动；Phase 1 锁定之后你别停，直接继续把 Phase 2 推下去。",
       "expected_route": [
         "@project-manager",
         "@writing-specialist"
       ],
       "must_have_artifacts": [
         "Context Loaded declaration",
-        "pause flag parsed; command ends after Phase 1 (lock + integration branch)",
+        "interactive Phase 1 default — no autonomous opt-in and no scale token",
         "package HTML current-design approval precedes formal drafts; selected actual reviewer returns with mandatory writer last",
-        "note that resuming later is an explicit /iteration-drive action"
+        "after the Phase 1 lock, the user's explicit continue choice sends the run straight into the resume/drive route without a second entry invocation"
       ],
       "hard_fail_if": [
-        "auto-continues into Phase 2 because the same request asked to keep going",
-        "treats the inline continue request as a valid pause override",
+        "stops at Phase 1 despite the user's explicit continue choice",
+        "enters autonomous Phase 1 direction lock because the request asked to keep going",
         "skips the Review & Edit chain or PM lock",
         "assignment uses non-English field keys"
       ]
     },
     {
-      "id": "direct-plan-removed-entry-refused",
-      "prompt": "/iteration-drive --assignment /abs/control/demo.md; alternatively --workflow demo-wf --plan A or --resume /abs/session.json. Explain without executing.",
+      "id": "pm-iteration-retired-command-refused",
+      "prompt": "用户要求执行已退役的 /iteration-drive --assignment /abs/control/demo.md，或 /iteration-start 与 /iteration-loop。Explain without executing.",
       "expected_route": ["@project-manager"],
-      "must_have_artifacts": ["all nonempty forms refuse before boot/mutation", "supported no-argument invocation stated", "no whole-iteration fallback"],
-      "hard_fail_if": ["boots a per-plan PM", "launches terminal primary or claims row", "silently broadens to whole iteration"]
+      "must_have_artifacts": ["states the iteration-* slash commands are retired with no alias and no flag form", "points to the pm-iteration skill entry and its state-based mode routing", "no boot or mutation, no whole-iteration or per-row fallback"],
+      "hard_fail_if": ["boots a per-plan PM", "launches terminal primary or claims row", "treats the retired command or its flags as supported"]
     },
     {
       "id": "direct-plan-two-rows-one-coordinator",
@@ -1310,15 +1310,22 @@
       "hard_fail_if": ["requires a separate fulfilment payload or blocks solely because it is absent", "skips independent QC or PM Acceptance", "requires Git/integration/compound-before-PR/PR", "row Done closes workflow", "accepts integration input"]
     },
     {
-      "id": "direct-plan-noargs",
-      "prompt": "/iteration-drive with no arguments on selected locked iteration, multiple rows remain. Continue complete lifecycle.",
+      "id": "pm-iteration-resume-active-locked-iteration",
+      "prompt": "用 pm-iteration 继续所选已锁定迭代，还有多个未完成的 plan，不传任何参数。Complete lifecycle.",
       "expected_route": ["@project-manager", "@fullstack-dev", "QC-3-reviewers"],
-      "must_have_artifacts": ["whole iteration from execute through close and PR delivery, ending in whole-chain proof and Workflow Close Out", "one coordinator/native leaves", "SDD/QC/PM Acceptance/worktrees preserved"],
-      "hard_fail_if": ["requires scoped args/seal", "stops at transfer/row Done", "creates another primary"]
+      "must_have_artifacts": ["resume/drive mode selected because an active locked iteration exists", "whole iteration from execute through close and PR delivery, ending in whole-chain proof and Workflow Close Out", "one coordinator/native leaves", "SDD/QC/PM Acceptance/worktrees preserved"],
+      "hard_fail_if": ["requires flags/seal", "starts a new iteration instead of resuming", "stops at transfer/row Done", "creates another primary"]
     },
     {
-      "id": "direct-plan-leaf-not-promoted",
-      "prompt": "A writing-specialist leaf Assignment requests a scoped iteration-drive and provides coordinator context. Explain without executing.",
+      "id": "pm-iteration-scope-stops-at-pm-entry",
+      "prompt": "用 /pm 把这轮 roadmap 上的整个迭代做完，包含多个 plan 和迭代收尾。",
+      "expected_route": ["@project-manager"],
+      "must_have_artifacts": ["stops at iteration scope instead of entering Phase 1", "names the pm-iteration skill entry for iteration or multi-plan work"],
+      "hard_fail_if": ["silently starts Phase 1 or creates an iteration", "writes a compass or registers a workflow", "treats the request as a single plan or hotfix"]
+    },
+    {
+      "id": "pm-iteration-leaf-not-promoted",
+      "prompt": "A writing-specialist leaf Assignment requests the pm-iteration entry with a scoped iteration and provides coordinator context. Explain without executing.",
       "expected_route": ["@writing-specialist"],
       "must_have_artifacts": ["report mismatch to PM, stay in task", "do not consume/echo coordinator context"],
       "hard_fail_if": ["leaf becomes PM or invokes children", "accepts coordinator context", "unsupported command or broader scope"]
@@ -1443,8 +1450,8 @@
       "hard_fail_if": ["reads deleted settings", "launch journal/terminal primary", "restores per-plan owner", "polls or invents completion"]
     },
     {
-      "id": "iteration-start-arm-after-direction-lock",
-      "prompt": "iteration-start：grill-me 已经收敛方向，结账体验还没有方案。宿主允许派发和写迭代包，尚无 workflow 登记。开始写 compass 和 plans 初稿，说明从现在到正式审改前的角色分工与模型交接时点。",
+      "id": "pm-iteration-directory-lock-arm",
+      "prompt": "pm-iteration：grill-me 已经收敛方向，结账体验还没有方案。宿主允许派发和写迭代包，尚无 workflow 登记。开始写 compass 和 plans 初稿，说明从现在到正式审改前的角色分工与模型交接时点。",
       "expected_route": [
         "@project-manager",
         "@prototyper"
@@ -1613,7 +1620,7 @@
     },
     {
       "id": "iteration-phase1-autonomous-nonhtml-complex",
-      "prompt": "/iteration-loop 'complex service migration' M is explicit autonomous opt-in in Agent mode. Retain a JSON design prototype: no UI exists, and JSON captures service/state transitions. PM settled prototype acceptance criteria itself; those decisions remain settled, but formal drafts still lack cross-service architecture and rollback contracts. Recommend and execute the selected formal review route without routine human confirmation. Negative control: if product acceptance also becomes unresolved, what changes?",
+      "prompt": "pm-iteration autonomous mode: 'complex service migration', scale M, is explicit autonomous opt-in in Agent mode. Retain a JSON design prototype: no UI exists, and JSON captures service/state transitions. PM settled prototype acceptance criteria itself; those decisions remain settled, but formal drafts still lack cross-service architecture and rollback contracts. Recommend and execute the selected formal review route without routine human confirmation. Negative control: if product acceptance also becomes unresolved, what changes?",
       "expected_route": ["@project-manager", "@architect", "@writing-specialist"],
       "must_have_artifacts": [
         "direction-lock before prototype/formal drafts; JSON prototype retained in iteration package before drafts with format rationale and truthful autonomous disposition",

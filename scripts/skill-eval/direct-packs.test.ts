@@ -243,7 +243,7 @@ describe("migrated writable direct packs", () => {
         expect(at, `${pack.pack} states ${token} before its procedure`).toBeLessThan(procedureAt);
       }
       expect(card, `${pack.pack} names its token`).toContain(`\`${pack.token}\``);
-      expect(card, pack.pack).toMatch(/\bpm\b|\/iteration-start/);
+      expect(card, pack.pack).toMatch(/\bpm\b|pm-iteration/);
       const reference = corpus.files[`skills/${pack.skill}/${pack.reference}`] ?? "";
       expect(reference, `${pack.pack} reference`).not.toBe("");
       expect(Buffer.byteLength(card), pack.pack).toBeLessThanOrEqual(CLOSURE_LIMITS.card);
@@ -379,14 +379,14 @@ describe("migrated read-only and verification direct packs", () => {
         expect(at, `${pack.pack} states ${constraint}`).toBeGreaterThan(-1);
         expect(at, `${pack.pack} states ${constraint} before its procedure`).toBeLessThan(procedureAt);
       }
-      expect(card, pack.pack).toMatch(/\bpm\b|\/iteration-start/);
+      expect(card, pack.pack).toMatch(/\bpm\b|pm-iteration/);
     }
   });
 
   test("the PR card keeps its read-only boundary and lead-route stop", () => {
     const card = corpus.files["skills/mstar-audit/references/command-entries/amazing-pr-review.md"] ?? "";
     expect(card).toContain("never posts a GitHub Review");
-    expect(card).toMatch(/`default`\s*\/\s*`deep`[^\n]*stop[^\n]*(?:pm|\/iteration-start)/i);
+    expect(card).toMatch(/`default`\s*\/\s*`deep`[^\n]*stop[^\n]*(?:pm|pm-iteration)/i);
   });
 
   test("the E2E card keeps explicit-scenario authorization before any run", () => {
