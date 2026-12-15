@@ -711,7 +711,17 @@ function makeRemoteFixture(prefix: string, options: { publish?: boolean } = {}):
       const document = ((): unknown => {
         if (kind === "bind") return { version: 1, selectorCommit: commit, generation, checks: [freshCheck] };
         if (kind === "observe") {
-          return { version: 1, selectorCommit: commit, generation, check: freshCheck, expectRevision: observationRevision, snapshot: snapshot() };
+          const live = envelope(fixture.remote(["status", "--harness", harness]).stdout);
+          const projects = live.data?.projects as Array<{ projectId?: string; revision?: number }> | undefined;
+          const revision = projects?.find((entry) => entry.projectId === REMOTE_IDS.projectId)?.revision;
+          return {
+            version: 1,
+            selectorCommit: commit,
+            generation,
+            check: freshCheck,
+            expectRevision: typeof revision === "number" ? revision : observationRevision,
+            snapshot: snapshot(),
+          };
         }
         if (kind === "adopt") return ADOPTION_DOCUMENT(new Date(Date.now() - 10_000).toISOString());
         // A receipt settles the intent the refusal is about; it never dispatches a
@@ -1554,7 +1564,11 @@ const PROOFS: readonly CommandProof[] = [
           "--project", REMOTE_IDS.projectId,
           "--input", changed,
           "--from", "0",
-        ], "refused", { code: "remote.input-invalid", slots: (argv) => remote.recoveryFacts(recoveryDocumentKind(argv)) });
+        ], "refused", { code: "remote.input-invalid", slots: (argv) => ({
+          ...remote.recoveryFacts(recoveryDocumentKind(argv)),
+          "<input>": manifest,
+          "<project-id>": REMOTE_IDS.projectId,
+        }) });
       } finally {
         remote.cleanup();
         local.cleanup();

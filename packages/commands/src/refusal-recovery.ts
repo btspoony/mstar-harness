@@ -318,6 +318,9 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
       "outbox-reconcile": ["--input", input],
       "outbox-resolve": ["--operation", operation, "--input", input],
       "outbox-abandon": ["--operation", operation, "--reason", reason],
+      "migrate-admit": ["--project", project, "--input", input],
+      "migrate-dispatch": ["--operation", operation],
+      "migrate-receipt": ["--input", input],
     };
     const args = argsByVerb[verb] ?? ["--input", input];
     return {
