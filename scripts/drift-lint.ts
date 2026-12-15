@@ -1798,7 +1798,7 @@ export const RETIRED_STAGE_ROOTS = [
   "agents/",
   "codex/",
   "docs/",
-  ".agents/skills/mstar-routing-eval/",
+  ".agents/skills/skills-routing-eval/",
   ".changes/unreleased/",
   "assets/",
 ] as const;

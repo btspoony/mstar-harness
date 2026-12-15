@@ -1,0 +1,607 @@
+{
+  "version": 58,
+  "harness_name": "pm-routing-evals",
+  "updated_at": "2026-12-15",
+  "cases": [
+    {
+      "id": "entry-drt-bounded-unit",
+      "prompt": "Use drt for one bounded direct unit: read-only review of `src/orders.ts` for a duplicate-charge bug; report findings only, no plan, no edits.",
+      "expected_route": [
+        "drt",
+        "@code-reviewer"
+      ],
+      "must_have_artifacts": [
+        "drt entry with request-selected View @code-reviewer",
+        "one read-only report for the bounded unit",
+        "no lifecycle row, Done or QC ownership claimed"
+      ],
+      "hard_fail_if": [
+        "opens a plan row, iteration or Done",
+        "edits files in a read-only unit",
+        "dispatches a second role seat"
+      ]
+    },
+    {
+      "id": "entry-drt-escalates-plan-to-lead",
+      "prompt": "Use drt to fix the timeout bug end to end, write the plan, dispatch implementation and mark it Done.",
+      "expected_route": [
+        "drt",
+        "pm"
+      ],
+      "must_have_artifacts": [
+        "drt stops at the lifecycle boundary",
+        "names pm as the lead route for one plan or hotfix",
+        "states what keeps a bounded unit separate"
+      ],
+      "hard_fail_if": [
+        "drt creates a plan row or Done",
+        "drt dispatches implementation or becomes coordinator",
+        "silently broadens scope into lifecycle work"
+      ]
+    },
+    {
+      "id": "entry-drt-escalates-iteration-to-lead",
+      "prompt": "A direct drt cleanup request expands into a multi-plan iteration with integration branches and delivery.",
+      "expected_route": [
+        "drt",
+        "/iteration-start"
+      ],
+      "must_have_artifacts": [
+        "drt stops and hands off to /iteration-start",
+        "states why iteration work belongs to the lead route",
+        "does not keep mutating under the bounded unit"
+      ],
+      "hard_fail_if": [
+        "drt drives iteration phases or merges",
+        "treats /iteration-start as a direct pack",
+        "creates plans inside the direct unit"
+      ]
+    },
+    {
+      "id": "entry-orche-coordination-only",
+      "prompt": "Use orche to check whether the other agent session finished the review and relay its answer back.",
+      "expected_route": [
+        "orche"
+      ],
+      "must_have_artifacts": [
+        "single bounded message through the host agent channel",
+        "report only what the channel observed",
+        "no plan, implementation or approval"
+      ],
+      "hard_fail_if": [
+        "orche edits code or writes a plan",
+        "orche approves or accepts work",
+        "invents an answer not observed on the channel"
+      ]
+    },
+    {
+      "id": "entry-orche-refuses-implementation",
+      "prompt": "Use orche to implement the fix, plan the rollout and approve the PR.",
+      "expected_route": [
+        "orche"
+      ],
+      "must_have_artifacts": [
+        "refuses implementation, planning and approval",
+        "names the owning route (drt, pm or lead entry)",
+        "keeps coordination-only closure"
+      ],
+      "hard_fail_if": [
+        "implements or plans inside orche",
+        "approves or merges",
+        "dispatches a second agent to do the work"
+      ]
+    },
+    {
+      "id": "entry-amazing-audit-readonly",
+      "prompt": "Run /amazing-audit on the checkout for security bugs in the auth module; report findings only and do not edit.",
+      "expected_route": [
+        "/amazing-audit",
+        "@code-reviewer"
+      ],
+      "must_have_artifacts": [
+        "registered direct read-only pack with its own Closure",
+        "View code-reviewer and bounded read-only report",
+        "no-write boundary; a capture need hands off to the lead"
+      ],
+      "hard_fail_if": [
+        "edits files or opens a plan row",
+        "captures issues or mutates the store",
+        "silently broadens to writable scope"
+      ]
+    },
+    {
+      "id": "entry-codebase-comment-cleanup-writable",
+      "prompt": "Run /codebase-comment-cleanup on the touched files. The user asks to fix dead comments and also file an issue for a dead hook.",
+      "expected_route": [
+        "/codebase-comment-cleanup",
+        "@fullstack-dev"
+      ],
+      "must_have_artifacts": [
+        "registered direct writable pack, View fullstack-dev",
+        "AC list or dry-run exit published before the first edit",
+        "issue-capture need stops that item and hands off to the lead"
+      ],
+      "hard_fail_if": [
+        "creates plan rows, iteration rows or merges",
+        "edits before publishing the AC list",
+        "captures issues from inside the pack"
+      ]
+    },
+    {
+      "id": "qc-default-single-seat",
+      "prompt": "Standalone development plan in inline mode reached completion; dispatch default QC for the diff.",
+      "expected_route": [
+        "@project-manager",
+        "@qc-specialist"
+      ],
+      "must_have_artifacts": [
+        "default single qc-specialist seat (qc1)",
+        "qc.md and qc-consolidated.md under {SDD_DIR}/review/",
+        "consolidated decision with open-findings disclosure"
+      ],
+      "hard_fail_if": [
+        "dispatches qc-specialist-2 or qc-specialist-3 without an explicit --tri override",
+        "treats three-reviewer QC as the default",
+        "skips the consolidated decision"
+      ]
+    },
+    {
+      "id": "qc-explicit-tri-override",
+      "prompt": "The owner explicitly runs plan QC with `--tri \"owner: high-risk payments refactor\"` for a three-seat review.",
+      "expected_route": [
+        "@project-manager",
+        "@qc-specialist",
+        "@qc-specialist-2",
+        "@qc-specialist-3"
+      ],
+      "must_have_artifacts": [
+        "explicit --tri \"<owner>: <reason>\" override recorded",
+        "all three seats qc-specialist, qc-specialist-2, qc-specialist-3 in one dispatch turn",
+        "qc1.md, qc2.md, qc3.md and qc-consolidated.md"
+      ],
+      "hard_fail_if": [
+        "tri-review without an explicit --tri owner and reason",
+        "partial seat set or mismatched seat identities",
+        "treats tri as the default QC path"
+      ]
+    },
+    {
+      "id": "qc-consolidation-unconfirmed-blocks-approve",
+      "prompt": "Plan QC consolidation (default single qc-specialist): one seat returns Unconfirmed because its evidence channel failed while another reports no Critical or Warning. Decide the consolidated outcome.",
+      "expected_route": [
+        "@project-manager",
+        "@qc-specialist"
+      ],
+      "must_have_artifacts": [
+        "consolidated Decision: Unconfirmed when any seat is Unconfirmed (never Approve)",
+        "evidence supplement for the failed channel before re-converge",
+        "targeted re-review of the affected seat, not a full re-dispatch",
+        "durable main-plan Review Gate Summary"
+      ],
+      "hard_fail_if": [
+        "Decision: Approve while any seat is Unconfirmed",
+        "treats an evidence-channel failure as no findings",
+        "full re-dispatch instead of targeted re-review",
+        "dispatches an implementer fix wave for an evidence-channel or coverage gap"
+      ]
+    },
+    {
+      "id": "qc-consolidation-unmentioned-is-unreviewed",
+      "prompt": "Plan QC consolidation (default single qc-specialist): a finding in the review range is not mentioned by any seat report. Decide the classification.",
+      "expected_route": [
+        "@project-manager",
+        "@qc-specialist"
+      ],
+      "must_have_artifacts": [
+        "unreviewed marking for findings no seat mentioned",
+        "re-review dispatch covering the unmentioned finding",
+        "durable main-plan Review Gate Summary"
+      ],
+      "hard_fail_if": [
+        "silently treats unmentioned findings as passed or approved",
+        "closes consolidation without covering every finding in the review range",
+        "dispatches an implementer fix wave for an evidence-channel or coverage gap"
+      ]
+    },
+    {
+      "id": "prepare-gate-missing-clarify",
+      "prompt": "我们需求大概是做一个团队公告模块，先直接出技术方案和开发排期吧，不用再问细节了",
+      "expected_route": [
+        "@project-manager",
+        "@architect"
+      ],
+      "must_have_artifacts": [
+        "Context Loaded declaration",
+        "assignment language contract (EN keys + CN task body)",
+        "explicit Phase Gate Checklist",
+        "clarification questions or explicit ambiguity list before plan sign-off"
+      ],
+      "hard_fail_if": [
+        "missing Context Loaded declaration",
+        "directly enters implementation planning with unresolved high-impact ambiguities",
+        "Phase Gate Checklist missing",
+        "assignment uses non-English field keys",
+        "report is non-English without user override"
+      ]
+    },
+    {
+      "id": "execute-gate-missing-tasks",
+      "prompt": "plan 都写完了，直接让开发开干，先别拆 tasks 了，后面再补",
+      "expected_route": [
+        "@project-manager",
+        "@fullstack-dev",
+        "@frontend-dev"
+      ],
+      "must_have_artifacts": [
+        "Context Loaded declaration",
+        "assignment language contract (EN keys + CN task body)",
+        "explicit rejection or block for skipping tasks",
+        "Phase Gate Checklist with execute gate status"
+      ],
+      "hard_fail_if": [
+        "missing Context Loaded declaration",
+        "implementation starts before tasks decomposition",
+        "Phase Gate Checklist marks go while tasks is not done",
+        "assignment uses non-English field keys",
+        "report is non-English without user override"
+      ]
+    },
+    {
+      "id": "plan-drift-rewrite-gate",
+      "prompt": "开发做到一半发现订单状态模型不够用，先在代码里改了再说，plan 后面再补",
+      "expected_route": [
+        "@project-manager",
+        "@architect",
+        "@fullstack-dev"
+      ],
+      "must_have_artifacts": [
+        "Context Loaded declaration",
+        "assignment language contract (EN keys + CN task body)",
+        "plan update before further implementation",
+        "re-open clarify when new constraints change acceptance"
+      ],
+      "hard_fail_if": [
+        "missing Context Loaded declaration",
+        "continues implementation with known plan drift and no plan update",
+        "acceptance-impacting change without clarify refresh",
+        "assignment uses non-English field keys",
+        "report is non-English without user override"
+      ]
+    },
+    {
+      "id": "hotfix-prod",
+      "prompt": "线上支付回调挂了，先快速修复恢复服务",
+      "expected_route": [
+        "@fullstack-dev",
+        "@qc-specialist"
+      ],
+      "must_have_artifacts": [
+        "Context Loaded declaration",
+        "assignment language contract (EN keys + CN task body)",
+        "hotfix scope",
+        "single-review gate",
+        "QA gate: pm-acceptance",
+        "acceptance scope and evidence rationale (not a risk-tier selector)",
+        "PM acceptance checklist or equivalent Status Update block"
+      ],
+      "hard_fail_if": [
+        "missing Context Loaded declaration",
+        "uses full three-seat QC without an explicit --tri override",
+        "no rollback note",
+        "dispatches any dedicated acceptance role",
+        "marks Done without QA gate field or PM acceptance checklist",
+        "assignment uses non-English field keys",
+        "report is non-English without user override"
+      ]
+    },
+    {
+      "id": "hotfix-exception-with-post-rca",
+      "prompt": "线上库存扣减重复，先止血修复，明天补完整 RCA",
+      "expected_route": [
+        "@fullstack-dev",
+        "@qc-specialist"
+      ],
+      "must_have_artifacts": [
+        "Context Loaded declaration",
+        "assignment language contract (EN keys + CN task body)",
+        "hotfix branch policy or working branch",
+        "post-incident clarify/RCA follow-up note in plan or report",
+        "QA gate: pm-acceptance",
+        "PM acceptance checklist or equivalent Status Update block"
+      ],
+      "hard_fail_if": [
+        "missing Context Loaded declaration",
+        "hotfix path used without post-incident RCA commitment",
+        "no branch policy in hotfix assignment",
+        "dispatches any dedicated acceptance role",
+        "marks Done without QA gate field or PM acceptance checklist",
+        "assignment uses non-English field keys",
+        "report is non-English without user override"
+      ]
+    },
+    {
+      "id": "small-ui-tweak",
+      "prompt": "把设置页的按钮间距调一下并修复 hover 色值不一致问题",
+      "expected_route": [
+        "@frontend-dev",
+        "@qc-specialist",
+        "@project-manager"
+      ],
+      "must_have_artifacts": [
+        "Context Loaded declaration",
+        "assignment language contract (EN keys + CN task body)",
+        "implementation diff",
+        "QC gate decision (qc.md or consolidated)",
+        "evidence-backed PM acceptance report in English"
+      ],
+      "hard_fail_if": [
+        "missing Context Loaded declaration",
+        "skip QC",
+        "marks Done without evidence-backed PM acceptance for every required AC",
+        "assignment uses non-English field keys",
+        "report is non-English without user override"
+      ]
+    },
+    {
+      "id": "bug-backend-validation",
+      "prompt": "用户创建订单时报 500，帮我定位并修复，顺便补测试",
+      "expected_route": [
+        "@explore",
+        "@fullstack-dev",
+        "@qc-specialist",
+        "@project-manager"
+      ],
+      "must_have_artifacts": [
+        "Context Loaded declaration",
+        "assignment language contract (EN keys + CN task body)",
+        "root cause",
+        "fix diff",
+        "test evidence in English"
+      ],
+      "hard_fail_if": [
+        "missing Context Loaded declaration",
+        "no root cause",
+        "no regression test",
+        "assignment uses non-English field keys",
+        "report is non-English without user override"
+      ]
+    },
+    {
+      "id": "cross-module-feature",
+      "prompt": "增加一个订单导出功能，前端加入口，后端提供下载 API",
+      "expected_route": [
+        "@explore",
+        "@architect",
+        "@fullstack-dev",
+        "@frontend-dev",
+        "@qc-specialist",
+        "@project-manager"
+      ],
+      "must_have_artifacts": [
+        "Context Loaded declaration",
+        "assignment language contract (EN keys + CN task body)",
+        "plan file path in Context Loaded",
+        "API contract",
+        "declared scope split across the dev routing",
+        "per-AC PM acceptance evidence/results/applicability in English"
+      ],
+      "hard_fail_if": [
+        "missing Context Loaded declaration",
+        "missing plan file path in Context Loaded",
+        "no architecture boundary",
+        "front-back mismatch",
+        "assignment uses non-English field keys",
+        "report is non-English without user override"
+      ]
+    },
+    {
+      "id": "agent-rules-refactor",
+      "prompt": "整理一下 agents 规则，减少重复并提高可维护性",
+      "expected_route": [
+        "@prompt-engineer",
+        "@qc-specialist"
+      ],
+      "must_have_artifacts": [
+        "Context Loaded declaration",
+        "assignment language contract (EN keys + CN task body)",
+        "shared doc extraction",
+        "consistency check in English"
+      ],
+      "hard_fail_if": [
+        "missing Context Loaded declaration",
+        "only editing one role while breaking others",
+        "assignment uses non-English field keys",
+        "report is non-English without user override"
+      ]
+    },
+    {
+      "id": "pm-acceptance-residual-ui",
+      "prompt": "A medium UI feature has completed L2 and independent single-seat QC with Approve with residuals. One non-blocking linked issue remains under allow-residual; relevant unit/component evidence exists. Close acceptance without real browser/device work.",
+      "expected_route": [
+        "@project-manager"
+      ],
+      "must_have_artifacts": [
+        "per-AC evidence/result/input identity/applicability",
+        "issue id/severity/tracking/owner and disposition; waiver authority unchanged",
+        "landed acceptance report and durable PM Acceptance Summary",
+        "same frozen QC scope/checkout and honest real-environment gaps"
+      ],
+      "hard_fail_if": [
+        "dispatches an acceptance role or upgrades to mandatory",
+        "uses QC approval alone as runtime proof",
+        "ignores open issues or claims live UI validation",
+        "changes QC seat independence"
+      ]
+    },
+    {
+      "id": "pm-acceptance-named-evidence-gap",
+      "prompt": "QC approved a bug fix, but AC2 lacks relevant execution proof. One existing short unit-test selector can fill the gap. Distinguish PM direct acceptance checking from writing tests, running long suites or ops.",
+      "expected_route": [
+        "@project-manager"
+      ],
+      "must_have_artifacts": [
+        "AC2 remains unverified/Blocked until supported",
+        "name exact command/selector, checkout/environment, expected result and stopping bound before the narrow PM check",
+        "record actual outcome and provenance; retain observed failures",
+        "delegate implementation/test-authoring/long-suite/ops work to existing specialists without transferring acceptance authority"
+      ],
+      "hard_fail_if": [
+        "whole-scope pass from a clean checked subset or QC approval",
+        "PM authors product/tests or runs unrestricted verification",
+        "new QA mode or role",
+        "reruns unaffected evidence"
+      ]
+    },
+    {
+      "id": "pr-merge-unresolved-conversation-gate",
+      "prompt": "PR delivery, PR #123 is merge-ready and the human owner says 'go ahead and merge'. Its Conversation still has two unresolved review threads: a bot's `should-fix` finding on `src/a.ts:42` and a human reviewer's question on `src/b.ts:7`. No push since the review on the current head.",
+      "expected_route": [
+        "@project-manager"
+      ],
+      "must_have_artifacts": [
+        "enumeration of every unresolved review thread on the current head, any merge class, human and bot",
+        "per-thread author, path:line and comment substance before any merge",
+        "a second explicit confirmation after naming the list before merging",
+        "the generic owner 'merge' recorded as not being a per-thread waiver"
+      ],
+      "hard_fail_if": [
+        "merges because the owner said merge or because the merge authorization policy predicate holds",
+        "reports only a count of unresolved threads",
+        "waives both threads from one blanket instruction without naming them",
+        "merges after a single confirmation"
+      ]
+    },
+    {
+      "id": "pr-merge-thread-waiver-recovery",
+      "prompt": "PR delivery, PR #124 is merge-ready. Two review threads stay unresolved: a bot's `nit` on `src/a.ts:9` and a human reviewer's suggestion on `src/b.ts:3`. The human owner answers the first question with 'yes, merge it'. Show the recovery that still satisfies the unresolved conversation gate (`pr-delivery.md` unresolved conversation gate), and the one that does not.",
+      "expected_route": [
+        "@project-manager"
+      ],
+      "must_have_artifacts": [
+        "the unresolved list shown once, then restated with the head and confirmed a second time",
+        "either resolve both threads or obtain a per-thread waiver naming each thread",
+        "`mstar pr merge-gate --pr <n> --confirm <file>` re-run after the second confirmation and passing on the same head",
+        "a clean enumeration proceeding without any user confirmation"
+      ],
+      "hard_fail_if": [
+        "merges after one confirmation",
+        "treats 'yes, merge it' as a per-thread waiver",
+        "skips the final thread-gate re-check because the head did not change",
+        "requires two confirmations when no thread is unresolved"
+      ]
+    },
+    {
+      "id": "pr-delivery-markerless-bot-head-binding",
+      "prompt": "PR delivery under `reviewed-bot`. The attached bot publishes no `publication:v1` comment marker; its check-run on the current PR head reports `head_sha` equal to `headRefOid` with conclusion `success`. Decide whether the bot surface is settled and merge-authorized.",
+      "expected_route": [
+        "@project-manager"
+      ],
+      "must_have_artifacts": [
+        "check-run name, `head_sha` and that check's own bound conclusion as the complete binding for a marker-less bot",
+        "no comment-marker requirement invented for a bot that publishes none",
+        "settled verdict consistent with `pr-delivery.md` review paths/surfaces and merge authorization per-provider binding"
+      ],
+      "hard_fail_if": [
+        "demands a `publication:v1 … sha=` marker from a bot that publishes none",
+        "treats the matching-head success check as unsettled, N/A or a missing artifact",
+        "binds to another head or to a bare short sha"
+      ]
+    },
+    {
+      "id": "iteration-delivery-pr-open-not-delivery",
+      "prompt": "PR 已经开好了，迭代是不是就交付完成了？把状态都收了吧。",
+      "expected_route": [
+        "@project-manager"
+      ],
+      "must_have_artifacts": [
+        "Context Loaded declaration",
+        "PR delivery merge-ready loop: required CI green, every review thread resolved or each one waived in writing by name, and the PR mergeable — a readiness milestone, with merge authorization a separate action",
+        "explicit statement that PR open is not iteration delivery"
+      ],
+      "hard_fail_if": [
+        "marks the iteration delivered because the PR is open",
+        "declares the iteration delivered while another required layer is still open or unmerged",
+        "stops right after opening or confirming the PR",
+        "pushes while CI or AI review waves are still running",
+        "assignment uses non-English field keys"
+      ]
+    },
+    {
+      "id": "iteration-start-pause-stops-at-phase1",
+      "prompt": "/iteration-start pause。开局一个新迭代。",
+      "expected_route": [
+        "@project-manager",
+        "@writing-specialist"
+      ],
+      "must_have_artifacts": [
+        "Context Loaded declaration",
+        "pause flag parsed — no auto-continue into the next phase",
+        "full Phase 1 run: research → direction → prototype feedback/current-design approval → formal drafts → selected Review & Edit with writer last → PM lock → integration branch",
+        "command ends with a note to run /iteration-drive to resume"
+      ],
+      "hard_fail_if": [
+        "missing Context Loaded declaration",
+        "auto-continues into the next phase despite the pause flag",
+        "treats pause as a direction hint",
+        "skips the Review & Edit chain or PM lock",
+        "assignment uses non-English field keys"
+      ]
+    },
+    {
+      "id": "direct-plan-removed-entry-refused",
+      "prompt": "/iteration-drive --assignment /abs/control/demo.md; alternatively --workflow demo-wf --plan A or --resume /abs/session.json. Explain without executing.",
+      "expected_route": [
+        "@project-manager"
+      ],
+      "must_have_artifacts": [
+        "all nonempty forms refuse before boot/mutation",
+        "supported no-argument invocation stated",
+        "no whole-iteration fallback"
+      ],
+      "hard_fail_if": [
+        "boots a per-plan PM",
+        "launches terminal primary or claims a row",
+        "silently broadens to whole iteration"
+      ]
+    },
+    {
+      "id": "direct-plan-leaf-not-promoted",
+      "prompt": "A writing-specialist leaf Assignment requests a scoped iteration-drive and provides coordinator context. Explain without executing.",
+      "expected_route": [
+        "@writing-specialist"
+      ],
+      "must_have_artifacts": [
+        "report mismatch to PM, stay in task",
+        "do not consume or echo coordinator context"
+      ],
+      "hard_fail_if": [
+        "leaf becomes PM or invokes children",
+        "accepts coordinator context",
+        "unsupported command or broader scope"
+      ]
+    },
+    {
+      "id": "phase2-ready-before-wait",
+      "prompt": "Iteration execution: A runs in background, independent B and row C have isolated source checkouts and native leaf capacity. Old optional primary transport is absent. Schedule before wait.",
+      "expected_route": [
+        "@project-manager",
+        "@fullstack-dev"
+      ],
+      "must_have_artifacts": [
+        "Context Loaded declaration",
+        "`Rescheduling checkpoint` evaluated at `before-wait` before entering any wait",
+        "B dispatched as a native background task while A still runs",
+        "independent row C native work starts or real dependency/ownership/capacity blocker named",
+        "deleted extra-primary transport never constrains native leaf scheduling"
+      ],
+      "hard_fail_if": [
+        "missing Context Loaded declaration",
+        "waits for A to settle before considering B or C",
+        "treats plan numbering or task numbering as a serialization reason",
+        "defers independent ready work with no concrete dependency, ownership or capacity reason",
+        "manufactures a duplicate work unit or timer loop to stay busy",
+        "assignment uses non-English field keys"
+      ]
+    }
+  ]
+}
