@@ -211,6 +211,35 @@ describe("non-repairable dispatch causes publish a typed terminal recovery (QC2 
   });
 });
 
+describe("every remote verb publishes its own grammar (QC2 F-08)", () => {
+  // A global `--input` fallback is grammar-invalid for status (--harness/--project only) and for
+  // the migrate verbs. Each verb in store.ts remoteVerbs must publish argv the live CLI accepts.
+  // see packages/commands/src/families/store.ts (remoteDefinition) and
+  // scripts/lint-refusal-quality.ts (argvFailure) for the grammar.
+  test("status publishes --project, never --input", () => {
+    const argv = recoveryArgv("remote.scope-mismatch", {
+      refused_verb: "status", refused_code: "remote.scope-mismatch", harness: "/abs/.mstar", project: "p-1",
+    })?.[0];
+    expect(argv?.slice(4, 6)).toEqual(["status", "--project"]);
+    expect(argv).not.toContain("--input");
+  });
+
+  test("each remote verb's argv passes the live CLI grammar", async () => {
+    const { argvFailure, extractCliGrammar } = await import("../../../scripts/lint-refusal-quality");
+    const grammar = extractCliGrammar();
+    for (const verb of ["status", "bind", "observe", "adopt-issue", "migrate-admit", "migrate-dispatch", "migrate-receipt"]) {
+      for (const code of ["remote.scope-mismatch", "remote.input-invalid", "remote.denied"]) {
+        const argv = recoveryArgv(code, {
+          refused_verb: verb, refused_code: code, harness: "/abs/.mstar",
+          project: "p-1", issue: "i-1", operation: "o-1",
+        })?.[0];
+        expect(argv, `${code}/${verb}`).toBeDefined();
+        expect(argvFailure(argv!, grammar), `${code}/${verb}: ${argv!.join(" ")}`).toBeUndefined();
+      }
+    }
+  });
+});
+
 describe("refused envelopes publish the registry continuation (PM finding)", () => {
   test("a refused rollback and a refused cleanup both carry registry next[]", () => {
     const rollback = refusalEnvelope({

@@ -307,7 +307,11 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     const input = "<input>";
     const reason = text(details?.reason, "<text>");
     const issue = text(details?.issue, "<provider-issue-id>");
+    // Every verb in store.ts remoteVerbs must publish ITS OWN option set: a default
+    // `--input` argv is grammar-invalid for status (--harness/--project only) and for the
+    // migrate verbs (--operation/--batch/--next). see packages/commands/src/families/store.ts (remoteDefinition)
     const argsByVerb: Readonly<Record<string, readonly string[]>> = {
+      "status": ["--project", project],
       "bind": ["--input", input],
       "observe": ["--input", input],
       "adopt-issue": ["--project", project, "--issue", issue, "--operation", operation, "--input", input],
