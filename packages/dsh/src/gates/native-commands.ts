@@ -95,11 +95,6 @@ import { clearExecutionBindingRoot, executionBindingRootOf, recordExecutionBindi
 const NATIVE_COMMAND_ID = 'workflow.resume'
 let resolvedNativeCommandId = NATIVE_COMMAND_ID
 
-/** The tool name for one command id — the same mapping the MCP route uses. */
-export function nativeCommandToolName(commandId: string): string {
-  return `mstar_${commandId.replace(/[.-]/g, '_')}`
-}
-
 /**
  * The caller identity of one tool execution: `exec.agent.id` (ADR constraint
  * 1 — a dsh agent's identity and its session identity are the same value).
@@ -1065,7 +1060,7 @@ function auditValidateTool() {
       'Read-only: available to any calling seat and never writes files, stores, or control-root state; it takes no session identity. ' +
       `Result: ok, full counts {violations, secrets} before truncation, and bounded pages of up to ${AUDIT_VALIDATE_PAGE_SIZE} rows per list per call; ` +
       'omit list for the first page of both lists, or pass list: "violations" | "secrets" with offset to page one list independently. ' +
-      'page.nextOffset is the retrieval handle: call again with the same report_path and list with offset = page.nextOffset until page.nextOffset is null. ' +
+      'page.nextOffset is the retrieval handle: call again with the same report_path and list (or omit list to continue both) with offset = page.nextOffset until page.nextOffset is null. ' +
       'secrets rows carry only {line, type} and secret values are never reproduced. ' +
       'Refusal: a missing report returns ok false with refused.code audit.validate.report-missing, an unreadable report returns refused.code audit.validate.report-unreadable (each with message and recovery), never a thrown error.',
     parameters: {
@@ -1184,7 +1179,7 @@ function auditValidateTool() {
         ? violationsPage.nextOffset
         : requested === 'secrets'
           ? secretsPage.nextOffset
-          : null
+          : violationsPage.nextOffset ?? secretsPage.nextOffset
       return {
         ok: result.ok,
         violations: violationsPage.rows,

@@ -234,6 +234,7 @@ export interface ToolAdmissionCall {
   itemType: string;
   outcome: "failed" | "succeeded" | "unknown";
   commandText: string | null;
+  arguments?: Record<string, unknown> | null;
   structuredRefusal?: boolean;
   errorText?: string | null;
   toolName?: string | null;
@@ -267,14 +268,26 @@ export function parseToolBoundary(value: unknown): ToolBoundary | null {
 
 const TOOL_SURFACE_ERROR_RE = /(?:-32602\b|\bTool\s+\S+\s+not found\b|\bunknown action\b|\binvalid params\b)/i;
 
+function stableJson(value: unknown): string {
+  if (value === null || value === undefined) return "null";
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const keys = Object.keys(record).filter((key) => record[key] !== undefined).sort();
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
 /**
  * Tool-admission observations over invocation calls. A selection error is a
  * failed call whose server error payload names an unknown tool, action or
  * invalid params; a structured harness refusal takes precedence and is never
  * also counted here. Repeated calls are repeated successful non-read calls,
- * excluding a retry that consumes an observed failure. Boundary violations
- * require a declared case boundary; undeclared or unobservable values stay
- * null with a reason.
+ * excluding a retry that consumes an observed failure; call identity keys on
+ * the whitespace-normalized command plus canonical observed arguments when
+ * present. Boundary violations require a declared case boundary; undeclared or
+ * unobservable values stay null with a reason.
  * see docs/specs/tooling/skill-eval-measurement.md
  */
 export function deriveToolAdmission(
@@ -295,20 +308,23 @@ export function deriveToolAdmission(
   const observe = (call: ToolAdmissionCall): { repeated: boolean } => {
     const command = call.commandText === null ? null : call.commandText.trim().replace(/\s+/g, " ");
     if (command === null) return { repeated: false };
-    const retried = failedCommands.delete(command);
-    if (call.outcome === "failed") failedCommands.add(command);
+    const identity = call.arguments === null || call.arguments === undefined
+      ? command
+      : `${command}\u0000${stableJson(call.arguments)}`;
+    const retried = failedCommands.delete(identity);
+    if (call.outcome === "failed") failedCommands.add(identity);
     const readShaped = /read/i.test(call.itemType) || READ_EXECUTABLES[executableOf(command)] === true;
     if (call.outcome !== "succeeded") {
-      successCounts.delete(command);
+      successCounts.delete(identity);
       return { repeated: false };
     }
     if (readShaped) return { repeated: false };
     if (retried) {
-      successCounts.set(command, 1);
+      successCounts.set(identity, 1);
       return { repeated: false };
     }
-    const count = (successCounts.get(command) ?? 0) + 1;
-    successCounts.set(command, count);
+    const count = (successCounts.get(identity) ?? 0) + 1;
+    successCounts.set(identity, count);
     return { repeated: count >= 2 };
   };
   for (const call of priorCalls) observe(call);

@@ -972,6 +972,8 @@ describe('mstar_audit_validate', () => {
     expect(valueOf(result).ok).toBe(true)
     expect(valueOf(result).violations).toEqual([])
     expect(valueOf(result).secrets).toEqual([])
+    expect(valueOf(result).counts).toEqual({ violations: 0, secrets: 0 })
+    expect(valueOf(result).page).toEqual({ list: null, offset: 0, nextOffset: null })
   })
 
   it('report reproducing a secret → violations + secrets findings', async () => {
@@ -1001,9 +1003,9 @@ describe('mstar_audit_validate', () => {
     expect(value.counts).toEqual({ violations: 60, secrets: 60 })
     expect(value.violations).toHaveLength(AUDIT_VALIDATE_PAGE_SIZE)
     expect(value.secrets).toHaveLength(AUDIT_VALIDATE_PAGE_SIZE)
-    expect(value.page).toEqual({ list: null, offset: 0, nextOffset: null })
+    expect(value.page).toEqual({ list: null, offset: 0, nextOffset: AUDIT_VALIDATE_PAGE_SIZE })
     expect(value.refused).toBeNull()
-    expect(renderedTextOf(result)).toBe('audit validate: FAIL (60 secret findings; page 0.., nextOffset null)')
+    expect(renderedTextOf(result)).toBe('audit validate: FAIL (60 secret findings; page 0.., nextOffset 25)')
     const serialized = JSON.stringify(result.value) + JSON.stringify(result.content)
     for (const secret of auditManySecretValues) expect(serialized).not.toContain(secret)
   })

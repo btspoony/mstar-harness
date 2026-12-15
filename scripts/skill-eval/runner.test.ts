@@ -96,7 +96,8 @@ import {
   type SpawnRequest,
 } from "./runner.ts";
 import { buildReport } from "./report.ts";
-import { aggregateUsage, type UsageBasis } from "./metrics.ts";
+import { aggregateUsage, deriveToolAdmission, type UsageBasis } from "./metrics.ts";
+import { mapMcpExchangeEvent, mapMcpInvocationStartedEvent, type McpExchangeOutcome } from "./mcp-client-launch.ts";
 
 // ---------------------------------------------------------------------------
 // Fixtures: in-memory IO, pinned trees, config
@@ -1322,6 +1323,57 @@ describe("Task 3: sub-agent call observation (synthetic)", () => {
       resultBytes: Buffer.byteLength(completedLine, "utf8"),
     });
     expect(scan.invocationCalls[0]!.errorText).toContain("unknown action for mstar_schema");
+  });
+
+  test("invocation observations extract observed tool arguments and repeatedCalls keys on them", () => {
+    const line = (id: string, args: Record<string, unknown>) => JSON.stringify({
+      type: "item.completed",
+      id,
+      item: {
+        id,
+        type: "command_execution",
+        command: ["mcp", "tools/call", "mstar_schema"],
+        arguments: args,
+        status: "completed",
+        exit_code: 0,
+        mcp_tool_call: { id, method: "tools/call", name: "mstar_schema", status: "completed", exit_code: 0 },
+      },
+    });
+    const nestedLine = JSON.stringify({
+      type: "item.completed",
+      id: "nested",
+      item: {
+        id: "nested",
+        type: "mcp_tool_call",
+        command: ["mcp", "tools/call", "mstar_schema"],
+        status: "completed",
+        exit_code: 0,
+        mcp_tool_call: { id: "nested", method: "tools/call", name: "mstar_schema", arguments: { action: "schema", family: "workflow" } },
+      },
+    });
+    const scan = scanEventStream(`${[
+      line("call-1", { action: "schema", family: "issue" }),
+      line("call-2", { family: "plan", action: "schema" }),
+      line("call-3", { action: "schema", family: "plan" }),
+      nestedLine,
+    ].join("\n")}\n`);
+    expect(scan.invocationCalls[0]).toMatchObject({ arguments: { action: "schema", family: "issue" } });
+    expect(scan.invocationCalls[3]).toMatchObject({ arguments: { action: "schema", family: "workflow" } });
+    expect(deriveToolAdmission(scan.invocationCalls).repeatedCalls).toBe(1);
+  });
+
+  test("scripted MCP events carry observed call arguments", () => {
+    const args = { action: "schema", family: "issue" };
+    const started = mapMcpInvocationStartedEvent("tools/call", "mstar_schema", "mcp-1", args);
+    const completed: McpExchangeOutcome = {
+      identity: "mcp-1",
+      method: "tools/call",
+      name: "mstar_schema",
+      status: "succeeded",
+      arguments: args,
+    };
+    expect((started.item as Record<string, unknown>).arguments).toEqual(args);
+    expect((mapMcpExchangeEvent(completed).item as Record<string, unknown>).arguments).toEqual(args);
   });
 
   test("counts declared sub-agent item shapes and reads the role through roleArgKey", () => {

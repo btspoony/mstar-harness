@@ -138,9 +138,11 @@ invocation call observations as the friction proxies:
   takes precedence: one call is counted in at most one of `refusalProxy` and
   `selectionErrors`.
 - `repeatedCalls`: repeated successful non-read invocations of the same
-  whitespace-normalized command (`tool name + args`). Read-shaped repeats stay
-  in `repeatedReadProxy`, and a success that consumes an observed failure is a
-  `retryProxy` retry, not a repeated call.
+  whitespace-normalized command (`tool name + args`) plus canonical observed
+  arguments (stable sorted JSON; command text alone when the event carries no
+  arguments). Read-shaped repeats stay in `repeatedReadProxy`, and a success
+  that consumes an observed failure is a `retryProxy` retry, not a repeated
+  call.
 - `resultBytes`: `{ max, total }` UTF-8 byte lengths of the observed invocation
   event records (the record's serialized line); `null` with
   `reasons.resultBytes` when no call record bytes were observed. It is not a

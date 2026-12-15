@@ -391,6 +391,7 @@ export interface InvocationCallObservation {
   /** The payload shape could not be decomposed → bundled accounting is unknown. */
   bundleUnknown: boolean;
   commandText: string | null;
+  arguments: Record<string, unknown> | null;
   structuredRefusal: boolean;
   errorText: string | null;
   toolName: string | null;
@@ -675,6 +676,9 @@ export function scanEventRecords(records: ParsedEventRecord[], host: HostId | nu
     if (observation.commandText !== null && existing.commandText === null) {
       existing.commandText = observation.commandText;
     }
+    if (observation.arguments !== null && existing.arguments === null) {
+      existing.arguments = observation.arguments;
+    }
     if (observation.structuredRefusal && !existing.structuredRefusal) {
       existing.structuredRefusal = true;
     }
@@ -789,6 +793,7 @@ export function scanEventRecords(records: ParsedEventRecord[], host: HostId | nu
         bundledLookups: bundle.bundled,
         bundleUnknown: bundle.unknown,
         commandText: observedCommandText(item),
+        arguments: observedArguments(item),
         structuredRefusal: observedStructuredRefusal(item),
         errorText: observedErrorText(item),
         toolName: observedToolName(item),
@@ -1036,6 +1041,18 @@ function observedErrorText(item: Record<string, unknown> | null): string | null 
     }
   }
   return parts.length === 0 ? null : parts.join("\n");
+}
+
+function observedArguments(item: Record<string, unknown> | null): Record<string, unknown> | null {
+  if (item === null) return null;
+  const direct = item.arguments;
+  if (direct !== null && typeof direct === "object" && !Array.isArray(direct)) return direct as Record<string, unknown>;
+  const mcp = item.mcp_tool_call;
+  if (mcp === null || typeof mcp !== "object" || Array.isArray(mcp)) return null;
+  const nested = (mcp as Record<string, unknown>).arguments;
+  return nested !== null && typeof nested === "object" && !Array.isArray(nested)
+    ? (nested as Record<string, unknown>)
+    : null;
 }
 
 function observedToolName(item: Record<string, unknown> | null): string | null {

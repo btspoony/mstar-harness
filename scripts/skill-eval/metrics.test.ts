@@ -252,6 +252,29 @@ describe("deriveToolAdmission", () => {
     expect(admission.repeatedCalls).toBe(4);
   });
 
+  test("repeatedCalls distinguish observed arguments, normalize key order, and fall back to command text when absent", () => {
+    const distinct = deriveToolAdmission([
+      toolCall({ arguments: { action: "schema", family: "issue" } }),
+      toolCall({ arguments: { action: "schema", family: "plan" } }),
+      toolCall({ arguments: { family: "plan", action: "schema" } }),
+      toolCall({ arguments: { action: "schema", family: "issue" } }),
+    ]);
+    expect(distinct.repeatedCalls).toBe(2);
+
+    const absent = deriveToolAdmission([
+      toolCall(),
+      toolCall(),
+    ]);
+    expect(absent.repeatedCalls).toBe(1);
+
+    const retry = deriveToolAdmission([
+      toolCall({ outcome: "failed", arguments: { action: "schema", family: "issue" } }),
+      toolCall({ arguments: { action: "schema", family: "plan" } }),
+      toolCall({ arguments: { action: "schema", family: "issue" } }),
+    ]);
+    expect(retry.repeatedCalls).toBe(0);
+  });
+
   test("resultBytes report observed max and total; truncatedCalls stays null with a reason without an explicit marker", () => {
     const unmarked = deriveToolAdmission([
       toolCall({ resultBytes: 100 }),
