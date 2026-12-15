@@ -332,6 +332,29 @@ describe("remote migrate-admit", () => {
     for (const digest of compact.digests) expect(digest).toMatch(/^[0-9a-f]{64}$/);
   }, 60_000);
 
+  test("a remote-family refusal injects refused_verb for the migrate verbs", async () => {
+    // store.ts refused() is the injection point for the whole remote family; the outbox
+    // family tests cover their own. A checkout with no collaboration authority reaches the
+    // engine through the family and refuses with the verb it names.
+    // see packages/commands/src/families/store.ts (refused)
+    const root = fixture("migrate-refused-verb");
+    const document = join(root, "refused-verb-doc.json");
+    writeFileSync(document, JSON.stringify({
+      manifestVersion: "migration-manifest.v1", migrationId: "11111111-1111-4111-8111-111111111111",
+      projectId: REMOTE_IDS.projectId, items: [],
+    }));
+    const harness = join(root, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    for (const [id, verb, extra] of [
+      ["store.collaboration.remote.migrate-dispatch", "migrate-dispatch", { operation: "22222222-2222-4222-8222-222222222222" }],
+      ["store.collaboration.remote.migrate-admit", "migrate-admit", {}],
+    ] as const) {
+      const refused = await invoke(definition(id), { harness, input: document, project: REMOTE_IDS.projectId, ...extra }, root);
+      expect(refused.status).toBe("refused");
+      expect((refused.details as { refused_verb?: unknown } | undefined)?.refused_verb).toBe(verb);
+    }
+  });
+
   test("refuses an input file that is not valid UTF-8", async () => {
     const root = fixture("migrate-admit-bytes");
     const input = join(root, "manifest-bytes.json");

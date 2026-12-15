@@ -436,6 +436,14 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     }
     // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — only a cause the engine marks repairable by re-observation gets argv; the reviewed
     // distinction is the intent's OWN nature, never the invocation operand.
+    // A stray fork document on an ORDINARY intent is repaired by dispatching WITHOUT it.
+    if (details?.dispatch_without_input === true) {
+      return {
+        argv: [["mstar", "store", "collaboration", "remote", "outbox-dispatch",
+          "--operation", operationId, "--harness", harness]],
+        prose: "This intent is not a reviewed resolution: drop the fork document and dispatch it with its base re-check.",
+      };
+    }
     const reviewed = verb === "outbox-dispatch" && details?.reviewed_resolution === true;
     // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — only
     // the two facts the engine emits for a repairable cause; there is deliberately no bare

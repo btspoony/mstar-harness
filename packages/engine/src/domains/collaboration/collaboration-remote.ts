@@ -5655,7 +5655,7 @@ function assertDispatchBase(
     try {
       snapshot = JSON.parse(scope.snapshot_json) as RemoteSnapshot;
     } catch {
-      return refuse(`The stored observation of ${row.projectKey} is unreadable.`);
+      return refuse(`The stored observation of ${row.projectKey} is unreadable.`, { requires_fresh_observation: true });
     }
   }
   if (snapshot === null || scope?.completeness !== "complete") {
@@ -5696,9 +5696,9 @@ function assertForkObservation(
     throw new StoreError(
       "remote.dispatch-refused",
       `${detail} The reviewed resolution ${row.operationId} is not dispatched and no send permit was issued.`,
-      // This helper only runs for a reviewed resolution, so the intent fact is constant here.
-      // A corrected fork observation is supplied through --input unless the cause is unrecoverable.
-      // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
+      // This helper only runs for a reviewed resolution whose failure is repaired by supplying a
+      // correct host observation, so both facts are constant here; a base_unrecoverable detail
+      // still overrides the repair. see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
       { operationId: row.operationId, reviewed_resolution: true, input_required: true, ...details },
     );
   };
@@ -5795,13 +5795,14 @@ function assertScopeCurrent(
   }
   const verifiedAt = typeof scope.verified_at === "string" ? scope.verified_at : "";
   if (Math.abs(Date.now() - Date.parse(verifiedAt)) > REMOTE_SCOPE_TTL_MS) {
-    return refuse(`The verified access check of ${binding.projectKey} is no longer current.`);
+    return refuse(`The verified access check of ${binding.projectKey} is no longer current.`, { requires_fresh_observation: true });
   }
   if (traversal && !traversalCurrent(scope.as_of)) {
     return refuse(
       `The stored observation of ${binding.projectKey} began its provider traversal at ` +
         `${String(scope.as_of ?? "an unrecorded time")}, outside the ${String(REMOTE_SCOPE_TTL_MS / 1000)}-second freshness ` +
         `window, so its snapshot cannot prove the base even though the access check is current.`,
+      { requires_fresh_observation: true },
     );
   }
 }
@@ -5821,7 +5822,7 @@ function assertDispatchScope(
   };
   assertScopeCurrent(scope, stored.request.binding, refuse, !resolution);
   if (!resolution && typeof scope.snapshot_json !== "string") {
-    return refuse(`No complete observation exists to prove the base for ${stored.request.binding.projectKey}.`);
+    return refuse(`No complete observation exists to prove the base for ${stored.request.binding.projectKey}.`, { requires_fresh_observation: true });
   }
 }
 
@@ -6068,7 +6069,7 @@ export async function dispatchRemoteIntent(
         "remote.dispatch-refused",
         `Operation ${target} is not a reviewed resolution, so a fork observation is not its dispatch evidence; only an ` +
           `ordinary base re-check admits it. Nothing was sent.`,
-        { operationId: target, reviewed_resolution: false },
+        { operationId: target, reviewed_resolution: false, dispatch_without_input: true },
       );
     }
     const observation =
