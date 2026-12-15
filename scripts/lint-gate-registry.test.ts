@@ -321,6 +321,60 @@ describe("the live registry", () => {
     };
     expect(gateFindings(gate("a.gate", { testSelector: "k.test.ts::constant proof" }), registered, viaConstant)).toEqual([]);
   });
+
+  test("a code literal only in the title, comment, or trailing lines does not prove the gate", () => {
+    const titleOnly = {
+      exists: (path: string) => path === "title.test.ts",
+      read: () => [
+        'test(\'title mentions "coordination.invalid-transition"\', () => {',
+        '  expect(r).toMatchObject({ code: "someone.elses-code" });',
+        '});',
+      ].join("\n"),
+    };
+    const titleFinding = gateFindings(
+      gate("a.gate", { testSelector: 'title.test.ts::title mentions "coordination.invalid-transition"' }),
+      registered,
+      titleOnly,
+    )[0]!;
+    expect(titleFinding.field).toBe("testSelector");
+    expect(titleFinding.correction).toContain("does not assert the gate's recovery code");
+
+    const trailingOnly = {
+      exists: (path: string) => path === "trailing.test.ts",
+      read: () => [
+        'test("trailing proof", () => { expect(r).toMatchObject({ code: "other" }); });',
+        'const EXTRA = "coordination.invalid-transition";',
+      ].join("\n"),
+    };
+    expect(gateFindings(gate("a.gate", { testSelector: "trailing.test.ts::trailing proof" }), registered, trailingOnly)[0]?.field).toBe("testSelector");
+
+    const commentOnly = {
+      exists: (path: string) => path === "comment.test.ts",
+      read: () => [
+        'test("comment proof", () => {',
+        '  // expect(r).toMatchObject({ code: "coordination.invalid-transition" });',
+        '  expect(r.status).toBe("refused");',
+        '});',
+      ].join("\n"),
+    };
+    expect(gateFindings(gate("a.gate", { testSelector: "comment.test.ts::comment proof" }), registered, commentOnly)[0]?.field).toBe("testSelector");
+  });
+
+  test("bounds the proof body to the selected callback closure, including nested literals and braces", () => {
+    const nested = {
+      exists: (path: string) => path === "nested.test.ts",
+      read: () => [
+        'test("nested proof", async () => {',
+        '  const helper = { value: "}", nested: { deeper: true } };',
+        '  const text = `template ${JSON.stringify({ inner: "other-code" })}`;',
+        '  expect(text.length).toBeGreaterThan(0);',
+        '});',
+        'test("next proof", () => { expect(r).toMatchObject({ code: "coordination.invalid-transition" }); });',
+      ].join("\n"),
+    };
+    expect(gateFindings(gate("a.gate", { testSelector: "nested.test.ts::nested proof" }), registered, nested)[0]?.field).toBe("testSelector");
+    expect(gateFindings(gate("a.gate", { testSelector: "nested.test.ts::next proof" }), registered, nested)).toEqual([]);
+  });
 });
 
 describe("live gate registry (canonical command catalogue)", () => {

@@ -225,48 +225,264 @@ export function gateFindings(
 
 const TEST_DECLARATION = /^(?:test|it)\s*\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`)\s*,/;
 
+type LexicalSpan = Readonly<{ start: number; end: number; kind: "comment" | "string" }>;
+
+function lexicalSpans(source: string): readonly LexicalSpan[] {
+  const spans: LexicalSpan[] = [];
+  const skipQuoted = (start: number, quote: string): number => {
+    let i = start + 1;
+    while (i < source.length) {
+      if (source[i] === "\\") {
+        i += 2;
+        continue;
+      }
+      if (source[i] === quote) return i + 1;
+      i += 1;
+    }
+    return i;
+  };
+  const regexAllowed = (previous: string): boolean =>
+    previous === "" || "([{:;,=!?&|+-*%^~<>".includes(previous);
+  const scanCode = (start: number, stopAtBrace: boolean): number => {
+    let i = start;
+    let depth = stopAtBrace ? 1 : 0;
+    let previous = "";
+    while (i < source.length) {
+      const ch = source[i]!;
+      const next = source[i + 1];
+      if (ch === "/" && next !== "/" && next !== "*" && regexAllowed(previous)) {
+        const begin = i;
+        let inClass = false;
+        i += 1;
+        while (i < source.length) {
+          const current = source[i]!;
+          if (current === "\\") {
+            i += 2;
+            continue;
+          }
+          if (current === "[") inClass = true;
+          else if (current === "]") inClass = false;
+          else if (current === "/" && !inClass) {
+            i += 1;
+            break;
+          } else if (current === "\n" || current === "\r") break;
+          i += 1;
+        }
+        while (i < source.length && /[a-z]/i.test(source[i]!)) i += 1;
+        spans.push({ start: begin, end: i, kind: "string" });
+        previous = "x";
+        continue;
+      }
+      if (ch === "/" && next === "/") {
+        const begin = i;
+        i += 2;
+        while (i < source.length && source[i] !== "\n" && source[i] !== "\r") i += 1;
+        spans.push({ start: begin, end: i, kind: "comment" });
+        continue;
+      }
+      if (ch === "/" && next === "*") {
+        const begin = i;
+        i += 2;
+        while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) i += 1;
+        if (i < source.length) i += 2;
+        spans.push({ start: begin, end: i, kind: "comment" });
+        continue;
+      }
+      if (ch === "\"" || ch === "'") {
+        const end = skipQuoted(i, ch);
+        spans.push({ start: i, end, kind: "string" });
+        i = end;
+        continue;
+      }
+      if (ch === "`") {
+        const begin = i;
+        i += 1;
+        while (i < source.length) {
+          if (source[i] === "\\") {
+            i += 2;
+            continue;
+          }
+          if (source[i] === "`") {
+            i += 1;
+            break;
+          }
+          if (source[i] === "$" && source[i + 1] === "{") {
+            i = scanCode(i + 2, true);
+            continue;
+          }
+          i += 1;
+        }
+        spans.push({ start: begin, end: i, kind: "string" });
+        continue;
+      }
+      if (stopAtBrace) {
+        if (ch === "{") depth += 1;
+        else if (ch === "}") {
+          depth -= 1;
+          if (depth === 0) return i + 1;
+        }
+      }
+      if (!/\s/.test(ch)) previous = ch;
+      i += 1;
+    }
+    return i;
+  };
+  scanCode(0, false);
+  return spans;
+}
+
+/** see docs/specs/architecture/agent-navigation.md — Blank comments and/or literals while preserving offsets and newlines for structural scanning. */
+function maskLexical(source: string, options: Readonly<{ comments: boolean; strings: boolean }>): string {
+  const chars = source.split("");
+  for (const span of lexicalSpans(source)) {
+    if ((span.kind === "comment" && !options.comments) || (span.kind === "string" && !options.strings)) continue;
+    for (let i = span.start; i < span.end; i += 1) {
+      if (chars[i] !== "\n" && chars[i] !== "\r") chars[i] = " ";
+    }
+  }
+  return chars.join("");
+}
+
+function matchingBrace(source: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < source.length; i += 1) {
+    if (source[i] === "{") depth += 1;
+    else if (source[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
 /**
- * The bounded body of one anchored test declaration: from its line to the next
- * declaration line (or EOF). Bound to the declaration, so a code literal that
- * appears in another test of the same file never satisfies this gate.
+ * The callback body of one anchored test declaration, bounded to that test's
+ * own closure. The header/title, comments, and any trailing lines after the
+ * callback are excluded, so a code literal in the test name, another test, or
+ * a comment cannot satisfy this gate.
  */
 export function declaredTestBody(source: string, name: string): string | undefined {
+  const commentMaskedLines = maskLexical(source, { comments: true, strings: false }).split("\n");
   const lines = source.split("\n");
-  let inBlockComment = false;
-  let start = -1;
+  let declarationOffset = -1;
+  let offset = 0;
   for (let i = 0; i < lines.length; i += 1) {
-    const trimmed = lines[i]!.trimStart();
-    if (inBlockComment) {
-      if (trimmed.includes("*/")) inBlockComment = false;
-      continue;
+    const line = lines[i]!;
+    if (commentMaskedLines[i]!.trimStart() !== "") {
+      const trimmed = line.trimStart();
+      const match = TEST_DECLARATION.exec(trimmed);
+      if (match !== null) {
+        const raw = match[1] ?? match[2] ?? match[3] ?? "";
+        if (raw.replace(/\\(.)/g, "$1") === name) {
+          declarationOffset = offset + (line.length - trimmed.length);
+          break;
+        }
+      }
     }
-    if (trimmed.startsWith("/*")) {
-      if (!trimmed.includes("*/")) inBlockComment = true;
-      continue;
-    }
-    if (trimmed.startsWith("//")) continue;
-    const match = TEST_DECLARATION.exec(trimmed);
-    if (match === null) continue;
-    if (start !== -1) return lines.slice(start, i).join("\n");
-    const raw = match[1] ?? match[2] ?? match[3] ?? "";
-    if (raw.replace(/\\(.)/g, "$1") === name) start = i;
+    offset += line.length + 1;
   }
-  return start === -1 ? undefined : lines.slice(start).join("\n");
+  if (declarationOffset === -1) return undefined;
+  const masked = maskLexical(source, { comments: true, strings: true });
+  const callOpen = masked.indexOf("(", declarationOffset);
+  if (callOpen === -1) return undefined;
+  let parens = 0;
+  let brackets = 0;
+  let braces = 0;
+  let callbackStart = -1;
+  for (let i = callOpen + 1; i < masked.length; i += 1) {
+    const ch = masked[i]!;
+    if (ch === "(") parens += 1;
+    else if (ch === ")") {
+      if (parens === 0) break;
+      parens -= 1;
+    } else if (ch === "[") brackets += 1;
+    else if (ch === "]") brackets -= 1;
+    else if (ch === "{") braces += 1;
+    else if (ch === "}") braces -= 1;
+    else if (ch === "," && parens === 0 && brackets === 0 && braces === 0) {
+      callbackStart = i + 1;
+      break;
+    }
+  }
+  if (callbackStart === -1) return undefined;
+  let arrow = -1;
+  let blockOpen = -1;
+  parens = 0;
+  brackets = 0;
+  for (let i = callbackStart; i < masked.length; i += 1) {
+    const ch = masked[i]!;
+    if (ch === "(") parens += 1;
+    else if (ch === ")") {
+      if (parens === 0) break;
+      parens -= 1;
+    } else if (ch === "[") brackets += 1;
+    else if (ch === "]") brackets -= 1;
+    else if (parens === 0 && brackets === 0) {
+      if (ch === "=" && masked[i + 1] === ">") {
+        arrow = i;
+        break;
+      }
+      if (ch === "{") {
+        blockOpen = i;
+        break;
+      }
+      if (ch === ",") break;
+    }
+  }
+  let bodyStart = -1;
+  let bodyEnd = -1;
+  if (arrow !== -1) {
+    let i = arrow + 2;
+    while (i < masked.length && /\s/.test(masked[i]!)) i += 1;
+    if (masked[i] === "{") {
+      blockOpen = i;
+    } else {
+      bodyStart = i;
+      let depthParen = 0;
+      let depthBracket = 0;
+      let depthBrace = 0;
+      for (; i < masked.length; i += 1) {
+        const ch = masked[i]!;
+        if (ch === "(") depthParen += 1;
+        else if (ch === ")") {
+          if (depthParen === 0) break;
+          depthParen -= 1;
+        } else if (ch === "[") depthBracket += 1;
+        else if (ch === "]") depthBracket -= 1;
+        else if (ch === "{") depthBrace += 1;
+        else if (ch === "}") {
+          if (depthBrace === 0) break;
+          depthBrace -= 1;
+        } else if (ch === "," && depthParen === 0 && depthBracket === 0 && depthBrace === 0) break;
+      }
+      bodyEnd = i;
+    }
+  }
+  if (blockOpen !== -1) {
+    const close = matchingBrace(masked, blockOpen);
+    if (close === -1) return undefined;
+    bodyStart = blockOpen + 1;
+    bodyEnd = close;
+  }
+  if (bodyStart === -1 || bodyEnd < bodyStart) return undefined;
+  return maskLexical(source.slice(bodyStart, bodyEnd), { comments: true, strings: false }).trim();
 }
 
 /**
  * Does the bounded test body assert this gate's recovery code? The body must
  * carry the code literal, or a constant/fixture identifier the same source
- * declares with that literal.
+ * declares with that literal; comments are never proof.
  */
 export function testBodyAssertsCode(source: string, body: string, code: string): boolean {
+  const cleanSource = maskLexical(source, { comments: true, strings: false });
+  const cleanBody = maskLexical(body, { comments: true, strings: false });
   const quoted = [`"${code}"`, `'${code}'`, `\`${code}\``];
-  if (quoted.some((literal) => body.includes(literal))) return true;
+  if (quoted.some((literal) => cleanBody.includes(literal))) return true;
   for (const literal of quoted) {
     const declaration = new RegExp(`(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*(?::[^=]+)?=\\s*${literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "g");
-    for (const match of source.matchAll(declaration)) {
+    for (const match of cleanSource.matchAll(declaration)) {
       const identifier = match[1]!;
-      if (new RegExp(`\\b${identifier.replace(/\$/g, "\\$")}\\b`).test(body)) return true;
+      if (new RegExp(`\\b${identifier.replace(/\$/g, "\\$")}\\b`).test(cleanBody)) return true;
     }
   }
   return false;
