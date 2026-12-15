@@ -348,6 +348,11 @@ describe("remote outbox commands", () => {
     // read, never adopted.
     // see packages/commands/src/families/store-remote-outbox.ts (recoveryFor)
     expect(unknown.details?.recovery).toContain("outbox-pending");
+    // The registry next[] reads the recorded intent with outbox-show, never
+    // adopt-issue.
+    // see packages/commands/src/refusal-recovery.ts (remote.inspect-intent)
+    expect(unknown.next?.[0]?.slice(0, 5)).toEqual(["mstar", "store", "collaboration", "remote", "outbox-show"]);
+    expect(unknown.next?.[0]).not.toContain("adopt-issue");
     
   });
 

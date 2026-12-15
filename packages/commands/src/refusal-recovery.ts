@@ -312,10 +312,10 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     // see packages/commands/src/families/store-remote-outbox.ts (recoveryFor)
     argv: [[
       "mstar", "store", "collaboration", "remote", "outbox-show",
-      "--operation", text(details?.operation, "<operation-id>"),
+      "--operation", "<operation-id>",
       "--harness", text(details?.harness, "<harness>"),
     ]],
-    prose: "Inspect the recorded intent with outbox-show, settle its state with outbox-reconcile or outbox-resolve, then rerun the refused verb with the same operation id.",
+    prose: "List this project's durable intents with outbox-pending, then inspect the operation id it names with outbox-show and settle it with outbox-reconcile or outbox-resolve; an unknown id is never regenerated and never adopted.",
   }),
   "remote.bind": ({ details }) => {
     const verb = typeof details?.read_verb === "string" && details.read_verb !== "" ? details.read_verb : undefined;
