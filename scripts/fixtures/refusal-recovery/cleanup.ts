@@ -20,6 +20,7 @@ import {
   type CleanupTarget,
 } from "../../../packages/engine/src/domains/workflow/cleanup.js";
 import type { WorkflowSnapshot } from "../../../packages/engine/src/domains/workflow/workflow.js";
+import { REFUSAL_RECOVERIES } from "../../../packages/engine/src/kernel/refusal-recovery.js";
 
 type Envelope = {
   status: string;
@@ -513,7 +514,12 @@ async function runSelfCheck(): Promise<number> {
   const drivers = cleanupGuardDrivers();
   let failed = 0;
   const codes = Object.keys(drivers);
-  if (codes.length !== 9) {
+  // see docs/specs/architecture/agent-navigation.md — derive the cleanup decision surface
+  // from the registry rather than pinning a count.
+  const expected = REFUSAL_RECOVERIES.filter((registration) =>
+    registration.code.startsWith("cleanup.refuse.") &&
+    registration.recoveries.some((step) => step.producingContext.kind === "precondition")).length;
+  if (codes.length !== expected) {
     console.log(`FAIL expected 9 cleanup drivers, found ${codes.length}`);
     return 1;
   }

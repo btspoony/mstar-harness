@@ -496,6 +496,21 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       };
     },
   },
+  "dashboard.harness-unavailable": {
+    "harness-dir": async (state) => {
+      // see packages/commands/src/families/dashboard.ts (failure) — a dashboard run from a
+      // directory with no resolvable harness root refuses before opening its listener.
+      const carrier = cli(["dashboard"], state.scratch);
+      return {
+        carrier,
+        seen: carrier.code === "dashboard.harness-unavailable",
+        facts: { "<path>": state.root, "<harness>": state.harness },
+        // see packages/commands/src/families/dashboard.ts (failure) — clearing the precondition
+        // is proved by re-resolving the root, not by starting a listener that outlives the run.
+        cleared: () => cli(["harness", "paths", state.root], state.root).status === "ok",
+      };
+    },
+  },
   "persist.write-refused": {
     "persist-write": async (state) => {
       const carrier = cli(["persist", "write", "review", "--key", "matrix-k", "--input", "{}", "--harness", state.harness], state.root);

@@ -21,6 +21,7 @@ import {
 import { readHarnessVersion } from "../../../packages/engine/src/kernel/core.js";
 import { initializeStore, openStore } from "../../../packages/engine/src/kernel/store-db.js";
 import { acquireRun, releaseRun } from "../../../packages/engine/src/domains/issue/issue-sync.js";
+import { REFUSAL_RECOVERIES } from "../../../packages/engine/src/kernel/refusal-recovery.js";
 import { remoteEventHead } from "../../../packages/engine/src/domains/collaboration/index.js";
 import { recoveryArgv } from "../../../packages/commands/src/refusal-recovery.js";
 import { clearDeferredFenceBlocker, createHistoricalCombinedSourceSchema } from "./combined-source.fixture.js";
@@ -1172,7 +1173,13 @@ async function runSelfCheck(): Promise<number> {
   const codes = Object.keys(drivers);
   let failed = 0;
   try {
-    if (codes.length !== 19) throw new Error(`expected 19 provider drivers, found ${String(codes.length)}`);
+    // see docs/specs/architecture/agent-navigation.md — derive the provider surface from
+    // the registry instead of pinning a count that drifts when a guard is added.
+    const expected = REFUSAL_RECOVERIES.filter((registration) =>
+      !new Set(["store.already-exists"]).has(registration.code) &&
+      registration.sources.some((source) =>
+        /families\/(?:store|store-remote-outbox|issue-sync|pr|pr-review)(?:\.impl)?\.ts$/.test(source))).length;
+    if (codes.length !== expected) throw new Error(`expected ${String(expected)} provider drivers, found ${String(codes.length)}`);
     for (const code of Object.keys(SELF_CHECK_RECOVERY)) {
       const entry = Object.entries(drivers[code] ?? {})[0];
       if (entry === undefined) { console.log(`FAIL ${code}: no driver`); failed += 1; continue; }
