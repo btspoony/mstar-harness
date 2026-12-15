@@ -221,22 +221,6 @@ export function makeDefinition(
         { name: "operation", ownership: "caller" as const, route, required: false, constraint: "optional pinned replay id" },
       ]),
     } : {}),
-    ...(id === "workflow.cleanup.discard" ? {
-      requirements: (["cli", "mcp"] as const).flatMap((route) => [
-        {
-          name: "expect",
-          ownership: "caller" as const,
-          route,
-          required: false,
-          tokenKind: "revision" as const,
-          constraint:
-            "optional positive terminal header revision CAS; `mstar status validate` lists that closed header as an identity row " +
-            "(id, status, revision), and when omitted the engine derives the current addressed revision inside the discard transaction",
-        },
-        { name: "operation", ownership: "caller" as const, route, required: false, constraint: "optional replay identifier; when omitted, one operation id is generated for this invocation" },
-        { name: "reason", ownership: "caller" as const, route, required: true, constraint: "recorded with the discard: the operator-facing justification for the irreversible delete, never generated from the request" },
-      ]),
-    } : {}),
     cli: {
       path: id.split("."),
       aliases: [],
