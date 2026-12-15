@@ -542,7 +542,7 @@ describe("mstar sdd check-context — gate one action seam (spec A3)", () => {
         { cwd: f.control },
       );
       expect(result.exitCode).toBe(1);
-      expect(envelopeOf(result)).toMatchObject({ status: "refused", exitCode: 1 });
+      expect(envelopeOf(result)).toMatchObject({ status: "refused", code: "sdd.check-context.refused", exitCode: 1 });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -558,7 +558,7 @@ describe("mstar sdd check-context — gate one action seam (spec A3)", () => {
         { cwd: f.control },
       );
       expect(result.exitCode).toBe(1);
-      expect(envelopeOf(result)).toMatchObject({ status: "refused", exitCode: 1 });
+      expect(envelopeOf(result)).toMatchObject({ status: "refused", code: "sdd.check-context.refused", exitCode: 1 });
       expect(existsSync(join(f.primary, "x.md"))).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -1182,7 +1182,7 @@ describe("mstar sdd bound surface with a nested feature worktree", () => {
         { cwd: f.control },
       );
       expect(result.exitCode).toBe(1);
-      expect(envelopeOf(result)).toMatchObject({ status: "refused", exitCode: 1 });
+      expect(envelopeOf(result)).toMatchObject({ status: "refused", code: "sdd.check-context.refused", exitCode: 1 });
       expect(existsSync(join(f.feature, "src", "probe.txt"))).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });

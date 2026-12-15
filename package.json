@@ -41,6 +41,7 @@
     "lint:tool-admission": "bun scripts/lint-tool-admission.ts",
     "lint:hash-gates": "bun scripts/lint-hash-gates.ts",
     "lint:refusal-quality": "bun scripts/lint-refusal-quality.ts",
+    "lint:gate-registry": "bun scripts/lint-gate-registry.ts",
     "matrix:refusal-recovery": "bun scripts/generate-refusal-recovery-matrix.ts",
     "lint:refusal-recovery": "bun scripts/lint-refusal-recovery.ts",
     "lint:guard-shapes": "bun scripts/lint-guard-shapes.ts",

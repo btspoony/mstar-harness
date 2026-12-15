@@ -114,9 +114,13 @@ const EXPECT_TOKEN_KINDS: Readonly<Record<string, CommandRequirement["tokenKind"
 };
 
 function commandRequirements(definition: CommandDefinition): readonly CommandRequirement[] {
+  // A command that tolerates `--expect` without a token kind it must present
+  // (the issue reads) publishes none: `tokenKind: "none"` would advertise a
+  // token requirement the command never checks.
+  // see packages/engine/src/kernel/gate-registry.ts (a read is ceremony-free)
   const tokenKind = definition.cli.options.some((option) => option.key === "expect")
     ? EXPECT_TOKEN_KINDS[definition.id]
-      ?? (definition.id.startsWith("plan.") ? "plan" : definition.id.startsWith("workflow.") ? "workflow" : "none")
+      ?? (definition.id.startsWith("plan.") ? "plan" : definition.id.startsWith("workflow.") ? "workflow" : undefined)
     : undefined;
   const explicit = definition.requirements ?? [];
   const overridden = new Set(explicit.map((entry) => `${entry.route}:${entry.name}`));

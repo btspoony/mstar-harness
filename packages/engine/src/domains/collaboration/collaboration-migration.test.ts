@@ -1696,6 +1696,73 @@ describe("migrate-dispatch", () => {
     }
   });
 
+  test("a draining selector refuses dispatch as remote.dispatch-refused with a boolean intent fact", async () => {
+    // The draining arm reads the intent to publish reviewed_resolution; that read must be
+    // awaited under the previous-generation admission, the refusal must stay
+    // remote.dispatch-refused (never collaboration.stale-binding), and the fact must be a
+    // BOOLEAN rather than a pending Promise.
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatchRemoteIntent)
+    const fixture = createRemoteScope(ROOT, "draining-dispatch-arm");
+    const commit = fixture.publish();
+    const context = fixture.context();
+    await bindRemoteAuthority(context, fixture.batch(commit));
+    const check = positiveCheck();
+    await ingestRemoteObservation(context, submission(commit, check, completeSnapshot(check), 0));
+    const lane = { context, commit, db: new DatabaseSync(resolveCollaborationLocation(context).dbPath) };
+    try {
+      // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatchRemoteIntent) —
+      // republish as draining so the checkout holds a binding and the draining arm runs.
+      fixture.publish({
+        generation: 4,
+        phase: "draining",
+        previous: { selectorCommit: commit, generation: 3, mode: "remote" },
+        cutover: {
+          operator: "ops-engineer",
+          reviewedAt: "2026-12-15T00:00:00Z",
+          sourceFenced: false,
+          pendingOperationIds: ["00000000-0000-4000-8000-000000000001"],
+          verifiedTargetDigest: "e".repeat(64),
+        },
+      });
+      // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatchRemoteIntent) —
+      // the draining arm reads this row's `resolves` column to publish reviewed_resolution.
+      const intentId = "00000000-0000-4000-8000-000000000002";
+      lane.db
+        .prepare(
+          "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, " +
+            "execution_key_json, state, created_at, updated_at, resolves) values (?, 3, ?, 'draining-hash', ?, null, 'enqueued', ?, ?, ?)",
+        )
+        .run(
+          intentId,
+          PROJECT,
+          JSON.stringify({
+            event: { change: { kind: "issue-create", issueRef: "mstar:issue:draining" }, parents: [] },
+            origin: { verb: "issue-create", request: { issueRef: "mstar:issue:draining" } },
+          }),
+          "2026-12-15T00:00:00Z",
+          "2026-12-15T00:00:00Z",
+          null,
+        );
+      const unhandled: unknown[] = [];
+      const onUnhandled = (reason: unknown): void => { unhandled.push(reason); };
+      process.on("unhandledRejection", onUnhandled);
+      try {
+        const attempt = dispatchRemoteIntent(context, intentId);
+        await expect(attempt).rejects.toMatchObject({ code: "remote.dispatch-refused" });
+        await attempt.catch((error: { details?: { reviewed_resolution?: unknown } }) => {
+          expect(typeof error.details?.reviewed_resolution).toBe("boolean");
+          expect(error.details?.reviewed_resolution instanceof Promise).toBe(false);
+        });
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        expect(unhandled).toEqual([]);
+      } finally {
+        process.off("unhandledRejection", onUnhandled);
+      }
+    } finally {
+      lane.db.close();
+    }
+  });
+
   test("outbox-dispatch refuses a batch item with reason batch-item", async () => {
     const manifest = await exportedManifest("dispatch-single-refusal", 1);
     const remote = await remoteLane("dispatch-single-refusal");

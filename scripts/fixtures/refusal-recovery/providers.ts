@@ -22,6 +22,8 @@ import { readHarnessVersion } from "../../../packages/engine/src/kernel/core.js"
 import { initializeStore, openStore } from "../../../packages/engine/src/kernel/store-db.js";
 import { acquireRun, releaseRun } from "../../../packages/engine/src/domains/issue/issue-sync.js";
 import { REFUSAL_RECOVERIES } from "../../../packages/engine/src/kernel/refusal-recovery.js";
+import { remoteEventHead } from "../../../packages/engine/src/domains/collaboration/index.js";
+import { recoveryArgv } from "../../../packages/commands/src/refusal-recovery.js";
 import { clearDeferredFenceBlocker, createHistoricalCombinedSourceSchema } from "./combined-source.fixture.js";
 
 type Envelope = {
@@ -561,7 +563,10 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         return {
           carrier,
           seen: carrier.status === "refused" && carrier.code === "remote.dispatch-refused",
-          facts: { "<input>": refreshed, "<operation-id>": operation, "<harness>": fixture.space.harness },
+          // An ordinary intent: only the observe step takes a document; dispatch takes none.
+          // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
+          facts: { "<operation-id>": operation, "<harness>": fixture.space.harness },
+          inputs: [refreshed],
           env: { HOME: fixture.space.home },
           cleared: () => {
             const shown = cli(fixture.space.repo, ["store", "collaboration", "remote", "outbox-show", "--operation", operation, "--harness", fixture.space.harness], fixture.space.env);
@@ -960,6 +965,208 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
   };
 }
 
+/**
+ * Executable proof for the reviewed-resolution outbox-dispatch retry grammar:
+ * a reviewed resolution refuses without fork evidence, and the published
+ * remote.retry-verb argv carries --input and succeeds with the observation.
+ */
+export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
+  carrier: Envelope;
+  /** Published argv keeps the placeholder; `executed` is the same argv with the real file. see packages/commands/src/refusal-recovery.ts (remote.retry-verb) */
+  recoveryArgv: readonly string[];
+  executed: readonly string[];
+  recoveryStatus: string;
+  permit: boolean;
+  /**
+   * The SAME reviewed intent refused with a mismatched fork document: the refusal comes from
+   * assertForkObservation after --input was supplied, so the published recovery must still
+   * carry --input and replay must reach that validation, not "missing input".
+   * see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertForkObservation)
+   */
+  afterInput: Readonly<{ carrier: Envelope; published: readonly string[]; replayed: Envelope }>;
+}> {
+  const scratch = realpathSync(mkdtempSync(join(
+    typeof process.env.TMPDIR === "string" && process.env.TMPDIR !== "" ? process.env.TMPDIR : "/tmp",
+    "mstar-dispatch-proof-",
+  )));
+  try {
+    const fixture = remoteFixture(scratch, "dispatch-proof");
+    if (bindPositive(fixture).status !== "ok") throw new Error("proof: bind failed");
+    if (initRemote(fixture).status !== "ok") throw new Error("proof: init failed");
+    const observeDoc = fixture.path("observe", fixture.observeDocument(fixture.check(), 0));
+    if (cli(fixture.space.repo, ["store", "collaboration", "remote", "observe", "--input", observeDoc, "--harness", fixture.space.harness], fixture.space.env).status !== "ok") {
+      throw new Error("proof: observe failed");
+    }
+    const conflictOperation = "99999999-9999-4999-8999-999999999999";
+    const resolutionOperation = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    const adoption = {
+      version: 1,
+      kind: "new",
+      capture: {
+        kind: "bug", severity: "high", impact: "Adopt the native issue.", acceptance: "The resolution is dispatched.",
+        sourceIdentity: "review:dispatch-proof", rootCauseKey: "dispatch.proof", acceptanceKey: "dispatch.accept",
+        occurrenceKey: `occ-${conflictOperation}`, sourceKind: "review", location: "providers.ts",
+        observedBehavior: "Observed unmarked issue.", evidence: ["fixture"], discoveredAt: new Date().toISOString(),
+      },
+    };
+    const adopted = cli(fixture.space.repo, [
+      "store", "collaboration", "remote", "adopt-issue", "--harness", fixture.space.harness,
+      "--project", REMOTE_IDS.projectId, "--issue", REMOTE_IDS.providerOnlyIssueId,
+      "--operation", conflictOperation, "--input", fixture.path("adopt", adoption),
+    ], fixture.space.env);
+    if (adopted.status !== "ok") throw new Error(`proof: adopt refused: ${String(adopted.code)}`);
+    const dispatched = cli(fixture.space.repo, [
+      "store", "collaboration", "remote", "outbox-dispatch", "--operation", conflictOperation, "--harness", fixture.space.harness,
+    ], fixture.space.env);
+    if (dispatched.status !== "ok") throw new Error(`proof: dispatch refused: ${String(dispatched.code)} ${String(dispatched.message ?? "")}`);
+    const permit = dispatched.data?.permit as {
+      attemptId: string;
+      requestHash: string;
+      binding: { selectorCommit: string };
+      frozenRequest: { expectedHeads: unknown; event: Record<string, unknown> };
+    };
+    const frozen = permit.frozenRequest.event;
+    const competing = { ...frozen, operationId: "14141414-1414-4414-8414-141414141414" };
+    const head = remoteEventHead(competing as never);
+    const recordId = "15151515-1515-4515-8515-151515151515";
+    const conflictReceipt = cli(fixture.space.repo, [
+      "store", "collaboration", "remote", "outbox-receipt", "--harness", fixture.space.harness,
+      "--input", fixture.path("conflict", {
+        version: 1,
+        selectorCommit: permit.binding.selectorCommit,
+        generation: 3,
+        projectId: REMOTE_IDS.projectId,
+        operationId: conflictOperation,
+        attemptId: permit.attemptId,
+        requestHash: permit.requestHash,
+        observedAt: new Date().toISOString(),
+        outcome: {
+          kind: "conflict",
+          expectedHeads: permit.frozenRequest.expectedHeads,
+          observedHeads: [head],
+          observedRecords: [{
+            identity: { ...positiveCheck().scope, issueId: REMOTE_IDS.providerOnlyIssueId },
+            recordId,
+            event: competing,
+          }],
+        },
+      }),
+    ], fixture.space.env);
+    if (conflictReceipt.status !== "ok") throw new Error(`proof: conflict receipt refused: ${String(conflictReceipt.code)}`);
+    const adoptedChange = frozen.change as { issueRef?: unknown; mstar?: unknown; kind?: unknown };
+    if (adoptedChange.kind === "project-replace" || typeof adoptedChange.issueRef !== "string" || adoptedChange.mstar === undefined) {
+      throw new Error("proof: adopted event carries no issue replacement payload");
+    }
+    const resolved = cli(fixture.space.repo, [
+      "store", "collaboration", "remote", "outbox-resolve", "--harness", fixture.space.harness,
+      "--operation", conflictOperation,
+      "--input", fixture.path("resolution", {
+        version: 1,
+        operationId: resolutionOperation,
+        operator: "ops",
+        reason: "the reviewed replacement cites both branches",
+        event: {
+          ...frozen,
+          operationId: resolutionOperation,
+          parents: [head],
+          change: { kind: "issue-replace", issueRef: adoptedChange.issueRef, mstar: adoptedChange.mstar },
+        },
+      }),
+    ], fixture.space.env);
+    if (resolved.status !== "ok") throw new Error(`proof: resolution refused: ${String(resolved.code)}`);
+    const competingChange = competing.change as { issueRef?: unknown; kind?: unknown };
+    const competingIssueRef = competingChange.kind === "project-replace"
+      ? "mstar:issue:00000000-0000-4000-8000-000000000000"
+      : String(competingChange.issueRef);
+    const forkPath = fixture.path("fork", {
+      version: 1,
+      selectorCommit: permit.binding.selectorCommit,
+      generation: 3,
+      projectId: REMOTE_IDS.projectId,
+      conflictOperationId: conflictOperation,
+      asOf: new Date(Date.now() + 2_000).toISOString(),
+      coverage: "complete",
+      heads: [{ recordId, issueRef: competingIssueRef, head }],
+    });
+    const carrier = cli(fixture.space.repo, [
+      "store", "collaboration", "remote", "outbox-dispatch", "--operation", resolutionOperation, "--harness", fixture.space.harness,
+    ], fixture.space.env);
+    // Derive the recipe from the OBSERVED carrier: the refusal this run actually produced
+    // names its own recovery, so a hardcoded code could pass while the real one is broken.
+    // see packages/commands/src/refusal-recovery.ts (recoveryArgv)
+    const observedCode = carrier.code ?? "";
+    if (observedCode === "") throw new Error("proof: the dispatch carrier published no refusal code");
+    const published = recoveryArgv(observedCode, {
+      refused_verb: typeof carrier.details?.refused_verb === "string" ? carrier.details.refused_verb : "outbox-dispatch",
+      // The refusal's own fact decides whether dispatch needs a document; the proof must not
+      // fabricate it. see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertDispatchBase)
+      reviewed_resolution: carrier.details?.reviewed_resolution === true,
+      operation: resolutionOperation,
+      input: forkPath,
+      harness: fixture.space.harness,
+    });
+    if (published === undefined || published.length === 0) throw new Error("proof: reviewed-resolution recovery published no argv");
+    // The registered sequence is observe -> outbox-dispatch. `observe` re-reads the current
+    // selector state; `outbox-dispatch` takes the reviewed-resolution fork document. Each
+    // step gets the operand its own verb requires, and the whole sequence must reach ok.
+    // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
+    // The first step must observe the SAME check and revision the admitted one did; a fresh
+    // document at revision 0 is stale by now, and the fixture already recorded the valid one.
+    // Before running the lawful recipe, dispatch the SAME reviewed intent with a document
+    // that names another conflict: this is the post-input refusal path.
+    const mismatch = fixture.path("mismatch-fork", {
+      version: 1, selectorCommit: permit.binding.selectorCommit, generation: 3,
+      projectId: REMOTE_IDS.projectId,
+      conflictOperationId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+      asOf: new Date(Date.now() + 2_000).toISOString(), coverage: "complete",
+      heads: [{ recordId, issueRef: competingIssueRef, head }],
+    });
+    const mismatchCarrier = cli(fixture.space.repo, [
+      "store", "collaboration", "remote", "outbox-dispatch", "--operation", resolutionOperation,
+      "--input", mismatch, "--harness", fixture.space.harness,
+    ], fixture.space.env);
+    const afterInputPublished = recoveryArgv(mismatchCarrier.code ?? "remote.dispatch-refused", {
+      refused_verb: "outbox-dispatch",
+      reviewed_resolution: mismatchCarrier.details?.reviewed_resolution === true,
+      operation: resolutionOperation, input: mismatch, harness: fixture.space.harness,
+    })?.[1] ?? [];
+    const afterInputReplay = afterInputPublished.length === 0
+      ? mismatchCarrier
+      : cli(fixture.space.repo, afterInputPublished.map((token) => (token === "<input>" ? mismatch : token)).slice(1), fixture.space.env);
+    const observePath = observeDoc;
+    // Step 1 observes the current scope; step 2 dispatches the reviewed resolution with the
+    // fork document that is its evidence. They are different documents by contract.
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertDispatchBase)
+    const stepInputs = [observePath, forkPath];
+    const executed: string[][] = [];
+    let last = carrier;
+    for (const [index, step] of published.entries()) {
+      const filled = step.map((token) => token === "<input>" ? (stepInputs[index] ?? forkPath) : token);
+      if (filled[0] !== "mstar") throw new Error(`proof: unexpected recovery argv ${filled.join(" ")}`);
+      executed.push(filled);
+      last = cli(fixture.space.repo, filled.slice(1), fixture.space.env);
+      // `observe` is a replay of an ALREADY-ADMITTED observation, so it may refuse as a
+      // duplicate while the dispatch step that follows is the one that must succeed.
+      // see packages/engine/src/domains/collaboration/collaboration-remote.ts (observation replay)
+      if (last.status !== "ok" && index < published.length - 1) continue;
+      if (last.status !== "ok") break;
+    }
+    return {
+      carrier,
+      // The published sequence and the whole executed trace: a reviewed resolution needs
+      // BOTH steps to run, so reporting only the last one would hide a dead observe.
+      // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
+      recoveryArgv: published[0] ?? [],
+      executed: executed.flat(),
+      recoveryStatus: last.status,
+      permit: (last.data as { kind?: unknown } | undefined)?.kind === "permit",
+      afterInput: { carrier: mismatchCarrier, published: afterInputPublished, replayed: afterInputReplay },
+    };
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 /** see docs/specs/architecture/agent-navigation.md — Recovery argv the self-check executes after each driver observes its refusal. */
 const SELF_CHECK_RECOVERY: Readonly<Record<string, readonly (readonly string[])[]>> = {
   "collaboration.backup-incomplete": [["mstar", "store", "backup", "--out", "<path>", "--harness", "<harness>"]],
@@ -983,7 +1190,7 @@ const SELF_CHECK_RECOVERY: Readonly<Record<string, readonly (readonly string[])[
   "remote.denied": [["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "<harness>"]],
   "remote.dispatch-refused": [
     ["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", "<harness>"],
-    ["mstar", "store", "collaboration", "remote", "outbox-dispatch", "--operation", "<operation-id>", "--harness", "<harness>"],
+    ["mstar", "store", "collaboration", "remote", "outbox-dispatch", "--operation", "<operation-id>", "--input", "<input>", "--harness", "<harness>"],
   ],
   "remote.input-invalid": [["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "<harness>"]],
   "remote.intent-not-found": [

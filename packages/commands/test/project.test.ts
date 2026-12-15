@@ -171,6 +171,16 @@ describe("mstar project bind", () => {
     expect(recoveryOf(missing)).toContain("mstar project bind");
   });
 
+  test("project.conflict — registering an existing project id with a different identity is refused", async () => {
+    const context = await repo(LINEAR_BLOCK);
+    const refused = await definition("project.register").execute(
+      { project: "proj-a", title: "Different title", operation: "op-conflict" },
+      context,
+    );
+    expect(refused.status).toBe("refused");
+    expect(refused.code).toBe("project.conflict");
+  });
+
   test("the verb writes only the binding row and never touches issue rows", async () => {
     const context = await repo(LINEAR_BLOCK);
     const before = await issueCounts(context.controlRoot);

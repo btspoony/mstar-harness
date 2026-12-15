@@ -302,6 +302,12 @@ export type Observation = Readonly<{
   cleared: (env?: Record<string, string>) => boolean | Promise<boolean>;
   /** see docs/specs/architecture/agent-navigation.md — Identity a published step runs under, when the repair addresses the caller. */
   env?: Record<string, string>;
+  /**
+   * One `<input>` document per published step, for a recipe whose steps take different
+   * documents (observe reads an observation; dispatch reads a reviewed-resolution fork).
+   * see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
+   */
+  inputs?: readonly string[];
 }>;
 
 export type Driver = (state: Fixture) => Promise<Observation>;
@@ -492,6 +498,21 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       return {
         carrier, seen: carrier.code === "path.harness-not-found",
         facts: { "<path>": state.root },
+        cleared: () => cli(["harness", "paths", state.root], state.root).status === "ok",
+      };
+    },
+  },
+  "dashboard.harness-unavailable": {
+    "harness-dir": async (state) => {
+      // see packages/commands/src/families/dashboard.ts (failure) — a dashboard run from a
+      // directory with no resolvable harness root refuses before opening its listener.
+      const carrier = cli(["dashboard"], state.scratch);
+      return {
+        carrier,
+        seen: carrier.code === "dashboard.harness-unavailable",
+        facts: { "<path>": state.root, "<harness>": state.harness },
+        // see packages/commands/src/families/dashboard.ts (failure) — clearing the precondition
+        // is proved by re-resolving the root, not by starting a listener that outlives the run.
         cleared: () => cli(["harness", "paths", state.root], state.root).status === "ok",
       };
     },
@@ -1170,8 +1191,9 @@ export async function runRow(code: string, producingState: string): Promise<Matr
     if (action !== undefined) {
       const executed: string[] = [];
       if (action.kind === "terminal") {
-        // A terminal action publishes no argv (a command for a condition that see docs/specs/architecture/agent-navigation.md
+        // A terminal action publishes no argv (a command for a condition that
         // cannot succeed would only refuse again) and names its reason.
+        // see docs/specs/architecture/agent-navigation.md
         const publishedArgv = recoveryArgv(code, executionDetails);
         if (typeof action.reason !== "string" || action.reason.trim() === "") {
           return { code, producingState, registered: true, argv: [], executed, ok: false,
@@ -1197,8 +1219,10 @@ export async function runRow(code: string, producingState: string): Promise<Matr
         detail: "the registered step published no argv" };
     }
     const executed: string[] = [];
-    for (const command of argv) {
-      const filled = fill(command, observed.facts);
+    for (const [stepIndex, command] of argv.entries()) {
+      const stepInput = observed.inputs?.[stepIndex];
+      const facts = stepInput === undefined ? observed.facts : { ...observed.facts, "<input>": stepInput };
+      const filled = fill(command, facts);
       executed.push(filled.join(" "));
       if (filled[0] !== "mstar") {
         execFileSync(filled[0]!, filled.slice(1), { cwd: state.root, encoding: "utf8", env: cliEnv(), stdio: ["ignore", "pipe", "pipe"] });

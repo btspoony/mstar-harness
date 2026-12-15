@@ -203,7 +203,7 @@ describe("remote.retry-verb matches each verb's real grammar", () => {
     expect(argsOf("outbox-reconcile")).not.toContain("--operation");
     expect(argsOf("outbox-resolve")).toEqual(["--operation", "op-1", "--input", "<input>", "--harness", "/abs/.mstar"]);
     expect(argsOf("outbox-abandon")).toEqual(["--operation", "op-1", "--reason", "why", "--harness", "/abs/.mstar"]);
-    expect(argsOf("outbox-dispatch")).toEqual(["--operation", "op-1", "--harness", "/abs/.mstar"]);
+    expect(argsOf("outbox-dispatch")).toEqual(["--operation", "op-1", "--input", "<input>", "--harness", "/abs/.mstar"]);
     expect(argsOf("outbox-show")).toEqual(["--operation", "op-1", "--harness", "/abs/.mstar"]);
     expect(argsOf("bind")).toEqual(["--input", "<input>", "--harness", "/abs/.mstar"]);
   });
