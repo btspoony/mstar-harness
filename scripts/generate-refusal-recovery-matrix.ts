@@ -1149,7 +1149,7 @@ async function runRecoveryAction(
 }
 
 /** see docs/specs/architecture/agent-navigation.md — Run one row: reach the code, then execute the registered step's argv in order. */
-async function runRow(code: string, producingState: string): Promise<MatrixRow> {
+export async function runRow(code: string, producingState: string): Promise<MatrixRow> {
   const driver = DRIVERS[code]?.[producingState];
   const stepRegistered = recoveryFor(code, producingState) !== undefined;
   if (driver === undefined) {
@@ -1174,6 +1174,19 @@ async function runRow(code: string, producingState: string): Promise<MatrixRow> 
     const action = recoveryAction(code, executionDetails);
     if (action !== undefined) {
       const executed: string[] = [];
+      if (action.kind === "terminal") {
+        // A terminal action publishes no argv (a command for a condition that
+        // cannot succeed would only refuse again) and names its reason.
+        const publishedArgv = recoveryArgv(code, executionDetails);
+        if (typeof action.reason !== "string" || action.reason.trim() === "") {
+          return { code, producingState, registered: true, argv: [], executed, ok: false,
+            detail: "the terminal action names no reason" };
+        }
+        if (publishedArgv !== undefined) {
+          return { code, producingState, registered: true, argv: [], executed, ok: false,
+            detail: "a terminal action must publish no argv" };
+        }
+      }
       const ran = await runRecoveryAction(action, state, observed.facts, executed);
       if (ran.envelope.status !== "ok") {
         return { code, producingState, registered: true, argv: [], executed, ok: false,

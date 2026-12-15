@@ -766,7 +766,11 @@ export function recoveryAction(
 ): RecoveryAction | undefined {
   const status = details?.status;
   const state = typeof status === "string" ? status : undefined;
-  const step = resolveStep(code, state, details);
+  // Structural actions are judged on the registered step, not on the producer's
+  // sentence marker: a terminal action is still the repair even when the family
+  // authored the sentence.
+  // see scripts/generate-refusal-recovery-matrix.ts (runRow)
+  const step = resolveStep(code, state, details, { deferToProducer: false });
   if (step === undefined) return undefined;
   return RECOVERY_ARGV[step.intent]({ details, state }).action;
 }

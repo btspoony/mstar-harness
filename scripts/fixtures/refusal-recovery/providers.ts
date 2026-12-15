@@ -978,7 +978,7 @@ const SELF_CHECK_RECOVERY: Readonly<Record<string, readonly (readonly string[])[
     ["mstar", "store", "collaboration", "activate", "--harness", "<harness>", "--manifest", "<manifest>", "--operator", "<operator>", "--attestation", "<attestation>"],
   ],
   "collaboration.observation-stale": [["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", "<harness>"]],
-  "collaboration.stale-binding": [["mstar", "store", "collaboration", "adopt", "--harness", "<harness>", "--expect-store", "<store-id>"]],
+  "collaboration.stale-binding": [["mstar", "store", "collaboration", "adopt", "--harness", "<abs>", "--expect-store", "<store-id>"]],
   "remote.denied": [["mstar", "store", "collaboration", "remote", "bind", "--input", "<input>", "--harness", "<harness>"]],
   "remote.dispatch-refused": [
     ["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", "<harness>"],
