@@ -65,9 +65,7 @@ export const RECOVERY_INTENTS = [
   "review.run-range",
   "plan.done-owning",
   "store.backup",
-  "collab.plan-apply",
   "sync.apply-run",
-  "collab.plan-apply-activate",
   "collab.activate",
   "remote.observe",
   "collab.adopt",
@@ -90,6 +88,10 @@ export const RECOVERY_INTENTS = [
   "worktree.cleanup",
   "review.prepare",
   "review.prepare-recover",
+  // see packages/commands/src/refusal-recovery.ts (terminal) — these arms become typed terminal actions: one repair each, no fake argv.
+  "collab.cutover-conflict",
+  "collab.cutover-required",
+  "store.restore-without-authority",
 ] as const;
 
 export type RecoveryIntent = (typeof RECOVERY_INTENTS)[number];
@@ -239,7 +241,14 @@ const DELIVERY_VIOLATIONS = [
 ] as const;
 
 /** see docs/specs/architecture/agent-navigation.md — One shared guard registration, produced by one named precondition. */
-function sharedGuard(code: string, source: string, name: string, intent: RecoveryIntent, leaves = name): RefusalRecoveryRegistration {
+function sharedGuard(
+  code: string,
+  source: string,
+  name: string,
+  intent: RecoveryIntent,
+  leaves = name,
+  requires?: readonly string[],
+): RefusalRecoveryRegistration {
   return {
     code,
     family: "shared-guard",
@@ -248,6 +257,7 @@ function sharedGuard(code: string, source: string, name: string, intent: Recover
       producingContext: preconditionContext(name),
       intent,
       admissibleContexts: [preconditionContext(leaves)],
+      ...(requires === undefined ? {} : { requires }),
     }],
   };
 }
@@ -350,9 +360,19 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // see packages/commands/src/families/execution-entries.ts (plan done replay)
   sharedGuard("plan.done-ambiguous", "packages/commands/src/families/execution-entries.ts", "plan-ownership", "plan.done-owning"),
   sharedGuard("collaboration.backup-incomplete", "packages/commands/src/families/store.ts", "backup", "store.backup"),
-  sharedGuard("collaboration.cutover-conflict", "packages/commands/src/families/store.ts", "cutover", "collab.plan-apply"),
+  // see packages/commands/src/refusal-recovery.ts (store.restore-without-authority) — a store backup or restore without collaboration authority cannot be
+  // repaired by taking a backup; other producers of this code keep their family's recovery.
+  sharedGuard(
+    "collaboration.not-initialized",
+    "packages/commands/src/families/store.ts",
+    "collaboration-lane",
+    "store.restore-without-authority",
+    "collaboration-lane",
+    ["store_authority_absent"],
+  ),
+  sharedGuard("collaboration.cutover-conflict", "packages/commands/src/families/store.ts", "cutover", "collab.cutover-conflict"),
   sharedGuard("collaboration.cutover-not-quiescent", "packages/commands/src/families/store.ts", "cutover", "sync.apply-run"),
-  sharedGuard("collaboration.cutover-required", "packages/commands/src/families/store.ts", "cutover", "collab.plan-apply-activate"),
+  sharedGuard("collaboration.cutover-required", "packages/commands/src/families/store.ts", "cutover", "collab.cutover-required"),
   sharedGuard("collaboration.cutover-unconfirmed", "packages/commands/src/families/store.ts", "cutover", "collab.activate"),
   sharedGuard("collaboration.observation-stale", "packages/commands/src/families/store-remote-outbox.ts", "observation", "remote.observe"),
   sharedGuard("collaboration.stale-binding", "packages/commands/src/families/issue-sync.ts", "binding", "collab.adopt"),
@@ -363,9 +383,11 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   sharedGuard("remote.operation-conflict", "packages/commands/src/families/store-remote-outbox.ts", "remote-operation", "remote.outbox-receipt"),
   sharedGuard("remote.revoked", "packages/commands/src/families/store-remote-outbox.ts", "remote-operation", "remote.retry-verb"),
   sharedGuard("remote.scope-mismatch", "packages/commands/src/families/store-remote-outbox.ts", "remote-scope", "remote.retry-verb"),
+
   sharedGuard("linear.binding-incomplete", "packages/commands/src/families/issue-sync.ts", "provider-binding", "linear.fix-mstarc"),
   sharedGuard("sync.illegal-transition", "packages/commands/src/families/issue-sync.ts", "sync-transition", "sync.apply-adopt"),
   sharedGuard("sync.run-held", "packages/commands/src/families/issue-sync.ts", "sync-run", "sync.apply-take-run"),
+  // see packages/commands/src/refusal-recovery.ts (pr.merge-gate) — threads stay unresolved until resolved or waived; a gate rerun reproduces the refusal.
   sharedGuard("pr.merge-gate.unresolved", "packages/commands/src/families/pr.impl.ts", "merge-gate", "pr.merge-gate"),
   sharedGuard("pr.review.post.wrong-target", "packages/commands/src/families/pr-review.impl.ts", "review-target", "pr.review.post"),
   sharedGuard("linear.rebind-refused", "packages/engine/src/domains/collaboration/project.ts", "provider-rebind", "linear.rebind-own-project"),

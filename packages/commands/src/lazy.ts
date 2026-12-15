@@ -34,37 +34,41 @@ export {
 export type { ToolProfile } from "./tool-profiles.js";
 
 import type { CommandDefinition } from "./types.js";
+import { wrapCommandNavigation } from "./navigation-coverage.js";
+
+const wrapDefinitions = (definitions: readonly CommandDefinition[]): readonly CommandDefinition[] =>
+  definitions.map(wrapCommandNavigation);
 
 export const commandFamilyLoaders = {
-  status: async () => (await import("./families/status.js")).getStatusCommandDefinitions(),
-  persist: async () => (await import("./families/persist.js")).getPersistCommandDefinitions(),
+  status: async () => wrapDefinitions((await import("./families/status.js")).getStatusCommandDefinitions()),
+  persist: async () => wrapDefinitions((await import("./families/persist.js")).getPersistCommandDefinitions()),
   plan: async () => {
     const [plan, entries] = await Promise.all([import("./families/plan.js"), import("./families/execution-entries.js")]);
-    return [...plan.getPlanCommandDefinitions(), ...entries.getExecutionEntryCommandDefinitions().filter((definition) => definition.cli.path[0] === "plan")];
+    return wrapDefinitions([...plan.getPlanCommandDefinitions(), ...entries.getExecutionEntryCommandDefinitions().filter((definition) => definition.cli.path[0] === "plan")]);
   },
-  session: async () => (await import("./families/session.js")).getSessionCommandDefinitions(),
-  iteration: async () => (await import("./families/iteration.js")).getIterationCommandDefinitions(),
+  session: async () => wrapDefinitions((await import("./families/session.js")).getSessionCommandDefinitions()),
+  iteration: async () => wrapDefinitions((await import("./families/iteration.js")).getIterationCommandDefinitions()),
   workflow: async () => {
     const [workflow, entries] = await Promise.all([import("./families/workflow.js"), import("./families/execution-entries.js")]);
-    return [...workflow.getWorkflowCommandDefinitions(), ...entries.getExecutionEntryCommandDefinitions().filter((definition) => definition.cli.path[0] === "workflow")];
+    return wrapDefinitions([...workflow.getWorkflowCommandDefinitions(), ...entries.getExecutionEntryCommandDefinitions().filter((definition) => definition.cli.path[0] === "workflow")]);
   },
-  issue: async () => (await import("./families/issue.js")).getIssueCommandDefinitions(),
-  milestone: async () => (await import("./families/milestone.js")).getMilestoneCommandDefinitions(),
-  planboard: async () => (await import("./families/planboard.js")).getPlanboardCommandDefinitions(),
-  project: async () => (await import("./families/project.js")).getProjectCommandDefinitions(),
-  "issue-sync": async () => (await import("./families/issue-sync.js")).getIssueSyncCommandDefinitions(),
-  store: async () => (await import("./families/store.js")).getStoreCommandDefinitions(),
-  "execution-ledgers": async () => (await import("./families/execution-ledgers.js")).getExecutionLedgerCommandDefinitions(),
-  sdd: async () => (await import("./families/sdd.js")).getSddCommandDefinitions(),
-  audit: async () => (await import("./families/audit.js")).getAuditCommandDefinitions(),
-  validation: async () => (await import("./families/validation.js")).getValidationCommandDefinitions(),
-  review: async () => (await import("./families/review.js")).getReviewCommandDefinitions(),
-  pr: async () => (await import("./families/pr.js")).getPrCommandDefinitions(),
-  process: async () => (await import("./families/process.js")).getProcessCommandDefinitions(),
-  run: async () => (await import("./families/run.js")).getRunCommandDefinitions(),
-  local: async () => (await import("./families/local.js")).getLocalCommandDefinitions(),
-  dashboard: async () => (await import("./families/dashboard.js")).getDashboardCommandDefinitions(),
-  report: async () => (await import("./families/report.js")).getReportCommandDefinitions(),
+  issue: async () => wrapDefinitions((await import("./families/issue.js")).getIssueCommandDefinitions()),
+  milestone: async () => wrapDefinitions((await import("./families/milestone.js")).getMilestoneCommandDefinitions()),
+  planboard: async () => wrapDefinitions((await import("./families/planboard.js")).getPlanboardCommandDefinitions()),
+  project: async () => wrapDefinitions((await import("./families/project.js")).getProjectCommandDefinitions()),
+  "issue-sync": async () => wrapDefinitions((await import("./families/issue-sync.js")).getIssueSyncCommandDefinitions()),
+  store: async () => wrapDefinitions((await import("./families/store.js")).getStoreCommandDefinitions()),
+  "execution-ledgers": async () => wrapDefinitions((await import("./families/execution-ledgers.js")).getExecutionLedgerCommandDefinitions()),
+  sdd: async () => wrapDefinitions((await import("./families/sdd.js")).getSddCommandDefinitions()),
+  audit: async () => wrapDefinitions((await import("./families/audit.js")).getAuditCommandDefinitions()),
+  validation: async () => wrapDefinitions((await import("./families/validation.js")).getValidationCommandDefinitions()),
+  review: async () => wrapDefinitions((await import("./families/review.js")).getReviewCommandDefinitions()),
+  pr: async () => wrapDefinitions((await import("./families/pr.js")).getPrCommandDefinitions()),
+  process: async () => wrapDefinitions((await import("./families/process.js")).getProcessCommandDefinitions()),
+  run: async () => wrapDefinitions((await import("./families/run.js")).getRunCommandDefinitions()),
+  local: async () => wrapDefinitions((await import("./families/local.js")).getLocalCommandDefinitions()),
+  dashboard: async () => wrapDefinitions((await import("./families/dashboard.js")).getDashboardCommandDefinitions()),
+  report: async () => wrapDefinitions((await import("./families/report.js")).getReportCommandDefinitions()),
 } as const;
 
 export type CommandFamily = keyof typeof commandFamilyLoaders;

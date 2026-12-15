@@ -3,6 +3,7 @@ import type { CommandCommitState, CommandErrorCategory, CommandFailureFacts } fr
 import type { CommandEnvelope } from "./types.js";
 import { owningSkillFor } from "./owning-skills.js";
 import { recoveryAction, recoveryNext, renderRecovery } from "./refusal-recovery.js";
+import { terminalActionNavigation } from "./navigation-coverage.js";
 import { shellWord } from "./shell-word.js";
 export { shellWord } from "./shell-word.js";
 
@@ -142,6 +143,12 @@ export function refusalMessageBody(message: string, helpRoute: string, recovery?
   return message.endsWith(suffix) ? message.slice(0, -suffix.length) : message;
 }
 
+/** Drop the retired `details.next` key while keeping every other detail key. */
+export function withoutRetiredDetails(details: Record<string, unknown> | undefined): Record<string, unknown> {
+  const { next: _retiredNext, ...rest } = details ?? {};
+  return rest;
+}
+
 /** Build the shared refusal shape without rewriting engine-authored messages. */
 export function refusalEnvelope(input: RefusalInput): CommandEnvelope<never> {
   const helpRoute = input.helpRoute ?? `mstar ${input.command.replaceAll(".", " ")} --help`;
@@ -157,22 +164,13 @@ export function refusalEnvelope(input: RefusalInput): CommandEnvelope<never> {
       : undefined);
   const { diagnostics, details, rejected, next: inputNext } = input;
   const next: string[][] | undefined = inputNext?.map((one) => [...one]);
-  const { next: _retiredNext, ...detailFields } = details ?? {};
+  const detailFields = withoutRetiredDetails(details);
   const summary = input.status === "usage" && diagnostics !== undefined && diagnostics.length > 1
     ? diagnosticSummary(diagnostics)
     : undefined;
   const message = summary?.message ?? (rejected === undefined || rejected.path.trim() === ""
     ? input.message
     : `Rejected ${rejected.path}: expected ${rejected.expected}; received ${rejected.received}`);
-  const envelopeDetails = {
-    ...detailFields,
-    ...(diagnostics === undefined ? {} : { diagnostics }),
-    ...(summary === undefined ? {} : { diagnosticSummary: summary.counts }),
-    helpRoute,
-    ...(skill === undefined ? {} : { skill }),
-    ...(recovery === undefined ? {} : { recovery }),
-  };
-  const failure = input.failure ?? {};
   // One owner for the executable continuation: a covered code's argv (or a
   // terminal action's named step) is published for BOTH a refused and a usage
   // envelope, and an explicit input next always wins.
@@ -184,6 +182,20 @@ export function refusalEnvelope(input: RefusalInput): CommandEnvelope<never> {
   const registryNext: string[][] | undefined = next
     ?? recoveryNext(input.code, details)
     ?? terminalNext(input.code, details);
+  const terminalAction = registryNext === undefined ? recoveryAction(input.code, details) : undefined;
+  const terminalNavigation = terminalAction?.kind === "terminal" && terminalAction.next === undefined
+    ? terminalActionNavigation(input.command, terminalAction.reason)
+    : undefined;
+  const envelopeDetails = {
+    ...detailFields,
+    ...(diagnostics === undefined ? {} : { diagnostics }),
+    ...(summary === undefined ? {} : { diagnosticSummary: summary.counts }),
+    helpRoute,
+    ...(skill === undefined ? {} : { skill }),
+    ...(recovery === undefined ? {} : { recovery }),
+    ...(terminalNavigation === undefined || detailFields.navigation !== undefined ? {} : { navigation: terminalNavigation }),
+  };
+  const failure = input.failure ?? {};
   if (input.status === "refused") {
     return {
       version: 1, command: input.command, status: "refused", code: input.code, exitCode: input.exitCode,

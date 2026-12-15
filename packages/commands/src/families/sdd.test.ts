@@ -15,6 +15,8 @@ import { createExecutionWorkflow, readExecutionState, readResumeCheckpoint, resu
 import { planFrontMatter } from "../../../engine/src/plan-frontmatter.test-support.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 import { getSddCommandDefinitions } from "./sdd.js";
+import { getCommandDefinitions, executeCommand } from "../definitions.js";
+import { assertClassifiedEnvelope, assertFamilyInventory, assertWrapperOutcome } from "./navigation-family.test-support.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -434,5 +436,26 @@ describe("checkpoint file contract", () => {
     const data = envelope.data as CheckpointOutput;
     const stored: unknown = JSON.parse(readFileSync(data.checkpointPath, "utf8"));
     expect(stored).toMatchObject({ version: 1, planId: PLAN_ID, position: 2, unfinished: [2, 3], operation: { phase: "started" } });
+  });
+});
+
+describe("sdd family navigation", () => {
+  test("every sdd outcome has an explicit wrapped classification", () => {
+    const ids = getCommandDefinitions().filter((definition) => definition.cli.path[0] === "sdd").map((definition) => definition.id);
+    assertFamilyInventory(ids);
+    for (const id of ids) assertWrapperOutcome(id);
+  });
+
+  test("sdd.workspace refusal carries navigation", async () => {
+    const result = await executeCommand("sdd.workspace", { planId: "nav-sdd" }, {
+      cwd: process.cwd(), controlRoot: null, versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
+      signal: new AbortController().signal,
+      effects: {
+        readInput: async () => "", spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
+        startDashboard: async () => { throw new Error("unused"); }, openBrowser: async () => { throw new Error("unused"); },
+      },
+    });
+    expect(["ok", "refused"]).toContain(result.status);
+    assertClassifiedEnvelope(result);
   });
 });

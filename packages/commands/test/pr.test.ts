@@ -174,16 +174,29 @@ describe("pr merge-gate", () => {
       },
     });
     const refused = await command("pr.merge-gate").execute({ pr: "7", provider: "wfix" }, context);
-    expect(refused).toMatchObject({ status: "refused", code: "pr.merge-gate.unresolved" });
-    // see skills/mstar-roles/references/project-manager/pr-delivery.md
-    // why: a retry without the flag would rescan through the GitHub adapter.
+    expect(refused).toMatchObject({
+      status: "refused",
+      code: "pr.merge-gate.unresolved",
+      exitCode: 1,
+      details: {
+        // see docs/adr/implemented/architecture/2026-09-28-recovery-first-operations.md
+        // why: the refusal asks for the id this invocation selected, so an
+        // operator holding only the refusal must be able to read it here.
+        provider: "wfix",
+        navigation: {
+          reason: "external-action-required",
+          detail: expect.any(String),
+          action: { kind: "terminal", reason: "merge-threads-unresolved" },
+        },
+      },
+    });
+    expect(refused.status === "ok" ? undefined : refused.next).toBeUndefined();
     const recovery = refused.status === "ok" ? "" : (refused.details?.recovery as string);
-    expect(recovery).toContain("mstar pr merge-gate --pr <pr>");
-    expect(recovery).toContain("Resolve the pull-request merge condition");
-    // see docs/adr/implemented/architecture/2026-09-28-recovery-first-operations.md
-    // why: the recovery asks for the id this invocation selected, so an
-    // operator holding only the refusal must be able to read it here.
-    expect(refused.status === "ok" ? {} : refused.details).toMatchObject({ provider: "wfix" });
+    expect(recovery).toContain("still unresolved");
+    expect(recovery).toContain("Resolve every thread");
+    expect(recovery).toContain("two-confirmation");
+    expect(recovery).toContain("mstar pr merge-gate --pr <n>");
+    expect(recovery).not.toContain("mstar pr merge-gate --pr <pr>");
   });
 
   test("the unreadable, head-moved and page-cap retries all name the selected provider", async () => {

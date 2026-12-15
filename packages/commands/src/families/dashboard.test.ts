@@ -8,9 +8,10 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CommandEnvelope } from "../types.js";
-import type { InvocationContext } from "../types.js";
+import { getCommandDefinitions } from "../definitions.js";
+import type { CommandEnvelope, InvocationContext } from "../types.js";
 import { getDashboardCommandDefinitions } from "./dashboard.js";
+import { assertFamilyInventory, assertWrapperOutcome } from "./navigation-family.test-support.js";
 
 function invocation(cwd: string): InvocationContext {
   return {
@@ -26,6 +27,14 @@ function invocation(cwd: string): InvocationContext {
     },
   };
 }
+
+describe("dashboard family navigation", () => {
+  test("every outcome has an explicit wrapped classification", () => {
+    const ids = getCommandDefinitions().filter((definition) => definition.cli.path[0] === "dashboard").map((definition) => definition.id);
+    assertFamilyInventory(ids);
+    for (const id of ids) assertWrapperOutcome(id);
+  });
+});
 
 describe("dashboard command definition", () => {
   test("declares the service effect and the milestone write route", () => {

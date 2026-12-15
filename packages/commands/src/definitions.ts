@@ -29,6 +29,7 @@ import { getReportCommandDefinitions } from "./families/report.js";
 import { getCommandSchemas, getSchemaCommandDefinitions } from "./families/schema.js";
 import { GATE_RECORD_LIST } from "./gate-registry.js";
 import { validateGateRegistry } from "@mstar-harness/engine/kernel";
+import { validateOutcomeClassification, wrapCommandNavigation } from "./navigation-coverage.js";
 export {
   CommandDefinitionError,
   admitCommandInput,
@@ -76,8 +77,12 @@ const catalogWithoutSchema: CommandDefinition[] = [
 // canonical catalogue, so it receives the live array after the other families
 // are in place. Nothing here is async: discovery stays synchronous.
 catalogWithoutSchema.push(...getSchemaCommandDefinitions(catalogWithoutSchema));
-const canonicalDefinitions: readonly CommandDefinition[] = catalogWithoutSchema;
-validateCommandDefinitions(canonicalDefinitions);
+const catalogue: readonly CommandDefinition[] = catalogWithoutSchema;
+validateCommandDefinitions(catalogue);
+validateOutcomeClassification(catalogue);
+// see packages/commands/src/navigation-coverage.ts (withClassifiedNavigation) — producer next is preserved; missing refused outcomes derive their
+// argv from code/details via the recovery registry or their terminal reason.
+const canonicalDefinitions: readonly CommandDefinition[] = catalogue.map(wrapCommandNavigation);
 /**
  * The continuation scope forwards a flag-supplied identity only to the verbs
  * `SESSION_SELECTOR_VERBS` names, so that set and the catalog must agree in both

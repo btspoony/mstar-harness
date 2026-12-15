@@ -1,6 +1,7 @@
 import { isAbsolute } from "node:path";
 import { resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
-import type { InvocationContext } from "../types.js";
+import { withoutRetiredDetails } from "../envelope.js";
+import type { CommandEnvelope, InvocationContext } from "../types.js";
 
 /**
  * The invocation facts a continuation is scoped with. `cwd` is the caller's own
@@ -15,6 +16,67 @@ export type NavigationScope = Readonly<{
   sessionIdSource?: InvocationContext["sessionIdSource"];
   harness?: string;
 }>;
+
+export type TerminalReason =
+  | "root-unresolved"
+  | "caller-decides"
+  | "usage-correction"
+  | "external-action-required"
+  | "peer-owned-surface";
+
+/** The typed registry action behind a terminal navigation outcome. */
+export type TerminalNavigationAction = Readonly<{ kind: "terminal"; reason: string }>;
+
+export type NavigationOutcome =
+  | Readonly<{ next: readonly (readonly string[])[] }>
+  | Readonly<{ terminal: Readonly<{ reason: TerminalReason; detail: string; action?: TerminalNavigationAction }> }>;
+
+/**
+ * The one policy that attaches navigation to an envelope. A next[] that resolves
+ * keeps its scoped argv; an unresolvable named root becomes a terminal reason,
+ * and a terminal outcome publishes `details.navigation` without any argv.
+ */
+export function withNavigation<T extends CommandEnvelope>(
+  envelope: T,
+  outcome: NavigationOutcome,
+  scope: NavigationScope,
+): T {
+  const { next: _oldNext, details: oldDetails, ...base } = envelope;
+  const detailFields = withoutRetiredDetails(oldDetails);
+  const { navigation: _oldNavigation, ...cleanDetails } = detailFields;
+  if ("terminal" in outcome) {
+    return {
+      ...base,
+      details: {
+        ...cleanDetails,
+        navigation: {
+          reason: outcome.terminal.reason,
+          detail: outcome.terminal.detail,
+          ...(outcome.terminal.action === undefined ? {} : { action: outcome.terminal.action }),
+        },
+      },
+    } as unknown as T;
+  }
+  if (outcome.next.length === 0) throw new Error("withNavigation: next must contain at least one argv");
+  const scoped = scopedNext(outcome.next, scope);
+  if (scoped !== undefined && scoped.length > 0) {
+    return {
+      ...base,
+      ...(Object.keys(cleanDetails).length === 0 ? {} : { details: cleanDetails }),
+      next: scoped,
+    } as unknown as T;
+  }
+  return {
+    ...base,
+    details: {
+      ...cleanDetails,
+      navigation: {
+        reason: "root-unresolved",
+        detail: `the named harness root ${JSON.stringify(scope.harness ?? "")} does not resolve`,
+      },
+    },
+  } as unknown as T;
+}
 
 /**
  * The CLI spellings whose definition declares the session selector. A
@@ -113,13 +175,13 @@ function namedHarness(scope: NavigationScope): string | null | undefined {
  * The fallback is required so the no-root case is never an empty list.
  * see packages/commands/src/families/status.ts (status.validate --harness)
  */
-export function statusRead(scope: NavigationScope, fallback: readonly string[]): string[][] {
+export function statusRead(scope: NavigationScope, fallback: readonly string[]): string[][] | undefined {
   const named = namedHarness(scope);
   if (named === undefined) return [[...fallback]];
   // A named harness is read at its resolved absolute root, so a foreign invocation
   // reads the addressed store instead of the process root.
   // see scripts/lint-refusal-quality.ts (tokenAlternatives value-slot operand)
-  if (named === null) return [];
+  if (named === null) return undefined;
   return [["mstar", "status", "validate", "--harness", named]];
 }
 
@@ -130,8 +192,8 @@ export function statusRead(scope: NavigationScope, fallback: readonly string[]):
  * see packages/commands/src/families/navigation.ts (statusRead, scopedNext)
  */
 export function statusReadThen(scope: NavigationScope, retry: readonly string[]): string[][] | undefined {
-  const read = statusRead(scope, ["mstar", "status", "validate"]);
-  return read.length === 0 ? undefined : scopedNext([...read, [...retry]], scope);
+  const read: string[][] | undefined = statusRead(scope, ["mstar", "status", "validate"]);
+  return read === undefined || read.length === 0 ? undefined : scopedNext([...read, [...retry]], scope);
 }
 
 // see packages/commands/src/families/execution-entries.ts (workflow resume binds the running lifecycle)
