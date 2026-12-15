@@ -16,7 +16,7 @@ Execute 到 close 全程有效（resume/drive 与 autonomous 共有的行）：
 | 最后一个 plan `Done` 后跳过 iteration-close，或在该点宣称交付完成；单层「Merge-ready checklist」exit、单层 merge 或整链未证明即宣称交付完成 | 最后 1 个 plan `Done` 后先对账未发布的执行范围（必要时按 §2.0 恢复发布）再进 iteration-close（§3.0→§3.5）；已发布的层可在 close 前后落地，close-delta 层须在 close 之后、且全部 code layer PR MERGED on `branch.target` 并 fetch 之后才开；每层 PR 按 `mstar-roles/references/project-manager/pr-delivery.md` 逐层走到 merge，整链证明后 Workflow Close Out |
 | PR 修复时产品代码修改（不满足 bounded-lead 条件） | 按 `mstar-roles/references/project-manager.md` § PM Execution Boundary：**dispatch** `fullstack-dev` / `ops-engineer` |
 
-派发细则 → **`mstar-dispatch-gates`** + **`mstar-host`**。Phase 3 细则 → **`mstar-iteration/references/phase-3-iteration-close.md`** + **`mstar-doc-corpus`**。
+派发细则 → **`mstar-dispatch-gates`** + **`mstar-host`**。Phase 3 细则 → **`mstar-iteration/references/phase-3-iteration-close.md`** + **`mstar-doc-corpus`**。`capped`/`timed_out` 或中断后的 checkpoint/resume、origin 继承与 unsupported 披露 → **`mstar-harness-core/references/run-outcome.md`** § Per-limit facts。
 
 ## Assignment preflight（bash 块 — byte-identical 共享副本）
 

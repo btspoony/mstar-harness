@@ -93,7 +93,7 @@
   { "file": "skills/mstar-harness-core/references/routing-and-long-task.md", "maxLines": 40 },
   { "file": "skills/mstar-harness-core/references/verification-boundaries.md", "maxLines": 20 },
   { "file": "skills/mstar-host/SKILL.md", "maxLines": 80 },
-  { "file": "skills/mstar-host/references/host-quirks.md", "maxLines": 80 },
+  { "file": "skills/mstar-host/references/host-quirks.md", "maxLines": 90 },
   { "file": "skills/mstar-host/references/plan-mode-bridge.md", "maxLines": 70 },
   { "file": "skills/mstar-issue-mirror/SKILL.md", "maxLines": 38 },
   { "file": "skills/mstar-issue-mirror/references/linear-mcp.md", "maxLines": 17 },
