@@ -35,6 +35,8 @@ type MetricName =
   | "repeatedReadProxy"
   | "refusalProxy"
   | "childTokens"
+  | "reviewCalls"
+  | "subagentCalls"
   | "closureBytes"
   | "toolSchemaBytes"
   | "latencyP75Ms";
@@ -58,6 +60,8 @@ export const METRIC_EVIDENCE: Readonly<Record<MetricName, "static" | "observed">
   repeatedReadProxy: "observed",
   refusalProxy: "observed",
   childTokens: "observed",
+  reviewCalls: "observed",
+  subagentCalls: "observed",
   closureBytes: "static",
   toolSchemaBytes: "static",
   latencyP75Ms: "observed",
@@ -209,6 +213,20 @@ function reportShapeProblem(value: unknown): string | null {
   if (value.units.some((unit) => !isRecord(unit) || !Number.isInteger(unit.repeat) || (unit.repeat as number) < 1)) {
     return "units contains a row without a positive-integer repeat";
   }
+  for (const unit of value.units) {
+    if (!isRecord(unit) || !isRecord(unit.delegation)) {
+      return "units contains a row without a delegation object";
+    }
+    const delegation = unit.delegation;
+    for (const key of ["reviewCalls", "subagentCalls"] as const) {
+      if (delegation[key] !== null && typeof delegation[key] !== "number") {
+        return `units[].delegation.${key} is not a number or null`;
+      }
+    }
+    if (delegation.reason !== null && typeof delegation.reason !== "string") {
+      return "units[].delegation.reason is not a string or null";
+    }
+  }
 
   const grades = value.grades;
   if (!isRecord(grades)) return "grades is not an object";
@@ -356,6 +374,24 @@ function metricDelta(
   };
 }
 
+function delegationCount(
+  report: EvalReport,
+  key: "reviewCalls" | "subagentCalls",
+): { value: number | null; reason: string | null } {
+  const reasons = new Set<string>();
+  let sum = 0;
+  for (const unit of report.units) {
+    const value = unit.delegation[key];
+    if (value === null) {
+      reasons.add(unit.delegation.reason ?? "value is not recorded");
+    } else {
+      sum += value;
+    }
+  }
+  if (reasons.size > 0) return { value: null, reason: [...reasons].join("; ") };
+  return { value: sum, reason: null };
+}
+
 function requestedClosureBytes(report: EvalReport): { bytes: number | null; reason: string | null } {
   const requested = report.request.variants;
   if (requested.length === 0) return { bytes: null, reason: NO_CLOSURE_BYTES };
@@ -498,6 +534,10 @@ export function compareRunDirectories(args: {
 
   const baselineClosure = requestedClosureBytes(baseline);
   const candidateClosure = requestedClosureBytes(candidate);
+  const baselineReview = delegationCount(baseline, "reviewCalls");
+  const candidateReview = delegationCount(candidate, "reviewCalls");
+  const baselineSubagent = delegationCount(baseline, "subagentCalls");
+  const candidateSubagent = delegationCount(candidate, "subagentCalls");
   const baselineSuccessRate =
     baseline.denominator.requestedUnits === 0
       ? null
@@ -538,6 +578,13 @@ export function compareRunDirectories(args: {
     retryProxy: metricDelta(baseline.friction.retryProxy, candidate.friction.retryProxy),
     repeatedReadProxy: metricDelta(baseline.friction.repeatedReadProxy, candidate.friction.repeatedReadProxy),
     childTokens: metricDelta(null, null, CHILD_USAGE_REASON, CHILD_USAGE_REASON),
+    reviewCalls: metricDelta(baselineReview.value, candidateReview.value, baselineReview.reason, candidateReview.reason),
+    subagentCalls: metricDelta(
+      baselineSubagent.value,
+      candidateSubagent.value,
+      baselineSubagent.reason,
+      candidateSubagent.reason,
+    ),
     closureBytes: metricDelta(
       baselineClosure.bytes,
       candidateClosure.bytes,

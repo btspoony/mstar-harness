@@ -79,7 +79,7 @@ import { aggregateUsage, deriveFriction, USAGE_BASES, type FrictionObservations,
 // Schema constants and grades
 // ---------------------------------------------------------------------------
 
-export const RUNNER_SCHEMA_VERSION = 3;
+export const RUNNER_SCHEMA_VERSION = 4;
 
 export const UNIT_GRADES = ["pass", "fail", "unverified", "infrastructure_error"] as const;
 export type UnitGrade = (typeof UNIT_GRADES)[number];
@@ -336,6 +336,28 @@ export interface ParsedEventRecord {
   parseError: string | null;
 }
 
+export type HostId = string;
+
+export interface AgentCallShape {
+  /** Item types that denote a sub-agent/review invocation in this host's event stream. */
+  subagentItemTypes: readonly string[];
+  /** Item argument carrying the invoked role id; null when the shape exposes no role. */
+  roleArgKey: string | null;
+}
+
+/**
+ * Host event-stream shapes verified against real recorded streams. Empty until
+ * a host's sub-agent item shape is checked against observed events: calls are
+ * never inferred from generic tool invocations.
+ */
+export const AGENT_CALL_SHAPES: Readonly<Record<HostId, AgentCallShape>> = {};
+
+export interface AgentCallObservation {
+  line: number;
+  itemType: string;
+  role: string | null;
+}
+
 export interface UsageObservation {
   line: number;
   eventId: string | null;
@@ -394,6 +416,10 @@ export interface EventStreamScan {
   bundleUnknownCalls: number;
   /** Counted calls whose phases reported contradictory outcomes (not coherent). */
   conflictingOutcomeCalls: number;
+  /** Verified host-shaped sub-agent/review observations, never inferred from generic calls. */
+  agentCalls: AgentCallObservation[];
+  /** True only when the host's sub-agent shape is declared in AGENT_CALL_SHAPES. */
+  agentCallsObserved: boolean;
 }
 
 export function parseEventLines(raw: string): ParsedEventRecord[] {
@@ -567,7 +593,8 @@ function mergeOutcomeState(
   return current.outcome === incoming ? "noop" : "conflict";
 }
 
-export function scanEventRecords(records: ParsedEventRecord[]): EventStreamScan {
+export function scanEventRecords(records: ParsedEventRecord[], host: HostId | null = null): EventStreamScan {
+  const shape = host !== null && Object.hasOwn(AGENT_CALL_SHAPES, host) ? AGENT_CALL_SHAPES[host] : undefined;
   const scan: EventStreamScan = {
     threadId: null,
     usageEvents: [],
@@ -585,6 +612,8 @@ export function scanEventRecords(records: ParsedEventRecord[]): EventStreamScan 
     bundledLookups: 0,
     bundleUnknownCalls: 0,
     conflictingOutcomeCalls: 0,
+    agentCalls: [],
+    agentCallsObserved: shape !== undefined,
   };
   const seenIdentities = new Map<string, number>();
   const setOutcome = (target: InvocationCallObservation, next: InvocationOutcome): void => {
@@ -657,6 +686,19 @@ export function scanEventRecords(records: ParsedEventRecord[]): EventStreamScan 
     const type = typeof json.type === "string" ? json.type : "";
     const item = (json.item ?? null) as Record<string, unknown> | null;
     const itemType = item && typeof item.type === "string" ? item.type : "";
+
+    if (shape !== undefined && shape.subagentItemTypes.includes(itemType)) {
+      const rawRole =
+        shape.roleArgKey !== null && item !== null && typeof item === "object" && !Array.isArray(item)
+          ? item[shape.roleArgKey]
+          : null;
+      scan.agentCalls.push({
+        line: record.line,
+        itemType,
+        role: typeof rawRole === "string" && rawRole !== "" ? rawRole : null,
+      });
+      continue;
+    }
 
     if (THREAD_STARTED_RE.test(type)) {
       const id = json.thread_id;
@@ -739,8 +781,8 @@ export function scanEventRecords(records: ParsedEventRecord[]): EventStreamScan 
   return scan;
 }
 
-export function scanEventStream(raw: string): EventStreamScan {
-  return scanEventRecords(parseEventLines(raw));
+export function scanEventStream(raw: string, host: HostId | null = null): EventStreamScan {
+  return scanEventRecords(parseEventLines(raw), host);
 }
 
 const TURN_FAILED_RE = /^turn[._-]?failed$/i;
@@ -1012,6 +1054,13 @@ export interface TurnMetrics {
   readEvidence: ReadEvidence;
  /** Bounded-resolution invocation accounting, straight from this turn's event scan (raw observations, not attribution; unit-scope dedupe is graded by the assertion). */
   invocations: { counted: number; failed: number; unknownOutcome: number; unknownIdentity: number; readShaped: number; bundled: number; bundleUnknown: number; unrecognized: number; conflictingOutcome: number };
+  /** Recorded sub-agent/review call observations for this turn (host shape must be declared). */
+  agentCalls: {
+    calls: AgentCallObservation[];
+    observed: boolean;
+    roleObservable: boolean;
+    host: HostId | null;
+  };
  /** Declared bootstrap context for this case ("warm"/"cold"); null = the case declares none. */
   resolutionContext: "warm" | "cold" | null;
  /** Loaded-bytes accounting: labelled bytes, null with reason until verifiable. */
@@ -1035,8 +1084,10 @@ function buildTurnMetrics(args: {
   finalText: string;
   resolutionContext: "warm" | "cold" | null;
   priorCalls: readonly InvocationCallObservation[];
+  host: HostId | null;
 }): TurnMetrics {
   const { runId, turn, elapsedMs, spawn: spawnResult, scan, basis } = args;
+  const agentShape = args.host !== null && Object.hasOwn(AGENT_CALL_SHAPES, args.host) ? AGENT_CALL_SHAPES[args.host] : undefined;
   const usage = aggregateUsage(scan.usageEvents, basis);
   const friction = deriveFriction(scan.invocationCalls, args.priorCalls);
   const finalRefusal = friction.refusalProxy === 0 && STRUCTURED_REFUSAL_RE.test(args.finalText);
@@ -1076,6 +1127,12 @@ function buildTurnMetrics(args: {
       bundleUnknown: scan.bundleUnknownCalls,
       unrecognized: scan.unknownRecords,
       conflictingOutcome: scan.conflictingOutcomeCalls,
+    },
+    agentCalls: {
+      calls: scan.agentCalls,
+      observed: scan.agentCallsObserved,
+      roleObservable: agentShape !== undefined && agentShape.roleArgKey !== null,
+      host: args.host,
     },
     resolutionContext: args.resolutionContext,
     bytesLoaded: { bytes: null, unit: "bytes", reason: BYTES_UNVERIFIED_REASON },
@@ -2320,6 +2377,7 @@ export async function executeManifest(args: RunArgs): Promise<RunResult> {
     }
   }
   const variants = [...args.variants];
+  const host = manifest.evaluation?.profile?.host ?? null;
   if (variants.length === 0) errors.push("--variants must name at least one variant");
   for (const v of variants) {
     if (!(VARIANT_IDS as readonly string[]).includes(v)) errors.push(`unknown variant ${JSON.stringify(v)} (expected one of ${VARIANT_IDS.join("|")})`);
@@ -2482,7 +2540,7 @@ export async function executeManifest(args: RunArgs): Promise<RunResult> {
     return spawnPromise.then((spawnResult) => {
       const elapsedMs = now() - startedAt;
       const rawEvents = safeRead(io, eventsFile);
-      const scan = scanEventStream(rawEvents);
+      const scan = scanEventStream(rawEvents, host);
       const finalPresent = io.exists(finalFile);
 
       let infrastructureReason: string | null = null;
@@ -2491,7 +2549,7 @@ export async function executeManifest(args: RunArgs): Promise<RunResult> {
       else if (spawnResult.code !== 0) infrastructureReason = scan.authFailure ? "auth_failure" : "nonzero_exit";
       const status: TurnRecord["status"] = infrastructureReason === null ? "completed" : "infrastructure_error";
 
-      const metrics = buildTurnMetrics({ runId, turn, elapsedMs, spawn: spawnResult, scan, basis: manifest.usageBasis, finalPresent, finalText: safeRead(io, finalFile), resolutionContext: caseRec.boundedResolution?.context ?? null, priorCalls: priorTurnInvocationCalls(unit, io, turn) });
+      const metrics = buildTurnMetrics({ runId, turn, elapsedMs, spawn: spawnResult, scan, basis: manifest.usageBasis, finalPresent, finalText: safeRead(io, finalFile), resolutionContext: caseRec.boundedResolution?.context ?? null, priorCalls: priorTurnInvocationCalls(unit, io, turn), host });
       io.writeText(metricsFile, `${JSON.stringify(metrics, null, 2)}\n`);
       const record: TurnRecord = {
         runId,

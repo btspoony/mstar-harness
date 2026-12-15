@@ -44,6 +44,7 @@ function unitRow(unitId: string, grade: UnitGrade | "pending" = "pass"): ReportU
     friction: ZERO_FRICTION,
     closureBytes: null,
     protectedRisk: false,
+    delegation: { reviewCalls: 0, subagentCalls: 0, reason: null },
   };
 }
 
@@ -413,6 +414,16 @@ describe("metric deltas", () => {
 });
 
 describe("report reading", () => {
+  test("refuses a unit row without a delegation object or with a malformed call count", () => {
+    const missing = reportFor();
+    delete (missing.units[0] as Partial<ReportUnitRow>).delegation;
+    expect(() => runCompare(missing, reportFor())).toThrow(/delegation/);
+
+    const malformed = reportFor();
+    malformed.units[0]!.delegation = { reviewCalls: "two", subagentCalls: 0, reason: null } as unknown as ReportUnitRow["delegation"];
+    expect(() => runCompare(malformed, reportFor())).toThrow(/reviewCalls/);
+  });
+
   test("throws with the missing report path", () => {
     expect(() =>
       compareRunDirectories({ baselineDir: BASELINE_DIR, candidateDir: CANDIDATE_DIR, io: filesIo({ candidate: "{}" }) }),
@@ -594,6 +605,38 @@ describe("held-out boundary", () => {
 });
 
 describe("observed and static evidence", () => {
+  test("publishes review and sub-agent call deltas with observed evidence class", () => {
+    const baseline = reportFor();
+    baseline.units[0]!.delegation = { reviewCalls: 1, subagentCalls: 2, reason: null };
+    baseline.units[1]!.delegation = { reviewCalls: 0, subagentCalls: 1, reason: null };
+    const candidate = structuredClone(baseline);
+    candidate.units[0]!.delegation = { reviewCalls: 3, subagentCalls: 4, reason: null };
+    candidate.units[1]!.delegation = { reviewCalls: 1, subagentCalls: 2, reason: null };
+
+    const result = runCompare(baseline, candidate);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.metrics.reviewCalls).toEqual({ baseline: 1, candidate: 4, delta: 3, ratio: 4, reason: null });
+    expect(result.metrics.subagentCalls).toEqual({ baseline: 3, candidate: 6, delta: 3, ratio: 2, reason: null });
+    expect(result.evidence.reviewCalls).toBe("observed");
+    expect(result.evidence.subagentCalls).toBe("observed");
+  });
+
+  test("keeps delegation metrics null with side reasons when any unit is unobserved", () => {
+    const baseline = reportFor();
+    baseline.units[0]!.delegation = { reviewCalls: null, subagentCalls: null, reason: "baseline shape undeclared" };
+    const candidate = structuredClone(baseline);
+    candidate.units[0]!.delegation = { reviewCalls: null, subagentCalls: null, reason: "candidate shape undeclared" };
+
+    const result = runCompare(baseline, candidate);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.metrics.reviewCalls.delta).toBeNull();
+    expect(result.metrics.reviewCalls.reason).toContain("baseline shape undeclared");
+    expect(result.metrics.reviewCalls.reason).toContain("candidate shape undeclared");
+    expect(result.metrics.subagentCalls.delta).toBeNull();
+  });
+
   test("labels static surface bytes separately from observed behavior", () => {
     const result = runCompare(reportFor(), reportFor());
     expect(result.ok).toBe(true);

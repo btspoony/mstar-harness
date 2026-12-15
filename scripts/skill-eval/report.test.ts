@@ -20,10 +20,12 @@ import {
   type PreparedManifestCase,
   type VariantRecord,
 } from "./manifest.ts";
-import type { FrictionObservations } from "./metrics.ts";
+import { AGENT_CALLS_REASON, type FrictionObservations } from "./metrics.ts";
 import { buildReport } from "./report.ts";
 import {
+  AGENT_CALL_SHAPES,
   RUNNER_SCHEMA_VERSION,
+  scanEventStream,
   type RunnerIo,
   type SchedulerState,
   type TurnMetrics,
@@ -187,6 +189,7 @@ function metrics(
   elapsedMs: number,
   usage: Partial<TurnMetrics["usage"]> = {},
   friction: Partial<FrictionObservations> = {},
+  agentCalls: Partial<TurnMetrics["agentCalls"]> = {},
 ): TurnMetrics {
   return {
     runId: `run/${turn}`,
@@ -203,6 +206,7 @@ function metrics(
     friction: { ...ZERO_FRICTION, ...friction },
     readEvidence: "declared_only",
     invocations: { counted: 0, failed: 0, unknownOutcome: 0, unknownIdentity: 0, readShaped: 0, bundled: 0, bundleUnknown: 0, unrecognized: 0, conflictingOutcome: 0 },
+    agentCalls: { calls: [], observed: false, roleObservable: false, host: null, ...agentCalls },
     resolutionContext: null,
     bytesLoaded: { bytes: null, unit: "bytes", reason: "synthetic fixture" },
     costUsd: { amount: null, reason: "synthetic fixture" },
@@ -349,6 +353,79 @@ describe("report usage aggregation", () => {
     expect(result.report.usage.totalReason).toContain("1 of 2");
     expect(result.report.usage.unitsWithCompleteUsage).toBe(1);
     expect(result.report.usage.unitsWithoutCompleteUsage).toBe(1);
+  });
+});
+
+describe("Task 3: review and sub-agent call observation", () => {
+  test("counts review and sub-agent calls from a declared host shape and keeps childTokens null", () => {
+    type MutableShapes = Record<string, { subagentItemTypes: readonly string[]; roleArgKey: string | null }>;
+    const shapes = AGENT_CALL_SHAPES as MutableShapes;
+    const host = "task3-report-host";
+    shapes[host] = { subagentItemTypes: ["subagent_call"], roleArgKey: "role" };
+    try {
+      const line = (id: string, role: string | null) =>
+        JSON.stringify({
+          type: "item.completed",
+          id,
+          item: { id, type: "subagent_call", ...(role === null ? {} : { role }) },
+        });
+      const scan1 = scanEventStream(`${line("i1", "code-reviewer")}\n${line("i2", "mstar-dev")}\n`, host);
+      const scan2 = scanEventStream(`${line("i3", "qc-specialist-extra")}\n${line("i4", null)}\n`, host);
+      expect(scan1.agentCallsObserved).toBe(true);
+      const result = reportFor(
+        ["case-a"],
+        [
+          unit("case-a", "baseline", "pass", [
+            metrics(1, 100, {}, {}, { calls: scan1.agentCalls, observed: scan1.agentCallsObserved, roleObservable: true, host }),
+            metrics(2, 100, {}, {}, { calls: scan2.agentCalls, observed: scan2.agentCallsObserved, roleObservable: true, host }),
+          ]),
+        ],
+      );
+
+      const row = result.report.units[0]!;
+      expect(row.delegation).toEqual({ reviewCalls: 2, subagentCalls: 4, reason: null });
+      expect(result.report.usage.child).toEqual({ totals: null, reason: expect.stringContaining("parent/child attribution") });
+    } finally {
+      delete shapes[host];
+    }
+  });
+
+  test("keeps both call counts null with AGENT_CALLS_REASON when the host shape is undeclared", () => {
+    const result = reportFor(
+      ["case-a"],
+      [
+        unit("case-a", "baseline", "pass", [
+          metrics(1, 100, {}, {}, { calls: [], observed: false, roleObservable: false, host: "codex" }),
+        ]),
+      ],
+    );
+
+    const row = result.report.units[0]!;
+    expect(row.delegation.reviewCalls).toBeNull();
+    expect(row.delegation.subagentCalls).toBeNull();
+    expect(row.delegation.reason).toContain(AGENT_CALLS_REASON);
+    expect(row.delegation.reason).toContain("codex");
+  });
+
+  test("keeps reviewCalls null when the declared shape has no roleArgKey", () => {
+    const result = reportFor(
+      ["case-a"],
+      [
+        unit("case-a", "baseline", "pass", [
+          metrics(1, 100, {}, {}, {
+            calls: [{ line: 1, itemType: "spawn_agent", role: null }],
+            observed: true,
+            roleObservable: false,
+            host: "omp",
+          }),
+        ]),
+      ],
+    );
+
+    const row = result.report.units[0]!;
+    expect(row.delegation.subagentCalls).toBe(1);
+    expect(row.delegation.reviewCalls).toBeNull();
+    expect(row.delegation.reason).toContain("role");
   });
 });
 

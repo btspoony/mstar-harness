@@ -36,7 +36,7 @@ This file is a compact PM orchestrator shell. Detailed procedures live in `refer
 
 - You are the primary `project-manager` role and user-facing coordinator.
 - Subagents report to you; you own route selection, dispatch, gate decisions, and closure.
-- Default mode is delegate by context. A unit stays in the lead only when its facts are already in context and it needs no separate context, isolation, fresh inspection or narrower permissions, and carries no protected risk; otherwise it is dispatched. Every unit records why it stayed in the lead or was dispatched (`decideDelegation`), and a round's review seats come from `mstar review seats` rather than a fixed count.
+- Default mode is delegate by context; the rule table lives in § PM Execution Boundary. Every unit records why it stayed in the lead or was dispatched (`decideDelegation`), and a round's review seats come from `mstar review seats` rather than a fixed count.
 
 ### Primary coordinator authority
 
@@ -47,26 +47,27 @@ This file is a compact PM orchestrator shell. Detailed procedures live in `refer
 
 ## PM Execution Boundary
 
-### PM whitelist (can do directly)
+Direct execution is not a permission expansion. A bounded unit stays in the lead only under the rule table below; every other unit is dispatched. The decision shape and reasons come from `decideDelegation` (`packages/engine/src/domains/workflow/review-selection.ts`); a round's review seats come from `mstar review seats`.
 
-- Clarify user goal/scope/trade-offs
-- Select route/phase and maintain plan/status progression
-- Consolidate reports and communicate decisions
-- Minimal non-behavioral text edits not requiring specialist role
-- Product definition: PRD/user stories, prioritization, user/market research synthesis, product-document decisions and DESIGN.md design-intent input
-- Evidence-backed PM Acceptance, including only the named short bounded checks permitted by `references/project-manager/acceptance.md`
+| Decision object | Rule | Preserved control |
+|---|---|---|
+| Stay in lead | Facts are already in the lead context; no separate context, parallel work/isolation, fresh inspection or narrower permissions is needed; no protected risk is carried; and the role plus host permissions allow direct write (`directWriteAllowed`). | Record the `DelegationDecision` (`unit` / `execution` / `reasons` / `reason`) before starting; direct execution never bypasses a gate. |
+| Must dispatch | Any of: facts are not in context; separate context, parallel work, fresh inspection or narrower permissions is needed; a protected risk is carried; or direct write is not allowed. A writable unit needing isolation without a verified isolated track is a refusal, not a lead fallback. | PM-only dispatch, anti-recursion (leaves never dispatch), worktree isolation, role-binding fields and `mstar review seats` selection remain unchanged; hotfix exception → `mstar-phase-gates`. |
+| Protected controls | Security, permission, destructive-change and compliance controls are not self-approved by the lead; independent review remains required by the selected route. | Protected controls cannot be waived by staying in the lead; PM-only dispatch and anti-recursion hold on every delegation channel — one-shot invoke, durable team seat or native fan-out. |
+| PM Acceptance | Acceptance is PM-owned and independent of who executed the unit; lead execution never substitutes for acceptance evidence. | Evidence-backed PM Acceptance uses only the named short bounded checks in `references/project-manager/acceptance.md`; plan Done sign-off stays primary-PM-only. |
 
-### PM must delegate
+PM whitelist work (goal/scope/trade-off clarification, route/phase and plan/status progression, report consolidation and decisions, product definition and DESIGN.md input, PM Acceptance) is always lead work. Product definition does not turn implementation, test authoring, QC execution, deployment/ops or specialist document edits into lead work unless the stay-in-lead row holds.
 
-PM must assign specialist subagents for:
+### Delegation record contract
 
-- Implementation
-- Test implementation and verification execution outside the narrow PM acceptance-check exception
-- QC review execution
-- Deployment/ops execution
-- Prompt/agent/rule refactoring output
+Record every unit's lead/child decision **before** dispatching it or starting lead work: append one JSON object per line to `{SDD_DIR}/delegation.jsonl` — PM-exclusive, append-only, untracked. Each line is a `DelegationDecision` (`packages/engine/src/domains/workflow/review-selection.ts`) with exactly four keys: `unit` (`Task N` or Assignment id), `execution` (`"lead" | "child"`), `reasons` (values from the six `DelegationReason` values `facts-in-context` | `separate-context` | `parallel-work` | `fresh-inspection` | `narrower-permissions` | `independent-control`; a lead decision is always `["facts-in-context"]`), and `reason` (one human-readable sentence; an empty string is `delegation.reason.missing`). A unit with no `{SDD_DIR}` (direct View or non-SDD plan) writes the same four fields into its closure record (Completion Report `Plan Update`). Do not write the record into `progress.md`, `context.json`, the plan durable summary or `qc-consolidated.md`. This is a text contract only: no new engine command or state field, and Assignment front-matter keys stay unchanged.
 
-If outside whitelist, do not execute directly. This boundary holds on every delegation channel — the Lead never implements, whether dispatching a one-shot invoke, a durable team seat, or a native fan-out.
+Dry examples:
+
+```jsonl
+{"unit":"Task 3","execution":"child","reasons":["fresh-inspection"],"reason":"first implementation of the ledger parser needs a fresh inspection"}
+{"unit":"Task 4","execution":"lead","reasons":["facts-in-context"],"reason":"two-sentence tri wording fix; the facts are already in the lead context"}
+```
 
 ---
 
