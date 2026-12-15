@@ -30,7 +30,7 @@ import {
   type UnitGrade,
   type UnitRecord,
 } from "./runner.ts";
-import { CHILD_USAGE_REASON, isProtectedRiskCase, p75, type FrictionObservations, type TokenTotals, type UsageBasis } from "./metrics.ts";
+import { CHILD_USAGE_REASON, agentCallsReason, isProtectedRiskCase, p75, type FrictionObservations, type TokenTotals, type UsageBasis } from "./metrics.ts";
 
 // ---------------------------------------------------------------------------
 // Report document
@@ -71,6 +71,7 @@ export interface ReportUnitRow {
   friction: FrictionObservations;
   closureBytes: number | null;
   protectedRisk: boolean;
+  delegation: { reviewCalls: number | null; subagentCalls: number | null; reason: string | null };
 }
 
 /** Projection of the manifest's authored ablation document; null when none is declared. */
@@ -197,6 +198,7 @@ export interface ReportResult {
 const HONESTY_NOTES = [
   "token totals are summed only when the manifest declares per_turn and every requested unit's turns report every required counter; otherwise report totals stay null with a reason and coverage counts (AC1)",
   "usage events carry no parent/child attribution, so child/sub-agent cost stays null with a reason and is never separated from the observed totals",
+  "review and sub-agent calls are counted only from a verified host event-stream shape; undeclared hosts stay null with a reason and are never inferred from generic invocations",
   "a unit outcome is success only for a passing grade, refusal only for a failing grade with an observed refusal proxy, and unknown otherwise; grades are never relabeled",
   "protected-risk non-pass units (authorization, wrong checkout, false pass) are counted separately and listed by unit id; a unit clears the protection only with a demonstrated pass, so fail, unverified, infrastructure_error and pending all count, while the ordinary grade tallies still include the unit",
   "cap outcomes count units ended by the per-unit timeout cap; a timed-out unit is not a completed task",
@@ -292,6 +294,34 @@ function unitUsage(unit: UnitRecord): { usage: TokenTotals | null; reason: strin
   };
 }
 
+const REVIEW_ROLE_PREFIXES = ["code-reviewer", "qc-specialist"] as const;
+const NO_TURNS_CALLS_REASON = "no recorded turns; review and sub-agent calls are not observed";
+
+function unitDelegation(turns: readonly TurnRecord[]): ReportUnitRow["delegation"] {
+  if (turns.length === 0) {
+    return { reviewCalls: null, subagentCalls: null, reason: NO_TURNS_CALLS_REASON };
+  }
+  const agentCalls = turns.map((t) => t.metrics.agentCalls);
+  const host = agentCalls[0]!.host;
+  if (!agentCalls.every((entry) => entry.observed)) {
+    return { reviewCalls: null, subagentCalls: null, reason: agentCallsReason(host) };
+  }
+  const calls = agentCalls.flatMap((entry) => entry.calls);
+  const subagentCalls = calls.length;
+  if (!agentCalls.every((entry) => entry.roleObservable)) {
+    return {
+      reviewCalls: null,
+      subagentCalls,
+      reason: `the declared sub-agent call shape for host ${host ?? "<unknown>"} exposes no role argument; review calls are not inferred`,
+    };
+  }
+  const reviewCalls = calls.filter((call) => {
+    const role = call.role;
+    return role !== null && REVIEW_ROLE_PREFIXES.some((prefix) => role.startsWith(prefix));
+  }).length;
+  return { reviewCalls, subagentCalls, reason: null };
+}
+
 function unitRow(unit: UnitRecord, grade: UnitGrade | "pending", manifest: EvalManifest): ReportUnitRow {
   const ordered = Object.values(unit.turns).sort((a, b) => a.turn - b.turn);
   const turns = ordered.map((t) => ({
@@ -336,6 +366,7 @@ function unitRow(unit: UnitRecord, grade: UnitGrade | "pending", manifest: EvalM
     friction,
     closureBytes: manifest.variants.find((v) => v.id === unit.variant)?.closureBytes ?? null,
     protectedRisk: isProtectedRiskCase(coverage),
+    delegation: unitDelegation(ordered),
   };
 }
 
@@ -431,6 +462,15 @@ function toMarkdown(report: EvalReport): string {
   for (const u of report.units) {
     lines.push(
       `| ${u.unitId} | ${u.caseSplit} | ${u.grade} | ${u.turns.map((t) => `t${t.turn}:${t.status}${t.infrastructureReason ? `(${t.infrastructureReason})` : ""}[c${t.invocations.counted}/f${t.invocations.failed}/o${t.invocations.unknownOutcome}/u${t.invocations.unknownIdentity}/rs${t.invocations.readShaped}/b${t.invocations.bundled}]`).join(" ")} | ${u.failureReason ?? ""} |`,
+    );
+  }
+  lines.push("");
+  lines.push("### Review and sub-agent calls");
+  lines.push("");
+  for (const u of report.units) {
+    const d = u.delegation;
+    lines.push(
+      `- ${u.unitId}: reviewCalls=${d.reviewCalls ?? "null"} subagentCalls=${d.subagentCalls ?? "null"}${d.reason ? ` (${d.reason})` : ""}`,
     );
   }
   const unverified = report.units.flatMap((u) => u.unverifiedAssertions.map((a) => `${u.unitId} ${a}`));
@@ -655,6 +695,7 @@ export function buildReport(args: ReportArgs): ReportResult {
         friction: ZERO_FRICTION,
         closureBytes: manifest.variants.find((v) => v.id === variant)?.closureBytes ?? null,
         protectedRisk: isProtectedRiskCase(coverage),
+        delegation: { reviewCalls: null, subagentCalls: null, reason: NO_TURNS_CALLS_REASON },
       };
       bounded.unitsContextUnknown += 1;
     } else {

@@ -21,6 +21,18 @@ export type UsageBasis = (typeof USAGE_BASES)[number];
 export const CHILD_USAGE_REASON =
   "usage events carry no parent/child attribution; child cost cannot be separated from the observed totals";
 
+/**
+ * The one published review/sub-agent call limitation for hosts whose event
+ * stream shape has not been verified. Counts stay `null`; generic tool
+ * invocations are never reclassified as agent calls.
+ */
+export const AGENT_CALLS_REASON =
+  "the event stream exposes no verified sub-agent invocation shape for host";
+
+export function agentCallsReason(host: string | null): string {
+  return `${AGENT_CALLS_REASON} ${host ?? "<unknown>"}; review and sub-agent calls are not inferred from generic invocations`;
+}
+
 export type TokenTotals = Readonly<{
   inputTokens: number;
   cachedInputTokens: number;
