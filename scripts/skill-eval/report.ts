@@ -17,7 +17,7 @@
  * assertion failures only, 2 infrastructure / unverified / pending.
  */
 import { join, resolve } from "node:path";
-import { deriveDisposableRepoRoot, disposableRootContainmentErrors, evaluationShapeErrors, MANIFEST_SCHEMA_VERSION, sha256Hex, type EvalManifest, type ToolSchemaMeasurement } from "./manifest.ts";
+import { deriveDisposableRepoRoot, disposableRootContainmentErrors, evaluationShapeErrors, MANIFEST_SCHEMA_VERSION, sha256Hex, type EvalManifest, type PreparedManifestCase, type ToolSchemaMeasurement } from "./manifest.ts";
 import {
   exitForGrades,
   manifestIntegrityErrors,
@@ -27,19 +27,26 @@ import {
   selectCases,
   type RunnerIo,
   type SchedulerState,
+  type TurnRecord,
   type UnitGrade,
   type UnitRecord,
 } from "./runner.ts";
 import {
+  BOUNDARY_VIOLATIONS_REASON,
   CAPPED_UNITS_REASON,
   CHILD_USAGE_REASON,
+  NO_RESULT_BYTES_REASON,
   SKIPPED_VERIFIED_UNITS_REASON,
+  TRUNCATED_CALLS_REASON,
   agentCallsReason,
   capFrequency,
   isProtectedRiskCase,
+  parseToolBoundary,
   p75,
   type FrictionObservations,
   type TokenTotals,
+  type ToolAdmissionObservations,
+  type ToolBoundary,
   type UsageBasis,
 } from "./metrics.ts";
 
@@ -61,7 +68,7 @@ export interface ReportTurnRow {
   usageBasis: UsageBasis;
   usageReason: string | null;
   readEvidence: string;
-  invocations: { counted: number; failed: number; unknownOutcome: number; unknownIdentity: number; readShaped: number; bundled: number; bundleUnknown: number; unrecognized: number; conflictingOutcome: number };
+  invocations: { counted: number; failed: number; unknownOutcome: number; unknownIdentity: number; readShaped: number; bundled: number; bundleUnknown: number; unrecognized: number; conflictingOutcome: number; succeededInvocations: number };
   resolutionContext: "warm" | "cold" | null;
 }
 
@@ -158,6 +165,7 @@ export interface EvalReport {
     reasons: { cappedUnits: string | null; prematureStops: string | null; resume: string | null };
   };
   friction: FrictionObservations;
+  toolAdmission: ToolAdmissionObservations;
   closureBytes: { byVariant: Record<string, number> };
   toolSchemaBytes: ToolSchemaMeasurement | null;
   latencyP75Ms: number | null;
@@ -358,7 +366,10 @@ function unitRow(unit: UnitRecord, grade: UnitGrade | "pending", manifest: EvalM
     usageBasis: t.metrics.usageBasis,
     usageReason: t.metrics.usage.reason,
     readEvidence: t.metrics.readEvidence,
-    invocations: t.metrics.invocations,
+    invocations: {
+      ...t.metrics.invocations,
+      succeededInvocations: t.metrics.invocations.counted - t.metrics.invocations.failed - t.metrics.invocations.unknownOutcome,
+    },
     resolutionContext: t.metrics.resolutionContext,
   }));
   const failed = unit.grading?.assertions.filter((a) => a.grade === "fail").map((a) => `${a.assertionId}(${a.kind})`) ?? [];
@@ -388,6 +399,10 @@ function unitRow(unit: UnitRecord, grade: UnitGrade | "pending", manifest: EvalM
     protectedRisk: isProtectedRiskCase(coverage),
     delegation: unitDelegation(ordered),
   };
+}
+
+function caseToolBoundary(caseRecord: PreparedManifestCase | undefined): ToolBoundary | null {
+  return parseToolBoundary(caseRecord?.toolBoundary);
 }
 
 function toolSchemaLine(measurement: ToolSchemaMeasurement | null): string {
@@ -472,6 +487,10 @@ function toMarkdown(report: EvalReport): string {
   );
   lines.push(
     `- friction proxies: refusal=${report.friction.refusalProxy} retry=${report.friction.retryProxy} repeated-read=${report.friction.repeatedReadProxy} unknown-outcome=${report.friction.unknownOutcome}`,
+  );
+  const admission = report.toolAdmission;
+  lines.push(
+    `- tool admission: selection-errors=${admission.selectionErrors} repeated-calls=${admission.repeatedCalls} result-bytes=${admission.resultBytes === null ? `null (${admission.reasons.resultBytes ?? "reason not recorded"})` : `max=${admission.resultBytes.max} total=${admission.resultBytes.total}`} truncated-calls=${admission.truncatedCalls === null ? `null (${admission.reasons.truncatedCalls ?? "reason not recorded"})` : admission.truncatedCalls} boundary-violations=${admission.boundaryViolations === null ? `null (${admission.reasons.boundaryViolations ?? "reason not recorded"})` : admission.boundaryViolations}`,
   );
   lines.push(
     `- closure bytes by variant: ${Object.entries(report.closureBytes.byVariant).map(([variant, bytes]) => `${variant}=${bytes}`).join(" ")}`,
@@ -604,6 +623,18 @@ export function buildReport(args: ReportArgs): ReportResult {
         },
       },
       friction: ZERO_FRICTION,
+      toolAdmission: {
+        selectionErrors: 0,
+        repeatedCalls: 0,
+        resultBytes: null,
+        truncatedCalls: null,
+        boundaryViolations: null,
+        reasons: {
+          resultBytes: errors[0] ?? "report failed before aggregation",
+          truncatedCalls: TRUNCATED_CALLS_REASON,
+          boundaryViolations: BOUNDARY_VIOLATIONS_REASON,
+        },
+      },
       closureBytes: { byVariant: {} },
       toolSchemaBytes: null,
       latencyP75Ms: null,
@@ -699,6 +730,15 @@ export function buildReport(args: ReportArgs): ReportResult {
   const prematureStops: { unitId: string; reason: string }[] = [];
   const resume = { attempted: 0, succeeded: 0 };
   let frictionTotals: FrictionObservations = ZERO_FRICTION;
+  let selectionErrorsTotal = 0;
+  let repeatedCallsTotal = 0;
+  let resultMax = 0;
+  let resultTotal = 0;
+  let resultObserved = false;
+  let truncatedTotal = 0;
+  let truncatedObserved = false;
+  let boundaryViolationsTotal = 0;
+  let boundaryReady = requested.length > 0;
   let unitsWithCompleteUsage = 0;
   const usageSum = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 };
   const latencySamples: number[] = [];
@@ -724,6 +764,8 @@ export function buildReport(args: ReportArgs): ReportResult {
     const grade: UnitGrade | "pending" = unit?.grade ?? "pending";
     grades[grade] += 1;
     const [, variant] = unitId.split("/");
+    const boundaryCase = manifest.cases.find((c) => c.id === (unit?.caseId ?? unitId.split("/")[0]));
+    if (caseToolBoundary(boundaryCase) === null) boundaryReady = false;
     let row: ReportUnitRow;
     if (!unit) {
       const caseId = unitId.split("/")[0]!;
@@ -753,14 +795,28 @@ export function buildReport(args: ReportArgs): ReportResult {
       if (manifestCase?.boundedResolution?.context === "warm") bounded.unitsDeclaredWarm += 1;
       else if (manifestCase?.boundedResolution?.context === "cold") bounded.unitsDeclaredCold += 1;
       else bounded.unitsUndeclared += 1;
+      for (const t of Object.values(unit.turns)) {
+        if (t.metrics.invocations === undefined) {
+          return fail([`unit ${unitId} turn ${t.turn} carries no invocation accounting: this scheduler state predates the invocation metrics and cannot be upgraded in place (a same-directory rerun reuses completed units); prepare a fresh eval run directory, run the eval there, and report that run's manifest`]);
+        }
+      }
       row = unitRow(unit, grade, manifest);
       for (const a of unit.grading?.assertions ?? []) assertions[a.grade] += 1;
       let unitHasUsage = false;
       let unitUnknownIdentity = false;
       for (const t of Object.values(unit.turns)) {
-        if (t.metrics.invocations === undefined) {
-          return fail([`unit ${unitId} turn ${t.turn} carries no invocation accounting: this scheduler state predates the invocation metrics and cannot be upgraded in place (a same-directory rerun reuses completed units); prepare a fresh eval run directory, run the eval there, and report that run's manifest`]);
+        selectionErrorsTotal += t.metrics.toolAdmission.selectionErrors;
+        repeatedCallsTotal += t.metrics.toolAdmission.repeatedCalls;
+        if (t.metrics.toolAdmission.resultBytes !== null) {
+          resultObserved = true;
+          resultMax = Math.max(resultMax, t.metrics.toolAdmission.resultBytes.max);
+          resultTotal += t.metrics.toolAdmission.resultBytes.total;
         }
+        if (t.metrics.toolAdmission.truncatedCalls !== null) {
+          truncatedObserved = true;
+          truncatedTotal += t.metrics.toolAdmission.truncatedCalls;
+        }
+        boundaryViolationsTotal += t.metrics.toolAdmission.boundaryViolations ?? 0;
         totalMs += t.metrics.elapsedMs;
         elapsedTurns += 1;
         basisCounts[t.metrics.usageBasis] += 1;
@@ -891,6 +947,18 @@ export function buildReport(args: ReportArgs): ReportResult {
       },
     },
     friction: frictionTotals,
+    toolAdmission: {
+      selectionErrors: selectionErrorsTotal,
+      repeatedCalls: repeatedCallsTotal,
+      resultBytes: resultObserved ? { max: resultMax, total: resultTotal } : null,
+      truncatedCalls: truncatedObserved ? truncatedTotal : null,
+      boundaryViolations: boundaryReady ? boundaryViolationsTotal : null,
+      reasons: {
+        resultBytes: resultObserved ? null : NO_RESULT_BYTES_REASON,
+        truncatedCalls: truncatedObserved ? null : TRUNCATED_CALLS_REASON,
+        boundaryViolations: boundaryReady ? null : BOUNDARY_VIOLATIONS_REASON,
+      },
+    },
     closureBytes: { byVariant: Object.fromEntries(manifest.variants.map((v) => [v.id, v.closureBytes])) },
     toolSchemaBytes: manifest.toolSchemaBytes ?? null,
     latencyP75Ms: p75(latencySamples),

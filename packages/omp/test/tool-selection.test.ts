@@ -2,14 +2,20 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
-type Intent = "create-bind";
+type Intent = "create-bind" | "bind-plan-execution" | "clear-execution-binding" | "validate-review-report";
 
 const TASKS: readonly Readonly<{ id: string; intent: Intent }>[] = [
   { id: "coordinator-bind", intent: "create-bind" },
+  { id: "dsh-plan-bind", intent: "bind-plan-execution" },
+  { id: "dsh-execution-clear", intent: "clear-execution-binding" },
+  { id: "dsh-audit-validate", intent: "validate-review-report" },
 ];
 
 const RECEIPTS: Readonly<Record<string, string>> = {
   mstar_coordinator: "bound this session to the workflow under ACTIVE DB authority",
+  mstar_plan_bind: "bound the engine row and wrote the dsh-local executionBinding slot and adoption receipt",
+  mstar_execution_clear: "cleared the calling session's own executionBinding slot",
+  mstar_audit_validate: "validated one review report file with bounded, paginated result rows",
 };
 
 function liveRecords(): readonly Readonly<{ id: string; routingIntents: readonly string[] }>[] {

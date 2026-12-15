@@ -20,7 +20,7 @@ export type ScriptedMcpAction =
 export const MCP_GUESS_PATH_ACTIONS = [
   { method: "tools/call", name: "mstar_schem" },
   { method: "tools/list" },
-  { method: "tools/call", name: "mstar_schema", arguments: { type: "CaptureInput" } },
+  { method: "tools/call", name: "mstar_schema", arguments: { action: "schema", family: "issue" } },
 ] as const satisfies readonly ScriptedMcpAction[];
 
 export interface McpClientLaunchOptions {
@@ -41,6 +41,7 @@ export interface McpExchangeOutcome {
   method: string;
   name: string;
   status: "succeeded" | "failed" | "interrupted";
+  arguments?: Record<string, unknown>;
   errorCode?: number;
   errorMessage?: string;
 }
@@ -99,8 +100,9 @@ export function classifyMcpResponse(input: {
       return invalid("tools/call isError must be boolean");
     }
     if (name === "mstar_schema" && !content.some((item) => isObjectRecord(item)
-      && item.type === "text" && typeof item.text === "string" && item.text.includes("CaptureInput"))) {
-      return invalid("mstar_schema tools/call result must include the requested CaptureInput schema text");
+      && item.type === "text" && typeof item.text === "string"
+      && item.text.includes("\"kind\":\"family\"") && item.text.includes("CaptureInput"))) {
+      return invalid("mstar_schema tools/call result must include the folded family descriptor naming CaptureInput");
     }
     if (result.isError === true) {
       return { ...base, status: "failed", errorMessage: "MCP tools/call result set isError" };
@@ -189,11 +191,13 @@ function nativeMcpEvent(
   status: string,
   exitCode?: number,
   reason?: string,
+  argumentsValue?: Record<string, unknown>,
 ): Record<string, unknown> {
   const eventIdentity = identity === null ? {} : { id: identity };
   const item: Record<string, unknown> = {
     type: "command_execution",
     ...eventIdentity,
+    ...(argumentsValue === undefined ? {} : { arguments: argumentsValue }),
     command: ["mcp", method, name],
     mcp_tool_call: { ...eventIdentity, method, name, status, ...(exitCode === undefined ? {} : { exit_code: exitCode }) },
     status,
@@ -203,13 +207,18 @@ function nativeMcpEvent(
   return { type: eventType, ...eventIdentity, item };
 }
 
-export function mapMcpInvocationStartedEvent(method: string, name: string, identity: string | null): Record<string, unknown> {
-  return nativeMcpEvent("item.started", method, name, identity, "pending");
+export function mapMcpInvocationStartedEvent(
+  method: string,
+  name: string,
+  identity: string | null,
+  argumentsValue?: Record<string, unknown>,
+): Record<string, unknown> {
+  return nativeMcpEvent("item.started", method, name, identity, "pending", undefined, undefined, argumentsValue);
 }
 
 export function mapMcpExchangeEvent(outcome: McpExchangeOutcome): Record<string, unknown> {
   if (outcome.status === "interrupted") {
-    return nativeMcpEvent("item.completed", outcome.method, outcome.name, outcome.identity, "unknown", undefined, outcome.errorMessage);
+    return nativeMcpEvent("item.completed", outcome.method, outcome.name, outcome.identity, "unknown", undefined, outcome.errorMessage, outcome.arguments);
   }
   const succeeded = outcome.status === "succeeded";
   return nativeMcpEvent(
@@ -220,11 +229,12 @@ export function mapMcpExchangeEvent(outcome: McpExchangeOutcome): Record<string,
     succeeded ? "completed" : "failed",
     succeeded ? 0 : 1,
     outcome.errorMessage,
+    outcome.arguments,
   );
 }
 
 export function mapMcpInterruptedEvent(outcome: McpExchangeOutcome, reason: string): Record<string, unknown> {
-  return nativeMcpEvent("item.completed", outcome.method, outcome.name, outcome.identity, "unknown", undefined, reason);
+  return nativeMcpEvent("item.completed", outcome.method, outcome.name, outcome.identity, "unknown", undefined, reason, outcome.arguments);
 }
 
 /**
@@ -294,12 +304,13 @@ export function createMcpClientLaunch(options: McpClientLaunchOptions): SpawnFn 
       name: string,
       ticket: McpRpcRequest,
       expectedToolName?: string,
+      argumentsValue?: Record<string, unknown>,
     ) => {
       const identity = `mcp-${ticket.id}`;
-      eventRecords.push(mapMcpInvocationStartedEvent(method, name, identity));
+      eventRecords.push(mapMcpInvocationStartedEvent(method, name, identity, argumentsValue));
       try {
         const response = await ticket.response;
-        const outcome = classifyMcpResponse({
+        const classification = classifyMcpResponse({
           identity,
           method,
           name,
@@ -307,11 +318,21 @@ export function createMcpClientLaunch(options: McpClientLaunchOptions): SpawnFn 
           response,
           expectedToolName,
         });
+        const outcome: McpExchangeOutcome = argumentsValue === undefined
+          ? classification
+          : { ...classification, arguments: argumentsValue };
         exchanges.push(outcome);
         eventRecords.push(mapMcpExchangeEvent(outcome));
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
-        const interrupted: McpExchangeOutcome = { identity, method, name, status: "interrupted", errorMessage: reason };
+        const interrupted: McpExchangeOutcome = {
+          identity,
+          method,
+          name,
+          status: "interrupted",
+          ...(argumentsValue === undefined ? {} : { arguments: argumentsValue }),
+          errorMessage: reason,
+        };
         exchanges.push(interrupted);
         eventRecords.push(mapMcpInterruptedEvent(interrupted, reason));
         throw error;
@@ -362,7 +383,13 @@ export function createMcpClientLaunch(options: McpClientLaunchOptions): SpawnFn 
             }
           }
         }
-        await recordCall(action.method, name, ticket, expectedToolName);
+        await recordCall(
+          action.method,
+          name,
+          ticket,
+          expectedToolName,
+          action.method === "tools/call" ? action.arguments ?? {} : undefined,
+        );
       }
     } catch (error) {
       failure = error instanceof Error ? error.message : String(error);

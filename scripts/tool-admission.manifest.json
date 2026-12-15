@@ -21,6 +21,64 @@
         "packages/omp/test/coordinator-identity.test.ts",
         "packages/omp/test/coordinator-extension.test.ts"
       ]
+    },
+    {
+      "id": "mstar_plan_bind",
+      "primaryInterface": "plan.bind",
+      "distinction": "writes the dsh plugin-local `executionBinding` slot and in-process adoption receipt that the MCP `mstar_plan` bind cannot reach",
+      "complements": "the folded `mstar_plan` MCP family action `bind`, which binds the engine coordinator row only",
+      "specialization": "boundary",
+      "justification": "Only the dsh host process can write its plugin-local `executionBinding` slot and in-process adoption receipt, and it derives the session id from `exec.agent.id` before admission. The MCP `mstar_plan` bind reaches the engine row only, and a generic command would have to accept a caller-declared identity.",
+      "protectedControls": [
+        "host-proven identity from `exec.agent.id`; a model-supplied `sessionId` is stripped before admission",
+        "known leaf seat is refused fail-closed before admission",
+        "a refused bind never rewrites the dsh-local executionBinding slot or adoption receipt"
+      ],
+      "routingIntents": [
+        "bind-plan-execution"
+      ],
+      "owner": "packages/dsh/src/gates/native-commands.ts",
+      "evidence": [
+        "packages/dsh/tests/native-commands.spec.ts"
+      ]
+    },
+    {
+      "id": "mstar_execution_clear",
+      "primaryInterface": "execution.clear",
+      "complements": "the folded `mstar_plan` MCP family; no shared `execution.clear` command exists",
+      "specialization": "boundary",
+      "justification": "Only the dsh host process holds the plugin-local `executionBinding` slot and the session identity `exec.agent.id`; clearing that slot without accepting a caller-declared identity or touching the user's workflow selection cannot be served by a generic command.",
+      "protectedControls": [
+        "identity comes from `exec.agent.id`; the parameter face is empty so identity is never model-choosable",
+        "known leaf seat is refused fail-closed before any store read",
+        "clears only the calling session's own executionBinding slot; user workflow selection and exclusion floor are preserved"
+      ],
+      "routingIntents": [
+        "clear-execution-binding"
+      ],
+      "owner": "packages/dsh/src/gates/native-commands.ts",
+      "evidence": [
+        "packages/dsh/tests/native-commands.spec.ts"
+      ]
+    },
+    {
+      "id": "mstar_audit_validate",
+      "primaryInterface": "audit.report-validate",
+      "complements": "the `mstar_audit` MCP family, which publishes no report validator",
+      "specialization": "pending-retirement",
+      "justification": "Tracked capability gap pending migration: the MCP surface publishes no validator for an existing review report today, so this dsh native tool remains recorded only until the shared command route lands. No boundary, protocol or measurement rationale is claimed.",
+      "protectedControls": [],
+      "retirement": {
+        "followUp": "I-001516",
+        "target": "the shared `mstar audit validate` command route (CLI command and folded `mstar_audit` MCP family)"
+      },
+      "routingIntents": [
+        "validate-review-report"
+      ],
+      "owner": "packages/dsh/src/gates/native-commands.ts",
+      "evidence": [
+        "packages/dsh/tests/misc-seams.spec.ts"
+      ]
     }
   ]
 }

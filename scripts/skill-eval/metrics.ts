@@ -221,6 +221,148 @@ export function deriveFriction(
   return { refusalProxy, retryProxy, repeatedReadProxy, unknownOutcome };
 }
 
+export const TRUNCATED_CALLS_REASON = "the event stream carries no explicit truncation marker";
+export const BOUNDARY_VIOLATIONS_REASON = "the case declares no tool boundary";
+export const NO_RESULT_BYTES_REASON = "no invocation call record bytes were observed";
+
+export interface ToolBoundary {
+  allowedTools?: readonly string[];
+  forbiddenTools?: readonly string[];
+}
+
+export interface ToolAdmissionCall {
+  itemType: string;
+  outcome: "failed" | "succeeded" | "unknown";
+  commandText: string | null;
+  arguments?: Record<string, unknown> | null;
+  structuredRefusal?: boolean;
+  errorText?: string | null;
+  toolName?: string | null;
+  resultBytes?: number;
+  truncated?: boolean;
+  truncationObservable?: boolean;
+}
+
+export interface ToolAdmissionObservations {
+  selectionErrors: number;
+  repeatedCalls: number;
+  resultBytes: { max: number; total: number } | null;
+  truncatedCalls: number | null;
+  boundaryViolations: number | null;
+  reasons: { resultBytes: string | null; truncatedCalls: string | null; boundaryViolations: string | null };
+}
+
+export function parseToolBoundary(value: unknown): ToolBoundary | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const readList = (key: string): readonly string[] | undefined | null => {
+    if (!(key in record)) return undefined;
+    const raw = record[key];
+    if (!Array.isArray(raw) || !raw.every((entry): entry is string => typeof entry === "string" && entry !== "")) return null;
+    return raw;
+  };
+  const allowedTools = readList("allowedTools");
+  const forbiddenTools = readList("forbiddenTools");
+  if (allowedTools === null || forbiddenTools === null) return null;
+  if (allowedTools === undefined && forbiddenTools === undefined) return null;
+  return { ...(allowedTools === undefined ? {} : { allowedTools }), ...(forbiddenTools === undefined ? {} : { forbiddenTools }) };
+}
+
+const TOOL_SURFACE_ERROR_RE = /(?:-32602\b|\bTool\s+\S+\s+not found\b|\bunknown action\b|\binvalid params\b)/i;
+
+function stableJson(value: unknown): string {
+  if (value === null || value === undefined) return "null";
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const keys = Object.keys(record).filter((key) => record[key] !== undefined).sort();
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+/**
+ * Tool-admission observations over invocation calls. A selection error is a
+ * failed call whose server error payload names an unknown tool, action or
+ * invalid params; a structured harness refusal takes precedence and is never
+ * also counted here. Repeated calls are repeated successful non-read calls,
+ * excluding a retry that consumes an observed failure; call identity keys on
+ * the whitespace-normalized command plus canonical observed arguments when
+ * present. Boundary violations require a declared case boundary; undeclared or
+ * unobservable values stay null with a reason.
+ * see docs/specs/tooling/skill-eval-measurement.md
+ */
+export function deriveToolAdmission(
+  calls: readonly ToolAdmissionCall[],
+  boundary: ToolBoundary | null = null,
+  priorCalls: readonly ToolAdmissionCall[] = [],
+): ToolAdmissionObservations {
+  let selectionErrors = 0;
+  let repeatedCalls = 0;
+  let boundaryViolations = 0;
+  let resultMax = 0;
+  let resultTotal = 0;
+  let resultsObserved = false;
+  let truncationObservable = false;
+  let truncatedCalls = 0;
+  const failedCommands = new Set<string>();
+  const successCounts = new Map<string, number>();
+  const observe = (call: ToolAdmissionCall): { repeated: boolean } => {
+    const command = call.commandText === null ? null : call.commandText.trim().replace(/\s+/g, " ");
+    if (command === null) return { repeated: false };
+    const identity = call.arguments === null || call.arguments === undefined
+      ? command
+      : `${command}\u0000${stableJson(call.arguments)}`;
+    const retried = failedCommands.delete(identity);
+    if (call.outcome === "failed") failedCommands.add(identity);
+    const readShaped = /read/i.test(call.itemType) || READ_EXECUTABLES[executableOf(command)] === true;
+    if (call.outcome !== "succeeded") {
+      successCounts.delete(identity);
+      return { repeated: false };
+    }
+    if (readShaped) return { repeated: false };
+    if (retried) {
+      successCounts.set(identity, 1);
+      return { repeated: false };
+    }
+    const count = (successCounts.get(identity) ?? 0) + 1;
+    successCounts.set(identity, count);
+    return { repeated: count >= 2 };
+  };
+  for (const call of priorCalls) observe(call);
+  for (const call of calls) {
+    if (call.outcome === "failed" && call.structuredRefusal !== true
+      && typeof call.errorText === "string" && TOOL_SURFACE_ERROR_RE.test(call.errorText)) {
+      selectionErrors += 1;
+    }
+    if (observe(call).repeated) repeatedCalls += 1;
+    if (typeof call.resultBytes === "number" && Number.isFinite(call.resultBytes) && call.resultBytes >= 0) {
+      resultsObserved = true;
+      resultMax = Math.max(resultMax, call.resultBytes);
+      resultTotal += call.resultBytes;
+    }
+    if (call.truncationObservable === true) truncationObservable = true;
+    if (call.truncated === true) truncatedCalls += 1;
+    if (boundary !== null && typeof call.toolName === "string" && call.toolName !== "") {
+      const forbiddenHit = boundary.forbiddenTools?.includes(call.toolName) === true;
+      const outsideAllowed = boundary.allowedTools !== undefined && !boundary.allowedTools.includes(call.toolName);
+      if (forbiddenHit || outsideAllowed) boundaryViolations += 1;
+    }
+  }
+  return {
+    selectionErrors,
+    repeatedCalls,
+    resultBytes: resultsObserved ? { max: resultMax, total: resultTotal } : null,
+    truncatedCalls: truncationObservable ? truncatedCalls : null,
+    boundaryViolations: boundary === null ? null : boundaryViolations,
+    reasons: {
+      resultBytes: resultsObserved ? null : NO_RESULT_BYTES_REASON,
+      truncatedCalls: truncationObservable ? null : TRUNCATED_CALLS_REASON,
+      boundaryViolations: boundary === null ? BOUNDARY_VIOLATIONS_REASON : null,
+    },
+  };
+}
+
 /** Nearest-rank 75th percentile; null for an empty sample. */
 export function p75(values: readonly number[]): number | null {
   if (values.length === 0) return null;

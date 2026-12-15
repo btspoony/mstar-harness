@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   REFUSAL_CODES,
   createPathExists,
   discoverToolRegistrations,
+  pendingRetirementNotices,
   readAdmissionManifest,
   scanToolRegistrations,
   validateAdmission,
@@ -135,6 +136,63 @@ describe("validateAdmission", () => {
       const findings = validateAdmission([{ ...BASE, routingIntents }], [BASE.id], EXISTS);
       expect(codes(findings)).toContain(REFUSAL_CODES.recordShape);
     }
+  });
+
+  test("accepts a pending-retirement record with retirement fields and no protected controls", () => {
+    const record = {
+      ...BASE,
+      specialization: "pending-retirement",
+      justification: "capability gap pending migration to a shared command",
+      protectedControls: [],
+      retirement: { followUp: "ISSUE-1092", target: "shared audit validate command" },
+    };
+    expect(validateAdmission([record], [BASE.id], EXISTS)).toEqual([]);
+  });
+
+  test("rejects a pending-retirement record without both retirement fields", () => {
+    const base = {
+      ...BASE,
+      specialization: "pending-retirement",
+      justification: "capability gap pending migration to a shared command",
+      protectedControls: [],
+    };
+    for (const record of [
+      base,
+      { ...base, retirement: { followUp: "ISSUE-1092" } },
+      { ...base, retirement: { target: "shared audit validate command" } },
+      { ...base, retirement: { followUp: " ", target: "shared audit validate command" } },
+      { ...base, retirement: { followUp: "ISSUE-1092", target: "" } },
+      { ...base, retirement: "ISSUE-1092" },
+    ]) {
+      const findings = validateAdmission([record], [BASE.id], EXISTS);
+      expect(codes(findings)).toEqual([REFUSAL_CODES.retirementMissing]);
+    }
+  });
+
+  test("still requires a justification on a pending-retirement record", () => {
+    const record = {
+      ...BASE,
+      specialization: "pending-retirement",
+      justification: "",
+      protectedControls: [],
+      retirement: { followUp: "ISSUE-1092", target: "shared audit validate command" },
+    };
+    const findings = validateAdmission([record], [BASE.id], EXISTS);
+    expect(codes(findings)).toContain(REFUSAL_CODES.missingJustification);
+  });
+
+  test("reports pending-retirement disclosures for lint output", () => {
+    expect(
+      pendingRetirementNotices([
+        BASE,
+        {
+          ...BASE,
+          id: "mstar_gap",
+          specialization: "pending-retirement",
+          retirement: { followUp: "ISSUE-1092", target: "shared audit validate command" },
+        },
+      ]),
+    ).toEqual(["pending-retirement: mstar_gap → ISSUE-1092"]);
   });
 });
 
@@ -421,18 +479,164 @@ describe("scanToolRegistrations", () => {
     ]);
     expect(codes(scan.findings)).toContain(REFUSAL_CODES.duplicateRegistration);
   });
+
+  test("discovers dsh defineTool registrations and reports missing or duplicate records", () => {
+    const scan = scanToolRegistrations([
+      {
+        file: "packages/dsh/src/gates/tools.ts",
+        text:
+          "function nativeCommandTool() {\n"
+          + "  return defineTool({ name: 'mstar_plan_bind', description: 'x' });\n"
+          + "}\n"
+          + 'const clear = () => defineTool({ name: "mstar_execution_clear" });',
+      },
+    ]);
+    expect(scan.ids).toEqual(["mstar_plan_bind", "mstar_execution_clear"]);
+    expect(scan.findings).toEqual([]);
+
+    const missing = validateAdmission([], scan.ids, EXISTS);
+    expect(codes(missing)).toEqual([REFUSAL_CODES.missingRecord, REFUSAL_CODES.missingRecord]);
+    expect(missing.map((entry) => entry.subject)).toEqual(["mstar_plan_bind", "mstar_execution_clear"]);
+
+    const record: ToolAdmissionRecord = {
+      ...BASE,
+      id: "mstar_plan_bind",
+      primaryInterface: "plan.bind",
+      owner: "packages/dsh/src/gates/tools.ts",
+      evidence: ["packages/dsh/tests/native-commands.spec.ts"],
+    };
+    const records = [
+      record,
+      {
+        ...record,
+        id: "mstar_execution_clear",
+        primaryInterface: "execution.clear",
+      },
+    ];
+    expect(validateAdmission(records, scan.ids, EXISTS)).toEqual([]);
+    expect(codes(validateAdmission([record, { ...record }], scan.ids, EXISTS))).toContain(
+      REFUSAL_CODES.duplicateRecord,
+    );
+  });
+
+  test("refuses dynamic or non-literal defineTool names", () => {
+    for (const text of [
+      'const NAME = "mstar_dynamic";\ndefineTool({ name: NAME });',
+      "defineTool({ name: `mstar_template` });",
+      'defineTool({ name: condition ? "mstar_a" : "mstar_b" });',
+      'defineTool({ label: "x", name: "mstar_late" });',
+      'const descriptor = { name: "mstar_shared" };\ndefineTool(descriptor);',
+    ]) {
+      const scan = scanToolRegistrations([{ file: "packages/dsh/src/dynamic.ts", text }]);
+      expect(scan.ids).toEqual([]);
+      expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
+    }
+  });
+
+  test("treats same-file defineTool fallback descriptors as one tool id", () => {
+    const scan = scanToolRegistrations([
+      {
+        file: "packages/dsh/src/tools.ts",
+        text:
+          "const primary = defineTool({ name: 'mstar_plan_bind' });\n"
+          + "const fallback = defineTool({ name: 'mstar_plan_bind', description: 'refusal' });",
+      },
+    ]);
+    expect(scan.ids).toEqual(["mstar_plan_bind"]);
+    expect(scan.findings).toEqual([]);
+  });
+
+  test("refuses a defineTool id declared in two different modules", () => {
+    const scan = scanToolRegistrations([
+      { file: "packages/dsh/src/a.ts", text: "defineTool({ name: 'mstar_duplicate' });" },
+      { file: "packages/dsh/src/b.ts", text: "defineTool({ name: 'mstar_duplicate' });" },
+    ]);
+    expect(scan.ids).toEqual(["mstar_duplicate", "mstar_duplicate"]);
+    expect(codes(scan.findings)).toContain(REFUSAL_CODES.duplicateRegistration);
+  });
+
+  test("ignores defineTool text in comments, strings, regexes and template prose", () => {
+    const scan = scanToolRegistrations([
+      {
+        file: "packages/dsh/src/ghost.ts",
+        text:
+          "// defineTool({ name: 'comment_ghost' });\n"
+          + 'const note = "defineTool({ name: \\"string_ghost\\" });";\n'
+          + "const pattern = /defineTool\\(/;\n"
+          + "const prose = `defineTool({ name: 'template_ghost' });`;",
+      },
+    ]);
+    expect(scan.ids).toEqual([]);
+    expect(scan.findings).toEqual([]);
+  });
 });
 
 describe("canonical inventory", () => {
-  test("the shipped manifest validates against the live omp registrations", () => {
+  test("the shipped manifest validates against the live omp and dsh registrations", () => {
     const root = resolve(import.meta.dir, "..");
     const manifest = readAdmissionManifest(resolve(import.meta.dir, "tool-admission.manifest.json"));
-    const discovered = discoverToolRegistrations(resolve(root, "packages/omp/src"), root);
+    const discovered = discoverToolRegistrations(
+      [resolve(root, "packages/omp/src"), resolve(root, "packages/dsh/src")],
+      root,
+    );
 
     expect(manifest.findings).toEqual([]);
     expect(discovered.findings).toEqual([]);
     expect(discovered.ids.length).toBeGreaterThan(0);
     expect(validateAdmission(manifest.records, discovered.ids, createPathExists(root))).toEqual([]);
+  });
+
+  test("discovers the live dsh defineTool registrations", () => {
+    const root = resolve(import.meta.dir, "..");
+    const discovered = discoverToolRegistrations(resolve(root, "packages/dsh/src"), root);
+
+    expect(discovered.findings).toEqual([]);
+    expect(discovered.ids).toEqual(["mstar_plan_bind", "mstar_execution_clear", "mstar_audit_validate"]);
+  });
+
+  test("resolves dsh owner and evidence realpaths inside the repository", () => {
+    const root = resolve(import.meta.dir, "..");
+    const pathExists = createPathExists(root);
+    const record: ToolAdmissionRecord = {
+      ...BASE,
+      id: "mstar_audit_validate",
+      owner: "packages/dsh/src/gates/native-commands.ts",
+      evidence: ["packages/dsh/tests/misc-seams.spec.ts"],
+    };
+    expect(validateAdmission([record], [record.id], pathExists)).toEqual([]);
+
+    const outside = validateAdmission(
+      [{ ...record, evidence: ["packages/dsh/tests"] }],
+      [record.id],
+      pathExists,
+    );
+    expect(codes(outside)).toContain(REFUSAL_CODES.recordShape);
+    expect(outside[0]?.message).toContain("packages/dsh/tests");
+  });
+
+  test("rejects a dsh owner symlink whose realpath leaves the repository", () => {
+    const root = mkdtempSync(join(tmpdir(), "tool-admission-dsh-root-"));
+    const outside = mkdtempSync(join(tmpdir(), "tool-admission-dsh-outside-"));
+    try {
+      mkdirSync(join(root, "packages/dsh/src/gates"), { recursive: true });
+      writeFileSync(join(outside, "native-commands.ts"), "");
+      symlinkSync(
+        join(outside, "native-commands.ts"),
+        join(root, "packages/dsh/src/gates/native-commands.ts"),
+      );
+
+      const pathExists = createPathExists(root);
+      expect(pathExists("packages/dsh/src/gates/native-commands.ts")).toBe(false);
+      const findings = validateAdmission(
+        [{ ...BASE, owner: "packages/dsh/src/gates/native-commands.ts" }],
+        [BASE.id],
+        pathExists,
+      );
+      expect(codes(findings)).toContain(REFUSAL_CODES.recordShape);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   test("resolves evidence only to regular files inside the repository", () => {

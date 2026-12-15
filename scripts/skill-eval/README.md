@@ -107,7 +107,7 @@ generic tool invocations are never reclassified as agent calls.
   zero is never fabricated.
 - `usage.child` / `childTokens` stays `null` with its existing parent/child
   attribution reason; call counts do not infer child token cost.
-- The runner schema is now version 5. Earlier scheduler state and reports are
+- The runner schema is now version 6. Earlier scheduler state and reports are
   refused with the version difference and the fresh-run recovery; no
   compatibility reader is provided.
 
@@ -124,8 +124,47 @@ generic tool invocations are never reclassified as agent calls.
   another one.
 - `repeatedReadProxy`: each re-issued read-shaped command after its first
   occurrence, including failed read attempts.
-- `unknownOutcome`: invocations whose outcome cannot be determined, counted
-  separately rather than treated as success or failure.
+ - `unknownOutcome`: invocations whose outcome cannot be determined, counted
+   separately rather than treated as success or failure.
+
+### Tool admission observations
+
+`report.json` publishes top-level `toolAdmission` derived from the same
+invocation call observations as the friction proxies:
+
+- `selectionErrors`: failed calls whose server error payload names a tool-surface
+  error (`-32602`, `Tool … not found`, `unknown action` or `invalid params`). A
+  scanner-observed `structuredRefusal` is a harness authorization refusal and
+  takes precedence: one call is counted in at most one of `refusalProxy` and
+  `selectionErrors`.
+- `repeatedCalls`: repeated successful non-read invocations of the same
+  whitespace-normalized command (`tool name + args`) plus canonical observed
+  arguments (stable sorted JSON; command text alone when the event carries no
+  arguments). Read-shaped repeats stay in `repeatedReadProxy`, and a success
+  that consumes an observed failure is a `retryProxy` retry, not a repeated
+  call.
+- `resultBytes`: `{ max, total }` UTF-8 byte lengths of the observed invocation
+  event records (the record's serialized line); `null` with
+  `reasons.resultBytes` when no call record bytes were observed. It is not a
+  measurement of the model-facing tool result payload.
+- `truncatedCalls`: count of calls whose event payload carries an explicit
+  truncation marker (`truncated: true` or an omitted-text marker such as
+  `(+N more … omitted)`). When the stream carries no explicit truncation marker
+  the value stays `null` with `reasons.truncatedCalls` rather than being
+  fabricated as zero.
+- `boundaryViolations`: calls targeting a tool outside a case's declared
+  `toolBoundary` (`allowedTools` / `forbiddenTools` on the case record). When
+  any requested case declares no boundary the aggregate stays `null` with
+  `reasons.boundaryViolations`; a tool boundary is the case's declaration, not
+  an inferred policy.
+- `invocations.succeededInvocations` on report turn rows is derived as
+  `counted - failed - unknownOutcome`; no separate success counter is stored.
+
+The metric logic is covered by synthetic event streams in the tests; no
+`cases.json` fixture is added for it. The scripted `bounded-res-mcp-guess-path`
+case is the observed verification point: after the corrected folded
+`mstar_schema` call, it records one selection error (`mstar_schem`) and one
+successful corrected call.
 
 ### Run limits (`timed_out`, `capped`, premature stops, resume)
 
@@ -255,7 +294,9 @@ A matching pair returns per-grade counts and deltas/ratios for token totals,
 success rate, protected-risk non-pass units, timeout outcomes (`caps`), cap
 frequency, premature stops, resume success, capped outcomes (`null` with a
 reason), the three compared friction proxies, review and sub-agent call counts,
-closure bytes, folded tool-schema bytes and successful-unit latency p75.
+tool admission (`selectionErrors`, `repeatedCalls`, `truncatedCalls`,
+`boundaryViolations`, `maxResultBytes`), closure bytes, folded tool-schema bytes
+and successful-unit latency p75.
 `delta = candidate - baseline`; `ratio` is `null` when either value is missing or
 the baseline is zero, with the reason recorded. The closure delta sums only
 variants named in `report.request.variants`; unrequested arms never contribute. A
@@ -270,17 +311,23 @@ compares the recorded list length (or stays `null` with the report reason).
 `no resume attempted; a success rate is not attributable` when that side
 attempted no resume. All four are `observed` evidence. Report shape validation
 requires `limits` with numeric `timedOutUnits`, array-or-null
-`prematureStops`, object-or-null `resume`, and string-or-null reasons;
+`prematureStops`, object-or-null `resume`, and string-or-null reasons, plus
+`toolAdmission` with numeric `selectionErrors`/`repeatedCalls`,
+object-or-null `resultBytes`, number-or-null `truncatedCalls`/
+`boundaryViolations`, and string-or-null per-side reasons;
 `schemaVersion` and comparison identity are unchanged by `limits`, and a
 `schemaVersion - 1` report is still rejected as not migrated. `reviewCalls`
 and `subagentCalls` sum each unit's `delegation` counts; if any unit on one side
 is `null`, that side stays `null` with the recorded reason(s), and the delta is
-`null`.
+`null`. `truncatedCalls` and `boundaryViolations` carry each side's recorded
+reason while `null`; `maxResultBytes` compares `resultBytes.max` and stays
+`null` with the recorded reason when a side has no observed result bytes. All
+five tool-admission metrics are `observed` evidence.
 
 The result also labels every metric's evidence class: `evidence.closureBytes` and
 `evidence.toolSchemaBytes` are `static`; usage, behavior, timeout and run-limit
-metrics, friction, review and sub-agent calls, and latency are `observed`. A static byte change is never
-reported as a model or token saving.
+metrics, friction, tool admission, review and sub-agent calls, and latency are
+`observed`. A static byte change is never reported as a model or token saving.
 
 Comparison refuses or discloses the experiment's limits before any delta is
 read:
@@ -625,7 +672,10 @@ durable evidence to the configured destination.
 Its config explicitly sets `usageBasis: "unknown"` and leaves requested and
 observed model identity `null`. Raw usage events remain evidence when present,
 but token totals and token deltas stay `null`; the scripted client establishes
-MCP mechanics, not model compliance or model efficacy.
+MCP mechanics, not model compliance or model efficacy. The scripted corrected
+call uses the published folded selector shape
+`mstar_schema {"action":"schema","family":"issue"}` — `issue` carries the
+`CaptureInput` payload contract in the `mstar mcp --profile runtime` descriptor.
 
 Portable invocation from a clone:
 

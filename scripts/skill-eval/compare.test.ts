@@ -10,7 +10,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { EvalManifest } from "./manifest.ts";
 import type { EvalReport, ReportUnitRow } from "./report.ts";
-import { CAPPED_UNITS_REASON, NO_RESUME_ATTEMPTED_REASON, SKIPPED_VERIFIED_UNITS_REASON } from "./metrics.ts";
+import {
+  BOUNDARY_VIOLATIONS_REASON,
+  CAPPED_UNITS_REASON,
+  NO_RESUME_ATTEMPTED_REASON,
+  SKIPPED_VERIFIED_UNITS_REASON,
+  TRUNCATED_CALLS_REASON,
+} from "./metrics.ts";
 import { RUNNER_SCHEMA_VERSION, type UnitGrade } from "./runner.ts";
 import { deriveSelectedManifest } from "./run-bounded-resolution-real.ts";
 import { compareRunDirectories, type CompareResult } from "./compare.ts";
@@ -99,6 +105,14 @@ function reportFor(): EvalReport {
       reasons: { cappedUnits: CAPPED_UNITS_REASON, prematureStops: null, resume: SKIPPED_VERIFIED_UNITS_REASON },
     },
     friction: { refusalProxy: 1, retryProxy: 0, repeatedReadProxy: 2, unknownOutcome: 0 },
+    toolAdmission: {
+      selectionErrors: 1,
+      repeatedCalls: 2,
+      resultBytes: { max: 1000, total: 4000 },
+      truncatedCalls: null,
+      boundaryViolations: null,
+      reasons: { resultBytes: null, truncatedCalls: TRUNCATED_CALLS_REASON, boundaryViolations: BOUNDARY_VIOLATIONS_REASON },
+    },
     closureBytes: { byVariant: { baseline: 120, candidate: 200 } },
     toolSchemaBytes: { bytes: 4096, basis: "mcp-folded-family-tools" },
     latencyP75Ms: 1000,
@@ -669,6 +683,59 @@ describe("observed and static evidence", () => {
     expect(result.metrics.subagentCalls).toEqual({ baseline: 3, candidate: 6, delta: 3, ratio: 2, reason: null });
     expect(result.evidence.reviewCalls).toBe("observed");
     expect(result.evidence.subagentCalls).toBe("observed");
+  });
+
+  test("compares tool admission metrics with observed evidence and per-side reasons", () => {
+    const baseline = reportFor();
+    const candidate = structuredClone(baseline);
+    candidate.toolAdmission = {
+      selectionErrors: 3,
+      repeatedCalls: 1,
+      resultBytes: { max: 2000, total: 6000 },
+      truncatedCalls: 1,
+      boundaryViolations: 2,
+      reasons: { resultBytes: null, truncatedCalls: null, boundaryViolations: null },
+    };
+
+    const result = runCompare(baseline, candidate);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.metrics.selectionErrors).toEqual({ baseline: 1, candidate: 3, delta: 2, ratio: 3, reason: null });
+    expect(result.metrics.repeatedCalls).toEqual({ baseline: 2, candidate: 1, delta: -1, ratio: 0.5, reason: null });
+    expect(result.metrics.maxResultBytes).toEqual({ baseline: 1000, candidate: 2000, delta: 1000, ratio: 2, reason: null });
+    expect(result.metrics.truncatedCalls).toEqual({ baseline: null, candidate: 1, delta: null, ratio: null, reason: `baseline: ${TRUNCATED_CALLS_REASON}` });
+    expect(result.metrics.boundaryViolations).toEqual({ baseline: null, candidate: 2, delta: null, ratio: null, reason: `baseline: ${BOUNDARY_VIOLATIONS_REASON}` });
+    expect(result.evidence.selectionErrors).toBe("observed");
+    expect(result.evidence.repeatedCalls).toBe("observed");
+    expect(result.evidence.maxResultBytes).toBe("observed");
+    expect(result.evidence.truncatedCalls).toBe("observed");
+    expect(result.evidence.boundaryViolations).toBe("observed");
+  });
+
+  test("refuses a report with a missing or malformed toolAdmission object", () => {
+    const cases: ReadonlyArray<{ mutate: (report: EvalReport) => void; expected: RegExp }> = [
+      {
+        mutate: (report) => void delete (report as Partial<EvalReport>).toolAdmission,
+        expected: /toolAdmission is not an object/,
+      },
+      {
+        mutate: (report) => void (report.toolAdmission.selectionErrors = "one" as unknown as number),
+        expected: /toolAdmission\.selectionErrors is not a number/,
+      },
+      {
+        mutate: (report) => void (report.toolAdmission.resultBytes = { max: 1 } as unknown as EvalReport["toolAdmission"]["resultBytes"]),
+        expected: /toolAdmission\.resultBytes/,
+      },
+      {
+        mutate: (report) => void (report.toolAdmission.reasons.boundaryViolations = 1 as unknown as string),
+        expected: /toolAdmission\.reasons\.boundaryViolations is not a string or null/,
+      },
+    ];
+    for (const { mutate, expected } of cases) {
+      const baseline = reportFor();
+      mutate(baseline);
+      expect(() => runCompare(baseline, reportFor())).toThrow(expected);
+    }
   });
 
   test("keeps delegation metrics null with side reasons when any unit is unobserved", () => {

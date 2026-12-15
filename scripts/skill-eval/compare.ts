@@ -12,6 +12,7 @@ import type { EvalReport } from "./report.ts";
 import {
   CAPPED_UNITS_REASON,
   CHILD_USAGE_REASON,
+  NO_RESULT_BYTES_REASON,
   NO_RESUME_ATTEMPTED_REASON,
   resumeSuccessRate,
 } from "./metrics.ts";
@@ -46,6 +47,11 @@ type MetricName =
   | "childTokens"
   | "reviewCalls"
   | "subagentCalls"
+  | "selectionErrors"
+  | "repeatedCalls"
+  | "truncatedCalls"
+  | "boundaryViolations"
+  | "maxResultBytes"
   | "closureBytes"
   | "toolSchemaBytes"
   | "latencyP75Ms";
@@ -75,6 +81,11 @@ export const METRIC_EVIDENCE: Readonly<Record<MetricName, "static" | "observed">
   childTokens: "observed",
   reviewCalls: "observed",
   subagentCalls: "observed",
+  selectionErrors: "observed",
+  repeatedCalls: "observed",
+  truncatedCalls: "observed",
+  boundaryViolations: "observed",
+  maxResultBytes: "observed",
   closureBytes: "static",
   toolSchemaBytes: "static",
   latencyP75Ms: "observed",
@@ -314,6 +325,26 @@ function reportShapeProblem(value: unknown): string | null {
   if (!isRecord(value.friction)) return "friction is not an object";
   for (const key of REQUIRED_FRICTION_KEYS) {
     if (typeof value.friction[key] !== "number") return `friction.${key} is not a number`;
+  }
+
+  const toolAdmission = value.toolAdmission;
+  if (!isRecord(toolAdmission)) return "toolAdmission is not an object";
+  for (const key of ["selectionErrors", "repeatedCalls"] as const) {
+    if (typeof toolAdmission[key] !== "number") return `toolAdmission.${key} is not a number`;
+  }
+  const admissionBytes = toolAdmission.resultBytes;
+  if (admissionBytes !== null && (!isRecord(admissionBytes) || typeof admissionBytes.max !== "number" || typeof admissionBytes.total !== "number")) {
+    return "toolAdmission.resultBytes is not an object with numeric max and total, or null";
+  }
+  for (const key of ["truncatedCalls", "boundaryViolations"] as const) {
+    if (toolAdmission[key] !== null && typeof toolAdmission[key] !== "number") {
+      return `toolAdmission.${key} is not a number or null`;
+    }
+  }
+  if (!isRecord(toolAdmission.reasons)) return "toolAdmission.reasons is not an object";
+  for (const key of ["resultBytes", "truncatedCalls", "boundaryViolations"] as const) {
+    const reason = toolAdmission.reasons[key];
+    if (reason !== null && typeof reason !== "string") return `toolAdmission.reasons.${key} is not a string or null`;
   }
 
   if (!isRecord(value.denominator) || typeof value.denominator.requestedUnits !== "number") {
@@ -661,6 +692,26 @@ export function compareRunDirectories(args: {
     refusalProxy: metricDelta(baseline.friction.refusalProxy, candidate.friction.refusalProxy),
     retryProxy: metricDelta(baseline.friction.retryProxy, candidate.friction.retryProxy),
     repeatedReadProxy: metricDelta(baseline.friction.repeatedReadProxy, candidate.friction.repeatedReadProxy),
+    selectionErrors: metricDelta(baseline.toolAdmission.selectionErrors, candidate.toolAdmission.selectionErrors),
+    repeatedCalls: metricDelta(baseline.toolAdmission.repeatedCalls, candidate.toolAdmission.repeatedCalls),
+    truncatedCalls: metricDelta(
+      baseline.toolAdmission.truncatedCalls,
+      candidate.toolAdmission.truncatedCalls,
+      baseline.toolAdmission.reasons.truncatedCalls,
+      candidate.toolAdmission.reasons.truncatedCalls,
+    ),
+    boundaryViolations: metricDelta(
+      baseline.toolAdmission.boundaryViolations,
+      candidate.toolAdmission.boundaryViolations,
+      baseline.toolAdmission.reasons.boundaryViolations,
+      candidate.toolAdmission.reasons.boundaryViolations,
+    ),
+    maxResultBytes: metricDelta(
+      baseline.toolAdmission.resultBytes?.max ?? null,
+      candidate.toolAdmission.resultBytes?.max ?? null,
+      baseline.toolAdmission.reasons.resultBytes ?? NO_RESULT_BYTES_REASON,
+      candidate.toolAdmission.reasons.resultBytes ?? NO_RESULT_BYTES_REASON,
+    ),
     childTokens: metricDelta(null, null, CHILD_USAGE_REASON, CHILD_USAGE_REASON),
     reviewCalls: metricDelta(baselineReview.value, candidateReview.value, baselineReview.reason, candidateReview.reason),
     subagentCalls: metricDelta(

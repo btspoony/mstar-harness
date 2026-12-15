@@ -31,7 +31,7 @@ import { cliOnlyFoldMember, publishedFoldMember, type McpConnectionBasis } from 
 import { isCliOnlyCommand } from "../../packages/commands/src/cli-only.ts";
 import { getCommandDefinitions } from "../../packages/commands/src/definitions.ts";
 import { getCommandSchemas } from "../../packages/commands/src/families/schema.ts";
-import { USAGE_BASES, type UsageBasis } from "./metrics.ts";
+import { parseToolBoundary, USAGE_BASES, type ToolBoundary, type UsageBasis } from "./metrics.ts";
 
 export const MANIFEST_SCHEMA_VERSION = 2;
 /** The frozen case corpus versions independently of the resolved manifest. */
@@ -212,6 +212,8 @@ export interface RawCase {
   sandbox?: SandboxMode;
  /** Optional declared bounded-resolution bootstrap context. */
   boundedResolution?: BoundedResolutionContext;
+ /** Tool-admission boundary (absent = undeclared); see scripts/skill-eval/README.md */
+  toolBoundary?: ToolBoundary;
 }
 
 export interface CasesFile {
@@ -234,6 +236,8 @@ export interface PreparedManifestCase {
   sandbox: SandboxMode;
  /** Declared bounded-resolution bootstrap context (absent = undeclared). */
   boundedResolution?: BoundedResolutionContext;
+ /** Tool-admission boundary (absent = undeclared); see scripts/skill-eval/README.md */
+  toolBoundary?: ToolBoundary;
   integrityHash: string;
 }
 
@@ -746,6 +750,24 @@ export function validateCases(
     if (!nonEmptyString(c.prompt)) errors.push(`${label}.prompt must be a non-empty string`);
     if (c.resumePrompt !== undefined && !nonEmptyString(c.resumePrompt)) {
       errors.push(`${label}.resumePrompt must be a non-empty string when present`);
+    }
+    if (c.toolBoundary !== undefined) {
+      const boundary = c.toolBoundary;
+      if (boundary === null || typeof boundary !== "object" || Array.isArray(boundary)) {
+        errors.push(`${label}.toolBoundary must be an object declaring allowedTools and/or forbiddenTools`);
+      } else {
+        const fields = boundary as Record<string, unknown>;
+        let declared = false;
+        for (const key of ["allowedTools", "forbiddenTools"] as const) {
+          const value = fields[key];
+          if (value === undefined) continue;
+          declared = true;
+          if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string" || entry === "")) {
+            errors.push(`${label}.toolBoundary.${key} must be an array of non-empty tool names`);
+          }
+        }
+        if (!declared) errors.push(`${label}.toolBoundary must declare allowedTools or forbiddenTools`);
+      }
     }
 
     const fixture = c.fixture;
@@ -1386,6 +1408,7 @@ function caseIntegrityFields(facts: {
   assertions: CaseAssertion[];
   provenance: CaseProvenance;
   boundedResolution?: BoundedResolutionContext;
+  toolBoundary?: ToolBoundary;
 }) {
   return {
     id: facts.id,
@@ -1398,6 +1421,7 @@ function caseIntegrityFields(facts: {
     assertions: facts.assertions,
     provenance: facts.provenance,
     ...(facts.boundedResolution !== undefined ? { boundedResolution: facts.boundedResolution } : {}),
+    ...(facts.toolBoundary !== undefined ? { toolBoundary: facts.toolBoundary } : {}),
   };
 }
 
@@ -1419,6 +1443,7 @@ export function computeCaseIntegrityHash(c: PreparedManifestCase): string {
         assertions: c.assertions,
         provenance: c.provenance,
         ...(c.boundedResolution !== undefined ? { boundedResolution: c.boundedResolution } : {}),
+        ...(c.toolBoundary !== undefined ? { toolBoundary: c.toolBoundary } : {}),
       }),
     ),
   );
@@ -1936,8 +1961,9 @@ export async function prepareManifest(args: PrepareArgs): Promise<PrepareResult>
   const preparedCases: PreparedManifestCase[] = cases.map((c) => {
     const fixture = computeFixtureHash(c);
     const sandbox = c.sandbox ?? config.sandbox;
+    const toolBoundary = c.toolBoundary === undefined ? undefined : (parseToolBoundary(c.toolBoundary) ?? undefined);
     const integrityHash = sha256Hex(
-      canonicalJson(caseIntegrityFields({ ...c, sandbox, fixtureHash: fixture.hash })),
+      canonicalJson(caseIntegrityFields({ ...c, sandbox, toolBoundary, fixtureHash: fixture.hash })),
     );
     return {
       id: c.id,
@@ -1950,6 +1976,7 @@ export async function prepareManifest(args: PrepareArgs): Promise<PrepareResult>
       provenance: c.provenance,
       sandbox,
       ...(c.boundedResolution !== undefined ? { boundedResolution: c.boundedResolution } : {}),
+      ...(toolBoundary !== undefined ? { toolBoundary } : {}),
       integrityHash,
     };
   });

@@ -22,9 +22,13 @@ import {
 } from "./manifest.ts";
 import {
   AGENT_CALLS_REASON,
+  BOUNDARY_VIOLATIONS_REASON,
   CAPPED_UNITS_REASON,
+  NO_RESULT_BYTES_REASON,
   SKIPPED_VERIFIED_UNITS_REASON,
+  TRUNCATED_CALLS_REASON,
   type FrictionObservations,
+  type ToolBoundary,
 } from "./metrics.ts";
 import { buildReport } from "./report.ts";
 import {
@@ -71,7 +75,7 @@ const TOOL_SCHEMA_BYTES = {
   source: { commit: "a".repeat(40), dirty: false },
 } as const;
 
-function preparedCase(id: string, coverage: string[] = []): PreparedManifestCase {
+function preparedCase(id: string, coverage: string[] = [], toolBoundary?: ToolBoundary): PreparedManifestCase {
   return {
     id,
     route: "dev",
@@ -82,13 +86,18 @@ function preparedCase(id: string, coverage: string[] = []): PreparedManifestCase
     provenance: { coverage },
     sandbox: "read-only",
     integrityHash: sha256Hex(`integrity:${id}`),
+    ...(toolBoundary === undefined ? {} : { toolBoundary }),
   };
 }
 
-type ManifestOptions = { coverage?: Record<string, string[]>; evaluation?: AblationFile };
+type ManifestOptions = {
+  coverage?: Record<string, string[]>;
+  evaluation?: AblationFile;
+  toolBoundary?: Record<string, ToolBoundary>;
+};
 
 function manifestFor(caseIds: string[], options: ManifestOptions = {}): EvalManifest {
-  const cases = caseIds.map((id) => preparedCase(id, options.coverage?.[id] ?? []));
+  const cases = caseIds.map((id) => preparedCase(id, options.coverage?.[id] ?? [], options.toolBoundary?.[id]));
   const config: PrepareConfigInput =
     options.evaluation === undefined ? CONFIG : { ...CONFIG, evaluation: options.evaluation };
   return {
@@ -211,6 +220,18 @@ function metrics(
     friction: { ...ZERO_FRICTION, ...friction },
     readEvidence: "declared_only",
     invocations: { counted: 0, failed: 0, unknownOutcome: 0, unknownIdentity: 0, readShaped: 0, bundled: 0, bundleUnknown: 0, unrecognized: 0, conflictingOutcome: 0 },
+    toolAdmission: {
+      selectionErrors: 0,
+      repeatedCalls: 0,
+      resultBytes: null,
+      truncatedCalls: null,
+      boundaryViolations: null,
+      reasons: {
+        resultBytes: NO_RESULT_BYTES_REASON,
+        truncatedCalls: TRUNCATED_CALLS_REASON,
+        boundaryViolations: BOUNDARY_VIOLATIONS_REASON,
+      },
+    },
     agentCalls: { calls: [], observed: false, roleObservable: false, host: null, ...agentCalls },
     resolutionContext: null,
     bytesLoaded: { bytes: null, unit: "bytes", reason: "synthetic fixture" },
@@ -814,6 +835,146 @@ describe("run limits (timed_out, capped, premature stops, resume)", () => {
     expect(markdown).toContain("cap frequency: 1 (timed_out units / requested units)");
     expect(markdown).toContain("premature stops: 1 (case-capped/baseline/1: process exceeded timeoutMs=600000 and was terminated)");
     expect(markdown).toContain(`resume: attempted=0 succeeded=0 skippedVerifiedUnits=null (${SKIPPED_VERIFIED_UNITS_REASON})`);
+  });
+});
+
+describe("tool admission aggregation", () => {
+  test("aggregates toolAdmission across turns and derives succeededInvocations", () => {
+    const turn1 = metrics(1, 100);
+    turn1.invocations = { ...turn1.invocations, counted: 3, failed: 1, unknownOutcome: 0 };
+    turn1.toolAdmission = {
+      selectionErrors: 1,
+      repeatedCalls: 2,
+      resultBytes: { max: 400, total: 500 },
+      truncatedCalls: null,
+      boundaryViolations: null,
+      reasons: { resultBytes: null, truncatedCalls: TRUNCATED_CALLS_REASON, boundaryViolations: BOUNDARY_VIOLATIONS_REASON },
+    };
+    const turn2 = metrics(2, 80);
+    turn2.invocations = { ...turn2.invocations, counted: 2, failed: 0, unknownOutcome: 1 };
+    turn2.toolAdmission = {
+      selectionErrors: 0,
+      repeatedCalls: 1,
+      resultBytes: { max: 600, total: 700 },
+      truncatedCalls: 2,
+      boundaryViolations: null,
+      reasons: { resultBytes: null, truncatedCalls: null, boundaryViolations: BOUNDARY_VIOLATIONS_REASON },
+    };
+    const result = reportFor(["case-a"], [unit("case-a", "baseline", "pass", [turn1, turn2], true)]);
+
+    expect(result.report.units[0]!.turns[0]!.invocations.succeededInvocations).toBe(2);
+    expect(result.report.units[0]!.turns[1]!.invocations.succeededInvocations).toBe(1);
+    expect(result.report.toolAdmission).toEqual({
+      selectionErrors: 1,
+      repeatedCalls: 3,
+      resultBytes: { max: 600, total: 1200 },
+      truncatedCalls: 2,
+      boundaryViolations: null,
+      reasons: { resultBytes: null, truncatedCalls: null, boundaryViolations: BOUNDARY_VIOLATIONS_REASON },
+    });
+    expect(result.mdPath).toBeTruthy();
+  });
+
+  test("keeps resultBytes and truncatedCalls null with reasons when no turn observed them", () => {
+    const result = reportFor(["case-a"], [unit("case-a", "baseline", "pass", [metrics(1, 100)])]);
+
+    expect(result.report.toolAdmission.resultBytes).toBeNull();
+    expect(result.report.toolAdmission.truncatedCalls).toBeNull();
+    expect(result.report.toolAdmission.boundaryViolations).toBeNull();
+    expect(result.report.toolAdmission.reasons).toEqual({
+      resultBytes: NO_RESULT_BYTES_REASON,
+      truncatedCalls: TRUNCATED_CALLS_REASON,
+      boundaryViolations: BOUNDARY_VIOLATIONS_REASON,
+    });
+  });
+
+  test("counts boundaryViolations only when every requested case declares a tool boundary", () => {
+    const declaredTurn = metrics(1, 100);
+    declaredTurn.toolAdmission = {
+      selectionErrors: 0,
+      repeatedCalls: 0,
+      resultBytes: { max: 100, total: 100 },
+      truncatedCalls: null,
+      boundaryViolations: 2,
+      reasons: { resultBytes: null, truncatedCalls: TRUNCATED_CALLS_REASON, boundaryViolations: null },
+    };
+    const declared = reportFor(
+      ["case-declared"],
+      [unit("case-declared", "baseline", "pass", [declaredTurn])],
+      ["baseline"],
+      { toolBoundary: { "case-declared": { allowedTools: ["mstar_schema"], forbiddenTools: ["mstar_issue"] } } },
+    );
+    expect(declared.report.toolAdmission.boundaryViolations).toBe(2);
+    expect(declared.report.toolAdmission.reasons.boundaryViolations).toBeNull();
+
+    const mixedTurn = metrics(1, 100);
+    mixedTurn.toolAdmission = { ...declaredTurn.toolAdmission };
+    const mixed = reportFor(
+      ["case-declared", "case-undeclared"],
+      [
+        unit("case-declared", "baseline", "pass", [declaredTurn]),
+        unit("case-undeclared", "baseline", "pass", [mixedTurn]),
+      ],
+      ["baseline"],
+      { toolBoundary: { "case-declared": { allowedTools: ["mstar_schema"] } } },
+    );
+    expect(mixed.report.toolAdmission.boundaryViolations).toBeNull();
+    expect(mixed.report.toolAdmission.reasons.boundaryViolations).toBe(BOUNDARY_VIOLATIONS_REASON);
+  });
+
+  test("fails closed on a malformed on-disk toolBoundary instead of treating it as declared", () => {
+    const turn = metrics(1, 100);
+    turn.toolAdmission = {
+      selectionErrors: 0,
+      repeatedCalls: 0,
+      resultBytes: null,
+      truncatedCalls: null,
+      boundaryViolations: 2,
+      reasons: { resultBytes: NO_RESULT_BYTES_REASON, truncatedCalls: TRUNCATED_CALLS_REASON, boundaryViolations: null },
+    };
+    for (const malformedBoundary of [
+      { allowedTools: "mstar_schema" },
+      { forbiddenTools: [42] },
+      { allowedTools: ["mstar_schema"], forbiddenTools: 42 },
+    ] as unknown as ToolBoundary[]) {
+      const result = reportFor(
+        ["case-malformed"],
+        [unit("case-malformed", "baseline", "pass", [turn])],
+        ["baseline"],
+        { toolBoundary: { "case-malformed": malformedBoundary } },
+      );
+
+      expect(result.report.toolAdmission.boundaryViolations).toBeNull();
+      expect(result.report.toolAdmission.reasons.boundaryViolations).toBe(BOUNDARY_VIOLATIONS_REASON);
+    }
+  });
+
+  test("publishes tool admission in report.md", () => {
+    const turn = metrics(1, 100);
+    turn.toolAdmission = {
+      selectionErrors: 1,
+      repeatedCalls: 2,
+      resultBytes: { max: 400, total: 500 },
+      truncatedCalls: null,
+      boundaryViolations: null,
+      reasons: { resultBytes: null, truncatedCalls: TRUNCATED_CALLS_REASON, boundaryViolations: BOUNDARY_VIOLATIONS_REASON },
+    };
+    const manifest = manifestFor(["case-a"]);
+    const recorded = unit("case-a", "baseline", "pass", [turn]);
+    const state: SchedulerState = {
+      schemaVersion: RUNNER_SCHEMA_VERSION,
+      manifestPath: MANIFEST_PATH,
+      manifestHash: sha256Hex(`${JSON.stringify(manifest, null, 2)}\n`),
+      requested: { split: "dev", variants: ["baseline"], repeats: 1, caseIds: [] },
+      interleaveSeed: CONFIG.interleaveSeed,
+      units: { [recorded.unitId]: recorded },
+    };
+    const io = memoryIo();
+    io.writeText(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`);
+    io.writeText(`${RUN_DIR}/scheduler/state.json`, `${JSON.stringify(state, null, 2)}\n`);
+    const result = buildReport({ manifestPath: MANIFEST_PATH, repoRoot: REPO_ROOT, io });
+    expect(result.exit).toBe(0);
+    expect(io.readText(`${RUN_DIR}/report.md`)).toContain("tool admission: selection-errors=1 repeated-calls=2 result-bytes=max=400 total=500");
   });
 });
 
