@@ -83,6 +83,17 @@ describe("shipped direct-entry registry", () => {
     expect(result.violations.map((violation) => `${violation.code}: ${violation.message}`)).toEqual([]);
   });
 
+  test("orche-with-wish stays an on-demand skill with no command or task-pack closure", () => {
+    const corpus = readShippedPackCorpus(SKILLS_ROOT);
+    const card = corpus.files["skills/orche-with-wish/SKILL.md"] ?? "";
+    expect(corpus.commands["commands/orche-with-wish.md"]).toBeUndefined();
+    expect(rows.some((row) => row.name === "orche-with-wish")).toBe(false);
+    expect(card).not.toContain("Closure:");
+    expect(corpus.files["skills/orche-with-wish/references/wish.md"]).toBeDefined();
+    expect(corpus.files["skills/orche-with-wish/references/handoff.md"]).toBeDefined();
+    expect(card).toContain("`dry-run`");
+  });
+
   test("each pack's unconditional closure stays within two files and 4,096 bytes", () => {
     const corpus = readShippedPackCorpus(SKILLS_ROOT);
     for (const row of rows.filter((candidate) => candidate.closure === "pack")) {
