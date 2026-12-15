@@ -406,6 +406,12 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / delivery / feat
     expect(codesOf(result)).toContain("worktree.main.expected-branch-missing");
     expect(codesOf(result)).not.toContain("worktree.main.residency-switched");
     expect(result.ok).toBe(false);
+    const missing = findViolation(result, "worktree.main.expected-branch-missing");
+    expect(missing?.message).toContain("branch.base");
+    expect(missing?.fix).toContain("main_worktree_branch");
+    expect(missing?.fix).toContain("--main-branch");
+    expect(missing?.fix).toContain("branch.base");
+    expect(missing?.fix).toContain("mstar worktree verify");
   });
 
   test("main switched away from the recorded branch → worktree.main.residency-switched", () => {
@@ -1675,8 +1681,7 @@ describe("workflowEntryPreDispatchCheck", () => {
 
 
   // Issue #499 review F1, iteration side: the `base` anchor is repairable, so
-  // the anchor refusal sends the operator to the repair; residency expectation
-  // instead names the recorded plan-header declaration.
+  // see packages/engine/src/domains/workflow/worktree.ts - residency expectation names the recorded plan-header declaration.
   test("points an iteration missing its base anchor at the repair and names the plan-header expectation", () => {
     const result = workflowEntryPreDispatchCheck({
       workflowId: "wf-iteration",
