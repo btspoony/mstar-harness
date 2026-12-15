@@ -67,7 +67,7 @@ describe("harness scoping and concrete cleanup operands (inspector findings)", (
     // see packages/commands/src/refusal-recovery.ts (withHarness)
     const base = { workflow_id: "wf-h", plan_id: "plan-h", path: "/repo/wt", repo_root: "/repo",
       active_checkout_paths: ["/repo/wt"] };
-    // Each code is resolved in a state that registers its step.
+    // Each code is resolved in a state that registers its step. see docs/specs/architecture/agent-navigation.md
     for (const [code, status] of [["cleanup.refuse.protective-path", "paused"],
       ["cleanup.refuse.operation-active", "failed"], ["cleanup.refuse.locked-worktree", "running"],
       ["cleanup.refuse.dirty-worktree", "running"]] as const) {

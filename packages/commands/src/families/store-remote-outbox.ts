@@ -92,6 +92,7 @@ function refused(
     details: {
       ...(details ?? {}),
       refused_verb: id.slice("store.collaboration.remote.".length),
+      refused_code: code,
       ...(cause?.operation === undefined ? {} : { operation: cause.operation }),
       ...(cause?.project === undefined ? {} : { project: cause.project }),
       ...(cause?.input === undefined ? {} : { input: cause.input }),
