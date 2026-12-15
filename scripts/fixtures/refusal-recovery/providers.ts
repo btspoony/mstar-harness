@@ -1122,9 +1122,10 @@ export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
     if (observedCode === "") throw new Error("proof: the dispatch carrier published no refusal code");
     const published = recoveryArgv(observedCode, {
       refused_verb: typeof carrier.details?.refused_verb === "string" ? carrier.details.refused_verb : "outbox-dispatch",
-      // The refusal's own fact decides whether dispatch needs a document; the proof must not
-      // fabricate it. see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertDispatchBase)
+      // The refusal's own facts decide whether dispatch needs a document; the proof must not
+      // fabricate them. see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertDispatchBase)
       reviewed_resolution: carrier.details?.reviewed_resolution === true,
+      input_required: carrier.details?.input_required === true,
       operation: resolutionOperation,
       input: forkPath,
       harness: fixture.space.harness,
@@ -1152,6 +1153,7 @@ export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
     const afterInputPublished = recoveryArgv(mismatchCarrier.code ?? "remote.dispatch-refused", {
       refused_verb: "outbox-dispatch",
       reviewed_resolution: mismatchCarrier.details?.reviewed_resolution === true,
+      input_required: mismatchCarrier.details?.input_required === true,
       operation: resolutionOperation, input: mismatch, harness: fixture.space.harness,
     })?.[1] ?? [];
     const afterInputReplay = afterInputPublished.length === 0

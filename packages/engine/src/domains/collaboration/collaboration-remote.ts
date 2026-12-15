@@ -5644,6 +5644,7 @@ function assertDispatchBase(
       return refuse(
         `The reviewed resolution of ${row.resolves} carries no ForkObservation; a complete traversal that began ` +
           `after the conflict evidence is the only proof of its base.`,
+        { input_required: true },
       );
     }
     assertForkObservation(db, row, stored, observation, recorded);
@@ -5696,8 +5697,9 @@ function assertForkObservation(
       "remote.dispatch-refused",
       `${detail} The reviewed resolution ${row.operationId} is not dispatched and no send permit was issued.`,
       // This helper only runs for a reviewed resolution, so the intent fact is constant here.
+      // A corrected fork observation is supplied through --input unless the cause is unrecoverable.
       // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
-      { operationId: row.operationId, reviewed_resolution: true, ...details },
+      { operationId: row.operationId, reviewed_resolution: true, input_required: true, ...details },
     );
   };
   const binding = stored.request.binding;
