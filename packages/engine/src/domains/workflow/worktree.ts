@@ -193,12 +193,12 @@ export type BranchProbeOptions = {
   timeoutMs?: number;
 };
 
- export type WorkflowEntryPreDispatchInput = {
-   workflowId: string;
-   workflowType: WorkflowLifecycleType;
-   branch: WorkflowBranchAnchors;
-   expectedMainBranch?: string;
-   deliveryWorktreePath?: string;
+export type WorkflowEntryPreDispatchInput = {
+  workflowId: string;
+  workflowType: WorkflowLifecycleType;
+  branch: WorkflowBranchAnchors;
+  expectedMainBranch?: string;
+  deliveryWorktreePath?: string;
   deliveryHeadRef?: string;
   mainWorktree: MainWorktreeInfo | null;
   lifecycleBranches: readonly ActiveLifecycleBranch[];

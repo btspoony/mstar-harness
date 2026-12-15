@@ -196,6 +196,29 @@ describe("mstar worktree verify --entry recorded main residency", () => {
     });
   });
 
+  test("refuses a workflow with no registered plan rows", async () => {
+    const f = await fixture([]);
+    const result = await runEntry(f);
+    expect(result).toMatchObject({ status: "refused", code: "worktree.main.declaration-missing", exitCode: 1 });
+    expect(result.details).toMatchObject({ workflowId: WORKFLOW_ID, planId: null, path: null });
+  });
+
+  test("refuses an invalid integration lease with a named lease violation", async () => {
+    const f = await fixture();
+    const store = await openStore({ harnessDir: f.harness }, "write");
+    try {
+      const meta = store.db.prepare("select authority_epoch from store_meta where id = 1").get() as { authority_epoch: number };
+      store.db.prepare("insert or replace into execution_integration_leases(workflow_id, revision, owner_epoch, lease_json) values (?, 1, ?, ?)")
+        .run(WORKFLOW_ID, meta.authority_epoch, JSON.stringify({}));
+    } finally {
+      store.close();
+    }
+    const result = await runEntry(f);
+    if (result.status !== "refused") throw new Error(`expected refused, got ${result.status}`);
+    expect(result).toMatchObject({ code: "store.corrupt", exitCode: 1 });
+    expect(result.message).toContain("lease.merge-lease.missing-holder");
+  });
+
   test("keeps attached, dirty, head-mismatch, missing and equals-main delivery refusals", async () => {
     const cases: Array<{
       expected: string;
