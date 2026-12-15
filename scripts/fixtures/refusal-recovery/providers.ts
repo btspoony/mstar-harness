@@ -23,6 +23,7 @@ import { initializeStore, openStore } from "../../../packages/engine/src/kernel/
 import { acquireRun, releaseRun } from "../../../packages/engine/src/domains/issue/issue-sync.js";
 import { remoteEventHead } from "../../../packages/engine/src/domains/collaboration/index.js";
 import { recoveryArgv } from "../../../packages/commands/src/refusal-recovery.js";
+import { REFUSAL_RECOVERIES } from "../../../packages/engine/src/kernel/refusal-recovery.js";
 import { clearDeferredFenceBlocker, createHistoricalCombinedSourceSchema } from "./combined-source.fixture.js";
 
 type Envelope = {
@@ -623,9 +624,8 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         const pending = cli(fixture.space.repo, ["store", "collaboration", "remote", "outbox-pending", "--project", REMOTE_IDS.projectId, "--harness", fixture.space.harness], fixture.space.env);
         const intents = Array.isArray(pending.data?.intents) ? pending.data.intents as Array<Record<string, unknown>> : [];
         const listed = intents.find((intent) => intent.operationId === recorded);
-        // The recovery reads the real recorded intent outbox-pending lists, not the
-        // unknown id, and never adopts.
-        // see docs/specs/architecture/agent-navigation.md
+        // see packages/commands/src/refusal-recovery.ts (remote.inspect-intent) — the
+        // recovery reads the intent outbox-pending lists, not the unknown id, and never adopts.
         return {
           carrier,
           seen: carrier.status === "refused" && carrier.code === "remote.intent-not-found" && listed !== undefined,
@@ -1187,6 +1187,15 @@ async function runSelfCheck(): Promise<number> {
   const drivers = providerGuardDrivers();
   let failed = 0;
   try {
+    // Derived from the registry: the provider/collaboration families this table covers. see docs/specs/architecture/agent-navigation.md
+    // Store-init's own refusal is driven by the store fixture row, not this table;
+    // every other code raised from a provider-family source is driven here.
+    const elsewhere = new Set(["store.already-exists"]);
+    const expected = REFUSAL_RECOVERIES.filter((registration) =>
+      !elsewhere.has(registration.code) &&
+      registration.sources.some((source) =>
+        /families\/(?:store|store-remote-outbox|issue-sync|pr|pr-review)(?:\.impl)?\.ts$/.test(source))).length;
+    if (codes.length !== expected) throw new Error(`expected ${String(expected)} provider drivers, found ${String(codes.length)}`);
     // Derived, never pinned: a driver that names no producing state is a dead row.
     for (const [code, states] of Object.entries(drivers)) {
       if (Object.keys(states).length === 0) throw new Error(`provider driver ${code} drives no producing state`);

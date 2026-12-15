@@ -7,13 +7,15 @@
  *
  * Test-only module: node/bun builtins only, no production imports.
  */
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 /** Absolute path of the packages/cli root, derived from this file's location
  * (never from the invoking process's cwd). */
-export const CLI_ROOT: string = resolve(import.meta.dir, "..");
+export const CLI_ROOT: string = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** Every channel an invoking shell can use to hand this process a leaf seat, a
  * run origin or an execution identity. A suite that asserts the ABSENCE of one
@@ -110,15 +112,16 @@ export function runCli(
   args: string[],
   opts: { cwd?: string; env?: Record<string, string | undefined>; stdin?: string; timeout?: number } = {},
 ): RunResult {
-  const proc = Bun.spawnSync([process.execPath, "run", process.env.MSTAR_CLI_ENTRY ?? SRC_ENTRY, ...args], {
+  const proc = spawnSync(process.execPath, ["run", process.env.MSTAR_CLI_ENTRY ?? SRC_ENTRY, ...args], {
     cwd: opts.cwd ?? CLI_ROOT,
     env: cliEnv(opts.env),
-    stdout: "pipe",
-    stderr: "pipe",
-    ...(opts.stdin !== undefined ? { stdin: new Blob([opts.stdin]) } : {}),
+    encoding: "utf8",
+    // why: a bound is the harness's own budget, never the child's stdout cap.
+    maxBuffer: 64 * 1024 * 1024,
+    ...(opts.stdin !== undefined ? { input: opts.stdin } : {}),
     ...(opts.timeout !== undefined ? { timeout: opts.timeout } : {}),
   });
-  return { exitCode: proc.exitCode, stdout: proc.stdout.toString(), stderr: proc.stderr.toString() };
+  return { exitCode: proc.status, stdout: proc.stdout ?? "", stderr: proc.stderr ?? "" };
 }
 
 /** Temp root under the OS temp dir for `prefix` — the mkdtemp base path. */

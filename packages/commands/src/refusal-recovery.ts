@@ -235,6 +235,8 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   // precondition, in the family that raises it. The operand placeholders keep the
   // argv provable while naming the exact command the operator reruns.
   // see packages/commands/src/families/store.ts (collab.adopt)
+  // see scripts/fixtures/refusal-recovery/providers.ts — every shared guard is
+  // driven by its offline provider fixture.
   // A structured engine action, not a fake CLI verb: coverage is an engine read.
   "store.backup": () => ({
     argv: [["mstar", "store", "backup", "--out", "<path>", "--harness", "<harness>"]],

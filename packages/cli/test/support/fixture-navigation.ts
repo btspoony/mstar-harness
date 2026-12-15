@@ -3,7 +3,9 @@
  * navigation, gate-registry and refusal-recovery suites.
  *
  * Test-only module: it spawns the built CLI against a disposable fixture store
- * and never touches this checkout's store. Extracted from
+ * and never touches this checkout's store.
+ * see packages/cli/test/harness.ts — the production CLI suites' spawn seam this
+ * fixture path mirrors. Extracted from
  * `discovery-walkthrough.test.ts` unchanged, so every consumer drives the same
  * store, identity, token and hole-filling conventions instead of a second copy.
  * `node`/`bun` builtins only, no production imports.
