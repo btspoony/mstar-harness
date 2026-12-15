@@ -187,7 +187,11 @@ export function refusalEnvelope(input: RefusalInput): CommandEnvelope<never> {
   if (input.status === "refused") {
     return {
       version: 1, command: input.command, status: "refused", code: input.code, exitCode: input.exitCode,
-      message: `${input.message}${refusalSuffix(helpRoute, recovery, next)}`,
+      // The suffix must carry the SAME argv the envelope publishes, so an MCP
+      // republish (refusalMessageBody) strips and rebuilds the exact block instead
+      // of appending a second, registry-derived Next block.
+      // see packages/cli/src/mcp/outcome.ts (refusalMessageBody)
+      message: `${input.message}${refusalSuffix(helpRoute, recovery, registryNext)}`,
       details: envelopeDetails,
       ...failure,
       ...(registryNext === undefined ? {} : { next: registryNext }),
