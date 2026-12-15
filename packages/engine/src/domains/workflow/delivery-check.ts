@@ -751,6 +751,14 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
       }
     }
     if (registered && record !== undefined) {
+      // A failed or cancelled `worktree add` never ran the final command, so the
+      // created checkout's current state IS the pre-command state. Capturing it
+      // here lets a clean checkout be removed while an unreadable or dirty one
+      // still retains through the ordinary baseline/reflog guards.
+      if (!addSucceeded) {
+        baseline = await captureCheckoutBaseline(gitPath, checkout, env);
+        reflog = await readHeadReflog(gitPath, checkout, env);
+      }
       // The checkout is only this check's to delete while it is still the one it
       // created: same registration, path, head, clean tree, no lock, and no
       // commit a surviving ref does not hold. Anything unproven stays on disk.
