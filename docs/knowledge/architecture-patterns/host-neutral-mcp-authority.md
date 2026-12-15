@@ -43,7 +43,7 @@ Issue owner ruling (2026-09-30), recorded via plan 004-mcp-session-identity-per-
 
 ## Amendment — the ENV identity axis is acceptable exactly where a token CAS authorizes the write (2026-10-03)
 
-Recorded via plan <plan-id> (GitHub #373). The CLI collects session identity once, with source attribution (`sessionIdSource: "flag" | "env"`; `MSTAR_HOST_SESSION_ID` is the env axis, produced host-side — omp's model-handoff extension injects it per bash call; empty/whitespace counts as unset). Policy is branch-local, not adapter-global:
+Recorded via plan <plan-id> (GitHub #373). The CLI collects session identity once, with source attribution (`sessionIdSource: "flag" | "env"`; `MSTAR_HOST_SESSION_ID` is the env axis, produced host-side — omp's coordinator extension injects it per bash call; empty/whitespace counts as unset). Policy is branch-local, not adapter-global:
 
 - **Token-CAS-authorized writes accept env-sourced identity** — all ACTIVE execution forms (`workflow.register`/`workflow.evidence`/`iteration.register` active routes, `plan bind --workflow`): the full execution token is the authorization; the sessionId is attribution. This is what makes the MCP/CLI 1:1 tuple hold with the sessionId input axis as the only difference (CLI = flag/env, MCP = host per-call param).
 - **MCP stdio keeps ignoring the environment** for its resolver (anti-spoof); per-call params are caller-supplied by definition and are never stamped "env".

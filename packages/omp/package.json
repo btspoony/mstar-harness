@@ -1,6 +1,6 @@
 {
   "name": "@mstar-harness/omp",
-  "version": "6.0.0-alpha.3",
+  "version": "6.0.0-alpha.4",
   "description": "Morning Star harness omp (Oh My Pi) plugin \u2014 engine-backed runtime gates (status/dispatch/lease) + mstar-* skills, commands, and agents for omp.",
   "license": "MIT",
   "repository": {
@@ -26,7 +26,7 @@
   ],
   "scripts": {
     "bundle-assets": "bun run scripts/bundle-harness-assets.ts",
-    "build": "bun run bundle-assets && rm -rf dist hooks tools extensions && bun build src/hooks/pre/mstar-gates.ts --target node --outfile dist/hooks/pre/mstar-gates.js && bun build src/extensions/model-handoff.ts --target node --external '@oh-my-pi/*' --outfile dist/extensions/model-handoff.js && bun build src/extensions/phase2-orchestration.ts --target node --external '@oh-my-pi/*' --outfile dist/extensions/phase2-orchestration.js && bun build src/extensions/mcp-identity.ts --target node --external '@oh-my-pi/*' --outfile dist/extensions/mcp-identity.js && bunx tsc && cp -R dist/hooks hooks && cp -R dist/extensions extensions",
+    "build": "bun run bundle-assets && rm -rf dist hooks tools extensions && bun build src/hooks/pre/mstar-gates.ts --target node --outfile dist/hooks/pre/mstar-gates.js && bun build src/extensions/coordinator.ts --target node --external '@oh-my-pi/*' --outfile dist/extensions/coordinator.js && bun build src/extensions/mcp-identity.ts --target node --external '@oh-my-pi/*' --outfile dist/extensions/mcp-identity.js && bunx tsc && cp -R dist/hooks hooks && cp -R dist/extensions extensions",
     "test": "bun test",
     "prepublishOnly": "bun run build"
   },
@@ -37,25 +37,8 @@
   "omp": {
     "name": "morning-star-harness",
     "description": "Morning Star multi-agent harness skills and iteration commands for omp.",
-    "settings": {
-      "modelHandoff": {
-        "type": "boolean",
-        "default": false,
-        "description": "When enabled, each new Morning Star iteration arms @slow once the direction is locked and before the Phase 1 draft is written, then switches this coordinator session to handoffTarget after Phase 1 fully completes. Off by default."
-      },
-      "handoffTarget": {
-        "type": "enum",
-        "values": [
-          "@default",
-          "@smol"
-        ],
-        "default": "@default",
-        "description": "Coordinator model after a completed Phase 1. Used only when modelHandoff is enabled."
-      }
-    },
     "extensions": [
-      "./extensions/model-handoff.js",
-      "./extensions/phase2-orchestration.js",
+      "./extensions/coordinator.js",
       "./extensions/mcp-identity.js"
     ]
   },
