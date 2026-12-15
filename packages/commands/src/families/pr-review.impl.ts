@@ -658,6 +658,20 @@ async function execute(verb: Verb, input: Input, context: InvocationContext, com
       if (publication.outcome === "published") {
         return ok(id, { posted: false, replay: true, comments: "present", review_url: publication.reviewUrl || "(recorded review)" });
       }
+      // see skills/mstar-audit/references/pr-review.md (Replay) — a review names
+      // the head it inspected, so a head that moved while the plan formed is a
+      // stale publication; refuse before any receipt or POST exists.
+      const currentResolved = await publisher.resolve({ pr: Number(input.pr) }, context);
+      if (!currentResolved.ok) return reidentified(currentResolved.refusal, command);
+      const currentHead = currentResolved.value.head;
+      if (currentHead !== plan.commitId) {
+        return addressedForPost(refusalEnvelope({
+          command: id, status: "refused", code: `${id}.head-advanced`, exitCode: 1,
+          message: `PR ${plan.pr} head advanced from ${plan.commitId} to ${currentHead}; review was not posted`,
+          details: { pr: plan.pr, inspHead: plan.commitId, currentHead },
+          recovery: "Inspect the current head, then rerun with the same provider and findings: mstar pr review post --pr <number> --body-file <review.md> --provider <id> --findings <file.json>. Omit --findings when the publication has none.",
+        }), command, { provider: providerId, findings: input.findings, bodyFile: input.bodyFile });
+      }
       receipt.write("pending", "");
       // see skills/mstar-audit/references/pr-review.md
       // The 422 fold-retry is a decision about what to send, so it stays here:

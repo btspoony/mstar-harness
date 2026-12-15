@@ -26,7 +26,7 @@ import { join, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { initializeCollaborationStore, readCollaborationAuthority, writeCollaborationBinding } from "../../kernel/collaboration-store.js";
 import { resolveCollaborationLocation } from "../../kernel/collaboration-identity.js";
-import { assertExecutionSessionCurrent, resumeExecutionSession } from "./execution-session.js";
+import { assertExecutionSessionCurrent, executionContextFor, resumeExecutionSession } from "./execution-session.js";
 import {
   ExecutionError,
   assertExecutionToken,
@@ -1992,6 +1992,102 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
       expect(scalar(db, "select count(*) as n from execution_operations where operation_id like 'contend-%'")).toBe(1);
     } finally {
       db.close();
+    }
+  });
+
+  test("two coordinator identities racing one workflow and a leaf bind commit one owner", async () => {
+    const fixture = await createdWorkflow("session-contention-coordinators");
+    const { context, workflowToken, storeId, epoch } = fixture;
+    // see docs/specs/architecture/store-authority.md - A NULL creator lets either distinct coordinator identity adopt the
+    // workflow; the loser then meets the supplied token before the creator fence, so the race outcome is the same
+    // whichever caller's transaction commits first.
+    const seed = rawDb(storePath(context));
+    try {
+      seed.prepare("update execution_workflows set creator_session_id = null where workflow_id = 'wf-1'").run();
+    } finally {
+      seed.close();
+    }
+    const contenders = [
+      { sessionId: "host-coord-a", operationId: "race-coord-a" },
+      { sessionId: "host-coord-b", operationId: "race-coord-b" },
+    ];
+    const settled = await Promise.allSettled([
+      ...contenders.map((contender) =>
+        bindExecutionSession(
+          domainContext(context, sessionCaller("wf-1", contender.sessionId)),
+          sessionBind("wf-1", workflowToken, contender.operationId),
+        ),
+      ),
+      // see docs/specs/architecture/store-authority.md - A leaf coordinator entry is refused by identity validation
+      // before any store transaction or binding row exists.
+      Promise.resolve().then(() =>
+        bindExecutionSession(
+          executionContextFor(context, {
+            source: "host", sessionId: "host-coord-leaf", workflowId: "wf-1", role: "coordinator", leafSeat: true,
+          }),
+          sessionBind("wf-1", workflowToken, "race-leaf"),
+        ),
+      ),
+    ]);
+    const fulfilled = settled
+      .map((result, index) => ({ result, index }))
+      .filter((slot): slot is { result: PromiseFulfilledResult<ExecutionReceipt<ExecutionSessionRef>>; index: number } =>
+        slot.result.status === "fulfilled");
+    expect(fulfilled).toHaveLength(1);
+    const winnerSlot = fulfilled[0]!;
+    const winner = contenders[winnerSlot.index]!;
+    const loser = contenders[1 - winnerSlot.index]!;
+    const loserResult = settled[contenders.indexOf(loser)];
+    expect(loserResult?.status).toBe("rejected");
+    expect((loserResult as PromiseRejectedResult).reason).toMatchObject({ code: "execution.stale-token" });
+    const leafResult = settled[2];
+    expect(leafResult?.status).toBe("rejected");
+    expect((leafResult as PromiseRejectedResult).reason).toMatchObject({ code: "coordination.leaf-seat" });
+
+    expect(sessionRows(context)).toEqual([
+      { workflow_id: "wf-1", role: "coordinator", session_id: winner.sessionId, epoch, revision: 1, state: "active" },
+    ]);
+    const db = rawDb(storePath(context));
+    try {
+      expect(all(db, "select operation_id from execution_operations where operation_id like 'race-%' order by operation_id")).toEqual([
+        { operation_id: winner.operationId },
+      ]);
+      expect(scalar(db, "select creator_session_id from execution_workflows where workflow_id = 'wf-1'")).toBe(winner.sessionId);
+    } finally {
+      db.close();
+    }
+
+    const winnerReceipt = (settled[winnerSlot.index] as PromiseFulfilledResult<ExecutionReceipt<ExecutionSessionRef>>).value;
+    expect(winnerReceipt.replayed).toBe(false);
+    const replayed = await bindExecutionSession(
+      domainContext(context, sessionCaller("wf-1", winner.sessionId)),
+      sessionBind("wf-1", workflowToken, winner.operationId),
+    );
+    expect(replayed).toMatchObject({ replayed: true, operationId: winner.operationId, data: winnerReceipt.data });
+
+    // see docs/specs/architecture/store-authority.md - The losing identity never acquired a live session, so its
+    // close attempt is refused on the live binding before any state moves.
+    const current = await readExecutionState(context);
+    const currentToken = current.data.workflows[0]!.workflowToken;
+    await expect(
+      mutateExecutionWorkflow(domainContext(context, sessionCaller("wf-1", loser.sessionId)), {
+        operationId: "close-by-race-loser",
+        session: { storeId, epoch, workflowId: "wf-1", role: "coordinator", sessionId: loser.sessionId },
+        expected: currentToken,
+        workflowId: "wf-1",
+        operation: { kind: "lifecycle", status: "stopped", reason: "loser close attempt" },
+      }),
+    ).rejects.toMatchObject({ code: "execution.session-unavailable" });
+    expect(sessionRows(context)).toEqual([
+      { workflow_id: "wf-1", role: "coordinator", session_id: winner.sessionId, epoch, revision: 1, state: "active" },
+    ]);
+    const after = rawDb(storePath(context));
+    try {
+      expect(all(after, "select operation_id from execution_operations where operation_id like 'race-%' order by operation_id")).toEqual([
+        { operation_id: winner.operationId },
+      ]);
+    } finally {
+      after.close();
     }
   });
 
