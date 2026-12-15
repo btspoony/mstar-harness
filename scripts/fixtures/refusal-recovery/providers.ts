@@ -21,9 +21,9 @@ import {
 import { readHarnessVersion } from "../../../packages/engine/src/kernel/core.js";
 import { initializeStore, openStore } from "../../../packages/engine/src/kernel/store-db.js";
 import { acquireRun, releaseRun } from "../../../packages/engine/src/domains/issue/issue-sync.js";
+import { REFUSAL_RECOVERIES } from "../../../packages/engine/src/kernel/refusal-recovery.js";
 import { remoteEventHead } from "../../../packages/engine/src/domains/collaboration/index.js";
 import { recoveryAction, recoveryArgv } from "../../../packages/commands/src/refusal-recovery.js";
-import { REFUSAL_RECOVERIES } from "../../../packages/engine/src/kernel/refusal-recovery.js";
 import { clearDeferredFenceBlocker, createHistoricalCombinedSourceSchema } from "./combined-source.fixture.js";
 
 type Envelope = {
@@ -989,7 +989,9 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
  */
 export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
   carrier: Envelope;
+  /** Published argv keeps the placeholder; `executed` is the same argv with the real file. see packages/commands/src/refusal-recovery.ts (remote.retry-verb) */
   recoveryArgv: readonly string[];
+  executed: readonly string[];
   recoveryStatus: string;
   permit: boolean;
 }> {
@@ -1111,7 +1113,8 @@ export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
     const recovered = cli(fixture.space.repo, filled.slice(1), fixture.space.env);
     return {
       carrier,
-      recoveryArgv: filled,
+      recoveryArgv: published,
+      executed: filled,
       recoveryStatus: recovered.status,
       permit: (recovered.data as { kind?: unknown } | undefined)?.kind === "permit",
     };

@@ -74,7 +74,6 @@ describe("the gate registry checker", () => {
     expect(finding.field).toBe("recovery.registrationId");
     expect(finding.found).toBe("nobody.registered-this");
     expect(finding.correction).toContain("20261214-refusal-recovery-matrix");
-    // The checker never proposes a substitute registration of its own.
     expect(finding.correction).toContain("invents no fallback");
     expect(describeFinding(finding)).toContain("a.gate");
   });
@@ -110,7 +109,6 @@ describe("the gate registry checker", () => {
     expect(names.has("skipped it")).toBe(false);
     expect(names.has("longer name that starts with target")).toBe(true);
     expect(names.has("longer name that starts")).toBe(false);
-    // A gate selector naming a commented/skipped/prefix string is refused.
     const commentedIo = {
       exists: (path: string) => path === "c.test.ts",
       read: () => source,
@@ -142,13 +140,10 @@ describe("the gate registry checker", () => {
     };
     const findings = checkGateRegistry(records, registered).filter((one) => one.field === "recovery.registrationId");
     expect(findings.map((one) => one.commandId)).toEqual(["a.gate", "z.gate"]);
-    // Reads carry no gate obligation, so they never appear.
     expect(findings.some((one) => one.commandId === "m.read")).toBe(false);
   });
 
   test("missing registrations group by code, never one entry per command", () => {
-    // The recovery plan adds one registration per shared guard, so the to-do list
-    // must be the distinct codes, each naming every gate that waits on it.
     const records: Readonly<Record<string, GateRecord>> = {
       "a.gate": gate("a.gate", { recovery: { registrationId: "shared.guard" } }),
       "b.gate": gate("b.gate", { recovery: { registrationId: "shared.guard" } }),
@@ -169,7 +164,6 @@ describe("the gate registry checker", () => {
 });
 
 describe("load-time validation stays the one authority for registry shape", () => {
-  // The checker consumes these tables; it does not re-implement their rules.
   const definition = (id: string): GateCommandShape => ({ id, cli: { options: [] } });
 
   test("missing elevated metadata is refused at load", () => {
@@ -244,18 +238,39 @@ describe("recovery shape", () => {
     expect(findings[0]!.detail).toContain("invalid argv mstar workflow definitely-not-a-verb");
   });
 
+  test("judges each step of a multi-step registration on its own intent", () => {
+    // A code-level lookup would answer for whichever step the code resolves to and
+    // silently pass the prose-only sibling. see packages/commands/src/refusal-recovery.ts (recoveryArgvForStep)
+    const twoSteps: RefusalRecoveryRegistration = {
+      code: "shared.multi",
+      family: "shared-guard",
+      sources: ["packages/commands/src/families/example.ts"],
+      recoveries: [
+        { producingContext: { kind: "precondition", name: "first" }, intent: "input.correct", admissibleContexts: [{ kind: "precondition", name: "first" }] },
+        { producingContext: { kind: "precondition", name: "second" }, intent: "plan.status", admissibleContexts: [{ kind: "precondition", name: "second" }] },
+      ],
+    };
+    const byIntent: RecoveryResolver = {
+      argv: (step) => (step.intent === "input.correct" ? [["mstar", "plan", "status"]] : undefined),
+      action: () => undefined,
+    };
+    const findings = recoveryShapeFindings([twoSteps], byIntent, extractCliGrammar());
+    expect(findings.map((one) => one.context)).toEqual(["precondition:second"]);
+    expect(findings[0]!.detail).toContain("prose-only recovery");
+    // see scripts/lint-gate-registry.ts (recoveryShapeFindings) — both intents clean.
+    const both: RecoveryResolver = { argv: () => [["mstar", "plan", "status"]], action: () => undefined };
+    expect(recoveryShapeFindings([twoSteps], both, extractCliGrammar())).toEqual([]);
+  });
+
   test("the live registry publishes no prose recovery and no invalid argv", () => {
-    // The checker's own obligation, asserted live: every registered step resolves.
     expect(recoveryShapeFindings()).toEqual([]);
   });
 });
 
 describe("the live registry", () => {
   test("every joined gate resolves to a live registration with at least one context", () => {
-    // The join is by code only, so this assertion holds across a registration
-    // shape change (the recovery plan's producing-context union). Executing the
-    // argv itself belongs to the recovery matrix, which runs every registered
-    // code x context from CI; re-deriving it here would be a second proof.
+    // see scripts/generate-refusal-recovery-matrix.test.ts — argv proof belongs to
+    // the matrix, which runs every registered code x context from CI.
     const codes = registeredRecoveryCodes();
     const joined = elevatedRecords().filter((record) => codes.has(record.recovery.registrationId));
     expect(joined.length).toBeGreaterThan(0);
@@ -267,8 +282,6 @@ describe("the live registry", () => {
   });
 
   test("a joined registration publishes argv the live grammar accepts", () => {
-    // One representative context proves the commands-layer argv seam still emits
-    // grammar-valid mstar commands for a joined code.
     const grammar = extractCliGrammar();
     const argv = recoveryArgv("coordination.invalid-transition", {
       workflow_id: "wf-g", path: "/repo/wt", repo_root: "/repo",
@@ -282,8 +295,6 @@ describe("the live registry", () => {
   });
 
   test("the live registry reports the unjoined gates rather than hiding them", () => {
-    // A gate whose recovery is unregistered is a finding, so the checker's own
-    // output is the assertion: joined gates stay silent, unjoined ones name their id.
     const codes = registeredRecoveryCodes();
     const findings = checkGateRegistry();
     for (const record of elevatedRecords()) {
@@ -294,8 +305,7 @@ describe("the live registry", () => {
   });
 
   test("registering every named code clears every recovery-join finding", () => {
-    // The join is checked independently of the selector proof: with all codes
-    // registered there is no recovery.registrationId finding left. Selector↔code
+    // see scripts/lint-gate-registry.ts (checkGateRegistry) — selector↔code
     // mismatches are a separate, reported obligation.
     const everything = new Set(elevatedRecords().map((record) => record.recovery.registrationId));
     expect(checkGateRegistry(undefined, everything).filter((one) => one.field === "recovery.registrationId")).toEqual([]);
@@ -382,10 +392,8 @@ describe("live gate registry (canonical command catalogue)", () => {
   const records = Object.values(GATE_RECORDS);
 
   test("the raw record list is what catalogue load validates, so a duplicate refuses before the map", () => {
-    // The map collapses duplicates silently; the raw list carries every record.
     expect(GATE_RECORD_LIST.length).toBe(definitions.length);
     expect(new Set(GATE_RECORD_LIST.map((record) => record.id)).size).toBe(GATE_RECORD_LIST.length);
-    // A synthetic duplicate through the live validation path is refused.
     expect(() => validateGateRegistry(definitions, [...GATE_RECORD_LIST, GATE_RECORD_LIST[0]!])).toThrow(/duplicate gate record/);
   });
 
@@ -413,8 +421,6 @@ describe("live gate registry (canonical command catalogue)", () => {
   });
 
   test("classifies the three provider-bound remote reads as ceremony-free reads", () => {
-    // Their answer informs a later decision; it performs no mutation, so it is a
-    // read and must not be elevated merely because an operator acts on it.
     const remoteReads = [
       "store.collaboration.remote.status",
       "store.collaboration.remote.outbox-pending",
@@ -436,7 +442,6 @@ describe("live gate registry (canonical command catalogue)", () => {
     for (const record of reversible) {
       expect(GATE_RECEIPT_SURFACES, record.id).toContain((record as Extract<GateRecord, { risk: "reversible-local-write" }>).receipt);
     }
-    // A file the handler wrote is not a transaction receipt (AC-3).
     expect(GATE_RECEIPT_SURFACES).not.toContain("filesystem");
   });
 

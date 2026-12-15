@@ -58,7 +58,12 @@ describe("the refusal recovery matrix", () => {
     expect(proof.carrier).toMatchObject({ status: "refused", code: "remote.dispatch-refused" });
     expect(proof.recoveryArgv.slice(0, 5)).toEqual(["mstar", "store", "collaboration", "remote", "outbox-dispatch"]);
     expect(proof.recoveryArgv).toContain("--input");
-    expect(proof.recoveryArgv[proof.recoveryArgv.indexOf("--input") + 1]).not.toBe("<input>");
+    // The product carries the placeholder; the executed command carried the real file
+    // and still reached ok, which is the proof the placeholder is substitutable.
+    // see packages/commands/src/refusal-recovery.ts (remote.retry-verb)
+    expect(proof.recoveryArgv[proof.recoveryArgv.indexOf("--input") + 1]).toBe("<input>");
+    expect(proof.executed).toContain("--input");
+    expect(proof.executed[proof.executed.indexOf("--input") + 1]).not.toBe("<input>");
     expect(proof.recoveryStatus).toBe("ok");
     expect(proof.permit).toBe(true);
   }, 120000);

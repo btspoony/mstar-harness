@@ -19,7 +19,9 @@
  * would be a second authority, so this checker reads the same tables and reports
  * the same ids without restating the rule.
  *
- * see .mstar/plans/20261214-risk-gate-registry.md (AC-4, AC-5)
+ * see docs/specs/architecture/agent-navigation.md — the recovery join this checker proves
+ * is the refusal half of the envelope contract; the gate tier itself is declared in
+ * packages/commands/src/gate-registry.ts.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { GATE_RECORDS } from "../packages/commands/src/gate-registry";
@@ -30,16 +32,13 @@ import {
 } from "@mstar-harness/engine/kernel";
 import type { GateRecord, RecoveryStep, RefusalRecoveryRegistration } from "@mstar-harness/engine/kernel";
 import { recoveryAction, recoveryArgv } from "../packages/commands/src/refusal-recovery";
+import { recoveryActionForStep, recoveryArgvForStep } from "../packages/commands/src/refusal-recovery";
 import { argvFailure, extractCliGrammar } from "./lint-refusal-quality";
 
 export type GateFinding = Readonly<{
-  /** The command whose gate is broken. */
   commandId: string;
-  /** The registry fact that failed: the recovery join or the test selector. */
   field: "recovery.registrationId" | "testSelector";
-  /** What was found, quoted verbatim from the record. */
   found: string;
-  /** What to do about it. */
   correction: string;
 }>;
 
@@ -52,19 +51,21 @@ const RECOVERY_PLAN = "20261214-refusal-recovery-matrix";
  */
 export type RecoveryShapeFinding = Readonly<{
   code: string;
-  /** The step's context, so a multi-step registration names the broken one. */
   context: string;
   detail: string;
   correction: string;
 }>;
 
-/** How a step's repair resolves: executable argv, a typed action, or nothing. */
+/**
+ * Resolves ONE registered step. Code-level lookup would judge a multi-step
+ * registration by whichever step the code resolves to, silently passing a step
+ * whose own intent publishes prose or invalid argv.
+ */
 export type RecoveryResolver = Readonly<{
-  argv: (code: string, details: Record<string, unknown>) => readonly string[][] | undefined;
-  action: (code: string, details: Record<string, unknown>) => unknown;
+  argv: (step: RecoveryStep, details: Record<string, unknown>) => readonly string[][] | undefined;
+  action: (step: RecoveryStep, details: Record<string, unknown>) => unknown;
 }>;
 
-/** The detail keys one step's producing refusal guarantees, plus its state. */
 function stepDetails(registration: RefusalRecoveryRegistration, step: RecoveryStep): Record<string, unknown> {
   const details: Record<string, unknown> = {};
   if (step.producingContext.kind === "lifecycle-state") details.status = step.producingContext.state;
@@ -80,7 +81,7 @@ function stepDetails(registration: RefusalRecoveryRegistration, step: RecoverySt
  */
 export function recoveryShapeFindings(
   registrations: readonly RefusalRecoveryRegistration[] = REFUSAL_RECOVERIES,
-  resolve: RecoveryResolver = { argv: recoveryArgv, action: recoveryAction },
+  resolve: RecoveryResolver = { argv: recoveryArgvForStep, action: recoveryActionForStep },
   grammar: readonly unknown[] = extractCliGrammar(),
 ): readonly RecoveryShapeFinding[] {
   const findings: RecoveryShapeFinding[] = [];
@@ -88,9 +89,9 @@ export function recoveryShapeFindings(
     for (const step of registration.recoveries) {
       const details = stepDetails(registration, step);
       const context = contextKey(step.producingContext);
-      const argv = resolve.argv(registration.code, details);
+      const argv = resolve.argv(step, details);
       if (argv === undefined || argv.length === 0) {
-        if (resolve.action(registration.code, details) !== undefined) continue;
+        if (resolve.action(step, details) !== undefined) continue;
         findings.push({
           code: registration.code,
           context,
@@ -102,8 +103,9 @@ export function recoveryShapeFindings(
         continue;
       }
       for (const command of argv) {
-        // Only the programs the repair seam actually publishes (the CLI, git
-        // for branch/worktree-remove repairs, and two file-mode/ copy steps)
+        // see packages/commands/src/refusal-recovery.ts (recoveryArgv) — only the
+        // programs the repair seam actually publishes (the CLI, git for
+        // branch/worktree-remove repairs, and the two file-mode/copy steps)
         // are validated; anything else is a program nobody proved safe.
         const PUBLISHED_PROGRAMS = new Set(["mstar", "git", "chmod", "cp"]);
         if (!PUBLISHED_PROGRAMS.has(command[0] ?? "")) {
@@ -207,8 +209,9 @@ export function gateFindings(
     });
     return findings;
   }
-  // The declared test must prove THIS gate: its bounded body carries the
-  // recovery code (or a constant/fixture identifier declaring it).
+  // see docs/specs/architecture/agent-navigation.md — the declared test must prove
+  // THIS gate: its bounded body carries the recovery code (or a constant/fixture
+  // identifier declaring it).
   const body = declaredTestBody(source, testName) ?? "";
   if (!testBodyAssertsCode(source, body, registrationId)) {
     findings.push({
@@ -557,8 +560,9 @@ function main(): number {
     console.log(JSON.stringify({ registered: [...registeredRecoveryCodes()].sort(), missing }, null, 2));
     return missing.length === 0 ? 0 : 1;
   }
-  // The recovery registry is the join's authority, so its own contract runs first:
-  // a malformed registration is the recovery plan's defect, reported here rather
+  // see packages/engine/src/kernel/refusal-recovery.ts (validateRefusalRecoveryRegistry) —
+  // the registry is the join's authority, so its own contract runs first: a malformed
+  // registration is the recovery plan's defect, reported here rather
   // than silently weakening every gate that names it.
   const registryProblems = validateRefusalRecoveryRegistry();
   if (registryProblems.length > 0) {
@@ -569,8 +573,9 @@ function main(): number {
     console.error(`lint:gate-registry: ${registryProblems.length} problem(s) in the refusal recovery registry`);
     return 1;
   }
-  // A repair that is prose, or argv the CLI rejects, is a defect in the recovery
-  // registry itself; it is reported before the join so a green join cannot hide it.
+  // see packages/commands/src/refusal-recovery.ts (recoveryArgv) — a repair that is
+  // prose, or argv the CLI rejects, is a defect in the registry itself; it is
+  // reported before the join so a green join cannot hide it.
   const shape = recoveryShapeFindings();
   for (const finding of shape) {
     console.error(`lint:gate-registry: ${finding.code} [${finding.context}] recovery shape`);
