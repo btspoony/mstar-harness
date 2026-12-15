@@ -41,7 +41,6 @@ const EQUALITY_TOKENS: ReadonlySet<ts.SyntaxKind> = new Set([
 
 const PORCELAIN = "--porcelain";
 
-/** `--porcelain` and its versioned spellings (`--porcelain=v1`, `--porcelain=v2`). */
 function isPorcelainFlag(text: string): boolean {
   return text === PORCELAIN || text.startsWith(`${PORCELAIN}=`);
 }
@@ -65,7 +64,6 @@ function strip(node: ts.Node): ts.Expression {
   return n as ts.Expression;
 }
 
-/** The printed form of a pure data-access chain, or `null` for anything else. */
 function accessChain(node: ts.Node): string | null {
   const n = strip(node);
   if (ts.isIdentifier(n)) return n.text;
@@ -82,7 +80,6 @@ function accessChain(node: ts.Node): string | null {
   return null;
 }
 
-/** The identifier a chain, call or await bottoms out in, or `null`. */
 function baseIdentifier(node: ts.Node): string | null {
   let n = strip(node);
   for (;;) {
@@ -93,7 +90,6 @@ function baseIdentifier(node: ts.Node): string | null {
   }
 }
 
-/** The name a declaration binds, when it binds exactly one identifier. */
 function declaredName(node: ts.Node): string | null {
   if (ts.isFunctionDeclaration(node) && node.name !== undefined) return node.name.text;
   if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) return node.name.text;
@@ -101,21 +97,41 @@ function declaredName(node: ts.Node): string | null {
   return null;
 }
 
-/** The declarations of `symbols`: the scan scope the registry names. */
+const TRACKED_CHAIN_METHODS: ReadonlySet<string> = new Set(["split", "filter", "trim"]);
+
+/** see docs/knowledge/testing-patterns/load-bearing-regression-proof.md — the
+ * chain root of a property/access chain that only passes through the tracked
+ * string methods; a parser or builder call is a different value. */
+function porcelainChainRoot(node: ts.Node, direct: ReadonlySet<string>): string | null {
+  let n = strip(node);
+  for (;;) {
+    if (ts.isIdentifier(n)) return direct.has(n.text) ? n.text : null;
+    if (ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n)) { n = strip(n.expression); continue; }
+    if (ts.isCallExpression(n)) {
+      const callee = strip(n.expression);
+      if (!ts.isPropertyAccessExpression(callee) || !TRACKED_CHAIN_METHODS.has(callee.name.text)) return null;
+      n = strip(callee.expression);
+      continue;
+    }
+    return null;
+  }
+}
+
 function symbolScopes(sf: ts.SourceFile, symbols: readonly string[]): ts.Node[] {
   const wanted = new Set(symbols);
   const scopes: ts.Node[] = [];
   walk(sf, (node) => {
     const name = declaredName(node);
-    if (name !== null && wanted.has(name)) {
-      scopes.push(node);
-      wanted.delete(name);
-    }
+    if (name === null || !wanted.has(name)) return;
+    // see docs/knowledge/testing-patterns/load-bearing-regression-proof.md — a
+    // bodiless overload declares the symbol without an implementation; the
+    // implementation beside it is the scope that can carry the guard shape.
+    if ((ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) && node.body === undefined) return;
+    scopes.push(node);
   });
   return scopes;
 }
 
-/** Single-declaration initializers that are a data-access chain: one alias hop. */
 function aliasChains(nodes: readonly ts.Node[]): ReadonlyMap<string, string> {
   const chains = new Map<string, string>();
   const ambiguous = new Set<string>();
@@ -136,7 +152,6 @@ function aliasChains(nodes: readonly ts.Node[]): ReadonlyMap<string, string> {
   return chains;
 }
 
-/** The chain an operand denotes: its own, or the one its declaration initialized it to. */
 function operandKey(node: ts.Node, aliases: ReadonlyMap<string, string>): { chain: string; viaAlias: string | null } | null {
   const direct = accessChain(node);
   if (direct === null) return null;
@@ -174,7 +189,6 @@ function sameSourceComparisons(sf: ts.SourceFile, file: string, scopes: readonly
   return found;
 }
 
-/** Names bound, directly or in one derivation, to a `git status --porcelain` read inside `scopes`. */
 function porcelainValues(scopes: readonly ts.Node[]): ReadonlySet<string> {
   const direct = new Set<string>();
   const declarations: ts.VariableDeclaration[] = [];
@@ -199,15 +213,14 @@ function porcelainValues(scopes: readonly ts.Node[]): ReadonlySet<string> {
   for (const declaration of declarations) {
     if (!ts.isIdentifier(declaration.name) || declaration.initializer === undefined) continue;
     if (direct.has(declaration.name.text)) continue;
-    // Only a chain rooted at a porcelain value is still that value (run.stdout.split(...)); a record or call built
+    // see docs/knowledge/testing-patterns/load-bearing-regression-proof.md — only a chain rooted at a porcelain value is still that value (run.stdout.split(...)); a record or call built
     // from it (a decision object, a parser call) is a different value, so its emptiness is not a status verdict.
-    const root = baseIdentifier(declaration.initializer);
-    if (root !== null && direct.has(root)) direct.add(declaration.name.text);
+    const root = porcelainChainRoot(declaration.initializer, direct);
+    if (root !== null) direct.add(declaration.name.text);
   }
   return direct;
 }
 
-/** `true` when the decision naming this comparison also names the baseline collection. */
 function statesBaseline(node: ts.Node): boolean {
   const statement = ts.findAncestor(node, (ancestor) => ts.isStatement(ancestor));
   if (statement === undefined) return false;
@@ -232,7 +245,7 @@ function empties(node: ts.Node, tracked: ReadonlySet<string>): boolean {
     : ts.isStringLiteral(right) && right.text === "" ? left
       : undefined;
   if (emptyString !== undefined) return fromPorcelain(emptyString);
-  // `read.length === 0`: the length of a porcelain-derived value is the emptiness verdict.
+  // see docs/knowledge/testing-patterns/load-bearing-regression-proof.md — `read.length === 0`: the length of a porcelain-derived value is the emptiness verdict.
   for (const [lengthSide, other] of [[left, right], [right, left]] as const) {
     if (ts.isPropertyAccessExpression(lengthSide) && lengthSide.name.text === "length" &&
       ts.isNumericLiteral(other) && other.text === "0") return fromPorcelain(lengthSide.expression);

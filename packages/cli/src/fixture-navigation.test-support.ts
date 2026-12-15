@@ -3,7 +3,9 @@
  * navigation, gate-registry and refusal-recovery suites.
  *
  * Test-only module: it spawns the built CLI against a disposable fixture store
- * and never touches this checkout's store. Extracted from
+ * and never touches this checkout's store.
+ * see packages/cli/test/harness.ts — the production CLI suites' spawn seam this
+ * fixture path mirrors. Extracted from
  * `discovery-walkthrough.test.ts` unchanged, so every consumer drives the same
  * store, identity, token and hole-filling conventions instead of a second copy.
  * `node`/`bun` builtins only, no production imports.
@@ -16,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { writeFixtureRepoId } from "../test/harness";
 // The one shared plan renderer is a plain .mjs used by the bun-test suites; this
 // module is inside the CLI's tsc project, which types no test support.
+// see packages/cli/test/harness.ts (tmpRoot) — the sibling test-support seam.
 // @ts-expect-error -- untyped .mjs test support, resolved at runtime by bun.
 import { planFrontMatter } from "../test/support/plan-frontmatter.mjs";
 

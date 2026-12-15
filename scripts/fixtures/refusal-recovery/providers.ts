@@ -605,9 +605,8 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         const pending = cli(fixture.space.repo, ["store", "collaboration", "remote", "outbox-pending", "--project", REMOTE_IDS.projectId, "--harness", fixture.space.harness], fixture.space.env);
         const intents = Array.isArray(pending.data?.intents) ? pending.data.intents as Array<Record<string, unknown>> : [];
         const listed = intents.find((intent) => intent.operationId === recorded);
-        // The recovery reads the real recorded intent outbox-pending lists, not the
-        // unknown id, and never adopts.
-        // see docs/specs/architecture/agent-navigation.md
+        // see packages/commands/src/refusal-recovery.ts (remote.inspect-intent) — the
+        // recovery reads the intent outbox-pending lists, not the unknown id, and never adopts.
         return {
           carrier,
           seen: carrier.status === "refused" && carrier.code === "remote.intent-not-found" && listed !== undefined,
@@ -1173,10 +1172,12 @@ async function runSelfCheck(): Promise<number> {
   const codes = Object.keys(drivers);
   let failed = 0;
   try {
-    // see docs/specs/architecture/agent-navigation.md — derive the provider surface from
-    // the registry instead of pinning a count that drifts when a guard is added.
+    // Derived from the registry: the provider/collaboration families this table covers. see docs/specs/architecture/agent-navigation.md
+    // Store-init's own refusal is driven by the store fixture row, not this table;
+    // every other code raised from a provider-family source is driven here.
+    const elsewhere = new Set(["store.already-exists"]);
     const expected = REFUSAL_RECOVERIES.filter((registration) =>
-      !new Set(["store.already-exists"]).has(registration.code) &&
+      !elsewhere.has(registration.code) &&
       registration.sources.some((source) =>
         /families\/(?:store|store-remote-outbox|issue-sync|pr|pr-review)(?:\.impl)?\.ts$/.test(source))).length;
     if (codes.length !== expected) throw new Error(`expected ${String(expected)} provider drivers, found ${String(codes.length)}`);

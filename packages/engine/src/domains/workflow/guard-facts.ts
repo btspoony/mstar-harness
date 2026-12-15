@@ -10,16 +10,13 @@
  * see docs/knowledge/testing-patterns/load-bearing-regression-proof.md
  */
 
-/** One covered guard: facts to a blocker, proven by one named test. */
+/** see docs/knowledge/testing-patterns/load-bearing-regression-proof.md */
 export type GuardFactRecord = Readonly<{
   id: string;
-  /** Repository-relative source file that declares `symbol`. */
   source: string;
   symbol: string;
-  /** The fact the guard proves, stated so a reader can judge whether it is true. */
   fact: string;
   testSelector: Readonly<{ file: string; test: string }>;
-  /** The edit that must turn `testSelector` red, in the words of the predicate. */
   neutralize: string;
 }>;
 

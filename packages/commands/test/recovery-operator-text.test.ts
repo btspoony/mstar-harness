@@ -63,8 +63,8 @@ describe("command.invalid-input cause scoping (QC2 R-001)", () => {
 
 describe("harness scoping and concrete cleanup operands (inspector findings)", () => {
   test("the cleanup repairs append --harness only when the refusal carries one", () => {
-    // Each of the four cleanup repairs names --harness only when the refusal does.
-    // see packages/commands/src/refusal-recovery.ts (withHarness)
+    // see packages/commands/src/refusal-recovery.ts (withHarness) — each of the
+    // four cleanup repairs names --harness only when the refusal does.
     const base = { workflow_id: "wf-h", plan_id: "plan-h", path: "/repo/wt", repo_root: "/repo",
       active_checkout_paths: ["/repo/wt"] };
     // Each code is resolved in a state that registers its step. see docs/specs/architecture/agent-navigation.md
@@ -134,6 +134,30 @@ describe("refused envelopes publish the registry continuation (PM finding)", () 
     });
     if (explicit.status === "ok") throw new Error("expected a refusal");
     expect(explicit.next).toEqual([["mstar", "custom", "step"]]);
+  });
+
+  test("the refused message carries exactly the registry argv the envelope publishes", () => {
+    // see packages/commands/src/envelope.ts (refusalSuffix) — the suffix must render
+    // registryNext, not the producer's raw next, so an MCP republish strips the exact
+    // block it rebuilds instead of appending a second Next section.
+    const registry = refusalEnvelope({
+      command: "worktree.cleanup", status: "refused", code: "worktree.cleanup.refused", exitCode: 1,
+      message: "cleanup blocked", details: {},
+    });
+    if (registry.status === "ok") throw new Error("expected a refusal");
+    const published = (registry.next ?? []).map((one) => one.join(" "));
+    expect(published.length).toBeGreaterThan(0);
+    for (const command of published) expect(registry.message).toContain(command);
+    expect(registry.message.match(/Next:/g)?.length).toBe(1);
+
+    const explicit = refusalEnvelope({
+      command: "worktree.cleanup", status: "refused", code: "worktree.cleanup.refused", exitCode: 1,
+      message: "cleanup blocked", details: {}, next: [["mstar", "custom", "step"]],
+    });
+    if (explicit.status === "ok") throw new Error("expected a refusal");
+    expect(explicit.next).toEqual([["mstar", "custom", "step"]]);
+    expect(explicit.message).toContain("Next: mstar custom step");
+    expect(explicit.message.match(/Next:/g)?.length).toBe(1);
   });
 
   test("a remote bind refusal names the real harness and input operands", () => {

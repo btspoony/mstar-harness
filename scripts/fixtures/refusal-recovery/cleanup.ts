@@ -50,11 +50,25 @@ type FixtureState = Readonly<{
 type Driver = (state: FixtureState) => Promise<Observation>;
 
 const GIT_ENV = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "commit.gpgsign", GIT_CONFIG_VALUE_0: "false" };
+const SCRUBBED = ["MSTAR_HARNESS_DIR", "MSTAR_CONTROL_ROOT", "MSTAR_EXECUTION_IDENTITY", "DSH_SESSION_ID", "SDD_DIR",
+  "MSTAR_LEAF_SEAT", "DSH_MSTAR_LEAF_SEAT", "MSTAR_HOST_SESSION_ID", "MSTAR_RUN_ORIGIN"];
+
+/** see scripts/fixtures/refusal-recovery/providers.ts — the same scrubbed child
+ * env the provider and delivery fixtures use, so an ambient harness root or
+ * leaf seat cannot redirect this fixture's Git operations. */
+function cliEnv(extra: Record<string, string> = {}): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined || SCRUBBED.includes(key)) continue;
+    env[key] = value;
+  }
+  return { ...env, ...GIT_ENV, ...extra };
+}
 
 function git(cwd: string, args: readonly string[]): string {
   return execFileSync("git", args, {
     cwd,
-    env: { ...process.env, ...GIT_ENV },
+    env: cliEnv(),
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   }).trim();
@@ -514,13 +528,14 @@ async function runSelfCheck(): Promise<number> {
   const drivers = cleanupGuardDrivers();
   let failed = 0;
   const codes = Object.keys(drivers);
-  // see docs/specs/architecture/agent-navigation.md — derive the cleanup decision surface
-  // from the registry rather than pinning a count.
+  // Derived from the registry: a driver set that misses (or invents) a code fails. see docs/specs/architecture/agent-navigation.md
+  // The fixture drives the decision (precondition) codes; the four lifecycle
+  // rows belong to the generator's own state drivers.
   const expected = REFUSAL_RECOVERIES.filter((registration) =>
     registration.code.startsWith("cleanup.refuse.") &&
     registration.recoveries.some((step) => step.producingContext.kind === "precondition")).length;
   if (codes.length !== expected) {
-    console.log(`FAIL expected 9 cleanup drivers, found ${codes.length}`);
+    console.log(`FAIL expected ${expected} cleanup drivers, found ${codes.length}`);
     return 1;
   }
   for (const code of codes) {
