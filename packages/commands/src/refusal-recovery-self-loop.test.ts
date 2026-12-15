@@ -52,11 +52,11 @@ describe("self-looping recovery arms publish a typed terminal action", () => {
 });
 
 describe("stale-binding names the observed generation so the adopt retry is executable", () => {
-  test("the registry substitutes the producer's own store id", () => {
+  test("the registry keeps the placeholder; producer details supply the observed store id at execution", () => {
     const details = { store_id: "store-observed-1", expected_store_id: "store-stale-0" };
     expect(recoveryArgv("collaboration.stale-binding", details)).toEqual([
-      ["mstar", "store", "collaboration", "adopt", "--harness", "<abs>", "--expect-store", "store-observed-1"],
+      ["mstar", "store", "collaboration", "adopt", "--harness", "<abs>", "--expect-store", "<store-id>"],
     ]);
-    expect(renderRecovery("collaboration.stale-binding", details)).toContain("--expect-store store-observed-1");
+    expect(renderRecovery("collaboration.stale-binding", details)).toContain("--expect-store <store-id>");
   });
 });
