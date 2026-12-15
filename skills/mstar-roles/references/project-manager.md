@@ -58,6 +58,17 @@ Direct execution is not a permission expansion. A bounded unit stays in the lead
 
 PM whitelist work (goal/scope/trade-off clarification, route/phase and plan/status progression, report consolidation and decisions, product definition and DESIGN.md input, PM Acceptance) is always lead work. Product definition does not turn implementation, test authoring, QC execution, deployment/ops or specialist document edits into lead work unless the stay-in-lead row holds.
 
+### Delegation record contract
+
+Record every unit's lead/child decision **before** dispatching it or starting lead work: append one JSON object per line to `{SDD_DIR}/delegation.jsonl` — PM-exclusive, append-only, untracked. Each line is a `DelegationDecision` (`packages/engine/src/domains/workflow/review-selection.ts`) with exactly four keys: `unit` (`Task N` or Assignment id), `execution` (`"lead" | "child"`), `reasons` (values from the six `DelegationReason` values `facts-in-context` | `separate-context` | `parallel-work` | `fresh-inspection` | `narrower-permissions` | `independent-control`; a lead decision is always `["facts-in-context"]`), and `reason` (one human-readable sentence; an empty string is `delegation.reason.missing`). A unit with no `{SDD_DIR}` (direct View or non-SDD plan) writes the same four fields into its closure record (Completion Report `Plan Update`). Do not write the record into `progress.md`, `context.json`, the plan durable summary or `qc-consolidated.md`. This is a text contract only: no new engine command or state field, and Assignment front-matter keys stay unchanged.
+
+Dry examples:
+
+```jsonl
+{"unit":"Task 3","execution":"child","reasons":["fresh-inspection"],"reason":"first implementation of the ledger parser needs a fresh inspection"}
+{"unit":"Task 4","execution":"lead","reasons":["facts-in-context"],"reason":"two-sentence tri wording fix; the facts are already in the lead context"}
+```
+
 ---
 
 ## Routing Summary (SSOT Snapshot)
