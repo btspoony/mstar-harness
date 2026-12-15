@@ -210,6 +210,7 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
     { target: "mstar-conventions", trigger: "standard" },
     { target: "mstar-sdd", trigger: "sdd" },
     { target: "mstar-audit", trigger: "review-audit" },
+    { target: "mstar-prose", trigger: "prose" },
     { target: "mstar-branch-worktree", trigger: "pr-review" },
     { target: "mstar-use-cli", trigger: "cli" },
   ],

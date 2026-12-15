@@ -48,7 +48,7 @@ Check for:
 - Trigger descriptions that enumerate near-synonyms without naming intent categories.
 - Past-tense incident narratives in live rules; state the current contract.
 
-Skill structure, no-op/negation and trigger contracts belong to `mstar-skill-authoring`; HEAD-resolvability and fact-checking belong to `mstar-prose`. Cite those owners instead of restating them.
+Skill structure, no-op/negation and trigger contracts belong to `mstar-skill-authoring`; HEAD-resolvability and fact-checking belong to `mstar-prose`. Load it when this round judges prose (`mstar roles direct --role code-reviewer --trigger prose`); otherwise cite the owner instead of restating it.
 
 ### Tool descriptions
 
