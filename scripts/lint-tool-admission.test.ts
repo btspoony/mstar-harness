@@ -572,10 +572,13 @@ describe("scanToolRegistrations", () => {
 });
 
 describe("canonical inventory", () => {
-  test("the shipped manifest validates against the live omp registrations", () => {
+  test("the shipped manifest validates against the live omp and dsh registrations", () => {
     const root = resolve(import.meta.dir, "..");
     const manifest = readAdmissionManifest(resolve(import.meta.dir, "tool-admission.manifest.json"));
-    const discovered = discoverToolRegistrations(resolve(root, "packages/omp/src"), root);
+    const discovered = discoverToolRegistrations(
+      [resolve(root, "packages/omp/src"), resolve(root, "packages/dsh/src")],
+      root,
+    );
 
     expect(manifest.findings).toEqual([]);
     expect(discovered.findings).toEqual([]);

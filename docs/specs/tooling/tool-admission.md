@@ -22,7 +22,7 @@ The general primitives are the `mstar` CLI and the folded `mstar_*` MCP command 
 | Host package | Dedicated host tool surface |
 | --- | --- |
 | `packages/omp` | Extension tools registered through `pi.registerTool({ name })` in `packages/omp/src/extensions/coordinator.ts`. Today one omp tool carries an admission record: `mstar_coordinator` (`boundary`), a session-binding tool whose host-derived identity and ACTIVE-DB CAS boundary no generic command can claim. |
-| `packages/dsh` | Native tools registered through `defineTool({ name })` in `packages/dsh/src/gates/native-commands.ts`: `mstar_plan_bind`, `mstar_execution_clear` and `mstar_audit_validate` (`pending-retirement`). |
+| `packages/dsh` | Native tools registered through `defineTool({ name })` in `packages/dsh/src/gates/native-commands.ts`: `mstar_plan_bind` (`boundary`), `mstar_execution_clear` (`boundary`) and `mstar_audit_validate` (`pending-retirement`). |
 | `packages/opencode`, `packages/opencode-v2` | No dedicated host tools: both integrate only through MCP and hooks. |
 
 ### Record shape
