@@ -83,32 +83,15 @@ describe("shipped direct-entry registry", () => {
     expect(result.violations.map((violation) => `${violation.code}: ${violation.message}`)).toEqual([]);
   });
 
-  test("orche-with-wish registers as a bounded skill-form pack with two routed references and writable card constraints", () => {
+  test("orche-with-wish stays an on-demand skill with no command or task-pack closure", () => {
     const corpus = readShippedPackCorpus(SKILLS_ROOT);
     const card = corpus.files["skills/orche-with-wish/SKILL.md"] ?? "";
-    const parsed = parseClosure(card, "skills/orche-with-wish/SKILL.md");
-    expect(parsed.violations).toEqual([]);
-    expect(parsed.closure?.skill).toBe("orche-with-wish");
-    expect(parsed.closure?.unconditional).toBe("SKILL.md");
-    expect(parsed.closure?.references).toEqual([
-      { path: "references/wish.md", tokens: ["wish"] },
-      { path: "references/handoff.md", tokens: ["handoff"] },
-    ]);
     expect(corpus.commands["commands/orche-with-wish.md"]).toBeUndefined();
-    expect(rows.some((row) => row.form === "skill" && row.name === "orche-with-wish" && row.closure === "pack")).toBe(true);
-    expect(rows.some((row) => row.form === "command" && row.name === "orche-with-wish")).toBe(false);
+    expect(rows.some((row) => row.name === "orche-with-wish")).toBe(false);
+    expect(card).not.toContain("Closure:");
     expect(corpus.files["skills/orche-with-wish/references/wish.md"]).toBeDefined();
     expect(corpus.files["skills/orche-with-wish/references/handoff.md"]).toBeDefined();
-    expect(Buffer.byteLength(card)).toBeLessThanOrEqual(CLOSURE_LIMITS.card);
-    expect(Buffer.byteLength(card)).toBeLessThanOrEqual(CLOSURE_LIMITS.unconditionalBytes);
-    const procedureAt = card.search(PROCEDURE_HEADING);
-    expect(procedureAt).toBeGreaterThan(-1);
-    for (const token of ["dry-run", "before the first edit", "AC"]) {
-      const at = card.toLowerCase().indexOf(token.toLowerCase());
-      expect(at, `orche-with-wish states ${token}`).toBeGreaterThan(-1);
-      expect(at, `orche-with-wish states ${token} before its procedure`).toBeLessThan(procedureAt);
-    }
-    expect(card).toContain("Never guess the HC Agent");
+    expect(card).toContain("`dry-run`");
   });
 
   test("each pack's unconditional closure stays within two files and 4,096 bytes", () => {

@@ -5,16 +5,17 @@ description: "Wish then hand off: run the Wish method when no Wish Prompt exists
 
 # Orche With Wish
 
-## Entry
-
-- Mode: `direct · writable`; View: `none`; Exit: Wish report, or lead-design reference + `AC | Evidence | Result` + orche communication report.
-- Authority: Wish analysis is read-only; a Wish Prompt allows only the lead-design reference write and the `orche` handoff. No source edits, issues, plan rows, commits or merges. No `dry-run`; without a Wish Prompt stay read-only. Publish the AC list before the first edit; keep writes inside the project reference directory.
-- Escalation: planning, implementation, lifecycle or multi-plan work belongs to `pm` or `/iteration-start`, never this pack.
-
 ## Load Order
 
-- Standalone task pack: load this card plus the one reference its trigger opens; core excluded, not a precondition. Lifecycle, authorization or host needs stop and hand off to the lead entry (`pm` or `/iteration-start`).
-- Closure: `skill=orche-with-wish; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host; references/wish.md=wish; references/handoff.md=handoff`
+On demand only: no lifecycle topic, role preset or host reference loads at startup. The `wish` stage uses skill `mstar-wish`; the `handoff` stage uses skill `orche` and its herdr-core carrier page. Lifecycle, authorization or host needs beyond the handoff go to `pm` or `/iteration-start`.
+
+## Boundary
+
+- One seat. The skill ends at the Wish report or the handoff report; it never plans, implements or accepts work.
+- The Wish stage writes nothing. The handoff stage writes only the lead-design reference under the project reference directory; no source edits, issue capture, plan/workflow row, commit or merge.
+- Save the design before launching or sending; the launched PM session owns all later work.
+- `dry-run` is the handoff's no-write exit: publish the discovery plan, AC list and proposed handoff, write no file, launch no session and send nothing.
+- Planning, implementation, lifecycle or multi-plan work beyond the handoff belongs to `pm` or `/iteration-start`.
 
 ## Workflow
 
@@ -34,7 +35,7 @@ description: "Wish then hand off: run the Wish method when no Wish Prompt exists
 ## Evidence
 
 - Wish pass: Wish report and self-contained Wish Prompt.
-- Handoff: reference path, resolved target, exact message sent, observed states, open questions and the AC table.
+- Handoff: reference path, resolved target, exact message sent, observed states, open questions and the `AC | Evidence | Result` table.
 
 ## References
 

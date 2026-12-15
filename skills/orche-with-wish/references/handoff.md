@@ -2,6 +2,10 @@
 
 Opens on the `handoff` trigger: a self-contained Wish Prompt exists in the request or conversation and must be saved as a project reference and sent to a new PM agent session.
 
+## Dry-run
+
+When the request says `dry-run`, stop after Discover and the AC list: report the resolved or proposed project reference path, design file name, HC Agent choice or question, session name, cwd, carrier and the exact intended first message. Write no file, launch no session and send nothing; never claim a handoff.
+
 ## Discover before asking
 
 Find each value from the invocation, Wish Prompt and workspace first; ask once only for what stays missing or ambiguous.
