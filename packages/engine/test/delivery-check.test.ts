@@ -591,6 +591,41 @@ describe("deliveryTreeCheck", () => {
     }
   });
 
+  test("a cancelled add with disabled reflog names the pre-command moment", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-add-cancel-reflog-"));
+    const { repo } = repoFixture(root);
+    let checkout = "";
+    try {
+      commit(repo, "ready.txt", "ready\n");
+      execFileSync("git", ["config", "core.logAllRefUpdates", "false"], { cwd: repo });
+      const ready = join(root, "add-started");
+      const body = `${recordCheckoutOnAdd(root)}if [ "$3" = "worktree" ] && [ "$4" = "add" ]; then\n` +
+        `  "$REAL" "$@" || exit $?\n` +
+        `  : > ${JSON.stringify(ready)}\n` +
+        "  while true; do sleep 0.05; done\n" +
+        "fi\n";
+      const controller = new AbortController();
+      const pending = deliveryTreeCheck(input(repo, "true"), { gitPath: fakeGit(root, body), signal: controller.signal });
+      expect(await waitForFile(ready, pending)).toBe(true);
+      controller.abort();
+      const result = await pending;
+      expect(result.violations.map((entry) => entry.code)).toEqual([
+        "worktree.delivery.cancelled",
+        "worktree.delivery.cleanup-failed",
+      ]);
+      const cleanup = result.violations[1]!;
+      expect(cleanup.message).toContain("HEAD reflog could not be read before any command ran");
+      expect(cleanup.message).not.toContain("before the final command ran");
+      checkout = recordedCheckout(root);
+      expect(checkout).not.toBe("");
+      expect(existsSync(checkout)).toBe(true);
+      expect(worktreeCount(repo)).toBe(2);
+    } finally {
+      cleanupPreserved(repo, checkout);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("a dirty checkout from a cancelled add is retained by the baseline guard", async () => {
     const root = mkdtempSync(join(tmpdir(), "delivery-tree-add-cancel-dirty-"));
     const { repo } = repoFixture(root);
@@ -614,7 +649,7 @@ describe("deliveryTreeCheck", () => {
         "worktree.delivery.cleanup-failed",
       ]);
       const cleanup = result.violations[1]!;
-      expect(cleanup.message).toContain("was preserved because it was already dirty before the final command ran");
+      expect(cleanup.message).toContain("was preserved because it was already dirty before any command ran");
       expect(cleanup.message).toContain("foreign.txt");
       checkout = recordedCheckout(root);
       expect(checkout).not.toBe("");

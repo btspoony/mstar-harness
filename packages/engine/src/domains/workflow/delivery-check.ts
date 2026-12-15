@@ -200,10 +200,13 @@ function temporaryCheckoutRecord(stdout: string, checkout: string): TemporaryChe
 export type CheckoutPathKind = "tracked" | "untracked" | "ignored";
 export type CheckoutPath = Readonly<{ path: string; kind: CheckoutPathKind }>;
 
-/** What the checkout held before the final command ran, keyed by path. */
+/** see docs/knowledge/tooling-decisions/worktree-cleanup-evidence-bounds-and-scope.md — the checkout's
+ * own pre-command state; `at` names which command boundary the capture represents, so a retention
+ * message states the moment that actually happened. */
 export type CheckoutBaseline = Readonly<{
   entries: ReadonlyMap<string, CheckoutPathKind>;
   detail: string;
+  at?: "before-final-command" | "before-any-command";
 }>;
 
 /**
@@ -419,7 +422,7 @@ type PostCleanBlocker = Readonly<{ reason: string; recovery: string }>;
  * be read retains with the reflog read failure named, never a guessed commit.
  * see packages/engine/src/domains/workflow/delivery-check.ts (checkoutRetentionBlocker)
  */
-async function postCleanReachability(gitPath: string, repo: string, env: NodeJS.ProcessEnv, checkout: string, headSha: string, baseline: HeadReflog): Promise<PostCleanBlocker | undefined> {
+async function postCleanReachability(gitPath: string, repo: string, env: NodeJS.ProcessEnv, checkout: string, headSha: string, baseline: HeadReflog, baselineAt?: CheckoutBaseline["at"]): Promise<PostCleanBlocker | undefined> {
   const signal = new AbortController().signal;
   const removeStep = `run git -C ${shellQuote(repo)} worktree remove ${shellQuote(checkout)}`;
   const preserved = "The checkout was preserved.";
@@ -450,7 +453,7 @@ async function postCleanReachability(gitPath: string, repo: string, env: NodeJS.
   }
   if (baseline.detail !== "") {
     return {
-      reason: `its HEAD reflog could not be read before the final command ran (${baseline.detail})`,
+      reason: `its HEAD reflog could not be read ${baselineAt === "before-any-command" ? "before any command ran" : "before the final command ran"} (${baseline.detail})`,
       recovery: `Run git -C ${shellQuote(checkout)} reflog show HEAD to see why the checkout reflog cannot be read and enable core.logAllRefUpdates, then ${removeStep}. ${preserved}`,
     };
   }
@@ -492,6 +495,9 @@ async function postCleanReachability(gitPath: string, repo: string, env: NodeJS.
 }
 
 async function checkoutRetentionBlocker(gitPath: string, repo: string, env: NodeJS.ProcessEnv, checkout: string, temp: string, headSha: string, record: TemporaryCheckoutRecord, baseline: CheckoutBaseline): Promise<CheckoutRetention | undefined> {
+  // see packages/engine/src/domains/workflow/delivery-check.ts (captureCheckoutBaseline) — the
+  // retained text names the moment the baseline was actually captured.
+  const moment = baseline.at === "before-any-command" ? "before any command ran" : "before the final command ran";
   const signal = new AbortController().signal;
   const probe = (args: readonly string[]): Promise<RunResult> => runProcess(gitPath, ["-C", checkout, ...args], checkout, gitProbeTimeoutMs(), env, signal);
   const trouble = (run: RunResult): string | undefined => run.status !== 0 || run.timedOut || run.overflowed || run.error !== undefined
@@ -556,13 +562,13 @@ async function checkoutRetentionBlocker(gitPath: string, repo: string, env: Node
     case "status-unreadable":
       return retain(`its working tree state could not be read (${statusDetail})`, `Run git -C ${shellQuote(checkout)} status --porcelain --ignored, then ${removeStep} once it is clean.`);
     case "baseline-unreadable":
-      return retain(`its working tree state could not be read before the final command ran (${baseline.detail})`, inspectKeep);
+      return retain(`its working tree state could not be read ${moment} (${baseline.detail})`, inspectKeep);
     case "baseline": {
       const foreign = pathsOf(decision.foreign);
       const owned = pathsOf(decision.owned);
       const detail = decision.foreign.length === 0
-        ? `it was already dirty before the final command ran; the paths it held are no longer dirty, so this refusal names only what the run wrote (${owned})`
-        : `it was already dirty before the final command ran (${foreign})${decision.owned.length === 0 ? "" : `; the final command also wrote ${owned}`}`;
+        ? `it was already dirty ${moment}; the paths it held are no longer dirty, so this refusal names only what the run wrote (${owned})`
+        : `it was already dirty ${moment} (${foreign})${decision.owned.length === 0 ? "" : `; the final command also wrote ${owned}`}`;
       return retain(detail, inspectKeep);
     }
   }
@@ -750,7 +756,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
       // current state IS the pre-command state; a clean one is removable while an unreadable
       // or dirty one still retains through the ordinary baseline/reflog guards.
       if (!addSucceeded) {
-        baseline = await captureCheckoutBaseline(gitPath, checkout, env);
+        baseline = { ...(await captureCheckoutBaseline(gitPath, checkout, env)), at: "before-any-command" };
         reflog = await readHeadReflog(gitPath, checkout, env);
       }
       // The checkout is only this check's to delete while it is still the one it
@@ -780,7 +786,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
       }
       // see packages/engine/src/domains/workflow/delivery-check.ts (postCleanReachability) - before the checkout is
       // removed, prove no commit this checkout recorded during the run is left with no surviving ref.
-      const reachability = await postCleanReachability(gitPath, repo, env, checkout, headSha, reflog);
+      const reachability = await postCleanReachability(gitPath, repo, env, checkout, headSha, reflog, baseline.at);
       if (reachability !== undefined) {
         throw new DeliveryCleanupError(
           `temporary checkout ${checkout} was preserved because ${reachability.reason} (root ${root})`,
