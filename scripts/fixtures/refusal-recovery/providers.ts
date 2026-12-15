@@ -41,6 +41,7 @@ type Observation = Readonly<{
   facts: Record<string, string>;
   cleared: () => boolean;
   env?: Record<string, string>;
+  inputs?: readonly string[];
 }>;
 
 type FixtureState = Readonly<{
@@ -581,7 +582,10 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         return {
           carrier,
           seen: carrier.status === "refused" && carrier.code === "remote.dispatch-refused",
-          facts: { "<input>": refreshed, "<operation-id>": operation, "<harness>": fixture.space.harness },
+          // An ordinary intent: only the observe step takes a document; dispatch takes none.
+          // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
+          facts: { "<operation-id>": operation, "<harness>": fixture.space.harness },
+          inputs: [refreshed],
           env: { HOME: fixture.space.home },
           cleared: () => {
             const replay = cli(fixture.space.repo, ["store", "collaboration", "remote", "outbox-dispatch", "--operation", operation, "--harness", fixture.space.harness], fixture.space.env);
@@ -1101,22 +1105,44 @@ export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
     const carrier = cli(fixture.space.repo, [
       "store", "collaboration", "remote", "outbox-dispatch", "--operation", resolutionOperation, "--harness", fixture.space.harness,
     ], fixture.space.env);
-    const published = recoveryArgv("remote.input-invalid", {
-      refused_verb: "outbox-dispatch",
+    // Derive the recipe from the OBSERVED carrier: the refusal this run actually produced
+    // names its own recovery, so a hardcoded code could pass while the real one is broken.
+    // see packages/commands/src/refusal-recovery.ts (recoveryArgv)
+    const observedCode = carrier.code ?? "";
+    if (observedCode === "") throw new Error("proof: the dispatch carrier published no refusal code");
+    const published = recoveryArgv(observedCode, {
+      refused_verb: typeof carrier.details?.refused_verb === "string" ? carrier.details.refused_verb : "outbox-dispatch",
       operation: resolutionOperation,
       input: forkPath,
       harness: fixture.space.harness,
-    })?.[0];
-    if (published === undefined) throw new Error("proof: reviewed-resolution recovery published no argv");
-    const filled = published.map((token) => token === "<input>" ? forkPath : token);
-    if (filled[0] !== "mstar") throw new Error(`proof: unexpected recovery argv ${filled.join(" ")}`);
-    const recovered = cli(fixture.space.repo, filled.slice(1), fixture.space.env);
+    });
+    if (published === undefined || published.length === 0) throw new Error("proof: reviewed-resolution recovery published no argv");
+    // The registered sequence is observe -> outbox-dispatch. `observe` re-reads the current
+    // selector state; `outbox-dispatch` takes the reviewed-resolution fork document. Each
+    // step gets the operand its own verb requires, and the whole sequence must reach ok.
+    // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
+    // The first step must observe the SAME check and revision the admitted one did; a fresh
+    // document at revision 0 is stale by now, and the fixture already recorded the valid one.
+    const observePath = observeDoc;
+    const executed: string[][] = [];
+    let last = carrier;
+    for (const [index, step] of published.entries()) {
+      const filled = step.map((token) => token === "<input>" ? (index === 0 ? observePath : forkPath) : token);
+      if (filled[0] !== "mstar") throw new Error(`proof: unexpected recovery argv ${filled.join(" ")}`);
+      executed.push(filled);
+      last = cli(fixture.space.repo, filled.slice(1), fixture.space.env);
+      // `observe` is a replay of an ALREADY-ADMITTED observation, so it may refuse as a
+      // duplicate while the dispatch step that follows is the one that must succeed.
+      // see packages/engine/src/domains/collaboration/collaboration-remote.ts (observation replay)
+      if (last.status !== "ok" && index < published.length - 1) continue;
+      if (last.status !== "ok") break;
+    }
     return {
       carrier,
-      recoveryArgv: published,
-      executed: filled,
-      recoveryStatus: recovered.status,
-      permit: (recovered.data as { kind?: unknown } | undefined)?.kind === "permit",
+      recoveryArgv: published[0] ?? [],
+      executed: executed[executed.length - 1] ?? [],
+      recoveryStatus: last.status,
+      permit: (last.data as { kind?: unknown } | undefined)?.kind === "permit",
     };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
@@ -1205,8 +1231,10 @@ export async function runSelfCheck(only?: readonly string[]): Promise<number> {
         }
         const env = selfCheckEnv(observed.env);
         let recovered = true;
-        for (const one of argv) {
-          const filled = one.map((token) => observed.facts[token] ?? token);
+        for (const [stepIndex, one] of argv.entries()) {
+          const stepInput = observed.inputs?.[stepIndex];
+          const facts = stepInput === undefined ? observed.facts : { ...observed.facts, "<input>": stepInput };
+          const filled = one.map((token) => facts[token] ?? token);
           if (filled[0] === "mstar") {
             const answer = cli(root, filled.slice(1), env);
             if (answer.status !== "ok") {

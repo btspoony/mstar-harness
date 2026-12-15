@@ -500,21 +500,17 @@ export function testBodyAssertsCode(source: string, body: string, code: string):
  * longer test name is NOT a declaration.
  */
 export function declaredTestNames(source: string): ReadonlySet<string> {
+  // Mask comments only: the test NAME lives inside a string literal, so masking
+  // strings would erase exactly what we read. Masking comments is what makes code
+  // after a block-comment close on the same line visible.
+  // see packages/commands/src/families/validation.impl.ts (maskLiterals) for the sibling contract
+  const masked = maskLexical(source, { comments: true, strings: false });
   const names = new Set<string>();
-  let inBlockComment = false;
-  for (const line of source.split("\n")) {
-    const trimmed = line.trimStart();
-    if (inBlockComment) {
-      if (trimmed.includes("*/")) inBlockComment = false;
-      continue;
-    }
-    if (trimmed.startsWith("/*")) {
-      if (!trimmed.includes("*/")) inBlockComment = true;
-      continue;
-    }
-    if (trimmed.startsWith("//")) continue;
-    const match = TEST_DECLARATION.exec(trimmed);
-    if (match === null) continue;
+  // see packages/commands/src/families/validation.impl.ts (maskLiterals) — newline-tolerant
+  // and anchored to a statement boundary, so a declaration split across lines or following
+  // a block-comment close on the same line still reads as a declaration.
+  const declaration = /(?:^|[;{}]|\n)[ \t]*(?:test|it)\s*\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`)\s*,/g;
+  for (const match of masked.matchAll(declaration)) {
     const raw = match[1] ?? match[2] ?? match[3] ?? "";
     names.add(raw.replace(/\\(.)/g, "$1"));
   }

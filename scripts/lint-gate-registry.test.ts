@@ -120,6 +120,36 @@ describe("the gate registry checker", () => {
     expect(gateFindings(gate("a.gate", { testSelector: "c.test.ts::declared for real" }), registered, commentedIo)).toEqual([]);
   });
 
+  test("anchored parser: reads a declaration split across lines", () => {
+    const source = [
+      "test(",
+      '  "split across lines",',
+      "  () => {});",
+      "it(",
+      '  `template name`,',
+      "  async () => {});",
+    ].join("\n");
+    const names = declaredTestNames(source);
+    expect(names.has("split across lines")).toBe(true);
+    expect(names.has("template name")).toBe(true);
+  });
+
+  test("anchored parser: reads code that follows a block-comment close on the same line", () => {
+    const source = [
+      '/* leading note */ test("after a close", () => {});',
+      'const x = 1; /* inline */ it("after inline close", () => {});',
+      "/*",
+      'test("inside the block", () => {});',
+      "*/",
+      'test("after the block", () => {});',
+    ].join("\n");
+    const names = declaredTestNames(source);
+    expect(names.has("after a close")).toBe(true);
+    expect(names.has("after inline close")).toBe(true);
+    expect(names.has("after the block")).toBe(true);
+    expect(names.has("inside the block")).toBe(false);
+  });
+
   test("refuses a selector whose file declares no such test, naming the selector", () => {
     const finding = gateFindings(gate("a.gate", { testSelector: "present.test.ts::invented proof" }), registered, io)[0]!;
     expect(finding.field).toBe("testSelector");
