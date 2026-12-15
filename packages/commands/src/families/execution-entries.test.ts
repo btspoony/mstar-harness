@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, mock, test } from "bun:test";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { getIssue, listIssues } from "@mstar-harness/engine/application/issue";
 import { initializeStore, openStore } from "@mstar-harness/engine/kernel";
 import { encodeExecutionSessionRef, readExecutionAuthority, readExecutionState, readOperationReceipt } from "@mstar-harness/engine/workflow";
 import { execFileSync } from "node:child_process";
@@ -9,8 +10,9 @@ import { join } from "node:path";
 import { executeCommand, getCommandDefinitions } from "../definitions.js";
 import { assertClassifiedEnvelope, assertFamilyInventory, assertWrapperOutcome } from "./navigation-family.test-support.js";
 import { executeWorkflow } from "./workflow.impl.js";
-import { executePlan } from "./plan.js";
+import { executePlan, getPlanCommandDefinitions } from "./plan.js";
 import { planFrontMatter } from "../../../engine/src/plan-frontmatter.test-support.js";
+import { z } from "zod";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 
 const PLAN = "plan-entry";
@@ -168,6 +170,25 @@ async function bind(fixtureValue: Fixture, workflow: string): Promise<void> {
   const held = authority.data.workflows.find((entry) => entry.state.id === workflow);
   const bound = await executePlan("workflow.resume.bind", { workflow, expect: held?.workflowToken, operation: `bind-${workflow}`, harness: fixtureValue.harness }, { ...context(), cwd: fixtureValue.base });
   if (bound.status !== "ok") throw new Error(`fixture: bind failed: ${JSON.stringify(bound)}`);
+}
+
+function residualEntry(occurrenceKey: string) {
+  return {
+    title: "residual finding",
+    kind: "bug",
+    severity: "high",
+    impact: "the residual is unfixed",
+    acceptance: "the residual is fixed",
+    sourceIdentity: "qc/review.md",
+    rootCauseKey: "missing-guard",
+    acceptanceKey: "guard-present",
+    occurrenceKey,
+    sourceKind: "qc",
+    location: "packages/commands/src/families/plan.ts:1",
+    observedBehavior: "the finding is visible",
+    evidence: ["stack: TypeError"],
+    discoveredAt: "2026-09-18T10:00:00.000Z",
+  };
 }
 
 describe("plan.run admits a derived plan without duplicating state", () => {
@@ -1147,6 +1168,80 @@ describe("the independent-review regressions", () => {
     expect(resumed).toMatchObject({ status: "refused", code: "store.corrupt" });
   });
 
+  test("a leaf with an existing coordinator binding keeps the binding-through plan actions", async () => {
+    const world = await fixture();
+    await runPlan(world);
+    await bind(world, PLAN);
+    const leaf = { ...context(), cwd: world.base, leafSeat: true as const };
+    const worktree = featureWorktree(world, "feature/entry", "leaf-checkout");
+    const prepared = await executeCommand("plan.prepare", {
+      workflow: PLAN, plan: PLAN, worktreePath: worktree, workingBranch: "feature/entry", harness: world.harness,
+    }, leaf);
+    expect(prepared.status).toBe("ok");
+    const progressed = await executeCommand("plan.progress", {
+      workflow: PLAN, plan: PLAN, progress: { status: "InProgress", summary: "leaf step", evidence_paths: [] }, harness: world.harness,
+    }, leaf);
+    expect(progressed.status).toBe("ok");
+    const added = await executeCommand("plan.issue-add", {
+      workflow: PLAN, plan: PLAN, entries: [residualEntry("leaf-issue")], operation: "leaf-issue-add", harness: world.harness,
+    }, leaf);
+    expect(added.status).toBe("ok");
+    const issue = (await listIssues({ harnessDir: world.harness }, {})).items[0];
+    if (issue === undefined) throw new Error("leaf issue add created no issue");
+    const detail = await getIssue({ harnessDir: world.harness }, issue.id);
+    const closed = await executeCommand("plan.issue-close", {
+      workflow: PLAN, plan: PLAN, issue: detail.id, disposition: "resolved", expectIssue: detail.revision,
+      evidence: { reason: "fixed", references: ["p-1"], alignmentRef: "qa-gate:accepted" },
+      operation: "leaf-issue-close", harness: world.harness,
+    }, leaf);
+    expect(closed.status).toBe("ok");
+    expect((await getIssue({ harnessDir: world.harness }, detail.id)).disposition).toBe("resolved");
+    for (const [id, probe] of [
+      ["plan.run", { planFile: join(tmpdir(), "absent-plan.md"), harness: world.harness }],
+      ["plan.done", { plan: PLAN, file: join(tmpdir(), "absent-evidence.json"), harness: world.harness }],
+      ["workflow.resume", { workflow: PLAN, reason: "leaf", harness: world.harness }],
+    ] as const) {
+      const refusedLeaf = await executeCommand(id, probe, leaf);
+      expect(refusedLeaf, id).toMatchObject({ status: "refused", code: "coordination.leaf-seat" });
+    }
+    const registerWorktree = featureWorktree(world, "feature/leaf-register", "leaf-register-checkout");
+    const before = await storedExecution(world.harness);
+    const worktreeRegister = await executeCommand("worktree.register", {
+      workflow: PLAN, path: registerWorktree, purpose: "review", reason: "leaf checkout", harness: world.harness,
+    }, leaf);
+    expect(worktreeRegister).toMatchObject({ status: "refused", code: "coordination.leaf-seat" });
+    const iterationRun = await executeCommand("iteration.run", { compass: "iter-leaf", harness: world.harness }, leaf);
+    expect(iterationRun).toMatchObject({ status: "refused", code: "iteration.run.leaf-seat" });
+    const sessionRun = await executeCommand("session.run", {
+      workflow: PLAN, role: "coordinator", argv: ["true"], harness: world.harness,
+    }, leaf);
+    expect(sessionRun).toMatchObject({ status: "refused", code: "session.run.leaf-seat" });
+    expect(await storedExecution(world.harness)).toEqual(before);
+  });
+
+  test("a leaf without an existing coordinator binding is refused on binding-through plan actions", async () => {
+    const world = await fixture();
+    await runPlan(world);
+    const unboundLeaf = { ...context(), sessionId: "unbound-leaf-session", cwd: world.base, leafSeat: true as const };
+    const before = await storedExecution(world.harness);
+    const issueCount = (await listIssues({ harnessDir: world.harness }, {})).total;
+    const probes = [
+      ["plan.prepare", { workflow: PLAN, plan: PLAN, worktreePath: join(world.base, "unbound-checkout"), workingBranch: "feature/unbound", harness: world.harness }],
+      ["plan.progress", { workflow: PLAN, plan: PLAN, progress: { status: "InProgress", summary: "unbound", evidence_paths: [] }, harness: world.harness }],
+      ["plan.issue-add", { workflow: PLAN, plan: PLAN, entries: [residualEntry("unbound-issue")], operation: "unbound-issue-add", harness: world.harness }],
+      ["plan.issue-close", {
+        workflow: PLAN, plan: PLAN, issue: "missing-issue", disposition: "resolved", expectIssue: 0,
+        evidence: { reason: "fixed", references: ["p-1"], alignmentRef: "qa-gate:accepted" }, operation: "unbound-issue-close", harness: world.harness,
+      }],
+    ] as const;
+    for (const [id, probe] of probes) {
+      const refusedLeaf = await executeCommand(id, probe, unboundLeaf);
+      expect(refusedLeaf, id).toMatchObject({ status: "refused", code: "coordination.identity-mismatch" });
+    }
+    expect(await storedExecution(world.harness)).toEqual(before);
+    expect((await listIssues({ harnessDir: world.harness }, {})).total).toBe(issueCount);
+  });
+
   test("every new coordinator entry refuses a leaf before any store work", async () => {
     const leaf = { ...context(), leafSeat: true as const };
     const inputs: Record<string, Record<string, unknown>> = {
@@ -1231,16 +1326,79 @@ describe("the independent-review regressions", () => {
     }
   });
 
-  test("plan.prepare and plan.progress publish only their consumed fields", async () => {
-    const { getPlanCommandDefinitions } = await import("./plan.js");
+  test("plan verbs publish only their consumed fields", () => {
     const definitions = getPlanCommandDefinitions();
-    const prepare = definitions.find((definition) => definition.id === "plan.prepare");
-    const progress = definitions.find((definition) => definition.id === "plan.progress");
-    const keys = (definition: typeof prepare) => definition?.input instanceof Object && "shape" in definition.input ? Object.keys(definition.input.shape as object).sort() : [];
-    expect(keys(prepare)).toEqual(["acceptanceGate", "expect", "findingsCleanup", "harness", "operation", "plan", "protectWorktreePath", "sessionRef", "unprotectWorktreePath", "workflow", "workingBranch", "worktreePath"]);
-    expect(keys(progress)).toEqual(["expect", "file", "harness", "operation", "plan", "progress", "sessionRef", "workflow"]);
-    const done = definitions.find((definition) => definition.id === "plan.done");
-    expect(keys(done)).not.toContain("evidence");
+    const keys = (id: string): string[] => {
+      const definition = definitions.find((entry) => entry.id === id);
+      if (definition === undefined) throw new Error(`missing ${id}`);
+      return definition.input instanceof z.ZodObject ? Object.keys(definition.input.shape).sort() : [];
+    };
+    const options = (id: string): string[] => {
+      const definition = definitions.find((entry) => entry.id === id);
+      if (definition === undefined) throw new Error(`missing ${id}`);
+      return definition.cli.options.filter((option) => option.context === undefined).map((option) => option.key).sort();
+    };
+    const issueAdd = ["entries", "expect", "file", "harness", "operation", "plan", "sessionRef", "workflow"];
+    const issueClose = ["disposition", "evidence", "expect", "expectIssue", "file", "harness", "issue", "operation", "plan", "sessionRef", "workflow"];
+    expect(keys("plan.prepare")).toEqual(["acceptanceGate", "expect", "findingsCleanup", "harness", "operation", "plan", "protectWorktreePath", "sessionRef", "unprotectWorktreePath", "workflow", "workingBranch", "worktreePath"]);
+    expect(keys("plan.progress")).toEqual(["expect", "file", "harness", "operation", "plan", "progress", "sessionRef", "workflow"]);
+    expect(keys("plan.issue-add")).toEqual(issueAdd);
+    expect(options("plan.issue-add")).toEqual(issueAdd);
+    expect(keys("plan.issue-close")).toEqual(issueClose);
+    expect(options("plan.issue-close")).toEqual(issueClose);
+  });
+
+  test("direct executeCommand refuses an unknown top-level key before the handler writes", async () => {
+    const world = await fixture();
+    await runPlan(world);
+    await bind(world, PLAN);
+    const token = (await readExecutionAuthority({ harnessDir: world.harness }, { workflowId: PLAN, planId: PLAN })).token;
+    const added = await executeCommand("plan.issue-add", {
+      workflow: PLAN, plan: PLAN, harness: world.harness, operation: "stray-fixture-add", entries: [residualEntry("stray-fixture")],
+    }, { ...context(), cwd: world.base });
+    if (added.status !== "ok") throw new Error(`fixture issue add failed: ${JSON.stringify(added)}`);
+    const issue = (await listIssues({ harnessDir: world.harness }, {})).items[0];
+    if (issue === undefined) throw new Error("fixture issue missing");
+    const detail = await getIssue({ harnessDir: world.harness }, issue.id);
+    const before = await storedExecution(world.harness);
+    const cases: ReadonlyArray<{ id: string; input: Record<string, unknown>; field: string }> = [
+      { id: "plan.prepare", input: { workflow: PLAN, plan: PLAN, harness: world.harness, worktreePath: join(world.base, "stray-prepare"), expect: token, operation: "stray-prepare", stray: 1 }, field: "stray" },
+      { id: "plan.progress", input: { workflow: PLAN, plan: PLAN, harness: world.harness, progress: { status: "InProgress", summary: "stray", evidence_paths: [] }, expect: token, operation: "stray-progress", stray: 1 }, field: "stray" },
+      { id: "plan.issue-add", input: { workflow: PLAN, plan: PLAN, harness: world.harness, operation: "stray-issue-add", entries: [residualEntry("stray-issue-add")], progress: {} }, field: "progress" },
+      { id: "plan.issue-close", input: { workflow: PLAN, plan: PLAN, harness: world.harness, operation: "stray-issue-close", issue: detail.id, disposition: "resolved", expectIssue: detail.revision, evidence: { reason: "fixed" }, worktreePath: join(world.base, "stray-close") }, field: "worktreePath" },
+    ];
+    for (const entry of cases) {
+      const envelope = await executeCommand(entry.id, entry.input, { ...context(), cwd: world.base });
+      expect({ id: entry.id, status: envelope.status, code: envelope.code }).toEqual({ id: entry.id, status: "usage", code: "command.invalid-input" });
+      const diagnostics = envelope.status === "usage" ? envelope.details?.diagnostics : undefined;
+      const unrecognized = Array.isArray(diagnostics)
+        ? diagnostics.filter((diagnostic): diagnostic is Record<string, unknown> => diagnostic !== null && typeof diagnostic === "object")
+        : [];
+      expect(unrecognized.some((diagnostic) => diagnostic.code === "unrecognized_keys" && String(diagnostic.message).includes(entry.field))).toBe(true);
+    }
+    expect(await storedExecution(world.harness)).toEqual(before);
+    expect((await listIssues({ harnessDir: world.harness }, {})).total).toBe(1);
+  });
+
+  test("a top-level sessionId still supplies the selector and the minimal plan issue calls bind", async () => {
+    const world = await fixture();
+    await runPlan(world);
+    await bind(world, PLAN);
+    const added = await executeCommand("plan.issue-add", {
+      workflow: PLAN, plan: PLAN, harness: world.harness, operation: "minimal-issue-add", sessionId: SESSION,
+      entries: [residualEntry("minimal-issue")],
+    }, { ...context(false), cwd: world.base });
+    expect(added.status).toBe("ok");
+    const issue = (await listIssues({ harnessDir: world.harness }, {})).items[0];
+    if (issue === undefined) throw new Error("minimal issue add created no issue");
+    const detail = await getIssue({ harnessDir: world.harness }, issue.id);
+    const closed = await executeCommand("plan.issue-close", {
+      workflow: PLAN, plan: PLAN, harness: world.harness, operation: "minimal-issue-close", sessionId: SESSION,
+      issue: detail.id, disposition: "resolved", expectIssue: detail.revision,
+      evidence: { reason: "fixed", references: ["p-1"], alignmentRef: "qa-gate:accepted" },
+    }, { ...context(false), cwd: world.base });
+    expect(closed.status).toBe("ok");
+    expect((await getIssue({ harnessDir: world.harness }, detail.id)).disposition).toBe("resolved");
   });
 
   test("the default findings verdict uses the prepared zero-residual policy", async () => {

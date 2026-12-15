@@ -468,6 +468,10 @@ describe("sparse plan intent admission", () => {
     );
     expect(envelope).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
     if (envelope.status !== "usage") throw new Error(`expected usage, got ${envelope.status}`);
-    expect(envelope.message).toContain("operation requires the addressed workflow");
+    // see packages/commands/src/admission.ts (admitCommandInput) — the retired
+    // selector is an undeclared top-level key now, so admission names it instead
+    // of letting the handler re-discover the missing workflow.
+    expect(envelope.message).toContain("session");
+    expect(envelope.details?.diagnostics).toContainEqual(expect.objectContaining({ code: "unrecognized_keys" }));
   });
 });

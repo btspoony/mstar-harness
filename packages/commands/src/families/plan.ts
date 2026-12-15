@@ -9,6 +9,7 @@ import { z } from "zod";
 import { refusalEnvelope } from "../envelope.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { IDENTITY_SUPPLIES, SESSION_REF_SUPPLIES, TOKEN_SUPPLIES, withLeafSeat } from "../identity-supplies.js";
+import { actsThroughBinding } from "../coordinator-seat.js";
 import { closedReplacementFacts, replacementRegistrationArgv, type ReplacementFacts } from "../replacement-registration.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
@@ -51,14 +52,7 @@ const inputSchema = z.object({
 });
 type PlanInput = z.infer<typeof inputSchema>;
 
-const optionKeys = Object.keys(inputSchema.shape);
 
-// see packages/commands/src/families/plan.ts (executePrepareOnlyOptionRefusal) — the keep-claim pair is published on every verb
-// because the CLI syntax and the input schema must agree, and every verb but `prepare` refuses it in its own refusal.
-const PREPARE_ONLY_HELP: Readonly<Record<string, string>> = {
-  protectWorktreePath: "Cleanup keep-claim member: only mstar plan prepare consumes it, and this verb refuses it as its own prepare call.",
-  unprotectWorktreePath: "Cleanup keep-claim release: only mstar plan prepare consumes it, and this verb refuses it as its own prepare call.",
-};
 class PlanInputError extends Error {}
 
 // The row statuses a plan admits are the engine's own progress set.
@@ -741,15 +735,13 @@ export async function executePlan(id: string, input: PlanInput, context: Invocat
     if (acquired !== undefined && (workflowId !== acquired.workflowId || acquired.role !== "coordinator")) {
       return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "selected workflow does not match the acquired coordinator identity" });
     }
-    const identity = withLeafSeat(
-      {
-        source: acquired?.source ?? (context.host === undefined ? "local" : "host"),
-        sessionId: context.sessionId,
-        workflowId,
-        role: "coordinator",
-      } satisfies ExecutionIdentity,
-      context,
-    );
+    const baseIdentity = {
+      source: acquired?.source ?? (context.host === undefined ? "local" : "host"),
+      sessionId: context.sessionId,
+      workflowId,
+      role: "coordinator",
+    } satisfies ExecutionIdentity;
+    const identity = actsThroughBinding(id) ? baseIdentity : withLeafSeat(baseIdentity, context);
     call.workflowId = workflowId;
     const receipt = await mutateExecutionPlan(executionContextFor({ harnessDir: root }, identity), {
       operationId,
@@ -830,11 +822,20 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
   const progressSchema = inputSchema.pick({
     workflow: true, plan: true, progress: true, file: true, expect: true, operation: true, harness: true, sessionRef: true,
   });
+  const issueAddSchema = inputSchema.pick({
+    workflow: true, plan: true, entries: true, file: true, expect: true, operation: true, sessionRef: true, harness: true,
+  });
+  const issueCloseSchema = inputSchema.pick({
+    workflow: true, plan: true, issue: true, disposition: true, expectIssue: true, evidence: true, file: true, expect: true,
+    operation: true, sessionRef: true, harness: true,
+  });
   return commandNames.map((verb) => {
     const id = `plan.${verb}`;
     const help = optionHelpFor(verb);
-    const verbSchema = verb === "prepare" ? prepareSchema : verb === "progress" ? progressSchema : undefined;
-    const verbKeys = verbSchema === undefined ? undefined : Object.keys(verbSchema.shape);
+    const verbSchema = verb === "prepare" ? prepareSchema
+      : verb === "progress" ? progressSchema
+        : verb === "issue-add" ? issueAddSchema : issueCloseSchema;
+    const verbKeys = Object.keys(verbSchema.shape);
     return command<PlanInput, unknown>({
       id,
       cli: {
@@ -842,8 +843,8 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
         aliases: [],
         arguments: [],
         options: [
-          ...(verbKeys ?? optionKeys).map((key) => {
-            const optionHelp = help[key] ?? (verb === "prepare" ? undefined : PREPARE_ONLY_HELP[key]);
+          ...verbKeys.map((key) => {
+            const optionHelp = help[key];
             return {
               key,
               flags: `--${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)} <value>`,
@@ -854,7 +855,7 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
           { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const },
         ],
       },
-      input: verbSchema !== undefined ? verbSchema : inputSchema,
+      input: verbSchema,
       payloads: Object.fromEntries(
         (payloadByVerb[verb] ?? []).map((field) => [field, {
           schema: payloadSchemaFor(field),

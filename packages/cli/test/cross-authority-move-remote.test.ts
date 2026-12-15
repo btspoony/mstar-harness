@@ -619,7 +619,6 @@ describe("cross-authority move through two checkouts", () => {
         "--id", FIXTURE_REF,
         "--payload", JSON.stringify({ reason: "reclassified before the move", severity: "low" }),
         "--expect", "2",
-        "--project", REMOTE_PROJECT.localProjectId,
         "--actor", "project-manager",
         "--operation-id", "22222222-2222-4222-8222-222222222222",
       ]);
