@@ -464,7 +464,7 @@ PROBES["host.skill-root"] = {
   },
 };
 PROBES["harness.init"] = {
-  ok: async (f) => { const h = join(f.scratch, "h-new"); return ok(run(f, "harness.init", { harness: h }, { cwd: f.root, controlRoot: null })); },
+  ok: async (f) => { const h = join(f.scratch, "h-new"); mkdirSync(h, { recursive: true }); return ok(run(f, "harness.init", { path: h }, { cwd: f.root, controlRoot: null })); },
   refused: {
     unreachable: true,
     source: "local.ts scaffoldHarnessAt returns ok for an existing/fresh root; no refused branch in harness.init",
@@ -541,7 +541,7 @@ PROBES["schema"] = {
   },
 };
 PROBES["audit.report"] = {
-  ok: async (f) => { const findings = join(f.root, "findings.json"); writeFileSync(findings, JSON.stringify({ findings: [] })); const out = join(f.scratch, "audit-out"); return ok(run(f, "audit.report", { findings, out }, { cwd: f.root })); },
+  ok: async (f) => { const findings = join(f.root, "findings.json"); writeFileSync(findings, JSON.stringify({ findings: [] })); const dir = join(f.scratch, "audit-out"); return ok(run(f, "audit.report", { findings, dir }, { cwd: f.root })); },
   refused: (f) => refused(run(f, "audit.report", { findings: join(f.root, "missing.json") }, { cwd: f.root })),
 };
 PROBES["audit.scan"] = {
