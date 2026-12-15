@@ -5,7 +5,7 @@ import { appendOccurrence, assertIssueWriteSeat, batchIssues, captureIssue, clos
 import type { ExchangeReceipt } from "@mstar-harness/engine/application/issue";
 import { moveHandoffDocumentSchema } from "@mstar-harness/engine/kernel";
 import { ISSUE_ACTION_NAMES, ISSUE_ACTIONS, ISSUE_BATCH_JSON_SCHEMA, ISSUE_BATCH_LIMIT, ISSUE_BATCH_SCHEMA, issuePayloadSchema, parseIssuePayload, ISSUE_DISPOSITIONS, ISSUE_PAYLOAD_SCHEMAS, TERMINAL_DISPOSITIONS, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
-import type { CaptureInput, ClosureEvidence, IssueActionSpec, IssueFilter, IssueLink, IssueMove, IssuePayloadName, IssueReopen, IssueTriage, MutationContext, OccurrenceInput, StoreContext, TerminalDisposition } from "@mstar-harness/engine/kernel";
+import type { CaptureInput, ClosureEvidence, IssueAction, IssueActionSpec, IssueFilter, IssueLink, IssueMove, IssuePayloadName, IssueReopen, IssueTriage, MutationContext, OccurrenceInput, StoreContext, TerminalDisposition } from "@mstar-harness/engine/kernel";
 import { z } from "zod";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 import { refusalEnvelope, type RefusalDiagnostic } from "../envelope.js";
@@ -47,6 +47,26 @@ const terminalDisposition: Record<string, TerminalDisposition> = Object.fromEntr
   actions.flatMap(([verb, action]) => (action.disposition === null ? [] : [[verb, action.disposition] as [string, TerminalDisposition]])),
 );
 const readVerbs: Record<string, true> = Object.fromEntries(actions.filter(([, action]) => action.read).map(([verb]) => [verb, true]));
+
+type IssueInputField = keyof typeof inputSchema.shape;
+
+// see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md §1 — each issue action publishes only the fields it consumes; CLI options, schema keys, MCP accepted fields and admission all derive from the per-verb schema picked below.
+const consumedFields: Record<IssueAction | "batch", readonly IssueInputField[]> = {
+  list: ["project", "disposition", "kind", "severity", "query", "limit", "offset", "harness"],
+  export: ["project", "disposition", "kind", "severity", "query", "limit", "offset", "id", "harness"],
+  show: ["id", "project", "harness"],
+  batch: ["file", "actor", "operationId", "harness"],
+  add: ["actor", "operationId", "payload", "file", "harness"],
+  occurrence: ["id", "actor", "operationId", "payload", "file", "harness"],
+  triage: ["id", "actor", "operationId", "payload", "file", "expect", "harness"],
+  reopen: ["id", "actor", "operationId", "payload", "file", "expect", "harness"],
+  close: ["id", "actor", "operationId", "payload", "file", "expect", "disposition", "harness"],
+  waive: ["id", "actor", "operationId", "payload", "file", "expect", "disposition", "harness"],
+  duplicate: ["id", "actor", "operationId", "payload", "file", "expect", "disposition", "harness"],
+  supersede: ["id", "actor", "operationId", "payload", "file", "expect", "disposition", "harness"],
+  link: ["id", "actor", "operationId", "payload", "file", "expect", "harness"],
+  move: ["id", "actor", "operationId", "payload", "file", "expect", "expectStore", "toAuthority", "discard", "input", "out", "harness"],
+};
 
 function ok<T>(id: string, data: T): CommandEnvelope<T> {
   return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data };
@@ -446,9 +466,8 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
   const verb = id.slice("issue.".length);
   const isBatch = verb === "batch";
   const action = (ISSUE_ACTIONS as Record<string, IssueActionSpec | undefined>)[verb];
-  const mcpDisposition = action?.disposition == null
-    ? inputSchema.shape.disposition
-    : z.enum(TERMINAL_DISPOSITIONS).optional();
+  const fields = consumedFields[verb as IssueAction | "batch"];
+  if (fields === undefined) throw new Error(`unsupported issue command ${id}`);
   const optionFlags: Record<string, string> = {
     id: "--id <id>", project: "--project <id>", disposition: "--disposition <disposition>", kind: "--kind <kind>",
     severity: "--severity <severity>", query: "--query <text>", limit: "--limit <n>", offset: "--offset <n>",
@@ -462,18 +481,22 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
     : isBatch
       ? "Replay id; if omitted, this command generates one fresh id for this invocation. Re-running the recorded id with the same manifest answers the recorded batch receipt."
       : undefined;
-  const commandInput = z.object({
-    ...inputSchema.shape,
-    id: requiresIssueId ? z.string().min(1) : z.string().optional(),
-    file: isBatch ? z.string().min(1) : z.string().optional(),
-    expect: expectedRevisionVerbs[verb] === true
-      ? verb === "move"
-        ? z.number().int().nonnegative().optional()
-        : z.number().int().nonnegative()
-      : z.number().int().nonnegative().optional(),
-    expectStore: z.number().int().nonnegative().optional(),
-  });
-  const options = Object.keys(inputSchema.shape).map((key) => ({
+  const commandShape: Record<string, z.ZodType> = {};
+  for (const key of fields) {
+    commandShape[key] =
+      key === "disposition" && action?.disposition != null
+        ? z.enum(TERMINAL_DISPOSITIONS).optional()
+        : key === "id" && requiresIssueId
+          ? z.string().min(1)
+          : key === "file" && isBatch
+            ? z.string().min(1)
+            : key === "expect" && expectedRevisionVerbs[verb] === true && verb !== "move"
+              ? z.number().int().nonnegative()
+              : inputSchema.shape[key];
+  }
+  const commandInput = z.object(commandShape).strict() as unknown as z.ZodType<IssueInput>;
+  const mcpInputOverrides = commandShape.disposition === undefined ? undefined : { disposition: commandShape.disposition };
+  const options = fields.map((key) => ({
     key,
     flags: optionFlags[key]!,
     required: (payloadType[verb] !== undefined && (key === "actor" || (key === "id" && requiresIssueId))) ||
@@ -543,7 +566,7 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
     id,
     cli: { path: ["issue", verb], aliases: [], arguments: [], options },
     input: commandInput,
-    mcpInputOverrides: { disposition: mcpDisposition },
+    ...(mcpInputOverrides === undefined ? {} : { mcpInputOverrides }),
     description: isBatch
       ? `apply one manifest of add/occurrence/triage/close/reopen/move/link/assign-milestone operations in one transaction; ` +
         `the manifest shape publishes as payloadSchemas.inputDocument and carries at most ${ISSUE_BATCH_LIMIT} operations, ` +
