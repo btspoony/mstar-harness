@@ -144,7 +144,10 @@ accounting. A timed-out unit is not a completed task and is never reported as
 - `prematureStops`: list of `{ unitId, reason }` for every unit graded
   `infrastructure_error`, `unverified` or `pending`, or carrying an unverified
   assertion; `reason` is `failureReason ?? turn infrastructureReason ?? first
-  unverified assertion id`. Empty `[]` when no unit stopped prematurely.
+  unverified assertion id ?? unit stopped at grade <grade>` (the last fallback
+  is reachable for an `infrastructure_error` / `pending` unit with no recorded
+  `failureReason`, no turn `infrastructureReason` and no unverified assertion).
+  Empty `[]` when no unit stopped prematurely.
 - `resume`: `{ attempted, succeeded, skippedVerifiedUnits }`. `attempted` counts
   units with a recorded turn 2; `succeeded` counts those whose turn 2 is
   `completed` and whose `thread_reused` assertion is `pass` (`0/0` when no

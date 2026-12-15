@@ -131,7 +131,7 @@ The historical `completion-scoped-review` reports predate the runner's current s
 
 ### Alpha 4 checkout (`e286de3d1`) observed telemetry
 
-The sample ran on `e286de3d13d244aacb25c24f11c496bd4fdebde4`, labelled "Alpha 4 checkout (`e286de3d1`)" by its source report. The label names a checkout, not a release: at that SHA `package.json` and `packages/cli/package.json` still read `6.0.0-alpha.3`, git carries tags only through `v6.0.0-alpha.3`, `git describe` reports `v6.0.0-alpha.3-327-ge286de3d1`, and no `v6.0.0-alpha.4` tag exists. Every number below is published by that sample's `report.json` / `report.md` / `execution-summary.json` / scheduler state under `.tmp/skill-eval/alpha4-live-20261215/` and `.tmp/skill-eval/alpha4-cap-probe-20261215/`; nothing is recomputed from prose.
+The sample ran on `e286de3d13d244aacb25c24f11c496bd4fdebde4`, labelled "Alpha 4 checkout (`e286de3d1`)" by its source report. The label names a checkout, not a release: at that SHA `package.json` and `packages/cli/package.json` still read `6.0.0-alpha.3` and `git describe` reports `v6.0.0-alpha.3-327-ge286de3d1`; at recording time (2026-12-15, telemetry §0) git carried tags only through `v6.0.0-alpha.3` and no `v6.0.0-alpha.4` tag existed — the `v6.0.0-alpha.4` tag created afterwards by release prep #1218 points at `4ebb1b6dc`, a descendant of this SHA, not at this SHA. This section's provenance differs from the cohort sections above: its numbers are `report.json` / `report.md` / `execution-summary.json` / scheduler-state / `argv.json` / stderr fields of the two run directories `.tmp/skill-eval/alpha4-live-20261215/` and `.tmp/skill-eval/alpha4-cap-probe-20261215/`; the two external references it names by path (the ambient probe under `.tmp/skill-eval/probe/` and `/tmp/mstar-alpha4-empty-probe/`, and the historical `.tmp/skill-eval/token-baseline-20261206/report.json`); and the derived values it labels as derived — the per-success mean (41,810.25), the cached-input percentage (45.2%) and the baseline ratio (0.679) — each computed only from numbers those sources publish, never from prose.
 
 #### Sample profile
 
@@ -182,7 +182,8 @@ The one failure is `pm-dev-4-smoke-explicit-resume`, which failed `a2(tool_read_
 
 ## Invariants
 
-- Every number on this page comes from the `compareRunDirectories` result over the two recorded `report.json` files, or from a `report.json` field the comparison publishes; nothing is recomputed from prose or inferred.
+- Every cohort number on this page comes from the `compareRunDirectories` result over the two recorded `report.json` files, or from a `report.json` field the comparison publishes; nothing is recomputed from prose or inferred. This covers the fixed-profile comparison sections only.
+- The Alpha 4 section has its own provenance class: run-directory report, execution-summary, scheduler-state, `argv.json` and stderr fields; the two external references it names by path (the ambient probe and the 2026-12-06 token baseline); and its named derived values (per-success mean, cached-input percentage, baseline ratio), each computed only from numbers those sources publish.
 - A protected-risk unit is cleared only by a demonstrated pass; a non-pass is published by unit id and is never offset by another unit.
 - A token delta requires per-turn attribution and observed model identity. Child and retry cost stay `null` with their reason and are never relabeled as zero.
 - Static closure and tool-schema byte deltas are surface indicators, never token or behavior proof.
