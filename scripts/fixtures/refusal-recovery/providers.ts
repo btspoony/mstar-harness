@@ -1112,6 +1112,9 @@ export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
     if (observedCode === "") throw new Error("proof: the dispatch carrier published no refusal code");
     const published = recoveryArgv(observedCode, {
       refused_verb: typeof carrier.details?.refused_verb === "string" ? carrier.details.refused_verb : "outbox-dispatch",
+      // The refusal's own fact decides whether dispatch needs a document; the proof must not
+      // fabricate it. see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertDispatchBase)
+      reviewed_resolution: carrier.details?.reviewed_resolution === true,
       operation: resolutionOperation,
       input: forkPath,
       harness: fixture.space.harness,
@@ -1124,10 +1127,14 @@ export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
     // The first step must observe the SAME check and revision the admitted one did; a fresh
     // document at revision 0 is stale by now, and the fixture already recorded the valid one.
     const observePath = observeDoc;
+    // Step 1 observes the current scope; step 2 dispatches the reviewed resolution with the
+    // fork document that is its evidence. They are different documents by contract.
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertDispatchBase)
+    const stepInputs = [observePath, forkPath];
     const executed: string[][] = [];
     let last = carrier;
     for (const [index, step] of published.entries()) {
-      const filled = step.map((token) => token === "<input>" ? (index === 0 ? observePath : forkPath) : token);
+      const filled = step.map((token) => token === "<input>" ? (stepInputs[index] ?? forkPath) : token);
       if (filled[0] !== "mstar") throw new Error(`proof: unexpected recovery argv ${filled.join(" ")}`);
       executed.push(filled);
       last = cli(fixture.space.repo, filled.slice(1), fixture.space.env);
@@ -1139,8 +1146,11 @@ export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
     }
     return {
       carrier,
+      // The published sequence and the whole executed trace: a reviewed resolution needs
+      // BOTH steps to run, so reporting only the last one would hide a dead observe.
+      // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
       recoveryArgv: published[0] ?? [],
-      executed: executed[executed.length - 1] ?? [],
+      executed: executed.flat(),
       recoveryStatus: last.status,
       permit: (last.data as { kind?: unknown } | undefined)?.kind === "permit",
     };

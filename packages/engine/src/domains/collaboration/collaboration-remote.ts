@@ -5617,7 +5617,7 @@ function assertDispatchBase(
       "remote.dispatch-refused",
       `${detail} Operation ${row.operationId} is not dispatched; re-observe the scope and prepare a fresh base, or ` +
         `abandon the intent while it is provably unsent.`,
-      { operationId: row.operationId },
+      { operationId: row.operationId, reviewed_resolution: row.resolves !== null },
     );
   };
   const event = stored.request.event;
@@ -6014,7 +6014,7 @@ export async function dispatchRemoteIntent(
           `\`mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>\` and reconcile an ` +
           `uncertain attempt with \`mstar store collaboration remote outbox-reconcile --harness <abs> --input ` +
           `<file|->\`. Nothing was sent.`,
-        { operationId: target, state: row.state },
+        { operationId: target, state: row.state, reviewed_resolution: row.resolves !== null },
       );
     }
     let executionKey: RemoteIntentExecutionKey | null = null;
@@ -6034,7 +6034,7 @@ export async function dispatchRemoteIntent(
         "remote.dispatch-refused",
         `Operation ${target} is not a reviewed resolution, so a fork observation is not its dispatch evidence; only an ` +
           `ordinary base re-check admits it. Nothing was sent.`,
-        { operationId: target },
+        { operationId: target, reviewed_resolution: false },
       );
     }
     const observation =

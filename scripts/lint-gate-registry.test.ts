@@ -351,15 +351,23 @@ describe("the live registry", () => {
     expect(finding.correction).toContain("does not assert the gate's recovery code");
   });
 
-  test("accepts a test body that asserts the gate's code through a declared constant", () => {
+  test("refuses a constant reference: a `.code` property must not pass as the gate's code", () => {
+    // A same-file constant named `code` would satisfy a bare-identifier match while the
+    // body never names this gate's code. see scripts/lint-gate-registry.ts (testBodyAssertsCode)
     const viaConstant = {
       exists: (path: string) => path === "k.test.ts",
       read: () => [
-        'const GATE_CODE = "coordination.invalid-transition";',
-        'test("constant proof", () => { expect(r).toMatchObject({ code: GATE_CODE }); });',
+        'const code = "coordination.invalid-transition";',
+        'test("constant proof", () => { expect(r).toMatchObject({ code }); });',
       ].join("\n"),
     };
-    expect(gateFindings(gate("a.gate", { testSelector: "k.test.ts::constant proof" }), registered, viaConstant)).toEqual([]);
+    expect(gateFindings(gate("a.gate", { testSelector: "k.test.ts::constant proof" }), registered, viaConstant)[0]!.field).toBe("testSelector");
+    // see scripts/lint-gate-registry.ts (testBodyAssertsCode) — the literal in the body proves it.
+    const viaLiteral = {
+      exists: (path: string) => path === "l.test.ts",
+      read: () => 'test("literal proof", () => { expect(r).toMatchObject({ code: "coordination.invalid-transition" }); });',
+    };
+    expect(gateFindings(gate("a.gate", { testSelector: "l.test.ts::literal proof" }), registered, viaLiteral)).toEqual([]);
   });
 
   test("a code literal only in the title, comment, or trailing lines does not prove the gate", () => {

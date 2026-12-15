@@ -226,7 +226,6 @@ export function gateFindings(
   return findings;
 }
 
-const TEST_DECLARATION = /^(?:test|it)\s*\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`)\s*,/;
 
 type LexicalSpan = Readonly<{ start: number; end: number; kind: "comment" | "string" }>;
 
@@ -365,26 +364,9 @@ function matchingBrace(source: string, open: number): number {
  * a comment cannot satisfy this gate.
  */
 export function declaredTestBody(source: string, name: string): string | undefined {
-  const commentMaskedLines = maskLexical(source, { comments: true, strings: false }).split("\n");
-  const lines = source.split("\n");
-  let declarationOffset = -1;
-  let offset = 0;
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i]!;
-    if (commentMaskedLines[i]!.trimStart() !== "") {
-      const trimmed = line.trimStart();
-      const match = TEST_DECLARATION.exec(trimmed);
-      if (match !== null) {
-        const raw = match[1] ?? match[2] ?? match[3] ?? "";
-        if (raw.replace(/\\(.)/g, "$1") === name) {
-          declarationOffset = offset + (line.length - trimmed.length);
-          break;
-        }
-      }
-    }
-    offset += line.length + 1;
-  }
-  if (declarationOffset === -1) return undefined;
+  const declaration = testDeclarations(source).find((one) => one.name === name);
+  if (declaration === undefined) return undefined;
+  const declarationOffset = declaration.offset;
   const masked = maskLexical(source, { comments: true, strings: true });
   const callOpen = masked.indexOf("(", declarationOffset);
   if (callOpen === -1) return undefined;
@@ -477,44 +459,45 @@ export function declaredTestBody(source: string, name: string): string | undefin
  * declares with that literal; comments are never proof.
  */
 export function testBodyAssertsCode(source: string, body: string, code: string): boolean {
-  const cleanSource = maskLexical(source, { comments: true, strings: false });
+  // Only the code LITERAL proves the assertion: a same-file constant can be named `code`,
+  // and matching that identifier would accept any body mentioning a `.code` property.
+  // see scripts/lint-gate-registry.test.ts (unrelated-refusal regression)
   const cleanBody = maskLexical(body, { comments: true, strings: false });
   const quoted = [`"${code}"`, `'${code}'`, `\`${code}\``];
-  if (quoted.some((literal) => cleanBody.includes(literal))) return true;
-  for (const literal of quoted) {
-    const declaration = new RegExp(`(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*(?::[^=]+)?=\\s*${literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "g");
-    for (const match of cleanSource.matchAll(declaration)) {
-      const identifier = match[1]!;
-      if (new RegExp(`\\b${identifier.replace(/\$/g, "\\$")}\\b`).test(cleanBody)) return true;
-    }
-  }
-  return false;
+  return quoted.some((literal) => cleanBody.includes(literal));
 }
 
 /**
- * The test names a source file declares as real test declarations.
+ * see packages/commands/src/families/validation.impl.ts (maskLiterals) — the test names a
+ * source file declares as real test declarations.
  *
  * Anchored to a statement at the start of a line: `test("<name>", ...)` or
  * `it("<name>", ...)`. A name mentioned in a comment, wrapped by `test.skip` /
  * `test.todo` / `it.skip` / `it.todo`, or appearing only as the prefix of a
  * longer test name is NOT a declaration.
  */
-export function declaredTestNames(source: string): ReadonlySet<string> {
-  // Mask comments only: the test NAME lives inside a string literal, so masking
-  // strings would erase exactly what we read. Masking comments is what makes code
-  // after a block-comment close on the same line visible.
-  // see packages/commands/src/families/validation.impl.ts (maskLiterals) for the sibling contract
+/**
+ * One declaration locator shared by the name set and the body slice: comment-masked,
+ * newline-tolerant, anchored to a statement boundary. Strings stay visible because the
+ * test NAME lives in one; masking them would erase exactly what we read.
+ * see packages/commands/src/families/validation.impl.ts (maskLiterals) for the sibling contract
+ */
+export type TestDeclaration = Readonly<{ name: string; offset: number }>;
+
+const TEST_DECLARATION = /(?:^|[;{}]|\n)[ \t]*(?:test|it)\s*\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`)\s*,/g;
+
+export function testDeclarations(source: string): readonly TestDeclaration[] {
   const masked = maskLexical(source, { comments: true, strings: false });
-  const names = new Set<string>();
-  // see packages/commands/src/families/validation.impl.ts (maskLiterals) — newline-tolerant
-  // and anchored to a statement boundary, so a declaration split across lines or following
-  // a block-comment close on the same line still reads as a declaration.
-  const declaration = /(?:^|[;{}]|\n)[ \t]*(?:test|it)\s*\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`)\s*,/g;
-  for (const match of masked.matchAll(declaration)) {
+  const found: TestDeclaration[] = [];
+  for (const match of masked.matchAll(TEST_DECLARATION)) {
     const raw = match[1] ?? match[2] ?? match[3] ?? "";
-    names.add(raw.replace(/\\(.)/g, "$1"));
+    found.push({ name: raw.replace(/\\(.)/g, "$1"), offset: match.index ?? 0 });
   }
-  return names;
+  return found;
+}
+
+export function declaredTestNames(source: string): ReadonlySet<string> {
+  return new Set(testDeclarations(source).map((declaration) => declaration.name));
 }
 
 /** Every problem across the registry, in command-id order. */

@@ -355,8 +355,11 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     // resolution's dispatch evidence is a fork document, so that step carries --input; an
     // ordinary intent is admitted by the base re-check alone, and passing a document there
     // would refuse again. The refusal's own `input` fact decides which shape to publish.
-    const reviewed = details?.refused_verb === "outbox-dispatch"
-      && typeof details?.input === "string" && details.input !== "" && details.input !== "<input>";
+    // The intent's OWN resolution nature decides this, never the invocation operand: a
+    // reviewed-resolution intent dispatched without --input refuses with only operationId,
+    // and an ordinary intent that was handed a stray --input refuses too.
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertDispatchBase)
+    const reviewed = details?.refused_verb === "outbox-dispatch" && details?.reviewed_resolution === true;
     const dispatch = ["mstar", "store", "collaboration", "remote", "outbox-dispatch",
       "--operation", text(details?.operation ?? details?.operationId, "<operation-id>")];
     if (reviewed) dispatch.push("--input", "<input>");
