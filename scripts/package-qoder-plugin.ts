@@ -76,7 +76,7 @@ export function qoderSkillDocument(file: string, source: string): string {
   } else if (file === "skills/mstar-iteration/references/phase-1-prepare.md") {
     result = replaceRequired(result, /托管宿主 omp 用[^\n]*?；席位取得后/, "Qoder 使用 `mstar plan bind --workflow <id>`（形状 → **`mstar-use-cli`** `mstar-use-cli/references/plan-and-workflow.md`）；席位取得后");
   } else if (file === "skills/mstar-sdd/references/sticky-implementer-session.md") {
-    result = replaceRequired(result, /^SSOT for mode selection and host resume.*$/m, "SSOT for mode selection and host resume → this file. Per-task artifacts → **`file-handoffs.md`**.");
+    result = replaceRequired(result, /^SSOT for mode selection and host session resume.*$/m, "SSOT for mode selection and host session resume → this file; run-origin/elapsed/remaining capability, `mstar sdd resume` unsupported conditions and `capped`/`timed_out` recovery → **`mstar-harness-core/references/run-outcome.md`**. Per-task artifacts → **`file-handoffs.md`**.");
     result = replaceRequired(result, /^`host` names the host.*$/m, "`host` names the host the ledger belongs to; `host_agent_id` identifies the session a supported resume would address.");
     result = replaceRequired(result, /^- Host does not support resume.*$/m, "- Host does not support resume → use **micro-batch** or `fresh`");
     result = replaceRequired(result, /## Host mapping\n[\s\S]*?(?=## PM NEVER)/, "## Host mapping\n\nFor Qoder, use `fresh` or micro-batch when the current session exposes no supported resume operation.\n\n");

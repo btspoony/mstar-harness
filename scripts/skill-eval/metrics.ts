@@ -33,6 +33,29 @@ export function agentCallsReason(host: string | null): string {
   return `${AGENT_CALLS_REASON} ${host ?? "<unknown>"}; review and sub-agent calls are not inferred from generic invocations`;
 }
 
+/**
+ * The one published capped-outcome limitation: the runner enforces only a
+ * per-unit timeout, and no turn record exposes a harness cap outcome.
+ */
+export const CAPPED_UNITS_REASON =
+  "the runner enforces no harness cap; no capped outcome is observable in a turn record";
+
+/** The scheduler state records no skipped-unit fact, so skipped verified units cannot be read back. */
+export const SKIPPED_VERIFIED_UNITS_REASON = "the scheduler records no skipped-unit fact";
+
+/** A resume success rate is attributable only when at least one unit attempted a resume turn. */
+export const NO_RESUME_ATTEMPTED_REASON = "no resume attempted; a success rate is not attributable";
+
+/** Timed-out units over requested units; null when no unit was requested. */
+export function capFrequency(timedOutUnits: number, requestedUnits: number): number | null {
+  return requestedUnits === 0 ? null : timedOutUnits / requestedUnits;
+}
+
+/** Resume successes over attempts; null when no resume was attempted. */
+export function resumeSuccessRate(attempted: number, succeeded: number): number | null {
+  return attempted === 0 ? null : succeeded / attempted;
+}
+
 export type TokenTotals = Readonly<{
   inputTokens: number;
   cachedInputTokens: number;
