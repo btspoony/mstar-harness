@@ -998,6 +998,13 @@ export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
   executed: readonly string[];
   recoveryStatus: string;
   permit: boolean;
+  /**
+   * The SAME reviewed intent refused with a mismatched fork document: the refusal comes from
+   * assertForkObservation after --input was supplied, so the published recovery must still
+   * carry --input and replay must reach that validation, not "missing input".
+   * see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertForkObservation)
+   */
+  afterInput: Readonly<{ carrier: Envelope; published: readonly string[]; replayed: Envelope }>;
 }> {
   const scratch = realpathSync(mkdtempSync(join(
     typeof process.env.TMPDIR === "string" && process.env.TMPDIR !== "" ? process.env.TMPDIR : "/tmp",
@@ -1126,6 +1133,27 @@ export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
     // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
     // The first step must observe the SAME check and revision the admitted one did; a fresh
     // document at revision 0 is stale by now, and the fixture already recorded the valid one.
+    // Before running the lawful recipe, dispatch the SAME reviewed intent with a document
+    // that names another conflict: this is the post-input refusal path.
+    const mismatch = fixture.path("mismatch-fork", {
+      version: 1, selectorCommit: permit.binding.selectorCommit, generation: 3,
+      projectId: REMOTE_IDS.projectId,
+      conflictOperationId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+      asOf: new Date(Date.now() + 2_000).toISOString(), coverage: "complete",
+      heads: [{ recordId, issueRef: competingIssueRef, head }],
+    });
+    const mismatchCarrier = cli(fixture.space.repo, [
+      "store", "collaboration", "remote", "outbox-dispatch", "--operation", resolutionOperation,
+      "--input", mismatch, "--harness", fixture.space.harness,
+    ], fixture.space.env);
+    const afterInputPublished = recoveryArgv(mismatchCarrier.code ?? "remote.dispatch-refused", {
+      refused_verb: "outbox-dispatch",
+      reviewed_resolution: mismatchCarrier.details?.reviewed_resolution === true,
+      operation: resolutionOperation, input: mismatch, harness: fixture.space.harness,
+    })?.[1] ?? [];
+    const afterInputReplay = afterInputPublished.length === 0
+      ? mismatchCarrier
+      : cli(fixture.space.repo, afterInputPublished.map((token) => (token === "<input>" ? mismatch : token)).slice(1), fixture.space.env);
     const observePath = observeDoc;
     // Step 1 observes the current scope; step 2 dispatches the reviewed resolution with the
     // fork document that is its evidence. They are different documents by contract.
@@ -1153,6 +1181,7 @@ export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
       executed: executed.flat(),
       recoveryStatus: last.status,
       permit: (last.data as { kind?: unknown } | undefined)?.kind === "permit",
+      afterInput: { carrier: mismatchCarrier, published: afterInputPublished, replayed: afterInputReplay },
     };
   } finally {
     rmSync(scratch, { recursive: true, force: true });

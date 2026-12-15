@@ -209,9 +209,8 @@ export function gateFindings(
     });
     return findings;
   }
-  // see docs/specs/architecture/agent-navigation.md — the declared test must prove
-  // THIS gate: its bounded body carries the recovery code (or a constant/fixture
-  // identifier declaring it).
+  // see docs/specs/architecture/agent-navigation.md — the declared test must prove THIS
+  // gate: its bounded body carries the recovery code LITERAL.
   const body = declaredTestBody(source, testName) ?? "";
   if (!testBodyAssertsCode(source, body, registrationId)) {
     findings.push({
@@ -454,9 +453,9 @@ export function declaredTestBody(source: string, name: string): string | undefin
 }
 
 /**
- * Does the bounded test body assert this gate's recovery code? The body must
- * carry the code literal, or a constant/fixture identifier the same source
- * declares with that literal; comments are never proof.
+ * Does the bounded test body assert this gate's recovery code? Only the code literal
+ * counts: a same-file constant can be named `code`, so accepting an identifier would let
+ * any body that touches a `.code` property pass. Comments are never proof.
  */
 export function testBodyAssertsCode(source: string, body: string, code: string): boolean {
   // Only the code LITERAL proves the assertion: a same-file constant can be named `code`,

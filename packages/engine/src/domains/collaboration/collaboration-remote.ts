@@ -5690,7 +5690,9 @@ function assertForkObservation(
     throw new StoreError(
       "remote.dispatch-refused",
       `${detail} The reviewed resolution ${row.operationId} is not dispatched and no send permit was issued.`,
-      { operationId: row.operationId, ...details },
+      // This helper only runs for a reviewed resolution, so the intent fact is constant here.
+      // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
+      { operationId: row.operationId, reviewed_resolution: true, ...details },
     );
   };
   const binding = stored.request.binding;
@@ -5795,7 +5797,7 @@ function assertDispatchScope(
     throw new StoreError(
       "remote.dispatch-refused",
       `${detail} Operation ${operationId} is not dispatched and no send permit was issued.`,
-      { operationId },
+      { operationId, reviewed_resolution: resolution },
     );
   };
   assertScopeCurrent(scope, stored.request.binding, refuse, !resolution);
@@ -5966,10 +5968,14 @@ export async function dispatchRemoteIntent(
   const location = resolveCollaborationLocation(context);
   const selection = remoteSelection(location);
   if (selection.phase !== "active") {
+    // The refusal still publishes the intent's own nature, read under the same handle the
+    // dispatch would use. see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
+    const drained = withRemoteCacheRecoveryWrite(context, (handle) => intentRow(handle.db, target).resolves !== null);
     throw new StoreError(
       "remote.dispatch-refused",
       `The checked selector generation ${String(selection.generation)} is draining, so no dispatch is admitted. ` +
         `Reconcile the outstanding intents under the previous binding and complete the reviewed transition; nothing was sent.`,
+      { operationId: target, reviewed_resolution: drained },
     );
   }
   const binding = readCollaborationBinding(context);
@@ -5983,6 +5989,9 @@ export async function dispatchRemoteIntent(
   return withRemoteCacheRecoveryWrite(context, (handle) => {
     const db = handle.db;
     const row = intentRow(db, target);
+    // One computation for every dispatch refusal below: the intent's own resolution nature.
+    // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
+    const reviewedIntent = row.resolves !== null;
     const batchId = batchIdOf(db, target);
     if (batchId !== null) {
       throw new StoreError(
@@ -6014,7 +6023,7 @@ export async function dispatchRemoteIntent(
           `\`mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>\` and reconcile an ` +
           `uncertain attempt with \`mstar store collaboration remote outbox-reconcile --harness <abs> --input ` +
           `<file|->\`. Nothing was sent.`,
-        { operationId: target, state: row.state, reviewed_resolution: row.resolves !== null },
+        { operationId: target, state: row.state, reviewed_resolution: reviewedIntent },
       );
     }
     let executionKey: RemoteIntentExecutionKey | null = null;
@@ -6061,7 +6070,7 @@ export async function dispatchRemoteIntent(
         "remote.dispatch-refused",
         `Operation ${aheadId} is ${aheadState}, so no further send is admitted until it is reconciled or resolved. ` +
           `Nothing was sent.`,
-        { operationId: target, ahead: aheadId, aheadState },
+        { operationId: target, ahead: aheadId, aheadState, reviewed_resolution: reviewedIntent },
       );
     }
     if (row.resolves === null) {
@@ -6104,7 +6113,7 @@ export async function dispatchRemoteIntent(
         `Operation ${target} changed state while its permit was issued; no permit was returned. Inspect it with ` +
           `\`mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>\` before retrying. ` +
           `Nothing was sent.`,
-        { operationId: target },
+        { operationId: target, reviewed_resolution: reviewedIntent },
       );
     }
     return {
