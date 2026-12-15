@@ -6101,6 +6101,415 @@ describe("execution-workflow: \u00A73 the accepted-snapshot repair", () => {
   });
 });
 
+const REWRITE_REF = `iteration-stack/${WORKFLOW_ID}/s2`;
+
+/**
+ * see docs/specs/architecture/store-authority.md - the rewritten-layer state: the accepted
+ * snapshot is the previous delivery head, the layer ref now names a landed
+ * successor that no longer contains it, and the base pin is present.
+ */
+async function rewriteWorld(
+  label: string,
+  options: { floor?: boolean; landing?: "merge" | "squash" | "none"; previousSha?: string } = {},
+): Promise<{ fixture: Fixture; base: string; previous: string; landed: string; landedRef: string }> {
+  const fixture = await workflowFixture(label, [], "iteration");
+  const base = headOf(fixture.integrationPath);
+  writeText(join(fixture.integrationPath, "layer.txt"), "accepted layer\n");
+  runGit(["add", "-A"], fixture.integrationPath);
+  runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "accepted layer"], fixture.integrationPath);
+  const previous = headOf(fixture.integrationPath);
+  runGit(["update-ref", `refs/heads/${DELIVERY_REF}`, previous], fixture.repoRoot);
+  runGit(["reset", "-q", "--hard", base], fixture.integrationPath);
+  writeText(join(fixture.integrationPath, "layer.txt"), "rewritten layer\n");
+  runGit(["add", "-A"], fixture.integrationPath);
+  runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "rewritten layer"], fixture.integrationPath);
+  const landed = headOf(fixture.integrationPath);
+  const landedRef = REWRITE_REF;
+  runGit(["update-ref", `refs/heads/${landedRef}`, landed], fixture.repoRoot);
+  if (options.landing === "merge") {
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land rewritten layer", landedRef], fixture.repoRoot);
+  } else if (options.landing === "squash") {
+    const squash = execFileSync(
+      "git",
+      ["-c", "user.email=t@t", "-c", "user.name=t", "commit-tree", `${landed}^{tree}`, "-p", base, "-m", "squash rewritten layer"],
+      { cwd: fixture.repoRoot, encoding: "utf8" },
+    ).trim();
+    runGit(["update-ref", "refs/heads/main", squash], fixture.repoRoot);
+  }
+  const previousSha = options.previousSha ?? previous;
+  seedDelivery(fixture, options.floor === true
+    ? {
+        head_ref: landedRef,
+        head_sha: landed,
+        accepted_floor: { head_ref: DELIVERY_REF, head_sha: previousSha },
+        base_sha: base,
+      }
+    : { head_ref: landedRef, head_sha: previousSha, base_sha: base });
+  setRowStatus(fixture.context, PLAN_ID, "Done");
+  return { fixture, base, previous, landed, landedRef };
+}
+
+function rewriteOperation(
+  world: { landedRef: string; landed: string },
+  reason = "the delivery line was rewritten after acceptance",
+): Extract<WorkflowExecutionOperation, { kind: "delivery-snapshot" }> {
+  return { kind: "delivery-snapshot", head_ref: world.landedRef, head_sha: world.landed, reason, accept_rewritten: true };
+}
+
+describe("execution-workflow: \u00A74.1 the rewritten-layer accepted-snapshot recovery", () => {
+  test("a floorless rewrite records the landed layer with provenance and unblocks the close", async () => {
+    const world = await rewriteWorld("rewrite-floorless", { landing: "merge" });
+    const before = (await readExecutionState(world.fixture.context)).data.workflows[0]!.state as unknown as Record<string, unknown>;
+    const planRowsBefore = rows(world.fixture.context, `select * from execution_plans where workflow_id = '${WORKFLOW_ID}' order by plan_id`);
+
+    const blocked = await refusalOf(() =>
+      workflowMutation(world.fixture, "op-rewrite-blocked-close", { kind: "lifecycle", status: "completed", reason: "the landed delivery is complete" }),
+    );
+    expect(blocked.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(blocked.details.snapshot_repair_supported).toBe(false);
+    expect(blocked.details.snapshot_rewrite_supported).toBe(true);
+
+    const operation = rewriteOperation(world);
+    const repaired = await workflowMutation(world.fixture, "op-rewrite-floorless", operation);
+    expect(repaired.replayed).toBe(false);
+    const state = repaired.data.workflows[0]!.state as unknown as Record<string, unknown>;
+    expect(state.delivery).toEqual({
+      head_ref: world.landedRef,
+      head_sha: world.landed,
+      accepted_floor: { head_ref: world.landedRef, head_sha: world.landed },
+      base_sha: world.base,
+      snapshot_rewrite: {
+        previous_head_ref: world.landedRef,
+        previous_head_sha: world.previous,
+        previous_floor: false,
+        reason: operation.reason,
+        operation_id: "op-rewrite-floorless",
+      },
+    });
+    expect(state.branch).toEqual(before.branch);
+    expect(state.status).toBe("running");
+    expect(rows(world.fixture.context, `select * from execution_plans where workflow_id = '${WORKFLOW_ID}' order by plan_id`)).toEqual(planRowsBefore);
+
+    const closed = await workflowMutation(world.fixture, "op-rewrite-floorless-close", {
+      kind: "lifecycle",
+      status: "completed",
+      reason: "the rewritten accepted snapshot is landed",
+    });
+    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+  }, 20_000);
+
+  test("a floor-present rewrite replaces the accepted floor and records previous_floor true", async () => {
+    const world = await rewriteWorld("rewrite-floor-present", { floor: true, landing: "merge" });
+    const operation = rewriteOperation(world);
+    const repaired = await workflowMutation(world.fixture, "op-rewrite-floor-present", operation);
+    const state = repaired.data.workflows[0]!.state as unknown as Record<string, unknown>;
+    expect(state.delivery).toEqual({
+      head_ref: world.landedRef,
+      head_sha: world.landed,
+      accepted_floor: { head_ref: world.landedRef, head_sha: world.landed },
+      base_sha: world.base,
+      snapshot_rewrite: {
+        previous_head_ref: DELIVERY_REF,
+        previous_head_sha: world.previous,
+        previous_floor: true,
+        reason: operation.reason,
+        operation_id: "op-rewrite-floor-present",
+      },
+    });
+  });
+
+  test("a previous accepted object absent from the checkout still recovers", async () => {
+    const missing = "deadbeef".repeat(5);
+    const world = await rewriteWorld("rewrite-missing-previous", { landing: "merge", previousSha: missing });
+    const operation = rewriteOperation(world);
+    const repaired = await workflowMutation(world.fixture, "op-rewrite-missing-previous", operation);
+    const state = repaired.data.workflows[0]!.state as unknown as Record<string, unknown>;
+    expect(state.delivery).toEqual({
+      head_ref: world.landedRef,
+      head_sha: world.landed,
+      accepted_floor: { head_ref: world.landedRef, head_sha: world.landed },
+      base_sha: world.base,
+      snapshot_rewrite: {
+        previous_head_ref: world.landedRef,
+        previous_head_sha: missing,
+        previous_floor: false,
+        reason: operation.reason,
+        operation_id: "op-rewrite-missing-previous",
+      },
+    });
+  });
+
+  test("a squash-landed rewritten layer proves through the squash route", async () => {
+    const world = await rewriteWorld("rewrite-squash", { landing: "squash" });
+    const repaired = await workflowMutation(world.fixture, "op-rewrite-squash", rewriteOperation(world));
+    const state = repaired.data.workflows[0]!.state as unknown as Record<string, unknown>;
+    expect(state.delivery).toMatchObject({
+      head_ref: world.landedRef,
+      head_sha: world.landed,
+      accepted_floor: { head_ref: world.landedRef, head_sha: world.landed },
+      base_sha: world.base,
+    });
+
+    const closed = await workflowMutation(world.fixture, "op-rewrite-squash-close", {
+      kind: "lifecycle",
+      status: "completed",
+      reason: "the squash-landed accepted snapshot is proven",
+    });
+    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+  });
+
+  test("an unlanded rewritten layer refuses with the merge-unproven detail and no write", async () => {
+    const world = await rewriteWorld("rewrite-unlanded", { landing: "none" });
+    const before = await workflowFootprint(world.fixture.context);
+    const refusal = await refusalOf(() =>
+      workflowMutation(world.fixture, "op-rewrite-unlanded", rewriteOperation(world)),
+    );
+    expect(refusal.code).toBe("coordination.invalid-transition");
+    expect(refusal.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(await workflowFootprint(world.fixture.context)).toEqual(before);
+  });
+
+  test("a ref/commit mismatch, a foreign or nonexistent ref, a base-only candidate and a non-descendant of the pin refuse with no write", async () => {
+    const world = await rewriteWorld("rewrite-refusals", { landing: "merge" });
+    const baseRef = `iteration-stack/${WORKFLOW_ID}/s8`;
+    const sideRef = `iteration-stack/${WORKFLOW_ID}/s7`;
+    publishLayerAt(world.fixture, baseRef, world.base);
+    const orphan = execFileSync(
+      "git",
+      ["-c", "user.email=t@t", "-c", "user.name=t", "commit-tree", `${world.base}^{tree}`, "-m", "orphan layer"],
+      { cwd: world.fixture.repoRoot, encoding: "utf8" },
+    ).trim();
+    publishLayerAt(world.fixture, sideRef, orphan);
+    const before = await workflowFootprint(world.fixture.context);
+    const cases: ReadonlyArray<readonly [string, WorkflowExecutionOperation, string, string?]> = [
+      ["a head_sha that is not a commit", { kind: "delivery-snapshot", head_ref: world.landedRef, head_sha: "ab".repeat(20), reason: "a commit the checkout does not carry", accept_rewritten: true }, "coordination.delivery-unresolved", "not a commit"],
+      ["a ref/commit mismatch", { kind: "delivery-snapshot", head_ref: world.landedRef, head_sha: world.base, reason: "the ref points at another commit", accept_rewritten: true }, "coordination.delivery-diverged", "resolves to"],
+      ["a foreign workflow layer ref", { kind: "delivery-snapshot", head_ref: "iteration-stack/wf-foreign/s2", head_sha: world.landed, reason: "another workflow's layer", accept_rewritten: true }, "coordination.delivery-diverged", "not this workflow's layer ref"],
+      ["a nonexistent layer ref", { kind: "delivery-snapshot", head_ref: `iteration-stack/${WORKFLOW_ID}/s9`, head_sha: world.landed, reason: "a ref nobody created", accept_rewritten: true }, "coordination.delivery-diverged", "does not exist in"],
+      ["the base commit itself", { kind: "delivery-snapshot", head_ref: baseRef, head_sha: world.base, reason: "the base is not a replacement", accept_rewritten: true }, "coordination.delivery-diverged", "does not strictly descend"],
+      ["a non-descendant of the base pin", { kind: "delivery-snapshot", head_ref: sideRef, head_sha: orphan, reason: "an orphan layer", accept_rewritten: true }, "coordination.delivery-diverged", "does not strictly descend"],
+    ];
+    for (const [index, [label, operation, code, fragment]] of cases.entries()) {
+      const refusal = await refusalOf(() => workflowMutation(world.fixture, `op-rewrite-refuse-${index}`, operation));
+      expect(`${label} -> ${refusal.code}`).toBe(`${label} -> ${code}`);
+      expect(`${label} -> ${refusal.message}`).toContain(fragment!);
+    }
+    expect(await workflowFootprint(world.fixture.context)).toEqual(before);
+  }, 30_000);
+
+  test("the previous accepted snapshot, a missing checkout, an unresolvable target, unfinished rows and terminal or non-iteration workflows refuse with no write", async () => {
+    const previous = await rewriteWorld("rewrite-equals-previous", { landing: "merge" });
+    const beforePrevious = await workflowFootprint(previous.fixture.context);
+    const same = await refusalOf(() => workflowMutation(previous.fixture, "op-rewrite-previous", {
+      kind: "delivery-snapshot",
+      head_ref: DELIVERY_REF,
+      head_sha: previous.previous,
+      reason: "the accepted snapshot itself",
+      accept_rewritten: true,
+    }));
+    expect(same.code).toBe("coordination.invalid-transition");
+    expect(same.message).toContain("equals the previous accepted snapshot");
+    expect(await workflowFootprint(previous.fixture.context)).toEqual(beforePrevious);
+
+    const checkout = await rewriteWorld("rewrite-missing-checkout", { landing: "merge" });
+    withRaw(checkout.fixture.context, (db) => {
+      db.prepare("update execution_workflows set state_json = json_set(state_json, '$.delivery_worktree_path', ?) where workflow_id = ?")
+        .run(join(checkout.fixture.repoRoot, "wt-missing-rewrite"), WORKFLOW_ID);
+    });
+    const beforeCheckout = await workflowFootprint(checkout.fixture.context);
+    const missingCheckout = await refusalOf(() =>
+      workflowMutation(checkout.fixture, "op-rewrite-missing-checkout", rewriteOperation(checkout)),
+    );
+    expect(missingCheckout.code).toBe("coordination.delivery-unresolved");
+    expect(await workflowFootprint(checkout.fixture.context)).toEqual(beforeCheckout);
+
+    const target = await rewriteWorld("rewrite-missing-target", { landing: "merge" });
+    withRaw(target.fixture.context, (db) => {
+      db.prepare("update execution_workflows set state_json = json_set(state_json, '$.branch.target', 'release/missing') where workflow_id = ?")
+        .run(WORKFLOW_ID);
+    });
+    const beforeTarget = await workflowFootprint(target.fixture.context);
+    const missingTarget = await refusalOf(() =>
+      workflowMutation(target.fixture, "op-rewrite-missing-target", rewriteOperation(target)),
+    );
+    expect(missingTarget.code).toBe("coordination.delivery-unresolved");
+    expect(await workflowFootprint(target.fixture.context)).toEqual(beforeTarget);
+
+    const unfinished = await rewriteWorld("rewrite-unfinished", { landing: "merge" });
+    setRowStatus(unfinished.fixture.context, PLAN_ID, "Todo");
+    const beforeUnfinished = await workflowFootprint(unfinished.fixture.context);
+    const open = await refusalOf(() =>
+      workflowMutation(unfinished.fixture, "op-rewrite-unfinished", rewriteOperation(unfinished)),
+    );
+    expect(open.code).toBe("coordination.invalid-transition");
+    expect(open.details.not_done_plan_ids).toEqual([PLAN_ID]);
+    expect(await workflowFootprint(unfinished.fixture.context)).toEqual(beforeUnfinished);
+
+    const terminal = await rewriteWorld("rewrite-terminal", { landing: "merge" });
+    withRaw(terminal.fixture.context, (db) => {
+      db.prepare("update execution_workflows set state_json = json_set(state_json, '$.status', 'completed', '$.ended_at', ?) where workflow_id = ?")
+        .run("2026-01-06T07:08:09.000Z", WORKFLOW_ID);
+    });
+    const beforeTerminal = await workflowFootprint(terminal.fixture.context);
+    const closed = await refusalOf(() =>
+      workflowMutation(terminal.fixture, "op-rewrite-terminal", rewriteOperation(terminal)),
+    );
+    expect(closed.code).toBe("coordination.invalid-transition");
+    expect(closed.details.status).toBe("completed");
+    expect(await workflowFootprint(terminal.fixture.context)).toEqual(beforeTerminal);
+
+    const plan = await workflowFixture("rewrite-plan-type");
+    const beforePlan = await workflowFootprint(plan.context);
+    const planRefusal = await refusalOf(() => workflowMutation(plan, "op-rewrite-plan-type", {
+      kind: "delivery-snapshot",
+      head_ref: DELIVERY_REF,
+      head_sha: headOf(plan.integrationPath),
+      reason: "a plan workflow records no accepted close snapshot",
+      accept_rewritten: true,
+    }));
+    expect(planRefusal.code).toBe("coordination.invalid-transition");
+    expect(planRefusal.message).toContain('type "plan"');
+    expect(await workflowFootprint(plan.context)).toEqual(beforePlan);
+  }, 60_000);
+
+  test("a leaf or foreign caller, accept_rewritten false and a missing reason refuse with no write", async () => {
+    const world = await rewriteWorld("rewrite-caller-shape", { landing: "merge" });
+    const before = await workflowFootprint(world.fixture.context);
+
+    const leaf = await refusalOf(() => workflowMutation(world.fixture, "op-rewrite-leaf", rewriteOperation(world), {
+      who: { sessionId: COORDINATOR_ID, role: "leaf" as never, workflowId: WORKFLOW_ID },
+    }));
+    expect(leaf.code).toBe("execution.scope-mismatch");
+
+    const foreign = await refusalOf(() => workflowMutation(world.fixture, "op-rewrite-foreign", rewriteOperation(world), {
+      who: { sessionId: "host-other", role: "coordinator", workflowId: "wf-other" },
+      session: { ...world.fixture.coordinator, sessionId: "host-other", workflowId: "wf-other" },
+    }));
+    expect(foreign.code).toBe("execution.scope-mismatch");
+
+    const invalid = [
+      { ...rewriteOperation(world), accept_rewritten: false },
+      { ...rewriteOperation(world), accept_rewritten: "yes" },
+      { ...rewriteOperation(world), reason: "" },
+    ];
+    for (const [index, operation] of invalid.entries()) {
+      const refusal = await refusalOf(() => workflowMutation(world.fixture, `op-rewrite-shape-${index}`, operation as never));
+      expect(refusal.code).toBe("coordination.invalid-input");
+    }
+    expect(await workflowFootprint(world.fixture.context)).toEqual(before);
+  }, 30_000);
+
+  test("the commit window refuses a moved delivery head, an advanced target and a moved layer ref with no write", async () => {
+    const moved = await rewriteWorld("rewrite-gap-head", { landing: "merge" });
+    const beforeMoved = await workflowFootprint(moved.fixture.context);
+    const [movedRow] = rows(moved.fixture.context, `select state_json from execution_workflows where workflow_id = '${WORKFLOW_ID}'`);
+    setWorkflowWitnessGapForTest(() => {
+      withRaw(moved.fixture.context, (db) => {
+        db.prepare("update execution_workflows set state_json = json_set(state_json, '$.delivery.head_sha', ?) where workflow_id = ?")
+          .run(moved.base, WORKFLOW_ID);
+      });
+    });
+    try {
+      const refusal = await refusalOf(() =>
+        workflowMutation(moved.fixture, "op-rewrite-gap-head", rewriteOperation(moved)),
+      );
+      expect(refusal.code).toBe("coordination.delivery-diverged");
+      expect(refusal.message).toContain("moved between the rewrite proof");
+    } finally {
+      setWorkflowWitnessGapForTest(undefined);
+      withRaw(moved.fixture.context, (db) => {
+        db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(String(movedRow!.state_json), WORKFLOW_ID);
+      });
+    }
+    expect(await workflowFootprint(moved.fixture.context)).toEqual(beforeMoved);
+
+    const target = await rewriteWorld("rewrite-gap-target", { landing: "merge" });
+    const mainTip = execFileSync("git", ["rev-parse", "refs/heads/main"], { cwd: target.fixture.repoRoot, encoding: "utf8" }).trim();
+    const beforeTarget = await workflowFootprint(target.fixture.context);
+    setWorkflowWitnessGapForTest(() => {
+      runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "target advanced"], target.fixture.repoRoot);
+    });
+    try {
+      const refusal = await refusalOf(() =>
+        workflowMutation(target.fixture, "op-rewrite-gap-target", rewriteOperation(target)),
+      );
+      expect(refusal.code).toBe("coordination.delivery-diverged");
+      expect(refusal.message).toContain("moved from");
+    } finally {
+      setWorkflowWitnessGapForTest(undefined);
+      runGit(["update-ref", "refs/heads/main", mainTip], target.fixture.repoRoot);
+    }
+    expect(await workflowFootprint(target.fixture.context)).toEqual(beforeTarget);
+
+    const layer = await rewriteWorld("rewrite-gap-layer", { landing: "merge" });
+    const beforeLayer = await workflowFootprint(layer.fixture.context);
+    setWorkflowWitnessGapForTest(() => {
+      runGit(["update-ref", `refs/heads/${layer.landedRef}`, layer.base], layer.fixture.repoRoot);
+    });
+    try {
+      const refusal = await refusalOf(() =>
+        workflowMutation(layer.fixture, "op-rewrite-gap-layer", rewriteOperation(layer)),
+      );
+      expect(refusal.code).toBe("coordination.delivery-diverged");
+      expect(refusal.message).toContain("now resolves to");
+    } finally {
+      setWorkflowWitnessGapForTest(undefined);
+      runGit(["update-ref", `refs/heads/${layer.landedRef}`, layer.landed], layer.fixture.repoRoot);
+    }
+    expect(await workflowFootprint(layer.fixture.context)).toEqual(beforeLayer);
+  }, 60_000);
+
+  test("an identical operation id replays the recorded rewrite receipt without a second write", async () => {
+    const world = await rewriteWorld("rewrite-replay", { landing: "merge" });
+    const operation = rewriteOperation(world);
+    const first = await workflowMutation(world.fixture, "op-rewrite-replay", operation);
+    expect(first.replayed).toBe(false);
+    const after = await workflowFootprint(world.fixture.context);
+
+    const replayed = await workflowMutation(world.fixture, "op-rewrite-replay", operation);
+    expect(replayed.replayed).toBe(true);
+    expect((replayed.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery)
+      .toEqual((first.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery);
+    expect(await workflowFootprint(world.fixture.context)).toEqual(after);
+  });
+
+  test("close refusal details name only the admissible repair", async () => {
+    const rewritten = await rewriteWorld("rewrite-advertisement-rewritten", { landing: "merge" });
+    const rewrittenBlocked = await refusalOf(() =>
+      workflowMutation(rewritten.fixture, "op-ad-rewrite-close", { kind: "lifecycle", status: "completed", reason: "close the rewritten line" }),
+    );
+    expect(rewrittenBlocked.details).toMatchObject({
+      code: "PHASE6_DELIVERY_MERGE_UNPROVEN",
+      snapshot_repair_supported: false,
+      snapshot_rewrite_supported: true,
+    });
+    expect(JSON.stringify(rewrittenBlocked.details.recovery)).toContain("--accept-rewritten");
+    expect(JSON.stringify(rewrittenBlocked.details.recovery)).not.toContain("--head-sha <sha> --reason");
+
+    const ordinary = await snapshotWorld("rewrite-advertisement-ordinary");
+    const ordinaryBlocked = await refusalOf(() =>
+      workflowMutation(ordinary.fixture, "op-ad-ordinary-close", { kind: "lifecycle", status: "completed", reason: "close the ordinary line" }),
+    );
+    expect(ordinaryBlocked.details).toMatchObject({
+      code: "PHASE6_DELIVERY_MERGE_UNPROVEN",
+      snapshot_repair_supported: true,
+      snapshot_rewrite_supported: false,
+    });
+    expect(JSON.stringify(ordinaryBlocked.details.recovery)).toContain("delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --reason");
+
+    const unlanded = await rewriteWorld("rewrite-advertisement-unlanded", { landing: "none" });
+    const unlandedBlocked = await refusalOf(() =>
+      workflowMutation(unlanded.fixture, "op-ad-unlanded-close", { kind: "lifecycle", status: "completed", reason: "close the unlanded line" }),
+    );
+    expect(unlandedBlocked.details).toMatchObject({
+      code: "PHASE6_DELIVERY_MERGE_UNPROVEN",
+      snapshot_repair_supported: false,
+      snapshot_rewrite_supported: false,
+    });
+    expect(JSON.stringify(unlandedBlocked.details.recovery)).not.toContain("mstar workflow delivery-snapshot");
+  }, 30_000);
+});
+
 /* ------------------------------------------------------------------------ *
  * 4.1 the registered-compass repair (I-000863)
  * ------------------------------------------------------------------------ */

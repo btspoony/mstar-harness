@@ -844,18 +844,64 @@ export function verifyDeliveryEvidence(snapshot: WorkflowSnapshot): ValidationRe
 }
 
 /**
- * Whether the accepted-snapshot repair can act on this workflow: an iteration
- * records a replaceable `delivery.accepted_floor`, runs, and carries the same
- * delivery head and readable checkout the repair itself reads. The command
- * layer never infers this — it reads the detail below.
+ * Whether the accepted-snapshot repair can act on this workflow at all: an
+ * iteration that runs, carries a delivery head ref/sha and has a readable
+ * recorded checkout. The command layer never infers the admissible repair —
+ * it reads `snapshotRepairAdmissibility` through the refusal details below.
  * see packages/engine/src/application/execution-workflow.ts (readDeliverySnapshotEvidence)
  */
 export function snapshotRepairSupported(snapshot: WorkflowSnapshot): boolean {
   const delivery = isPlainObject(snapshot.delivery) ? snapshot.delivery : undefined;
-  const floor = isPlainObject(delivery?.accepted_floor) ? delivery.accepted_floor : undefined;
   return snapshot.type === "iteration" && snapshot.status === "running"
-    && isNonEmptyString(floor?.head_ref) && isNonEmptyString(floor?.head_sha)
-    && isNonEmptyString(delivery?.head_sha) && readableDirectory(snapshot.delivery_worktree_path);
+    && isNonEmptyString(delivery?.head_ref) && isNonEmptyString(delivery?.head_sha)
+    && readableDirectory(snapshot.delivery_worktree_path);
+}
+
+/**
+ * Whether the ordinary accepted-snapshot repair or the rewritten-layer recovery
+ * is admissible for this refusal. The descendant route needs a preserved floor
+ * whose layer tip still contains it; the rewrite route needs the tip to have
+ * rewritten that accepted snapshot away while proving the tip itself landed.
+ */
+export function snapshotRepairAdmissibility(snapshot: WorkflowSnapshot): { descendant: boolean; rewritten: boolean } {
+  const none = { descendant: false, rewritten: false };
+  if (!snapshotRepairSupported(snapshot)) return none;
+  const workflowId = isNonEmptyString(snapshot.id) ? snapshot.id : "<unknown>";
+  const delivery = isPlainObject(snapshot.delivery) ? snapshot.delivery : {};
+  const branch = isPlainObject(snapshot.branch) ? snapshot.branch : {};
+  const checkout = snapshot.delivery_worktree_path;
+  if (!isNonEmptyString(checkout) || !isNonEmptyString(delivery.head_ref) || !isNonEmptyString(delivery.head_sha)) return none;
+  const deliveryBranch = shortBranchName(delivery.head_ref);
+  const targetBranch = isNonEmptyString(branch.target) ? shortBranchName(branch.target) : undefined;
+  if (targetBranch === undefined) return none;
+  const floor = isPlainObject(delivery.accepted_floor) ? delivery.accepted_floor : undefined;
+  const floorPresent = delivery.accepted_floor !== undefined;
+  const floorComplete = floor !== undefined && isNonEmptyString(floor.head_ref) && isNonEmptyString(floor.head_sha);
+  if (floorPresent && !floorComplete) return none;
+  const accepted = floorComplete ? floor.head_sha! : delivery.head_sha;
+  const tip = localLayerRefCommit(checkout, deliveryBranch);
+  const target = deliveryRef(checkout, targetBranch, true);
+  if (tip === undefined || target === undefined) return none;
+  const containsAccepted = gitAncestry(checkout, accepted, tip);
+  if (containsAccepted === undefined) return none;
+  if (containsAccepted) return { descendant: floorComplete, rewritten: false };
+  if (tip === accepted) return none;
+  const baseSha = isNonEmptyString(delivery.base_sha) ? delivery.base_sha : undefined;
+  const branchBase = isNonEmptyString(branch.base) ? branch.base : undefined;
+  if (baseSha !== undefined) {
+    if (!gitObjectExists(checkout, baseSha) || baseSha === tip || !gitIsAncestor(checkout, baseSha, tip)) return none;
+  }
+  const violations = proveLandedDelivery({
+    workflowId,
+    checkout,
+    deliveryBranch,
+    targetBranch,
+    target,
+    accepted: tip,
+    baseSha,
+    branchBase,
+  });
+  return { descendant: false, rewritten: violations.length === 0 };
 }
 
 function readableDirectory(path: string | undefined): boolean {
@@ -867,14 +913,20 @@ function readableDirectory(path: string | undefined): boolean {
   }
 }
 
-/** see packages/engine/src/domains/workflow/workflow.ts (workflowRefusedNext gates on this boolean) — the refusal names the repair only when it applies. */
+/** see packages/commands/src/families/workflow.impl.ts (workflowRefusedNext gates on these booleans) — the refusal names only the repair the engine proved admissible. */
 function deliverableRepair(entry: ValidationResult, snapshot: WorkflowSnapshot): ValidationResult {
-  if (!snapshotRepairSupported(snapshot)) return { ...entry, snapshot_repair_supported: false };
-  // reachability: manual — the sentence names the repair verb; the operator replaces the accepted floor and retries the close
-  const repair = " If the accepted close snapshot itself was replaced after acceptance, repair it first: mstar workflow delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --reason <text>.";
+  const { descendant, rewritten } = snapshotRepairAdmissibility(snapshot);
+  if (!descendant && !rewritten) {
+    return { ...entry, snapshot_repair_supported: false, snapshot_rewrite_supported: false };
+  }
+  // reachability: manual — the sentence names the repair verb; the operator replaces the accepted snapshot and retries the close
+  const repair = descendant
+    ? " If the accepted close snapshot itself was replaced after acceptance, repair it first: mstar workflow delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --reason <text>."
+    : " If the delivery line was rewritten after acceptance, recover it first: mstar workflow delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --accept-rewritten --reason <text>.";
   return {
     ...entry,
-    snapshot_repair_supported: true,
+    snapshot_repair_supported: descendant,
+    snapshot_rewrite_supported: rewritten,
     fix: `${entry.fix ?? ""}${repair}`.trim(),
   };
 }
@@ -1220,6 +1272,38 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
       `An accepted layer records the result it published; if this store predates that fact, land the delivery line again through a verified advance or record the close as stopped with 'mstar workflow resume --workflow ${workflowId} --status stopped --reason <why>'.`,
     );
   }
+  return proveLandedDelivery({
+    workflowId,
+    checkout,
+    deliveryBranch,
+    targetBranch,
+    target,
+    accepted,
+    baseSha: isNonEmptyString(delivery.base_sha) ? delivery.base_sha : undefined,
+    branchBase: isNonEmptyString(branch.base) ? branch.base : undefined,
+  });
+}
+
+/**
+ * The shared §4f landed-snapshot proof: the delivery line tip contains the
+ * accepted snapshot and either sits on the target or connects to it through
+ * the direct-ancestor, same-tree, normal-merge, first-parent squash or
+ * delivery content routes. Both the terminal close and the rewrite recovery
+ * call this one function, so a candidate the recovery accepts is the same
+ * candidate the close later proves.
+ */
+export function proveLandedDelivery(input: {
+  workflowId: string;
+  checkout: string;
+  deliveryBranch: string;
+  targetBranch: string;
+  target: string;
+  accepted: string;
+  baseSha?: string;
+  branchBase?: string;
+}): ValidationResult[] {
+  const { workflowId, checkout, deliveryBranch, targetBranch, target, accepted, baseSha, branchBase } = input;
+  const stopped = `record that outcome instead with 'mstar workflow resume --workflow ${workflowId} --status stopped --reason <why>'`;
   const tip = localLayerRefCommit(checkout, deliveryBranch);
   if (tip === undefined) {
     return mergeUnproven(
@@ -1246,14 +1330,14 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a recorded
   // base pin is authoritative: when it does not resolve in the checkout the delivered range
   // cannot be measured, so the close fails closed instead of using a weaker base or fallback.
-  const pinnedBaseDeclared = isNonEmptyString(delivery.base_sha);
+  const pinnedBaseDeclared = isNonEmptyString(baseSha);
   const pinnedBase = pinnedBaseDeclared
-    ? gitRead(checkout, ["rev-parse", "--verify", `${delivery.base_sha}^{commit}`])
+    ? gitRead(checkout, ["rev-parse", "--verify", `${baseSha}^{commit}`])
     : undefined;
   const pinnedBaseUnresolved = pinnedBaseDeclared && pinnedBase === undefined;
   if (pinnedBaseUnresolved) {
     return mergeUnproven(
-      `Workflow '${workflowId}' cannot prove its delivery merge: the recorded delivery.base_sha pin ${String(delivery.base_sha)} does not resolve to a commit in ${checkout}, so the delivered range cannot be measured`,
+      `Workflow '${workflowId}' cannot prove its delivery merge: the recorded delivery.base_sha pin ${String(baseSha)} does not resolve to a commit in ${checkout}, so the delivered range cannot be measured`,
       `Restore or fetch the pinned base commit into the recorded checkout, or repair the recorded delivery state, then retry; if the chain genuinely cannot land, ${stopped}.`,
     );
   }
@@ -1273,8 +1357,8 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
       if (pinFork === undefined || (pinFork === accepted && pinnedBase !== accepted)) return false;
       entries = acceptedRangeEntries(checkout, pinFork, accepted);
       if (entries === undefined) return false;
-    } else if (isNonEmptyString(branch.base)) {
-      const resolvedBase = registeredBaseCommit(checkout, branch.base);
+    } else if (isNonEmptyString(branchBase)) {
+      const resolvedBase = registeredBaseCommit(checkout, branchBase);
       if (resolvedBase !== undefined) {
         const baseFork = gitRead(checkout, ["merge-base", resolvedBase, accepted]);
         if (baseFork === undefined || (baseFork === accepted && resolvedBase !== accepted)) return false;
