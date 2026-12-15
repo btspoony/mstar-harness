@@ -80,6 +80,76 @@ test("workflow.close PHASE6 snapshot repair emits real ref/sha argv and nested c
 }, 120000);
 
 
+test("workflow.close PHASE6 rewrite recovery emits --accept-rewritten argv and nested continuation executes ok", async () => {
+  const f = await newFixture();
+  const worktree = mkdtempSync(join(tmpdir(), "nav-rewrite-"));
+  try {
+    const world = await boundWorkflow(f, { status: "Done" });
+    const base = git(f.root, "rev-parse", "HEAD");
+    const integration = join(worktree, "checkout");
+    git(f.root, "worktree", "add", "-q", "--detach", integration, base);
+    const commit = (message: string, text: string): string => {
+      writeFileSync(join(integration, "layer.txt"), text);
+      git(integration, "add", "-A");
+      git(integration, "-c", "user.email=fixture@example.test", "-c", "user.name=Fixture", "commit", "-q", "-m", message);
+      return git(integration, "rev-parse", "HEAD");
+    };
+    const previous = commit("accepted layer", "accepted layer\n");
+    const previousRef = `iteration-stack/${world.workflow}/s1`;
+    git(f.root, "update-ref", `refs/heads/${previousRef}`, previous);
+    git(integration, "reset", "-q", "--hard", base);
+    const landed = commit("rewritten layer", "rewritten layer\n");
+    const landedRef = `iteration-stack/${world.workflow}/s2`;
+    git(f.root, "update-ref", `refs/heads/${landedRef}`, landed);
+    git(f.root, "-c", "user.email=fixture@example.test", "-c", "user.name=Fixture", "merge", "-q", "--no-ff", "-m", "land rewritten layer", landedRef);
+    const store = await openStore({ harnessDir: f.harness }, "write");
+    try {
+      const row = store.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(world.workflow) as { state_json?: string };
+      if (typeof row?.state_json !== "string") throw new Error("fixture: workflow state row missing");
+      const parsed: unknown = JSON.parse(row.state_json);
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("fixture: workflow state row is not an object");
+      const state = Object.fromEntries(Object.entries(parsed));
+      state.delivery = {
+        head_ref: landedRef,
+        head_sha: landed,
+        accepted_floor: { head_ref: previousRef, head_sha: previous },
+        base_sha: base,
+      };
+      state.delivery_worktree_path = realpathSync(integration);
+      store.db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), world.workflow);
+    } finally {
+      store.close();
+    }
+    const closed = await run(f, "workflow.close", {
+      workflow: world.workflow, reason: "fixture close", harness: f.harness,
+    }, { sessionId: "runtime-coordinator" });
+    expect(closed).toMatchObject({
+      status: "refused",
+      code: "coordination.invalid-transition",
+      details: {
+        code: "PHASE6_DELIVERY_MERGE_UNPROVEN",
+        snapshot_repair_supported: false,
+        snapshot_rewrite_supported: true,
+      },
+    });
+    expect(closed.next?.[0]).toEqual([
+      "mstar", "workflow", "delivery-snapshot", "--workflow", world.workflow,
+      "--head-ref", "<ref>", "--head-sha", "<sha>", "--accept-rewritten", "--reason", "<text>", "--harness", f.harness,
+    ]);
+    const rewriteArgv = fillHoles(closed.next![0]!, f, { "<ref>": landedRef, "<sha>": landed, "<session-id>": f.sessionId });
+    const recovered = envelope(runCli(rewriteArgv, f.root, f.sessionId).stdout);
+    expect(recovered.status, `${rewriteArgv.join(" ")} -> ${recovered.code}: ${recovered.message}`).toBe("ok");
+    expect(recovered.next?.length).toBeGreaterThan(0);
+    for (const next of recovered.next!) {
+      const nested = fillHoles(next, f, { "<session-id>": f.sessionId, "<plan-id>": f.planId, "<workflow-id>": f.workflowId });
+      const nestedResult = envelope(runCli(nested, f.root, f.sessionId).stdout);
+      expect(nestedResult.status, `${nested.join(" ")} -> ${nestedResult.code}: ${nestedResult.message}`).toBe("ok");
+    }
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+}, 120000);
+
 test("fillHoles derives ref/sha and migration manifest from real fixture facts", async () => {
   const f = await newFixture();
   const filled = fillHoles([

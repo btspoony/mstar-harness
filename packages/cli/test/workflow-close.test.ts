@@ -109,6 +109,15 @@ interface Fixture {
   qcConsolidated: string;
   acceptanceReport: string;
 }
+interface RewriteFixture extends Fixture {
+  workflow: string;
+  env: Record<string, string>;
+  landedRef: string;
+  landed: string;
+  previousRef: string;
+  previous: string;
+  base: string;
+}
 
 function coordinatorIdentity(): ExecutionIdentity {
   return { source: "local", sessionId: COORDINATOR_ID, workflowId: WORKFLOW_ID, role: "coordinator" };
@@ -240,12 +249,12 @@ function landTwoSquashes(fixture: Fixture): { first: string; tip: string; last: 
 }
 
 /** The stored header of the workflow, read from the real row. */
-async function storedHeader(fixture: Fixture): Promise<{ status?: unknown; ended_at?: unknown }> {
+async function storedHeader(fixture: Fixture, workflowId: string = WORKFLOW_ID): Promise<{ status?: unknown; ended_at?: unknown }> {
   const handle = await openStore(fixture.context, "read");
   try {
-    const row = handle.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID);
+    const row = handle.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(workflowId);
     if (typeof row !== "object" || row === null || !("state_json" in row) || typeof row.state_json !== "string") {
-      throw new Error(`no stored row for ${WORKFLOW_ID}`);
+      throw new Error(`no stored row for ${workflowId}`);
     }
     const parsed: unknown = JSON.parse(row.state_json);
     if (typeof parsed !== "object" || parsed === null) throw new Error("stored row is not an object");
@@ -259,12 +268,12 @@ async function storedHeader(fixture: Fixture): Promise<{ status?: unknown; ended
 }
 
 /** The raw stored row of the workflow: the write witness a no-op close must not move. */
-async function storedRow(fixture: Fixture): Promise<{ revision: number; state_json: string }> {
+async function storedRow(fixture: Fixture, workflowId: string = WORKFLOW_ID): Promise<{ revision: number; state_json: string }> {
   const handle = await openStore(fixture.context, "read");
   try {
-    const row = handle.db.prepare("select revision, state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID);
+    const row = handle.db.prepare("select revision, state_json from execution_workflows where workflow_id = ?").get(workflowId);
     if (typeof row !== "object" || row === null || !("revision" in row) || typeof row.revision !== "number" || !("state_json" in row) || typeof row.state_json !== "string") {
-      throw new Error(`no stored row for ${WORKFLOW_ID}`);
+      throw new Error(`no stored row for ${workflowId}`);
     }
     return { revision: row.revision, state_json: row.state_json };
   } finally {
@@ -1290,12 +1299,12 @@ async function handBuiltDevelopmentTerminal(fixture: Fixture, delivery?: Record<
 }
 
 /** The closed header's recorded delivery block, read from the real row; see packages/engine/src/kernel/store-db.ts. */
-async function storedDelivery(fixture: Fixture): Promise<Record<string, unknown>> {
+async function storedDelivery(fixture: Fixture, workflowId: string = WORKFLOW_ID): Promise<Record<string, unknown>> {
   const handle = await openStore(fixture.context, "read");
   try {
-    const row = handle.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID);
+    const row = handle.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(workflowId);
     if (typeof row !== "object" || row === null || !("state_json" in row) || typeof row.state_json !== "string") {
-      throw new Error(`no stored row for ${WORKFLOW_ID}`);
+      throw new Error(`no stored row for ${workflowId}`);
     }
     const parsed: unknown = JSON.parse(row.state_json);
     if (typeof parsed !== "object" || parsed === null || !("delivery" in parsed)) return {};
@@ -1306,6 +1315,112 @@ async function storedDelivery(fixture: Fixture): Promise<Record<string, unknown>
   } finally {
     handle.close();
   }
+}
+
+/**
+ * see docs/specs/architecture/store-authority.md - a running iteration whose floor-present accepted
+ * snapshot was rewritten by a landed layer: s1 accepted, s2 rewritten from the base and merged into main.
+ */
+async function rewriteIterationFixture(label: string): Promise<RewriteFixture> {
+  const fixture = await activeFixture(label);
+  const workflow = "iter-rewrite";
+  const compassRef = `iterations/${workflow}/delivery-compass.md`;
+  writeText(join(fixture.harness, compassRef), [
+    "---",
+    `iteration_id: ${workflow}`,
+    "start_date: 2026-12-15",
+    "status: active",
+    "iteration_base_branch: main",
+    "target_branch: main",
+    `plans: [${PLAN_ID}]`,
+    "pr_merge_policy: reviewed-auto",
+    "---",
+    "",
+    `# ${workflow}`,
+    "",
+    "## Plans",
+    "",
+    "| plan_id | Name | Status | Notes |",
+    "|---|---|---|---|",
+    `| ${PLAN_ID} | Plan | Todo | |`,
+    "",
+    "## PR stack",
+    "",
+    "| # | Accountable plan | Repo / PR | Branch refs | Witnessed base -> head | Readiness | Merge evidence |",
+    "|---|---|---|---|---|---|---|",
+    "",
+  ].join("\n"));
+  const env = {
+    MSTAR_EXECUTION_IDENTITY: serializeExecutionValue({
+      source: "local", sessionId: COORDINATOR_ID, workflowId: workflow, role: "coordinator",
+    }),
+  };
+  const registered = runCli(
+    ["iteration", "run", "--compass", join(fixture.harness, compassRef), "--operation", "iter-rewrite-run", "--harness", fixture.harness],
+    { cwd: fixture.root, env },
+  );
+  if (registered.exitCode !== 0) throw new Error(`iteration run failed: ${registered.stdout}${registered.stderr}`);
+  const bound = runCli(
+    ["workflow", "resume", "--workflow", workflow, "--operation", "iter-rewrite-bind", "--harness", fixture.harness],
+    { cwd: fixture.root, env },
+  );
+  if (bound.exitCode !== 0) throw new Error(`iteration bind failed: ${bound.stdout}${bound.stderr}`);
+
+  const base = fixture.baseSha;
+  const delivery = join(fixture.root, "wt-rewrite-delivery");
+  const identity = ["-c", "user.email=t@t", "-c", "user.name=t"];
+  execFileSync("git", ["worktree", "add", "-q", "--detach", delivery, base], { cwd: fixture.root });
+  const commit = (message: string, text: string): string => {
+    writeText(join(delivery, "layer.txt"), text);
+    execFileSync("git", ["add", "-A"], { cwd: delivery });
+    execFileSync("git", [...identity, "commit", "-q", "-m", message], { cwd: delivery });
+    return gitOut(["rev-parse", "HEAD"], delivery);
+  };
+  const previousRef = `iteration-stack/${workflow}/s1`;
+  const previous = commit("accepted layer", "accepted layer\n");
+  execFileSync("git", ["update-ref", `refs/heads/${previousRef}`, previous], { cwd: fixture.root });
+  execFileSync("git", ["reset", "-q", "--hard", base], { cwd: delivery });
+  const landed = commit("rewritten layer", "rewritten layer\n");
+  const landedRef = `iteration-stack/${workflow}/s2`;
+  execFileSync("git", ["update-ref", `refs/heads/${landedRef}`, landed], { cwd: fixture.root });
+  execFileSync("git", [...identity, "merge", "-q", "--no-ff", "-m", "land rewritten layer", landedRef], { cwd: fixture.root });
+
+  const handle = await openStore(fixture.context, "write");
+  try {
+    const workflowRow = handle.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(workflow);
+    if (typeof workflowRow !== "object" || workflowRow === null || !("state_json" in workflowRow) || typeof workflowRow.state_json !== "string") {
+      throw new Error(`no stored row for ${workflow}`);
+    }
+    const workflowState: unknown = JSON.parse(workflowRow.state_json);
+    if (typeof workflowState !== "object" || workflowState === null || Array.isArray(workflowState)) {
+      throw new Error("stored workflow row is not an object");
+    }
+    const nextWorkflow = Object.fromEntries(Object.entries(workflowState));
+    nextWorkflow.delivery = {
+      head_ref: landedRef,
+      head_sha: landed,
+      accepted_floor: { head_ref: previousRef, head_sha: previous },
+      base_sha: base,
+    };
+    nextWorkflow.delivery_worktree_path = realpathSync(delivery);
+    handle.db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(nextWorkflow), workflow);
+    const planRow = handle.db.prepare("select state_json from execution_plans where workflow_id = ? and plan_id = ?").get(workflow, PLAN_ID);
+    if (typeof planRow !== "object" || planRow === null || !("state_json" in planRow) || typeof planRow.state_json !== "string") {
+      throw new Error(`no stored plan row for ${workflow}/${PLAN_ID}`);
+    }
+    const planState: unknown = JSON.parse(planRow.state_json);
+    if (typeof planState !== "object" || planState === null || Array.isArray(planState)) {
+      throw new Error("stored plan row is not an object");
+    }
+    handle.db.prepare("update execution_plans set state_json = ? where workflow_id = ? and plan_id = ?").run(
+      JSON.stringify({ ...Object.fromEntries(Object.entries(planState)), status: "Done" }),
+      workflow,
+      PLAN_ID,
+    );
+  } finally {
+    handle.close();
+  }
+  return { ...fixture, workflow, env, landedRef, landed, previousRef, previous, base };
 }
 
 /** Replace the stored completion's `acceptance` with the legacy `qa` spelling; see packages/engine/src/kernel/coordination-primitives.ts. */
@@ -1337,6 +1452,153 @@ async function rewriteCompletionAcceptanceToQa(fixture: Fixture): Promise<void> 
     handle.close();
   }
 }
+
+describe("mstar workflow close — rewritten iteration delivery recovery", () => {
+  test("a rewritten landed layer refuses close, recovers through --accept-rewritten, replays and closes completed", async () => {
+    const fixture = await rewriteIterationFixture("mstar-close-rewrite");
+    const { env } = fixture;
+    const closeArgs = ["workflow", "close", "--workflow", fixture.workflow, "--reason", "delivery complete", "--harness", fixture.harness];
+    const initialDelivery = await storedDelivery(fixture, fixture.workflow);
+    expect(initialDelivery).toMatchObject({
+      head_ref: fixture.landedRef,
+      head_sha: fixture.landed,
+      accepted_floor: { head_ref: fixture.previousRef, head_sha: fixture.previous },
+      base_sha: fixture.base,
+    });
+
+    const refused = runCli(closeArgs, { cwd: fixture.root, env });
+    expect(refused.exitCode).toBe(1);
+    expect(envelope(refused)).toMatchObject({
+      status: "refused",
+      code: "coordination.invalid-transition",
+      details: {
+        code: "PHASE6_DELIVERY_MERGE_UNPROVEN",
+        snapshot_repair_supported: false,
+        snapshot_rewrite_supported: true,
+      },
+    });
+    expect(recoveryOf(refused)).toContain(
+      "mstar workflow delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --accept-rewritten --reason <text>",
+    );
+    expect(recoveryOf(refused)).not.toContain("--head-sha <sha> --reason");
+    const next = jsonOf(refused).next;
+    if (!Array.isArray(next) || !Array.isArray(next[0])) throw new Error("close refusal emitted no next argv");
+    expect(next[0]).toEqual([
+      "mstar", "workflow", "delivery-snapshot", "--workflow", fixture.workflow,
+      "--head-ref", "<ref>", "--head-sha", "<sha>", "--accept-rewritten", "--reason", "<text>", "--harness", fixture.harness,
+    ]);
+    expect(await storedDelivery(fixture, fixture.workflow)).toEqual(initialDelivery);
+
+    const snapshotArgs = [
+      "workflow", "delivery-snapshot", "--workflow", fixture.workflow,
+      "--head-ref", fixture.landedRef, "--head-sha", fixture.landed,
+    ];
+    const missingReason = runCli([...snapshotArgs, "--accept-rewritten", "--harness", fixture.harness], { cwd: fixture.root, env });
+    expect(missingReason.exitCode).toBe(2);
+    expect(envelope(missingReason)).toMatchObject({ status: "usage", code: "command.invalid-input" });
+    expect(message(missingReason)).toContain("--reason");
+    expect(await storedDelivery(fixture, fixture.workflow)).toEqual(initialDelivery);
+
+    const foreignRef = runCli([
+      "workflow", "delivery-snapshot", "--workflow", fixture.workflow,
+      "--head-ref", "main", "--head-sha", fixture.landed, "--accept-rewritten", "--reason", "foreign layer ref",
+      "--harness", fixture.harness,
+    ], { cwd: fixture.root, env });
+    expect(foreignRef.exitCode).toBe(1);
+    expect(envelope(foreignRef).code).toBe("coordination.delivery-diverged");
+    expect(await storedDelivery(fixture, fixture.workflow)).toEqual(initialDelivery);
+
+    const strict = runCli([...snapshotArgs, "--reason", "strict repair without rewrite opt-in", "--harness", fixture.harness], { cwd: fixture.root, env });
+    expect(strict.exitCode).toBe(1);
+    expect(envelope(strict).code).toBe("coordination.invalid-transition");
+    expect(await storedDelivery(fixture, fixture.workflow)).toEqual(initialDelivery);
+
+    const rewrittenArgs = next[0]!.slice(1).map((token) => {
+      if (token === "<ref>") return fixture.landedRef;
+      if (token === "<sha>") return fixture.landed;
+      if (token === "<text>") return "the delivery line was rewritten after acceptance";
+      return token;
+    });
+    const operationArgs = [...rewrittenArgs, "--operation", "cli-rewrite-1"];
+    const recovered = runCli(operationArgs, { cwd: fixture.root, env });
+    expect(recovered.exitCode, recovered.stdout).toBe(0);
+    expect(jsonOf(recovered)).toMatchObject({
+      command: "workflow.delivery-snapshot", status: "ok", data: { replayed: false },
+    });
+    const recorded = await storedDelivery(fixture, fixture.workflow);
+    expect(recorded).toEqual({
+      head_ref: fixture.landedRef,
+      head_sha: fixture.landed,
+      accepted_floor: { head_ref: fixture.landedRef, head_sha: fixture.landed },
+      base_sha: fixture.base,
+      snapshot_rewrite: {
+        previous_head_ref: fixture.previousRef,
+        previous_head_sha: fixture.previous,
+        previous_floor: true,
+        reason: "the delivery line was rewritten after acceptance",
+        operation_id: "cli-rewrite-1",
+      },
+    });
+
+    const replay = runCli(operationArgs, { cwd: fixture.root, env });
+    expect(replay.exitCode, replay.stdout).toBe(0);
+    expect(jsonOf(replay)).toMatchObject({
+      command: "workflow.delivery-snapshot", status: "ok", data: { replayed: true },
+    });
+    expect(await storedDelivery(fixture, fixture.workflow)).toEqual(recorded);
+
+    const stale = runCli([...rewrittenArgs, "--operation", "cli-rewrite-2"], { cwd: fixture.root, env });
+    expect(stale.exitCode).toBe(1);
+    expect(envelope(stale)).toMatchObject({ status: "refused", code: "coordination.invalid-transition" });
+    expect(message(stale)).toContain("equals the previous accepted snapshot");
+    expect(await storedDelivery(fixture, fixture.workflow)).toEqual(recorded);
+
+    const closed = runCli(closeArgs, { cwd: fixture.root, env });
+    expect(closed.exitCode, closed.stdout).toBe(0);
+    expect((await storedHeader(fixture, fixture.workflow)).status).toBe("completed");
+  }, 60_000);
+
+  test("the help and schema publish the boolean accept-rewritten option", async () => {
+    const fixture = await activeFixture("mstar-snapshot-help");
+    const help = runCli(["workflow", "delivery-snapshot", "--help"], fixture.root).stdout.replace(/\s+/g, " ");
+    expect(help).toContain("--accept-rewritten");
+    expect(help).not.toContain("--accept-rewritten <value>");
+    expect(help).toContain("delivery.accepted_floor");
+    const schema = runCli(["schema", "--command", "workflow.delivery-snapshot"], fixture.root);
+    expect(schema.exitCode, schema.stdout).toBe(0);
+    const descriptor = dataOf(schema).descriptor;
+    if (typeof descriptor !== "object" || descriptor === null || Array.isArray(descriptor)) {
+      throw new Error("schema descriptor is not an object");
+    }
+    const input = "input" in descriptor ? descriptor.input : undefined;
+    if (typeof input !== "object" || input === null || Array.isArray(input) || !("properties" in input)) {
+      throw new Error("schema input publishes no properties");
+    }
+    const properties = input.properties;
+    if (typeof properties !== "object" || properties === null || Array.isArray(properties)) {
+      throw new Error("schema input properties are not an object");
+    }
+    const acceptRewritten = "acceptRewritten" in properties ? properties.acceptRewritten : undefined;
+    if (typeof acceptRewritten !== "object" || acceptRewritten === null || Array.isArray(acceptRewritten) || !("type" in acceptRewritten)) {
+      throw new Error("acceptRewritten is absent from the published input schema");
+    }
+    expect(acceptRewritten.type).toBe("boolean");
+    const cli = "cli" in descriptor ? descriptor.cli : undefined;
+    const options = typeof cli === "object" && cli !== null && !Array.isArray(cli) && "options" in cli && Array.isArray(cli.options)
+      ? cli.options
+      : [];
+    const flagOption = options.find((option) => typeof option === "object" && option !== null && !Array.isArray(option)
+      && "key" in option && option.key === "acceptRewritten");
+    if (flagOption === undefined || typeof flagOption !== "object" || flagOption === null || Array.isArray(flagOption) || !("flags" in flagOption)) {
+      throw new Error("acceptRewritten is absent from the published cli options");
+    }
+    expect(flagOption.flags).toBe("--accept-rewritten");
+    const requirements = "requirements" in descriptor ? descriptor.requirements : undefined;
+    if (!Array.isArray(requirements)) throw new Error("schema descriptor publishes no requirements");
+    expect(requirements.some((entry) => typeof entry === "object" && entry !== null && !Array.isArray(entry)
+      && "name" in entry && entry.name === "acceptRewritten")).toBe(true);
+  }, 30_000);
+});
 
 // see skills/mstar-use-cli/references/checks-and-lints.md (workflow status --close-check) — the terminal-aware close projection.
 

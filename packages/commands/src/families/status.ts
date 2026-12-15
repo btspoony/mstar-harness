@@ -79,11 +79,13 @@ function isDetailsRecord(value: unknown): value is Record<string, unknown> {
  */
 export function workflowCloseRecovery(code: string, details: Record<string, unknown> | undefined): string {
   if (details?.code === "PHASE6_DELIVERY_MERGE_UNPROVEN") {
-    // see packages/engine/src/domains/workflow/coordination.ts (snapshotRepairSupported) - the
-    // accepted-snapshot repair is named only where the engine proved it applies.
+    // see packages/engine/src/domains/workflow/coordination.ts (snapshotRepairAdmissibility) - each
+    // recovery sentence is named only where the engine proved that branch applies.
     const snapshotRepair = details.snapshot_repair_supported === true
       ? " If the accepted close snapshot itself was replaced after acceptance, repair it first with mstar workflow delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --reason <text>, then retry the close."
-      : "";
+      : details.snapshot_rewrite_supported === true
+        ? " If the delivery line was rewritten after acceptance, recover it first with mstar workflow delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --accept-rewritten --reason <text>, then retry the close."
+        : "";
     return "Fetch the target branch, and refs/heads/<delivery branch> when the delivery ref is missing, into the recorded checkout and retry the close; if the delivery landed as a squash or as several, record them with mstar workflow evidence --workflow <workflow-id> --file <absolute-json> — {\"merge\":{\"commit\":\"<commit>\"}} for one landing, or {\"merge\":{\"commits\":[\"<first>\",\"<last>\"]}} in landing order for several, where the last one carries every path the delivery changed. A squash that resolved conflicts differently has no local proof, so record that outcome with mstar workflow close --workflow <workflow-id> --outcome stopped --reason <why>." + snapshotRepair;
   }
   if (code === "execution.not-active" || code === "store.not-initialized" || code === "store.not-active") {

@@ -280,7 +280,7 @@ export function deliveryEvidenceViolations(value: unknown, what: string): Valida
     invalid("must be an object");
     return violations;
   }
-  const members = ["compound", "merge", "head_ref", "base_sha", "head_sha", "accepted_floor", "delivery_close"] as const;
+  const members = ["compound", "merge", "head_ref", "base_sha", "head_sha", "accepted_floor", "snapshot_rewrite", "delivery_close"] as const;
   const unknownMembers = Object.keys(value).filter((key) => !(members as readonly string[]).includes(key));
   if (unknownMembers.length > 0) invalid(`unknown member(s) ${unknownMembers.join(", ")} \u2014 expected ${members.join(" | ")}`);
 
@@ -302,6 +302,27 @@ export function deliveryEvidenceViolations(value: unknown, what: string): Valida
       if (unknown.length > 0) invalid(`accepted_floor has unknown key(s) ${unknown.join(", ")} \u2014 expected head_ref | head_sha`);
       if (typeof floor.head_ref !== "string" || floor.head_ref.trim() === "") invalid("accepted_floor.head_ref must be a non-empty string naming the preserved accepted head ref");
       if (floor.head_sha !== undefined && (typeof floor.head_sha !== "string" || floor.head_sha.trim() === "")) invalid("accepted_floor.head_sha must be a non-empty string naming the preserved accepted result");
+    }
+  }
+  const rewrite = value.snapshot_rewrite;
+  if (rewrite !== undefined) {
+    if (!isPlainObject(rewrite)) invalid("snapshot_rewrite must be an object");
+    else {
+      const unknown = Object.keys(rewrite).filter(
+        (key) => !["previous_head_ref", "previous_head_sha", "previous_floor", "reason", "operation_id"].includes(key),
+      );
+      if (unknown.length > 0) {
+        invalid(`snapshot_rewrite has unknown key(s) ${unknown.join(", ")} \u2014 expected previous_head_ref | previous_head_sha | previous_floor | reason | operation_id`);
+      }
+      if (rewrite.previous_head_ref !== null && (typeof rewrite.previous_head_ref !== "string" || rewrite.previous_head_ref.trim() === "")) {
+        invalid("snapshot_rewrite.previous_head_ref must be null or a non-empty string naming the replaced delivery head ref");
+      }
+      for (const member of ["previous_head_sha", "reason", "operation_id"] as const) {
+        if (typeof rewrite[member] !== "string" || rewrite[member].trim() === "") {
+          invalid(`snapshot_rewrite.${member} must be a non-empty string`);
+        }
+      }
+      if (typeof rewrite.previous_floor !== "boolean") invalid("snapshot_rewrite.previous_floor must be a boolean");
     }
   }
   const close = value.delivery_close;
