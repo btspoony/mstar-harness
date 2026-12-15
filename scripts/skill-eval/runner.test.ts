@@ -72,6 +72,7 @@ import { isCliOnlyCommand } from "../../packages/commands/src/cli-only.ts";
 import { getCommandDefinitions } from "../../packages/commands/src/definitions.ts";
 import { getCommandSchemas } from "../../packages/commands/src/families/schema.ts";
 import {
+  AGENT_CALL_SHAPES,
   accountUnitInvocations,
   assertResumeAllowed,
   buildFirstTurnArgv,
@@ -1239,6 +1240,80 @@ describe("Task 2: event adapter (synthetic events)", () => {
 
  // No read-shaped record -> no hit.
     expect(findToolReadRecord(parseEventLines(claim + errorMention), "skills/demo/SKILL.md", 1)).toBeNull();
+  });
+});
+
+describe("Task 3: sub-agent call observation (synthetic)", () => {
+  type MutableShapes = Record<string, { subagentItemTypes: readonly string[]; roleArgKey: string | null }>;
+  const shapes = AGENT_CALL_SHAPES as MutableShapes;
+
+  function itemLine(id: string, item: Record<string, unknown>): string {
+    return JSON.stringify({ type: "item.completed", id, item: { id, ...item } });
+  }
+
+  test("RUNNER_SCHEMA_VERSION is bumped to 4 and AGENT_CALL_SHAPES ships empty", () => {
+    expect(RUNNER_SCHEMA_VERSION).toBe(4);
+    expect(AGENT_CALL_SHAPES).toEqual({});
+  });
+
+  test("counts declared sub-agent item shapes and reads the role through roleArgKey", () => {
+    shapes["task3-host-roles"] = { subagentItemTypes: ["subagent_call"], roleArgKey: "role" };
+    try {
+      const raw = `${[
+        itemLine("i1", { type: "subagent_call", role: "code-reviewer" }),
+        itemLine("i2", { type: "subagent_call", role: "qc-specialist-secondary" }),
+        itemLine("i3", { type: "subagent_call", role: "mstar-dev" }),
+        itemLine("i4", { type: "command_execution", command: ["ls"] }),
+      ].join("\n")}\n`;
+      const scan = scanEventStream(raw, "task3-host-roles");
+      expect(scan.agentCallsObserved).toBe(true);
+      expect(scan.agentCalls).toEqual([
+        { line: 1, itemType: "subagent_call", role: "code-reviewer" },
+        { line: 2, itemType: "subagent_call", role: "qc-specialist-secondary" },
+        { line: 3, itemType: "subagent_call", role: "mstar-dev" },
+      ]);
+      expect(scan.unknownRecords).toBe(0);
+      expect(scan.warnings.some((warning) => warning.includes("unknown event record"))).toBe(false);
+    } finally {
+      delete shapes["task3-host-roles"];
+    }
+  });
+
+  test("an undeclared host observes no agent calls and never infers them from generic invocations", () => {
+    const raw = `${itemLine("i1", { type: "command_execution", command: ["mstar", "review"] })}\n`;
+    const scan = scanEventRecords(parseEventLines(raw), "codex");
+    expect(scan.agentCallsObserved).toBe(false);
+    expect(scan.agentCalls).toEqual([]);
+  });
+
+  test("a started/completed pair sharing one item id counts as one sub-agent call", () => {
+    shapes["task3-host-started"] = { subagentItemTypes: ["subagent_call"], roleArgKey: "role" };
+    try {
+      const raw = `${[
+        JSON.stringify({ type: "item.started", id: "evt_start", item: { id: "i1", type: "subagent_call", role: "code-reviewer" } }),
+        JSON.stringify({ type: "item.completed", id: "evt_done", item: { id: "i1", type: "subagent_call", role: "code-reviewer" } }),
+        itemLine("i2", { type: "subagent_call", role: "mstar-dev" }),
+      ].join("\n")}\n`;
+      const scan = scanEventStream(raw, "task3-host-started");
+      expect(scan.agentCalls).toEqual([
+        { line: 1, itemType: "subagent_call", role: "code-reviewer" },
+        { line: 3, itemType: "subagent_call", role: "mstar-dev" },
+      ]);
+    } finally {
+      delete shapes["task3-host-started"];
+    }
+  });
+
+  test("a declared shape without roleArgKey keeps sub-agent calls observable and role null", () => {
+    shapes["task3-host-no-role"] = { subagentItemTypes: ["spawn_agent"], roleArgKey: null };
+    try {
+      const raw = `${itemLine("i1", { type: "spawn_agent", role: "code-reviewer" })}\n`;
+      const scan = scanEventStream(raw, "task3-host-no-role");
+      expect(scan.agentCallsObserved).toBe(true);
+      expect(scan.agentCalls).toEqual([{ line: 1, itemType: "spawn_agent", role: null }]);
+    } finally {
+      delete shapes["task3-host-no-role"];
+    }
   });
 });
 

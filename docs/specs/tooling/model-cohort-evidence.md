@@ -6,7 +6,7 @@
 
 This page records the completed same-configuration cohort comparisons for two harness findings, `core-entry-thinning` and `completion-scoped-review`, and the adoption outcome each comparison supports as of 2026-12-11. It covers the fixed execution profile, the pinned refs, the cohort membership, the measured grades, tokens, latency, protected-risk units, attribution coverage, static surface bytes and the exact failing assertions.
 
-It does not re-run a model, prove that the frozen corpus is representative, or produce a child or retry cost total. The measurement contract these runs follow is [`skill-eval-measurement.md`](skill-eval-measurement.md); the adoption rule is the [model-calibrated maintenance ADR](../../adr/proposed/testing/2026-12-10-model-calibrated-harness-maintenance.md).
+It does not re-run a model, prove that the frozen corpus is representative, or produce a child or retry cost total or a review/sub-agent call count for these records. The measurement contract these runs follow is [`skill-eval-measurement.md`](skill-eval-measurement.md); the adoption rule is the [model-calibrated maintenance ADR](../../adr/proposed/testing/2026-12-10-model-calibrated-harness-maintenance.md).
 
 ## Current state
 
@@ -119,6 +119,8 @@ Token totals above are arm-level, not per-success: they do not support the `base
 ### Attribution coverage
 
 Every requested unit was recorded, and every recorded turn carried complete per-turn usage: 39/39 units for core tuning, 30/30 for core held-out, 18/18 for review tuning and 30/30 for review held-out. The child cost is `null` in every arm with the recorded reason that usage events carry no parent/child attribution; it cannot be separated from the observed totals and is never inferred. Child and retry cost is therefore unknown, not zero.
+
+The historical `completion-scoped-review` reports predate the runner's current schema and the `delegation` call field. They carry no `reviewCalls` or `subagentCalls` values, and none are reconstructed or invented here. Earlier reports are not migrated or accepted by the current comparison reader, so those call counts remain unmeasured for this record until a fresh run is recorded.
 
 ### Adoption outcome
 
