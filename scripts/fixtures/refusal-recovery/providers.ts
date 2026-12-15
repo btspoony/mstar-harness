@@ -297,7 +297,7 @@ function mirrorSetup(scratch: string, label: string): Workspace & { storeId: str
 
 function captureIssue(space: Workspace, title: string, operationId: string): Envelope {
   return cli(space.repo, [
-    "issue", "add", "--project", "p", "--actor", "project-manager", "--operation-id", operationId,
+    "issue", "add", "--actor", "project-manager", "--operation-id", operationId,
     "--payload", JSON.stringify({
       projectId: "p", title, kind: "bug", severity: "high", impact: "impact", acceptance: "acceptance",
       sourceIdentity: `review/${operationId}`, rootCauseKey: `root-${operationId}`, acceptanceKey: `accept-${operationId}`,
