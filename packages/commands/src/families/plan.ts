@@ -9,6 +9,7 @@ import { z } from "zod";
 import { refusalEnvelope } from "../envelope.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { IDENTITY_SUPPLIES, SESSION_REF_SUPPLIES, TOKEN_SUPPLIES, withLeafSeat } from "../identity-supplies.js";
+import { actsThroughBinding } from "../coordinator-seat.js";
 import { closedReplacementFacts, replacementRegistrationArgv, type ReplacementFacts } from "../replacement-registration.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
@@ -734,15 +735,13 @@ export async function executePlan(id: string, input: PlanInput, context: Invocat
     if (acquired !== undefined && (workflowId !== acquired.workflowId || acquired.role !== "coordinator")) {
       return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "selected workflow does not match the acquired coordinator identity" });
     }
-    const identity = withLeafSeat(
-      {
-        source: acquired?.source ?? (context.host === undefined ? "local" : "host"),
-        sessionId: context.sessionId,
-        workflowId,
-        role: "coordinator",
-      } satisfies ExecutionIdentity,
-      context,
-    );
+    const baseIdentity = {
+      source: acquired?.source ?? (context.host === undefined ? "local" : "host"),
+      sessionId: context.sessionId,
+      workflowId,
+      role: "coordinator",
+    } satisfies ExecutionIdentity;
+    const identity = actsThroughBinding(id) ? baseIdentity : withLeafSeat(baseIdentity, context);
     call.workflowId = workflowId;
     const receipt = await mutateExecutionPlan(executionContextFor({ harnessDir: root }, identity), {
       operationId,

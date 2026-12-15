@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { getCommandDefinitions } from "./definitions.js";
-import { actionOf, familyOf, foldedFamilyToolName, isSeatDefinition } from "./coordinator-seat.js";
+import { BINDING_THROUGH_ACTIONS, actionOf, actsThroughBinding, familyOf, foldedFamilyToolName, isSeatDefinition } from "./coordinator-seat.js";
 import { coordinatorSeatCommandFor, isCoordinatorSeatCommand } from "./coordinator-seat-index.js";
 
 const seatIds = (): readonly string[] =>
@@ -88,6 +88,19 @@ describe("coordinator-seat derivation", () => {
         .map((definition) => definition.id)
         .sort(),
     ).toEqual(["plan.issue-add", "plan.issue-close", "plan.prepare", "plan.progress", "status.validate"]);
+  });
+
+  test("binding-through actions are published and disjoint from the coordinator-seat rule", () => {
+    const definitions = new Map(getCommandDefinitions().map((definition) => [definition.id, definition]));
+    for (const id of BINDING_THROUGH_ACTIONS) {
+      const definition = definitions.get(id);
+      expect(definition, id).toBeDefined();
+      expect(isSeatDefinition(definition!), id).toBe(false);
+      expect(isCoordinatorSeatCommand(id), id).toBe(false);
+      expect(actsThroughBinding(id), id).toBe(true);
+    }
+    expect(actsThroughBinding("plan.run")).toBe(false);
+    expect(actsThroughBinding("workflow.resume")).toBe(false);
   });
 
   test("answers undefined for an unknown tool, action or action type", () => {

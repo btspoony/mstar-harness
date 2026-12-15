@@ -1168,6 +1168,44 @@ describe("the independent-review regressions", () => {
     expect(resumed).toMatchObject({ status: "refused", code: "store.corrupt" });
   });
 
+  test("a leaf with an existing coordinator binding keeps the binding-through plan actions", async () => {
+    const world = await fixture();
+    await runPlan(world);
+    await bind(world, PLAN);
+    const leaf = { ...context(), cwd: world.base, leafSeat: true as const };
+    const worktree = featureWorktree(world, "feature/entry", "leaf-checkout");
+    const prepared = await executeCommand("plan.prepare", {
+      workflow: PLAN, plan: PLAN, worktreePath: worktree, workingBranch: "feature/entry", harness: world.harness,
+    }, leaf);
+    expect(prepared.status).toBe("ok");
+    const progressed = await executeCommand("plan.progress", {
+      workflow: PLAN, plan: PLAN, progress: { status: "InProgress", summary: "leaf step", evidence_paths: [] }, harness: world.harness,
+    }, leaf);
+    expect(progressed.status).toBe("ok");
+    const added = await executeCommand("plan.issue-add", {
+      workflow: PLAN, plan: PLAN, entries: [residualEntry("leaf-issue")], operation: "leaf-issue-add", harness: world.harness,
+    }, leaf);
+    expect(added.status).toBe("ok");
+    const issue = (await listIssues({ harnessDir: world.harness }, {})).items[0];
+    if (issue === undefined) throw new Error("leaf issue add created no issue");
+    const detail = await getIssue({ harnessDir: world.harness }, issue.id);
+    const closed = await executeCommand("plan.issue-close", {
+      workflow: PLAN, plan: PLAN, issue: detail.id, disposition: "resolved", expectIssue: detail.revision,
+      evidence: { reason: "fixed", references: ["p-1"], alignmentRef: "qa-gate:accepted" },
+      operation: "leaf-issue-close", harness: world.harness,
+    }, leaf);
+    expect(closed.status).toBe("ok");
+    expect((await getIssue({ harnessDir: world.harness }, detail.id)).disposition).toBe("resolved");
+    for (const [id, probe] of [
+      ["plan.run", { planFile: join(tmpdir(), "absent-plan.md"), harness: world.harness }],
+      ["plan.done", { plan: PLAN, file: join(tmpdir(), "absent-evidence.json"), harness: world.harness }],
+      ["workflow.resume", { workflow: PLAN, reason: "leaf", harness: world.harness }],
+    ] as const) {
+      const refusedLeaf = await executeCommand(id, probe, leaf);
+      expect(refusedLeaf, id).toMatchObject({ status: "refused", code: "coordination.leaf-seat" });
+    }
+  });
+
   test("every new coordinator entry refuses a leaf before any store work", async () => {
     const leaf = { ...context(), leafSeat: true as const };
     const inputs: Record<string, Record<string, unknown>> = {

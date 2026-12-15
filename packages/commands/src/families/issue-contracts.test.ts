@@ -1,4 +1,4 @@
-// see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md §1 and .mstar/plans/20261215-command-contracts-hardening.md (D13) — each issue action publishes only the fields it consumes across CLI, schema and admission.
+// see docs/specs/architecture/object-first-command-surface.md — each issue action publishes only the fields it consumes across CLI, schema and admission.
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";

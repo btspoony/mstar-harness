@@ -54,11 +54,12 @@ Every daily entry is one-shot and waits for no model. Among the eight daily entr
 
 ### Input admission
 
-A definition's `input` schema is that action's schema: the fields its handler reads plus the transport fields it needs. CLI help, `schema` and MCP `acceptedFields` are projections of that one declaration.
+A definition's `input` schema is that action's schema: the fields its handler reads plus the transport fields it needs. Per-action schemas — including every `issue.*` verb and `plan.issue-add` / `plan.issue-close` — publish exactly the fields that action consumes. CLI help, `schema` and MCP `acceptedFields` are projections of that one declaration, so a sibling verb's field is never published.
 
 `validateOne` in `packages/commands/src/admission.ts` holds CLI syntax keys and input schema keys together, so the help options and the schema cannot drift. `admitCommandInput` aggregates every diagnostic into one `usage` refusal before `execute` runs, so a malformed call performs no execution-state write. Rules:
 
-- A sibling action's field is refused, never stripped, on both transports; every foreign and missing field is reported once with recovery.
+- A sibling action's field is refused, never stripped, on CLI, MCP and direct `executeCommand` admission; every foreign and missing field is reported once with recovery.
+- Direct admission rejects an undeclared top-level key before schema parsing with an `unrecognized_keys` usage diagnostic; the declared `sessionId` context selector is projected out first and never reported.
 - A mode selector is a discriminated union or a declared alternative; a field from the unselected mode is foreign.
 - Explicit input wins over invocation association; an ambiguous target refuses and the engine never picks the most recent one.
 - A fact the linted document declares is derived, not requested; a required fact it does not declare is explicit input, and its absence names the source field once.
@@ -71,9 +72,11 @@ A definition's `input` schema is that action's schema: the fields its handler re
 | Seat class | Entries |
 |---|---|
 | Coordinator-only | every `workflow` action except `workflow status`, plus `plan run`, `plan done`, `iteration run`, `session run`, `worktree register` and `workflow-note append` |
-| Acts through an existing binding | `plan prepare`, `plan progress` |
+| Acts through an existing binding | `plan prepare`, `plan progress`, `plan issue-add`, `plan issue-close` |
 | Read-only | `plan status`, `workflow status`, `status validate`, `iteration status`, `iteration next`, `iteration push-check`, `review size`, `review seat-prompt`, `review budget`, `review tally`, `review report-path`, `review verify`, `worktree verify`, `worktree qc-alignment`, `harness paths`, `host detect`, `host skill-root`, `planboard check`, `schema` |
 | Keeps its current reachability | `review run`, `review prepare`, `review seats`, `worktree cleanup`, and every collaboration, scaffold and acceptance entry |
+
+A leaf shell holding an existing coordinator binding keeps its route on binding-through actions: the command layer does not stamp the leaf-seat fact into the engine identity for those ids, so `plan prepare`, `plan progress`, `plan issue-add` and `plan issue-close` succeed under the existing binding. Coordinator-only entries keep their refusal before any store work, and the engine identity guard for workflow-scope writes is unchanged.
 
 A leaf and a minted identity addressing another scope are refused before the command runs. Identity is transport-specific: the CLI uses its configured identity channel with no invented session argument; omp uses managed host identity injection; dsh uses `exec.agent.id` through native tools; a generic stdio MCP connection publishes a caller selector only under `--trust-caller-session-id` and otherwise refuses identity-dependent actions, naming the CLI or native route. An unpinned MCP root requires an explicit root selector and never treats the launch directory as a workspace.
 
