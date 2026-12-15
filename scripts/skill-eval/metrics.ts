@@ -255,13 +255,15 @@ export interface ToolAdmissionObservations {
 export function parseToolBoundary(value: unknown): ToolBoundary | null {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
-  const readList = (key: string): readonly string[] | undefined => {
+  const readList = (key: string): readonly string[] | undefined | null => {
+    if (!(key in record)) return undefined;
     const raw = record[key];
-    if (!Array.isArray(raw)) return undefined;
-    return raw.filter((entry): entry is string => typeof entry === "string" && entry !== "");
+    if (!Array.isArray(raw) || !raw.every((entry): entry is string => typeof entry === "string" && entry !== "")) return null;
+    return raw;
   };
   const allowedTools = readList("allowedTools");
   const forbiddenTools = readList("forbiddenTools");
+  if (allowedTools === null || forbiddenTools === null) return null;
   if (allowedTools === undefined && forbiddenTools === undefined) return null;
   return { ...(allowedTools === undefined ? {} : { allowedTools }), ...(forbiddenTools === undefined ? {} : { forbiddenTools }) };
 }

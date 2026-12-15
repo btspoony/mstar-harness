@@ -932,16 +932,21 @@ describe("tool admission aggregation", () => {
       boundaryViolations: 2,
       reasons: { resultBytes: NO_RESULT_BYTES_REASON, truncatedCalls: TRUNCATED_CALLS_REASON, boundaryViolations: null },
     };
-    const malformedBoundary = { allowedTools: "mstar_schema" } as unknown as ToolBoundary;
-    const result = reportFor(
-      ["case-malformed"],
-      [unit("case-malformed", "baseline", "pass", [turn])],
-      ["baseline"],
-      { toolBoundary: { "case-malformed": malformedBoundary } },
-    );
+    for (const malformedBoundary of [
+      { allowedTools: "mstar_schema" },
+      { forbiddenTools: [42] },
+      { allowedTools: ["mstar_schema"], forbiddenTools: 42 },
+    ] as unknown as ToolBoundary[]) {
+      const result = reportFor(
+        ["case-malformed"],
+        [unit("case-malformed", "baseline", "pass", [turn])],
+        ["baseline"],
+        { toolBoundary: { "case-malformed": malformedBoundary } },
+      );
 
-    expect(result.report.toolAdmission.boundaryViolations).toBeNull();
-    expect(result.report.toolAdmission.reasons.boundaryViolations).toBe(BOUNDARY_VIOLATIONS_REASON);
+      expect(result.report.toolAdmission.boundaryViolations).toBeNull();
+      expect(result.report.toolAdmission.reasons.boundaryViolations).toBe(BOUNDARY_VIOLATIONS_REASON);
+    }
   });
 
   test("publishes tool admission in report.md", () => {

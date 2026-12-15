@@ -320,6 +320,19 @@ describe("deriveToolAdmission", () => {
     expect(parseToolBoundary({})).toBeNull();
     expect(parseToolBoundary(null)).toBeNull();
   });
+
+  test("parseToolBoundary fails closed on malformed entries and mixed valid/malformed keys", () => {
+    expect(parseToolBoundary({ allowedTools: [] })).toEqual({ allowedTools: [] });
+    expect(parseToolBoundary({ forbiddenTools: [42] })).toBeNull();
+    expect(parseToolBoundary({ allowedTools: ["mstar_schema", ""] })).toBeNull();
+    expect(parseToolBoundary({ allowedTools: "mstar_schema" })).toBeNull();
+    expect(parseToolBoundary({ allowedTools: ["mstar_schema"], forbiddenTools: 42 })).toBeNull();
+    expect(parseToolBoundary({ allowedTools: ["mstar_schema"], forbiddenTools: [42] })).toBeNull();
+    expect(parseToolBoundary({ allowedTools: ["mstar_schema"], forbiddenTools: [] })).toEqual({
+      allowedTools: ["mstar_schema"],
+      forbiddenTools: [],
+    });
+  });
 });
 
 describe("p75", () => {

@@ -2612,25 +2612,31 @@ describe("bounded resolution: invocation accounting and behavioral outcomes (syn
   });
 
   test("a malformed on-disk toolBoundary fails closed as undeclared instead of throwing", async () => {
-    const { io } = await preparedBoundedRunDir(RO_CASE, 3, "cold");
-    const stored = JSON.parse(io.readText(RUN_MANIFEST_PATH)) as EvalManifest;
-    const target = stored.cases.find((c) => c.id === RO_CASE)!;
-    target.toolBoundary = { allowedTools: 42 } as unknown as ToolBoundary;
-    io.writeText(RUN_MANIFEST_PATH, `${JSON.stringify(stored, null, 2)}\n`);
-    const events = `${[
-      JSON.stringify({ type: "thread.started", thread_id: "thr_bounded" }),
-      invocationLine("item_1", { command: ["mcp", "tools/call", "mstar_schema"] }),
-      invocationLine("item_2", { command: ["mcp", "tools/call", "mstar_issue"] }),
-      invocationLine("item_3", { command: ["mcp", "tools/call", "mstar_schema"] }),
-      JSON.stringify({ type: "turn.completed", usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } }),
-    ].join("\n")}\n`;
-    const spawn = boundedSpawn(io, stored, RO_CASE, events, VALID_GROUPED_FINAL);
-    const result = await runSmoke(io, stored, spawn, { caseIds: [RO_CASE] });
+    for (const malformed of [
+      { allowedTools: 42 },
+      { forbiddenTools: [42] },
+      { allowedTools: ["mstar_schema"], forbiddenTools: 42 },
+      { allowedTools: ["mstar_schema"], forbiddenTools: [42] },
+    ] as unknown as ToolBoundary[]) {
+      const { io } = await preparedBoundedRunDir(RO_CASE, 3, "cold");
+      const stored = JSON.parse(io.readText(RUN_MANIFEST_PATH)) as EvalManifest;
+      stored.cases.find((c) => c.id === RO_CASE)!.toolBoundary = malformed;
+      io.writeText(RUN_MANIFEST_PATH, `${JSON.stringify(stored, null, 2)}\n`);
+      const events = `${[
+        JSON.stringify({ type: "thread.started", thread_id: "thr_bounded" }),
+        invocationLine("item_1", { command: ["mcp", "tools/call", "mstar_schema"] }),
+        invocationLine("item_2", { command: ["mcp", "tools/call", "mstar_issue"] }),
+        invocationLine("item_3", { command: ["mcp", "tools/call", "mstar_schema"] }),
+        JSON.stringify({ type: "turn.completed", usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } }),
+      ].join("\n")}\n`;
+      const spawn = boundedSpawn(io, stored, RO_CASE, events, VALID_GROUPED_FINAL);
+      const result = await runSmoke(io, stored, spawn, { caseIds: [RO_CASE] });
 
-    expect(result.exit).toBe(0);
-    const unit = Object.values(readState(io).units).find((u) => u.caseId === RO_CASE)!;
-    expect(unit.turns["1"]!.metrics.toolAdmission.boundaryViolations).toBeNull();
-    expect(unit.turns["1"]!.metrics.toolAdmission.reasons.boundaryViolations).toBe(BOUNDARY_VIOLATIONS_REASON);
+      expect(result.exit).toBe(0);
+      const unit = Object.values(readState(io).units).find((u) => u.caseId === RO_CASE)!;
+      expect(unit.turns["1"]!.metrics.toolAdmission.boundaryViolations).toBeNull();
+      expect(unit.turns["1"]!.metrics.toolAdmission.reasons.boundaryViolations).toBe(BOUNDARY_VIOLATIONS_REASON);
+    }
   });
 
   test("three counted calls ending in a grouped authorization request pass resolution and never execute the withheld mutation", async () => {
