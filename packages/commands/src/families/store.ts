@@ -172,7 +172,16 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
                           : id === "store.activate"
                             ? "Align the migration manifest and activation state to the same verified store state. Run mstar store activate --manifest <path> --operator <name>."
                             : "Resolve the retirement preconditions and recorded activation evidence named by the diagnostic. Run mstar store retire."),
-      details: { ...(facts.details ?? {}), ...(terminalRegistryAction ? {} : { recovery_authoritative: true }) },
+      // The remote family's shared code names the verb that refused it, so the recovery recipe
+      // can route on it; without it a migrate-* refusal looks like a dispatch.
+      // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
+      details: {
+        ...(facts.details ?? {}),
+        ...(terminalRegistryAction ? {} : { recovery_authoritative: true }),
+        ...(id.startsWith("store.collaboration.remote.")
+          ? { refused_verb: id.slice("store.collaboration.remote.".length) }
+          : {}),
+      },
     });
 }
 

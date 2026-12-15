@@ -355,82 +355,106 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     };
   },
   "remote.observe-dispatch": ({ details }) => {
-    // Only a cause a dispatch can LAWFULLY retry gets observe + dispatch argv. Every other
-    // remote.dispatch-refused cause names a settled, abandoned, confirmed, conflicted,
-    // reserved, batched or non-dispatch verb state, where the same argv would refuse
-    // identically forever — a self-loop. Those publish a typed terminal action instead.
-    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (noSettledClaim, abandonRemoteIntent, settleRemoteReceipt)
-    const cause = typeof details?.reason === "string" ? details.reason : undefined;
+    // ALLOWLIST, not a blacklist: only a cause whose own facts prove a re-observation can
+    // change the answer gets observe + dispatch argv. Every other remote.dispatch-refused
+    // cause — a settled/abandoned/confirmed/conflicted intent, an ahead intent, a batch
+    // item, a reservation state, a frozen or moved base, a draining selector, another
+    // verb's refusal, or a fact this recipe does not know — publishes a typed terminal
+    // action, so a cause added later cannot silently loop.
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals)
+    const text_ = (value: unknown, fallback: string): string =>
+      typeof value === "string" && value !== "" ? value : fallback;
+    const operationId = text_(details?.operation ?? details?.operationId, "<operation-id>");
+    const harness = text_(details?.harness, "<harness>");
+    const verb = typeof details?.refused_verb === "string" && details.refused_verb !== "" ? details.refused_verb : undefined;
     const state = typeof details?.state === "string" ? details.state : undefined;
-    // see packages/commands/src/families/store-remote-outbox.ts (refused) — only a dispatch
-    // verb's refusal can be retried by observe+dispatch; a receipt, reconcile, abandon or
-    // migrate refusal names a verb whose own state cannot be repaired by dispatching again.
-    const verb = typeof details?.refused_verb === "string" ? details.refused_verb : undefined;
-    const nonDispatchVerb = verb !== undefined && verb !== "outbox-dispatch";
-    // An intent AHEAD of this one blocks every send until it is settled, so dispatching this
-    // one again can never succeed: the repair is to inspect and settle the ahead intent.
-    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (the ahead/FIFO refusals)
+    const cause = typeof details?.reason === "string" ? details.reason : undefined;
     const ahead = typeof details?.ahead === "string" && details.ahead !== "" ? details.ahead : undefined;
-    const aheadState = typeof details?.aheadState === "string" && details.aheadState !== "" ? details.aheadState : undefined;
+
+    const terminal = (reason: string, prose: string) =>
+      ({ action: { kind: "terminal", reason }, prose }) as const;
+
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — an AHEAD intent blocks every send until it is settled, so re-dispatching self-loops.
     if (ahead !== undefined) {
-      return {
-        action: { kind: "terminal", reason: `remote-ahead-${aheadState ?? "unknown"}` },
-        prose: `Operation ${ahead} is ahead of this intent and still ${aheadState ?? "unsettled"}; sends are serialized per binding, ` +
-          `so this one cannot be dispatched until that intent is settled. Inspect it with ` +
-          `mstar store collaboration remote outbox-show --harness <abs> --operation ${ahead}, settle it under its recorded ` +
-          `state, then dispatch this intent again.`,
-      };
+      const aheadState = text_(details?.aheadState, "unsettled");
+      return terminal(`remote-ahead-${aheadState}`,
+        `Operation ${ahead} is ahead of this intent and still ${aheadState}; sends are serialized per binding, so this one ` +
+          `cannot be dispatched until that intent is settled. Inspect it with mstar store collaboration remote outbox-show ` +
+          `--harness ${harness} --operation ${ahead}, settle it under its recorded state, then dispatch this intent again.`);
     }
-    // The frozen request and the frozen parents are recorded data, so re-dispatching can
-    // never repair a disagreement between them. The engine's own sentence names the lawful
-    // repair: abandon the intent while it is provably unsent.
-    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertDispatchBase)
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — a settled no-change claim means the authority already carried the write.
+    if (details?.settled_no_change === true) {
+      return terminal("remote-settled-no-change",
+        "This intent holds a settled no-change claim: the authority already carried the write, nothing was sent, and no " +
+          "dispatch, receipt, reconciliation, resolution or abandonment applies. A new write needs a new operation id.");
+    }
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — an unrecoverable frozen base is recorded data a re-dispatch can never revise, so the
+    // engine's own sentence's abandonment repair is published and there is no dispatch step.
     if (details?.base_unrecoverable === true) {
       return {
         argv: [withHarness(["mstar", "store", "collaboration", "remote", "outbox-abandon",
-          "--operation", text(details?.operation ?? details?.operationId, "<operation-id>"),
-          "--reason", "<text>"], details)],
-        prose: "This intent's frozen base can never be proven, so it can only be withdrawn: abandon it while it is provably unsent and issue a new write under a new operation id.",
+          "--operation", operationId, "--reason", "<text>"], details)],
+        prose: "This intent's frozen base can never be proven, so it can only be withdrawn: abandon it while it is provably " +
+          "unsent and issue a new write under a new operation id.",
       };
     }
-    const terminalReasons: Record<string, string> = {
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — a draining or unavailable selector cannot be repaired by dispatching again.
+    if (cause === "selector-draining" || cause === "selector-unavailable") {
+      return terminal(`remote-${cause}`,
+        "The checked selector generation cannot admit a dispatch: complete the reviewed collaboration transition, then " +
+          "dispatch again. Re-dispatching now would refuse identically.");
+    }
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — reservation and batch causes name a state only their own verb settles.
+    const reservation: Record<string, string> = {
       "reservation-absent": "remote-reservation-absent",
       "reservation-declined": "remote-reservation-declined",
       "reservation-confirmed": "remote-reservation-confirmed",
       "batch-item": "remote-batch-item",
     };
-    const settled = details?.settled_no_change === true;
-    const terminal = settled
-      ? "remote-settled-no-change"
-      : (cause !== undefined ? terminalReasons[cause] : undefined)
-        ?? (state !== undefined ? `remote-intent-${state}` : undefined)
-        ?? (nonDispatchVerb ? `remote-verb-${verb}` : undefined);
-    if (terminal !== undefined) {
+    if (cause !== undefined && reservation[cause] !== undefined) {
+      return terminal(reservation[cause]!, "This refusal names a composite or batch state that only its own verb settles; " +
+        "inspect the operation and settle it there before issuing a new write.");
+    }
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — a mutable intent state is settled under its own state.
+    if (state !== undefined && state !== "enqueued") {
+      return terminal(`remote-intent-${state}`,
+        `This intent is ${state}; inspect it with outbox-show and settle it under its recorded state. A fresh dispatch ` +
+          `would refuse identically.`);
+    }
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — a non-dispatch verb's refusal cannot be retried by dispatching.
+    if (verb !== undefined && verb !== "outbox-dispatch") {
+      return terminal(`remote-verb-${verb}`,
+        `This refusal came from ${verb}, not from a dispatch: the operation's own verb replays or settles it, so a fresh ` +
+          `observe + dispatch cannot repair it. Inspect it with outbox-show, then rerun that verb.`);
+    }
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — only a cause the engine marks repairable by re-observation gets argv; the reviewed
+    // distinction is the intent's OWN nature, never the invocation operand.
+    const reviewed = verb === "outbox-dispatch" && details?.reviewed_resolution === true;
+    const repairable = details === undefined
+      || details?.requires_fresh_observation === true
+      || details?.input_required === true
+      || cause === "observation-stale"
+      || cause === "observation-incomplete"
+      || cause === "base-recheck"
+      || (verb === "outbox-dispatch" && cause === undefined && state === undefined);
+    if (repairable) {
+      const dispatch = ["mstar", "store", "collaboration", "remote", "outbox-dispatch", "--operation", operationId];
+      if (reviewed) dispatch.push("--input", "<input>");
+      dispatch.push("--harness", harness);
       return {
-        action: { kind: "terminal", reason: terminal },
-        prose: settled
-          ? "This intent holds a settled no-change claim: the authority already carried the write, nothing was sent, and no dispatch, receipt, reconciliation, resolution or abandonment applies. A new write needs a new operation id."
-          : "This refusal names an intent state a dispatch cannot repair; inspect or settle it under its recorded state before issuing a new write.",
+        argv: [
+          ["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", harness],
+          dispatch,
+        ],
+        prose: reviewed
+          ? "Observe the selector, then dispatch the recorded outbox intent with its reviewed-resolution document."
+          : "Observe the selector, then dispatch the recorded outbox intent.",
       };
     }
-    // The intent's OWN resolution nature decides this, never the invocation operand: a
-    // reviewed-resolution intent dispatched without --input refuses with only operationId,
-    // and an ordinary intent that was handed a stray --input refuses too.
-    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertDispatchBase)
-    const reviewed = details?.refused_verb === "outbox-dispatch" && details?.reviewed_resolution === true;
-    const dispatch = ["mstar", "store", "collaboration", "remote", "outbox-dispatch",
-      "--operation", text(details?.operation ?? details?.operationId, "<operation-id>")];
-    if (reviewed) dispatch.push("--input", "<input>");
-    dispatch.push("--harness", text(details?.harness, "<harness>"));
-    return {
-      argv: [
-        ["mstar", "store", "collaboration", "remote", "observe", "--input", "<input>", "--harness", text(details?.harness, "<harness>")],
-        dispatch,
-      ],
-      prose: reviewed
-        ? "Observe the selector, then dispatch the recorded outbox intent with its reviewed-resolution document."
-        : "Observe the selector, then dispatch the recorded outbox intent.",
-    };
+    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — an unclassified cause gets no argv: an unknown fact is never assumed repairable.
+    return terminal("remote-dispatch-unclassified",
+      `This dispatch refusal carries no fact this registry proves repairable by re-observation, so no argv is published: ` +
+        `inspect the intent with outbox-show and settle it under its recorded state${cause === undefined ? "" : ` (cause ${cause})`}.`);
   },
   // The refused receipt did not match the recorded attempt (request hash, attempt or
   // generation), so re-posting a document built from the same permit reproduces the
