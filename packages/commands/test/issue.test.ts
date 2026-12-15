@@ -139,8 +139,9 @@ describe("issue command family", () => {
     expect(close?.safeParse("resolved").success).toBe(true);
     expect(close?.safeParse("obsolete").success).toBe(true);
     expect(close?.safeParse("open").success).toBe(false);
-    const add = definition("issue.add").mcpInputOverrides?.disposition;
-    expect(add?.safeParse("open").success).toBe(true);
+    const add = definition("issue.add");
+    expect(add.mcpInputOverrides).toBeUndefined();
+    expect(add.cli.options.some((option) => option.key === "disposition")).toBe(false);
   });
   test("issue payload schemas publish types; disposition rules belong to the engine", () => {
     const contracts = getCommandSchemas(getCommandDefinitions());
@@ -450,22 +451,19 @@ describe("issue command family", () => {
     expect(definition("issue.export").effects).toEqual(["read"]);
   });
   test("--expect help documents revision CAS only for CAS-enforcing issue commands", () => {
-    const commands = getCommandDefinitions().filter((command) =>
-      command.id.startsWith("issue.") && command.cli.options.some((option) => option.key === "expect"),
-    );
-    const casVerbs = ["triage", "close", "waive", "duplicate", "supersede", "reopen", "link"];
-    const nonCasVerbs = ["add", "list", "show", "export", "occurrence"];
+    const all = getCommandDefinitions().filter((command) => command.id.startsWith("issue."));
+    const casVerbs = ["triage", "close", "waive", "duplicate", "supersede", "reopen", "link", "move"];
+    const nonCasVerbs = ["add", "list", "show", "export", "occurrence", "batch"];
     for (const verb of casVerbs) {
-      const command = commands.find((item) => item.id === `issue.${verb}`);
+      const command = all.find((item) => item.id === `issue.${verb}`);
       expect(command).toBeDefined();
       const help = command?.cli.options.find((option) => option.key === "expect")?.help ?? "";
       expect(help).toContain("revision CAS, not an execution token");
     }
     for (const verb of nonCasVerbs) {
-      const command = commands.find((item) => item.id === `issue.${verb}`);
+      const command = all.find((item) => item.id === `issue.${verb}`);
       expect(command).toBeDefined();
-      const help = command?.cli.options.find((option) => option.key === "expect")?.help ?? "";
-      expect(help).not.toContain("revision CAS");
+      expect(command?.cli.options.some((option) => option.key === "expect")).toBe(false);
     }
   });
 
@@ -912,11 +910,13 @@ describe("issue command family", () => {
       const missingId = command.input.safeParse({ actor: "project-manager" });
       expect(missingId.success).toBe(false);
     }
-    for (const verb of ["add", "export"]) {
-      const command = definition(`issue.${verb}`);
-      expect(command.requirements).not.toContainEqual(expect.objectContaining({ name: "id", required: true }));
-      expect(command.cli.options).toContainEqual(expect.objectContaining({ key: "id", required: false }));
-    }
+    const exportCommand = definition("issue.export");
+    expect(exportCommand.requirements).not.toContainEqual(expect.objectContaining({ name: "id", required: true }));
+    expect(exportCommand.cli.options).toContainEqual(expect.objectContaining({ key: "id", required: false }));
+    const addCommand = definition("issue.add");
+    expect(addCommand.requirements).not.toContainEqual(expect.objectContaining({ name: "id" }));
+    expect(addCommand.cli.options).not.toContainEqual(expect.objectContaining({ key: "id" }));
+    expect(addCommand.input.safeParse({ id: "I-000001", actor: "project-manager", payload: {} }).success).toBe(false);
     for (const verb of ["triage", "close", "reopen", "move", "waive", "duplicate", "supersede", "link"]) {
       const conditional = verb === "move"
         ? { condition: { field: "input", present: false } }

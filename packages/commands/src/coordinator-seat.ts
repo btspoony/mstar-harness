@@ -60,6 +60,24 @@ const SEAT_ACTIONS: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
+ * Existing-binding actions a leaf may execute: they mint no seat and act
+ * through the coordinator binding the caller already holds. Disjoint from
+ * `SEAT_FAMILIES` and `SEAT_ACTIONS`; the colocated suite pins the split.
+ */
+export const BINDING_THROUGH_ACTIONS: readonly string[] = [
+  "plan.prepare",
+  "plan.progress",
+  "plan.status",
+  "plan.issue-add",
+  "plan.issue-close",
+];
+
+/** True when `commandId` acts through an existing binding and keeps the leaf route. */
+export function actsThroughBinding(commandId: string): boolean {
+  return BINDING_THROUGH_ACTIONS.includes(commandId);
+}
+
+/**
  * The folded MCP tool name a family publishes: `mstar_<family>` with `.` and
  * `-` folded to `_` — the rule `packages/cli/src/mcp/fold.ts` (`familyToolName`)
  * publishes with. The host guard sees only that published name, so the answer

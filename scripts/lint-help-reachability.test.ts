@@ -104,14 +104,14 @@ describe("help reachability lint", () => {
   test("rejects a boolean flag spelled with a value in the extracted grammar", () => {
     const surface = extractCliGrammar();
     for (const recovery of [
-      "Run mstar issue add --discard true --file <capture.json> --actor project-manager",
-      "Run mstar issue add --discard= --file <capture.json> --actor project-manager",
+      "Run mstar issue move --discard true --id <id> --file <capture.json> --actor project-manager",
+      "Run mstar issue move --discard= --id <id> --file <capture.json> --actor project-manager",
     ]) {
       const findings = scanRecoveryText(envelope(recovery), "packages/commands/src/fixture.ts", surface);
       expect(findings.map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
       expect(findings[0]?.reason).toMatch(/boolean flag --discard/);
     }
-    expect(scanRecoveryText(envelope("Run mstar issue add --discard --file <capture.json> --actor project-manager"), "packages/commands/src/fixture.ts", surface)).toEqual([]);
+    expect(scanRecoveryText(envelope("Run mstar issue move --discard --id <id> --file <capture.json> --actor project-manager"), "packages/commands/src/fixture.ts", surface)).toEqual([]);
   });
 
   test("rejects a required option left without a value by the `--` terminator", () => {

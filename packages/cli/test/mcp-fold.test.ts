@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, InMemoryTransport, type CallToolResult } from "@modelcontextprotocol/client";
@@ -195,6 +195,38 @@ describe("folded MCP command families", () => {
     ];
     const folded = foldFamilyTools(publishedMembers().map((entry) => entry.member));
     for (const id of owned) {
+      const definition = definitions.find((candidate) => candidate.id === id);
+      if (definition === undefined) throw new Error(`missing command: ${id}`);
+      const family = folded.find((candidate) => candidate.definitions.some((member) => member.id === id));
+      if (family === undefined) throw new Error(`unfolded command: ${id}`);
+      const accepted = family.acceptedFields.get(actionOf(id));
+      if (accepted === undefined) throw new Error(`unpublished action: ${id}`);
+      const syntax = [
+        ...definition.cli.arguments.map(({ key }) => key),
+        ...definition.cli.options.filter(({ context }) => context === undefined).map(({ key }) => key),
+      ].sort();
+      expect({ id, accepted: [...accepted].sort() }).toEqual({ id, accepted: syntax });
+    }
+  });
+
+  test("issue actions publish exactly their CLI fields to MCP", () => {
+    const folded = foldFamilyTools(publishedMembers().map((entry) => entry.member));
+    for (const definition of definitions.filter((candidate) => candidate.id.startsWith("issue."))) {
+      const family = folded.find((candidate) => candidate.definitions.some((member) => member.id === definition.id));
+      if (family === undefined) throw new Error(`unfolded command: ${definition.id}`);
+      const accepted = family.acceptedFields.get(actionOf(definition.id));
+      if (accepted === undefined) throw new Error(`unpublished action: ${definition.id}`);
+      const syntax = [
+        ...definition.cli.arguments.map(({ key }) => key),
+        ...definition.cli.options.filter(({ context }) => context === undefined).map(({ key }) => key),
+      ].sort();
+      expect({ id: definition.id, accepted: [...accepted].sort() }).toEqual({ id: definition.id, accepted: syntax });
+    }
+  });
+
+  test("plan issue verbs publish exactly their CLI fields to MCP", () => {
+    const folded = foldFamilyTools(publishedMembers().map((entry) => entry.member));
+    for (const id of ["plan.issue-add", "plan.issue-close"]) {
       const definition = definitions.find((candidate) => candidate.id === id);
       if (definition === undefined) throw new Error(`missing command: ${id}`);
       const family = folded.find((candidate) => candidate.definitions.some((member) => member.id === id));
@@ -820,7 +852,7 @@ describe("folded MCP command families", () => {
       expect(unknown.details?.recovery).toContain('"host.detect"');
 
       // The field list is CAPPED; `mstar_schema` is the full answer past it.
-      const capped = envelope(await call(client, "mstar_issue", { action: "add", bogus: 1 }));
+      const capped = envelope(await call(client, "mstar_plan", { action: "run", bogus: 1 }));
       expect(capped.details?.fields).toEqual(["bogus"]);
       const cappedDiagnostic = (capped.details?.diagnostics ?? [])
         .find((entry) => (entry as { path?: string }).path === "bogus") as { expected?: string } | undefined;
@@ -861,6 +893,34 @@ describe("folded MCP command families", () => {
    * so a malformed payload must surface admission's own diagnostics for the
    * payload's fields — never a top-level `payload` refusal invented here.
    */
+  test("issue sibling fields refuse on MCP before admission and write nothing", async () => {
+    const root = mkdtempSync(join(tmpdir(), "mstar-mcp-issue-reject-"));
+    const harness = join(root, ".mstar");
+    const cases: ReadonlyArray<{ action: string; input: Record<string, unknown>; field: string; accepted: readonly string[] }> = [
+      { action: "show", input: { id: "I-000001", query: "x", harness }, field: "query", accepted: ["harness", "id", "project"] },
+      { action: "list", input: { discard: true, harness }, field: "discard", accepted: ["disposition", "harness", "kind", "limit", "offset", "project", "query", "severity"] },
+      { action: "add", input: { actor: "project-manager", payload: {}, offset: 1, harness }, field: "offset", accepted: ["actor", "file", "harness", "operationId", "payload"] },
+    ];
+    try {
+      await withClient(async (client) => {
+        for (const entry of cases) {
+          const refused = envelope(await call(client, "mstar_issue", { action: entry.action, ...entry.input }));
+          expect({ action: entry.action, status: refused.status, code: refused.code }).toEqual({
+            action: entry.action, status: "usage", code: "command.invalid-input",
+          });
+          expect({ action: entry.action, fields: refused.details?.fields }).toEqual({ action: entry.action, fields: [entry.field] });
+          expect({ action: entry.action, accepted: [...(refused.details?.acceptedFields as string[] ?? [])].sort() }).toEqual({
+            action: entry.action, accepted: [...entry.accepted].sort(),
+          });
+          expect(String(refused.message)).toContain(entry.field);
+          expect(existsSync(harness)).toBe(false);
+        }
+      }, definitions, { pinned: false, callerIdentity: true });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("an accepted payload key stays admission's business, not the field index's", async () => {
     await withClient(async (client) => {
       const refused = envelope(await call(client, "mstar_issue", { action: "add", payload: {} }));

@@ -472,7 +472,6 @@ function makeExportFixture(prefix: string): ExportFixture {
   if (envelope(registered.stdout).status !== "ok") throw new Error(`fixture project register refused: ${registered.stdout}`);
   const added = fixture.run([
     "issue", "add",
-    "--project", REMOTE_IDS.projectId,
     "--payload", JSON.stringify({
       projectId: REMOTE_IDS.projectId,
       title: "Migrated issue",
@@ -491,7 +490,6 @@ function makeExportFixture(prefix: string): ExportFixture {
       discoveredAt: "2026-12-01T00:00:00Z",
     }),
     "--actor", "project-manager",
-    "--expect-store", "1",
     "--operation-id", "op-issue",
     "--harness", fixture.harness,
   ]);

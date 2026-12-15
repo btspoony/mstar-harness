@@ -2,7 +2,8 @@ import { afterEach, describe, expect, mock, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { executeCommand } from "../src/definitions.js";
+import { executeCommand, getCommandDefinitions } from "../src/definitions.js";
+import { z } from "zod";
 import type { InvocationContext } from "../src/types.js";
 
 const roots: string[] = [];
@@ -75,8 +76,11 @@ async function run(id: string, input: Record<string, unknown>): Promise<{ uncode
   await installUncodedProbe();
   uncodedFlag = true;
   try {
-    const uncoded = await executeCommand(id, { ...input, harness }, ctx);
-    const aborted = await executeCommand(id, { ...input, harness }, { ...ctx, signal: AbortSignal.abort() });
+    const definition = getCommandDefinitions().find((entry) => entry.id === id);
+    const declaresHarness = definition?.input instanceof z.ZodObject && Object.hasOwn(definition.input.shape, "harness");
+    const withRoot = declaresHarness ? { ...input, harness } : input;
+    const uncoded = await executeCommand(id, withRoot, ctx);
+    const aborted = await executeCommand(id, withRoot, { ...ctx, signal: AbortSignal.abort() });
     return { uncoded, aborted };
   } finally {
     uncodedFlag = false;
