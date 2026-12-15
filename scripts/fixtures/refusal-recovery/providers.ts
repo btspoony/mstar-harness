@@ -1104,11 +1104,12 @@ export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
       // The refusal's own fact decides whether dispatch needs a document; the proof must not
       // fabricate it. see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertDispatchBase)
       reviewed_resolution: carrier.details?.reviewed_resolution === true,
+      input_required: carrier.details?.input_required === true,
       operation: resolutionOperation,
       input: forkPath,
       harness: fixture.space.harness,
     });
-    if (published === undefined || published.length === 0) throw new Error("proof: reviewed-resolution recovery published no argv");
+    if (published === undefined || published.length === 0) throw new Error(`proof: reviewed-resolution recovery published no argv (carrier ${String(carrier.code)} ${JSON.stringify(carrier.details).slice(0, 300)})`);
     // The registered sequence is observe -> outbox-dispatch. `observe` re-reads the current
     // selector state; `outbox-dispatch` takes the reviewed-resolution fork document. Each
     // step gets the operand its own verb requires, and the whole sequence must reach ok.
@@ -1131,6 +1132,9 @@ export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
     const afterInputPublished = recoveryArgv(mismatchCarrier.code ?? "remote.dispatch-refused", {
       refused_verb: "outbox-dispatch",
       reviewed_resolution: mismatchCarrier.details?.reviewed_resolution === true,
+      // see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertForkObservation) —
+      // the post-input refusal is still the repairable fork cause, so it carries the fact too.
+      input_required: mismatchCarrier.details?.input_required === true,
       operation: resolutionOperation, input: mismatch, harness: fixture.space.harness,
     })?.[1] ?? [];
     const afterInputReplay = afterInputPublished.length === 0
