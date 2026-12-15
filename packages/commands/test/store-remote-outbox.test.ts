@@ -303,6 +303,29 @@ function receiptOf(permit: Record<string, any>, outcome: unknown, overrides: Rec
 }
 
 describe("remote outbox commands", () => {
+  test("a scope-mismatch pending refusal retry names the selected-project placeholder, not the rejected project", async () => {
+    const fixture = remoteFixture("scope-mismatch-pending");
+    await fixture.bind();
+    await fixture.observe(0);
+    const rejected = "other-project";
+    const refused = await invoke("store.collaboration.remote.outbox-pending", {
+      harness: fixture.harness,
+      project: rejected,
+    }, fixture.repo);
+    expect(refused).toMatchObject({ status: "refused", code: "remote.scope-mismatch" });
+    const next = refused.next?.[0] ?? [];
+    expect(next).toContain("outbox-pending");
+    expect(next).not.toContain(rejected);
+    expect(next[next.indexOf("--project") + 1]).toBe("<project-id>");
+    // Reaching ok with the fixture's own selected project proves the placeholder
+    // names a reachable operand, not the rejected one.
+    const selected = await invoke("store.collaboration.remote.outbox-pending", {
+      harness: fixture.harness,
+      project: IDS.projectId,
+    }, fixture.repo);
+    expect(selected).toMatchObject({ status: "ok" });
+  });
+
   test("adopt-issue freezes one durable intent and outbox-pending|show disclose it without a permit", async () => {
     const { fixture, intent, permit } = await adoptAndDispatch("lifecycle");
     expect(intent).toMatchObject({ operationId: OPERATIONS.adopt, state: "enqueued", replayed: false, projectId: IDS.projectId });
