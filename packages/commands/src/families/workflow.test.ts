@@ -685,12 +685,24 @@ describe("workflow envelopes carry next", () => {
       "mstar", "workflow", "delivery-snapshot", "--workflow", WORKFLOW,
       "--head-ref", "<ref>", "--head-sha", "<sha>", "--reason", "<text>",
     ]);
-    // see packages/engine/src/domains/workflow/coordination.ts (snapshotRepairSupported) - the
-    // command never infers a repair the engine did not prove.
+    const rewrite = await workflowRefusedNext(
+      "workflow.close",
+      "coordination.invalid-transition",
+      { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", snapshot_repair_supported: false, snapshot_rewrite_supported: true, workflow_id: WORKFLOW },
+      WORKFLOW,
+      { context: sessionContext(), harness: undefined },
+      undefined,
+    );
+    expect(rewrite?.[0]).toEqual([
+      "mstar", "workflow", "delivery-snapshot", "--workflow", WORKFLOW,
+      "--head-ref", "<ref>", "--head-sha", "<sha>", "--accept-rewritten", "--reason", "<text>",
+    ]);
+    // see packages/engine/src/domains/workflow/coordination.ts (snapshotRepairAdmissibility) - the
+    // command never infers a recovery the engine did not prove.
     const unsupported = await workflowRefusedNext(
       "workflow.close",
       "coordination.invalid-transition",
-      { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", snapshot_repair_supported: false, workflow_id: WORKFLOW },
+      { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", snapshot_repair_supported: false, snapshot_rewrite_supported: false, workflow_id: WORKFLOW },
       WORKFLOW,
       { context: sessionContext(), harness: undefined },
       undefined,
@@ -740,6 +752,41 @@ async function deliveryDroppedWorld(workflow: string): Promise<{
   };
 }
 
+async function rewrittenLandedWorld(workflow: string): Promise<{
+  harnessDir: string;
+  integration: string;
+  ctx: InvocationContext;
+  delivery: Record<string, unknown>;
+}> {
+  const harnessDir = await harness();
+  const root = dirname(harnessDir);
+  const sandbox = mkdtempSync(join(tmpdir(), "mstar-workflow-rewrite-"));
+  roots.push(sandbox);
+  const integration = join(sandbox, "checkout");
+  const git = (cwd: string, ...args: string[]): string =>
+    execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+  execFileSync("git", ["worktree", "add", "-q", "--detach", integration], { cwd: root });
+  writeFileSync(join(integration, "layer.txt"), "accepted layer\n");
+  git(integration, "add", "-A");
+  git(integration, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "accepted layer");
+  const previous = git(integration, "rev-parse", "HEAD");
+  git(integration, "reset", "-q", "--hard", base);
+  writeFileSync(join(integration, "layer.txt"), "rewritten layer\n");
+  git(integration, "add", "-A");
+  git(integration, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "rewritten layer");
+  const landed = git(integration, "rev-parse", "HEAD");
+  const landedRef = `iteration-stack/${workflow}/s2`;
+  git(root, "update-ref", `refs/heads/${landedRef}`, landed);
+  git(root, "-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land rewritten layer", landedRef);
+  return {
+    harnessDir,
+    integration,
+    ctx: { ...sessionContext(), cwd: root },
+    delivery: { head_ref: landedRef, head_sha: previous, base_sha: base },
+  };
+}
+
 function closeRefused(harnessDir: string, workflow: string, ctx: InvocationContext): Promise<CommandEnvelope<unknown>> {
   return executeCommand("workflow.close", {
     operation: `fixture-op-${++fixtureOpSeq}`,
@@ -763,13 +810,39 @@ describe("accepted-snapshot repair advertisement", () => {
     expect(refused).toMatchObject({
       status: "refused",
       code: "coordination.invalid-transition",
-      details: { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", snapshot_repair_supported: true },
+      details: { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", snapshot_repair_supported: true, snapshot_rewrite_supported: false },
     });
     expect(refused.next?.[0]).toEqual([
       "mstar", "workflow", "delivery-snapshot", "--workflow", workflow,
       "--head-ref", "<ref>", "--head-sha", "<sha>", "--reason", "<text>", "--harness", world.harnessDir,
     ]);
     expect(String(refused.details?.recovery ?? "")).toContain("delivery-snapshot");
+    expect(String(refused.details?.recovery ?? "")).not.toContain("--accept-rewritten");
+  });
+
+  test("a rewritten landed layer advertises only the explicit recovery", async () => {
+    const workflow = "iter-rewrite-ad";
+    const world = await rewrittenLandedWorld(workflow);
+    await insertWorkflow(world.harnessDir, {
+      id: workflow, type: "iteration", status: "running",
+      branch: { base: "main", target: "main" },
+      delivery_worktree_path: world.integration,
+      delivery: world.delivery,
+    }, { sessionId: SESSION, state: "active" });
+    await insertPlanRow(world.harnessDir, workflow, "row-plan", "Done");
+    const refused = await closeRefused(world.harnessDir, workflow, world.ctx);
+    expect(refused).toMatchObject({
+      status: "refused",
+      code: "coordination.invalid-transition",
+      details: { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", snapshot_repair_supported: false, snapshot_rewrite_supported: true },
+    });
+    expect(refused.next).toEqual([[
+      "mstar", "workflow", "delivery-snapshot", "--workflow", workflow,
+      "--head-ref", "<ref>", "--head-sha", "<sha>", "--accept-rewritten", "--reason", "<text>", "--harness", world.harnessDir,
+    ]]);
+    const recovery = String(refused.details?.recovery ?? "");
+    expect(recovery).toContain("--accept-rewritten");
+    expect(recovery).not.toContain("--head-sha <sha> --reason");
   });
 
   test("a development plan's unproven merge never advertises the iteration-only repair", async () => {

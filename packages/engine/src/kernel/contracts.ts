@@ -309,6 +309,20 @@ export type WorkflowDeliveryCloseInput = { base_sha: string; result_sha: string;
 export type WorkflowAcceptedFloor = { head_ref: string; head_sha: string };
 
 /**
+ * Provenance of the latest accepted-snapshot rewrite: the accepted snapshot it
+ * replaced, whether that snapshot was a preserved floor, and the operation
+ * that recorded the rewrite. Every acceptance stays durable in
+ * `execution_operations`; this block records the latest replacement.
+ */
+export type WorkflowDeliverySnapshotRewrite = {
+  previous_head_ref: string | null;
+  previous_head_sha: string;
+  previous_floor: boolean;
+  reason: string;
+  operation_id: string;
+};
+
+/**
  * Delivery evidence recorded on a workflow snapshot.
  *
  * `merge` records the provider commit(s) the delivery landed as: one `commit`
@@ -322,6 +336,7 @@ export type WorkflowDeliveryEvidence = {
   base_sha?: string;
   head_sha?: string;
   accepted_floor?: WorkflowAcceptedFloor;
+  snapshot_rewrite?: WorkflowDeliverySnapshotRewrite;
   delivery_close?: WorkflowDeliveryCloseInput;
   compound?: { outcome: WorkflowCompoundOutcome; reason?: string };
   merge?: { commit?: string; commits?: string[] };
@@ -2804,7 +2819,7 @@ export type WorkflowExecutionOperation =
   | { kind: "delivery-worktree"; path: string; reason?: string }
   | { kind: "delivery"; delivery: NonNullable<WorkflowSnapshot["delivery"]> }
   | { kind: "delivery-anchors"; branch: { base?: string; work?: string; target?: string }; reason: string }
-  | { kind: "delivery-snapshot"; head_ref: string; head_sha: string; reason: string }
+  | { kind: "delivery-snapshot"; head_ref: string; head_sha: string; reason: string; accept_rewritten?: true }
   | {
       kind: "checkout";
       path: string;

@@ -1222,6 +1222,127 @@ describe("workflow.delivery-snapshot", () => {
     return { root: fixture.root, harness: fixture.harness, accepted, reviewed, tip, base };
   }
 
+  /** see docs/specs/architecture/store-authority.md - floorless accepted snapshot rewritten by a landed layer. */
+  async function rewriteWorld(): Promise<{
+    root: string;
+    harness: string;
+    workflow: string;
+    landedRef: string;
+    landed: string;
+    previous: string;
+    base: string;
+  }> {
+    const fixture = await iterationFixture();
+    const ctx = context(fixture.root, "snapshot-session");
+    const registered = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
+    if (registered.status !== "ok") throw new Error(`fixture: iteration registration failed: ${JSON.stringify(registered)}`);
+    const bound = await executeCommand("workflow.resume", { workflow: "iter-object-first", operation: "snapshot-rewrite-bind", harness: fixture.harness }, ctx);
+    if (bound.status !== "ok") throw new Error(`fixture: coordinator bind failed: ${JSON.stringify(bound)}`);
+    const workflow = "iter-object-first";
+    const base = git(fixture.root, "rev-parse", "HEAD").trim();
+    const delivery = join(fixture.root, "wt-rewrite");
+    git(fixture.root, "worktree", "add", "-q", "--detach", delivery);
+    const commit = (message: string, text: string): string => {
+      writeFileSync(join(delivery, "layer.txt"), text);
+      git(delivery, "add", "-A");
+      git(delivery, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", message);
+      return git(delivery, "rev-parse", "HEAD").trim();
+    };
+    const previous = commit("accepted layer", "accepted\n");
+    git(fixture.root, "update-ref", `refs/heads/iteration-stack/${workflow}/s1`, previous);
+    git(delivery, "reset", "-q", "--hard", base);
+    const landed = commit("rewritten layer", "rewritten\n");
+    const landedRef = `iteration-stack/${workflow}/s2`;
+    git(fixture.root, "update-ref", `refs/heads/${landedRef}`, landed);
+    git(fixture.root, "-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land rewritten layer", landedRef);
+    const store = await openStore({ harnessDir: fixture.harness }, "write");
+    try {
+      const row = store.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(workflow) as { state_json: string };
+      const state = JSON.parse(row.state_json) as Record<string, unknown>;
+      state.delivery = { head_ref: landedRef, head_sha: previous, base_sha: base };
+      state.delivery_worktree_path = realpathSync(delivery);
+      store.db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), workflow);
+      for (const plan of [fixture.planA, fixture.planB]) {
+        const planRow = store.db.prepare("select state_json from execution_plans where workflow_id = ? and plan_id = ?").get(workflow, plan) as { state_json: string };
+        store.db.prepare("update execution_plans set state_json = ? where workflow_id = ? and plan_id = ?").run(
+          JSON.stringify({ ...(JSON.parse(planRow.state_json) as Record<string, unknown>), status: "Done" }),
+          workflow,
+          plan,
+        );
+      }
+    } finally {
+      store.close();
+    }
+    return { root: fixture.root, harness: fixture.harness, workflow, landedRef, landed, previous, base };
+  }
+
+  test("recovers a rewritten landed layer with provenance, refuses invalid inputs and replays its operation", async () => {
+    const { root, harness, workflow, landedRef, landed, previous, base } = await rewriteWorld();
+    const ctx = context(root, "snapshot-session");
+    const baseInput = {
+      workflow,
+      headRef: landedRef,
+      headSha: landed,
+      reason: "the delivery line was rewritten after acceptance",
+      harness,
+    };
+    const before = (await activeWorkflowState(harness, workflow)).state.delivery;
+
+    const strict = await executeCommand("workflow.delivery-snapshot", { ...baseInput, operation: "cmd-rewrite-strict" }, ctx);
+    expect(strict).toMatchObject({ status: "refused", code: "coordination.invalid-transition" });
+    expect("message" in strict ? strict.message : "").toContain("records no accepted delivery snapshot");
+    expect((await activeWorkflowState(harness, workflow)).state.delivery).toEqual(before);
+
+    const missingReason = await executeCommand("workflow.delivery-snapshot", {
+      workflow, headRef: landedRef, headSha: landed, acceptRewritten: true, harness,
+    }, ctx);
+    expect(missingReason).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    const missingMessage = "message" in missingReason ? missingReason.message : "";
+    expect(missingMessage).toContain("--reason");
+    expect(missingMessage).toContain("--accept-rewritten");
+
+    const foreignRef = await executeCommand("workflow.delivery-snapshot", {
+      ...baseInput, headRef: "main", acceptRewritten: true, operation: "cmd-rewrite-foreign-ref",
+    }, ctx);
+    expect(foreignRef).toMatchObject({ status: "refused", code: "coordination.delivery-diverged" });
+    expect((await activeWorkflowState(harness, workflow)).state.delivery).toEqual(before);
+
+    const foreignCaller = await executeCommand("workflow.delivery-snapshot", { ...baseInput, acceptRewritten: true }, {
+      ...ctx,
+      executionIdentity: { source: "local", sessionId: "snapshot-session", workflowId: "other-workflow", role: "coordinator" },
+    });
+    expect(foreignCaller).toMatchObject({ status: "usage", code: "command.invalid-input" });
+    expect("message" in foreignCaller ? foreignCaller.message : "").toContain("does not address the selected coordinator workflow");
+    expect((await activeWorkflowState(harness, workflow)).state.delivery).toEqual(before);
+
+    const input = { ...baseInput, acceptRewritten: true, operation: "cmd-rewrite-replay" };
+    const recovered = await executeCommand("workflow.delivery-snapshot", input, ctx);
+    expect(recovered).toMatchObject({ status: "ok", data: { replayed: false } });
+    const held = await activeWorkflowState(harness, workflow);
+    expect(held.state.delivery).toEqual({
+      head_ref: landedRef,
+      head_sha: landed,
+      accepted_floor: { head_ref: landedRef, head_sha: landed },
+      base_sha: base,
+      snapshot_rewrite: {
+        previous_head_ref: landedRef,
+        previous_head_sha: previous,
+        previous_floor: false,
+        reason: "the delivery line was rewritten after acceptance",
+        operation_id: "cmd-rewrite-replay",
+      },
+    });
+
+    const replay = await executeCommand("workflow.delivery-snapshot", input, ctx);
+    expect(replay).toMatchObject({ status: "ok", data: { replayed: true } });
+    expect((await activeWorkflowState(harness, workflow)).state.delivery).toEqual(held.state.delivery);
+
+    const stale = await executeCommand("workflow.delivery-snapshot", { ...baseInput, acceptRewritten: true, operation: "cmd-rewrite-stale" }, ctx);
+    expect(stale).toMatchObject({ status: "refused", code: "coordination.invalid-transition" });
+    expect("message" in stale ? stale.message : "").toContain("equals the previous accepted snapshot");
+    expect((await activeWorkflowState(harness, workflow)).state.delivery).toEqual(held.state.delivery);
+  });
+
   test("repairs the accepted floor under the coordinator seat and replays its operation", async () => {
     const { root, harness, reviewed, tip, base } = await snapshotWorld();
     const ctx = context(root, "snapshot-session");
@@ -1282,7 +1403,27 @@ describe("workflow.delivery-snapshot", () => {
     const flags = definition?.cli.options.map((option) => option.flags).join(" ") ?? "";
     expect(flags).toContain("--head-ref");
     expect(flags).toContain("--head-sha");
+    expect(flags).toContain("--accept-rewritten");
+    expect(flags).not.toContain("--accept-rewritten <");
     expect(definition?.description).toContain("delivery.accepted_floor");
+    expect(definition?.description).toContain("--accept-rewritten");
+    if (definition === undefined) throw new Error("workflow.delivery-snapshot is not published");
+    const descriptor = getCommandSchemas([definition])[0]!;
+    const input = descriptor.input;
+    if (typeof input !== "object" || input === null || Array.isArray(input) || !("properties" in input)) {
+      throw new Error("workflow.delivery-snapshot publishes no input properties");
+    }
+    const properties = input.properties;
+    if (typeof properties !== "object" || properties === null || Array.isArray(properties)) {
+      throw new Error("workflow.delivery-snapshot input properties are not an object");
+    }
+    const acceptRewritten = "acceptRewritten" in properties ? properties.acceptRewritten : undefined;
+    if (typeof acceptRewritten !== "object" || acceptRewritten === null || Array.isArray(acceptRewritten) || !("type" in acceptRewritten)) {
+      throw new Error("acceptRewritten is absent from the workflow.delivery-snapshot schema");
+    }
+    expect(acceptRewritten.type).toBe("boolean");
+    expect(descriptor.required).not.toContain("acceptRewritten");
+    expect(descriptor.requirements.some((entry) => entry.name === "acceptRewritten" && entry.route === "cli")).toBe(true);
   });
 });
 
