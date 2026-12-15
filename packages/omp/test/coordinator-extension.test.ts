@@ -1,13 +1,3 @@
-/**
- * Coordinator identity extension tests — `packages/omp/src/extensions/coordinator.ts`.
- *
- * The extension is loaded and driven by the host's own machinery:
- * `loadExtensionFromFactory` binds the module's real factory through the host's
- * `ConcreteExtensionAPI`, `ExtensionRunner` dispatches events and builds
- * contexts, `RegisteredToolAdapter` invokes registered tools, and
- * `SessionManager` owns the real session ledger. Engine fixtures use the real
- * `node:sqlite` store in disposable Git workspaces.
- */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readDeclaredNodeFloor } from "@mstar-harness/engine/kernel";
 import { execFileSync } from "node:child_process";
@@ -45,8 +35,6 @@ const atOrAboveRuntime = (() => {
   return `${Number.parseInt(floor.split(".")[0]!, 10) + 1}.0.0`;
 })();
 
-/* --------------------------------------------------------------- scratch --- */
-
 const SCRATCH: string[] = [];
 const HARNESS_ENV = process.env.MSTAR_HARNESS_DIR;
 
@@ -73,8 +61,6 @@ function isPlainFixtureRecord(value: unknown): value is Record<string, unknown> 
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/* -------------------------------------------------------------- fixtures ---- */
-
 type ControlRepo = Readonly<{
   root: string;
   main: string;
@@ -99,8 +85,6 @@ function buildControlRepo(): ControlRepo {
   mkdirSync(join(harness, "plans"), { recursive: true });
   return { root, main, harness };
 }
-
-/* --------------------------------------------------------------- harness --- */
 
 type HostMode = ExtensionMode;
 
@@ -224,12 +208,9 @@ function coordinatorCodeOf(result: ToolResult): string {
   return String(result.details.mstarCoordinator?.code ?? "");
 }
 
-/** A fresh coordinator session for one fixture repository. */
 function newSession(cwd: string): SessionManager {
   return SessionManager.create(cwd, scratchDir("omp-coordinator-sessions-"));
 }
-
-/* ----------------------------------------------------------------- tests ---- */
 
 describe("prerequisite identity — managed coordinator bind transport", () => {
   test("a bare or namespaced shell coordinator bind is blocked before execution", async () => {
@@ -592,8 +573,6 @@ describe("host session identity injection", () => {
     expect(input.command).toBe(command);
   }, 30_000);
 });
-
-/* ------------------------------------------------------- native ACTIVE handler --- */
 
 async function seedBindableActiveWorkflow(
   repo: ControlRepo,

@@ -88,7 +88,8 @@ interface RuntimeReport {
   packages: Array<{ name: string; version: string; path: string; scope: string }>;
   packedNodeModules: boolean;
   extensionPaths: string[];
-  extensions: Array<{ suffix: string; errors: string[]; tools: string[]; handlers: string[] }>;
+  loadErrors: string[];
+  extensions: Array<{ suffix: string; tools: string[]; handlers: string[] }>;
   schema: { parsedBind: unknown; rejectsUnknownOperation: boolean };
   hook: { errors: string[]; handlers: string[]; toolCallHandlers: number; benignResult: string | null };
   engineFromPackedRoot: { resolved: string } | { error: string };
@@ -133,7 +134,6 @@ const report = await (async () => {
 
   const extensions = loaded.extensions.map((extension) => ({
     suffix: extension.path.slice(extension.path.lastIndexOf("/extensions/")),
-    errors: [],
     tools: [...extension.tools.keys()],
     handlers: [...extension.handlers.keys()],
   }));
@@ -166,6 +166,7 @@ const report = await (async () => {
     packages,
     packedNodeModules: existsSync(join(plugin.path, "node_modules")),
     extensionPaths,
+    loadErrors: loaded.errors.map((entry) => entry.error),
     extensions,
     schema: { parsedBind, rejectsUnknownOperation },
     hook: {
@@ -328,9 +329,10 @@ describe("@mstar-harness/omp packed artifact", () => {
       ]);
       expect(report.packedNodeModules).toBe(false);
       expect("error" in report.engineFromPackedRoot).toBe(true);
+      expect(report.loadErrors).toEqual([]);
       expect(report.extensions).toEqual([
-        { suffix: "/extensions/coordinator.js", errors: [], tools: ["mstar_coordinator"], handlers: ["tool_call"] },
-        { suffix: "/extensions/mcp-identity.js", errors: [], tools: [], handlers: ["tool_call"] },
+        { suffix: "/extensions/coordinator.js", tools: ["mstar_coordinator"], handlers: ["tool_call"] },
+        { suffix: "/extensions/mcp-identity.js", tools: [], handlers: ["tool_call"] },
       ]);
       expect(report.schema.parsedBind).toEqual({ operation: "bind", workflowId: "probe-iteration" });
       expect(report.schema.rejectsUnknownOperation).toBe(true);
