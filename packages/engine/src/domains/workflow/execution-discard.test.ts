@@ -105,7 +105,9 @@ function compositeDetails(refusal: ExecutionDiscardRefusal | undefined) {
 
 describe("discardRefusal: terminal status", () => {
   test("refuses a header that is still running", () => {
-    const details = notTerminalDetails(discardRefusal(facts({ header: header({ status: "running" }) })));
+    const refusal = discardRefusal(facts({ header: header({ status: "running" }) }));
+    expect(refusal?.code).toBe("workflow.discard-not-terminal");
+    const details = notTerminalDetails(refusal);
     expect(details.status).toBe("running");
     expect(details.registry_present).toBe(false);
   });

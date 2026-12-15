@@ -50,4 +50,6 @@ export {
   type SemanticSelection,
   type TargetResolution,
 } from "./recovery-intent.js";
+
+export * from "./gate-registry.js";
 export * from "./refusal-recovery.js";
