@@ -1272,6 +1272,8 @@ describe("Task 3: sub-agent call observation (synthetic)", () => {
         { line: 2, itemType: "subagent_call", role: "qc-specialist-secondary" },
         { line: 3, itemType: "subagent_call", role: "mstar-dev" },
       ]);
+      expect(scan.unknownRecords).toBe(0);
+      expect(scan.warnings.some((warning) => warning.includes("unknown event record"))).toBe(false);
     } finally {
       delete shapes["task3-host-roles"];
     }

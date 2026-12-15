@@ -697,6 +697,7 @@ export function scanEventRecords(records: ParsedEventRecord[], host: HostId | nu
         itemType,
         role: typeof rawRole === "string" && rawRole !== "" ? rawRole : null,
       });
+      continue;
     }
 
     if (THREAD_STARTED_RE.test(type)) {
