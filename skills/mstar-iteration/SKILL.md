@@ -101,7 +101,7 @@ Workflow Close Out (Terminal write → Unregister → Projection reconciliation 
 - **allow-residual（默认）**：open finding 先经 `mstar plan issue-add`（计划外 `mstar issue add`）捕获为 store issue，且各决策面披露（id + issue severity + 跟踪位置；close 面另含 blocker-defer 标记）；unresolved `critical` 仍阻断 Approve；`zero-residual` 为显式 opt-in（可修当轮清干净，仅真 blocker-defer + Durable Roadmap）— 捕获与披露职责 → **`mstar-artifacts`** Findings cleanup modes
 - iteration entry 共享的 PM invariants / preflight / 进度里程碑 / STOP → **`references/command-shared-invariants.md`**
 
-**Push cadence（HARD）**：逐层 PR 各自适用——本地可提前修，**禁止**在该 PR 的 CI / AI review 波次未结束时 `git push` — 细则 → `mstar-roles/references/project-manager/pr-delivery.md`「Push cadence」。
+**Push cadence（HARD）**：逐层 PR 各自适用——本地可提前修，**禁止**在该 PR 的 CI / AI review 波次（含该 PR 最近 commits 的 `mstar-inspector*` check-runs）未结束时 `git push` — 细则 → `mstar-roles/references/project-manager/pr-delivery.md`「Push cadence」。
 
 ## 迭代 compass 模板
 
@@ -124,7 +124,7 @@ Workflow Close Out (Terminal write → Unregister → Projection reconciliation 
 
 - **不要把开 layer PR 或单层 merge-ready 等同于迭代交付完成** — 每层须按 `mstar-roles/references/project-manager/pr-delivery.md`「Merge-ready checklist」走到「Merge authorization」并核实 merge
 - **不要把单层「Merge-ready checklist」exit 或单层 merge 当作生命周期终点** — 整链证明后必须 Workflow Close Out（`mstar-roles/references/project-manager/workflow-close.md`：Terminal write → Unregister → Projection reconciliation → Cleanup handoff）；禁止为通过 close 释放 lease 或伪造 Done/关闭 residual
-- **不要在该 PR 的 CI 仍跑或 AI review 波次未结束时 push**（「Push cadence」）— 本地可提前修，push 等 idle
+- **不要在该 PR 的 CI 仍跑或 AI review 波次（含该 PR 最近 commits 的 `mstar-inspector*` check-runs）未结束时 push**（「Push cadence」）— 本地可提前修，push 等 idle
 - **不要在缺「Merge authorization」时 merge PR** — merge-ready / CI 绿 / QC Approve / review `ship it` 各自都不构成 merge 授权；三分支完整谓词、外部 bot 的 P1/未达标分数与 `pr_merge_policy` 缺失时的 STOP → **`mstar-roles/references/project-manager/pr-delivery.md`**「Merge authorization」；**merge 前还必须过「Unresolved conversation gate」**——未解决的 review thread（任何 merge class）须先清零，或逐条 waive 并经两次确认
 - **不要在 delivery worktree 或主 checkout（control root）上直接编辑产品代码** — PR 修复走 fix feature worktree，review 后 merge 回该 PR 的 layer ref（`mstar-roles/references/project-manager/pr-delivery.md`「Fix boundary」）
 - **不要在缺 `iteration_base_branch` / `target_branch` 时默认 `main` / `master`**（门禁、例外写法与 base 解析 → **`mstar-branch-worktree`** § Git 功能分支门禁（业务仓库））
