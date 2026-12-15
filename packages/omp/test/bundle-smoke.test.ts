@@ -8,7 +8,7 @@ import { dirname, join, resolve } from "node:path";
 const ROOT = join(import.meta.dir, "..");
 const DIST = join(ROOT, "dist");
 const HOOK_BUNDLE = join(DIST, "hooks", "pre", "mstar-gates.js");
-const EXTENSIONS = ["coordinator.js", "mcp-identity.js"] as const;
+const EXTENSIONS = ["coordinator.js", "goal-verification.js", "mcp-identity.js"] as const;
 
 const PLUGIN_NAME = "@mstar-harness/omp";
 const SENTINEL_PLUGIN = "mstar-bundle-probe";
@@ -213,7 +213,7 @@ describe("@mstar-harness/omp bundle smoke", () => {
     expect(existsSync(HOOK_BUNDLE)).toBe(true);
   });
 
-  test("dist/extensions contains exactly coordinator.js and mcp-identity.js", () => {
+  test("dist/extensions contains exactly coordinator.js, goal-verification.js and mcp-identity.js", () => {
     expect(readdirSync(join(DIST, "extensions")).sort()).toEqual([...EXTENSIONS]);
   });
 
@@ -292,7 +292,7 @@ describe("@mstar-harness/omp packed artifact", () => {
   );
 
   test(
-    "packed artifact loads coordinator and mcp-identity through host discovery",
+    "packed artifact loads coordinator, goal-verification and mcp-identity through host discovery",
     () => {
       const hostRoot = makeScratch("omp-bundle-host-");
       const project = join(hostRoot, "project");
@@ -325,6 +325,7 @@ describe("@mstar-harness/omp packed artifact", () => {
       expect(report.packages).toEqual([{ name: PLUGIN_NAME, version: packageVersion, path: pkgRoot, scope: "user" }]);
       expect(report.extensionPaths).toEqual([
         join(pkgRoot, "extensions", "coordinator.js"),
+        join(pkgRoot, "extensions", "goal-verification.js"),
         join(pkgRoot, "extensions", "mcp-identity.js"),
       ]);
       expect(report.packedNodeModules).toBe(false);
@@ -332,6 +333,11 @@ describe("@mstar-harness/omp packed artifact", () => {
       expect(report.loadErrors).toEqual([]);
       expect(report.extensions).toEqual([
         { suffix: "/extensions/coordinator.js", tools: ["mstar_coordinator"], handlers: ["tool_call"] },
+        {
+          suffix: "/extensions/goal-verification.js",
+          tools: [],
+          handlers: ["before_subagent_spawn", "tool_call", "input", "turn_end"],
+        },
         { suffix: "/extensions/mcp-identity.js", tools: [], handlers: ["tool_call"] },
       ]);
       expect(report.schema.parsedBind).toEqual({ operation: "bind", workflowId: "probe-iteration" });
