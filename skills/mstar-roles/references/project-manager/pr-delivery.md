@@ -48,7 +48,7 @@ A stack delivers an iteration as a chain of stacked PRs: every stacked layer PR'
 
 **Push gate（每次 push 前必须核对）**：
 
-1. 当前 PR head **及该 PR commit 列表中最近 commit**（`gh pr view <n> --repo <owner>/<repo> --json commits --jq '.commits[].oid'`）的 **required CI** 与 `mstar-inspector*` check-runs 均已 **completed**（success / failure / cancelled — 不得仍为 queued / in_progress）；push 前对每个 oid 跑 `for SHA in <those oids>; do gh api --paginate "repos/<owner>/<repo>/commits/$SHA/check-runs?per_page=100" --jq '.check_runs[] | select(.name|startswith("mstar-inspector")) | select(.status=="queued" or .status=="in_progress") | {name,status,head_sha}'; done`，输出为空才可 push；有 in-flight 则在本地 fix worktree 收批，等其结束后一次 push
+1. 当前 PR head **及该 PR commit 列表中最近 commit**（`gh pr view <n> --repo <owner>/<repo> --json commits --jq '.commits[].oid'`）的 **required CI** 与 `mstar-inspector*` check-runs 均已 **completed**（success / failure / cancelled — 不得仍为 queued / in_progress / waiting / pending / requested）；required CI 另行按 `gh pr checks <n> --repo <owner>/<repo> --required`（或项目等价方式）核实全部 completed；下面片段只查 `mstar-inspector*` check-runs（`select(.status != "completed")` 覆盖全部未完成状态），push 前对每个 oid 跑 `for SHA in <those oids>; do gh api --paginate "repos/<owner>/<repo>/commits/$SHA/check-runs?per_page=100" --jq '.check_runs[] | select(.name|startswith("mstar-inspector")) | select(.status != "completed") | {name,status,head_sha}'; done`，输出为空才可 push；有 in-flight 则在本地 fix worktree 收批，等其结束后一次 push
 2. 附着在该 head 的 **AI / bot review 波次**已跑完（无进行中的 review job；若宿主无法探测 job，则至少等 CI settled **且** review 评论不再增长一小段稳定窗口后再 push）
 3. 仅当 **1–2 满足** 且本地仍有未推送修复时，才 **push 一次**
 4. Push 后：等 **新 head** 的 CI + reviews 全部跑完 → 再决定下一轮本地修 / push
