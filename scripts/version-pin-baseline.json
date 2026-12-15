@@ -1,5 +1,4 @@
 [
-  {"file":".cursor/LOCAL-VALIDATION.md","line":35,"claim":"1.0.0","category":"resolved-patch"},
   {"file":".qoder-plugin/README.md","line":7,"claim":"Node.js >=24.18.0","category":"toolchain-floor"},
   {"file":"AGENTS.md","line":18,"claim":"4.0.0","category":"resolved-patch"},
   {"file":"assets/README.md","line":6,"claim":"v3.2.0","category":"resolved-patch"},
