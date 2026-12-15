@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ensureCollaborationAuthority, mutateExecutionPlan } from "@mstar-harness/engine/application";
@@ -126,6 +126,10 @@ describe("validation command family", () => {
     const initialized = await readExecutionAuthority(storeContext);
     mkdirSync(path.join(harness, "plans"), { recursive: true });
     writeFileSync(
+      path.join(harness, "plans", "plan-synthetic.md"),
+      planFrontMatter("plan-synthetic", "# Synthetic plan\n"),
+    );
+    writeFileSync(
       path.join(harness, "plans", "plan-synthetic-secondary.md"),
       planFrontMatter("plan-synthetic-secondary", "# Synthetic secondary plan\n"),
     );
@@ -138,8 +142,8 @@ describe("validation command family", () => {
         started_at: "2026-09-26T00:00:00Z", updated_at: "2026-09-26T00:00:00Z",
         branch: { source: "feature/synthetic", target: "main" },
         plans: [
-          { id: "plan-synthetic", title: "Synthetic plan", file: "plans/plan-synthetic.md", status: "InProgress" },
-          { id: "plan-synthetic-secondary", title: "Synthetic secondary plan", file: "plans/plan-synthetic-secondary.md", status: "Todo" },
+          { id: "plan-synthetic", title: "Synthetic plan", file: realpathSync(path.join(harness, "plans", "plan-synthetic.md")), status: "InProgress" },
+          { id: "plan-synthetic-secondary", title: "Synthetic secondary plan", file: realpathSync(path.join(harness, "plans", "plan-synthetic-secondary.md")), status: "Todo" },
         ],
         delivery_kind: "development",
       },

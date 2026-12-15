@@ -280,7 +280,7 @@ describe("prerequisite identity — managed coordinator bind transport classifie
       ["bash", "not-an-object"],
       ["bash", { command: "true", env: "FOO=bar" }],
       ["read", { command: bindCommand }],
-      ["mstar_model_handoff", { command: bindCommand }],
+      ["write", { command: bindCommand }],
     ] as const) {
       expect({ toolName, result: classifyCoordinatorShellCall({ toolName, input }) }).toEqual({ toolName, result: undefined });
     }

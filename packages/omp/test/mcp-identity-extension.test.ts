@@ -109,8 +109,6 @@ async function createHarness(label: string): Promise<{ runner: ExtensionRunner; 
   const sessionDir = join(cwd, "sessions");
   mkdirSync(sessionDir, { recursive: true });
   const sessionManager = SessionManager.create(cwd, sessionDir);
-  // One runtime instance binds the loader, the API the factory receives and
-  // the runner — the same wiring the model-handoff harness uses.
   const runtime = new ExtensionRuntime();
   const extension = await loadExtensionFromFactory(
     mcpIdentityFactory,

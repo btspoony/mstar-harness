@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { cliEnv, runCli, withTempDir, type RunResult } from "./harness";
 import { cliEnvelope, expectUsageDiagnostic, violationCodes } from "./support/cli-assertions";
 
@@ -65,10 +65,12 @@ function worktreeFixture(root: string): string {
   return linked;
 }
 
+type Topology = { linked: string; delivery: string; mainBranch: string; featureBranch: string };
+
 function topologyFixture(
   root: string,
   opts: { nested?: boolean } = {},
-): { linked: string; delivery: string; mainBranch: string; featureBranch: string } {
+): Topology {
   git(["init", "-q"], root);
   git(["config", "user.email", "worktree-cli-test@example.com"], root);
   git(["config", "user.name", "Worktree CLI Test"], root);
@@ -167,13 +169,40 @@ function standaloneSnapshotDoc(mainBranch: string, plans: unknown[], extra: Reco
   return snapshotDoc(plans, { type: "plan", branch: { base: mainBranch }, ...extra });
 }
 
-const PLAN_A = (worktreePath: string, workingBranch = "feature/plan-a") => ({
+function planFile(root: string, planId: string, mainBranch: string | null = "main"): string {
+  const file = join(root, ".mstar", "plans", `${planId}.md`);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(
+    file,
+    [
+      "---",
+      `plan_id: ${planId}`,
+      ...(mainBranch === null ? [] : [`main_worktree_branch: ${mainBranch}`]),
+      "---",
+      `# Plan ${planId}`,
+      "",
+    ].join("\n"),
+  );
+  return file;
+}
+
+const PLAN_A = (worktreePath: string, workingBranch = "feature/plan-a", file = "plans/plan-a.md") => ({
   id: "plan-a",
   title: "Plan A",
-  file: "plans/plan-a.md",
+  file,
   status: "InProgress",
   metadata: { worktree_path: worktreePath, working_branch: workingBranch },
 });
+
+function planRow(id: string, worktreePath: string, file: string, workingBranch = `feature/${id}`) {
+  return {
+    id,
+    title: `Plan ${id}`,
+    file,
+    status: "InProgress",
+    metadata: { worktree_path: worktreePath, working_branch: workingBranch },
+  };
+}
 
 describe("mstar worktree check — L1 (main residency + delivery + feature isolation)", () => {
   test("full topology: lease worktree on the lease branch → OK, exit 0, prints main residency", () => {
@@ -205,24 +234,29 @@ describe("mstar worktree check — L1 (main residency + delivery + feature isola
     }
   });
 
-  test("no --main-branch and no snapshot branch.base → worktree.main.expected-branch-missing, exit 1", () => {
-    const root = tmpRoot("mstar-wt-l1-noexp-");
+  test("no --main-branch and no plan header declaration → worktree.main.declaration-missing, exit 1", () => {
+    const root = tmpRoot("mstar-wt-l1-nodecl-");
     try {
       const topo = topologyFixture(root);
-      writeSnapshot(root, snapshotDoc([PLAN_A(topo.linked)], { delivery_worktree_path: topo.delivery }));
+      const file = planFile(root, "plan-a", null);
+      writeSnapshot(root, iterationSnapshotDoc(topo, [PLAN_A(topo.linked, "feature/plan-a", file)]));
       const result = runCli(
         ["worktree", "verify", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root], { cwd: root });
-      expectOutput(result, "refused", "worktree.main.expected-branch-missing", 1);
+      const output = expectOutput(result, "refused", "worktree.main.declaration-missing", 1);
+      expect(String(output.details?.recovery ?? "")).toContain("main_worktree_branch");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  test("recorded main branch falls back to the explicit snapshot branch.base", () => {
-    const root = tmpRoot("mstar-wt-l1-basefallback-");
+  test("L1 without --main-branch uses the recorded plan header, not branch.base", () => {
+    const root = tmpRoot("mstar-wt-l1-recorded-");
     try {
       const topo = topologyFixture(root);
-      writeSnapshot(root, iterationSnapshotDoc(topo, [PLAN_A(topo.linked)]));
+      const file = planFile(root, "plan-a", topo.mainBranch);
+      writeSnapshot(root, iterationSnapshotDoc(topo, [PLAN_A(topo.linked, "feature/plan-a", file)], {
+        branch: { base: "origin/main", target: topo.mainBranch },
+      }));
       const result = runCli(["worktree", "verify", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root], { cwd: root });
       expectOutput(result, "ok", "worktree.verify.ok", 0);
     } finally {
@@ -230,7 +264,104 @@ describe("mstar worktree check — L1 (main residency + delivery + feature isola
     }
   });
 
+  test("L1 --main-branch overrides a missing plan declaration", () => {
+    const root = tmpRoot("mstar-wt-l1-override-");
+    try {
+      const topo = topologyFixture(root);
+      const file = planFile(root, "plan-a", null);
+      writeSnapshot(root, iterationSnapshotDoc(topo, [PLAN_A(topo.linked, "feature/plan-a", file)]));
+      const overridden = runCli(
+        ["worktree", "verify", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", topo.mainBranch], { cwd: root });
+      expectOutput(overridden, "ok", "worktree.verify.ok", 0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
 // retired v1 file snapshot alias subject
+
+describe("mstar worktree verify --entry recorded main residency", () => {
+  function entryFixture(root: string, rows: (topo: Topology) => unknown[]) {
+    const topo = topologyFixture(root);
+    writeSnapshot(root, iterationSnapshotDoc(topo, rows(topo), {
+      branch: { base: "origin/main", target: topo.mainBranch },
+    }));
+    return topo;
+  }
+
+  test("entry passes with an origin/main base and recorded main residency", () => {
+    const root = tmpRoot("mstar-wt-entry-ok-");
+    try {
+      const topo = entryFixture(root, (t) => [
+        PLAN_A(t.linked, "feature/plan-a", planFile(root, "plan-a", t.mainBranch)),
+      ]);
+      const result = runCli(
+        ["worktree", "verify", "--workflow", WORKFLOW_ID, "--entry", "--harness", root], { cwd: root });
+      expectOutput(result, "ok", "worktree.verify.ok", 0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("entry refuses switched and detached main", () => {
+    const root = tmpRoot("mstar-wt-entry-switched-");
+    try {
+      entryFixture(root, (t) => [
+        PLAN_A(t.linked, "feature/plan-a", planFile(root, "plan-a", t.mainBranch)),
+      ]);
+      git(["checkout", "-q", "-b", "feature/main-switch"], root);
+      expectOutput(
+        runCli(["worktree", "verify", "--workflow", WORKFLOW_ID, "--entry", "--harness", root], { cwd: root }),
+        "refused",
+        "worktree.main.residency-switched",
+        1,
+      );
+      git(["checkout", "-q", "--detach"], root);
+      expectOutput(
+        runCli(["worktree", "verify", "--workflow", WORKFLOW_ID, "--entry", "--harness", root], { cwd: root }),
+        "refused",
+        "worktree.main.residency-switched",
+        1,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("entry refuses missing, malformed and conflicting plan declarations with named recovery", () => {
+    for (const scenario of ["missing", "malformed", "conflicting"] as const) {
+      const root = tmpRoot(`mstar-wt-entry-${scenario}-`);
+      try {
+        entryFixture(root, (t) => {
+          if (scenario === "missing") {
+            return [PLAN_A(t.linked, "feature/plan-a", planFile(root, "plan-a", null))];
+          }
+          if (scenario === "malformed") {
+            const file = join(root, ".mstar", "plans", "plan-a.md");
+            mkdirSync(dirname(file), { recursive: true });
+            writeFileSync(file, "---\nplan_id: plan-a\nmain_worktree_branch: [main]\n---\n# Plan plan-a\n");
+            return [PLAN_A(t.linked, "feature/plan-a", file)];
+          }
+          return [
+            PLAN_A(t.linked, "feature/plan-a", planFile(root, "plan-a", t.mainBranch)),
+            planRow("plan-b", t.linked, planFile(root, "plan-b", "release")),
+          ];
+        });
+        const result = runCli(
+          ["worktree", "verify", "--workflow", WORKFLOW_ID, "--entry", "--harness", root], { cwd: root });
+        const code = scenario === "missing"
+          ? "worktree.main.declaration-missing"
+          : scenario === "malformed"
+            ? "worktree.main.declaration-malformed"
+            : "worktree.main.declaration-conflicting";
+        const output = expectOutput(result, "refused", code, 1);
+        expect(String(output.details?.recovery ?? "")).toContain("Declare `main_worktree_branch: <branch>`");
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+});
 
   test("feature worktree is the main worktree → worktree.l1.feature-equals-main, exit 1", () => {
     const root = tmpRoot("mstar-wt-l1-eqmain-");
