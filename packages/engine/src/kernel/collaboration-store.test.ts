@@ -88,7 +88,7 @@ import {
   type RemoteSnapshot,
   type ScopeCheck,
 } from "../domains/collaboration/collaboration-remote.js";
-import { openRemoteReadView, remoteMilestones, remoteProjectIdentities, remoteProjectListItem, remoteProjectList } from "../domains/collaboration/collaboration-remote-read.js";
+import { openRemoteReadView, remoteMilestones } from "../domains/collaboration/collaboration-remote-read.js";
 import { remoteReceiptDocumentSchema } from "../domains/collaboration/remote-documents.js";
 import { MIGRATIONS, SCHEMA_VERSION_TABLE_SQL, initializeStore, migrationChecksum, openStore, storeDbPath, type StoreContext } from "./store-db.js";
 
@@ -118,8 +118,8 @@ import {
 import { deriveResidualEntries, residualAddExecutionPlan, residualCloseExecutionPlan } from "../application/execution-coordination.js";
 import { commitExecutionRegistration } from "../domains/workflow/execution-registration.js";
 import type { WorkflowEntry } from "../domains/workflow/status.js";
-import type { ResidualInput } from "../domains/workflow/coordination.js";
 import type { WorkflowSnapshot } from "../domains/workflow/workflow.js";
+import type { CaptureInput } from "../domains/workflow/coordination.js";
 import { appendOccurrence, assignIssueMilestone, captureIssue, closeIssue, getIssue, moveIssue } from "../application/issue-use-cases.js";
 import { discardAcrossAuthorities, moveAcrossByDocument, recordIssueMove, remoteMoveOperationId, setMoveGapForTest } from "../application/cross-authority-move.js";
 import { addMilestone, removeMilestone, updateMilestone } from "../application/issue-use-cases.js";
@@ -2377,7 +2377,6 @@ describe("collaboration remote schema ladder", () => {
       asOf: string;
       project: Record<string, unknown>;
     };
-    delete legacySnapshot.project.identity;
     legacySnapshot.project.catalogEntities = LEGACY_CATALOG_ENTITIES;
     legacySnapshot.project.catalogLinks = LEGACY_CATALOG_LINKS;
     const legacyReceivedAt = new Date().toISOString();
@@ -2389,7 +2388,7 @@ describe("collaboration remote schema ladder", () => {
           "values (?, ?, ?, 'linear', ?, ?, ?, ?, ?, ?, ?)",
       ).run(
         generation,
-        SELECTED_PROJECT.localProjectId,
+        "fixture-project",
         commit,
         SELECTED_PROJECT.workspaceId,
         SELECTED_PROJECT.teamId,
@@ -2404,7 +2403,7 @@ describe("collaboration remote schema ladder", () => {
           "values (?, ?, 1, ?, 'complete', null, ?, ?)",
       ).run(
         generation,
-        SELECTED_PROJECT.localProjectId,
+        "fixture-project",
         legacySnapshot.asOf,
         JSON.stringify(legacySnapshot),
         legacyReceivedAt,
@@ -2440,12 +2439,12 @@ describe("collaboration remote schema ladder", () => {
     }
 
     const invalidated = await openRemoteReadView(context);
-    expect(invalidated.projects.get(SELECTED_PROJECT.localProjectId)).toMatchObject({
+    expect(invalidated.evidence).toMatchObject({
       completeness: "unavailable",
       code: "remote.reobserve-required",
       snapshot: null,
     });
-    expect(() => remoteProjectListItem(invalidated, SELECTED_PROJECT.localProjectId)).toThrow(
+    expect(() => remoteMilestones(invalidated)).toThrow(
       /\[remote\.unavailable\][\s\S]*remote\.reobserve-required/,
     );
 
@@ -2454,11 +2453,13 @@ describe("collaboration remote schema ladder", () => {
       observation(positiveCheck(), { selectorCommit: commit, generation, expectRevision: 3 }),
     );
     const view = await openRemoteReadView(context);
-    expect(remoteProjectListItem(view, SELECTED_PROJECT.localProjectId)).toEqual({
-      projectId: SELECTED_PROJECT.localProjectId,
-      project: { id: SELECTED_PROJECT.localProjectId, title: "Fixture project", description: null, lifecycle: "active" },
-      openIssues: 1,
+    expect(view.evidence).toMatchObject({
+      scope: providerScope(),
+      completeness: "complete",
+      code: null,
     });
+    expect(remoteMilestones(view).milestones.map((row) => row.name)).toEqual(["First delivery"]);
+    expect(view.evidence.snapshot?.issues.filter((issue) => issue.mstar?.fields.disposition === "open")).toHaveLength(1);
   }, 30_000);
 
   test("a copy of the lane taken inside its own upgrade transaction recovers as v6 and replays to v7", async () => {
@@ -2691,7 +2692,6 @@ describe("collaboration remote schema ladder", () => {
 const SELECTOR_REF = "refs/heads/mstar-collaboration-authority";
 
 const SELECTED_PROJECT = {
-  localProjectId: "fixture-project",
   provider: "linear",
   workspaceId: "11111111-1111-4111-8111-111111111111",
   teamId: "22222222-2222-4222-8222-222222222222",
@@ -2702,7 +2702,6 @@ const SELECTED_PROJECT = {
 
 const SECOND_PROJECT = {
   ...SELECTED_PROJECT,
-  localProjectId: "fixture-second",
   projectId: "99999999-9999-4999-8999-999999999999",
   journalIssueId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
 } as const;
@@ -2736,12 +2735,12 @@ function remoteFixture(name: string): {
     repo,
     payload(overrides = {}) {
       return {
-        version: 1,
+        version: 2,
         repoKey,
         generation: 3,
         mode: "remote",
         phase: "active",
-        projects: [SELECTED_PROJECT],
+        binding: SELECTED_PROJECT,
         previous: null,
         cutover: null,
         ...overrides,
@@ -2773,7 +2772,6 @@ function providerScope(project: typeof SELECTED_PROJECT | typeof SECOND_PROJECT 
 
 function positiveCheck(overrides: Partial<ScopeCheck> = {}): ScopeCheck {
   return {
-    projectId: SELECTED_PROJECT.localProjectId,
     scope: providerScope(),
     journalIssueId: SELECTED_PROJECT.journalIssueId,
     checkedAt: new Date(Date.now() - 1_000).toISOString(),
@@ -2810,8 +2808,6 @@ function completeSnapshot(check: ScopeCheck = positiveCheck()): RemoteSnapshot {
     asOf: new Date(Date.parse(check.checkedAt) - 5_000).toISOString(),
     coverage: { kind: "complete" },
     project: {
-      projectId: check.projectId,
-      identity: { title: "Fixture project", description: null, lifecycle: "active" },
       head: ["1".repeat(64)],
       binding: check.scope,
       milestones: [
@@ -2942,7 +2938,7 @@ function cacheRows(dbPath: string): {
   identities: Array<{ provider_issue_id: string; issue_ref: string | null }>;
   mode: string;
   localIssues: number;
-  localProjectBindings: number;
+  repositoryBinding: number;
 } {
   const db = new DatabaseSync(dbPath);
   try {
@@ -2955,7 +2951,7 @@ function cacheRows(dbPath: string): {
         .all() as Array<{ provider_issue_id: string; issue_ref: string | null }>,
       mode: (db.prepare("select mode from collaboration_meta where id = 1").get() as { mode: string }).mode,
       localIssues: count("issues"),
-      localProjectBindings: count("project_bindings"),
+      repositoryBinding: count("repository_binding"),
     };
   } finally {
     db.close();
@@ -2966,7 +2962,7 @@ function bindingEvidence(dbPath: string): { verified_at: string; verification_js
   const db = new DatabaseSync(dbPath);
   try {
     const row = db
-      .prepare("select verified_at, verification_json, writer_id from remote_bindings order by project_key limit 1")
+      .prepare("select verified_at, verification_json, writer_id from remote_bindings limit 1")
       .get();
     if (
       row === null ||
@@ -3046,7 +3042,7 @@ describe("remote observation cache", () => {
       generation: 3,
     });
     expect(bound.availability).toEqual([
-      { projectId: SELECTED_PROJECT.localProjectId, revision: 0, completeness: "unavailable", code: null },
+      { revision: 0, completeness: "unavailable", code: null },
     ]);
     expect(cacheRows(location.dbPath)).toMatchObject({ bindings: 1, observations: 1, mode: "remote" });
 
@@ -3057,7 +3053,6 @@ describe("remote observation cache", () => {
       generation: 3,
     });
     expect(result).toMatchObject({
-      projectId: SELECTED_PROJECT.localProjectId,
       generation: 3,
       revision: 1,
       completeness: "complete",
@@ -3071,21 +3066,19 @@ describe("remote observation cache", () => {
       { provider_issue_id: PROVIDER_ONLY_ISSUE, issue_ref: null },
     ]);
     expect(rows.localIssues).toBe(0);
-    expect(rows.localProjectBindings).toBe(0);
+    expect(rows.repositoryBinding).toBe(0);
 
-    const status = await readRemoteStatus(context, SELECTED_PROJECT.localProjectId);
+    const status = await readRemoteStatus(context);
     expect(status).toMatchObject({
       available: true,
       binding: { state: "bound", generation: 3, selectorCommit: commit },
-      projects: [
-        {
-          projectId: SELECTED_PROJECT.localProjectId,
-          revision: 1,
-          completeness: "complete",
-          freshness: "fresh",
-          outcome: "verified",
-        },
-      ],
+      project: {
+        scope: providerScope(),
+        revision: 1,
+        completeness: "complete",
+        freshness: "fresh",
+        outcome: "verified",
+      },
     });
 
     await expect(openCollaborationStore(context, "read")).rejects.toMatchObject({
@@ -3148,7 +3141,7 @@ describe("remote observation cache", () => {
     expect(partial).toMatchObject({ revision: 3, completeness: "partial", code: "remote.comments-truncated" });
     expect(await readRemoteStatus(context)).toMatchObject({
       available: false,
-      projects: [{ completeness: "partial", freshness: "incomplete", code: "remote.comments-truncated" }],
+      project: { completeness: "partial", freshness: "incomplete", code: "remote.comments-truncated" },
     });
 
     const denied = positiveCheck({
@@ -3164,7 +3157,7 @@ describe("remote observation cache", () => {
     ).rejects.toMatchObject({ code: "remote.denied" });
     expect(await readRemoteStatus(context)).toMatchObject({
       available: false,
-      projects: [{ completeness: "unavailable", revision: 4, code: "remote.denied", freshness: "incomplete" }],
+      project: { completeness: "unavailable", revision: 4, code: "remote.denied", freshness: "incomplete" },
     });
     expect(cacheRows(location.dbPath).identities).toEqual([]);
     const cleared = new DatabaseSync(location.dbPath);
@@ -3247,11 +3240,9 @@ describe("remote observation cache", () => {
     expect(() => locationAt(fixture.repo)).toThrow("collaboration.stale-binding");
   });
 
-  test("wrong scope, a missing project and unverified batches never bind or observe", async () => {
+  test("wrong scope, more than one check and unverified batches never bind or observe", async () => {
     const fixture = remoteFixture("scope");
-    const commit = fixture.publish(
-      fixture.payload({ projects: [SELECTED_PROJECT, SECOND_PROJECT] }),
-    );
+    const commit = fixture.publish(fixture.payload());
     const context = contextAt(fixture.repo);
     const location = locationAt(fixture.repo);
 
@@ -3260,7 +3251,9 @@ describe("remote observation cache", () => {
         version: 1,
         selectorCommit: commit,
         generation: 3,
-        checks: [positiveCheck()],
+        checks: [
+          positiveCheck({ scope: providerScope(SECOND_PROJECT), journalIssueId: SECOND_PROJECT.journalIssueId }),
+        ],
       }),
     ).rejects.toMatchObject({ code: "remote.scope-mismatch" });
     await expect(
@@ -3271,13 +3264,12 @@ describe("remote observation cache", () => {
         checks: [
           positiveCheck(),
           positiveCheck({
-            projectId: SECOND_PROJECT.localProjectId,
             scope: { ...providerScope(), teamId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc" },
             journalIssueId: SECOND_PROJECT.journalIssueId,
           }),
         ],
       }),
-    ).rejects.toMatchObject({ code: "remote.scope-mismatch" });
+    ).rejects.toMatchObject({ code: "remote.input-invalid" });
     await expect(
       bindRemoteAuthority(context, {
         version: 1,
@@ -3301,12 +3293,9 @@ describe("remote observation cache", () => {
       version: 1,
       selectorCommit: commit,
       generation: 3,
-      checks: [
-        positiveCheck(),
-        positiveCheck({ projectId: SECOND_PROJECT.localProjectId, scope: providerScope(SECOND_PROJECT), journalIssueId: SECOND_PROJECT.journalIssueId }),
-      ],
+      checks: [positiveCheck()],
     });
-    expect(bound.availability).toHaveLength(2);
+    expect(bound.availability).toHaveLength(1);
     const foreignCheck = positiveCheck();
     const complete = completeSnapshot(foreignCheck);
     const foreignSnapshot: RemoteSnapshot = {
@@ -3330,7 +3319,7 @@ describe("remote observation cache", () => {
         generation: 3,
       }),
     ).rejects.toMatchObject({ code: "collaboration.observation-incomplete" });
-    expect(cacheRows(location.dbPath).observations).toBe(2);
+    expect(cacheRows(location.dbPath).observations).toBe(1);
 
     const draining = remoteFixture("draining");
     const drainingCommit = draining.publish(
@@ -3388,7 +3377,7 @@ describe("remote observation cache", () => {
     expect(bindingEvidence(location.dbPath)).toMatchObject({ verified_at: tiedDenial.checkedAt, writer_id: null });
     expect(await readRemoteStatus(context)).toMatchObject({
       available: false,
-      projects: [{ outcome: "denied", verifiedAt: tiedDenial.checkedAt, completeness: "unavailable" }],
+      project: { outcome: "denied", verifiedAt: tiedDenial.checkedAt, completeness: "unavailable" },
     });
 
     await expect(
@@ -3408,7 +3397,7 @@ describe("remote observation cache", () => {
     ).rejects.toMatchObject({ code: "collaboration.observation-stale" });
     expect(await readRemoteStatus(context)).toMatchObject({
       available: false,
-      projects: [{ completeness: "unavailable", outcome: "denied" }],
+      project: { completeness: "unavailable", outcome: "denied" },
     });
 
     const denied = positiveCheck({
@@ -3428,7 +3417,7 @@ describe("remote observation cache", () => {
     expect(revoked.writer_id).toBeNull();
     expect(await readRemoteStatus(context)).toMatchObject({
       available: false,
-      projects: [{ outcome: "revoked", verifiedAt: denied.checkedAt, completeness: "unavailable" }],
+      project: { outcome: "revoked", verifiedAt: denied.checkedAt, completeness: "unavailable" },
     });
 
     const older = positiveCheck({ checkedAt: new Date(Date.now() - 5_000).toISOString() });
@@ -3448,7 +3437,7 @@ describe("remote observation cache", () => {
     ).rejects.toMatchObject({ code: "collaboration.observation-stale" });
     expect(await readRemoteStatus(context)).toMatchObject({
       available: false,
-      projects: [{ completeness: "unavailable", outcome: "revoked" }],
+      project: { completeness: "unavailable", outcome: "revoked" },
     });
   });
 
@@ -3476,7 +3465,7 @@ describe("remote observation cache", () => {
     ).rejects.toMatchObject({ code: "remote.denied" });
     expect(await readRemoteStatus(context)).toMatchObject({
       available: false,
-      projects: [{ revision: 3, completeness: "unavailable", code: "remote.denied" }],
+      project: { revision: 3, completeness: "unavailable", code: "remote.denied" },
     });
     expect(cacheRows(location.dbPath).identities).toEqual([]);
   });
@@ -3643,10 +3632,10 @@ describe("remote observation cache", () => {
       ),
     ).rejects.toThrow(/evidence\.detail_doc/);
     const invalidated = await readRemoteStatus(context);
-    const invalidatedRevision = invalidated.projects[0]!.revision;
+    const invalidatedRevision = invalidated.project.revision;
     expect(invalidated).toMatchObject({
       available: false,
-      projects: [{ completeness: "unavailable", code: "remote.unsafe-fidelity" }],
+      project: { completeness: "unavailable", code: "remote.unsafe-fidelity" },
     });
     expect(invalidatedRevision).toBeGreaterThan(2);
     expect(cacheRows(locationAt(fixture.repo).dbPath).identities).toEqual([]);
@@ -3902,7 +3891,7 @@ describe("remote observation cache", () => {
     expect(String(refusal)).toContain("evidence.detail_doc");
     expect(await readRemoteStatus(context)).toMatchObject({
       available: false,
-      projects: [{ revision: 1, completeness: "unavailable", code: "remote.unsafe-fidelity" }],
+      project: { revision: 1, completeness: "unavailable", code: "remote.unsafe-fidelity" },
     });
   });
 
@@ -4056,10 +4045,10 @@ describe("remote observation cache", () => {
       expect(String(urlShapeRefusal)).toContain("legacyJson.");
     }
     const invalidated = await readRemoteStatus(context);
-    const invalidatedRevision = invalidated.projects[0]!.revision;
+    const invalidatedRevision = invalidated.project.revision;
     expect(invalidated).toMatchObject({
       available: false,
-      projects: [{ completeness: "unavailable", code: "remote.unsafe-fidelity" }],
+      project: { completeness: "unavailable", code: "remote.unsafe-fidelity" },
     });
     expect(invalidatedRevision).toBeGreaterThan(1);
 
@@ -4067,7 +4056,7 @@ describe("remote observation cache", () => {
       revision: invalidatedRevision + 1,
       completeness: "complete",
     });
-    expect((await readRemoteStatus(context)).projects[0]!.revision).toBe(invalidatedRevision + 1);
+    expect((await readRemoteStatus(context)).project.revision).toBe(invalidatedRevision + 1);
   });
 
   test("a rebind refuses a replaced cache identity and reinitializes a missing one", async () => {
@@ -4164,7 +4153,7 @@ describe("remote observation cache", () => {
       }),
     ).rejects.toMatchObject({ code: "collaboration.observation-stale" });
     expect(cacheRows(location.dbPath).observations).toBe(1);
-    expect((await readRemoteStatus(context)).projects[0]!.revision).toBe(0);
+    expect((await readRemoteStatus(context)).project.revision).toBe(0);
   });
 
   test("status never calls an expired check available on completeness alone", async () => {
@@ -4184,7 +4173,7 @@ describe("remote observation cache", () => {
     expect(await readRemoteStatus(context)).toMatchObject({
       available: false,
       code: "collaboration.observation-stale",
-      projects: [{ completeness: "complete", outcome: "verified", freshness: "expired" }],
+      project: { completeness: "complete", outcome: "verified", freshness: "expired" },
     });
   });
 
@@ -4241,7 +4230,7 @@ describe("remote observation cache", () => {
         mutate: (dbPath) => {
           const db = new DatabaseSync(dbPath);
           try {
-            db.exec("drop index remote_issue_identities_provider");
+            db.exec("drop index remote_issue_identities_ref");
           } finally {
             db.close();
           }
@@ -4292,7 +4281,7 @@ describe("remote observation cache", () => {
     }
   }, 30_000);
 
-  test("an ineffective unique index or a split foreign key refuses admission", async () => {
+  test("an ineffective unique index or a mismatched foreign key refuses admission", async () => {
     const ineffective = remoteFixture("malformed-partial-uniqueness");
     const ineffectiveCommit = ineffective.publish(ineffective.payload());
     const ineffectiveContext = contextAt(ineffective.repo);
@@ -4305,9 +4294,9 @@ describe("remote observation cache", () => {
     });
     const ineffectiveDb = new DatabaseSync(ineffectiveLocation.dbPath);
     try {
-      ineffectiveDb.exec("drop index remote_issue_identities_provider");
+      ineffectiveDb.exec("drop index remote_issue_identities_ref");
       ineffectiveDb.exec(
-        "create unique index remote_issue_identities_provider on remote_issue_identities(generation, provider_issue_id) where 0",
+        "create unique index remote_issue_identities_ref on remote_issue_identities(generation, issue_ref) where 0",
       );
     } finally {
       ineffectiveDb.close();
@@ -4324,11 +4313,10 @@ describe("remote observation cache", () => {
       generation: 3,
       checks: [positiveCheck()],
     });
-    rebuildTable(splitLocation.dbPath, "remote_observations", (sql) =>
+    rebuildTable(splitLocation.dbPath, "remote_issue_identities", (sql) =>
       sql.replace(
-        "foreign key (generation, project_key) references remote_bindings(generation, project_key)",
-        "foreign key (generation) references remote_bindings(generation), " +
-          "foreign key (project_key) references remote_bindings(project_key)",
+        "foreign key (generation) references remote_observations(generation)",
+        "foreign key (generation) references remote_bindings(generation)",
       ),
     );
     await expect(readRemoteStatus(splitContext)).rejects.toMatchObject({ code: "collaboration.unreadable" });
@@ -4355,19 +4343,22 @@ describe("remote observation cache", () => {
     });
 
     const view = await openRemoteReadView(context);
-    const read = remoteMilestones(view, SELECTED_PROJECT.localProjectId);
+    const read = remoteMilestones(view);
     expect(read.milestones.map((row) => [row.milestoneId, row.totalIssues])).toEqual([["milestone-1", 1]]);
     expect(read.issues.map((row) => [row.id, row.milestoneId])).toEqual([[FORGED_ISSUE_REF, "milestone-1"]]);
     expect(read.unassignedIssues).toBe(0);
-    expect(() => remoteMilestones(view, SELECTED_PROJECT.localProjectId, "missing-milestone")).toThrow(
+    expect(() => remoteMilestones(view, "missing-milestone")).toThrow(
       /\[milestone\.not-found\]/,
     );
   });
 
-  test("a project outside the selected evidence refuses the milestone read as a scope mismatch", async () => {
-    const cache = await outboxCache("milestone-scope-mismatch");
+  test("milestone reads serve the repository evidence without a project selector", async () => {
+    const cache = await outboxCache("milestone-repository-scope");
     const view = await openRemoteReadView(cache.context);
-    expect(() => remoteMilestones(view, SECOND_PROJECT.localProjectId)).toThrow(/\[remote\.scope-mismatch\]/);
+    expect(view.evidence.scope).toEqual(providerScope());
+    expect(remoteMilestones(view).milestones.map((row) => row.name)).toEqual(["First delivery"]);
+    expect(remoteMilestones(view, "milestone-1").milestones).toHaveLength(1);
+    expect(() => remoteMilestones(view, "missing-milestone")).toThrow(/\[milestone\.not-found\]/);
   });
 });
 
@@ -4443,12 +4434,12 @@ function secondCheckout(origin: string, bare: string, mode: CollaborationMode): 
 
 function selectorPayload(repoKey: string, overrides: Record<string, unknown>): Record<string, unknown> {
   return {
-    version: 1,
+    version: 2,
     repoKey,
     generation: 1,
     mode: "local",
     phase: "active",
-    projects: [],
+    binding: null,
     previous: null,
     cutover: null,
     ...overrides,
@@ -4477,7 +4468,7 @@ describe("reviewed authority transition", () => {
       selectorPayload(fixture.repoKey, {
         generation: 2,
         mode: "remote",
-        projects: [SELECTED_PROJECT],
+        binding: SELECTED_PROJECT,
         previous: { selectorCommit: local, generation: 1, mode: "local" },
         cutover: { ...FENCED, sourceFenced: false },
       }),
@@ -4492,7 +4483,7 @@ describe("reviewed authority transition", () => {
       selectorPayload(fixture.repoKey, {
         generation: 3,
         mode: "remote",
-        projects: [SELECTED_PROJECT],
+        binding: SELECTED_PROJECT,
         previous: { selectorCommit: local, generation: 1, mode: "local" },
         cutover: FENCED,
       }),
@@ -4597,7 +4588,7 @@ describe("reviewed authority transition", () => {
       selectorPayload(fixture.repoKey, {
         generation: 2,
         mode: "remote",
-        projects: [SELECTED_PROJECT],
+        binding: SELECTED_PROJECT,
         previous: { selectorCommit: local, generation: 1, mode: "local" },
         cutover: FENCED,
       }),
@@ -4623,7 +4614,7 @@ describe("reviewed authority transition", () => {
       selectorPayload(fixture.repoKey, {
         generation: 2,
         mode: "remote",
-        projects: [SELECTED_PROJECT],
+        binding: SELECTED_PROJECT,
         previous: { selectorCommit: local, generation: 1, mode: "local" },
         cutover: FENCED,
       }),
@@ -4634,7 +4625,7 @@ describe("reviewed authority transition", () => {
         selectorPayload(fixture.repoKey, {
           generation: 3,
           mode: "remote",
-          projects: [SELECTED_PROJECT],
+          binding: SELECTED_PROJECT,
           previous: { selectorCommit: successor, generation: 2, mode: "remote" },
           cutover: FENCED,
         }),
@@ -4761,7 +4752,7 @@ describe("reviewed authority transition", () => {
       selectorPayload(fixture.repoKey, {
         generation: 2,
         mode: "remote",
-        projects: [SELECTED_PROJECT],
+        binding: SELECTED_PROJECT,
         previous: { selectorCommit: local, generation: 1, mode: "local" },
         cutover: FENCED,
       }),
@@ -4812,7 +4803,7 @@ describe("reviewed authority transition", () => {
       selectorPayload(fixture.repoKey, {
         generation: 2,
         mode: "remote",
-        projects: [SELECTED_PROJECT],
+        binding: SELECTED_PROJECT,
         previous: { selectorCommit: local, generation: 1, mode: "local" },
         cutover: FENCED,
       }),
@@ -4943,7 +4934,6 @@ describe("reviewed authority transition", () => {
 function intentBindingFor(commit: string): Record<string, unknown> {
   return {
     generation: 3,
-    projectKey: SELECTED_PROJECT.localProjectId,
     selectorCommit: commit,
     provider: "linear",
     workspaceId: SELECTED_PROJECT.workspaceId,
@@ -4957,7 +4947,6 @@ function intentBindingFor(commit: string): Record<string, unknown> {
 function completeProjectSubject(): Record<string, unknown> {
   const project = completeSnapshot().project;
   return {
-    projectId: project.projectId,
     milestones: project.milestones,
   };
 }
@@ -4985,10 +4974,9 @@ function intentRequest(
     event: {
       version: 1,
       repoKey: fixture.repoKey,
-      projectId: SELECTED_PROJECT.localProjectId,
       operationId,
       parents: [],
-      change: { kind: "project-replace", project: completeProjectSubject() },
+      change: { kind: "repository-replace", project: completeProjectSubject() },
     },
     target: SELECTED_PROJECT.journalIssueId,
     expectedHeads: [],
@@ -5074,7 +5062,6 @@ describe("remote outbox intents", () => {
     expect(first).toMatchObject({
       version: 1,
       operationId,
-      projectId: SELECTED_PROJECT.localProjectId,
       generation: 3,
       state: "enqueued",
       target: SELECTED_PROJECT.journalIssueId,
@@ -5092,16 +5079,15 @@ describe("remote outbox intents", () => {
     expect(replay).toMatchObject({ state: "enqueued", replayed: true, requestHash: first.requestHash });
     expect(outboxRows(location.dbPath)).toHaveLength(1);
 
-    const pending = await readPendingIntents(context, SELECTED_PROJECT.localProjectId);
-    expect(pending).toMatchObject({ version: 1, projectId: SELECTED_PROJECT.localProjectId, generation: 3 });
+    const pending = await readPendingIntents(context);
+    expect(pending).toMatchObject({ version: 1, generation: 3 });
     expect(pending.intents).toEqual([
       {
         operationId,
-        projectId: SELECTED_PROJECT.localProjectId,
         state: "enqueued",
         requestHash: first.requestHash,
         target: SELECTED_PROJECT.journalIssueId,
-        kind: "project-replace",
+        kind: "repository-replace",
         createdAt: first.createdAt,
       },
     ]);
@@ -5166,7 +5152,6 @@ describe("remote outbox intents", () => {
         event: {
           version: 1,
           repoKey: fixture.repoKey,
-          projectId: SELECTED_PROJECT.localProjectId,
           operationId,
           parents: value.kind === "issue-replace" ? ["a".repeat(64)] : [],
           change: value,
@@ -5180,10 +5165,10 @@ describe("remote outbox intents", () => {
     });
 
     const refusals = [
-      change("00000000-0000-4000-8000-0000000000c1", { kind: "project-replace", project: { projectId: SELECTED_PROJECT.localProjectId } }, SELECTED_PROJECT.journalIssueId),
-      change("00000000-0000-4000-8000-0000000000c2", { kind: "project-replace", project: { ...project, token: ["sk", "live", "1234"].join("-") } }, SELECTED_PROJECT.journalIssueId),
-      change("00000000-0000-4000-8000-0000000000c3", { kind: "project-replace", project: { ...project, headers: { authorization: "Bearer x" } } }, SELECTED_PROJECT.journalIssueId),
-      change("00000000-0000-4000-8000-0000000000c4", { kind: "project-replace", project: { ...project, binding: {} } }, SELECTED_PROJECT.journalIssueId),
+      change("00000000-0000-4000-8000-0000000000c1", { kind: "repository-replace", project: { projectId: "fixture-project" } }, SELECTED_PROJECT.journalIssueId),
+      change("00000000-0000-4000-8000-0000000000c2", { kind: "repository-replace", project: { ...project, token: ["sk", "live", "1234"].join("-") } }, SELECTED_PROJECT.journalIssueId),
+      change("00000000-0000-4000-8000-0000000000c3", { kind: "repository-replace", project: { ...project, headers: { authorization: "Bearer x" } } }, SELECTED_PROJECT.journalIssueId),
+      change("00000000-0000-4000-8000-0000000000c4", { kind: "repository-replace", project: { ...project, binding: {} } }, SELECTED_PROJECT.journalIssueId),
       change("00000000-0000-4000-8000-0000000000c5", issueChange({}), MSTAR_ISSUE),
       change("00000000-0000-4000-8000-0000000000c6", issueChange({ ...completeIssueSubject(), head: ["a".repeat(64)] }), MSTAR_ISSUE),
       change(
@@ -5225,7 +5210,7 @@ test("a frozen pre-upgrade request that carried a milestone target settles as un
     }
 
     const shown = await readRemoteIntent(context, operationId);
-    if (shown.event?.change.kind !== "project-replace") throw new Error("expected a frozen project replacement");
+    if (shown.event?.change.kind !== "repository-replace") throw new Error("expected a frozen project replacement");
     const milestones = shown.event.change.project.milestones as Array<{ effortSessions: unknown }>;
     expect(milestones.map((entry) => entry.effortSessions)).toEqual([null]);
     expect(shown.normalizedFromLegacy).toBe(true);
@@ -5259,11 +5244,10 @@ test("a frozen pre-upgrade request that carried a milestone target settles as un
           event: {
             version: 1,
             repoKey: fixture.repoKey,
-            projectId: SELECTED_PROJECT.localProjectId,
             operationId: fresh,
             parents: [],
             change: {
-              kind: "project-replace",
+              kind: "repository-replace",
               project: { ...completeProjectSubject(), milestones: [{ ...milestone, target: "2026-12-01" }] },
             },
           },
@@ -5283,7 +5267,6 @@ test("a frozen pre-upgrade request that carried a milestone target settles as un
         event: {
           version: 1,
           repoKey: fixture.repoKey,
-          projectId: SELECTED_PROJECT.localProjectId,
           operationId,
           parents: ["a".repeat(64)],
           change: {
@@ -5325,7 +5308,6 @@ test("a frozen pre-upgrade request that carried a milestone target settles as un
         event: {
           version: 1,
           repoKey: fixture.repoKey,
-          projectId: SELECTED_PROJECT.localProjectId,
           operationId,
           parents,
           change: { kind: "issue-replace", issueRef: FORGED_ISSUE_REF, mstar: completeIssueSubject() },
@@ -5343,7 +5325,7 @@ test("a frozen pre-upgrade request that carried a milestone target settles as un
       replacement("00000000-0000-4000-8000-0000000000d2", ["a".repeat(64)]),
     );
     expect(accepted).toMatchObject({ state: "enqueued", target: MSTAR_ISSUE });
-    const pending = await readPendingIntents(context, SELECTED_PROJECT.localProjectId);
+    const pending = await readPendingIntents(context);
     expect(pending.intents).toMatchObject([
       { operationId: "00000000-0000-4000-8000-0000000000d2", kind: "issue-replace", target: MSTAR_ISSUE },
     ]);
@@ -5409,10 +5391,9 @@ function journalEvent(
   return {
     version: 1,
     repoKey: fixture.repoKey,
-    projectId: SELECTED_PROJECT.localProjectId,
     operationId,
     parents,
-    change: { kind: "project-replace", project: completeProjectSubject() },
+    change: { kind: "repository-replace", project: completeProjectSubject() },
   };
 }
 
@@ -5420,7 +5401,6 @@ function issueEvent(fixture: { repoKey: string }, operationId: string): RemoteEv
   return {
     version: 1,
     repoKey: fixture.repoKey,
-    projectId: SELECTED_PROJECT.localProjectId,
     operationId,
     parents: [OBSERVED_ISSUE_HEAD],
     change: { kind: "issue-replace", issueRef: FORGED_ISSUE_REF, mstar: completeIssueSubject() },
@@ -5474,7 +5454,6 @@ function receiptInput(
     version: 1,
     selectorCommit: commit,
     generation: 3,
-    projectId: SELECTED_PROJECT.localProjectId,
     operationId,
     attemptId,
     requestHash,
@@ -5492,10 +5471,9 @@ function confirmedJournal(overrides: Record<string, unknown> = {}): Record<strin
     event: {
       version: 1,
       repoKey: "",
-      projectId: SELECTED_PROJECT.localProjectId,
       operationId: "",
       parents: [OBSERVED_PROJECT_HEAD],
-      change: { kind: "project-replace", project: completeProjectSubject() },
+      change: { kind: "repository-replace", project: completeProjectSubject() },
     },
     ...overrides,
   };
@@ -5512,7 +5490,7 @@ function forkRecords(fixture: { repoKey: string }): Array<Record<string, unknown
 function observationCompleteness(dbPath: string): string {
   const db = new DatabaseSync(dbPath);
   try {
-    const row = db.prepare("select completeness from remote_observations order by project_key limit 1").get();
+    const row = db.prepare("select completeness from remote_observations order by generation limit 1").get();
     if (row === null || typeof row !== "object" || !("completeness" in row) || typeof row.completeness !== "string") {
       throw new Error("the fixture observation row carries no completeness");
     }
@@ -5594,8 +5572,8 @@ describe("remote outbox lifecycle", () => {
       db.close();
     }
 
-    const listing = await readPendingIntents(cache.context, SELECTED_PROJECT.localProjectId);
-    expect(listing).toMatchObject({ version: 1, projectId: SELECTED_PROJECT.localProjectId, generation: 3 });
+    const listing = await readPendingIntents(cache.context);
+    expect(listing).toMatchObject({ version: 1, generation: 3 });
     expect(listing.intents.map((intent) => [intent.operationId, intent.state, intent.kind, intent.target])).toEqual([
       [ids[0], "enqueued", "issue-replace", MSTAR_ISSUE],
       [ids[1], "unconfirmed", "issue-replace", MSTAR_ISSUE],
@@ -5670,7 +5648,7 @@ describe("remote outbox lifecycle", () => {
     ).rejects.toMatchObject({ code: "remote.dispatch-refused" });
   });
 
-  test("a project-replace resolution carrying the catalog arrays refuses and writes no intent", async () => {
+  test("a repository-replace resolution carrying the catalog arrays refuses and writes no intent", async () => {
     const cache = await outboxCache("outbox-resolution-catalog-freeze");
     const conflicted = "00000000-0000-4000-8000-0000000000f3";
     await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, conflicted));
@@ -5691,11 +5669,10 @@ describe("remote outbox lifecycle", () => {
     const resolutionEvent = {
       version: 1,
       repoKey: cache.fixture.repoKey,
-      projectId: SELECTED_PROJECT.localProjectId,
       operationId: resolutionId,
       parents: heads,
       change: {
-        kind: "project-replace",
+        kind: "repository-replace",
         project: {
           ...completeProjectSubject(),
           catalogEntities: LEGACY_CATALOG_ENTITIES,
@@ -5714,7 +5691,7 @@ describe("remote outbox lifecycle", () => {
     expect(outboxRows(cache.dbPath)).toHaveLength(before);
   });
 
-  test("an observation's project document carries the provider identity and nothing else", async () => {
+  test("an observation's repository document carries the provider evidence and nothing else", async () => {
     const cache = await outboxCache("observation-catalog-free");
     const check = positiveCheck();
     const snapshot = completeSnapshot(check);
@@ -5730,18 +5707,15 @@ describe("remote outbox lifecycle", () => {
     expect(result.completeness).toBe("complete");
     expect(observationCompleteness(cache.dbPath)).toBe("complete");
     const view = await openRemoteReadView(cache.context);
-    expect(remoteProjectList(view).items).toEqual([
-      {
-        projectId: SELECTED_PROJECT.localProjectId,
-        project: { id: SELECTED_PROJECT.localProjectId, title: "Fixture project", description: null, lifecycle: "active" },
-        openIssues: 1,
-      },
-    ]);
-    expect(remoteProjectListItem(view, SELECTED_PROJECT.localProjectId)).toEqual({
-      projectId: SELECTED_PROJECT.localProjectId,
-      project: { id: SELECTED_PROJECT.localProjectId, title: "Fixture project", description: null, lifecycle: "active" },
-      openIssues: 1,
+    expect(view.evidence).toMatchObject({
+      scope: providerScope(),
+      completeness: "complete",
+      code: null,
     });
+    expect("projects" in view).toBe(false);
+    expect("projectIds" in view).toBe(false);
+    expect(remoteMilestones(view).milestones.map((row) => row.name)).toEqual(["First delivery"]);
+    expect(view.evidence.snapshot?.issues.filter((issue) => issue.mstar?.fields.disposition === "open")).toHaveLength(1);
   });
 
   test("one receipt refusal aggregates the subject's field and history defects together", async () => {
@@ -5756,7 +5730,6 @@ describe("remote outbox lifecycle", () => {
     const event = {
       version: 1,
       repoKey: cache.fixture.repoKey,
-      projectId: SELECTED_PROJECT.localProjectId,
       operationId,
       parents: [OBSERVED_ISSUE_HEAD],
       change: { kind: "issue-replace", issueRef: FORGED_ISSUE_REF, mstar: { ...subject, fields, occurrences } },
@@ -5797,10 +5770,9 @@ describe("remote outbox lifecycle", () => {
         event: {
           version: 1,
           repoKey: cache.fixture.repoKey,
-          projectId: SELECTED_PROJECT.localProjectId,
           operationId,
           parents: [],
-          change: { kind: "project-replace", project: change },
+          change: { kind: "repository-replace", project: change },
         },
       });
 
@@ -5851,7 +5823,6 @@ describe("remote outbox lifecycle", () => {
       event: {
         version: 1,
         repoKey: cache.fixture.repoKey,
-        projectId: SELECTED_PROJECT.localProjectId,
         operationId,
         parents: [OBSERVED_ISSUE_HEAD],
         change: { kind: "issue-replace", issueRef: FORGED_ISSUE_REF, mstar: { ...subject, transitions } },
@@ -5867,38 +5838,20 @@ describe("remote outbox lifecycle", () => {
     });
   });
 
-  test("remote project reads expose the provider identity and refuse a stored snapshot that predates the contract", async () => {
-    const cache = await outboxCache("remote-project-identities");
+  test("remote repository reads expose provider evidence and refuse a stored snapshot that predates the contract", async () => {
+    const cache = await outboxCache("remote-repository-identities");
     const view = await openRemoteReadView(cache.context);
-    expect(remoteProjectIdentities(view, view.projectIds)).toEqual([
-      { id: "fixture-project", title: "Fixture project", description: null, lifecycle: "active", revision: 1 },
-    ]);
-    expect(remoteProjectList(view).items).toEqual([
-      {
-        projectId: "fixture-project",
-        project: { id: "fixture-project", title: "Fixture project", description: null, lifecycle: "active" },
-        openIssues: 1,
-      },
-    ]);
-    expect(remoteProjectListItem(view, SELECTED_PROJECT.localProjectId)).toEqual({
-      projectId: "fixture-project",
-      project: { id: "fixture-project", title: "Fixture project", description: null, lifecycle: "active" },
-      openIssues: 1,
+    expect(view.evidence).toMatchObject({
+      scope: providerScope(),
+      journalIssueId: SELECTED_PROJECT.journalIssueId,
+      completeness: "complete",
+      code: null,
     });
-    expect(() => remoteProjectListItem(view, SECOND_PROJECT.localProjectId)).toThrow(/\[remote\.scope-mismatch\]/);
+    expect(remoteMilestones(view).milestones.map((row) => row.name)).toEqual(["First delivery"]);
 
     const lane = new DatabaseSync(cache.dbPath);
     try {
-      const row = lane.prepare("select snapshot_json from remote_observations where project_key = ? limit 1").get(
-        SELECTED_PROJECT.localProjectId,
-      ) as { snapshot_json?: string } | undefined;
-      if (typeof row?.snapshot_json !== "string") throw new Error("fixture: the observation carries no snapshot");
-      const snapshot = JSON.parse(row.snapshot_json) as { project: { identity?: unknown } };
-      delete snapshot.project.identity;
-      lane.prepare("update remote_observations set snapshot_json = ? where project_key = ?").run(
-        JSON.stringify(snapshot),
-        SELECTED_PROJECT.localProjectId,
-      );
+      lane.prepare("update remote_observations set snapshot_json = ? where generation = 3").run("{}");
     } finally {
       lane.close();
     }
@@ -5908,19 +5861,17 @@ describe("remote outbox lifecycle", () => {
     });
   });
 
-  test("a project-replace carrying the document catalog is refused at that member", async () => {
+  test("a repository-replace carrying the document catalog is refused at that member", async () => {
     const cache = await outboxCache("outbox-catalog-payload");
-    const project = SELECTED_PROJECT.localProjectId;
     const operationId = "00000000-0000-4000-8000-000000000ad1";
 
     await expect(
       prepareRemoteProjectWrite(cache.context, {
-        projectId: project,
         operationId,
-        origin: { verb: "milestone-add", request: { projectId: project } },
+        origin: { verb: "milestone-add", request: { name: "Second delivery" } },
         next: (current) => ({
           ...current,
-          catalogEntities: [{ kind: "project", id: project, title: "Provider project", description: null, documentKind: null, lifecycle: "active", revision: 1 }],
+          catalogEntities: [{ kind: "project", id: "fixture-project", title: "Provider project", description: null, documentKind: null, lifecycle: "active", revision: 1 }],
         }),
       }),
     ).rejects.toMatchObject({
@@ -5941,7 +5892,6 @@ describe("remote outbox lifecycle", () => {
       version: 1 as const,
       selectorCommit: cache.commit,
       generation: 3,
-      projectId: SELECTED_PROJECT.localProjectId,
       operationId,
       attemptId: "00000000-0000-4000-8000-000000000a92",
       requestHash: "0".repeat(64),
@@ -5950,10 +5900,9 @@ describe("remote outbox lifecycle", () => {
     const event = (project: Record<string, unknown>) => ({
       version: 1 as const,
       repoKey: cache.fixture.repoKey,
-      projectId: SELECTED_PROJECT.localProjectId,
       operationId,
       parents: [OBSERVED_PROJECT_HEAD],
-      change: { kind: "project-replace" as const, project },
+      change: { kind: "repository-replace" as const, project },
     });
     const subject = completeProjectSubject();
     // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: Without the member the document is the accepted shape.
@@ -6033,10 +5982,9 @@ describe("remote outbox lifecycle", () => {
     const resolutionEvent = {
       version: 1,
       repoKey: forked.fixture.repoKey,
-      projectId: SELECTED_PROJECT.localProjectId,
       operationId: resolution,
       parents: fork,
-      change: { kind: "project-replace", project: completeProjectSubject() },
+      change: { kind: "repository-replace", project: completeProjectSubject() },
     };
     await expect(
       prepareRemoteResolution(forked.context, conflicted, {
@@ -6171,7 +6119,6 @@ describe("remote outbox lifecycle", () => {
     const cache = await outboxCache("outbox-writers");
     const actor = "project-manager";
     const capture = {
-      projectId: SELECTED_PROJECT.localProjectId,
       title: "A captured finding",
       kind: "bug" as const,
       severity: "high" as const,
@@ -6249,7 +6196,7 @@ describe("remote outbox lifecycle", () => {
     const milestone = await refusalOf(() =>
       addMilestone(
         cache.context,
-        { projectId: SELECTED_PROJECT.localProjectId, name: "Second delivery", effortSessions: null, ordinal: 1 },
+        { name: "Second delivery", effortSessions: null, ordinal: 1 },
         { operationId: "00000000-0000-4000-8000-000000000503", expectedStoreRevision: observationRevision(cache.dbPath) },
       ),
     );
@@ -6268,25 +6215,24 @@ describe("remote outbox lifecycle", () => {
       moveIssue(
         cache.context,
         FORGED_ISSUE_REF,
-        { projectId: SELECTED_PROJECT.localProjectId, reason: "elsewhere" },
+        { reason: "elsewhere" } as never,
         { operationId: "00000000-0000-4000-8000-000000000504", actor, expectedRevision: 1, expectedStoreRevision: 0 },
       ),
-    ).rejects.toMatchObject({ code: "collaboration.mode-unavailable" });
+    ).rejects.toMatchObject({ code: "issue.scope-refused" });
     expect(outboxRows(cache.dbPath)).toHaveLength(3);
-    expect(cacheRows(cache.dbPath)).toMatchObject({ localIssues: 0, localProjectBindings: 0 });
+    expect(cacheRows(cache.dbPath)).toMatchObject({ localIssues: 0, repositoryBinding: 0 });
 
-    const pending = await readPendingIntents(cache.context, SELECTED_PROJECT.localProjectId);
+    const pending = await readPendingIntents(cache.context);
     expect(pending.intents.map((intent) => [intent.kind, intent.target])).toEqual([
       ["issue-create", null],
       ["issue-replace", MSTAR_ISSUE],
-      ["project-replace", JOURNAL_ANCHOR],
+      ["repository-replace", JOURNAL_ANCHOR],
     ]);
   });
 });
 
 function fixtureCapture(title = "A captured finding"): Record<string, unknown> {
   return {
-    projectId: SELECTED_PROJECT.localProjectId,
     title,
     kind: "bug",
     severity: "high",
@@ -6350,10 +6296,9 @@ function rewriteVerification(dbPath: string, patch: { verifiedAt?: string; outco
 describe("remote outbox review fixes", () => {
   test("an operation id replays only its identical request, target and execution key", async () => {
     const cache = await outboxCache("outbox-replay-identity");
-    const project = SELECTED_PROJECT.localProjectId;
     const duplicateId = "00000000-0000-4000-8000-000000000601";
     const first = await refusalOf(() =>
-      addMilestone(cache.context, { projectId: project, name: "First delivery", effortSessions: null, ordinal: 1 }, {
+      addMilestone(cache.context, { name: "First delivery", effortSessions: null, ordinal: 1 }, {
         operationId: duplicateId,
         expectedStoreRevision: observationRevision(cache.dbPath),
       }),
@@ -6361,19 +6306,19 @@ describe("remote outbox review fixes", () => {
     expect(first.code).toBe("remote.effect-pending");
 
     await expect(
-      removeMilestone(cache.context, project, "milestone-1", {
+      removeMilestone(cache.context, "milestone-1", {
         operationId: duplicateId,
         expectedStoreRevision: observationRevision(cache.dbPath),
       }),
     ).rejects.toMatchObject({ code: "remote.operation-conflict" });
     await expect(
-      addMilestone(cache.context, { projectId: project, name: "Another delivery", effortSessions: null, ordinal: 1 }, {
+      addMilestone(cache.context, { name: "Another delivery", effortSessions: null, ordinal: 1 }, {
         operationId: duplicateId,
         expectedStoreRevision: observationRevision(cache.dbPath),
       }),
     ).rejects.toMatchObject({ code: "remote.operation-conflict" });
     const replay = await refusalOf(() =>
-      addMilestone(cache.context, { projectId: project, name: "First delivery", effortSessions: null, ordinal: 1 }, {
+      addMilestone(cache.context, { name: "First delivery", effortSessions: null, ordinal: 1 }, {
         operationId: duplicateId,
         expectedStoreRevision: observationRevision(cache.dbPath),
       }),
@@ -6598,7 +6543,7 @@ describe("remote outbox review fixes", () => {
 
     const read = await readRemoteIntent(cache.context, operationId);
     expect(read).toMatchObject({ generation: 3, disclosure: "full", state: "unconfirmed", attemptId });
-    expect((await readPendingIntents(cache.context, SELECTED_PROJECT.localProjectId)).generation).toBe(3);
+    expect((await readPendingIntents(cache.context)).generation).toBe(3);
     const reconciled = await reconcileRemoteIntent(
       cache.context,
       receiptInput(cache.commit, operationId, attemptId, intent.requestHash, { kind: "unconfirmed", reason: "no-response" }),
@@ -6650,7 +6595,6 @@ describe("remote outbox review fixes", () => {
 
   test("milestone gates count the scoped snapshot and enforce referenced milestones", async () => {
     const cache = await outboxCache("outbox-milestone-checks");
-    const project = SELECTED_PROJECT.localProjectId;
     const observed = completeSnapshot();
     const withMilestoneIssue = {
       ...observed,
@@ -6667,14 +6611,13 @@ describe("remote outbox review fixes", () => {
     await expect(
       updateMilestone(
         cache.context,
-        project,
         "milestone-1",
         { status: "delivered" },
         { operationId: "00000000-0000-4000-8000-000000000661", expectedStoreRevision: 0 },
       ),
     ).rejects.toMatchObject({ code: "milestone.open-issues" });
     await expect(
-      removeMilestone(cache.context, project, "milestone-1", {
+      removeMilestone(cache.context, "milestone-1", {
         operationId: "00000000-0000-4000-8000-000000000662",
         expectedStoreRevision: 0,
       }),
@@ -6683,7 +6626,7 @@ describe("remote outbox review fixes", () => {
       assignIssueMilestone(
         cache.context,
         MSTAR_ISSUE,
-        { projectId: project, milestoneId: "milestone-missing", reason: "assign it" },
+        { milestoneId: "milestone-missing", reason: "assign it" },
         { operationId: "00000000-0000-4000-8000-000000000663", actor: "project-manager", expectedRevision: 1, expectedStoreRevision: 0 },
       ),
     ).rejects.toMatchObject({ code: "milestone.not-found" });
@@ -6846,21 +6789,7 @@ function boundReferenceSnapshot(planId: string, issueRef: string, issueId: strin
   };
 }
 
-function setPlanProjectBucket(context: StoreContext, planId: string, projectId: string): void {
-  const db = new DatabaseSync(storeDbPath(context));
-  try {
-    const row = db.prepare("select state_json from execution_plans where plan_id = ?").get(planId) as {
-      state_json: string;
-    };
-    const state = JSON.parse(row.state_json) as { metadata?: Record<string, unknown> };
-    state.metadata = { ...(state.metadata ?? {}), project_id: projectId };
-    db.prepare("update execution_plans set state_json = ? where plan_id = ?").run(JSON.stringify(state), planId);
-  } finally {
-    db.close();
-  }
-}
-
-function residualEntry(occurrenceKey: string): ResidualInput {
+function residualEntry(occurrenceKey: string): CaptureInput {
   return {
     title: `A residual ${occurrenceKey}`,
     kind: "bug",
@@ -6906,8 +6835,7 @@ function observationState(dbPath: string): { revision: number; selectorCommit: s
     const row = db
       .prepare(
         "select o.revision as revision, b.selector_commit as selector from remote_observations o " +
-          "join remote_bindings b on b.generation = o.generation and b.project_key = o.project_key " +
-          "where o.project_key = 'fixture-project'",
+          "join remote_bindings b on b.generation = o.generation order by o.generation desc limit 1",
       )
       .get() as { revision?: unknown; selector?: unknown };
     return { revision: Number(row.revision), selectorCommit: String(row.selector) };
@@ -6932,7 +6860,7 @@ function recordedEvent(dbPath: string, operationId: string): RemoteEvent {
 
 function recordedProject(dbPath: string, operationId: string): Record<string, unknown> {
   const change = recordedEvent(dbPath, operationId).change;
-  if (change.kind !== "project-replace") throw new Error(`operation ${operationId} is not a project event`);
+  if (change.kind !== "repository-replace") throw new Error(`operation ${operationId} is not a repository event`);
   return change.project;
 }
 
@@ -6960,7 +6888,6 @@ describe("remote composite flows", () => {
   test("a remote residual-add freezes one genesis event per entry and finalizes after confirmation", async () => {
     const cache = await outboxCache("composite-residual-add");
     const workflow = await remoteExecutionWorkflow(cache);
-    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
     const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
     const request = {
       planId: workflow.planId,
@@ -7000,7 +6927,6 @@ describe("remote composite flows", () => {
   test("a remote residual resume without a durable intent proves the pin before freezing", async () => {
     const cache = await outboxCache("composite-remote-pin-uncommitted");
     const workflow = await remoteExecutionWorkflow(cache);
-    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
     const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
     const request = {
       planId: workflow.planId,
@@ -7031,7 +6957,6 @@ describe("remote composite flows", () => {
   test("a remote residual resume with a durable intent finalizes despite an unprovable pin", async () => {
     const cache = await outboxCache("composite-remote-pin-durable");
     const workflow = await remoteExecutionWorkflow(cache);
-    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
     const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
     const request = {
       planId: workflow.planId,
@@ -7057,7 +6982,6 @@ describe("remote composite flows", () => {
   test("a two-entry remote batch refuses to freeze the absent child under an unprovable pin", async () => {
     const cache = await outboxCache("composite-remote-partial-batch");
     const workflow = await remoteExecutionWorkflow(cache);
-    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
     const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
     const request = {
       planId: workflow.planId,
@@ -7099,7 +7023,6 @@ describe("remote composite flows", () => {
   test("a two-entry remote batch whose children are all durable finalizes under an unprovable pin", async () => {
     const cache = await outboxCache("composite-remote-whole-batch");
     const workflow = await remoteExecutionWorkflow(cache);
-    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
     const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
     const request = {
       planId: workflow.planId,
@@ -7133,7 +7056,6 @@ describe("remote composite flows", () => {
   test("a remote residual-close checks the plan link and the admitted revision before freezing", async () => {
     const cache = await outboxCache("composite-residual-close");
     const workflow = await remoteExecutionWorkflow(cache);
-    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
     const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
     const request = {
       planId: workflow.planId,
@@ -7183,7 +7105,6 @@ describe("remote composite flows", () => {
   test("a remote residual-close refuses a stale admitted issue revision", async () => {
     const cache = await outboxCache("composite-residual-close-stale");
     const workflow = await remoteExecutionWorkflow(cache);
-    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
     await ingestRemoteObservation(
       cache.context,
       observation(positiveCheck(), {
@@ -7220,7 +7141,6 @@ describe("remote composite flows", () => {
   test("a withdrawn repair keeps the reservation for its fork's successor instead of declining", async () => {
     const cache = await outboxCache("composite-conflict-abandoned");
     const workflow = await remoteExecutionWorkflow(cache);
-    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
     await ingestRemoteObservation(
       cache.context,
       observation(positiveCheck(), {
@@ -7314,7 +7234,6 @@ describe("remote composite flows", () => {
   test("a settled repair that leaves the issue open never acknowledges the plan closure", async () => {
     const cache = await outboxCache("composite-repair-open");
     const workflow = await remoteExecutionWorkflow(cache);
-    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
     await ingestRemoteObservation(
       cache.context,
       observation(positiveCheck(), {
@@ -7412,7 +7331,6 @@ describe("remote composite flows", () => {
   test("a settled repair that confirms another terminal decision points at the deliberate reopen route", async () => {
     const cache = await outboxCache("composite-repair-terminal");
     const workflow = await remoteExecutionWorkflow(cache);
-    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
     await ingestRemoteObservation(
       cache.context,
       observation(positiveCheck(), {
@@ -7514,7 +7432,6 @@ describe("remote composite flows", () => {
   test("a mixed settlement declines with its confirmed components named and recovers only the missing work", async () => {
     const cache = await outboxCache("composite-mixed-settlement");
     const workflow = await remoteExecutionWorkflow(cache);
-    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
     const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
     const request = {
       planId: workflow.planId,
@@ -7566,7 +7483,6 @@ describe("remote composite flows", () => {
   test("a live reviewed repair is the recovery instead of a second resolve of its fork", async () => {
     const cache = await outboxCache("composite-conflict-live-repair");
     const workflow = await remoteExecutionWorkflow(cache);
-    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
     await ingestRemoteObservation(
       cache.context,
       observation(positiveCheck(), {
@@ -7649,7 +7565,6 @@ describe("remote composite flows", () => {
   test("a mixed batch keeps its reservation when a later confirmed entry has no readable receipt", async () => {
     const cache = await outboxCache("composite-mixed-unreadable");
     const workflow = await remoteExecutionWorkflow(cache);
-    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
     const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
     const request = {
       planId: workflow.planId,
@@ -7684,7 +7599,6 @@ describe("remote composite flows", () => {
   test("an unresolved conflict at a repair leaf names that leaf's own fork", async () => {
     const cache = await outboxCache("composite-conflict-leaf");
     const workflow = await remoteExecutionWorkflow(cache);
-    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
     await ingestRemoteObservation(
       cache.context,
       observation(positiveCheck(), {
@@ -7793,7 +7707,6 @@ describe("remote composite flows", () => {
   test("a partially prepared batch counts only readable confirmations and never claims an unapplied effect", async () => {
     const cache = await outboxCache("composite-preparation-partial");
     const workflow = await remoteExecutionWorkflow(cache);
-    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
     const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
     const operationId = "residual-remote-preparation-partial";
     const request = {
@@ -7814,7 +7727,6 @@ describe("remote composite flows", () => {
         event: {
           version: 1,
           repoKey: cache.fixture.repoKey,
-          projectId: SELECTED_PROJECT.localProjectId,
           operationId: entryB,
           parents: [],
           change: { kind: "issue-create", issueRef: issueRefForOperation(entryB), mstar: completeIssueSubject() },
@@ -7826,7 +7738,7 @@ describe("remote composite flows", () => {
           verb: "residual-add",
           request: {
             planId: workflow.planId,
-            input: deriveResidualEntries([residualEntry("partial-b-other")], SELECTED_PROJECT.localProjectId)[0],
+            input: deriveResidualEntries([residualEntry("partial-b-other")])[0],
           },
         },
       });
@@ -7873,7 +7785,6 @@ describe("remote composite flows", () => {
   test("a first-entry deterministic refusal declines its reservation so a corrected same-plan retry proceeds", async () => {
     const cache = await outboxCache("composite-entry-zero-decline");
     const workflow = await remoteExecutionWorkflow(cache);
-    setPlanProjectBucket(cache.context, workflow.planId, "project-not-selected");
     const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
     const request = {
       planId: workflow.planId,
@@ -7882,12 +7793,22 @@ describe("remote composite flows", () => {
       expected: workflow.planToken,
       session: workflow.session,
     };
+    const key = { executionStoreId: workflow.storeId, executionEpoch: workflow.epoch, operationId: "residual-entry-zero" };
+    const firstEntry = remoteCompositeEntryOperationId(key, 0);
+    await ingestRemoteObservation(
+      cache.context,
+      observation(positiveCheck(), {
+        selectorCommit: cache.commit,
+        generation: 3,
+        expectRevision: 1,
+        snapshot: boundReferenceSnapshot(workflow.planId, issueRefForOperation(firstEntry), "88888888-8888-4888-8888-888888888884"),
+      }),
+    );
     const refused = await refusalOf(() => residualAddExecutionPlan(execution, request));
     expect(refused.code).toBe("remote.scope-mismatch");
     expect(outboxRows(cache.dbPath)).toEqual([]);
     expect(await intentPhases(cache.context, "residual-entry-zero")).toEqual(["declined"]);
 
-    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
     const corrected = await refusalOf(() =>
       residualAddExecutionPlan(execution, { ...request, operationId: "residual-entry-zero-corrected" }),
     );
@@ -7898,7 +7819,6 @@ describe("remote composite flows", () => {
   test("a same-ID overlap keeps the reservation when the losing attempt meets the winner's frozen intent", async () => {
     const cache = await outboxCache("composite-same-id-overlap");
     const workflow = await remoteExecutionWorkflow(cache);
-    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
     await ingestRemoteObservation(
       cache.context,
       observation(positiveCheck(), {
@@ -7927,7 +7847,6 @@ describe("remote composite flows", () => {
         event: {
           version: 1,
           repoKey: cache.fixture.repoKey,
-          projectId: SELECTED_PROJECT.localProjectId,
           operationId: entryId,
           parents: [],
           change: { kind: "issue-create", issueRef: issueRefForOperation(entryId), mstar: completeIssueSubject() },
@@ -7939,7 +7858,7 @@ describe("remote composite flows", () => {
           verb: "residual-add",
           request: {
             planId: workflow.planId,
-            input: deriveResidualEntries([residualEntry("overlap-a")], SELECTED_PROJECT.localProjectId)[0],
+            input: deriveResidualEntries([residualEntry("overlap-a")])[0],
           },
         },
       });
@@ -7964,7 +7883,6 @@ describe("remote composite flows", () => {
   test("a sampled refusal before insertion cannot decline a reservation whose intent the winner froze", async () => {
     const cache = await outboxCache("composite-decline-proof");
     const workflow = await remoteExecutionWorkflow(cache);
-    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
     const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
     const request = {
       planId: workflow.planId,
@@ -8032,7 +7950,6 @@ describe("remote composite flows", () => {
   test("a freeze started inside the empty-check-to-decline gap cannot land under the decline", async () => {
     const cache = await outboxCache("composite-decline-lane-gap");
     const workflow = await remoteExecutionWorkflow(cache);
-    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
     const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
     const request = {
       planId: workflow.planId,
@@ -8065,7 +7982,6 @@ describe("remote composite flows", () => {
         event: {
           version: 1,
           repoKey: cache.fixture.repoKey,
-          projectId: SELECTED_PROJECT.localProjectId,
           operationId: entryId,
           parents: [],
           change: { kind: "issue-create", issueRef: issueRefForOperation(entryId), mstar: completeIssueSubject() },
@@ -8077,7 +7993,7 @@ describe("remote composite flows", () => {
           verb: "residual-add",
           request: {
             planId: workflow.planId,
-            input: deriveResidualEntries([residualEntry("gap-a")], SELECTED_PROJECT.localProjectId)[0],
+            input: deriveResidualEntries([residualEntry("gap-a")])[0],
           },
         },
       }, undefined, key).then(
@@ -8098,7 +8014,6 @@ describe("remote composite flows", () => {
   test("a decline that wins refuses a freeze from an already-admitted same-ID attempt", async () => {
     const cache = await outboxCache("composite-frozen-after-decline");
     const workflow = await remoteExecutionWorkflow(cache);
-    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
     await ingestRemoteObservation(
       cache.context,
       observation(positiveCheck(), {
@@ -8184,7 +8099,6 @@ describe("remote composite flows", () => {
   test("a frozen intent behind expired read permission keeps its reservation and resumes after re-observation", async () => {
     const cache = await outboxCache("composite-frozen-permission");
     const workflow = await remoteExecutionWorkflow(cache);
-    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
     await ingestRemoteObservation(
       cache.context,
       observation(positiveCheck(), {
@@ -8260,7 +8174,6 @@ describe("remote composite flows", () => {
           deliveryKind: "development" as const,
           branchWork: "feature/wf-reg",
           branchTarget: "main",
-          project: SELECTED_PROJECT.localProjectId,
           startedAt: "2026-11-20T00:00:00.000Z",
         },
       },
@@ -8295,21 +8208,20 @@ describe("remote composite flows", () => {
 describe("remote confirmed business results", () => {
   test("milestone and milestone-update replays report their recorded results", async () => {
     const cache = await outboxCache("outbox-confirmed-results");
-    const project = SELECTED_PROJECT.localProjectId;
 
     const milestoneId = "00000000-0000-4000-8000-000000000a11";
     const milestoneMutation = { operationId: milestoneId, expectedStoreRevision: observationRevision(cache.dbPath) };
     await expect(
-      addMilestone(cache.context, { projectId: project, name: "Second delivery", effortSessions: null, ordinal: 1 }, milestoneMutation),
+      addMilestone(cache.context, { name: "Second delivery", effortSessions: null, ordinal: 1 }, milestoneMutation),
     ).rejects.toMatchObject({ code: "remote.effect-pending" });
     const milestoneIntent = outboxIdFor(cache.dbPath, milestoneId);
     await confirmIntent(cache, milestoneIntent, JOURNAL_ANCHOR);
     const milestone = await addMilestone(
       cache.context,
-      { projectId: project, name: "Second delivery", effortSessions: null, ordinal: 1 },
+      { name: "Second delivery", effortSessions: null, ordinal: 1 },
       milestoneMutation,
     );
-    expect(milestone).toMatchObject({ projectId: project, storeRevision: 0, changed: true });
+    expect(milestone).toMatchObject({ storeRevision: 0, changed: true });
     expect(milestone.revision).toBe(1);
 
     await reobserve(cache, 2);
@@ -8318,11 +8230,11 @@ describe("remote confirmed business results", () => {
     const renameId = "00000000-0000-4000-8000-000000000a12";
     const renameMutation = { operationId: renameId, expectedStoreRevision: observationRevision(cache.dbPath) };
     await expect(
-      updateMilestone(cache.context, project, "milestone-1", { name: "First delivery, renamed" }, renameMutation),
+      updateMilestone(cache.context, "milestone-1", { name: "First delivery, renamed" }, renameMutation),
     ).rejects.toMatchObject({ code: "remote.effect-pending" });
     await confirmIntent(cache, outboxIdFor(cache.dbPath, renameId), JOURNAL_ANCHOR);
-    const renamed = await updateMilestone(cache.context, project, "milestone-1", { name: "First delivery, renamed" }, renameMutation);
-    expect(renamed).toMatchObject({ projectId: project, storeRevision: 0, changed: true });
+    const renamed = await updateMilestone(cache.context, "milestone-1", { name: "First delivery, renamed" }, renameMutation);
+    expect(renamed).toMatchObject({ storeRevision: 0, changed: true });
     expect(renamed.revision).toBe(2);
     expect(outboxRows(cache.dbPath)).toHaveLength(2);
   });
@@ -8331,7 +8243,7 @@ describe("remote confirmed business results", () => {
 function observationRevision(dbPath: string): number {
   const db = new DatabaseSync(dbPath);
   try {
-    const row = db.prepare("select revision from remote_observations order by project_key limit 1").get() as
+    const row = db.prepare("select revision from remote_observations order by generation limit 1").get() as
       | { revision?: unknown }
       | undefined;
     if (typeof row?.revision !== "number") throw new Error("the fixture observation row carries no revision");
@@ -8375,7 +8287,7 @@ function recordedConflictRecords(
     };
     return evidence.outcome.observedRecords.map((record) => ({
       recordId: record.recordId,
-      issueRef: record.event.change.kind === "project-replace" ? null : record.event.change.issueRef,
+      issueRef: record.event.change.kind === "repository-replace" ? null : record.event.change.issueRef,
       head: remoteEventHead(record.event),
     }));
   } finally {
@@ -8394,7 +8306,6 @@ function forkObservationFor(
     version: 1,
     selectorCommit: cache.commit,
     generation: 3,
-    projectId: SELECTED_PROJECT.localProjectId,
     conflictOperationId,
     asOf: new Date(Date.parse(conflictRecordedAt(cache.dbPath, conflictOperationId)) + 1_000).toISOString(),
     coverage: "complete",
@@ -9054,23 +8965,22 @@ describe("remote outbox re-review", () => {
 
   test("a changed concurrency guard never replays", async () => {
     const cache = await outboxCache("outbox-guard-replay");
-    const project = SELECTED_PROJECT.localProjectId;
     const milestoneOperation = "00000000-0000-4000-8000-000000000735";
     await expect(
-      updateMilestone(cache.context, project, "milestone-1", { name: "First delivery" }, {
+      updateMilestone(cache.context, "milestone-1", { name: "First delivery" }, {
         operationId: milestoneOperation,
         expectedStoreRevision: observationRevision(cache.dbPath),
       }),
     ).rejects.toMatchObject({ code: "remote.effect-pending" });
     await expect(
-      updateMilestone(cache.context, project, "milestone-1", { name: "First delivery" }, {
+      updateMilestone(cache.context, "milestone-1", { name: "First delivery" }, {
         operationId: milestoneOperation,
         expectedStoreRevision: observationRevision(cache.dbPath),
       }),
     ).rejects.toMatchObject({ code: "remote.effect-pending" });
     expect(outboxRows(cache.dbPath)).toHaveLength(1);
     await expect(
-      updateMilestone(cache.context, project, "milestone-1", { name: "First delivery" }, {
+      updateMilestone(cache.context, "milestone-1", { name: "First delivery" }, {
         operationId: milestoneOperation,
         expectedStoreRevision: observationRevision(cache.dbPath) + 1,
       }),
@@ -9150,39 +9060,35 @@ describe("remote outbox re-review", () => {
 
   test("an operation id replays only its identical business verb and payload", async () => {
     const cache = await outboxCache("outbox-replay-origin");
-    const project = SELECTED_PROJECT.localProjectId;
     const operationId = "00000000-0000-4000-8000-000000000741";
     const mutation = { operationId, expectedStoreRevision: observationRevision(cache.dbPath) };
     await expect(
-      updateMilestone(cache.context, project, "milestone-1", { name: "First delivery" }, mutation),
+      updateMilestone(cache.context, "milestone-1", { name: "First delivery" }, mutation),
     ).rejects.toMatchObject({ code: "remote.effect-pending" });
     await confirmIntent(cache, outboxIdFor(cache.dbPath, operationId), JOURNAL_ANCHOR);
-    expect(await updateMilestone(cache.context, project, "milestone-1", { name: "First delivery" }, mutation)).toEqual({
-      projectId: project,
+    expect(await updateMilestone(cache.context, "milestone-1", { name: "First delivery" }, mutation)).toEqual({
       milestoneId: "milestone-1",
       revision: 1,
       storeRevision: 0,
       changed: false,
     });
     await expect(
-      updateMilestone(cache.context, project, "milestone-1", { name: "Renamed" }, mutation),
+      updateMilestone(cache.context, "milestone-1", { name: "Renamed" }, mutation),
     ).rejects.toMatchObject({ code: "remote.operation-conflict" });
-    await expect(removeMilestone(cache.context, project, "milestone-1", mutation)).rejects.toMatchObject({
+    await expect(removeMilestone(cache.context, "milestone-1", mutation)).rejects.toMatchObject({
       code: "remote.operation-conflict",
     });
   });
 
   test("a confirmed removal reports the revision it removed", async () => {
     const cache = await outboxCache("outbox-milestone-removal");
-    const project = SELECTED_PROJECT.localProjectId;
     const operationId = "00000000-0000-4000-8000-000000000751";
     const mutation = { operationId, expectedStoreRevision: observationRevision(cache.dbPath) };
-    await expect(removeMilestone(cache.context, project, "milestone-1", mutation)).rejects.toMatchObject({
+    await expect(removeMilestone(cache.context, "milestone-1", mutation)).rejects.toMatchObject({
       code: "remote.effect-pending",
     });
     await confirmIntent(cache, outboxIdFor(cache.dbPath, operationId), JOURNAL_ANCHOR);
-    expect(await removeMilestone(cache.context, project, "milestone-1", mutation)).toEqual({
-      projectId: project,
+    expect(await removeMilestone(cache.context, "milestone-1", mutation)).toEqual({
       milestoneId: "milestone-1",
       revision: 1,
       storeRevision: 0,
@@ -9331,7 +9237,7 @@ describe("remote outbox re-review", () => {
       result: { noChange: receipt },
       receipts: [],
     });
-    expect((await readPendingIntents(cache.context, SELECTED_PROJECT.localProjectId)).intents).toEqual([]);
+    expect((await readPendingIntents(cache.context)).intents).toEqual([]);
     await expect(dispatchRemoteIntent(cache.context, operationId)).rejects.toMatchObject({ code: "remote.dispatch-refused" });
     await expect(abandonRemoteIntent(cache.context, { operationId, reason: "retire the claim" })).rejects.toMatchObject({
       code: "remote.dispatch-refused",
@@ -9342,7 +9248,6 @@ describe("remote outbox re-review", () => {
   test("a multi-entry residual-add reports every durable component and resumes", async () => {
     const cache = await outboxCache("composite-residual-partial");
     const workflow = await remoteExecutionWorkflow(cache);
-    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
     const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
     const operationId = "residual-remote-partial";
     const request = {
@@ -9432,7 +9337,6 @@ function shapedEvent(
   return {
     version: 1,
     repoKey: cache.fixture.repoKey,
-    projectId: SELECTED_PROJECT.localProjectId,
     operationId,
     parents,
     change,
@@ -9531,7 +9435,7 @@ describe("remote outbox qc fixes", () => {
     expect(bindingEvidence(dbPath).writer_id).toBeNull();
     expect(await readRemoteStatus(context)).toMatchObject({
       available: false,
-      projects: [{ revision: 1, completeness: "unavailable", code: "remote.unsafe-fidelity" }],
+      project: { revision: 1, completeness: "unavailable", code: "remote.unsafe-fidelity" },
     });
 
     const replay = await ingestRemoteObservation(context, {
@@ -9769,7 +9673,7 @@ describe("remote outbox qc fixes", () => {
         event: journalEvent(cache.fixture, settledId, second.heads),
       }),
     );
-    const pending = await readPendingIntents(cache.context, SELECTED_PROJECT.localProjectId);
+    const pending = await readPendingIntents(cache.context);
     expect(pending.intents.map((entry) => entry.operationId)).not.toContain(conflictedId);
     expect(pending.intents.map((entry) => entry.operationId)).not.toContain(repairId);
   }, 30_000);
@@ -10079,11 +9983,11 @@ describe("remote outbox qc fixes", () => {
     const conflictedId = "00000000-0000-4000-8000-000000000861";
     const fork = await conflictedJournal(cache, conflictedId);
     await expect(
-      (async () => remoteMilestones(await openRemoteReadView(cache.context), SELECTED_PROJECT.localProjectId))(),
+      (async () => remoteMilestones(await openRemoteReadView(cache.context)))(),
     ).rejects.toMatchObject({ code: "remote.unavailable" });
     await observeHead(cache, fork.heads);
     await expect(
-      (async () => remoteMilestones(await openRemoteReadView(cache.context), SELECTED_PROJECT.localProjectId))(),
+      (async () => remoteMilestones(await openRemoteReadView(cache.context)))(),
     ).rejects.toMatchObject({ code: "remote.unavailable", message: expect.stringContaining("remote.effect-conflict") });
     const resolutionId = "00000000-0000-4000-8000-000000000862";
     const resolution = await prepareRemoteResolution(cache.context, conflictedId, {
@@ -10106,10 +10010,10 @@ describe("remote outbox qc fixes", () => {
     );
     await observeHead(cache, fork.heads);
     await expect(
-      (async () => remoteMilestones(await openRemoteReadView(cache.context), SELECTED_PROJECT.localProjectId))(),
+      (async () => remoteMilestones(await openRemoteReadView(cache.context)))(),
     ).rejects.toMatchObject({ code: "remote.unavailable", message: expect.stringContaining("remote.effect-conflict") });
     await observeHead(cache, [remoteEventHead(recordedEvent(cache.dbPath, resolutionId))]);
-    expect(remoteMilestones(await openRemoteReadView(cache.context), SELECTED_PROJECT.localProjectId).milestones).toHaveLength(1);
+    expect(remoteMilestones(await openRemoteReadView(cache.context)).milestones).toHaveLength(1);
   }, 30_000);
 
   test("a stale outbox traversal never freezes a base or issues a permit", async () => {
@@ -10132,7 +10036,7 @@ describe("remote outbox qc fixes", () => {
     await expect(
       addMilestone(
         cache.context,
-        { projectId: SELECTED_PROJECT.localProjectId, name: "Late delivery", effortSessions: null, ordinal: 2 },
+        { name: "Late delivery", effortSessions: null, ordinal: 2 },
         { operationId: "00000000-0000-4000-8000-000000000872", expectedStoreRevision: observationRevision(cache.dbPath) },
       ),
     ).rejects.toMatchObject({ code: "collaboration.observation-stale" });
@@ -10142,11 +10046,9 @@ describe("remote outbox qc fixes", () => {
     const cache = await outboxCache("outbox-adopt-replay");
     const operationId = "00000000-0000-4000-8000-000000000881";
     const capture = fixtureCapture("Adopted remote finding");
-    delete capture.projectId;
     delete capture.title;
     const adoption = { version: 1, kind: "new" as const, capture };
     const request = {
-      projectId: SELECTED_PROJECT.localProjectId,
       issueId: PROVIDER_ONLY_ISSUE,
       operationId,
       adoption,
@@ -10244,19 +10146,19 @@ describe("remote outbox qc fixes", () => {
     const stale = await refusalOf(() =>
       addMilestone(
         cache.context,
-        { projectId: SELECTED_PROJECT.localProjectId, name: "Stale delivery", effortSessions: null, ordinal: 2 },
+        { name: "Stale delivery", effortSessions: null, ordinal: 2 },
         { operationId: "00000000-0000-4000-8000-0000000008a1", expectedStoreRevision: observed },
       ),
     );
     expect(stale.code).toBe("milestone.revision-conflict");
     expect(String(stale.message)).toContain("mstar store collaboration remote status --harness <abs>");
-    expect(String(stale.message)).toContain(`--project ${SELECTED_PROJECT.localProjectId}`);
+    expect(String(stale.message)).not.toContain("--project");
     expect(String(stale.message)).toContain("--expect-store");
     expect(outboxRows(cache.dbPath)).toEqual([]);
     await expect(
       addMilestone(
         cache.context,
-        { projectId: SELECTED_PROJECT.localProjectId, name: "Fresh delivery", effortSessions: null, ordinal: 2 },
+        { name: "Fresh delivery", effortSessions: null, ordinal: 2 },
         { operationId: "00000000-0000-4000-8000-0000000008a2", expectedStoreRevision: observationRevision(cache.dbPath) },
       ),
     ).rejects.toMatchObject({ code: "remote.effect-pending" });
@@ -10265,20 +10167,14 @@ describe("remote outbox qc fixes", () => {
 
   test("an unreadable remote candidate never proves an issue absent", async () => {
     const fixture = remoteFixture("outbox-availability");
-    const commit = fixture.publish(fixture.payload({ projects: [SELECTED_PROJECT, SECOND_PROJECT] }));
+    const commit = fixture.publish(fixture.payload());
     const context = contextAt(fixture.repo);
-    const secondCheck = positiveCheck({
-      projectId: SECOND_PROJECT.localProjectId,
-      scope: providerScope(SECOND_PROJECT),
-      journalIssueId: SECOND_PROJECT.journalIssueId,
-    });
     await bindRemoteAuthority(context, {
       version: 1,
       selectorCommit: commit,
       generation: 3,
-      checks: [positiveCheck(), secondCheck],
+      checks: [positiveCheck()],
     });
-    await ingestRemoteObservation(context, observation(positiveCheck(), { selectorCommit: commit, generation: 3 }));
     const addressed = "mstar:issue:dddddddd-dddd-4ddd-8ddd-dddddddddddd";
     const close = (operationId: string) =>
       closeIssue(
@@ -10290,14 +10186,7 @@ describe("remote outbox qc fixes", () => {
       );
 
     await expect(close("00000000-0000-4000-8000-0000000008b1")).rejects.toMatchObject({ code: "remote.unavailable" });
-    await ingestRemoteObservation(
-      context,
-      observation(secondCheck, {
-        selectorCommit: commit,
-        generation: 3,
-        snapshot: { ...completeSnapshot(secondCheck), issues: [] },
-      }),
-    );
+    await ingestRemoteObservation(context, observation(positiveCheck(), { selectorCommit: commit, generation: 3 }));
     await expect(close("00000000-0000-4000-8000-0000000008b2")).rejects.toMatchObject({ code: "issue.not-found" });
   }, 30_000);
 });
@@ -10311,12 +10200,12 @@ function downgradeToV3(location: CollaborationLocation): void {
   try {
     const row = db
       .prepare(
-        "select generation, project_key, selector_commit, provider, workspace_id, team_id, provider_project_id, " +
-          "journal_issue_id, verified_at, verification_json from remote_bindings order by project_key limit 1",
+        "select generation, selector_commit, provider, workspace_id, team_id, provider_project_id, " +
+          "journal_issue_id, verified_at, verification_json from remote_bindings order by generation limit 1",
       )
       .get() as Record<string, string | number> | undefined;
     if (row === undefined) throw new Error("the fixture cache records no binding to preserve");
-    binding = row;
+    binding = { ...row, project_key: "fixture-project" };
   } finally {
     db.close();
   }
@@ -10506,7 +10395,6 @@ function confirmSeededIntent(
           recordId: evidence.recordId,
           event: evidence.event,
         },
-        projectId: row.project_key,
         requestHash: evidence.requestHash,
         selectorCommit: binding.selector_commit,
         source: "receipt",
@@ -10542,7 +10430,6 @@ describe("remote move fence", () => {
         destinationIssueId: null,
         sourceAuthority: "github.com/remote-fixture/elsewhere",
         destinationAuthority: "github.com/local-fixture/destination",
-        destinationProject: "fixture-project",
         actor: "project-manager",
         reason: "fence fixture",
         phase: "staged",
@@ -10595,7 +10482,6 @@ describe("remote move fence", () => {
       actor: "project-manager",
       sourceIssueId: FORGED_ISSUE_REF,
       destinationAuthority: localKey,
-      destinationProject: "fixture-project",
       reason: "move to a local lane",
     };
     const staged = await moveAcrossByDocument(cache.context, request, null);
@@ -10691,7 +10577,6 @@ describe("remote move conflict settlement", () => {
       actor: "project-manager",
       sourceIssueId: FORGED_ISSUE_REF,
       destinationAuthority: destinationKey,
-      destinationProject: "fixture-project",
       reason: "move to a local lane",
     };
     const destinationContext = contextAt(makeRepo(`https://${destinationKey}.git`));
@@ -10808,7 +10693,6 @@ describe("remote move conflict settlement", () => {
       actor: "project-manager",
       sourceIssueId: FORGED_ISSUE_REF,
       destinationAuthority: "github.com/remote-fixture/move-carry-no-intents-destination",
-      destinationProject: "fixture-project",
       reason: "move to a local lane",
     }, null);
     expect(staged.phase).toBe("staged");
@@ -10844,7 +10728,6 @@ describe("remote move conflict settlement", () => {
       actor: "project-manager",
       sourceIssueId: FORGED_ISSUE_REF,
       destinationAuthority: "github.com/remote-fixture/move-carry-v4-remote-destination",
-      destinationProject: "fixture-project",
       reason: "move to a local lane",
     };
     const staged = await moveAcrossByDocument(cache.context, request, null);
@@ -10891,7 +10774,6 @@ describe("remote move conflict settlement", () => {
       actor: "project-manager",
       sourceIssueId: FORGED_ISSUE_REF,
       destinationAuthority: "github.com/remote-fixture/move-carry-v5-routed-destination",
-      destinationProject: "fixture-project",
       reason: "move to a local lane",
     }, null);
     expect(staged.phase).toBe("staged");
@@ -11012,7 +10894,6 @@ describe("remote move conflict settlement", () => {
       actor: "project-manager",
       sourceIssueId: FORGED_ISSUE_REF,
       destinationAuthority: destinationKey,
-      destinationProject: "fixture-project",
       reason: "move to a local lane",
     };
     const destinationContext = contextAt(makeRepo(`https://${destinationKey}.git`));
@@ -11145,7 +11026,6 @@ describe("remote move conflict settlement", () => {
       actor: "project-manager",
       sourceIssueId: FORGED_ISSUE_REF,
       destinationAuthority: `github.com/remote-fixture/move-destination-${sequence++}`,
-      destinationProject: "fixture-project",
       reason: "move to a local lane",
     };
     const staged = await moveAcrossByDocument(cache.context, request, null);
@@ -11188,7 +11068,6 @@ describe("remote move conflict settlement", () => {
       actor: "project-manager",
       sourceIssueId: FORGED_ISSUE_REF,
       destinationAuthority: `github.com/remote-fixture/move-destination-${sequence++}`,
-      destinationProject: "fixture-project",
       reason: "move to a local lane",
     };
     const localLane = collaborationLocationOfRepoKey(request.destinationAuthority, "local");
@@ -11256,7 +11135,6 @@ describe("remote move conflict settlement", () => {
       actor: "project-manager",
       sourceIssueId: FORGED_ISSUE_REF,
       destinationAuthority: `github.com/remote-fixture/move-destination-${sequence++}`,
-      destinationProject: "fixture-project",
       reason: "move to a local lane",
     };
     const localLane = collaborationLocationOfRepoKey(request.destinationAuthority, "local");
@@ -11544,7 +11422,7 @@ describe("pre-v3 remote cache recovery", () => {
           "provider_project_id, journal_issue_id, verified_at, verification_json) values (?, ?, ?, 'linear', ?, ?, ?, ?, ?, '{}')",
       ).run(
         generation,
-        SELECTED_PROJECT.localProjectId,
+        "fixture-project",
         commit,
         SELECTED_PROJECT.workspaceId,
         SELECTED_PROJECT.teamId,
@@ -11555,7 +11433,7 @@ describe("pre-v3 remote cache recovery", () => {
       db.prepare(
         "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, state, created_at, updated_at) " +
           "values (?, ?, ?, 'seed-hash', ?, 'enqueued', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z')",
-      ).run(frozenId, generation, SELECTED_PROJECT.localProjectId, JSON.stringify(request));
+      ).run(frozenId, generation, "fixture-project", JSON.stringify(request));
     } finally {
       db.close();
     }
@@ -11571,7 +11449,7 @@ describe("pre-v3 remote cache recovery", () => {
     expect(refused.message).toContain("outbox-dispatch");
     expect(ledgerVersions(location.dbPath)).toEqual(REGISTRY_VERSIONS.slice(0, 3));
 
-    const pending = await readPendingIntents(context, SELECTED_PROJECT.localProjectId);
+    const pending = await readPendingIntents(context);
     expect(pending.intents.map((intent) => intent.operationId)).toEqual([frozenId]);
     const abandoned = await abandonRemoteIntent(context, { operationId: frozenId, reason: "settled on the refused cache" });
     expect(abandoned).toMatchObject({ operationId: frozenId, state: "abandoned" });
@@ -11711,7 +11589,7 @@ describe("pre-v3 remote cache recovery", () => {
           "?, ?, ?, ?, ?, ?, ?)",
       ).run(
         generation,
-        SELECTED_PROJECT.localProjectId,
+        "fixture-project",
         commit,
         SELECTED_PROJECT.workspaceId,
         SELECTED_PROJECT.teamId,
@@ -11727,7 +11605,7 @@ describe("pre-v3 remote cache recovery", () => {
       ).run(
         conflictId,
         generation,
-        SELECTED_PROJECT.localProjectId,
+        "fixture-project",
         requestHash,
         JSON.stringify(journalIntent(fixture, commit, conflictId)),
         attempt,
@@ -11864,7 +11742,7 @@ describe("pre-v3 remote cache recovery", () => {
       state: "conflict",
       resolvedBy: repairId,
     });
-    expect((await readPendingIntents(cache.context, SELECTED_PROJECT.localProjectId)).intents).toEqual([]);
+    expect((await readPendingIntents(cache.context)).intents).toEqual([]);
     const bound = await bindRemoteAuthority(cache.context, {
       version: 1,
       selectorCommit: cache.commit,
@@ -11883,7 +11761,7 @@ describe("pre-v3 remote cache recovery", () => {
       event: journalEvent({ repoKey: withdrawn.repoKey }, withdrawnRepair, withdrawn.fork.heads),
     });
     await abandonRemoteIntent(withdrawn.context, { operationId: withdrawnRepair, reason: "review withdrawn" });
-    const listed = (await readPendingIntents(withdrawn.context, SELECTED_PROJECT.localProjectId)).intents;
+    const listed = (await readPendingIntents(withdrawn.context)).intents;
     expect(listed.map((intent) => [intent.operationId, intent.state])).toEqual([[withdrawnConflict, "conflict"]]);
   }, 30_000);
 
@@ -12030,12 +11908,12 @@ describe("pre-v3 remote cache recovery", () => {
           "provider_project_id, journal_issue_id, verified_at, verification_json) values (?, ?, 'seed-commit', " +
           "'linear', 'seed-workspace', 'seed-team', 'seed-provider-project', 'seed-journal', " +
           "'2026-11-21T00:00:00.000Z', '{}')",
-      ).run(cache.generation + 1, SELECTED_PROJECT.localProjectId);
+      ).run(cache.generation + 1, "fixture-project");
       db.prepare(
         "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, state, " +
           "created_at, updated_at, resolves) values (?, ?, ?, 'seed-hash', '{}', 'confirmed', " +
           "'2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', ?)",
-      ).run(repairId, cache.generation + 1, SELECTED_PROJECT.localProjectId, conflictId);
+      ).run(repairId, cache.generation + 1, "fixture-project", conflictId);
       db.prepare("update remote_outbox set resolved_by = ? where operation_id = ?").run(repairId, conflictId);
     } finally {
       db.close();
@@ -12066,7 +11944,7 @@ describe("pre-v3 remote cache recovery", () => {
         "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, state, " +
           "created_at, updated_at) values (?, ?, ?, 'seed-hash', '{}', 'confirmed', " +
           "'2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z')",
-      ).run(repairId, cache.generation, SELECTED_PROJECT.localProjectId);
+      ).run(repairId, cache.generation, "fixture-project");
       db.prepare("update remote_outbox set resolved_by = ? where operation_id = ?").run(repairId, conflictId);
     } finally {
       db.close();
@@ -12127,7 +12005,7 @@ describe("pre-v3 remote cache recovery", () => {
           "provider_project_id, journal_issue_id, verified_at, verification_json) values (?, ?, ?, 'linear', ?, ?, ?, ?, ?, '{}')",
       ).run(
         generation,
-        SELECTED_PROJECT.localProjectId,
+        "fixture-project",
         commit,
         SELECTED_PROJECT.workspaceId,
         SELECTED_PROJECT.teamId,
@@ -12138,7 +12016,7 @@ describe("pre-v3 remote cache recovery", () => {
       db.prepare(
         "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, state, created_at, updated_at) " +
           "values (?, ?, ?, 'seed-hash', ?, 'enqueued', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z')",
-      ).run(frozenId, generation, SELECTED_PROJECT.localProjectId, JSON.stringify(request));
+      ).run(frozenId, generation, "fixture-project", JSON.stringify(request));
       db.exec(
         "create trigger outbox_mirror after update on remote_outbox begin " +
           "update issues set revision = revision; end;",
@@ -12217,7 +12095,8 @@ describe("pre-v3 remote cache recovery", () => {
     expect(refused.message).toContain("only enqueues the repair");
     expect(refused.message).toContain("record its confirming receipt");
     expect(refused.message).toContain("It carries no live repair");
-    expect(refused.message).toContain("dispatch blocking is scoped to the same generation and project");
+    expect(refused.message).toContain("dispatch blocking is scoped to the same generation");
+    expect(refused.message).not.toContain("same generation and project");
     expect(refused.message).toContain("CONFLICT ancestor only (an unconfirmed ancestor still blocks)");
     expect(refused.message).toContain("outbox-abandon --harness <abs> --operation <uuid> --reason <text>");
     expect(refused.message).not.toContain("--operation <repair-uuid> --reason <text>");
@@ -12817,7 +12696,7 @@ describe("pre-v3 remote cache recovery", () => {
       db.prepare(
         "insert into remote_observations(generation, project_key, revision, as_of, completeness, code, snapshot_json, received_at) " +
           "values (?, ?, 1, null, 'unavailable', null, null, '2026-11-21T00:00:00.000Z')",
-      ).run(generation, SELECTED_PROJECT.localProjectId);
+      ).run(generation, "fixture-project");
       db.prepare(
         "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, execution_key_json, " +
           "state, attempt_id, created_at, updated_at, abandon_reason, resolves, resolved_by) " +
@@ -12825,7 +12704,7 @@ describe("pre-v3 remote cache recovery", () => {
       ).run(
         "repair-conflict",
         generation,
-        SELECTED_PROJECT.localProjectId,
+        "fixture-project",
         "request-hash",
         "{}",
         "2026-11-21T00:00:00.000Z",
@@ -12847,7 +12726,7 @@ describe("pre-v3 remote cache recovery", () => {
       selectorCommit: commit,
       generation,
     });
-    expect(refreshed).toMatchObject({ projectId: SELECTED_PROJECT.localProjectId, revision: 2 });
+    expect(refreshed).toMatchObject({ generation: 3, revision: 2 });
     const bound = new DatabaseSync(location.dbPath);
     try {
       const row = bound.prepare("select verified_at from remote_bindings").get() as { verified_at?: unknown };
@@ -12884,7 +12763,6 @@ describe("cross-authority move route and discard", () => {
       actor,
       sourceIssueId: source.issueId,
       destinationAuthority: cache.fixture.repoKey,
-      destinationProject: "fixture-project",
       reason: "cross to the provider",
     };
     const staged = await moveAcrossByDocument(source.context, request, null);
@@ -12910,7 +12788,6 @@ describe("cross-authority move route and discard", () => {
       actor,
       sourceIssueId: FORGED_ISSUE_REF,
       destinationAuthority: destination.repoKey,
-      destinationProject: "fixture-project",
       reason: "remote to remote",
     };
     const staged = await moveAcrossByDocument(source.context, request, null);
@@ -12943,7 +12820,6 @@ describe("cross-authority move route and discard", () => {
       actor,
       sourceIssueId: source.issueId,
       destinationAuthority: cache.fixture.repoKey,
-      destinationProject: "fixture-project",
       reason: "cross to the provider",
     };
     const staged = await moveAcrossByDocument(source.context, request, null);
@@ -12986,7 +12862,6 @@ describe("cross-authority move route and discard", () => {
       actor,
       sourceIssueId: FORGED_ISSUE_REF,
       destinationAuthority: `github.com/local-fixture/route-collision`,
-      destinationProject: "fixture-project",
       reason: "collide on the occurrence key",
     };
     const staged = await moveAcrossByDocument(cache.context, request, null);
@@ -13020,6 +12895,11 @@ describe("cross-authority move route and discard", () => {
           "values ('I-000001', 'fixture-project', 'Moved finding', 'bug', 'high', 'resolved', 'i', 'a', " +
           "'2026-11-01T00:00:00.000Z', '2026-11-02T00:00:00.000Z', 'key-one', " +
           "'mstar:issue:99999999-9999-4999-8999-999999999999')",
+      ).run();
+      db.prepare(
+        "insert into occurrences(issue_id, occurrence_key, source_kind, source_identity, root_cause_key, acceptance_key, " +
+          "location, observed_behavior, evidence_json, recorded_at) values ('I-000001', 'occ-1', 'review', 'src', 'rc', 'ac', " +
+          "'loc', 'obs', '[]', '2026-11-01T00:00:00.000Z')",
       ).run();
       seedV4MoveRow(db, {
         operationId,
@@ -13810,10 +13690,9 @@ test("a released reservation's rolled-back entry is never dispatchable", async (
     const resolutionEvent = {
       version: 1,
       repoKey: cache.fixture.repoKey,
-      projectId: SELECTED_PROJECT.localProjectId,
       operationId: resolutionId,
       parents: fork.heads,
-      change: { kind: "project-replace", project: completeProjectSubject() },
+      change: { kind: "repository-replace", project: completeProjectSubject() },
     };
     await prepareRemoteResolution(cache.context, conflictedId, {
       operationId: resolutionId,
@@ -13900,10 +13779,9 @@ test("a released reservation's rolled-back entry is never dispatchable", async (
       event: {
         version: 1,
         repoKey: cache.fixture.repoKey,
-        projectId: SELECTED_PROJECT.localProjectId,
         operationId: resolutionId,
         parents: fork.heads,
-        change: { kind: "project-replace", project: completeProjectSubject() },
+        change: { kind: "repository-replace", project: completeProjectSubject() },
       },
     });
     await abandonRemoteIntent(cache.context, { operationId: resolutionId, reason: "withdrawn by review" });
@@ -13956,10 +13834,9 @@ test("a released reservation's rolled-back entry is never dispatchable", async (
     const resolutionEvent = (resolutionId: string) => ({
       version: 1,
       repoKey: cache.fixture.repoKey,
-      projectId: SELECTED_PROJECT.localProjectId,
       operationId: resolutionId,
       parents: fork.heads,
-      change: { kind: "project-replace", project: completeProjectSubject() },
+      change: { kind: "repository-replace", project: completeProjectSubject() },
     });
     const withdrawnId = "00000000-0000-4000-8000-000000000c11";
     await prepareRemoteResolution(cache.context, conflictedId, {
