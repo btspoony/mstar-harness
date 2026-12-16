@@ -6,9 +6,9 @@ import path from "node:path";
 import { activateStore, activationReceiptFor, appliedReceiptFor, applyStoreMigration, backupRepositoryStores, ensureCollaborationAuthority, assertDiscardLegacyApplicable, planLegacyRetirement, readLegacyRetirement, retireLegacyInputs, planStoreMigration, restoreCollaborationBackup, retireStoreSources } from "@mstar-harness/engine/application";
 import type { LegacyRetirementRow, MigrationManifest, RepositoryBackupReceipt } from "@mstar-harness/engine/application";
 import { abandonCompositeReservation } from "@mstar-harness/engine/application/issue";
-import { activateCollaborationCutover, applyCollaborationCutover, planCollaborationCutover, admitRemoteBatchDocument, dispatchRemoteBatch, exportRemoteMigration, recordRemoteBatchReceipt, bindRemoteAuthority, ingestRemoteObservation, prepareRemoteAdoption, readRemoteStatus } from "@mstar-harness/engine/collaboration";
+import { activateCollaborationCutover, applyCollaborationCutover, planCollaborationCutover, admitRemoteBatchDocument, dispatchRemoteBatch, exportRemoteMigration, recordRemoteBatchReceipt, bindRemoteAuthority, ingestRemoteObservation, prepareRemoteAdoption, readRemoteStatus, bindRepositoryBinding, readRepositoryBinding } from "@mstar-harness/engine/collaboration";
 import type { CutoverManifest } from "@mstar-harness/engine/collaboration";
-import { classifyUnexpectedCommandError, StoreError, assertCollaborationUpgradeReady, clearSelectorObservation, initializeStore, openStore, storeDbPath, resolveProcessHarnessDir, adoptCollaborationBinding, upgradeExistingCollaborationStore } from "@mstar-harness/engine/kernel";
+import { classifyUnexpectedCommandError, StoreError, assertCollaborationUpgradeReady, clearSelectorObservation, initializeStore, openStore, storeDbPath, resolveProcessHarnessDir, adoptCollaborationBinding, upgradeExistingCollaborationStore, readRepoLinearBinding, resolveCollaborationLocation, resolveRepoRoot } from "@mstar-harness/engine/kernel";
 import type { ActivationAttestation, StoreContext } from "@mstar-harness/engine/kernel";
 import { SddScriptError } from "@mstar-harness/engine/kernel";
 import { z } from "zod";
@@ -35,10 +35,11 @@ const inputSchema = z.object({
   out: z.string().optional(),
   discardLegacy: z.boolean().optional(),
   backup: z.string().optional(),
-  expectStore: z.string().optional(),
+  expectStore: z.union([z.string(), z.number()]).optional(),
   operator: z.string().optional(),
   input: z.string().optional(),
-  project: z.string().optional(),
+  provider: z.string().optional(),
+  remoteProject: z.string().optional(),
   issue: z.string().optional(),
   operation: z.string().optional(),
   reason: z.string().optional(),
@@ -49,7 +50,7 @@ const inputSchema = z.object({
 });
 type StoreInput = z.infer<typeof inputSchema>;
 const verbs = ["init", "upgrade", "migrate", "backup", "activate", "retire", "composite-abandon"] as const;
-const collaborationVerbs = ["plan", "apply", "activate", "restore", "adopt", "migrate-export", "withdraw"] as const;
+const collaborationVerbs = ["plan", "apply", "activate", "restore", "adopt", "bind", "show", "migrate-export", "withdraw"] as const;
 const remoteVerbs = ["status", "bind", "observe", "adopt-issue", "migrate-admit", "migrate-dispatch", "migrate-receipt"] as const;
 
 const optionFlags: Record<keyof StoreInput, string> = {
@@ -59,7 +60,8 @@ const optionFlags: Record<keyof StoreInput, string> = {
   expectStore: "--expect-store <store-id>",
   operator: "--operator <name>",
   input: "--input <file|->",
-  project: "--project <local-project-id>",
+  provider: "--provider <name>",
+  remoteProject: "--remote-project <name-or-id>",
   issue: "--issue <provider-issue-id>",
   operation: "--operation <uuid>",
   reason: "--reason <text>",
@@ -108,7 +110,19 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
       code,
       exitCode: 1,
       message,
-      recovery: facts.recovery ?? (id === "store.init" && code === "remote.unavailable"
+      recovery: facts.recovery ?? (code === "linear.rebind-refused"
+        ? "This repository already mirrors a different Linear project. Inspect the recorded binding with mstar store collaboration show --harness <abs>; bind the intended remote project in a repository configured for it instead. Nothing was changed."
+        : code === "linear.revision-conflict"
+          ? "The store moved since the revision you observed. Read it with mstar store collaboration show --harness <abs>, pass the current collaboration revision as --expect-store, and retry with a fresh --operation."
+          : code === "linear.binding-invalid" || code === "linear.binding-incomplete" || code === "linear.mode-refused"
+            ? "Correct the repository's .mstarc [linear] block (enabled=true, mode=mirror, workspace, team) or the named input, then retry mstar store collaboration bind --provider linear --remote-project <name-or-id> --operation <id> --harness <abs>."
+            : code === "linear.provider-disabled"
+              ? "Enable Linear in the repository's own .mstarc [linear] block (enabled=true, mode=mirror, workspace=<slug>, team=<key>), then retry mstar store collaboration bind --provider linear --remote-project <name-or-id> --operation <id> --harness <abs>."
+              : code === "store.operation-conflict"
+                ? "The --operation id was already used for a different request. Retry with a new operation id."
+                : code === "store.not-active"
+                  ? "The collaboration authority is not ACTIVE: initialize a fresh lane with mstar store init --harness <abs> or activate the staged lane, then retry mstar store collaboration bind --provider linear --remote-project <name-or-id> --operation <id> --harness <abs>."
+                  : id === "store.init" && code === "remote.unavailable"
         ? "Store init never creates a remote cache: access to the canonical origin and the protected selector ref is the prerequisite, and the checkout is inspected with mstar harness paths. Then check mstar store collaboration remote status --harness <abs>, have the Host Agent verify the selected scope, complete the reviewed bind with mstar store collaboration remote bind --harness <abs> --input <file|->, and retry mstar store init --harness <abs>."
         : id === "store.init" && code === "collaboration.stale-binding"
         ? "Store init never creates or adopts an authority this checkout is not bound to: inspect the checkout with mstar harness paths and correct its origin or .mstarc mode. A remote checkout whose selector moved or whose binding is stale re-establishes its cache with mstar store collaboration remote bind --harness <abs> --input <file|->, then retries mstar store init --harness <abs>. A local or mirror checkout that holds no finalized binding for its own published authority adopts it with mstar store collaboration adopt --harness <abs> --expect-store <store-id>; a checkout that now resolves to another repository starts a new checkout instead."
@@ -142,7 +156,7 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
           : code === "migration.output-exists"
             ? "Choose a new absolute --out path: a migration manifest is create-only and never overwrites an existing file. The existing file is unchanged."
           : code === "remote.operation-conflict"
-            ? "A recorded migration item already carries different content under this migration id. Restore the recorded content, or export the changed project under a NEW --migration-id; only a provably-unsent abandoned attempt is re-admitted, and its window re-run is that retry."
+            ? "A recorded migration item already carries different content under this migration id. Restore the recorded content, or export the changed repository under a NEW --migration-id; only a provably-unsent abandoned attempt is re-admitted, and its window re-run is that retry."
           : code === "migration.publish-failed"
             ? "Resolve the named filesystem condition (permissions, space or a missing directory), then rerun the same migrate-export with the same --out; no temp file remains and any existing file is unchanged."
           : code === "remote.intent-not-found" || code === "remote.dispatch-refused"
@@ -363,6 +377,14 @@ function jsonFile<T>(value: string, flag: string): T {
 function required(value: string | undefined, flag: string): string {
   if (value === undefined || value.trim() === "") throw new SddScriptError(`${flag} is required`, 2);
   return value;
+}
+function expectStoreRevision(value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  const revision = typeof value === "number" ? value : Number(String(value).trim());
+  if (!Number.isSafeInteger(revision) || revision < 0) {
+    throw new SddScriptError("--expect-store must be a non-negative integer collaboration store revision", 2);
+  }
+  return revision;
 }
 function requireInputs(input: StoreInput, fields: readonly (keyof StoreInput)[]): void {
   const missing = fields.filter((field) => typeof input[field] !== "string" || input[field]!.trim() === "");
@@ -640,6 +662,36 @@ async function executeCollaboration(id: string, input: StoreInput, invocation: I
       ? undefined
       : absoluteFile(outputPath(input.out, invocation.cwd)!, "--out");
     const writeReceipt = (value: unknown) => publishReport(out, value);
+    if (verb === "show") {
+      const location = resolveCollaborationLocation(context);
+      if (location.mode === "remote") return ok(id, { mode: location.mode, ...(await readRemoteStatus(context)) });
+      return ok(id, { mode: location.mode, ...(await readRepositoryBinding(context)) });
+    }
+    if (verb === "bind") {
+      requireInputs(input, ["provider", "remoteProject", "operation"]);
+      const repoRoot = resolveRepoRoot(context.harnessDir) ?? resolveRepoRoot(invocation.cwd) ?? invocation.cwd;
+      const repo = readRepoLinearBinding(repoRoot);
+      if (repo.kind === "invalid") return refused(id, Object.assign(new Error(repo.message), { code: repo.code }), invocation);
+      const provider = required(input.provider, "--provider");
+      const enabled = repo.kind === "bound" && repo.binding.enabled;
+      if (!enabled || provider !== "linear") {
+        const why = repo.kind === "absent"
+          ? repo.message.replace(/^\[?linear\.[a-z-]+\]?:?\s*/, "")
+          : "a [linear] block exists in the repository .mstarc but enabled is not true";
+        return refused(id, Object.assign(new Error(`[linear.provider-disabled] Provider "${provider}" is not enabled here: ${why}`), { code: "linear.provider-disabled" }), invocation);
+      }
+      if (repo.kind !== "bound") return refused(id, new Error("[linear.provider-disabled] no repository [linear] block"), invocation);
+      const expectedStoreRevision = expectStoreRevision(input.expectStore);
+      return ok(id, await bindRepositoryBinding(context, {
+        provider,
+        workspace: repo.binding.workspace,
+        team: repo.binding.team,
+        remoteProject: required(input.remoteProject, "--remote-project"),
+      }, {
+        operationId: required(input.operation, "--operation"),
+        ...(expectedStoreRevision === undefined ? {} : { expectedStoreRevision }),
+      }));
+    }
     if (verb === "plan") {
       const manifest = await planCollaborationCutover(context);
       const report = writeReceipt(manifest);
@@ -664,7 +716,9 @@ async function executeCollaboration(id: string, input: StoreInput, invocation: I
     }
     if (verb === "adopt") {
       const adoption = await adoptCollaborationBinding(context, {
-        ...(input.expectStore === undefined ? {} : { expectStoreId: required(input.expectStore, "--expect-store") }),
+        ...(input.expectStore === undefined
+          ? {}
+          : { expectStoreId: required(typeof input.expectStore === "string" ? input.expectStore : String(input.expectStore), "--expect-store") }),
       });
       const report = writeReceipt(adoption);
       return ok(id, { ...adoption, receiptFile: report.out, reportError: report.reportError });
@@ -683,7 +737,6 @@ async function executeCollaboration(id: string, input: StoreInput, invocation: I
     }
     if (verb === "migrate-export") {
       const exported = await exportRemoteMigration(context, {
-        projectId: required(input.project, "--project"),
         migrationId: required(input.migrationId, "--migration-id"),
         out: absoluteFile(required(input.out, "--out"), "--out"),
       });
@@ -713,7 +766,9 @@ function collaborationDefinition(verb: (typeof collaborationVerbs)[number]): Com
     activate: ["harness", "manifest", "operator", "attestation", "out"],
     restore: ["harness", "backup", "operator", "attestation", "out"],
     adopt: ["harness", "expectStore", "out"],
-    "migrate-export": ["harness", "project", "migrationId", "out"],
+    bind: ["harness", "provider", "remoteProject", "operation", "expectStore"],
+    show: ["harness"],
+    "migrate-export": ["harness", "migrationId", "out"],
     withdraw: ["harness", "operator", "reason", "out"],
   };
   const optionKeys = optionsByVerb[verb];
@@ -734,16 +789,24 @@ function collaborationDefinition(verb: (typeof collaborationVerbs)[number]): Com
       : verb === "withdraw"
         ? "absolute path for the withdrawal receipt; the receipt is create-only, never overwrites an existing file, and is published BEFORE anything is removed"
         : "optional absolute path for the receipt or manifest this verb writes",
-    expectStore: "optional store id this adoption must match (refuses any other live authority)",
-    project: "the local project id whose issues, history and milestones this export carries",
+    expectStore: verb === "bind"
+      ? "optional collaboration store revision; when supplied the binding is refused if the store moved"
+      : "optional store id this adoption must match (refuses any other live authority)",
+    provider: "provider name; only `linear` is supported",
+    remoteProject: "the external Linear project this repository mirrors; workspace and team come from .mstarc [linear]",
     migrationId: "caller-owned lowercase UUID that keys every derived operation id; a new id is required for changed content",
   };
   const options = optionKeys.map((key) => ({
     key,
-    flags: optionFlags[key],
+    flags: key === "expectStore" && verb === "bind"
+      ? "--expect-store <n>"
+      : key === "operation" && verb === "bind"
+        ? "--operation <id>"
+        : optionFlags[key],
     required:
       key === "harness" ||
-      (verb === "migrate-export" && (key === "project" || key === "migrationId" || key === "out")) ||
+      (verb === "bind" && (key === "provider" || key === "remoteProject" || key === "operation")) ||
+      (verb === "migrate-export" && (key === "migrationId" || key === "out")) ||
       (verb === "withdraw" && (key === "operator" || key === "reason" || key === "out")) ||
       (key === "backup" && verb === "restore"),
     ...(optionHelp[key] === undefined ? {} : { help: optionHelp[key] }),
@@ -754,8 +817,10 @@ function collaborationDefinition(verb: (typeof collaborationVerbs)[number]): Com
     activate: "Publish the verified target for this exact manifest after the operator's stop evidence: this resumes its own durable fence or replays its already committed activation, and never republishes another source's authority.",
     restore: "Restore the collaboration image of a verified pair into an ABSENT canonical target, create-only, with a bumped collaboration epoch and a recorded restore receipt. Never overwrites, quarantines or deletes an existing authority.",
     adopt: "Bind THIS checkout to an already published authority whose recorded lineage proves the exact live store and epoch. Mutates no collaboration data; refuses a missing, ambiguous or mismatched lineage and never overwrites a binding.",
+    bind: "Record which external Linear project this repository mirrors; workspace and team come from the repository's .mstarc [linear] block, and a different remote project is refused.",
+    show: "Show this repository's Linear mirror binding, or the named absence when it mirrors none; a remote checkout reports its singleton scope, generation and freshness.",
     "migrate-export":
-      "Read one project's issues, their five history members and its milestones from ONE deferred collaboration read transaction, then publish the portable manifest `remote migrate-admit` consumes. Exit 0 discloses {manifestDigest, issues, milestones, sourceRevision} only after a create-only publish; an existing --out refuses migration.output-exists and stays byte-identical, and any publish failure removes the temp file and exits non-zero. Identity, timestamps and revision are preserved, and a remote checkout is refused (export BEFORE the remote bind retires the lane).",
+      "Read this repository's issues, their five history members and its milestones from ONE deferred collaboration read transaction, then publish the portable manifest `remote migrate-admit` consumes. Exit 0 discloses {manifestDigest, issues, milestones, sourceRevision} only after a create-only publish; an existing --out refuses migration.output-exists and stays byte-identical, and any publish failure removes the temp file and exits non-zero. Identity, timestamps and revision are preserved, and a remote checkout is refused (export BEFORE the remote bind retires the lane).",
     withdraw:
       "Clear a selector observation this checkout can no longer confirm, after the canonical origin is proven to publish none: publish a create-only receipt at --out, then remove `collaboration-selector-observation.json`. A still-published selector, an unreachable origin, another repository's observation or any unsettled outbox intent refuses before a byte is removed; a v3 remote binding is retired only behind that proven-zero-intent cache.",
   };
@@ -765,7 +830,7 @@ function collaborationDefinition(verb: (typeof collaborationVerbs)[number]): Com
     input: inputSchema.pick(shape),
     rootInputs: [],
     output: commandEnvelopeSchema,
-    effects: ["read", "write"],
+    effects: verb === "show" ? ["read"] : ["read", "write"],
     description: descriptions[verb],
     execute: (input, invocation) => execute(id, input, invocation),
   };
@@ -822,7 +887,7 @@ async function executeRemote(id: string, input: StoreInput, invocation: Invocati
     const target = absoluteFile(required(input.harness, "--harness"), "--harness");
     const context: StoreContext = { harnessDir: path.resolve(target) };
     if (verb === "status") {
-      return ok(id, await readRemoteStatus(context, input.project));
+      return ok(id, await readRemoteStatus(context));
     }
     if (verb === "bind") {
       const batch = await readRemoteJson(invocation, input.input, "--input");
@@ -835,7 +900,6 @@ async function executeRemote(id: string, input: StoreInput, invocation: Invocati
     if (verb === "adopt-issue") {
       const adoption = await readRemoteJson(invocation, input.input, "--input");
       return ok(id, await prepareRemoteAdoption(context, {
-        projectId: required(input.project, "--project"),
         issueId: required(input.issue, "--issue"),
         operationId: required(input.operation, "--operation"),
         adoption,
@@ -843,7 +907,7 @@ async function executeRemote(id: string, input: StoreInput, invocation: Invocati
     }
     if (verb === "migrate-admit") {
       const manifest = await readRemoteDocument(invocation, input.input, "--input");
-      return ok(id, await admitRemoteBatchDocument(context, manifest.document, manifest.text, input.from, required(input.project, "--project")));
+      return ok(id, await admitRemoteBatchDocument(context, manifest.document, manifest.text, input.from));
     }
     if (verb === "migrate-dispatch") {
       if (input.operation !== undefined) {
@@ -881,11 +945,11 @@ const remoteInputDocuments: Partial<Record<(typeof remoteVerbs)[number], z.ZodTy
 function remoteDefinition(verb: (typeof remoteVerbs)[number]): CommandDefinition<StoreInput, unknown> {
   const id = `store.collaboration.remote.${verb}`;
   const optionsByVerb: Record<(typeof remoteVerbs)[number], (keyof StoreInput)[]> = {
-    status: ["harness", "project"],
+    status: ["harness"],
     bind: ["harness", "input"],
     observe: ["harness", "input"],
-    "adopt-issue": ["harness", "project", "issue", "operation", "input"],
-    "migrate-admit": ["harness", "project", "input", "from"],
+    "adopt-issue": ["harness", "issue", "operation", "input"],
+    "migrate-admit": ["harness", "input", "from"],
     "migrate-dispatch": ["harness", "operation", "batch", "next"],
     "migrate-receipt": ["harness", "input"],
   };
@@ -893,9 +957,6 @@ function remoteDefinition(verb: (typeof remoteVerbs)[number]): CommandDefinition
   const shape = Object.fromEntries(optionKeys.map((key) => [key, true])) as { [Key in keyof StoreInput]?: true };
   const optionHelp: Partial<Record<keyof StoreInput, string>> = {
     harness: "absolute path to this checkout's harness (the operation target, never discovered from the working directory)",
-    project: verb === "migrate-admit"
-      ? "the local project id this batch migrates; it must equal the manifest's projectId"
-      : "the local project id this cache binds; native issue detail and adoption require it, and it is never guessed",
     issue: "the exact immutable Linear provider issue id (a UUID, never a display id such as ENG-42)",
     operation: "caller-owned UUID for this adoption intent; unique across the repository",
     input: `path to the strict JSON document, or - for stdin; the document shape publishes as payloadSchemas.inputDocument in \`mstar schema --command ${id}\``,
@@ -905,13 +966,13 @@ function remoteDefinition(verb: (typeof remoteVerbs)[number]): CommandDefinition
   };
   const descriptions: Record<(typeof remoteVerbs)[number], string> = {
     status:
-      "Report the checked selector/phase, this checkout's remote binding, and each bound project's latest revision, completeness, asOf, provider scope and access verdict. Reads and creates nothing; no provider content is printed.",
+      "Report the checked selector/phase, this checkout's remote binding, and the bound repository's latest revision, completeness, asOf, provider scope and access verdict. Reads and creates nothing; no provider content is printed.",
     bind:
       "Verify one ScopeCheck per selected project and create or advance this checkout's private remote cache lane. Every check must prove the exact selected tenant/team/project and all five capabilities; the lane records the reviewed selector commit/generation.",
     observe:
-      "Accept one verification/observation submission and replace one project's cache evidence atomically. A negative check records the invalidation and returns its named refusal; a partial snapshot is stored as partial. It never creates or adopts an issue.",
+      "Accept one verification/observation submission and replace the repository's cache evidence atomically. A negative check records the invalidation and returns its named refusal; a partial snapshot is stored as partial. It never creates or adopts an issue.",
     "adopt-issue":
-      "Validate a strict adoption document against the exact observed, UNMARKED native issue and freeze it as ONE durable outbox intent under --operation. The returned state is the durable fact: an enqueued intent is not an adopted issue. A marked or differently referenced issue refuses, and no title, native status or caller-supplied project adopts.",
+      "Validate a strict adoption document against the exact observed, UNMARKED native issue and freeze it as ONE durable outbox intent under --operation. The returned state is the durable fact: an enqueued intent is not an adopted issue. A marked or differently referenced issue refuses, and no title, native status or caller-supplied scope adopts.",
     "migrate-admit":
       "Admit one bounded migration window from ONE complete observation. Every window item is identified by its migration key (migrationId + issueRef, or migrationId + milestones) and reports state outstanding|content-changed|rebound|rebased|observed-binding|replayed: a never-recorded row is frozen; a provably-unsent abandoned item is re-admitted under attempt + 1; an enqueued row whose content changed is abandoned with reason content-changed and refrozen at attempt + 1; an unchanged enqueued row from an older observation is rebound into the new batch (same operation id, attempt and frozen request); a milestone project-replace whose frozen journal head moved is rebased at attempt + 1 with the current head (an unchanged head rebinds, a source milestone id already present refuses remote.scope-mismatch, and under a multi-head journal a milestone set that needs an unsent request reports journal-fork with its row untouched while the issue items proceed); an issue reference the new observation already binds is proved only by a confirmed local row (replayed) and otherwise reported as observed-binding: every enqueued row of that key is abandoned with reason observed-binding, nothing is frozen, and the owner is derived only from confirmed evidence with ownerProven false when none exists; the same observation replays idempotently. Items already in flight (unconfirmed) or forked (conflict) are reported in leftBehind and never touched, and a prior batch left with no enqueued item is marked superseded. Only the requested window is validated, so an observation carrying earlier windows' real effects is expected. A conflict that a confirmed repair has merged is exempt from the binding's FIFO; any other unsettled intent outside this migration refuses remote.dispatch-refused. No permit is issued here: every frozen item is enqueued with no attempt id, so a lost admission response is provably unsent — dispatch items from the returned batch. Items outside the window are not examined.",
     "migrate-dispatch":
@@ -934,8 +995,8 @@ function remoteDefinition(verb: (typeof remoteVerbs)[number]): CommandDefinition
     required:
       key === "harness" ||
       (verb === "migrate-receipt" && key === "input") ||
-      (verb === "migrate-admit" && (key === "project" || key === "input")) ||
-      (verb === "adopt-issue" && (key === "project" || key === "issue" || key === "operation" || key === "input")),
+      (verb === "migrate-admit" && key === "input") ||
+      (verb === "adopt-issue" && (key === "issue" || key === "operation" || key === "input")),
     ...(optionHelp[key] === undefined ? {} : { help: optionHelp[key] }),
   }));
   return {

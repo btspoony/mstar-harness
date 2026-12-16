@@ -12,7 +12,6 @@ const FAMILY_OWNING_SKILL: Readonly<Record<string, string>> = {
   // is owned by the skill that documents it, not by the issue store.
   "issue-sync": "mstar-issue-mirror",
   milestone: "mstar-project-governance",
-  project: "mstar-project-governance",
   // see packages/commands/src/owning-skills.ts - // why: The board is read and cleaned at the iteration read/write points, so the
   // skill that owns those points owns the verb.
   planboard: "mstar-iteration",
@@ -60,6 +59,8 @@ const COMMAND_OWNING_SKILL: Readonly<Record<string, string>> = {
   "worktree.cleanup": "mstar-iteration",
   "worktree.register": "mstar-branch-worktree",
   "store.collaboration.migrate-export": "mstar-remote-collaboration",
+  "store.collaboration.bind": "mstar-remote-collaboration",
+  "store.collaboration.show": "mstar-remote-collaboration",
   // see skills/mstar-remote-collaboration/SKILL.md — leaving remote collaboration is that skill's own documented exit procedure.
   "store.collaboration.withdraw": "mstar-remote-collaboration",
   "store.composite-abandon": "mstar-artifacts",

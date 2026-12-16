@@ -147,6 +147,13 @@ describe("folded MCP command families", () => {
     });
   });
 
+  test("the retired project family publishes no MCP tool", async () => {
+    expect(definitions.filter((definition) => definition.id.startsWith("project."))).toEqual([]);
+    await withClient(async (_client, tools) => {
+      expect(tools.map((tool) => tool.name)).not.toContain("mstar_project");
+    });
+  });
+
   test("a catalog member would fold to mstar_catalog, so its absence is a removal", () => {
     const [definition] = definitions;
     if (definition === undefined) throw new Error("the command registry must not be empty");

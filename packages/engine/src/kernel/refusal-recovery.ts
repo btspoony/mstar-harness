@@ -44,8 +44,7 @@ export const RECOVERY_INTENTS = [
   "store.initialize",
   "store.activate",
   "collaboration.bind",
-  "project.bind",
-  "project.update",
+  "collaboration.repository-binding",
   "persist.delete",
   "remote.dispatch",
   "evidence.record",
@@ -80,7 +79,6 @@ export const RECOVERY_INTENTS = [
   "sync.apply-take-run",
   "pr.merge-gate",
   "pr.review.post",
-  "linear.rebind-own-project",
   "harness.paths",
   "plan.run",
   "workflow.resume-recover",
@@ -296,10 +294,6 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // explicitly and reruns the same iteration registration.
   // see packages/commands/src/families/workflow.impl.ts (executeIterationRun)
   sharedGuard("iteration.run.anchor-missing", "packages/commands/src/families/workflow.impl.ts", "iteration-anchor", "iteration.run"),
-  // A project id already registered under a different identity: the repair
-  // changes that identity behind its revision guard.
-  // see packages/commands/src/families/project.ts (project register)
-  sharedGuard("project.conflict", "packages/commands/src/families/project.ts", "project-conflict", "project.update"),
   // A delete the addressed store could not perform: the repair retries the
   // delete against the resolved store.
   // see packages/commands/src/families/persist.impl.ts (persist delete)
@@ -390,7 +384,7 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // see packages/commands/src/refusal-recovery.ts (pr.merge-gate) — threads stay unresolved until resolved or waived; a gate rerun reproduces the refusal.
   sharedGuard("pr.merge-gate.unresolved", "packages/commands/src/families/pr.impl.ts", "merge-gate", "pr.merge-gate"),
   sharedGuard("pr.review.post.wrong-target", "packages/commands/src/families/pr-review.impl.ts", "review-target", "pr.review.post"),
-  sharedGuard("linear.rebind-refused", "packages/engine/src/domains/collaboration/project.ts", "provider-rebind", "linear.rebind-own-project"),
+  sharedGuard("linear.rebind-refused", "packages/engine/src/domains/collaboration/repository-binding.ts", "provider-rebind", "collaboration.repository-binding"),
   sharedGuard("cleanup.refuse.active-lease", CLEANUP_SOURCE, "active-lease", "cleanup.terminal-guard"),
   sharedGuard("cleanup.refuse.foreign-worktree", CLEANUP_SOURCE, "foreign-worktree", "cleanup.terminal-guard"),
   sharedGuard("cleanup.refuse.foreign-branch", CLEANUP_SOURCE, "foreign-branch", "cleanup.terminal-guard"),

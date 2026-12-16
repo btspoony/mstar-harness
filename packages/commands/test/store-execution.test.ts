@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { captureIssue } from "@mstar-harness/engine/application/issue";
-import { initializeCollaborationStore, mintIssueRef, openStore, resolveCollaborationLocation, writeCollaborationBinding } from "@mstar-harness/engine/kernel";
+import { computeIdentityKey, initializeCollaborationStore, mintIssueRef, openStore, resolveCollaborationLocation, writeCollaborationBinding } from "@mstar-harness/engine/kernel";
 import { bindRemoteAuthority, ingestRemoteObservation } from "@mstar-harness/engine/collaboration";
 import { completeSnapshot, createRemoteScope, positiveCheck, submission, REMOTE_IDS } from "../../engine/src/remote-scope.fixture.js";
 import { getCommandDefinitions, getStoreCommandDefinitions } from "../src/index.js";
@@ -85,6 +85,19 @@ function dataOf(result: CommandEnvelope): Record<string, unknown> {
   return result.data as Record<string, unknown>;
 }
 
+const LINEAR_BLOCK = "[linear]\nenabled=true\nmode=mirror\nworkspace=acme\nteam=eng";
+
+async function linearFixture(label: string, linearBlock: string | null = LINEAR_BLOCK): Promise<{ root: string; harness: string }> {
+  const root = fixture(label);
+  const collaboration = readFileSync(join(root, ".mstarc"), "utf8");
+  writeFileSync(join(root, ".mstarc"), linearBlock === null ? collaboration : `${linearBlock}\n${collaboration}`);
+  const harness = join(root, ".mstar");
+  mkdirSync(harness, { recursive: true });
+  const initialized = await invoke(definition("store.init"), { harness }, root);
+  if (initialized.status !== "ok") throw new Error(JSON.stringify(initialized));
+  return { root, harness };
+}
+
 async function storeSnapshot(harnessDir: string): Promise<{ revision: number; epoch: number }> {
   const store = await openStore({ harnessDir }, "read");
   try {
@@ -101,6 +114,7 @@ describe("store and execution command surface", () => {
       "store.composite-abandon",
       "store.collaboration.plan", "store.collaboration.apply", "store.collaboration.activate", "store.collaboration.restore",
       "store.collaboration.adopt",
+      "store.collaboration.bind", "store.collaboration.show",
       "store.collaboration.migrate-export", "store.collaboration.withdraw",
       "store.collaboration.remote.status", "store.collaboration.remote.bind", "store.collaboration.remote.observe",
       "store.collaboration.remote.adopt-issue",
@@ -143,7 +157,7 @@ describe("store and execution command surface", () => {
     expect(refused.next).toBeUndefined();
   });
 
-  test("initializes despite symlinked project residuals, previews migration and backs up an explicitly named fixture store", async () => {
+  test("initializes despite symlinked project residuals, refuses the retired migration preview and backs up an explicitly named fixture store", async () => {
     const root = fixture("store-lifecycle");
     const harness = join(root, ".mstar");
     mkdirSync(harness, { recursive: true });
@@ -159,9 +173,8 @@ describe("store and execution command surface", () => {
     expect(existsSync(join(harness, "store.db"))).toBe(true);
 
     const migrate = await invoke(definition("store.migrate"), { harness }, root);
-    expect(migrate.status).toBe("ok");
-    expect(dataOf(migrate).blocksApply).toBe(false);
-    expect(dataOf(migrate).manifestFile).toBe(null);
+    expect(migrate).toMatchObject({ status: "refused", code: "store.migration-retired" });
+    expect(migrate.status === "refused" ? String(migrate.details?.recovery) : "").toContain("6.0.0-rc.1");
 
     const manifest = join(root, "recovery.json");
     const backup = await invoke(definition("store.backup"), { harness, out: manifest }, root);
@@ -184,7 +197,6 @@ describe("store and execution command surface", () => {
     const initialized = await invoke(definition("store.init"), { harness }, root);
     expect(initialized.status).toBe("ok");
     const finding = await captureIssue({ harnessDir: harness }, {
-      projectId: "_default",
       title: "Canonical store finding",
       kind: "bug",
       severity: "medium",
@@ -217,22 +229,26 @@ describe("store and execution command surface", () => {
     expect(existsSync(join(dirname(out), receipt.collaboration.path))).toBe(true);
   });
 
-  test("store init refuses catalog migration inputs", async () => {
-    for (const [label, legacyPath, contents] of [
-      ["project residuals", join("projects", "alpha", "residuals.json"), "{}\n"],
-      ["iterations catalog index", join("iterations", "README.md"), "# Iterations\n"],
-    ] as const) {
-      const root = fixture(`store-init-${label.replaceAll(" ", "-")}`);
-      const harness = join(root, ".mstar");
-      const legacyFile = join(harness, legacyPath);
-      mkdirSync(dirname(legacyFile), { recursive: true });
-      writeFileSync(legacyFile, contents);
+  test("store init ignores retired project residuals and refuses catalog migration inputs", async () => {
+    const residualRoot = fixture("store-init-project-residuals");
+    const residualHarness = join(residualRoot, ".mstar");
+    const residualFile = join(residualHarness, "projects", "alpha", "residuals.json");
+    mkdirSync(dirname(residualFile), { recursive: true });
+    writeFileSync(residualFile, "{}\n");
+    const residualInit = await invoke(definition("store.init"), { harness: residualHarness }, residualRoot);
+    expect(residualInit.status).toBe("ok");
+    expect(existsSync(join(residualHarness, "store.db"))).toBe(true);
+    expect(readFileSync(residualFile, "utf8")).toBe("{}\n");
 
-      const result = await invoke(definition("store.init"), { harness }, root);
-      expect(result.status).toBe("refused");
-      expect(result.code).toBe("store.already-exists");
-      expect(existsSync(join(harness, "store.db"))).toBe(false);
-    }
+    const root = fixture("store-init-iterations-index");
+    const harness = join(root, ".mstar");
+    const legacyFile = join(harness, "iterations", "README.md");
+    mkdirSync(dirname(legacyFile), { recursive: true });
+    writeFileSync(legacyFile, "# Iterations\n");
+    const result = await invoke(definition("store.init"), { harness }, root);
+    expect(result.status).toBe("refused");
+    expect(result.code).toBe("store.already-exists");
+    expect(existsSync(join(harness, "store.db"))).toBe(false);
   });
 
   test("refuses activation of an unapplied migration at the control-root store", async () => {
@@ -244,8 +260,17 @@ describe("store and execution command surface", () => {
     const before = await storeSnapshot(control);
 
     const manifestPath = join(root, "manifest.json");
-    const preview = await invoke(definition("store.migrate"), { harness: control, out: manifestPath }, root, control);
-    expect(preview.status).toBe("ok");
+    writeJson(manifestPath, {
+      version: 1,
+      controlRoot: control,
+      sources: [],
+      sourceSetDigest: "synthetic-source-set",
+      mappings: [],
+      unresolved: [],
+      vocabulary: { lifecycle: {}, severity: {}, kind: "review-obligation" },
+      retirement: { registers: [] },
+      blocksApply: false,
+    });
     const attestationPath = join(root, "attestation.json");
     writeJson(attestationPath, { attestedAt: "2026-09-26T00:00:00.000Z", operator: "fixture-operator", consumers: [], stoppedSessions: [] });
     // `--operator` is required since the attestation is generated (I-000297):
@@ -257,6 +282,101 @@ describe("store and execution command surface", () => {
     expect(await storeSnapshot(control)).toEqual(before);
   });
 
+});
+
+describe("store collaboration bind and show", () => {
+  test("store collaboration bind records the repository Linear binding and refuses a rebind", async () => {
+    const { root, harness } = await linearFixture("collab-bind");
+    const bound = await invoke(
+      definition("store.collaboration.bind"),
+      { harness, provider: "linear", remoteProject: "Team Roadmap", operation: "op-1" },
+      root,
+    );
+    expect(bound.status).toBe("ok");
+    expect(dataOf(bound)).toMatchObject({ provider: "linear", remoteProject: "Team Roadmap", revision: 1, changed: true });
+
+    const shown = await invoke(definition("store.collaboration.show"), { harness }, root);
+    expect(shown.status).toBe("ok");
+    expect(dataOf(shown)).toMatchObject({
+      mode: "local",
+      kind: "bound",
+      binding: { provider: "linear", workspace: "acme", team: "eng", remoteProject: "Team Roadmap" },
+    });
+
+    const refused = await invoke(
+      definition("store.collaboration.bind"),
+      { harness, provider: "linear", remoteProject: "Other Roadmap", operation: "op-2" },
+      root,
+    );
+    expect(refused.status).toBe("refused");
+    expect(refused.code).toBe("linear.rebind-refused");
+    expect(refused.status === "refused" ? String(refused.details?.recovery) : "").toContain("mstar store collaboration show");
+
+    const stale = await invoke(
+      definition("store.collaboration.bind"),
+      { harness, provider: "linear", remoteProject: "Team Roadmap", operation: "op-3", expectStore: 999 },
+      root,
+    );
+    expect(stale).toMatchObject({ status: "refused", code: "linear.revision-conflict" });
+  });
+
+  test("store collaboration show reports the named absence and bind requires an enabled repository block", async () => {
+    const absent = await linearFixture("collab-show-absent");
+    const shown = await invoke(definition("store.collaboration.show"), { harness: absent.harness }, absent.root);
+    expect(shown.status).toBe("ok");
+    expect(dataOf(shown)).toMatchObject({ mode: "local", kind: "absent", code: "linear.binding-absent" });
+    expect(String(dataOf(shown).message)).toContain("mstar store collaboration bind");
+
+    const disabled = await linearFixture("collab-bind-disabled", null);
+    const refused = await invoke(
+      definition("store.collaboration.bind"),
+      { harness: disabled.harness, provider: "linear", remoteProject: "Team Roadmap", operation: "op-1" },
+      disabled.root,
+    );
+    expect(refused).toMatchObject({ status: "refused", code: "linear.provider-disabled" });
+    expect(refused.status === "refused" ? String(refused.details?.recovery) : "").toContain("mstar store collaboration bind");
+
+    const bindOptions = definition("store.collaboration.bind").cli.options.map((option) => option.flags);
+    expect(bindOptions).toEqual(expect.arrayContaining([
+      "--harness <path>",
+      "--provider <name>",
+      "--remote-project <name-or-id>",
+      "--operation <id>",
+      "--expect-store <n>",
+    ]));
+    for (const id of [
+      "store.collaboration.bind",
+      "store.collaboration.show",
+      "store.collaboration.migrate-export",
+      "store.collaboration.remote.status",
+      "store.collaboration.remote.adopt-issue",
+      "store.collaboration.remote.migrate-admit",
+    ]) {
+      expect(definition(id).cli.options.map((option) => option.flags).join(" ")).not.toContain("--project");
+    }
+  });
+
+  test("store collaboration show reports the remote singleton scope, generation and freshness", async () => {
+    const root = mkdtempSync(join(tmpdir(), "mstar-collab-show-remote-"));
+    roots.push(root);
+    const scope = createRemoteScope(root, "show");
+    const commit = scope.publish();
+    const remoteContext = scope.context();
+    await bindRemoteAuthority(remoteContext, scope.batch(commit));
+    const check = positiveCheck();
+    await ingestRemoteObservation(remoteContext, submission(commit, check, completeSnapshot(check), 0));
+    const shown = await invoke(definition("store.collaboration.show"), { harness: scope.harness }, scope.repo);
+    expect(shown.status).toBe("ok");
+    expect(dataOf(shown)).toMatchObject({
+      mode: "remote",
+      selector: { commit, generation: 3, phase: "active" },
+      project: {
+        scope: { provider: "linear", workspaceId: REMOTE_IDS.workspaceId, teamId: REMOTE_IDS.teamId, projectId: REMOTE_IDS.providerProjectId },
+        completeness: "complete",
+        freshness: "fresh",
+      },
+    });
+  });
 });
 
 const MIGRATION_AT = "2026-11-20T00:00:00.000Z";
@@ -285,15 +405,11 @@ describe("remote migrate-admit", () => {
       );
       writeCollaborationBinding(context, { ...authority, binding: "active" });
       db.prepare(
-        "insert into projects(project_id, title, description, relative_path, lifecycle, revision, registered_at, updated_at) " +
-          "values (?, 'Migration project', null, ?, 'active', 1, ?, ?)",
-      ).run(REMOTE_IDS.projectId, `${REMOTE_IDS.projectId}/roadmap.md`, MIGRATION_AT, MIGRATION_AT);
-      db.prepare(
-        "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, " +
+        "insert into issues(id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, " +
           "closed_at, closure_note, created_at, updated_at, revision, provider, identity_key, issue_ref, milestone_id) " +
-          "values ('I-000001', ?, 'Issue 1', 'bug', 'high', 'open', 'impact', 'acceptance', null, ?, null, null, ?, ?, 7, " +
+          "values ('I-000001', 'Issue 1', 'bug', 'high', 'open', 'impact', 'acceptance', null, ?, null, null, ?, ?, 7, " +
           "'local', ?, ?, null)",
-      ).run(REMOTE_IDS.projectId, MIGRATION_AT, MIGRATION_AT, MIGRATION_AT, `${REMOTE_IDS.projectId}:I-000001`, mintIssueRef());
+      ).run(MIGRATION_AT, MIGRATION_AT, MIGRATION_AT, computeIdentityKey("fixture-migrate", "migrate-admit", "accepted"), mintIssueRef());
     } finally {
       db.close();
     }
@@ -301,7 +417,7 @@ describe("remote migrate-admit", () => {
     const out = join(root, "manifest.json");
     const exported = await invoke(
       definition("store.collaboration.migrate-export"),
-      { harness, project: REMOTE_IDS.projectId, migrationId: randomUUID(), out },
+      { harness, migrationId: randomUUID(), out },
       local,
     );
     if (exported.status !== "ok") throw new Error(JSON.stringify(exported));
@@ -316,7 +432,7 @@ describe("remote migrate-admit", () => {
       await ingestRemoteObservation(remoteContext, submission(commit, check, completeSnapshot(check), 0));
       const envelope = await invoke(
         definition("store.collaboration.remote.migrate-admit"),
-        { harness: scope.harness, input, project: REMOTE_IDS.projectId, from: 0 },
+        { harness: scope.harness, input, from: 0 },
         scope.repo,
       );
       const reader = new DatabaseSync(
@@ -360,7 +476,7 @@ describe("remote migrate-admit", () => {
     const document = join(root, "refused-verb-doc.json");
     writeFileSync(document, JSON.stringify({
       manifestVersion: "migration-manifest.v1", migrationId: "11111111-1111-4111-8111-111111111111",
-      projectId: REMOTE_IDS.projectId, items: [],
+      items: [],
     }));
     const harness = join(root, ".mstar");
     mkdirSync(harness, { recursive: true });
@@ -368,7 +484,7 @@ describe("remote migrate-admit", () => {
       ["store.collaboration.remote.migrate-dispatch", "migrate-dispatch", { operation: "22222222-2222-4222-8222-222222222222" }],
       ["store.collaboration.remote.migrate-admit", "migrate-admit", {}],
     ] as const) {
-      const refused = await invoke(definition(id), { harness, input: document, project: REMOTE_IDS.projectId, ...extra }, root);
+      const refused = await invoke(definition(id), { harness, input: document, ...extra }, root);
       expect(refused.status).toBe("refused");
       expect((refused.details as { refused_verb?: unknown } | undefined)?.refused_verb).toBe(verb);
     }
@@ -380,7 +496,7 @@ describe("remote migrate-admit", () => {
     writeFileSync(input, Buffer.from([0x7b, 0x22, 0xff, 0x22, 0x7d]));
     const result = await invoke(
       definition("store.collaboration.remote.migrate-admit"),
-      { harness: join(root, ".mstar"), input, project: REMOTE_IDS.projectId },
+      { harness: join(root, ".mstar"), input },
       root,
     );
     expect(result).toMatchObject({ status: "usage", code: "usage", exitCode: 2 });
@@ -393,7 +509,7 @@ describe("remote migrate-admit", () => {
     writeFileSync(input, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('{"version":1}')]));
     const result = await invoke(
       definition("store.collaboration.remote.migrate-admit"),
-      { harness: join(root, ".mstar"), input, project: REMOTE_IDS.projectId },
+      { harness: join(root, ".mstar"), input },
       root,
     );
     expect(result).toMatchObject({ status: "usage", code: "usage", exitCode: 2 });

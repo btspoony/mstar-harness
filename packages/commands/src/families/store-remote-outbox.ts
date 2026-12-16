@@ -18,7 +18,6 @@ import type { CommandDefinition, CommandEffect, CommandEnvelope, InvocationConte
 
 const inputSchema = z.object({
   harness: z.string().optional(),
-  project: z.string().optional(),
   operation: z.string().optional(),
   input: z.string().optional(),
   reason: z.string().optional(),
@@ -38,7 +37,6 @@ type OutboxVerb = (typeof outboxVerbs)[number];
 
 const optionFlags: Record<keyof OutboxInput, string> = {
   harness: "--harness <path>",
-  project: "--project <local-project-id>",
   operation: "--operation <uuid>",
   input: "--input <file|->",
   reason: "--reason <text>",
@@ -57,7 +55,7 @@ function refused(
   id: string,
   error: unknown,
   invocation?: InvocationContext,
-  cause?: { readonly operation?: string; readonly project?: string; readonly input?: string },
+  cause?: { readonly operation?: string; readonly input?: string },
 ): CommandEnvelope<never> {
   const message = error instanceof Error ? error.message : String(error);
   const record = error !== null && typeof error === "object" ? (error as Record<string, unknown>) : undefined;
@@ -94,7 +92,6 @@ function refused(
       refused_verb: id.slice("store.collaboration.remote.".length),
       refused_code: code,
       ...(cause?.operation === undefined ? {} : { operation: cause.operation }),
-      ...(cause?.project === undefined ? {} : { project: cause.project }),
       ...(cause?.input === undefined ? {} : { input: cause.input }),
       recovery_authoritative: true,
     },
@@ -112,7 +109,7 @@ const CACHE_REBUILD_ROUTE =
 
 function recoveryFor(code: string, verb: OutboxVerb, details?: Record<string, unknown>): string {
   if (code === "remote.intent-not-found") {
-    return "List this project's durable intents with mstar store collaboration remote outbox-pending --harness <abs> --project <local-project-id>, then address the operation id it names; an operation id is never regenerated to make a write succeed.";
+    return "List this repository's durable intents with mstar store collaboration remote outbox-pending --harness <abs>, then address the operation id it names; an operation id is never regenerated to make a write succeed.";
   }
   if (code === "remote.operation-conflict") {
     return "This operation id already holds a different request, kind or generation. Inspect the recorded content with mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>; for a conflicted fork, prepare the reviewed replacement with mstar store collaboration remote outbox-resolve --harness <abs> --operation <conflicted-uuid> --input <file>.";
@@ -205,7 +202,7 @@ async function execute(id: string, input: OutboxInput, invocation: InvocationCon
   try {
     const context: StoreContext = { harnessDir: path.resolve(absoluteFile(required(input.harness, "--harness"), "--harness")) };
     if (verb === "outbox-pending") {
-      return ok(id, await readPendingIntents(context, required(input.project, "--project")));
+      return ok(id, await readPendingIntents(context));
     }
     const operation = () => required(input.operation, "--operation");
     if (verb === "outbox-show") return ok(id, await readRemoteIntent(context, operation()));
@@ -224,7 +221,7 @@ async function execute(id: string, input: OutboxInput, invocation: InvocationCon
     }
     throw new SddScriptError(`unknown store collaboration remote outbox verb ${verb}`, 2);
   } catch (error) {
-    return refused(id, error, invocation, { operation: input.operation, project: input.project, input: input.input });
+    return refused(id, error, invocation, { operation: input.operation, input: input.input });
   }
 }
 
@@ -238,7 +235,7 @@ const outboxInputDocuments: Partial<Record<OutboxVerb, z.ZodType>> = {
 function outboxDefinition(verb: OutboxVerb): CommandDefinition<OutboxInput, unknown> {
   const id = `store.collaboration.remote.${verb}`;
   const optionsByVerb: Record<OutboxVerb, (keyof OutboxInput)[]> = {
-    "outbox-pending": ["harness", "project"],
+    "outbox-pending": ["harness"],
     "outbox-show": ["harness", "operation"],
     "outbox-dispatch": ["harness", "operation", "input"],
     "outbox-receipt": ["harness", "input"],
@@ -247,7 +244,7 @@ function outboxDefinition(verb: OutboxVerb): CommandDefinition<OutboxInput, unkn
     "outbox-abandon": ["harness", "operation", "reason"],
   };
   const requiredKeys: Record<OutboxVerb, (keyof OutboxInput)[]> = {
-    "outbox-pending": ["harness", "project"],
+    "outbox-pending": ["harness"],
     "outbox-show": ["harness", "operation"],
     "outbox-dispatch": ["harness", "operation"],
     "outbox-receipt": ["harness", "input"],
@@ -259,7 +256,6 @@ function outboxDefinition(verb: OutboxVerb): CommandDefinition<OutboxInput, unkn
   const shape = Object.fromEntries(optionKeys.map((key) => [key, true])) as { [Key in keyof OutboxInput]?: true };
   const optionHelp: Partial<Record<keyof OutboxInput, string>> = {
     harness: "absolute path to this checkout's harness (the operation target, never discovered from the working directory)",
-    project: "the local project id whose current-binding intents this listing reports",
     operation: "the caller-owned operation UUID this verb addresses (never a display id)",
     input: verb === "outbox-dispatch"
       ? `optional path (absolute, or relative to the working directory) to the host ForkObservation JSON, or - for stdin; required only to dispatch a reviewed resolution, and refused for an ordinary intent. The document shape publishes as payloadSchemas.inputDocument in \`mstar schema --command ${id}\``
@@ -270,9 +266,9 @@ function outboxDefinition(verb: OutboxVerb): CommandDefinition<OutboxInput, unkn
   };
   const descriptions: Record<OutboxVerb, string> = {
     "outbox-pending":
-      "List this project's current-binding unsettled intents - enqueued, unconfirmed and conflict - oldest first, each with its state and without a send permit or an attempt id. It is a read: listing implies no send right, and it creates and mutates nothing.",
+      "List this repository's current-binding unsettled intents - enqueued, unconfirmed and conflict - oldest first, each with its state and without a send permit or an attempt id. It is a read: listing implies no send right, and it creates and mutates nothing.",
     "outbox-show":
-      "Disclose one intent's binding, state, attempt id, request hash and frozen request, so the host can look up an uncertain attempt after a restart. It never grants a send permit, and content is withheld while the project's verified access check is not current.",
+      "Disclose one intent's binding, state, attempt id, request hash and frozen request, so the host can look up an uncertain attempt after a restart. It never grants a send permit, and content is withheld while the repository's verified access check is not current.",
     "outbox-dispatch":
       "Issue the ONE send permit for the oldest enqueue of its binding and mark it unconfirmed in one committed transaction, before any provider call. A replay returns state only. A reviewed resolution additionally requires the host ForkObservation through --input.",
     "outbox-receipt":
