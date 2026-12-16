@@ -133,7 +133,7 @@ function sourceStamp(envelope: ReadEnvelope<unknown>, offset: number): string {
               revision: collaboration.revision,
               code: collaboration.completeness === "partial" ? collaboration.code : null,
             },
-    execution: execution === null ? null : execution.asOf === null ? { asOf: null, code: execution.code } : { asOf: execution.asOf },
+    execution: execution === null ? null : execution.asOf === null ? { code: execution.code } : {},
     projection: { observed: projection.observed, generation: projection.generation, freshness: projection.freshness },
   });
 }

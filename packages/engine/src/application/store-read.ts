@@ -602,8 +602,7 @@ export type RuntimeTerminalAdoptionDTO = {
  * The runtime view: a paged, display-only read of the current execution graph.
  * Terminals outside the active registry are disclosed so a screen can show the
  * work the graph no longer lists, and the request's own `execution` observation
- * (with its revision) is the read's evidence -- the graph's CAS tokens are not
- * republished.
+ * is the read's evidence -- the graph's CAS tokens are not republished.
  */
 export type RuntimeDTO = {
   items: RuntimeWorkflowDTO[];

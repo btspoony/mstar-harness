@@ -158,7 +158,7 @@ describe("iteration.push-check --pr inspector scan", () => {
       view,
       commits: () => commits,
       checkRuns: (sha) => ({
-        total_count: 1,
+        total_count: sha === "bbbbbbb" ? 1 : 0,
         check_runs: sha === "bbbbbbb"
           ? [{ name: "mstar-inspector review", status: "in_progress" }]
           : [],
