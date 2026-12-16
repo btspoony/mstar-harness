@@ -64,6 +64,10 @@ An Assignment is **one document with two parts**: a `---`-fenced **YAML front ma
 execute_as: <role-id>
 # exactly one: forbidden, or allowed (<callees> — and what they may do)
 delegation: forbidden
+# optional delegation facts (with delegation: allowed): delegation_reasons (list), delegation_reason,
+# delegation_isolated (true|false), delegation_unit (Assignment file basename) → mstar-dispatch-gates § delegation
+# optional review selection (sdd; inline refuses these fields): review_risks (required for sdd; `none` allowed when assessed none),
+# review_handoffs (lists add a task review); omitted review_risks on sdd refuses `review-selection.risks.missing`
 # sdd | inline | N/A
 execution_mode: sdd
 # fresh | sticky | N/A — default fresh; sticky reuses the same implementer subagent across tasks,
