@@ -20,6 +20,7 @@ import {
   type ReviewSelection,
   type ReviewSelectionInput,
 } from "./review-selection.js";
+import { validateAssignmentFields } from "./dispatch.js";
 
 function codes(result: { violations: readonly { code: string }[] }): string[] {
   return result.violations.map((entry) => entry.code);
@@ -322,6 +323,199 @@ describe("delegation", () => {
     const result = decideDelegation({ ...LEAD_FACTS, writable: true, isolationNeeded: true, isolated: false });
     expect(codes(result)).toEqual(["delegation.isolation.missing"]);
     expect(result.violations[0]?.fix).toContain("worktree verify --l2 --tracks");
+  });
+});
+
+function assignmentDocument(fields: Record<string, string | string[] | undefined>): string {
+  const base: Record<string, string | string[] | undefined> = {
+    execute_as: "fullstack-dev",
+    delegation: "forbidden",
+    task_category: "logic",
+    working_branch: "feature/foo",
+    task_budget: "S \u2014 one implementer round",
+    ...fields,
+  };
+  const lines = ["---"];
+  for (const [key, value] of Object.entries(base)) {
+    if (value === undefined) continue;
+    if (Array.isArray(value)) {
+      if (value.length === 0) {
+        lines.push(`${key}: []`);
+      } else {
+        lines.push(`${key}:`);
+        for (const item of value) lines.push(`- ${item}`);
+      }
+    } else {
+      lines.push(`${key}: ${value}`);
+    }
+  }
+  lines.push("---", "", "## Assignment", "");
+  return lines.join("\n");
+}
+
+describe("assignment delegation validation", () => {
+  test("F1-1 blank delegation_reason is refused", () => {
+    const result = validateAssignmentFields(assignmentDocument({ write_domain: "work", delegation_reason: '"  "' }));
+    expect(codes(result)).toEqual(["delegation.reason.missing"]);
+    expect(result.delegation).toBeUndefined();
+  });
+
+  test("F1-2 read-only role cannot claim a writable lead unit", () => {
+    const result = validateAssignmentFields(
+      assignmentDocument({
+        execute_as: "verifier",
+        write_domain: "work",
+        delegation_reasons: ["facts-in-context"],
+        delegation_reason: "facts already in context",
+      }),
+    );
+    expect(codes(result)).toEqual(["delegation.direct.not-allowed"]);
+  });
+
+  test("F1-3 parallel writable unit requires verified isolation", () => {
+    const base = {
+      write_domain: "work",
+      working_branch: ["feature/a", "feature/b"],
+      delegation_reasons: ["parallel-work"],
+      delegation_reason: "two tracks write one package",
+    };
+    const refused = validateAssignmentFields(assignmentDocument(base));
+    expect(codes(refused)).toEqual(["delegation.isolation.missing"]);
+    const accepted = validateAssignmentFields(assignmentDocument({ ...base, delegation_isolated: "true" }));
+    expect(accepted.ok).toBe(true);
+    expect(accepted.violations).toEqual([]);
+    expect(accepted.delegation).toEqual({
+      unit: "assignment",
+      execution: "child",
+      reasons: ["parallel-work"],
+      reason: "two tracks write one package",
+    });
+  });
+
+  test("delegation facts derive from declared reasons and unit falls back in order", () => {
+    const defaultReasons = validateAssignmentFields(
+      assignmentDocument({ delegation_unit: "Task 2", delegation_reason: "child owns this unit" }),
+    );
+    expect(defaultReasons.delegation).toEqual({
+      unit: "Task 2",
+      execution: "child",
+      reasons: ["separate-context"],
+      reason: "child owns this unit",
+    });
+    const lead = validateAssignmentFields(
+      assignmentDocument({ delegation_reasons: ["facts-in-context"], delegation_reason: "facts are in context" }),
+    );
+    expect(lead.delegation).toEqual({
+      unit: "assignment",
+      execution: "lead",
+      reasons: ["facts-in-context"],
+      reason: "facts are in context",
+    });
+    const fromPlan = validateAssignmentFields(
+      assignmentDocument({ plan_id: "20261216-synthetic-plan", delegation_reason: "child owns this unit" }),
+    );
+    expect(fromPlan.delegation?.unit).toBe("20261216-synthetic-plan");
+    const fromOpt = validateAssignmentFields(assignmentDocument({ delegation_reason: "child owns this unit" }), {
+      unit: "task-2-report.md",
+    });
+    expect(fromOpt.delegation?.unit).toBe("task-2-report.md");
+    const explicit = validateAssignmentFields(
+      assignmentDocument({
+        plan_id: "plan-x",
+        delegation_unit: "Task 7",
+        delegation_reason: "child owns this unit",
+      }),
+      { unit: "file.md" },
+    );
+    expect(explicit.delegation?.unit).toBe("Task 7");
+  });
+
+  test("F1-4 no delegation or selection keys leaves the base envelope", () => {
+    const result = validateAssignmentFields(assignmentDocument({}));
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+    expect(Object.hasOwn(result, "delegation")).toBe(false);
+    expect(Object.hasOwn(result, "review")).toBe(false);
+  });
+
+  test("F1-5 invalid delegation keys use the dispatch refusal codes", () => {
+    const conflict = validateAssignmentFields(
+      assignmentDocument({
+        delegation_reasons: ["facts-in-context", "parallel-work"],
+        delegation_reason: "contradictory",
+      }),
+    );
+    expect(codes(conflict)).toEqual(["assignment.field.delegation-reasons-conflict"]);
+    const unknown = validateAssignmentFields(
+      assignmentDocument({ delegation_reasons: ["made-up"], delegation_reason: "reason" }),
+    );
+    expect(codes(unknown)).toEqual(["assignment.field.delegation-reason-unknown"]);
+    const fix = unknown.violations[0]?.fix ?? "";
+    for (const reason of [
+      "facts-in-context",
+      "separate-context",
+      "parallel-work",
+      "fresh-inspection",
+      "narrower-permissions",
+      "independent-control",
+    ]) {
+      expect(fix).toContain(reason);
+    }
+    const isolated = validateAssignmentFields(
+      assignmentDocument({ delegation_isolated: "yes", delegation_reason: "reason" }),
+    );
+    expect(codes(isolated)).toEqual(["assignment.field.delegation-isolated-invalid"]);
+  });
+});
+
+describe("assignment review selection validation", () => {
+  test("F1-5 sdd requires declared risks and known names", () => {
+    const missing = validateAssignmentFields(assignmentDocument({ execution_mode: "sdd" }));
+    expect(codes(missing)).toEqual(["review-selection.risks.missing"]);
+    expect(missing.review).toBeUndefined();
+    const unknownRisk = validateAssignmentFields(
+      assignmentDocument({ execution_mode: "sdd", review_risks: ["nonexistent"] }),
+    );
+    expect(codes(unknownRisk)).toEqual(["review-selection.risk.unknown"]);
+    const unknownHandoff = validateAssignmentFields(
+      assignmentDocument({
+        execution_mode: "sdd",
+        review_risks: ["security"],
+        review_handoffs: ["made-up"],
+      }),
+    );
+    expect(codes(unknownHandoff)).toEqual(["review-selection.handoff.unknown"]);
+  });
+
+  test("F1-5 an sdd selection returns review on the ok envelope", () => {
+    const selected = validateAssignmentFields(
+      assignmentDocument({
+        execution_mode: "sdd",
+        review_risks: ["security"],
+        review_handoffs: ["interface-handoff"],
+      }),
+    );
+    expect(selected.ok).toBe(true);
+    expect(selected.review?.taskReview).toBe("selected");
+    expect(selected.review?.taskReviewReasons).toContain("interface-handoff");
+    expect(selected.review?.seats).toEqual(["qc-specialist", "qc-specialist-2"]);
+    const none = validateAssignmentFields(assignmentDocument({ execution_mode: "sdd", review_risks: ["none"] }));
+    expect(none.ok).toBe(true);
+    expect(none.review?.taskReview).toBe("none");
+    expect(none.review?.seats).toEqual(["qc-specialist"]);
+  });
+
+  test("F1-5 inline refuses selection keys and other modes run no selection", () => {
+    const inline = validateAssignmentFields(
+      assignmentDocument({ execution_mode: "inline", review_risks: ["security"] }),
+    );
+    expect(codes(inline)).toEqual(["review-selection.mode.not-sdd"]);
+    const targeted = validateAssignmentFields(assignmentDocument({ execution_mode: "targeted" }));
+    expect(targeted.ok).toBe(true);
+    expect(targeted.review).toBeUndefined();
+    const na = validateAssignmentFields(assignmentDocument({ execution_mode: "N/A" }));
+    expect(na.ok).toBe(true);
+    expect(na.review).toBeUndefined();
   });
 });
 

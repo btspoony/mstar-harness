@@ -89,6 +89,7 @@ delegation: forbidden
 task_category: logic
 working_branch: feature/foo
 execution_mode: sdd
+review_risks: []
 task_budget: S — one implementer round closing the declared Files and gates
 ---
 
