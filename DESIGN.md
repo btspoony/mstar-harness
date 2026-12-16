@@ -353,23 +353,22 @@ and 5 below 619px — and no narrow treatment at all for the four list screens. 
 a licence to ship the wide table squeezed, so the product chooses:
 
 **Priority columns below the floor, declared widths from the prototype, and a scroll floor as
-the net.** The **column order is the prototype's too** (`prototype.html:1199-1207`): ID, Title,
-Project, Kind, Severity, Disposition, Last activity. A product-only fact sits next to the fact it
-belongs to (the milestone follows the project) and never displaces the prototype's sequence;
-`Workflows` (`:1548-1553`), `Iterations` (`:1664-1669`) and `Projects` (`:1757-1762`) follow their
-own prototype tables the same way. Concretely, every list table declares a px width for all but one column; that one
-flexible column (the title) takes the rest, and the widths are **the prototype's own values
-copied verbatim** (`prototype.html:1196-1198`): id 86, title flexible, project 128, kind 112,
-severity 100, disposition 104, last activity 116. Workflows is 282/flex/200/150/140/190
-(`:1542`), Iterations 250/flex/190/96/130/64 (`:1659`), Projects 310/flex/110/210/90
-(`:1752`). They are declared on a `<colgroup>`, which is the element `table-layout: fixed`
-actually reads — a width on each `<th>` reproduces the same thing only when the browser
-agrees, and a cell that drills two levels deep does not.
+the net.** The **column order is the prototype's too** (`prototype.html:1183-1197`): ID, Title,
+Kind, Severity, Disposition, Last activity. The retired project tier is gone from the issue
+table and its filter bar; a product-only fact never displaces the prototype's sequence.
+`Workflows` and `Iterations` follow their own prototype tables the same way. Concretely, every
+list table declares a px width for all but one column; that one flexible column (the title)
+takes the rest, and the widths are **the prototype's own values copied verbatim**: id 86,
+title flexible, kind 112, severity 100, disposition 104, last activity 116. Workflows is
+282/flex/200/150/140/190; Iterations 250/flex/190/96/130/64. They are declared on a
+`<colgroup>`, which is the element `table-layout: fixed` actually reads — a width on each
+`<th>` reproduces the same thing only when the browser agrees, and a cell that drills two
+levels deep does not.
 
 | Band (container) | What the list does |
 | --- | --- |
-| **≥ 900px** | All columns, including the wide-only milestone column. Declared widths; the flexible title column gets the remainder (measured at 1900: 786px of title in an 1398px table, no scroll). |
-| **620–899px** | The prototype's seven columns — the *wide-only* milestone column is hidden by rule (`@container (max-width: 899px)`), and the table keeps a floor of `declared widths + 88px` for the flexible column. Below `reflow-table` the collapse is the prototype's own mechanism: the table carries `data-narrow-cols="2"` (or `3`), and `@container` hides `:nth-child(n+3)` on both the header and the body, while the facts the hidden columns carried move into `.row-meta` **inside the record's first cell**. That is one record in one `<tr>`, not a spanning second row — the prototype never adds one, and neither does the product. The prototype's sidebar at 720px shows seven columns and no milestone (`prototype.html:2698`), and the eighth column is exactly what pushed the table past its card. At 720 the card holds 678px (663px on a classic-scrollbar platform), and every list's floor sits above it — Issues floors at 646px of declared widths + 88 = 734px — so the **card body scrolls sideways** rather than squeezing: every prototype column stays whole and reachable while the card and the page never overflow (`render-gate.test.ts` pins that scroll for Issues, Workflows and Iterations at 720, and for Issues at 620).
+| **≥ 900px** | All columns. Declared widths; the flexible title column gets the remainder (measured at 1900: 786px of title in an 1398px table, no scroll). |
+| **620–899px** | The prototype's six columns, and the table keeps a floor of `declared widths + 88px` for the flexible column. Below `reflow-table` the collapse is the prototype's own mechanism: the table carries `data-narrow-cols="2"` (or `3`), and `@container` hides `:nth-child(n+3)` on both the header and the body, while the facts the hidden columns carried move into `.row-meta` **inside the record's first cell**. That is one record in one `<tr>`, not a spanning second row — the prototype never adds one, and neither does the product. The prototype's sidebar at 720px shows the same six columns. At 720 the card holds 678px (663px on a classic-scrollbar platform), and every list's floor sits above it — Issues floors at 518px of declared widths + 88 = 606px — so the **card body scrolls sideways** rather than squeezing: every prototype column stays whole and reachable while the card and the page never overflow (`render-gate.test.ts` pins that scroll for Issues, Workflows and Iterations at 720, and for Issues at 620).
   The floor is `declared + 88`: the 88 is the flexible column's own measure (~13 characters at
   13px — a title's first words rather than its first letter), not a per-list scroll margin, and
   the card it keeps a margin against is the **classic-scrollbar** one: the dsh seat scrolls with
@@ -389,9 +388,8 @@ Two rules make this hold, and both are the defects that shipped:
    *third* primary column at zero width, which is how a status word lost its own box.
 3. **A wide-only column is not a hidden fact.** `wide: true` on a `DataTableColumn` hides the
    column below 900px of container and restates nothing on the second line, so it is only for a
-   fact the record's own screen also carries — an issue's milestone is on the issue. The
-   milestone is the only wide-only column, and it is what keeps the 720px table seven columns
-   instead of eight.
+   fact the record's own screen also carries. The issue table carries the prototype's six
+   columns; it does not add a project tier or a milestone column of its own.
 
 A hidden column costs no width: the `<colgroup>` is gone, so a `display: none` cell no longer
 leaves a column's share behind it.
@@ -465,9 +463,9 @@ a squeezed head set a two-glyph title as one glyph per line (measured: a 30.4px,
 - **The residual tally is a compact two-column grid, not a list.** The five severities flow
   two per row — critical/high, medium/low, nit — severity on the left with its tone dot and a
   fixed 88px label measure, count right-aligned (`margin-inline-start: auto`), one hairline per
-  row; below the 480px stack floor it is one column (`prototype.html:2571-2581`). Its heading
-  carries the reconciling total in the panel's meta slot — `26 open · all projects` — instead of
-  a title line of its own.
+  row; below the 480px stack floor it is one column (`prototype.html:2430-2440`). Its heading
+  carries the grouping descriptor `by severity` in the panel's meta slot instead of a title
+  line of its own; the overview is repository-scoped, with no project total.
 - A component that cannot degrade below a floor **states the floor** rather than squeezing
   into illegibility: a truncated cell always exposes its full text (hover `title`, plus a
   focus-reachable affordance for keyboard), and a table below its floor scrolls inside its
@@ -477,8 +475,8 @@ a squeezed head set a two-glyph title as one glyph per line (measured: a 30.4px,
 
 ## The shell's four destinations, and where the two lists live
 
-The primary chrome's navigation lists **four destinations** — Overview, Issues, Projects,
-Runtime (`prototype.html:808-812`, and the dsh full-page chrome at `:2449-2453`). Workflows
+The primary chrome's navigation lists **four destinations** — Overview, Issues, Milestones,
+Runtime (`prototype.html:808-812`, and the dsh full-page chrome at `:2236-2241`). Workflows
 and Iterations are no longer top-level entries: they are the two **browsers nested under
 Runtime**, the execution graph's own drilldowns. The graph is a destination with a screen of
 its own (`prototype.html:1515-1660`): one panel per workflow, each carrying its delivery
@@ -541,25 +539,21 @@ Where the DTOs did carry the data, the §8.1 exclusion was recorded in a comment
 enforced by a negative test. Both had to change together — and the new comments say why
 the exclusion no longer describes this screen, rather than deleting the reasoning.
 
-## ProjectDetail: the shape, and the two blocks that are deliberately absent
+## Milestones: the repository board, and nothing project-scoped
 
-The screen is the prototype's, in its order — **as of the confirmed baseline
-(the dashboard alignment change), which removed every document block**:
+The destination is the prototype's repository-scoped Milestones screen, in its order:
 
 ```
-.detail-head        title, the project's description above the identity meta
-                    (id · lifecycle · N open issues)
-.panel              the milestone timeline — one node per milestone in ordinal order (the
-                    milestone's stored position), plus one trailing unassigned-issues node
-.panel              the milestone board (writable), one row per milestone
-.subtabs            Issues / Iterations, each with its count
+.screen-head        the title `Milestones`, and nothing else
+.ms-create          the create form (name + effort sessions), above the board
+.panel              `Milestone board` — one timeline, then one row per milestone
 ```
 
-The milestone body is the screen's **default body, not a tab**. The catalog-identity
-panel, the roadmap-authority panel, the stored-markdown disclosure, the stored-facts
-panel and the roadmap-presence chip are **removed** with the roadmap domain; the header
-line is the project's own description (none renders nothing). The head renders the
-identity meta only — id, lifecycle and open-issue count — and no catalog path.
+There is no breadcrumb, project identity head, feature tab or project-scope control:
+the repository is the single scope. The catalog-identity, roadmap-authority,
+stored-markdown and stored-facts panels are **removed** with the roadmap domain.
+The panel head states `N milestones · M unassigned issues`; the panel foot states the
+unassigned count once when any issue is unassigned.
 
 Each milestone row carries its planned effort — `<n> sessions`, or the localized word for
 *unestimated* when the count is null — and four tallies (`N open`, `N resolved`, `N retired without
@@ -570,11 +564,11 @@ status line reads `<n> sessions · <status>`, or `unestimated · <status>`, abov
 retired-over-total pair and the open count; a milestone with no issues still renders its
 node, and the trailing unassigned-issues node carries no effort text.
 
-**The milestone board is the page's only write surface**: a create form carrying **name
+**The milestone board is the screen's only write surface**: a create form carrying **name
 and effort sessions only** (the engine's add verb has no status field — creation always
 inserts `planned`, and status is changed through the edit control; a whole number of at
 least 1, an empty value meaning unestimated), per-milestone inline edit
-(name / effort sessions / status), an assign picker over the project's open unassigned issues
+(name / effort sessions / status), an assign picker over the repository's open unassigned issues
 (stating the 50-row cap when it applies), per-chip unassign, and a two-step inline remove
 confirm behind which the engine's own emptiness rule answers — a non-empty removal is attempted and its
 `milestone.not-empty` refusal surfaced verbatim, then the read reloads. Every write goes
@@ -623,10 +617,10 @@ something against the prototype's measurement of the same thing.
 
 ## A probe that selects the wrong element proves nothing
 
-`document.querySelector('[data-screen="project-detail"]')` matches **two** elements in the
-prototype: the nav button that switches screens, and the `<section>` holding the screen. The
-button comes first, so a probe written that way counts panels, list items and disclosures on
-a button — and gets `0` for each, every time.
+`document.querySelector('[data-screen="milestones"]')` matches **two** elements in the
+prototype: the control that switches screens, and the `<section>` holding the screen. The
+control comes first, so a probe written that way counts panels, list items and disclosures on
+a control — and gets `0` for each, every time.
 
 That mistake survived several rounds. It was caught only when `heads: []` contradicted a
 screenshot taken in an earlier round that plainly showed `Catalog identity` and
@@ -652,10 +646,9 @@ Measured with the correct selector, the prototype's screens are:
 | --- | --- |
 | overview | Active workflow, Issue flow trend, Open residual issues, Milestones, Latest iteration |
 | issues | Issue flow trend, Filters |
-| projects | Catalog projects |
+| milestones | Milestone board |
 | workflow-detail | Execution, Catalog identity, Plans, Leases |
 | iteration-detail | Catalog identity, Execution, Compass, Plans, Documents |
-| project-detail | Milestone timeline, Milestone board |
 | workflows, iterations, issue-detail | *(none — these screens have no titled panels)* |
 
 ## The iteration gate track is gone, because the prototype has none
@@ -751,7 +744,7 @@ change in `build-web.ts`, not two patches — and that is why they are listed ra
 patched separately.
 
 **What is deliberately *not* in this table**: everything that has been made to match.
-The screens named here — Issues, Workflows, Iterations, Projects, the three details and
+The screens named here — Issues, Workflows, Iterations, Milestones, the details and
 Overview — were each compared against the prototype's own DOM, not against a memory of it,
 and the comparisons closed. A table of past fixes would grow without bound; this table is
 only the open set.
@@ -777,7 +770,7 @@ with `getComputedStyle` at 1440, on the same selectors, and they agree element f
 | `.chip` | `11px` / `400` / `rgb(164, 172, 183)` |
 | `.breadcrumb` | `11px` / `400` / `rgb(118, 126, 138)` |
 
-Screens checked this way: overview, issues, workflows, iterations, projects —
+Screens checked this way: overview, issues, workflows, iterations, milestones —
 and the first four rows again on workflow-detail, which is where the detail-level values
 (`.detail-title` through `.breadcrumb`) were read. The values are
 theme-dependent — these are the **dark** scheme's; `tokens.css` carries both, and the light
@@ -799,7 +792,7 @@ JSON.stringify(["h1:.screen-head h1", "pt:.panel-title", "pm:.panel-meta", "th:t
 
 Run that against the prototype (`file://…/prototype.html`, click the screen's nav button
 first) and against the dashboard, and diff the two strings. A `null` on both sides is a
-match: workflows and iterations have no titled panels, and projects has no table.
+match: workflows and iterations have no titled panels, and milestones has no table.
 
 ## The screen frame's numbers are derived, not typed
 
@@ -826,7 +819,7 @@ something re-derives it. `bun run --cwd packages/ui check:snapshot` is that some
 **What it does not cover**: the screens' structure — panel headings, column headings, each
 table's `data-narrow-cols`. Extracting those from the HTML was attempted and abandoned: the
 section boundary logic produced 0 panels for `workflows` and `iterations` and 16 for
-`project-detail`. A fixture that is wrong is worse than none, for the same reason the `24px`
+`milestones`. A fixture that is wrong is worse than none, for the same reason the `24px`
 literal was.
 
 ## A footer is one row, not a box inside a box
@@ -978,7 +971,7 @@ differences at once, several of them structural:
 | # | The prototype | This implementation |
 | --- | --- | --- |
 | 1 | **not a difference** — measured, the grid is `898px 486px` with the iteration row full width, which is the prototype's shape. The screenshot's thumbnail made the right column look like a second row. | same |
-| 2 | a `screen-head` subtitle: `All projects · 26 open issues · 13:58:04` | title only |
+| 2 | a `screen-head` subtitle: `26 open issues · 13:58:04` | title only |
 | 3 | the trend chart carries **Y-axis values** (`900`, `850`, `800`) | no Y axis |
 | 4 | milestones list with progress bars | an absence panel |
 | 5 | latest iteration shows the **five-step gate track** (`Start · Execute · Close · PR delivery · Merge ready`) | an absence panel — and the track itself was deleted on purpose in an earlier round |
@@ -1709,7 +1702,7 @@ Sampling one element at a time found the panel head. Asking each screen for its 
 | issues | Issue flow trend · Filters | same |
 | workflows | one panel, no head, one table | same |
 | iterations | one panel, no head, one table | same |
-| projects | Catalog projects, no table | same |
+| milestones | one panel (`Milestone board`), no table | same |
 
 The overview's fifth panel is `Latest iteration` now, in both dictionaries.
 
@@ -1817,7 +1810,7 @@ schemes.
 
 **Three of the six elements do not exist on every screen, and the table above is not a claim
 that they do.** `workflows` and `iterations` have no `.panel-title` (the prototype's own two
-list screens have no panel head either — verified by reading their markup), and `projects`
+list screens have no panel head either — verified by reading their markup), and `milestones`
 has no table. Those cells came back `-`, which means *not present*, not *equal*. What was
 compared on all five screens is `h1`, `.panel` and the accent dot; the rest was compared where
 both sides had the element.
@@ -2223,8 +2216,8 @@ panel, which is a different element.
   number it repeated is already inside the panel, five severity rows with their own totals.
   The `2424-2434` range this file cites elsewhere is the severity **tally inside** that panel,
   which is a different element.
-- The overview head's third segment is a clock — `All projects · 134 open issues · 14:30:35`
-  against the prototype's `All projects · 26 open issues · 13:58:04`. **I first recorded this
+- The overview head's third segment is a clock — `134 open issues · 14:30:35`
+  against the prototype's `26 open issues · 13:58:04`. **I first recorded this
   one as impossible and was wrong**: the read's clock does reach the screen, as
   `model.projection.checkedAt`, which the identity line at the bottom already prints as
   `read 14:30:35`. The head simply was not reading it. It is the read's own clock, not the
@@ -2551,8 +2544,8 @@ dashboard's own reader in `store-read.ts` had the correlated subquery all along.
 the project the milestones belong to (`engine`), so the DTO carries `projectId` beside the
 five. That is a sixth key, and the contract test now says six.
 
-**And the milestones panel had never rendered its project.** The prototype's overview says
-`All projects` in its head and `engine` on the Milestones panel — milestones are a project's,
+**And the milestones panel had never rendered its project.** The prototype's overview head
+had a project-scope label and `engine` on the Milestones panel — milestones are a project's,
 not the store's, so the read names one. This implementation asked for none, the member came
 back `not-applicable`, and the panel showed its absent arm on every load.
 
@@ -2612,7 +2605,7 @@ on an unleased workflow. The structural work of the last twenty rounds is visibl
   `Issues / I-000870`, which is `prototype.html:1355`'s own crumb.
 
 **All four crumbs now carry the record's id.** Checked one by one: workflow-detail, iteration-detail
-and project-detail were already complete (`<div>` or `<nav>`, a link back, `/`, the record); only
+and the project detail were already complete (`<div>` or `<nav>`, a link back, `/`, the record); only
 issue-detail stopped after the link. A difference found on one screen is a question to ask of the
 other three, not a conclusion about them.
 - **No description paragraph under Catalog identity.** The prototype's record has one; the one
@@ -2631,7 +2624,7 @@ Two recent reports said "round 230, 21 left". The goal's own counter says **225 
 counter, which is the same mistake as measuring the page instead of the build. The counter is
 the authority; `get_goal` is one call.
 
-## The project detail frame
+## The retired project detail frame
 
 Rendered at 1440 / dark / en: the crumb `Projects / _default`, the head, the two panels
 (`Catalog identity`, `Roadmap authority`), and the three feature tabs **with their counts**
@@ -2687,7 +2680,7 @@ build at 375:
 | issues | `2` | 2 | same |
 | iterations | `2` | 2 | same |
 | workflows | `2` | 2 | same (fixed) |
-| projects | no table | no table | same |
+| milestones | no table | no table | same |
 
 The prototype keeps two columns and hides the rest (`[data-narrow-cols="2"] … :nth-child(n+3)`).
 This build keeps three: `primaryCount` is `6 − 3 secondary = 3`, and `status · phase` is a
