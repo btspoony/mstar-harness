@@ -2933,10 +2933,13 @@ describe("planQualityBar verification cadence", () => {
     expect(result.violations).toEqual([]);
   });
 
-  test.each(["- CP1:", "- unrelated list item"])("a sync-checkpoint record %s refuses", (record) => {
-    const result = planQualityBar(cadencePlan("behavioral", "sync-checkpoint", `## Verification Checkpoints\n\n${record}\n`));
-    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.verification.section"]);
-  });
+  test.each(["- CP1:", "- unrelated list item", "- CP1: goals=G1; probe=", "- CP1: goals=G1; probe=<...>"])(
+    "a sync-checkpoint record %s refuses",
+    (record) => {
+      const result = planQualityBar(cadencePlan("behavioral", "sync-checkpoint", `## Verification Checkpoints\n\n${record}\n`));
+      expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.verification.section"]);
+    },
+  );
 
   test("async-sidecar requires ## Async Verification and its five fields", () => {
     const missing = planQualityBar(cadencePlan("behavioral", "async-sidecar", "# Plan\n"));

@@ -408,7 +408,11 @@ function verificationCadenceViolations(visible: readonly string[], frontmatter: 
     const record = /^\s*[-*+]\s+CP\d+\s*:\s*(\S.*)$/;
     const hasCheckpoint = section.some((line) => {
       const match = record.exec(line);
-      return match !== null && /\bG\d+\b/.test(match[1]!) && /\bprobe\b/i.test(match[1]!);
+      if (match === null) return false;
+      const body = match[1]!.trim();
+      const probe = /\bprobe\s*[=:]\s*([^;]*)/i.exec(body);
+      const probeValue = probe?.[1]?.trim() ?? "";
+      return /\bG\d+\b/.test(body) && probeValue !== "" && !/^<.*>$|^\[.*\]$/.test(probeValue);
     });
     if (!hasCheckpoint) {
       return [
