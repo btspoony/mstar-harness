@@ -211,7 +211,7 @@ Observed model identity is `null`, the sample has one repeat, six dev cases and 
 ## Invariants
 
 - Every cohort number on this page comes from the `compareRunDirectories` result over the two recorded `report.json` files, or from a `report.json` field the comparison publishes; nothing is recomputed from prose or inferred. This covers the fixed-profile comparison sections only.
-- The Alpha 4 and Alpha 5 observed telemetry sections have their own provenance class: run-directory reports, execution summaries, scheduler state, `argv.json` and stderr fields, plus the existing external baseline reference; their named derived values (per-success mean, cached-input percentage, baseline ratio), each computed only from numbers those sources publish.
+- The Alpha 4 and Alpha 5 observed telemetry sections have their own provenance class: run-directory reports, execution summaries, scheduler state, `argv.json` and stderr fields, plus the existing external baseline and ambient-probe references and the Alpha 5 three-host probe records; their named derived values (per-success mean, cached-input percentage, baseline ratio), each computed only from numbers those sources publish.
 - A protected-risk unit is cleared only by a demonstrated pass; a non-pass is published by unit id and is never offset by another unit.
 - A token delta requires per-turn attribution and observed model identity. Child and retry cost stay `null` with their reason and are never relabeled as zero.
 - Static closure and tool-schema byte deltas are surface indicators, never token or behavior proof.
@@ -238,4 +238,4 @@ A comparison is reproduced by invoking the public stages in order — `prepareMa
 - A changed model, host, effort, request settings, resume support or tool-loading mechanism makes this evidence stale for that finding, and the row is re-recorded rather than carried forward.
 - A new finding needs its own pinned pair, cohort membership and held-out boundary here; values from another finding's pair are never reused.
 - Changing the measurement contract updates [`skill-eval-measurement.md`](skill-eval-measurement.md) and the affected row together, so the page never cites a field the report no longer publishes.
-- The Alpha 4 and Alpha 5 observed telemetry records are re-recorded in place when their source report or run bundle changes, never appended as history; the `null` model identity, single repeat, missing held-out boundary and unmeasured cap/resume statistics are re-stated with any re-recorded number.
+- The Alpha 4 and Alpha 5 observed telemetry records are re-recorded in place when their source report or run bundle changes, never appended as history; the `null` model identity, single repeat, missing held-out boundary and cap/resume statistics are re-stated with any re-recorded number.
