@@ -6,6 +6,19 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-rc.1] - 2026-12-16
+
+### Breaking
+
+- Removed the dsh native `mstar_audit_validate` tool (use the shared `mstar audit validate <report>` command, also folded as `mstar_audit` action `validate`). Added `mstar audit validate <report> [--list violations|secrets] [--offset <n>]` — the shared review-report credential validator, available on the CLI, the folded `mstar_audit` MCP family (action `validate`) and the command schema; a clean report returns zero counts, findings return `audit.validate.secrets-found` with a bounded page and `page.nextOffset` retrieval handle (secret rows carry only `line` and `type`), and missing/unreadable reports refuse as `audit.validate.report-missing` / `audit.validate.report-unreadable`.
+- The dsh audit write-intent gate now consumes the shared engine validator through the kernel entry (the credential scan is unchanged) and the dsh surface exposes the two boundary tools only (`mstar_plan_bind`, `mstar_execution_clear`).
+- The tool-admission manifest, spec and checker tests are updated for the retired record — no `pending-retirement` entry remains.
+- Updated the `mstar-host` host-quirks dsh bullet to name the shared `mstar audit validate <report>` command.
+
+- Version alignment with harness **6.0.0-rc.1**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-rc.1**.
+
 ## [6.0.0-alpha.5] - 2026-12-16
 
 ### Changed

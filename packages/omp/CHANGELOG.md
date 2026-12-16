@@ -6,6 +6,23 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-rc.1] - 2026-12-16
+
+### Changed
+
+- `mstar sdd exec` now reads the host-published remaining capacity from `MSTAR_RUN_CAPACITY` (`{limitId, remaining, unit, measurementSource}`): a valid value is reported in the run context (`run.context.capacity.supported: true`) and a remaining at or below zero classifies the run as `capped` under `host-context-window`; an unset variable keeps the unsupported disclosure and an invalid value is refused as `sdd.exec.run-capacity-invalid` before any child starts.
+- The omp coordinator extension publishes `MSTAR_RUN_CAPACITY` from the host's context usage on shell calls (no valid reading → no prefix; `MSTAR_RUN_ORIGIN` remains unsupported on omp).
+- `RUN_LIMITS` entries now state `observableOutcome` and `enforcement` (`engine` or `external`); the catalog adds `host-context-window`, `pr-review-tier-caps` and `skill-eval-unit-timeout` (naming their owning symbols, without copying thresholds), and `dispatch validate` projects the new fields in `runLimits`. `limitRecord` refuses externally enforced ids.
+- Updated the `mstar-harness-core` run-outcome reference and the omp row of `mstar-host`'s host-quirks.
+
+### Removed
+
+- **Coordinator identity cleanup:** removed the unused `executionBindingOf` export and its unused `ExecutionBinding` type import from `packages/omp/src/coordinator-identity.ts`.
+
+- Version alignment with harness **6.0.0-rc.1**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-rc.1**.
+
 ## [6.0.0-alpha.5] - 2026-12-16
 
 ### Added

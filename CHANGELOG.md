@@ -8,6 +8,49 @@ Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG
 
 ## [Unreleased]
 
+## [6.0.0-rc.1] - 2026-12-16
+
+### Breaking
+
+- Removed the dsh native `mstar_audit_validate` tool (use the shared `mstar audit validate <report>` command, also folded as `mstar_audit` action `validate`). Added `mstar audit validate <report> [--list violations|secrets] [--offset <n>]` — the shared review-report credential validator, available on the CLI, the folded `mstar_audit` MCP family (action `validate`) and the command schema; a clean report returns zero counts, findings return `audit.validate.secrets-found` with a bounded page and `page.nextOffset` retrieval handle (secret rows carry only `line` and `type`), and missing/unreadable reports refuse as `audit.validate.report-missing` / `audit.validate.report-unreadable`.
+- The dsh audit write-intent gate now consumes the shared engine validator through the kernel entry (the credential scan is unchanged) and the dsh surface exposes the two boundary tools only (`mstar_plan_bind`, `mstar_execution_clear`).
+- The tool-admission manifest, spec and checker tests are updated for the retired record — no `pending-retirement` entry remains.
+- Updated the `mstar-host` host-quirks dsh bullet to name the shared `mstar audit validate <report>` command.
+
+### Added
+
+- Added the 5.x → 6.0 migration guide (`docs/migration-6.0.md`) covering the breaking and behavioral changes in the GA scope: the object-first command surface, runtime vs full MCP tool profiles, lead and direct entries with task packs, completion-scoped review and `review_risks`, visible run limits and `MSTAR_RUN_CAPACITY`, the dsh audit validation move to `mstar audit validate`, omp extension slimming and `goal-verification`, and Goal Contract, prototype baseline and blind product review.
+- Added minimal paired links to the migration guide in `README.md`, `README_CN.md` and `INSTALL.md`.
+
+### Changed
+
+- Promoted the zero-ceremony intent kernel ADR and the model-calibrated harness maintenance ADR to `docs/adr/implemented/` with their delivery evidence.
+- Recorded Alpha 4/5 telemetry: per-success medians of 41,904 and 41,863 tokens against the historical 61,718 baseline leave the proposal-time `baseline / 10` and `baseline / 5` thresholds unmet; the numeric token target is replaced by static closure/schema contraction, zero success/safety regression and ambient-separated overhead tracking, and GitHub #1083 is deferred to milestone `6.1`.
+- Added the host-stream observability boundary to the maintenance ADR: require `childTokens` when the host exposes parent/child attribution, otherwise explicit `null` with a reason plus `subagentCalls`/`reviewCalls`, and make no fixed-model or token-saving claim where identity or cost is unobservable.
+- `mstar dispatch validate` now validates a declared lead/child delegation decision (`delegation_reasons`, `delegation_reason`, `delegation_isolated`, `delegation_unit`) through the engine's `decideDelegation` and returns the checked decision; an Assignment that declares none of these keys behaves as before.
+- Assignment front matter gains optional `review_risks` / `review_handoffs` keys: `mstar dispatch validate` runs the review selection for `sdd` rounds (an `sdd` Assignment must declare `review_risks`, `none` allowed) and `mstar review seats` falls back to the same keys when `--risks` / `--handoffs` are omitted.
+- `mstar sdd resume` without `--task-review` now reads each progress-ledger row by its own review clause, so a mixed ledger no longer reports completed units as gaps; explicit `--task-review selected` keeps only reviewed rows and explicit `--task-review none` keeps only `review mode: none` rows.
+- Updated the `mstar-roles`, `mstar-dispatch-gates` and `mstar-use-cli` references for the new dispatch fields.
+- `mstar iteration push-check` gains an optional `--pr <n>`: with it, the command scans every commit of that pull request for active `mstar-inspector*` check-runs and refuses with `iteration.push-check.inspector-active` (listing each active `{sha, name, status}`) or `iteration.push-check.pr-unreadable` instead of passing; without `--pr` it keeps the caller-supplied boolean verdict and its exact data keys.
+- The non-terminal workflow-discard repair text now carries the runnable `mstar workflow close --workflow <id> --reason <text>` argv, and the `workflow-close` reference cites the current `mstar iteration next --iteration <id> …` close probe.
+- Updated the `mstar-roles` (project-manager `pr-delivery`) and `mstar-use-cli` references for the `--pr` scan.
+- Added the product-review rubric (`docs/product-review-rubric.md`) (revision `r1`, five separately reported dimensions with observable 0–4 anchors) and the blind-review rating record (`docs/product-review-rating-record.md`) template as documents only: no judge service, scoring dependency, store row, command or automatic completion, product-direction or merge gate. No human-rated anchor set or judge-human agreement is recorded yet, so every score without recorded agreement is reported as `uncalibrated`.
+- Updated the goal-driven delivery ADR (`docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md`) status note: the Goal Contract, prototype baseline, independent blind product-review stages and rubric/rating-record template are delivered, while human-rated anchor calibration and fixed-cohort adoption evidence stay pending; the record remains `proposed`.
+- Synced skill and Assignment-template prose with shipped review contracts: `mstar-sdd` per-round `resume` review default, `mstar-use-cli` `review seats` Assignment front-matter `review_risks`/`review_handoffs` fallback, the `host-context-window` run limit row in `mstar-harness-core`, and the optional delegation and review-selection keys in the canonical Assignment Template (`sdd` requires `review_risks`, `none` allowed).
+- `mstar sdd exec` now reads the host-published remaining capacity from `MSTAR_RUN_CAPACITY` (`{limitId, remaining, unit, measurementSource}`): a valid value is reported in the run context (`run.context.capacity.supported: true`) and a remaining at or below zero classifies the run as `capped` under `host-context-window`; an unset variable keeps the unsupported disclosure and an invalid value is refused as `sdd.exec.run-capacity-invalid` before any child starts.
+- The omp coordinator extension publishes `MSTAR_RUN_CAPACITY` from the host's context usage on shell calls (no valid reading → no prefix; `MSTAR_RUN_ORIGIN` remains unsupported on omp).
+- `RUN_LIMITS` entries now state `observableOutcome` and `enforcement` (`engine` or `external`); the catalog adds `host-context-window`, `pr-review-tier-caps` and `skill-eval-unit-timeout` (naming their owning symbols, without copying thresholds), and `dispatch validate` projects the new fields in `runLimits`. `limitRecord` refuses externally enforced ids.
+- Updated the `mstar-harness-core` run-outcome reference and the omp row of `mstar-host`'s host-quirks.
+- **Resume and review contracts:** `mstar sdd resume --help` now states one omitted-policy behavior matching the implementation; scalar `review_risks: none` and `review_handoffs: none` validate, and a progress row that pairs `review mode: none` with a non-empty `review:` pointer no longer counts as complete under omitted, `selected`, or `none` policies — resume reports the unit as a gap.
+- **Delegation validation:** an explicit empty `delegation_reasons: []` now refuses with `assignment.field.delegation-reasons-empty` and named recovery instead of silently selecting a delegation decision.
+- **Push-check coverage:** `iteration push-check --pr` fixtures now cover the wrapped `gh api check-runs` response (`{ check_runs: [...] }`) for both clear-scan and active-inspector blocker verdicts without network access.
+- **Execution observation shape change:** the dashboard execution observation now publishes only `{ asOf }`; `storeId`, `epoch`, and `revision` are no longer published, and the unavailable form stays `{ asOf: null, code }`. CLI paged-read consistency compares collaboration identity and revision, document token, projection state, and unavailable execution codes, but not per-page execution timestamps.
+- **Documentation provenance:** `docs/specs/tooling/model-cohort-evidence.md` now records its Alpha 4/5 telemetry by observed source class and keeps every recorded number and limit, without tracked citations to local scratch run directories.
+
+### Version alignment
+
+- Bump monorepo root, `@mstar-harness/opencode`, `@mstar-harness/opencode-v2`, `@mstar-harness/cli`, `@mstar-harness/engine`, `@mstar-harness/dsh`, Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode plugin manifests, the portable Agent Plugins manifest, and all three marketplace manifests: **→ 6.0.0-rc.1**.
+
 ## [6.0.0-alpha.5] - 2026-12-16
 
 ### Added

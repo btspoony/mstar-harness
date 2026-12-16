@@ -11339,7 +11339,7 @@ import { dirname as dirname9, isAbsolute as isAbsolute4, join as join8, relative
 init_index_4n6163ym();
 init_index_np82w2d7();
 
-// packages/engine/dist/chunks/index-6xakpa81.js
+// packages/engine/dist/chunks/index-70y3jsj0.js
 init_index_4n6163ym();
 var GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"];
 var GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
@@ -11572,7 +11572,7 @@ init_index_4n6163ym();
 init_index_3asjetqp();
 init_index_effq6yxe();
 
-// packages/engine/dist/chunks/index-n57mcbzq.js
+// packages/engine/dist/chunks/index-s70jaj6p.js
 init_index_4n6163ym();
 init_index_3asjetqp();
 init_index_effq6yxe();
@@ -12405,7 +12405,7 @@ init_index_np82w2d7();
 init_index_kwj0dzd4();
 init_index_7tn89ptb();
 
-// packages/engine/dist/chunks/index-69ceps9h.js
+// packages/engine/dist/chunks/index-n1xp5v9n.js
 init_index_4n6163ym();
 var RULES = [
   { category: "exact-pin", re: new RegExp(String.raw`["']?([@A-Za-z][\w./-]*)["']?\s*(?:=|:)\s*["'](v?\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.]+)?)["']`, "g"), name: (match) => match[1] },

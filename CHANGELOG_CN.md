@@ -6,6 +6,49 @@
 
 ## [Unreleased]
 
+## [6.0.0-rc.1] - 2026-12-16
+
+### Breaking
+
+- 移除 dsh 原生 `mstar_audit_validate` 工具（改用共享的 `mstar audit validate <report>` 命令，也可经折叠 `mstar_audit` action `validate` 调用）。新增 `mstar audit validate <report> [--list violations|secrets] [--offset <n>]` —— 共享的评审报告凭据校验器，覆盖 CLI、折叠的 `mstar_audit` MCP 家族（action `validate`）与命令 schema；干净报告返回零计数，发现凭据时返回 `audit.validate.secrets-found` 与有界分页及 `page.nextOffset` 取回句柄（凭据行只含 `line` 与 `type`），报告缺失/不可读时以 `audit.validate.report-missing` / `audit.validate.report-unreadable` 拒绝。
+- dsh 的 audit 写意图门现经 kernel 入口消费共享校验器（凭据扫描不变），dsh 表面只保留两个边界工具（`mstar_plan_bind`、`mstar_execution_clear`）。
+- 工具准入清单、规格与检查器测试已按退役记录更新 —— 不再有 `pending-retirement` 条目。
+- 同步更新 `mstar-host` host-quirks 的 dsh 条目，指向共享的 `mstar audit validate <report>` 命令。
+
+### Added
+
+- 新增 5.x → 6.0 迁移指南（`docs/migration-6.0.md`），覆盖 GA 范围内的破坏性与行为变更：对象优先命令面、运行时与完整 MCP 工具 profile、lead/直接入口与任务包、完成范围评审与 `review_risks`、可见运行限制与 `MSTAR_RUN_CAPACITY`、dsh 审计校验迁移到 `mstar audit validate`、omp 扩展精简与 `goal-verification`，以及 Goal Contract、原型基线与盲产品评审。
+- 在 `README.md`、`README_CN.md` 与 `INSTALL.md` 中新增指向迁移指南的最小配对链接。
+
+### Changed
+
+- 将零仪式意图内核 ADR 与模型校准维护 ADR 迁入 `docs/adr/implemented/`，并记录交付证据。
+- 记录 Alpha 4/5 遥测：每成功任务中位数 41,904 与 41,863 tokens 对比历史基线 61,718，提案期的 `baseline / 10` 与 `baseline / 5` 阈值均未达到；数字 token 目标改为静态闭包/schema 收缩、零成功率/安全回退与剔除环境底噪后的开销跟踪，GitHub #1083 推迟到里程碑 `6.1`。
+- 在维护 ADR 中补充宿主事件流可观测性边界：宿主暴露父子归因时要求 `childTokens`，否则显式 `null` 加原因并用 `subagentCalls`/`reviewCalls` 代理；身份或成本不可观测时不得声称固定模型或节省 token。
+- `mstar dispatch validate` 现通过引擎 `decideDelegation` 校验 Assignment 声明的委托决策（`delegation_reasons`、`delegation_reason`、`delegation_isolated`、`delegation_unit`）并回传校验后的决策；未声明这些键的 Assignment 行为不变。
+- Assignment front matter 新增可选 `review_risks` / `review_handoffs` 键：`mstar dispatch validate` 对 `sdd` 轮执行 review selection（`sdd` Assignment 必须声明 `review_risks`，可写 `none`），`mstar review seats` 在省略 `--risks` / `--handoffs` 时回退读取同一 front matter。
+- `mstar sdd resume` 未传 `--task-review` 时按每条 progress ledger 行自身的 review clause 判定，混合 ledger 不再把已完成单元报成缺口；显式 `--task-review selected` 只保留已 review 的行，显式 `--task-review none` 只保留 `review mode: none` 的行。
+- 同步更新 `mstar-roles`、`mstar-dispatch-gates` 与 `mstar-use-cli` 中关于新 dispatch 字段的引用说明。
+- `mstar iteration push-check` 新增可选 `--pr <n>`：指定后扫描该 PR 每个 commit 上仍未完成的 `mstar-inspector*` check-runs，并以 `iteration.push-check.inspector-active`（逐条列出 `{sha, name, status}`）或 `iteration.push-check.pr-unreadable` 拒绝，而不是放行；未指定 `--pr` 时保持调用方布尔判定与原有 data keys 不变。
+- 非终态 workflow discard 的修复指引现携带可直接运行的 `mstar workflow close --workflow <id> --reason <text>` argv，`workflow-close` 引用改为现行的 `mstar iteration next --iteration <id> …` 关闭探针。
+- 同步更新 `mstar-roles`（project-manager `pr-delivery`）与 `mstar-use-cli` 中关于 `--pr` 扫描的引用说明。
+- 新增产品评审评分标准（`docs/product-review-rubric.md`）（修订 `r1`，五个分别报告的维度与可观察的 0–4 锚点）和盲审评分记录（`docs/product-review-rating-record.md`）模板，仅作为文档存在：不附带评审服务、评分依赖、store 行、命令，也不作自动完成、产品方向或合并门禁。尚未记录人工评分锚点集或评审者-人工一致率，因此凡无已记录一致性的评分均报告为 `uncalibrated`。
+- 更新目标驱动交付 ADR（`docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md`）状态说明：Goal Contract、原型基线、独立盲产品评审阶段及评分标准/评分记录模板已交付，人工锚点校准与固定队列采用证据仍待完成；该记录保持 `proposed`。
+- 同步技能与 Assignment 模板文案至已交付的评审契约：`mstar-sdd` 的逐轮 `resume` 评审默认值、`mstar-use-cli` `review seats` 的 Assignment front-matter `review_risks`/`review_handoffs` 回退、`mstar-harness-core` 的 `host-context-window` 运行限制行，以及 canonical Assignment Template 中的可选 delegation 与评审选择键（`sdd` 必须声明 `review_risks`，可为 `none`）。
+- `mstar sdd exec` 现从 `MSTAR_RUN_CAPACITY`（`{limitId, remaining, unit, measurementSource}`）读取宿主发布的剩余容量：合法值在 run context 中报告（`run.context.capacity.supported: true`），剩余量小于等于零时把该 run 归类为 `host-context-window` 下的 `capped`；未设置时保留 unsupported 披露，非法值在任何子进程启动前以 `sdd.exec.run-capacity-invalid` 拒绝。
+- omp coordinator 扩展在 shell 调用上按宿主 context 用量发布 `MSTAR_RUN_CAPACITY`（无合法读数则不加前缀；`MSTAR_RUN_ORIGIN` 在 omp 上仍为 unsupported）。
+- `RUN_LIMITS` 条目现声明 `observableOutcome` 与 `enforcement`（`engine` 或 `external`）；目录新增 `host-context-window`、`pr-review-tier-caps` 与 `skill-eval-unit-timeout`（只引用 owning 符号，不复制阈值），`dispatch validate` 在 `runLimits` 中投影新字段；`limitRecord` 拒绝外部强制执行的 id。
+- 同步更新 `mstar-harness-core` 的 run-outcome 引用与 `mstar-host` host-quirks 的 omp 行。
+- **恢复与评审契约：** `mstar sdd resume --help` 现统一说明省略 `--task-review` 时的逐行策略并与实现一致；标量 `review_risks: none` 与 `review_handoffs: none` 通过校验；同时含 `review mode: none` 与非空 `review:` 指针的进度行在省略、`selected`、`none` 三种策略下均不再计为完成，恢复检查将其列为缺口。
+- **委托校验：** 显式空数组 `delegation_reasons: []` 现以 `assignment.field.delegation-reasons-empty` 拒绝并给出指定恢复方式，不再静默落入委托决策。
+- **push-check 覆盖：** `iteration push-check --pr` 测试夹具现覆盖包装后的 `gh api check-runs` 响应（`{ check_runs: [...] }`），在无网络下同时验证干净扫描与活跃评审拦截两种裁定。
+- **执行观测结构变更：** 仪表盘执行观测现仅发布 `{ asOf }`，不再发布 `storeId`、`epoch` 与 `revision`，不可用形态保持 `{ asOf: null, code }`；CLI 分页读取一致性比较协作身份与修订号、文档令牌、投影状态及执行不可用代码，但不比较逐页执行时间戳。
+- **文档溯源：** `docs/specs/tooling/model-cohort-evidence.md` 的 Alpha 4/5 遥测现按观测来源类别记录，保留所有已记录数值与限制，不再在受跟踪文本中引用本地临时运行目录路径。
+
+### 版本对齐
+
+- 提升 monorepo 根、`@mstar-harness/opencode`、`@mstar-harness/opencode-v2`、`@mstar-harness/cli`、`@mstar-harness/engine`、`@mstar-harness/dsh`、Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode 插件清单、便携式 Agent Plugins 清单及三份 marketplace 清单：**→ 6.0.0-rc.1**。
+
 ## [6.0.0-alpha.5] - 2026-12-16
 
 ### Added
