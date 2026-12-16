@@ -7,12 +7,14 @@
  */
 import { describe, expect, test } from "bun:test";
 import {
+  RUN_CAPACITY_ENV,
   RUN_LIMITS,
   RUN_ORIGIN_ENV,
   classifyRunOutcome,
   createRunResourceContext,
   isVerifiedPass,
   observeRunBoundary,
+  readRunCapacity,
   readRunOrigin,
   type RunLimitId,
   type RunObservation,
@@ -106,6 +108,86 @@ describe("readRunOrigin", () => {
   });
 });
 
+describe("readRunCapacity", () => {
+  const published = (overrides: Record<string, unknown> = {}): string =>
+    JSON.stringify({
+      limitId: "host-context-window",
+      remaining: 80_000,
+      unit: "tokens",
+      measurementSource: "omp ExtensionContext.getContextUsage()",
+      ...overrides,
+    });
+
+  const expectCapacityRefusal = (raw: string, cause: RegExp): void => {
+    let thrown: unknown;
+    try {
+      readRunCapacity({ [RUN_CAPACITY_ENV]: raw });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(TypeError);
+    expect((thrown as Error).message).toMatch(/^run outcome: /);
+    expect((thrown as Error).message).toMatch(cause);
+  };
+
+  test("returns the measured capacity the host published, including a negative remaining", () => {
+    expect(readRunCapacity({ [RUN_CAPACITY_ENV]: published() })).toEqual({
+      supported: true,
+      limitId: "host-context-window",
+      remaining: 80_000,
+      unit: "tokens",
+      measurementSource: "omp ExtensionContext.getContextUsage()",
+    });
+    expect(readRunCapacity({ [RUN_CAPACITY_ENV]: published({ remaining: -5 }) })).toEqual({
+      supported: true,
+      limitId: "host-context-window",
+      remaining: -5,
+      unit: "tokens",
+      measurementSource: "omp ExtensionContext.getContextUsage()",
+    });
+  });
+
+  test("returns nothing when the host published no capacity", () => {
+    expect(readRunCapacity({})).toBeUndefined();
+  });
+
+  test("refuses a non-JSON value", () => {
+    expectCapacityRefusal("{ not json", /not JSON/);
+  });
+
+  test("refuses a non-object value", () => {
+    for (const raw of ["null", "[]", '"text"']) {
+      expectCapacityRefusal(raw, /JSON object/);
+    }
+  });
+
+  test("refuses an unknown limitId", () => {
+    expectCapacityRefusal(published({ limitId: "not-a-limit" }), /limitId "not-a-limit" is not a known/);
+  });
+
+  test("refuses an externally enforced limitId", () => {
+    expectCapacityRefusal(published({ limitId: "pr-review-tier-caps", unit: "minutes" }), /enforced externally/);
+    expectCapacityRefusal(published({ limitId: "skill-eval-unit-timeout", unit: "milliseconds" }), /enforced externally/);
+  });
+
+  test("refuses a non-finite remaining value", () => {
+    expectCapacityRefusal(
+      '{"limitId":"host-context-window","remaining":1e400,"unit":"tokens","measurementSource":"omp getContextUsage()"}',
+      /remaining must be a finite number/,
+    );
+    expectCapacityRefusal(published({ remaining: "80000" }), /remaining must be a finite number/);
+  });
+
+  test("refuses a unit other than the limit's own", () => {
+    expectCapacityRefusal(published({ unit: "bytes" }), /unit "bytes" does not match/);
+  });
+
+  test("refuses a blank measurementSource", () => {
+    expectCapacityRefusal(published({ measurementSource: "" }), /measurementSource/);
+    expectCapacityRefusal(published({ measurementSource: "   " }), /measurementSource/);
+  });
+});
+
 describe("classifyRunOutcome", () => {
   test("a completed process is not a verified pass until verification evidence says so", () => {
     const completed = classifyRunOutcome([{ kind: "completed" }]);
@@ -196,7 +278,8 @@ describe("classifyRunOutcome", () => {
 
   test("every enforced limit states its owner, purpose, measurement source, observable outcome and recovery", () => {
     for (const limit of Object.values(RUN_LIMITS)) {
-      expect([limit.owner, limit.purpose, limit.measurementSource, limit.recovery].every((fact) => fact.trim() !== "")).toBe(true);
+      expect([limit.owner, limit.purpose, limit.measurementSource, limit.observableOutcome, limit.recovery].every((fact) => fact.trim() !== "")).toBe(true);
+      expect(["engine", "external"]).toContain(limit.enforcement);
     }
   });
 
@@ -205,7 +288,22 @@ describe("classifyRunOutcome", () => {
       "review-seat-expansion": "budget",
       "implement-round-capacity": "task_budget",
       "host-process-timeout": null,
+      "host-context-window": null,
+      "pr-review-tier-caps": null,
+      "skill-eval-unit-timeout": null,
     });
+  });
+
+  test("F2-6 catalog: units are declared where one unit applies and externally enforced limits refuse an engine stop", () => {
+    expect(RUN_LIMITS["host-context-window"].unit).toBe("tokens");
+    expect(RUN_LIMITS["pr-review-tier-caps"].unit).toBe("minutes");
+    expect(RUN_LIMITS["skill-eval-unit-timeout"].unit).toBe("milliseconds");
+    expect(RUN_LIMITS["host-process-timeout"].unit).toBe("milliseconds");
+    expect("unit" in RUN_LIMITS["review-seat-expansion"]).toBe(false);
+    expect("unit" in RUN_LIMITS["implement-round-capacity"]).toBe(false);
+    expect(RUN_LIMITS["pr-review-tier-caps"].owner).toContain("PR_REVIEW_TIER_BUDGETS");
+    expect(RUN_LIMITS["skill-eval-unit-timeout"].owner).toContain("EvalManifest.timeoutMs");
+    expect(() => classifyRunOutcome([{ kind: "cap", limitId: "pr-review-tier-caps", observed: "overrun" }])).toThrow(/externally enforced/);
   });
 });
 

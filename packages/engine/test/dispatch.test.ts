@@ -781,6 +781,17 @@ describe("assignmentRunLimits — enforced run limits projected from the Assignm
     const [limit] = assignmentRunLimits(parseAssignmentFields(assignment({ task_budget: "S — one implementer round" })));
     expect(limit).toMatchObject({ id: "implement-round-capacity", declared: true, declaration: { field: "task_budget" } });
   });
+
+  test("each projected limit carries its observable outcome and enforcement", () => {
+    const rows = [
+      ...assignmentRunLimits(parseAssignmentFields(assignment({ execute_as: "qc-specialist", budget: "<= 12 file opens / <= 10 minutes", return_shape: "verdict + findings; findings: [] when clean" }))),
+      ...assignmentRunLimits(parseAssignmentFields(assignment({ task_budget: "S — one implementer round" }))),
+    ];
+    for (const row of rows) {
+      expect(row.observableOutcome.trim()).not.toBe("");
+      expect(row.enforcement).toBe("engine");
+    }
+  });
 });
 
 describe("review Budget cap — a declaration may only tighten the core default", () => {

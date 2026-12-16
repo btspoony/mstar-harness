@@ -15,6 +15,8 @@ import {
 
 const SESSION_ID_ENV = "MSTAR_HOST_SESSION_ID";
 const LEAF_SEAT_ENV = "MSTAR_LEAF_SEAT";
+const CAPACITY_ENV = "MSTAR_RUN_CAPACITY";
+const INJECTED_ENV_NAMES = new Set([SESSION_ID_ENV, LEAF_SEAT_ENV, CAPACITY_ENV, "MSTAR_RUN_ORIGIN"]);
 const shellSingleQuote = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
 const LEADING_EXPORT_RE = /^export ([A-Za-z_][A-Za-z0-9_]*)=('(?:[^']|'\\'')*'|[A-Za-z0-9_.:@%+,=/-]+); /;
 
@@ -24,10 +26,23 @@ const alreadyInjected = (command: string, name: string, expectedValue?: string):
     const statement = LEADING_EXPORT_RE.exec(rest);
     if (statement === null) return false;
     const [, exported, value] = statement;
-    if (exported !== SESSION_ID_ENV && exported !== LEAF_SEAT_ENV) return false;
+    if (!INJECTED_ENV_NAMES.has(exported)) return false;
     if (exported === name && (expectedValue === undefined || value === expectedValue)) return true;
     rest = rest.slice(statement[0].length);
   }
+};
+
+const capacityPrefixOf = (ctx: ExtensionContext): string => {
+  const usage = ctx.getContextUsage();
+  if (usage === undefined) return "";
+  if (!Number.isFinite(usage.tokens) || !Number.isFinite(usage.contextWindow) || usage.contextWindow <= 0) return "";
+  const capacity = {
+    limitId: "host-context-window",
+    remaining: usage.contextWindow - usage.tokens,
+    unit: "tokens",
+    measurementSource: "omp ExtensionContext.getContextUsage()",
+  };
+  return `export ${CAPACITY_ENV}=${shellSingleQuote(JSON.stringify(capacity))}; `;
 };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -141,6 +156,7 @@ export default function coordinatorExtension(pi: ExtensionAPI): void {
       prefix += `export ${SESSION_ID_ENV}=${shellSingleQuote(sessionId)}; `;
     }
     if (leaf && !alreadyInjected(input.command, LEAF_SEAT_ENV, "1")) prefix += `export ${LEAF_SEAT_ENV}=1; `;
+    if (!alreadyInjected(input.command, CAPACITY_ENV)) prefix += capacityPrefixOf(ctx);
     if (prefix === "") return undefined;
     return { input: { ...input, command: prefix + input.command } };
   });
