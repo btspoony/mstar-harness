@@ -691,15 +691,15 @@ const PROGRESS_REVIEW_POINTER = /^review:[ \t]*([^\s,)]+)$/i;
 /**
  * Parse the complete `Task N: complete (<base>..<head>, ...)` rows of
  * `{SDD_DIR}/progress.md`, one exact comma-separated clause at a time. Only a
- * closed row carrying the commit range and a policy-compatible review clause
- * is a completion: a truncated, partial, contradictory or bare success label
- * states no verified outcome and stays unfinished, and a `review mode: none`
- * row counts only when the caller declares the plan runs no task review.
+ * closed row carrying the commit range and a review clause is a completion:
+ * a truncated, partial, contradictory or bare success label states no
+ * verified outcome and stays unfinished. Without a policy each row counts by
+ * its own clause; explicit `selected` requires the reviewed clause and
+ * explicit `none` requires the no-review clause.
  *
  * see skills/mstar-sdd/references/file-handoffs.md § Progress ledger
  */
 export function readProgressCompletions(sddDir: string, options: { taskReview?: TaskReviewPolicy } = {}): ProgressCompletion[] {
-  const taskReview = options.taskReview ?? "selected";
   const completions: ProgressCompletion[] = [];
   for (const line of readProgressLedger(sddDir)) {
     const row = PROGRESS_COMPLETION_ROW.exec(line);
@@ -724,7 +724,8 @@ export function readProgressCompletions(sddDir: string, options: { taskReview?: 
     }
     if (unknownClause || (reviewed && noReview)) continue;
     if (reviewed && review === null) continue;
-    if (noReview && taskReview !== "none") continue;
+    if (reviewed && options.taskReview === "none") continue;
+    if (noReview && options.taskReview === "selected") continue;
     if (!reviewed && !noReview) continue;
     completions.push({ task: Number(row[1]), commits: range, review: reviewed ? review : null });
   }

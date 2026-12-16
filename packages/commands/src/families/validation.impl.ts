@@ -1174,7 +1174,23 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         if (legacy) violations.push(legacyFormatViolation());
         const fields = parseAssignmentFields(text);
         const readOnly = isReadOnlyAssignmentRole(fields.executeAs ?? "");
-        violations.push(...validateAssignmentFields(text, { writable: readOnly ? false : undefined }).violations.filter(
+        const declaresWriteIntent =
+          (fields.writeDomain !== undefined && fields.writeDomain.trim() !== "") ||
+          (fields.workingBranch !== undefined && fields.workingBranch.trim() !== "") ||
+          (fields.workingBranches?.some((branch) => branch.trim() !== "") ?? false) ||
+          (fields.branchPolicy !== undefined && fields.branchPolicy.trim() !== "") ||
+          (fields.controlWritePaths?.length ?? 0) > 0;
+        const declaredDelegation =
+          fields.delegationReasons !== undefined ||
+          fields.delegationReason !== undefined ||
+          fields.delegationIsolated !== undefined ||
+          fields.delegationUnit !== undefined;
+        const validated = validateAssignmentFields(text, {
+          writable: readOnly && !(declaredDelegation && declaresWriteIntent) ? false : undefined,
+          reviewSelection: true,
+          unit: path.basename(source.path ?? file),
+        });
+        violations.push(...validated.violations.filter(
           // why: the legacy refusal supersedes the schema's absent-fence row
           // for Assignment-shaped input — one defect, one message. Any other
           // document keeps the schema row as its whole verdict.
@@ -1209,7 +1225,14 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         const gate = { ok: violations.length === 0, violations };
         // see packages/engine/src/domains/workflow/run-outcome.ts - both verdicts carry the enforced limit facts, so a refusal names the same recovery the limit declares.
         const runLimits = assignmentRunLimits(fields);
-        return gate.ok ? ok(id, { ...gateData(gate), runLimits }) : rejected(id, gate, "dispatch.assignment.invalid", { runLimits });
+        return gate.ok
+          ? ok(id, {
+              ...gateData(gate),
+              runLimits,
+              ...(validated.delegation === undefined ? {} : { delegation: validated.delegation }),
+              ...(validated.review === undefined ? {} : { review: validated.review }),
+            })
+          : rejected(id, gate, "dispatch.assignment.invalid", { runLimits });
       }
       case "worktree.verify": {
         const verbUsage = "worktree verify";
@@ -1477,12 +1500,13 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             source.code,
           );
         }
-        const mode = input.mode ?? parseAssignmentFields(source.text).executionMode ?? "";
+        const fields = parseAssignmentFields(source.text);
+        const mode = input.mode ?? fields.executionMode ?? "";
         const reviewers = input.reviewers ?? [];
         const result = executionModeToN(mode, {
           seats: reviewers,
-          risks: declaredSelectionNames(input.risks),
-          handoffs: declaredSelectionNames(input.handoffs),
+          risks: declaredSelectionNames(input.risks ?? fields.reviewRisks),
+          handoffs: declaredSelectionNames(input.handoffs ?? fields.reviewHandoffs),
           policyOverride: parsePolicyOverride(input.tri),
         });
         const { selection } = result;

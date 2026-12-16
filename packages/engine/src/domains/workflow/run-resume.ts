@@ -283,16 +283,20 @@ export function deriveResumeState(input: {
   taskReview?: TaskReviewPolicy;
 }): DerivedResumeState {
   const tasks = planTaskNumbers(input.planFile);
-  const taskReview = input.taskReview ?? "selected";
   const completions = new Map(
-    readProgressCompletions(input.sddDir, { taskReview }).map((entry) => [entry.task, entry]),
+    readProgressCompletions(input.sddDir, { taskReview: input.taskReview }).map((entry) => [entry.task, entry]),
   );
   const units: ResumeUnit[] = [];
   const gaps: ResumeGap[] = [];
   for (const task of tasks) {
     const completion = completions.get(task);
     if (completion === undefined) {
-      const clause = taskReview === "none" ? "review mode: none" : "review clean, review: task-N-review.md";
+      const clause =
+        input.taskReview === "none"
+          ? "review mode: none"
+          : input.taskReview === "selected"
+            ? "review clean, review: task-N-review.md"
+            : "review clean, review: task-N-review.md, or review mode: none";
       gaps.push({
         task,
         reason: `progress.md records no complete "Task ${task}: complete (<base>..<head>, ${clause})" row`,

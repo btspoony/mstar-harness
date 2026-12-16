@@ -18,7 +18,7 @@ import type { ReviewCommand } from "./pr-review.js";
 
 type Input = { context?: string; argv?: string[]; task?: string; operation?: string; taskReview?: "selected" | "none"; workflow?: string; harness?: string; apply?: boolean; remote?: boolean; allWorkflows?: boolean; worktree?: string[]; verbose?: boolean; path?: string; reportSaved?: boolean; pr?: string; branch?: string; diff?: boolean; workingTree?: boolean; commit?: string; targetPath?: string };
 const execArgvSchema = z.array(z.string()).min(1);
-const taskReviewHelp = "The plan's per-task review policy for the recorded boundary: `selected` (default) verifies a unit only from a `review clean, review: task-N-review.md` ledger row; `none` is the explicit declaration under which a `review mode: none` row verifies it. Never infer it from the ledger.";
+const taskReviewHelp = "The plan's per-task review policy for the recorded boundary: omitted, each ledger row verifies the unit by its own clause; `selected` accepts only a `review clean, review: task-N-review.md` row and `none` only a `review mode: none` row. Never infer it from the ledger.";
 const cleanupWorktreeSchema = z.array(z.string());
 const execTaskSchema = z.string().refine((value) => {
   const task = Number(value);
