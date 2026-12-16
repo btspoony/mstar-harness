@@ -16,7 +16,7 @@ import { remoteObserveDocumentSchema } from "../domains/collaboration/remote-doc
 import { closeIssue, getIssue, listIssues, showIssue, type Disposition, type Severity } from "./issue-use-cases.js";
 import { MAX_DOCUMENT_BYTES } from "../kernel/documents.js";
 import { queryMilestones, queryMilestoneNames, type MilestoneRead } from "./issue-use-cases.js";
-import { assertPlanFindingsCurrent, findingsCleanupGate, observePlanFindings, readProjectBinding, registerProject as registerProjectIdentity } from "../domains/collaboration/project.js";
+import { assertPlanFindingsCurrent, findingsCleanupGate, observePlanFindings } from "../domains/collaboration/collaboration-findings.js";
 import { refreshProjections } from "./projection.js";
 import { createExecutionWorkflow, readExecutionState, type ExecutionCaller } from "../domains/workflow/execution-store.js";
 import { executionInputHash, executionInputSelection } from "../domains/workflow/coordination.js";
@@ -31,8 +31,6 @@ import {
   positiveCheck,
   REMOTE_IDS,
   SECOND_IDS,
-  secondCheck,
-  secondSnapshot,
   submission,
 } from "../remote-scope.fixture.js";
 import {
@@ -226,7 +224,6 @@ function compassDocument(iterationId: string, plans: string[]): string {
 type SeedIssue = {
   id: string;
   title: string;
-  projectId?: string;
   kind?: string;
   severity?: Severity;
   disposition?: Disposition;
@@ -243,11 +240,10 @@ type SeedIssue = {
 
 function seedIssue(db: StoreDb, seed: SeedIssue): void {
   db.prepare(
-    "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, registered_at, closed_at, created_at, updated_at, revision, identity_key, milestone_id, issue_ref) " +
-      "values (?, ?, ?, ?, ?, ?, 'impact', ?, ?, ?, ?, ?, 1, ?, ?, ?)",
+    "insert into issues(id, title, kind, severity, disposition, impact, acceptance, registered_at, closed_at, created_at, updated_at, revision, identity_key, milestone_id, issue_ref) " +
+      "values (?, ?, ?, ?, ?, 'impact', ?, ?, ?, ?, ?, 1, ?, ?, ?)",
   ).run(
     seed.id,
-    seed.projectId ?? "proj-a",
     seed.title,
     seed.kind ?? "bug",
     seed.severity ?? "medium",
@@ -308,11 +304,6 @@ async function projectedWorkspace(name: string): Promise<
   const fixture = await workspace(name);
   const { context } = fixture;
 
-  await registerProjectIdentity(
-    context,
-    { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
-    { operationId: "proj" },
-  );
   writeDocument(fixture.harness, "plans/wf-read.md", planDocument("wf-read", "Plan wf-read"));
   writeDocument(fixture.harness, "iterations/iter-read/delivery-compass.md", COMPASS_DOC);
   const pin = {
@@ -359,17 +350,16 @@ async function projectedWorkspace(name: string): Promise<
   return { ...fixture, generation: report.generation, pin };
 }
 
-/** A project's milestone row, inserted directly: the read side is what this suite proves. */
+/** A repository milestone row, inserted directly: the read side is what this suite proves. */
 function seedMilestone(
   db: StoreDb,
-  seed: { id: string; name: string; projectId?: string; effortSessions?: number | null; status?: string; ordinal?: number },
+  seed: { id: string; name: string; effortSessions?: number | null; status?: string; ordinal?: number },
 ): void {
   db.prepare(
-    "insert into project_milestones(milestone_id, project_id, name, effort_sessions, status, ordinal, revision, created_at, updated_at) " +
-      "values (?, ?, ?, ?, ?, ?, 1, ?, ?)",
+    "insert into milestones(milestone_id, name, effort_sessions, status, ordinal, revision, created_at, updated_at) " +
+      "values (?, ?, ?, ?, ?, 1, ?, ?)",
   ).run(
     seed.id,
-    seed.projectId ?? "proj-a",
     seed.name,
     seed.effortSessions ?? null,
     seed.status ?? "planned",
@@ -379,18 +369,9 @@ function seedMilestone(
   );
 }
 
-async function registerProject(context: StoreContext, id: string): Promise<void> {
-  await registerProjectIdentity(
-    context,
-    { projectId: id, title: id, relativePath: id },
-    { operationId: `proj-${id}` },
-  );
-}
-
 function milestoneRows(read: MilestoneRead): unknown[] {
   return read.milestones.map((milestone) => [
     milestone.milestoneId,
-    milestone.projectId,
     milestone.name,
     milestone.ordinal,
     milestone.totalIssues,
@@ -403,68 +384,56 @@ function milestoneRows(read: MilestoneRead): unknown[] {
 // ---------------------------------------------------------------------------
 
 describe("milestone views", () => {
-  test("milestones query groups each project's milestones without cross-project bleed or row multiplication", async () => {
+  test("milestones query groups the repository's milestones without row multiplication", async () => {
     const { context } = await workspace("milestone-scope-");
-    await registerProject(context, "proj-a");
-    await registerProject(context, "proj-b");
     await withWrite(context, (db) => {
       seedMilestone(db, { id: "M-A1", name: "A first", ordinal: 0 });
       seedMilestone(db, { id: "M-A2", name: "A second", ordinal: 1, effortSessions: 3, status: "active" });
-      seedMilestone(db, { id: "M-B1", name: "B only", projectId: "proj-b", ordinal: 0 });
+      seedMilestone(db, { id: "M-B1", name: "B only", ordinal: 2 });
       // Three issues on one milestone: the join must multiply neither the
       // milestone rows nor the counts.
       seedIssue(db, { id: "I-A1", title: "a1", milestoneId: "M-A1", disposition: "open" });
       seedIssue(db, { id: "I-A2", title: "a2", milestoneId: "M-A1", disposition: "resolved", acceptance: "a2 done" });
       seedIssue(db, { id: "I-A3", title: "a3", milestoneId: "M-A1", disposition: "waived" });
       seedIssue(db, { id: "I-A4", title: "a4" });
-      seedIssue(db, { id: "I-B1", title: "b1", projectId: "proj-b", milestoneId: "M-B1", disposition: "resolved" });
+      seedIssue(db, { id: "I-B1", title: "b1", milestoneId: "M-B1", disposition: "resolved" });
     });
 
-    const envelope = await withStoreRead(context, queryMilestones("proj-a"));
-    expect(envelope.data.projectId).toBe("proj-a");
+    const envelope = await withStoreRead(context, queryMilestones());
     expect(milestoneRows(envelope.data)).toEqual([
-      ["M-A1", "proj-a", "A first", 0, 3, 1, 1, 1],
-      ["M-A2", "proj-a", "A second", 1, 0, 0, 0, 0],
+      ["M-A1", "A first", 0, 3, 1, 1, 1],
+      ["M-A2", "A second", 1, 0, 0, 0, 0],
+      ["M-B1", "B only", 2, 1, 0, 1, 0],
     ]);
     expect(envelope.data.issues.map((issue) => [issue.id, issue.milestoneId, issue.disposition])).toEqual([
       ["I-A1", "M-A1", "open"],
       ["I-A2", "M-A1", "resolved"],
       ["I-A3", "M-A1", "waived"],
+      ["I-B1", "M-B1", "resolved"],
     ]);
     expect(envelope.data.issues.find((issue) => issue.id === "I-A2")?.acceptance).toBe("a2 done");
     expect(envelope.data.unassignedIssues).toBe(1);
-    expect(JSON.stringify(envelope.data)).not.toContain("M-B1");
-
-    // The other project's grouping is its own, and an absent project refuses
-    // instead of answering an empty one.
-    const other = await withStoreRead(context, queryMilestones("proj-b"));
-    expect(milestoneRows(other.data)).toEqual([["M-B1", "proj-b", "B only", 0, 1, 0, 1, 0]]);
-    expect(other.data.unassignedIssues).toBe(0);
-    await expect(withStoreRead(context, queryMilestones("proj-absent"))).rejects.toMatchObject({ code: "milestone.project-not-found" });
+    expect(envelope.collaboration?.scope).toEqual({ kind: "milestone", key: "milestones:repository" });
   });
 
-  test("a milestone status query filters one milestone and refuses without its project or id", async () => {
+  test("a milestone status query filters one milestone and refuses without its id", async () => {
     const { context } = await workspace("milestone-status-");
-    await registerProject(context, "proj-b");
-    await registerProject(context, "proj-a");
     await withWrite(context, (db) => {
       seedMilestone(db, { id: "M-1", name: "One", ordinal: 0 });
       seedMilestone(db, { id: "M-2", name: "Two", ordinal: 1 });
       seedIssue(db, { id: "I-1", title: "first", milestoneId: "M-1" });
       seedIssue(db, { id: "I-2", title: "second", milestoneId: "M-2" });
-      seedMilestone(db, { id: "M-B1", name: "Foreign", projectId: "proj-b" });
       seedIssue(db, { id: "I-3", title: "unassigned" });
     });
 
-    const one = await withStoreRead(context, queryMilestones("proj-a", "M-1"));
-    expect(milestoneRows(one.data)).toEqual([["M-1", "proj-a", "One", 0, 1, 1, 0, 0]]);
+    const one = await withStoreRead(context, queryMilestones("M-1"));
+    expect(milestoneRows(one.data)).toEqual([["M-1", "One", 0, 1, 1, 0, 0]]);
     expect(one.data.issues.map((issue) => issue.id)).toEqual(["I-1"]);
-    // The unassigned count is the project's, not the filtered milestone's.
+    // The unassigned count is the repository's, not the filtered milestone's.
     expect(one.data.unassignedIssues).toBe(1);
 
-    // Unknown and cross-project IDs refuse instead of answering an empty or foreign result.
-    await expect(withStoreRead(context, queryMilestones("proj-a", "M-missing"))).rejects.toMatchObject({ code: "milestone.not-found" });
-    await expect(withStoreRead(context, queryMilestones("proj-a", "M-B1"))).rejects.toMatchObject({ code: "milestone.project-mismatch" });
+    // Unknown milestone IDs refuse instead of answering an empty result.
+    await expect(withStoreRead(context, queryMilestones("M-missing"))).rejects.toMatchObject({ code: "milestone.not-found" });
     // The standalone query is a real view request: it refuses to run outside
     // the boundary's single read transaction.
     await expect(withStoreRead(context, { view: "milestones", needsProjection: false } as never)).rejects.toMatchObject({ exitCode: 2 });
@@ -472,24 +441,22 @@ describe("milestone views", () => {
 
   test("milestone reads neither refresh nor consume the projection, and disclose its health", async () => {
     const { context, harness } = await workspace("milestone-freshness-");
-    await registerProject(context, "proj-a");
     await withWrite(context, (db) => {
       seedMilestone(db, { id: "M-1", name: "One" });
       seedIssue(db, { id: "I-1", title: "first", milestoneId: "M-1" });
     });
     writeFile(join(harness, "status.json"), "{ not json");
-    const unavailable = await withStoreRead(context, queryMilestones("proj-a"));
+    const unavailable = await withStoreRead(context, queryMilestones());
     expect(unavailable.projection.observed).toBe(false);
     expect(unavailable.projection.generation).toBeNull();
     expect(unavailable.projection.freshness).toBe("unavailable");
     expect(unavailable.data.milestones).toHaveLength(1);
     expect(unavailable.data.milestones[0]?.totalIssues).toBe(1);
 
-    // A project with no milestones at all is a successful empty result.
-    await registerProject(context, "proj-empty");
-    const empty = await withStoreRead(context, queryMilestones("proj-empty"));
-    expect(empty.data).toEqual({ projectId: "proj-empty", milestones: [], issues: [], unassignedIssues: 0 });
-    expect(empty.projection.freshness).toBe("unavailable");
+    // A repository with no milestones at all is a successful empty result.
+    const empty = await workspace("milestone-freshness-empty-");
+    const noContent = await withStoreRead(empty.context, queryMilestones());
+    expect(noContent.data).toEqual({ milestones: [], issues: [], unassignedIssues: 0 });
   });
 
   test("milestone assignment and disposition updates are visible without a projection refresh", async () => {
@@ -498,7 +465,7 @@ describe("milestone views", () => {
       seedMilestone(db, { id: "M-1", name: "Live", ordinal: 0 });
       seedIssue(db, { id: "I-1", title: "unassigned yet" });
     });
-    const before = await withStoreRead(context, queryMilestones("proj-a"));
+    const before = await withStoreRead(context, queryMilestones());
     expect(before.projection.observed).toBe(false);
     expect(before.projection.generation).toBeNull();
     const beforeRevision = before.storeRevision;
@@ -510,7 +477,7 @@ describe("milestone views", () => {
       db.prepare("update issues set milestone_id = 'M-1', revision = revision + 1 where id = 'I-1'").run();
       db.prepare("update collaboration_meta set revision = revision + 1 where id = 1").run();
     });
-    const assigned = await withStoreRead(context, queryMilestones("proj-a"));
+    const assigned = await withStoreRead(context, queryMilestones());
     expect(assigned.data.milestones[0]).toMatchObject({ totalIssues: 1, openIssues: 1 });
     expect(assigned.data.unassignedIssues).toBe(0);
     expect(assigned.storeRevision).toBe(beforeRevision + 1);
@@ -519,7 +486,7 @@ describe("milestone views", () => {
       db.prepare("update issues set disposition = 'resolved', closed_at = ?, revision = revision + 1 where id = 'I-1'").run(RECORDED_AT);
       db.prepare("update collaboration_meta set revision = revision + 1 where id = 1").run();
     });
-    const resolved = await withStoreRead(context, queryMilestones("proj-a"));
+    const resolved = await withStoreRead(context, queryMilestones());
     expect(resolved.data.milestones[0]).toMatchObject({ totalIssues: 1, openIssues: 0, resolvedIssues: 1 });
 
     // A milestone-only read needs no projection refresh, so a later
@@ -530,21 +497,20 @@ describe("milestone views", () => {
     const refreshed = await withStoreRead(context, queryDashboard("workflows"));
     expect(refreshed.projection.freshness).toBe("current");
     expect(refreshed.projection.generation).toBeGreaterThanOrEqual(generation);
-    const after = await withStoreRead(context, queryMilestones("proj-a"));
+    const after = await withStoreRead(context, queryMilestones());
     expect(after.data).toEqual(resolved.data);
   });
 
   test("a concurrent assignment cannot change the milestone counts or revisions one read reports", async () => {
     const { context } = await workspace("milestone-snapshot-");
-    await registerProject(context, "proj-a");
     await withWrite(context, (db) => {
       seedMilestone(db, { id: "M-1", name: "Snapshot" });
       seedIssue(db, { id: "I-1", title: "counted", milestoneId: "M-1" });
     });
     const dbPath = resolveCollaborationLocation(context).dbPath;
-    const beforeRevision = (await withStoreRead(context, queryMilestones("proj-a"))).storeRevision;
+    const beforeRevision = (await withStoreRead(context, queryMilestones())).storeRevision;
     if (beforeRevision === null) throw new Error("fixture: a complete collaboration read reports its revision");
-    const base = queryMilestones("proj-a");
+    const base = queryMilestones();
 
     const envelope = await withStoreRead(context, {
       view: base.view,
@@ -572,12 +538,12 @@ describe("milestone views", () => {
       writer.close();
     }
 
-    const later = await withStoreRead(context, queryMilestones("proj-a"));
+    const later = await withStoreRead(context, queryMilestones());
     expect(later.data.milestones[0]?.totalIssues).toBe(2);
     expect(later.storeRevision).toBe(beforeRevision + 3);
   });
 
-  test("the milestone grouping answers even after the source text is gone, and an unknown project refuses", async () => {
+  test("the milestone grouping answers after projection refresh and carries no project directory read", async () => {
     const { context, harness } = await projectedWorkspace("milestone-grouping-");
     await withWrite(context, (db) => {
       seedMilestone(db, { id: "M-1", name: "Read boundary", ordinal: 0, effortSessions: 3, status: "active" });
@@ -586,7 +552,7 @@ describe("milestone views", () => {
       seedIssue(db, { id: "I-2", title: "render", milestoneId: "M-2" });
       seedIssue(db, { id: "I-3", title: "loose" });
     });
-    const present = await withStoreRead(context, queryMilestones("proj-a"));
+    const present = await withStoreRead(context, queryMilestones());
     expect(present.data.milestones.map((milestone) => [milestone.name, milestone.effortSessions, milestone.status, milestone.ordinal])).toEqual([
       ["Read boundary", 3, "active", 0],
       ["Dashboard", null, "planned", 1],
@@ -599,47 +565,31 @@ describe("milestone views", () => {
 
     // see packages/engine/src/application/store-read.test.ts - // invariant: The grouping is collaboration data read from the committed rows, and
     // the view never opens the disposable execution projection at all.
-    expect(existsSync(join(harness, "projects/proj-a/roadmap.md"))).toBe(false);
-    const again = await withStoreRead(context, queryMilestones("proj-a"));
+    expect(existsSync(join(harness, "projects"))).toBe(false);
+    const again = await withStoreRead(context, queryMilestones());
     expect(again.data).toEqual(present.data);
     const { checkedAt: _checkedAt, ...againProjection } = again.projection;
     const { checkedAt: _presentCheckedAt, ...presentProjection } = present.projection;
     expect(againProjection).toEqual(presentProjection);
     expect(again.projection.observed).toBe(false);
 
-    // see packages/engine/src/application/store-read.test.ts - // A registered project with no milestones still answers empty grouping -- never null.
-    await registerProjectIdentity(
-      context,
-      { projectId: "proj-known-empty", title: "Known empty", relativePath: "proj-known-empty" },
-      { operationId: "known-empty" },
-    );
-    const noContent = await withStoreRead(context, queryMilestones("proj-known-empty"));
-    expect(noContent.data).toEqual({ projectId: "proj-known-empty", milestones: [], issues: [], unassignedIssues: 0 });
-    await expect(withStoreRead(context, queryMilestones("proj-absent"))).rejects.toMatchObject({ code: "milestone.project-not-found" });
+    // An empty store still answers an empty grouping -- never null.
+    const empty = await workspace("milestone-empty-");
+    const noContent = await withStoreRead(empty.context, queryMilestones());
+    expect(noContent.data).toEqual({ milestones: [], issues: [], unassignedIssues: 0 });
   });
 
-  test("a milestone-only read of a project with no milestones answers an empty grouping", async () => {
-    const { context } = await workspace("milestone-absent-");
-    await registerProject(context, "proj-solo");
+  test("a milestone with a retired issue retires that issue on the repo milestone", async () => {
+    const { context } = await workspace("milestone-retired-");
     await withWrite(context, (db) => {
-      seedMilestone(db, { id: "M-S1", name: "Solo milestone", projectId: "proj-solo", ordinal: 0 });
-      seedIssue(db, { id: "I-S1", title: "solo issue", projectId: "proj-solo", milestoneId: "M-S1", disposition: "duplicate", acceptance: "dup" });
-      seedIssue(db, { id: "I-S2", title: "loose", projectId: "proj-solo" });
+      seedMilestone(db, { id: "M-S1", name: "Solo milestone", ordinal: 0 });
+      seedIssue(db, { id: "I-S1", title: "solo issue", milestoneId: "M-S1", disposition: "duplicate", acceptance: "dup" });
+      seedIssue(db, { id: "I-S2", title: "loose" });
     });
-    const envelope = await withStoreRead(context, queryMilestones("proj-solo"));
+    const envelope = await withStoreRead(context, queryMilestones());
     expect(envelope.data.milestones[0]).toMatchObject({ name: "Solo milestone", totalIssues: 1, otherRetiredIssues: 1 });
     expect(envelope.data.issues[0]).toMatchObject({ id: "I-S1", disposition: "duplicate", acceptance: "dup" });
     expect(envelope.data.unassignedIssues).toBe(1);
-    expect(envelope.data.projectId).toBe("proj-solo");
-    // A milestone belongs to exactly one project: the other project's view
-    // cannot observe it even by id.
-    await registerProjectIdentity(
-      context,
-      { projectId: "proj-other", title: "Other", relativePath: "proj-other" },
-      { operationId: "proj-other" },
-    );
-    const other = await withStoreRead(context, queryMilestones("proj-other"));
-    expect(other.data).toEqual({ projectId: "proj-other", milestones: [], issues: [], unassignedIssues: 0 });
   });
 });
 
@@ -858,7 +808,11 @@ describe("document discovery snapshot", () => {
     const issues = await withStoreRead(context, queryDashboard("issues"));
     expect(issues.data).toMatchObject({ total: 0 });
     expect(issues.documentToken).toBeUndefined();
-    expect((await withStoreRead(context, queryDashboard("projects"))).data).toMatchObject({ total: 0 });
+    expect((await withStoreRead(context, queryDashboard("milestones"))).data).toEqual({
+      milestones: [],
+      issues: [],
+      unassignedIssues: 0,
+    });
     expect((await withStoreRead(context, queryMilestoneNames())).data).toMatchObject({ milestones: [] });
 
     // see packages/engine/src/application/store-read.ts - discovery reads the roots the workflow and
@@ -920,6 +874,9 @@ describe("issue views", () => {
     const { collaboration: domainEvidence, ...domainPage } = domain;
     expect(full.data).toEqual(domainPage);
     expect(domainEvidence.completeness).toBe("complete");
+    // Repository issue lists carry no project span or project field.
+    expect(full.data).not.toHaveProperty("projectCount");
+    expect(full.data.items.every((item) => !("projectId" in item))).toBe(true);
     // Severity rank desc, then last real activity desc with a null date last.
     expect(full.data.items.map((item) => item.id)).toEqual(["I-000001", "I-000002", "I-000003", "I-000004", "I-000006"]);
 
@@ -964,6 +921,8 @@ describe("issue views", () => {
     expect(detailEvidence.completeness).toBe("complete");
     if (!("occurrences" in envelope.data)) throw new Error("a local issue detail must carry its occurrence history");
     expect(envelope.data.occurrences).toHaveLength(1);
+    expect(envelope.data).not.toHaveProperty("projectId");
+    expect(envelope.data).not.toHaveProperty("projectMoves");
     await expect(withStoreRead(context, queryDashboard("issue-detail", { id: "I-999999" }))).rejects.toMatchObject({
       code: "issue.not-found",
     });
@@ -995,10 +954,10 @@ describe("issue views", () => {
       const ref = db.prepare("select issue_ref from issues where id = 'I-000001'").get() as { issue_ref: string };
       db.prepare(
         "insert into issue_moves(operation_id, role, request_hash, issue_ref, source_issue_id, destination_issue_id, " +
-          "source_authority, destination_authority, destination_project, actor, reason, phase, payload_json, payload_digest, " +
-          "staged_counts, source_store_id, source_epoch, created_at, updated_at) " +
-          "values ('move-switched', 'source', 'hash', ?, 'I-000001', 'I-000001', ?, 'github.com/acme/elsewhere', 'p-dest', " +
-          "'project-manager', 'moved on', 'switched', '{}', 'digest', '{}', 'store-one', 1, ?, ?)",
+          "source_authority, destination_authority, actor, reason, phase, payload_json, payload_digest, " +
+          "staged_counts, source_store_id, source_epoch, created_at, updated_at, route) " +
+          "values ('move-switched', 'source', 'hash', ?, 'I-000001', 'I-000001', ?, 'github.com/acme/elsewhere', " +
+          "'project-manager', 'moved on', 'switched', '{}', 'digest', '{}', 'store-one', 1, ?, ?, 'local-remote')",
       ).run(ref.issue_ref, resolveCollaborationLocation(context).repoKey, RECORDED_AT, RECORDED_AT);
     });
     await expect(withStoreRead(context, queryDashboard("issue-detail", { id: "I-000001" }))).rejects.toMatchObject({
@@ -1010,14 +969,11 @@ describe("issue views", () => {
 describe("collaboration rollup snapshot", () => {
   async function seededRollup(name: string): Promise<StoreContext> {
     const { context } = await workspace(name);
-    await registerProject(context, "proj-a");
-    await registerProject(context, "proj-b");
     await withWrite(context, (db) => {
       for (let index = 1; index <= 12; index += 1) {
         seedIssue(db, {
           id: `I-${String(index).padStart(2, "0")}`,
           title: `open ${index}`,
-          projectId: index % 3 === 0 ? "proj-b" : "proj-a",
           severity: index % 4 === 0 ? "critical" : index % 2 === 0 ? "low" : "nit",
           registeredAt: `2026-09-${String(10 + index).padStart(2, "0")}T00:00:00.000Z`,
         });
@@ -1034,14 +990,14 @@ describe("collaboration rollup snapshot", () => {
     if (before.storeRevision === null) throw new Error("fixture: a complete collaboration read reports its revision");
     expect(before.data.totalOpen).toBe(12);
     expect(before.data.bySeverity).toEqual({ critical: 3, high: 0, medium: 0, low: 3, nit: 6 });
-    expect(before.data.byProject).toEqual({ "proj-a": 8, "proj-b": 4 });
+    expect(before.data).not.toHaveProperty("byProject");
     expect(before.data.recent.map((issue) => issue.id)).toEqual([
       "I-12", "I-08", "I-04", "I-10", "I-06", "I-02", "I-11", "I-09", "I-07", "I-05",
     ]);
     expect(before.data.recent.every((issue) => issue.disposition === "open")).toBe(true);
     expect(Object.values(before.data.bySeverity).reduce((sum, count) => sum + count, 0)).toBe(before.data.totalOpen);
-    expect(Object.values(before.data.byProject).reduce((sum, count) => sum + count, 0)).toBe(before.data.totalOpen);
-    expect(before.storeRevision).toBeGreaterThan(7);
+    expect(before.storeRevision).toBe(7);
+    expect(before.collaboration?.scope).toEqual({ kind: "repository", key: "open-issues:repository" });
 
     const writer = concurrentWriter(resolveCollaborationLocation(context).dbPath);
     try {
@@ -1055,32 +1011,19 @@ describe("collaboration rollup snapshot", () => {
     expect(after.data.totalOpen).toBe(14);
     expect(after.data.bySeverity.critical).toBe(4);
     expect(after.data.bySeverity.nit).toBe(7);
-    expect(after.data.byProject).toEqual({ "proj-a": 10, "proj-b": 4 });
     expect(after.data.recent).toHaveLength(10);
     expect(after.storeRevision).toBe(before.storeRevision + 2);
   });
 
-  test("collaboration rollup snapshot: a project scope keeps its own counts, and a legitimate zero is empty", async () => {
-    const context = await seededRollup("rollup-scope-");
-    const whole = await withStoreRead(context, queryOpenIssueRollup());
-    const scoped = await withStoreRead(context, queryOpenIssueRollup("proj-b"));
-    expect(scoped.data.totalOpen).toBe(4);
-    expect(scoped.data.byProject).toEqual({ "proj-b": 4 });
-    expect(scoped.data.recent.map((issue) => issue.projectId)).toEqual(["proj-b", "proj-b", "proj-b", "proj-b"]);
-    expect(scoped.storeRevision).toBe(whole.storeRevision);
-    expect(whole.collaboration?.scope).toEqual({ kind: "repository", key: "open-issues:repository" });
-    expect(scoped.collaboration?.scope).toEqual({ kind: "project", key: "proj-b" });
-    expect(scoped.collaboration?.scope).not.toEqual(whole.collaboration?.scope);
-
-    await registerProject(context, "proj-empty");
-    const zero = await withStoreRead(context, queryOpenIssueRollup("proj-empty"));
+  test("collaboration rollup snapshot: an empty repository is a legitimate zero rollup", async () => {
+    const { context } = await workspace("rollup-empty-");
+    const zero = await withStoreRead(context, queryOpenIssueRollup());
     expect(zero.data).toEqual({
       totalOpen: 0,
       bySeverity: { critical: 0, high: 0, medium: 0, low: 0, nit: 0 },
-      byProject: {},
       recent: [],
     });
-    expect(() => queryOpenIssueRollup(" ")).toThrow();
+    expect(zero.data).not.toHaveProperty("byProject");
   });
 
   test("collaboration rollup snapshot: a missing or staged lane refuses instead of totalling zero", async () => {
@@ -1198,17 +1141,19 @@ describe("issue flow", () => {
     ]);
   });
 
-  test("the flow is project-scoped and issue-only (no projection refresh)", async () => {
+  test("the flow is repository-scoped and issue-only (no projection refresh)", async () => {
     const { context } = await workspace("flow-scope-");
     await withWrite(context, (db) => {
-      seedIssue(db, { id: "I-000001", projectId: "proj-a", title: "a", registeredAt: "2026-09-01" });
-      seedIssue(db, { id: "I-000002", projectId: "proj-b", title: "b", registeredAt: "2026-09-02" });
+      seedIssue(db, { id: "I-000001", title: "a", registeredAt: "2026-09-01" });
+      seedIssue(db, { id: "I-000002", title: "b", registeredAt: "2026-09-02" });
     });
-    const scoped = await withStoreRead(context, queryIssueFlow("proj-b"));
-    expect(scoped.data.buckets).toEqual([
-      { date: "2026-09-02", capturedCumulative: 1, retiredCumulative: 0, openDifference: 1, origin: "store" },
+    const flow = await withStoreRead(context, queryIssueFlow());
+    expect(flow.data.buckets).toEqual([
+      { date: "2026-09-01", capturedCumulative: 1, retiredCumulative: 0, openDifference: 1, origin: "store" },
+      { date: "2026-09-02", capturedCumulative: 2, retiredCumulative: 0, openDifference: 2, origin: "store" },
     ]);
-    expect(scoped.data.currentOpen).toBe(1);
+    expect(flow.data.currentOpen).toBe(2);
+    expect(flow.collaboration?.scope).toEqual({ kind: "query", key: "issue-flow:repository" });
     // The projection was never published by this read.
     const handle = await openStore(context, "read");
     try {
@@ -1574,12 +1519,13 @@ describe("projection views", () => {
     expect(detail.data?.plans[0]?.inputPinCommit).toBe(secondCommit);
   });
 
-  test("a milestone read never refreshes projections and answers for an unknown project with a refusal", async () => {
+  test("a milestone read never refreshes projections and refuses an unknown milestone", async () => {
     const { context } = await projectedWorkspace("milestone-noprojection-");
-    const before = await withStoreRead(context, queryMilestones("proj-a"));
+    const before = await withStoreRead(context, queryMilestones());
     expect(before.projection.observed).toBe(false);
     expect(before.projection.generation).toBeNull();
-    await expect(withStoreRead(context, queryMilestones("proj-absent"))).rejects.toMatchObject({ code: "milestone.project-not-found" });
+    expect(before.data).toEqual({ milestones: [], issues: [], unassignedIssues: 0 });
+    await expect(withStoreRead(context, queryMilestones("M-absent"))).rejects.toMatchObject({ code: "milestone.not-found" });
   });
 
   test("an unavailable projection is disclosed as unavailable, not as zero work", async () => {
@@ -1613,86 +1559,6 @@ describe("projection views", () => {
     expect(envelope.projection.diagnostics.some((diagnostic) => diagnostic.reason === "invalid")).toBe(true);
     // The view answers from the retained generation, whose bytes on disk are
     // already gone: no source read could have produced this data.
-  });
-});
-
-describe("projects view", () => {
-  test("registered and issue-only projects sort by displayed title then id", async () => {
-    const { context } = await workspace("mixed-project-order-");
-    await registerProjectIdentity(context, { projectId: "registered-first", title: "Alpha", relativePath: "first" }, { operationId: "register-first" });
-    await registerProjectIdentity(context, { projectId: "a-tie", title: "middle", relativePath: "tie" }, { operationId: "register-tie" });
-    await registerProjectIdentity(context, { projectId: "registered-last", title: "zulu", relativePath: "last" }, { operationId: "register-last" });
-    await withWrite(context, (db) => {
-      seedIssue(db, { id: "middle-issue", title: "Middle", projectId: "middle" });
-    });
-    const projects = (await withStoreRead(context, queryDashboard("projects"))).data;
-    expect(projects.items.map((item) => item.project?.id ?? item.projectId)).toEqual([
-      "registered-first",
-      "a-tie",
-      "middle",
-      "registered-last",
-    ]);
-  });
-
-  test("issue-only projects reconcile with Issues without inventing project metadata", async () => {
-    const { context } = await workspace("implicit-projects-");
-    await withWrite(context, (db) => {
-      seedIssue(db, { id: "implicit-one", title: "One", projectId: "default" });
-      seedIssue(db, { id: "implicit-two", title: "Two", projectId: "default" });
-      seedIssue(db, { id: "closed-only", title: "Closed", projectId: "other", disposition: "resolved" });
-    });
-    const projects = (await withStoreRead(context, queryDashboard("projects"))).data;
-    const issues = (await withStoreRead(context, queryDashboard("issues", { issue: { projectId: "default", disposition: "open" } }))).data;
-    expect(projects.total).toBe(2);
-    expect(projects.items.find((item) => item.projectId === "default")).toEqual({
-      projectId: "default",
-      project: null,
-      openIssues: issues.total,
-    });
-    expect(issues.total).toBe(2);
-    expect(projects.items.find((item) => item.projectId === "other")?.openIssues).toBe(0);
-    await registerProjectIdentity(context, { projectId: "default", title: "Registered default", relativePath: "default" }, { operationId: "register-default" });
-    const registered = (await withStoreRead(context, queryDashboard("projects"))).data;
-    expect(registered.total).toBe(projects.total);
-    expect(registered.items.find((item) => item.projectId === "default")?.project?.title).toBe("Registered default");
-  });
-
-  test("projects returns every project in deterministic title/id order with identity and open issue counts", async () => {
-    const { context } = await workspace("projects-");
-    await registerProjectIdentity(context, { projectId: "z-project", title: "Same", relativePath: "z" }, { operationId: "project-z" });
-    await registerProjectIdentity(context, { projectId: "a-project", title: "Same", relativePath: "a" }, { operationId: "project-a" });
-    for (let i = 0; i < 53; i++) {
-      await registerProjectIdentity(context, {
-        projectId: `project-${String(i).padStart(2, "0")}`, title: `Project ${String(i).padStart(2, "0")}`,
-        relativePath: `project-${i}`,
-      }, { operationId: `project-${i}` });
-    }
-    await withWrite(context, (db) => {
-      seedIssue(db, { id: "project-issue-open", title: "Open", projectId: "a-project" });
-      seedIssue(db, { id: "project-issue-open-2", title: "Open 2", projectId: "a-project" });
-      seedIssue(db, { id: "project-issue-closed", title: "Resolved", projectId: "a-project", disposition: "resolved" });
-    });
-    const first = await withStoreRead(context, queryDashboard("projects", { limit: 1, offset: 3 }));
-    const second = await withStoreRead(context, queryDashboard("projects"));
-    expect(first.data.items).toHaveLength(55);
-    expect(first.data.total).toBe(55);
-    expect(first.data.items.map((item) => item.projectId)).toEqual(second.data.items.map((item) => item.projectId));
-    expect(first.data.items.filter(({ project }) => project?.title === "Same").map((item) => item.projectId)).toEqual(["a-project", "z-project"]);
-    expect(first.data.items.find((item) => item.projectId === "a-project")).toEqual({
-      projectId: "a-project",
-      project: expect.objectContaining({
-        kind: "project", id: "a-project", title: "Same", description: null,
-        relativePath: "a", lifecycle: "active", revision: expect.any(Number),
-        registeredAt: expect.any(String), updatedAt: expect.any(String),
-      }),
-      openIssues: 2,
-    });
-    expect(first.data.items.find((item) => item.projectId === "z-project")?.openIssues).toBe(0);
-  });
-
-  test("projects over an empty store answers an empty successful list", async () => {
-    const { context } = await workspace("projects-empty-");
-    expect((await withStoreRead(context, queryDashboard("projects"))).data).toEqual({ items: [], total: 0 });
   });
 });
 
@@ -1795,14 +1661,14 @@ describe("collaboration read boundary", () => {
       view: "gap-probe",
       needsProjection: false,
       documents: "not-requested",
-      collaboration: { scope: { kind: "project", key: "proj-a" }, required: true },
+      collaboration: { scope: { kind: "repository", key: "repo-a" }, required: true },
       execution: "not-requested",
       run: () => ({ data: { rows: 0 }, collaborationGap: "document.discovery.missing-plan" }),
     });
     expect(envelope.collaboration).toMatchObject({
       completeness: "partial",
       code: "document.discovery.missing-plan",
-      scope: { kind: "project", key: "proj-a" },
+      scope: { kind: "repository", key: "repo-a" },
     });
     expect(envelope.storeRevision).not.toBeNull();
   });
@@ -1930,50 +1796,11 @@ describe("remote read boundary", () => {
     ).toBeDefined();
   });
 
-  async function twoProjectBind(name: string) {
-    const fixture = createRemoteScope(ROOT, name);
-    const commit = fixture.publish({
-      projects: [
-        {
-          localProjectId: REMOTE_IDS.projectId,
-          provider: "linear",
-          workspaceId: REMOTE_IDS.workspaceId,
-          teamId: REMOTE_IDS.teamId,
-          projectId: REMOTE_IDS.providerProjectId,
-          journalIssueId: REMOTE_IDS.journalIssueId,
-          writerId: REMOTE_IDS.writerId,
-        },
-        {
-          localProjectId: SECOND_IDS.projectId,
-          provider: "linear",
-          workspaceId: REMOTE_IDS.workspaceId,
-          teamId: REMOTE_IDS.teamId,
-          projectId: SECOND_IDS.providerProjectId,
-          journalIssueId: SECOND_IDS.journalIssueId,
-          writerId: REMOTE_IDS.writerId,
-        },
-      ],
-    });
-    const context = fixture.context();
-    await bindRemoteAuthority(context, fixture.batch(commit, 3, [secondCheck()]));
-    const checkA = positiveCheck();
-    await ingestRemoteObservation(context, submission(commit, checkA, completeSnapshot(checkA), 0));
-    return { fixture, context, commit, checkA };
-  }
-
-  async function twoProjectScope(name: string) {
-    const bound = await twoProjectBind(name);
-    const checkB = secondCheck();
-    await ingestRemoteObservation(bound.context, submission(bound.commit, checkB, secondSnapshot(checkB), 0));
-    return { ...bound, checkB };
-  }
-
-  function expireBinding(context: StoreContext, projectId: string): void {
+  function expireBinding(context: StoreContext): void {
     const db = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
     try {
-      db.prepare("update remote_bindings set verified_at = ? where project_key = ?").run(
+      db.prepare("update remote_bindings set verified_at = ? where generation = 3").run(
         new Date(Date.now() - 61_000).toISOString(),
-        projectId,
       );
     } finally {
       db.close();
@@ -2014,7 +1841,6 @@ describe("remote read boundary", () => {
         issueRef: null,
         title: "Unmarked native issue",
         nativeStatus: "Done",
-        projectId: REMOTE_IDS.projectId,
       }),
     ]);
     expect(page.collaboration).toMatchObject({
@@ -2023,7 +1849,7 @@ describe("remote read boundary", () => {
       selectorCommit: commit,
       generation: 3,
       providerScopes: [
-        expect.objectContaining({ projectId: REMOTE_IDS.projectId, completeness: "complete", asOf: expect.any(String) }),
+        expect.objectContaining({ projectId: REMOTE_IDS.providerProjectId, completeness: "complete", asOf: expect.any(String) }),
       ],
     });
 
@@ -2036,18 +1862,15 @@ describe("remote read boundary", () => {
     });
     const native = await withStoreRead(
       context,
-      queryDashboard("issue-detail", { id: REMOTE_IDS.providerOnlyIssueId, projectId: REMOTE_IDS.projectId }),
+      queryDashboard("issue-detail", { id: REMOTE_IDS.providerOnlyIssueId }),
     );
-    expect(native.data).toMatchObject({ kind: "provider-only", issueRef: null, nativeStatus: "Done", projectId: REMOTE_IDS.projectId });
-    await expect(
-      withStoreRead(context, queryDashboard("issue-detail", { id: REMOTE_IDS.providerOnlyIssueId })),
-    ).rejects.toMatchObject({ code: "issue.scope-refused" });
+    expect(native.data).toMatchObject({ kind: "provider-only", issueRef: null, nativeStatus: "Done" });
 
     const listed = await listIssues(context, {});
     expect(listed.total).toBe(1);
     expect(listed.providerIssues).toHaveLength(1);
     expect(await showIssue(context, REMOTE_IDS.issueRef)).toMatchObject({ id: REMOTE_IDS.issueRef });
-    expect(await showIssue(context, REMOTE_IDS.providerOnlyIssueId, REMOTE_IDS.projectId)).toMatchObject({
+    expect(await showIssue(context, REMOTE_IDS.providerOnlyIssueId)).toMatchObject({
       kind: "provider-only",
       nativeStatus: "Done",
     });
@@ -2080,7 +1903,7 @@ describe("remote read boundary", () => {
     await expect(withStoreRead(context, queryOpenIssueRollup())).rejects.toMatchObject({
       code: "collaboration.observation-incomplete",
     });
-    await expect(withStoreRead(context, queryMilestones(REMOTE_IDS.projectId))).rejects.toMatchObject({
+    await expect(withStoreRead(context, queryMilestones())).rejects.toMatchObject({
       code: "collaboration.observation-incomplete",
     });
 
@@ -2115,40 +1938,32 @@ describe("remote read boundary", () => {
     });
   });
 
-  test("project, milestone and flow reads use admitted snapshot evidence", async () => {
+  test("milestone and flow reads use admitted repository snapshot evidence", async () => {
     const { context } = await boundScope("remote-read-views");
-    const projects = await withStoreRead(context, queryDashboard("projects"));
-    expect(projects.data).toEqual({
-      items: [
-        {
-          projectId: REMOTE_IDS.projectId,
-          project: { id: REMOTE_IDS.projectId, title: "Fixture project", description: null, lifecycle: "active" },
-          openIssues: 1,
-        },
-      ],
-      total: 1,
-    });
-
-    const milestones = await withStoreRead(context, queryMilestones(REMOTE_IDS.projectId));
+    const milestones = await withStoreRead(context, queryMilestones());
     expect(milestones.data.milestones).toEqual([
       expect.objectContaining({ milestoneId: "milestone-1", totalIssues: 1, openIssues: 1, resolvedIssues: 0 }),
     ]);
     expect(milestones.data.issues).toEqual([expect.objectContaining({ id: REMOTE_IDS.issueRef, milestoneId: "milestone-1" })]);
-
-    const binding = await readProjectBinding(context, REMOTE_IDS.projectId);
-    expect(binding).toMatchObject({
-      kind: "bound",
-      binding: {
-        provider: "linear",
-        workspace: REMOTE_IDS.workspaceId,
-        team: REMOTE_IDS.teamId,
-        remoteProject: REMOTE_IDS.providerProjectId,
-      },
+    expect(milestones.collaboration).toMatchObject({
+      source: "remote",
+      completeness: "complete",
+      providerScopes: [expect.objectContaining({ projectId: REMOTE_IDS.providerProjectId })],
     });
 
     const flow = await withStoreRead(context, queryDashboard("issue-flow"));
     expect(flow.data.currentOpen).toBe(1);
     expect(flow.collaboration).toMatchObject({ source: "remote", completeness: "complete" });
+
+    const overview = await withStoreRead(context, queryDashboard("overview"));
+    expect(overview.data).toEqual({
+      residuals: {
+        state: "read",
+        data: { open: 1, bySeverity: { critical: 0, high: 1, medium: 0, low: 0, nit: 0 } },
+      },
+      milestones: { state: "read", data: milestones.data },
+      issueFlow: { state: "read", data: flow.data },
+    });
   });
 
   test("adoption validates the exact unmarked issue into the outbox without a cache write", async () => {
@@ -2174,7 +1989,6 @@ describe("remote read boundary", () => {
 
     expect(
       await prepareRemoteAdoption(context, {
-        projectId: REMOTE_IDS.projectId,
         issueId: REMOTE_IDS.providerOnlyIssueId,
         operationId: randomUUID(),
         adoption,
@@ -2183,7 +1997,6 @@ describe("remote read boundary", () => {
 
     await expect(
       prepareRemoteAdoption(context, {
-        projectId: REMOTE_IDS.projectId,
         issueId: REMOTE_IDS.markedIssueId,
         operationId: randomUUID(),
         adoption,
@@ -2191,7 +2004,6 @@ describe("remote read boundary", () => {
     ).rejects.toMatchObject({ code: "remote.scope-mismatch" });
     await expect(
       prepareRemoteAdoption(context, {
-        projectId: REMOTE_IDS.projectId,
         issueId: REMOTE_IDS.providerOnlyIssueId,
         operationId: randomUUID(),
         adoption: { ...adoption, capture: { ...capture, title: "forged title" } },
@@ -2201,57 +2013,58 @@ describe("remote read boundary", () => {
     expect(cacheState(dbPath)).toEqual(before);
   });
 
-  test("a native issue detail never resolves another project's relation title", async () => {
-    const { context } = await twoProjectScope("remote-read-relation-title");
-    const scoped = await showIssue(context, REMOTE_IDS.markedIssueId, REMOTE_IDS.projectId);
-    expect(scoped).toMatchObject({
-      relations: [{ toIssue: SECOND_IDS.issueRef, title: null }],
-      collaboration: {
-        completeness: "complete",
-        providerScopes: [expect.objectContaining({ projectId: REMOTE_IDS.projectId })],
-      },
-    });
-
-    const acrossProjects = await getIssue(context, REMOTE_IDS.issueRef);
-    expect(acrossProjects).toMatchObject({
-      relations: [{ toIssue: SECOND_IDS.issueRef, title: "Second project subject" }],
-      collaboration: { completeness: "complete" },
-    });
-    expect(acrossProjects.collaboration.providerScopes?.map((scope) => scope.projectId)).toEqual([
-      REMOTE_IDS.projectId,
-      SECOND_IDS.projectId,
+  test("a native issue detail resolves relation titles within the repository evidence", async () => {
+    const { context, commit, check } = await boundScope("remote-read-relation-title");
+    const base = completeSnapshot(check);
+    const template = base.issues[0];
+    if (template === undefined || template.mstar === null) throw new Error("fixture: the base snapshot carries no marked issue");
+    const withSecond: RemoteSnapshot = {
+      ...base,
+      issues: [
+        ...base.issues,
+        {
+          identity: { ...template.identity, issueId: SECOND_IDS.markedIssueId },
+          nativeTitle: "Second native issue",
+          nativeStatus: "Todo",
+          providerUpdatedAt: FIXTURE_AT,
+          mstar: {
+            ...template.mstar,
+            issueRef: SECOND_IDS.issueRef,
+            fields: { ...template.mstar.fields, title: "Second repository subject" },
+          },
+        },
+      ],
+    };
+    await ingestRemoteObservation(context, submission(commit, check, withSecond, 1));
+    const detail = await getIssue(context, REMOTE_IDS.issueRef);
+    expect(detail.relations).toEqual([
+      { fromIssue: REMOTE_IDS.issueRef, relation: "related", toIssue: SECOND_IDS.issueRef, title: "Second repository subject" },
     ]);
-
-    expireBinding(context, SECOND_IDS.projectId);
-    await expect(getIssue(context, REMOTE_IDS.issueRef)).rejects.toMatchObject({
-      code: "collaboration.observation-stale",
-    });
+    expireBinding(context);
+    await expect(getIssue(context, REMOTE_IDS.issueRef)).rejects.toMatchObject({ code: "collaboration.observation-stale" });
   });
 
-  test("an iteration list reads discovered compasses and never a remote project scope", async () => {
-    const { context, commit } = await twoProjectBind("remote-read-iteration-scope");
+  test("an iteration list reads discovered compasses and never opens the remote collaboration lane", async () => {
+    const { context } = await boundScope("remote-read-iteration-scope");
     await initializeStore(context);
     writeDocument(context.harnessDir, "iterations/iteration-a/delivery-compass.md", compassDocument("iteration-a", []));
-    const filtered = () => withStoreRead(context, queryDashboard("iterations", { projectId: REMOTE_IDS.projectId }));
-    const expectation = (envelope: ReadEnvelope<IterationListDTO>): void => {
-      expect(envelope.data).toMatchObject({ total: 1, items: [{ iterationId: "iteration-a" }] });
-      expect(envelope.collaboration).toBeNull();
-    };
+    const listed = await withStoreRead(context, queryDashboard("iterations"));
+    expect(listed.data).toMatchObject({ total: 1, items: [{ iterationId: "iteration-a" }] });
+    expect(listed.collaboration).toBeNull();
 
-    expectation(await filtered());
-    const partialB = secondCheck();
-    await ingestRemoteObservation(context, submission(commit, partialB, secondSnapshot(partialB, "partial"), 0));
-    expectation(await filtered());
-    const completeB = secondCheck();
-    await ingestRemoteObservation(context, submission(commit, completeB, secondSnapshot(completeB), 1));
-    expectation(await filtered());
-
-    expireBinding(context, SECOND_IDS.projectId);
-    expectation(await withStoreRead(context, queryDashboard("iterations")));
+    const db = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
+    try {
+      db.prepare("update remote_observations set snapshot_json = 'not json' where generation = 3").run();
+    } finally {
+      db.close();
+    }
+    const again = await withStoreRead(context, queryDashboard("iterations"));
+    expect(again.data).toMatchObject({ total: 1 });
+    expect(again.collaboration).toBeNull();
   });
 
-  test("a workflow list joins the Git plan document and ignores a project selector", async () => {
-    const { context } = await twoProjectBind("remote-read-workflow-scope");
+  test("a workflow list joins the Git plan document and never opens the remote collaboration lane", async () => {
+    const { context } = await boundScope("remote-read-workflow-scope");
     await initializeStore(context);
     writeDocument(context.harnessDir, "plans/plan-1.md", planDocument("plan-1", "Plan one"));
     await withExecutionWrite(context, (db) => {
@@ -2262,64 +2075,47 @@ describe("remote read boundary", () => {
           "values (1, 'plan-1', 'plan', 'running', null, ?, null, null, null, null, null, 1)",
       ).run(FIXTURE_AT);
     });
-    const filtered = () =>
-      withStoreRead(context, { ...queryDashboard("workflows", { projectId: REMOTE_IDS.projectId }), needsProjection: false });
-    const unfiltered = await withStoreRead(context, { ...queryDashboard("workflows"), needsProjection: false });
-    for (const envelope of [await filtered(), unfiltered]) {
-      expect(envelope.data).toMatchObject({
-        total: 1,
-        items: [{ id: "plan-1", document: { path: ".mstar/plans/plan-1.md", title: "Plan one" } }],
-      });
-      expect(envelope.collaboration).toBeNull();
-    }
+    const envelope = await withStoreRead(context, { ...queryDashboard("workflows"), needsProjection: false });
+    expect(envelope.data).toMatchObject({
+      total: 1,
+      items: [{ id: "plan-1", document: { path: ".mstar/plans/plan-1.md", title: "Plan one" } }],
+    });
+    expect(envelope.collaboration).toBeNull();
   });
 
-  test("observation stamps cover exactly the projects a narrowed read contributes", async () => {
-    const { context, commit } = await twoProjectScope("remote-read-exact-scope");
-    const partialB = secondCheck();
-    await ingestRemoteObservation(context, submission(commit, partialB, secondSnapshot(partialB, "partial"), 1));
-
-    const binding = await readProjectBinding(context, REMOTE_IDS.projectId);
-    expect(binding.collaboration).toMatchObject({
-      completeness: "complete",
-      revision: 1,
-      providerScopes: [expect.objectContaining({ projectId: REMOTE_IDS.projectId })],
-    });
-
-    const milestones = await withStoreRead(context, queryMilestones(REMOTE_IDS.projectId));
+  test("observation stamps name the repository's provider scope", async () => {
+    const { context } = await boundScope("remote-read-exact-scope");
+    const milestones = await withStoreRead(context, queryMilestones());
     expect(milestones.collaboration).toMatchObject({
       completeness: "complete",
-      providerScopes: [expect.objectContaining({ projectId: REMOTE_IDS.projectId })],
+      providerScopes: [expect.objectContaining({ projectId: REMOTE_IDS.providerProjectId })],
     });
 
-    const page = await withStoreRead(context, queryDashboard("issues", { issue: { projectId: REMOTE_IDS.projectId } }));
+    const page = await withStoreRead(context, queryDashboard("issues"));
     expect(page.data.total).toBe(1);
     expect(page.collaboration).toMatchObject({
       completeness: "complete",
       revision: 1,
-      providerScopes: [expect.objectContaining({ projectId: REMOTE_IDS.projectId })],
+      providerScopes: [expect.objectContaining({ projectId: REMOTE_IDS.providerProjectId })],
     });
 
-    await expect(withStoreRead(context, queryDashboard("issues"))).rejects.toMatchObject({
-      code: "collaboration.observation-incomplete",
-    });
+    const rollup = await withStoreRead(context, queryOpenIssueRollup());
+    expect(rollup.data.totalOpen).toBe(1);
+    expect(rollup.collaboration?.scope).toEqual({ kind: "repository", key: "open-issues:repository" });
   });
 
-  test("a project-filtered workflow list never opens the collaboration lane", async () => {
+  test("a workflow list never opens the collaboration lane even without remote evidence", async () => {
     const fixture = createRemoteScope(ROOT, "remote-read-workflow-required");
     const commit = fixture.publish();
     const context = fixture.context();
     await bindRemoteAuthority(context, fixture.batch(commit));
     await initializeStore(context);
-    const filtered = () => withStoreRead(context, queryDashboard("workflows", { projectId: REMOTE_IDS.projectId }));
+    const envelope = await withStoreRead(context, queryDashboard("workflows"));
+    expect(envelope.data).toMatchObject({ total: 0 });
+    expect(envelope.collaboration).toBeNull();
 
-    for (const envelope of [await filtered(), await withStoreRead(context, queryDashboard("workflows"))]) {
-      expect(envelope.data).toMatchObject({ total: 0 });
-      expect(envelope.collaboration).toBeNull();
-    }
-
-    expireBinding(context, REMOTE_IDS.projectId);
-    const expired = await filtered();
+    expireBinding(context);
+    const expired = await withStoreRead(context, queryDashboard("workflows"));
     expect(expired.data).toMatchObject({ total: 0 });
     expect(expired.collaboration).toBeNull();
   });
@@ -2327,7 +2123,7 @@ describe("remote read boundary", () => {
   test("an expired provider access never changes an execution-only workflow view", async () => {
     const { context } = await boundScope("remote-read-workflow-optional");
     await initializeStore(context);
-    expireBinding(context, REMOTE_IDS.projectId);
+    expireBinding(context);
 
     const list = await withStoreRead(context, queryDashboard("workflows"));
     expect(list.data).toMatchObject({ total: 0 });
@@ -2465,7 +2261,7 @@ describe("remote read boundary", () => {
     });
     await bindRemoteAuthority(context, fixture.batch(commit4, 4));
 
-    await expect(openRemoteReadView(context, undefined, stale)).rejects.toMatchObject({
+    await expect(openRemoteReadView(context, stale)).rejects.toMatchObject({
       code: "collaboration.stale-binding",
     });
     const current = await openRemoteReadView(context);
@@ -2510,43 +2306,37 @@ describe("remote read boundary", () => {
     expect(sampled).toBe(true);
   });
 
-  test("a project-scoped overview narrows every member to that project", async () => {
-    const { context, commit } = await twoProjectBind("remote-read-overview-scope");
+  test("a repository overview answers every member from admitted remote evidence", async () => {
+    const { context } = await boundScope("remote-read-overview-scope");
 
-    const overviewFor = (projectId?: string) =>
-      withStoreRead(context, queryDashboard("overview", projectId === undefined ? {} : { projectId }));
-    const scoped = await overviewFor(REMOTE_IDS.projectId);
+    const overview = await withStoreRead(context, queryDashboard("overview"));
     // see docs/specs/architecture/store-authority.md - No execution store was ever created for this workspace: the overview is a
     // collaboration aggregate, so it answers anyway and observes no execution.
-    expect(scoped.execution).toBeNull();
-    expect(scoped.projection.observed).toBe(false);
+    expect(overview.execution).toBeNull();
+    expect(overview.projection.observed).toBe(false);
+    expect(overview.data).not.toHaveProperty("projectId");
+    expect(overview.data).not.toHaveProperty("projects");
 
-    const projects = scoped.data.projects;
-    if (projects.state !== "read") throw new Error(`fixture: overview projects is ${projects.state}`);
-    expect(projects.data.items.map((item) => item.projectId)).toEqual([REMOTE_IDS.projectId]);
-    const residuals = scoped.data.residuals;
-    if (residuals.state !== "read") throw new Error(`fixture: overview residuals is ${residuals.state}`);
-    expect(residuals.data.open).toBe(projects.data.items[0]?.openIssues);
-    const milestones = scoped.data.milestones;
+    expect(overview.data.residuals).toEqual({
+      state: "read",
+      data: { open: 1, bySeverity: { critical: 0, high: 1, medium: 0, low: 0, nit: 0 } },
+    });
+    const milestones = overview.data.milestones;
     if (milestones.state !== "read") throw new Error(`fixture: overview milestones is ${milestones.state}`);
-    expect(milestones.data.projectId).toBe(REMOTE_IDS.projectId);
-    expect(scoped.collaboration).toMatchObject({
+    expect(milestones.data.milestones.map((row) => row.name)).toEqual(["First delivery"]);
+    expect(overview.data.issueFlow).toMatchObject({ state: "read", data: { currentOpen: 1 } });
+    expect(overview.collaboration).toMatchObject({
       completeness: "complete",
-      providerScopes: [expect.objectContaining({ projectId: REMOTE_IDS.projectId })],
+      providerScopes: [expect.objectContaining({ projectId: REMOTE_IDS.providerProjectId })],
     });
 
-    const checkB = secondCheck();
-    await ingestRemoteObservation(context, submission(commit, checkB, secondSnapshot(checkB), 0));
     const corrupt = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
     try {
-      corrupt.prepare("update remote_observations set snapshot_json = 'not json' where project_key = ?").run(SECOND_IDS.projectId);
+      corrupt.prepare("update remote_observations set snapshot_json = 'not json' where generation = 3").run();
     } finally {
       corrupt.close();
     }
-    // see docs/specs/architecture/collaboration-authority.md - The corrupt SIBLING project's snapshot cannot break the scoped
-    // answer; an unscoped read, which needs that project too, refuses instead.
-    await expect(overviewFor(REMOTE_IDS.projectId)).resolves.toMatchObject({ collaboration: { completeness: "complete" } });
-    await expect(overviewFor()).rejects.toMatchObject({ code: "collaboration.unreadable" });
+    await expect(withStoreRead(context, queryDashboard("overview"))).rejects.toMatchObject({ code: "collaboration.unreadable" });
   });
 
   test("an execution-only workflow view ignores selector and cache availability", async () => {

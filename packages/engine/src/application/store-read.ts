@@ -1,10 +1,9 @@
 /** see packages/engine/src/application/store-read.ts - store-read.ts -- the issue-store READ boundary, whose rules are the execution state authority page's dashboard view reads section. One request = one read handle (`withStoreRead`): an optional lazy projection refresh for the views that need projected execution rows, then every view query inside ONE read transaction over committed store data. The view readers return DTOs only -- no source JSON is read or parsed here, and no filesystem probe happens in a view (source I/O is isolated in the projection refresh boundary, `refreshProjections`). Why the view SQL is written out here instead of calling `listIssues` / `getIssue`: those functions each open their OWN connection, which would break both requirements of that rule -- "one store handle per request" and one transaction that sees issue, projection and execution rows at the same point in time. The issue readers below therefore mirror `issue.ts` (`LAST_ACTIVITY_SQL`, `bindFilter`, `listIssues`, `getIssue`) statement for statement, and `store-read.test.ts` pins the two readers to the same answer so a future change to one side cannot drift silently. Refusals reuse the frozen vocabulary: `store.not-active` for a staged store, the issue domain's `issue.not-found` for an absent issue, and the engine's `SddScriptError(…, 2)` usage failure (the CLI's exit-2 / HTTP-400 class) for a request shape the contract does not define -- an unknown view, a missing required filter or an out-of-range page. */
 import { createHash } from "node:crypto";
-import type { DocumentKind, DocumentLifecycle } from "../kernel/documents.js";
+import type { DocumentKind } from "../kernel/documents.js";
 import { assertIssueStoreActive } from "../domains/issue/issue.js";
 import { readMilestonesOn } from "../domains/issue/milestone-store.js";
 import {
-  ISSUE_REF_PATTERN,
   openCollaborationStore,
   readCollaborationObservation,
   type CollaborationObservation,
@@ -18,8 +17,6 @@ import {
   remoteIssuePage,
   remoteIssueRead,
   remoteMilestones,
-  remoteProjectList,
-  remoteProjectListItem,
   remoteResidualCounts,
   type RemoteReadView,
 } from "../domains/collaboration/collaboration-remote-read.js";
@@ -295,19 +292,16 @@ export type DashboardView =
   | "iterations"
   | "iteration-detail"
   | "runtime"
-  | "projects"
   | "issue-flow"
   | "milestones"
   | "overview";
 
 /**
  * Request filters. Only the fields a view needs are read: `id` for the three
- * detail views, `issue` for the issue list, `projectId` for the project-scoped
- * views, and `limit`/`offset` for the four lists.
+ * detail views, `issue` for the issue list, and `limit`/`offset` for the four lists.
  */
 export type DashboardFilters = {
   id?: string;
-  projectId?: string;
   issue?: IssueFilter;
   limit?: number;
   offset?: number;
@@ -449,30 +443,6 @@ export type IterationDTO = {
 
 export type IterationListDTO = { items: IterationDTO[]; total: number };
 
-/**
- * One project and its current open-issue count. `project` is `null` when the read
- * holds no collaboration project row for the id it counted issues for: a project
- * id in a selection or an issue is scope evidence, never an identity, so this DTO
- * never invents a title or a lifecycle for it.
- */
-export type ProjectListItem = {
-  projectId: string;
-  project: {
-    id: string;
-    title: string;
-    description: string | null;
-    lifecycle: DocumentLifecycle | null;
-    kind?: "project";
-    relativePath?: string | null;
-    revision?: number;
-    registeredAt?: string | null;
-    updatedAt?: string | null;
-  } | null;
-  openIssues: number;
-};
-
-export type ProjectListDTO = { items: ProjectListItem[]; total: number };
-
 export type IssueFlowBucket = {
   /** see docs/specs/architecture/store-authority.md - UTC calendar day, `YYYY-MM-DD`. */
   date: string;
@@ -503,46 +473,30 @@ export type IssueFlow = {
 };
 
 /**
- * One member of an aggregate read: the authority answered (`read`), no subject
- * resolved (`not-applicable`), or the read failed (`unavailable`, the store's
- * own message). Never a flattened null, so one failed member degrades only
- * itself.
+ * One member of an aggregate read: the authority answered (`read`) or the read
+ * failed (`unavailable`, the store's own message). Never a flattened null, so
+ * one failed member degrades only itself.
  */
 export type OverviewMember<T> =
   | { readonly state: "read"; readonly data: T }
-  | { readonly state: "not-applicable"; readonly reason: string }
   | { readonly state: "unavailable"; readonly reason: string };
 
 /** The five closed severity literals, always all present, never omitted. */
 export type ResidualCounts = { critical: number; high: number; medium: number; low: number; nit: number };
 
 /**
- * The aggregated "what is the state right now" read: one collaboration
- * snapshot's worth of projects, open residuals, the resolved project's
- * milestones and the dated issue flow.
+ * The aggregated "what is the state right now" read: one repository
+ * collaboration snapshot's worth of open residuals, milestones and the dated
+ * issue flow.
  *
  * Collaboration-only by construction: disposable execution data (the
  * projection, the current graph) is never a member here, so an unavailable
  * execution store cannot break or silently empty this page.
  */
 export type OverviewDTO = {
-  /** see docs/specs/architecture/store-authority.md
-   * The project these members resolve for, or `null` when none does. The prototype's
-   * Milestones head states it (`engine`); the milestones below are that project's.
-   */
-  projectId: string | null;
-  /** see docs/specs/architecture/store-authority.md
-   * The collaboration project list with each project's open-issue count, scoped by
-   * `projectId` when one resolves so the row states the same project the other
-   * members of this read answer for.
-   */
-  projects: OverviewMember<ProjectListDTO>;
-  /** see docs/specs/architecture/store-authority.md
-   * Open residuals by severity plus the reconciling total (the sum of the five),
-   * scoped by `projectId` when one resolves.
-   */
+  /** see docs/specs/architecture/store-authority.md - Open residuals by severity plus the reconciling total (the sum of the five). */
   residuals: OverviewMember<{ open: number; bySeverity: ResidualCounts }>;
-  /** see docs/specs/architecture/store-authority.md - The resolved project's milestone grouping. */
+  /** see docs/specs/architecture/store-authority.md - The repository's milestone grouping. */
   milestones: OverviewMember<MilestoneRead>;
   /** see docs/specs/architecture/store-authority.md - The dated issue flow with its own incomplete-history disclosure. */
   issueFlow: OverviewMember<IssueFlow>;
@@ -620,7 +574,6 @@ export type DashboardViewData = {
   iterations: IterationListDTO;
   "iteration-detail": IterationDTO | null;
   runtime: RuntimeDTO;
-  projects: ProjectListDTO;
   "issue-flow": IssueFlow;
   /** see packages/engine/src/application/store-read.ts - collaboration-only: no execution store needed. */
   milestones: MilestoneRead;
@@ -635,7 +588,6 @@ const DASHBOARD_VIEWS: Record<DashboardView, { needsProjection: boolean }> = {
   "workflow-detail": { needsProjection: true },
   iterations: { needsProjection: true },
   "iteration-detail": { needsProjection: true },
-  projects: { needsProjection: false },
   "issue-flow": { needsProjection: false },
   // see packages/engine/src/application/store-read.ts - purely collaboration, so no projection and no execution store.
   milestones: { needsProjection: false },
@@ -854,7 +806,7 @@ async function withStoreReadOnce<T>(
       }
       if (remote === true) {
         try {
-          remoteView = await openRemoteReadView(context, query.collaboration?.projectIds, remoteLocation);
+          remoteView = await openRemoteReadView(context, remoteLocation);
         } catch (error) {
           if (query.collaboration?.required !== false) throw error;
           collaborationCode = errorCode(error);
@@ -883,7 +835,7 @@ async function withStoreReadOnce<T>(
         collaborationHandle !== null && scope !== null
           ? readCollaborationObservation(collaborationHandle, scope)
           : remoteView !== null && scope !== null
-            ? remoteCollaborationObservation(remoteView, scope, query.collaboration?.projectIds)
+            ? remoteCollaborationObservation(remoteView, scope)
             : null;
       const execution: ExecutionObservation | null =
         executionHandle !== null
@@ -968,7 +920,6 @@ function issuePageKey(filter: IssueFilter): string {
   const { limit, offset } = paging(filter.limit, filter.offset);
   return [
     "issues",
-    filter.projectId ?? "*",
     filter.disposition ?? "open",
     filter.kind ?? "*",
     filter.severity ?? "*",
@@ -980,14 +931,12 @@ function issuePageKey(filter: IssueFilter): string {
 
 /** see docs/specs/architecture/store-authority.md - which sources each view reads and requires (collaboration completeness in collaboration-authority.md). */
 function viewSources(view: DashboardView, filters: DashboardFilters): ViewSources {
-  const projectId = text(filters.projectId);
-  const narrowed = (id: string | null): readonly string[] | undefined => (id === null ? undefined : [id]);
   switch (view) {
     case "issues": {
       const issue = filters.issue ?? {};
       return {
         documents: "not-requested",
-        collaboration: { scope: { kind: "query", key: issuePageKey(issue) }, required: true, projectIds: narrowed(issue.projectId ?? null) },
+        collaboration: { scope: { kind: "query", key: issuePageKey(issue) }, required: true },
         execution: "not-requested",
       };
     }
@@ -995,27 +944,18 @@ function viewSources(view: DashboardView, filters: DashboardFilters): ViewSource
       const id = requireId(filters, "issue-detail");
       return {
         documents: "not-requested",
-        collaboration: {
-          scope: { kind: "query", key: `issue:${id}` },
-          required: true,
-          projectIds: ISSUE_REF_PATTERN.test(id) ? undefined : narrowed(projectId),
-        },
+        collaboration: { scope: { kind: "query", key: `issue:${id}` }, required: true },
         execution: "not-requested",
       };
     }
-    case "projects":
-      return { documents: "not-requested", collaboration: { scope: { kind: "query", key: "projects" }, required: true }, execution: "not-requested" };
     case "issue-flow":
-      return { documents: "not-requested", collaboration: { scope: { kind: "query", key: `issue-flow:${projectId ?? "*"}` }, required: true, projectIds: narrowed(projectId) }, execution: "not-requested" };
-    case "milestones": {
-      // see packages/engine/src/application/store-read.ts - a milestone grouping belongs to one project.
-      if (projectId === null) usage("the milestones view requires a project");
+      return { documents: "not-requested", collaboration: { scope: { kind: "query", key: "issue-flow:repository" }, required: true }, execution: "not-requested" };
+    case "milestones":
       return {
         documents: "not-requested",
-        collaboration: { scope: { kind: "milestone", key: projectId }, required: true, projectIds: [projectId] },
+        collaboration: { scope: { kind: "milestone", key: "milestones:repository" }, required: true },
         execution: "not-requested",
       };
-    }
     case "workflows":
       return { documents: "required", collaboration: null, execution: "required" };
     case "workflow-detail":
@@ -1033,7 +973,7 @@ function viewSources(view: DashboardView, filters: DashboardFilters): ViewSource
     case "overview":
       // see docs/specs/architecture/store-authority.md - collaboration-only: documents and the execution store are not part of
       // this read, so an unreadable corpus or an unmigrated store degrades nothing here.
-      return { documents: "not-requested", collaboration: { scope: { kind: "query", key: `overview:${projectId ?? "*"}` }, required: true, projectIds: narrowed(projectId) }, execution: "not-requested" };
+      return { documents: "not-requested", collaboration: { scope: { kind: "query", key: "overview:repository" }, required: true }, execution: "not-requested" };
   }
 }
 
@@ -1061,24 +1001,15 @@ export function queryDashboard<V extends DashboardView>(
  * projection, so it needs no refresh -- a closure-gate or rollup consumer can
  * ask it directly.
  */
-export function queryIssueFlow(projectId?: string): StoreReadQuery<IssueFlow> {
-  const scoped = projectId === undefined ? undefined : text(projectId);
-  if (projectId !== undefined && scoped === null) usage("projectId must be a non-empty id");
+export function queryIssueFlow(): StoreReadQuery<IssueFlow> {
   return {
     view: "issue-flow",
     needsProjection: false,
     documents: "not-requested",
-    collaboration: {
-      scope: { kind: "query", key: `issue-flow:${scoped ?? "*"}` },
-      required: true,
-      projectIds: scoped === null || scoped === undefined ? undefined : [scoped],
-    },
+    collaboration: { scope: { kind: "query", key: "issue-flow:repository" }, required: true },
     execution: "not-requested",
     run: (sources) => ({
-      data:
-        sources.remote === null
-          ? readIssueFlow(collaborationSource(sources), scoped ?? undefined)
-          : remoteIssueFlow(sources.remote, scoped ?? undefined),
+      data: sources.remote === null ? readIssueFlow(collaborationSource(sources)) : remoteIssueFlow(sources.remote),
     }),
   };
 }
@@ -1086,86 +1017,61 @@ export function queryIssueFlow(projectId?: string): StoreReadQuery<IssueFlow> {
 const OPEN_ISSUE_PREVIEW_LIMIT = 10;
 
 /**
- * One scoped open-issue snapshot: the total, the grouping by severity and by
- * project, and the panel's bounded preview rows. Read completeness (collaboration-authority.md):
+ * One repository open-issue snapshot: the total, the grouping by severity and
+ * the panel's bounded preview rows. Read completeness (collaboration-authority.md):
  * a rollup's totals are SQL aggregates over ONE collaboration snapshot (never a
  * retry over paging tables), and the preview is never the count source.
  */
 export type OpenIssueRollup = {
   totalOpen: number;
   bySeverity: Record<string, number>;
-  byProject: Record<string, number>;
   recent: IssuePage["items"];
 };
 
-function readOpenIssueRollup(db: StoreDb, projectId?: string): OpenIssueRollup {
-  const where =
-    `where issues.disposition = 'open' and ${SWITCHED_NOT_PRESENTED_SQL}` +
-    `${projectId === undefined ? "" : " and issues.project_id = ?"}`;
-  const params = projectId === undefined ? [] : [projectId];
+function readOpenIssueRollup(db: StoreDb): OpenIssueRollup {
+  const where = `where issues.disposition = 'open' and ${SWITCHED_NOT_PRESENTED_SQL}`;
   const bySeverity: Record<string, number> = {};
   for (const severity of ISSUE_SEVERITIES) bySeverity[severity] = 0;
   const severities = db
     .prepare(`select issues.severity as severity, count(*) as count from issues ${where} group by issues.severity`)
-    .all(...params) as Array<{ severity: string; count: number }>;
+    .all() as Array<{ severity: string; count: number }>;
   for (const row of severities) bySeverity[row.severity] = row.count;
-  const byProject: Record<string, number> = {};
-  const projects = db
-    .prepare(`select issues.project_id as projectId, count(*) as count from issues ${where} group by issues.project_id order by issues.project_id asc`)
-    .all(...params) as Array<{ projectId: string; count: number }>;
-  for (const row of projects) byProject[row.projectId] = row.count;
-  const total = db.prepare(`select count(*) as count from issues ${where}`).get(...params) as { count: number };
+  const total = db.prepare(`select count(*) as count from issues ${where}`).get() as { count: number };
   return {
     totalOpen: total.count,
     bySeverity,
-    byProject,
-    recent: readIssuePage(db, {
-      disposition: "open",
-      limit: OPEN_ISSUE_PREVIEW_LIMIT,
-      ...(projectId === undefined ? {} : { projectId }),
-    }).items,
+    recent: readIssuePage(db, { disposition: "open", limit: OPEN_ISSUE_PREVIEW_LIMIT }).items,
   };
 }
 
 /**
- * The open-issue rollup as one read request: repository-wide, or one project.
- * Every statement runs inside the request's single collaboration read
- * transaction, so the total, the grouping and the preview cannot be joined
- * across generations.
+ * The repository open-issue rollup as one read request. Every statement runs
+ * inside the request's single collaboration read transaction, so the total,
+ * the grouping and the preview cannot be joined across generations.
  */
-export function queryOpenIssueRollup(projectId?: string): StoreReadQuery<OpenIssueRollup> {
-  if (projectId !== undefined && (typeof projectId !== "string" || projectId.trim() === "")) {
-    usage("projectId must be a non-empty id");
-  }
-  const scoped = projectId === undefined ? undefined : projectId.trim();
-  const scope: CollaborationScope =
-    scoped === undefined ? { kind: "repository", key: "open-issues:repository" } : { kind: "project", key: scoped };
+export function queryOpenIssueRollup(): StoreReadQuery<OpenIssueRollup> {
+  const scope: CollaborationScope = { kind: "repository", key: "open-issues:repository" };
   return {
     view: "open-issue-rollup",
     needsProjection: false,
     documents: "not-requested",
-    collaboration: { scope, required: true, ...(scoped === undefined ? {} : { projectIds: [scoped] }) },
+    collaboration: { scope, required: true },
     execution: "not-requested",
     run: (sources) => ({
       data:
         sources.remote === null
-          ? readOpenIssueRollup(collaborationSource(sources), scoped)
-          : readRemoteOpenIssueRollup(sources.remote, scoped),
+          ? readOpenIssueRollup(collaborationSource(sources))
+          : readRemoteOpenIssueRollup(sources.remote),
     }),
   };
 }
 
-function readRemoteOpenIssueRollup(view: RemoteReadView, projectId: string | undefined): OpenIssueRollup {
-  const counts = remoteResidualCounts(view, projectId);
+function readRemoteOpenIssueRollup(view: RemoteReadView): OpenIssueRollup {
+  const counts = remoteResidualCounts(view);
   return {
     totalOpen: counts.open,
     bySeverity: counts.bySeverity,
-    byProject: counts.byProject,
-    recent: remoteIssuePage(view, {
-      disposition: "open",
-      limit: OPEN_ISSUE_PREVIEW_LIMIT,
-      ...(projectId === undefined ? {} : { projectId }),
-    }).items,
+    recent: remoteIssuePage(view, { disposition: "open", limit: OPEN_ISSUE_PREVIEW_LIMIT }).items,
   };
 }
 
@@ -1195,7 +1101,7 @@ function dashboardView(view: DashboardView, sources: StoreReadSources, filters: 
     case "issue-detail":
       return sources.remote === null
         ? readIssueDetail(collaborationSource(sources), requireId(filters, "issue-detail"))
-        : remoteIssueRead(sources.remote, requireId(filters, "issue-detail"), text(filters.projectId) ?? undefined).detail;
+        : remoteIssueRead(sources.remote, requireId(filters, "issue-detail")).detail;
     case "workflows":
       return readWorkflowList(sources, filters);
     case "workflow-detail":
@@ -1206,20 +1112,16 @@ function dashboardView(view: DashboardView, sources: StoreReadSources, filters: 
       return readIterationDetail(sources, filters);
     case "runtime":
       return readRuntime(sources, filters);
-    case "projects":
-      return readProjectList(sources);
     case "issue-flow":
       return sources.remote === null
-        ? readIssueFlow(collaborationSource(sources), text(filters.projectId) ?? undefined)
-        : remoteIssueFlow(sources.remote, text(filters.projectId) ?? undefined);
-    case "milestones": {
-      const projectId = text(filters.projectId) as string;
+        ? readIssueFlow(collaborationSource(sources))
+        : remoteIssueFlow(sources.remote);
+    case "milestones":
       return sources.remote === null
-        ? readMilestonesOn(collaborationSource(sources), projectId)
-        : remoteMilestones(sources.remote, projectId);
-    }
+        ? readMilestonesOn(collaborationSource(sources))
+        : remoteMilestones(sources.remote);
     case "overview":
-      return readOverview(sources, filters);
+      return readOverview(sources);
   }
 }
 
@@ -1247,11 +1149,6 @@ const ISSUE_ORDER_SQL = `order by case issues.severity
 function bindIssueFilter(filter: IssueFilter): { where: string; params: unknown[] } {
   const clauses: string[] = [];
   const params: unknown[] = [];
-  if (filter.projectId !== undefined) {
-    if (text(filter.projectId) === null) usage("projectId must be a non-empty id");
-    clauses.push("issues.project_id = ?");
-    params.push(filter.projectId);
-  }
   const disposition = filter.disposition ?? "open";
   if (!Object.hasOwn(ISSUE_DISPOSITION_MAP, disposition)) usage("disposition is not a contract vocabulary value");
   clauses.push("issues.disposition = ?");
@@ -1294,21 +1191,15 @@ function readIssuePage(db: StoreDb, filter: IssueFilter): IssuePage {
   const { where, params } = bindIssueFilter(filter);
   const storeRevision = collaborationRevisionOn(db);
   const totalRow = db.prepare(`select count(*) as n from issues ${where}`).get(...params) as { n: number };
-  // see docs/specs/architecture/store-authority.md - The prototype's head reads `26 open across 4 projects`: the span of the result set, not
-  // of the page. One extra aggregate, so a paged read can still state it.
-  const spanRow = db
-    .prepare(`select count(distinct project_id) as n from issues ${where}`)
-    .get(...params) as { n: number };
   const rows = db
     .prepare(
-      `select issues.id, issues.project_id as projectId, issues.title, issues.kind, issues.severity, issues.disposition,
+      `select issues.id, issues.title, issues.kind, issues.severity, issues.disposition,
               issues.registered_at as registeredAt, issues.revision, issues.milestone_id as milestoneId,
               (${ISSUE_LAST_ACTIVITY_SQL}) as lastActivity
        from issues ${where} ${ISSUE_ORDER_SQL} limit ? offset ?`,
     )
     .all(...params, limit, offset) as Array<{
     id: string;
-    projectId: string;
     title: string;
     kind: IssueKind;
     severity: Severity;
@@ -1321,7 +1212,6 @@ function readIssuePage(db: StoreDb, filter: IssueFilter): IssuePage {
   return {
     items: rows.map((row) => ({
       id: row.id,
-      projectId: row.projectId,
       title: row.title,
       kind: row.kind,
       severity: row.severity,
@@ -1332,7 +1222,6 @@ function readIssuePage(db: StoreDb, filter: IssueFilter): IssuePage {
       milestoneId: row.milestoneId,
     })),
     total: totalRow.n,
-    projectCount: spanRow.n,
     storeRevision,
   };
 }
@@ -1351,12 +1240,11 @@ function readIssueDetail(db: StoreDb, id: string): IssueDetail {
   const milestoneColumn = ", milestone_id";
   const issue = db
     .prepare(
-      `select id, project_id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, closed_at, closure_note, created_at, updated_at, revision, provider, external_id, url, identity_key, issue_ref${milestoneColumn} from issues where id = ?`,
+      `select id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, closed_at, closure_note, created_at, updated_at, revision, provider, external_id, url, identity_key, issue_ref${milestoneColumn} from issues where id = ?`,
     )
     .get(id) as
     | {
         id: string;
-        project_id: string;
         title: string;
         kind: IssueKind;
         severity: Severity;
@@ -1486,31 +1374,8 @@ function readIssueDetail(db: StoreDb, id: string): IssueDetail {
     importedAt: row.imported_at,
   }));
 
-  const projectMoves = (
-    db
-      .prepare(
-        "select from_project_id, to_project_id, actor, reason, occurred_at, issue_revision from issue_project_moves where issue_id = ? order by id asc",
-      )
-      .all(id) as Array<{
-      from_project_id: string;
-      to_project_id: string;
-      actor: string;
-      reason: string;
-      occurred_at: string;
-      issue_revision: number;
-    }>
-  ).map((row) => ({
-    fromProject: row.from_project_id,
-    toProject: row.to_project_id,
-    actor: row.actor,
-    reason: row.reason,
-    occurredAt: row.occurred_at,
-    issueRevision: row.issue_revision,
-  }));
-
   return {
     id: issue.id,
-    projectId: issue.project_id,
     title: issue.title,
     kind: issue.kind,
     severity: issue.severity,
@@ -1534,7 +1399,6 @@ function readIssueDetail(db: StoreDb, id: string): IssueDetail {
     transitions,
     relations,
     provenance,
-    projectMoves,
   };
 }
 
@@ -1557,17 +1421,14 @@ function utcDay(timestamp: string | null): string | null {
   return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString().slice(0, 10);
 }
 
-function readIssueFlow(db: StoreDb, projectId: string | undefined): IssueFlow {
-  const scope = projectId === undefined ? "" : "where project_id = ?";
-  const scopeParams = projectId === undefined ? [] : [projectId];
-
+function readIssueFlow(db: StoreDb): IssueFlow {
   const captureRows = db
     .prepare(
       `select registered_at as at,
               exists (select 1 from occurrences o where o.issue_id = issues.id and o.imported = 1) as imported
-       from issues ${scope}`,
+       from issues`,
     )
-    .all(...scopeParams) as Array<{ at: string | null; imported: number }>;
+    .all() as Array<{ at: string | null; imported: number }>;
 
   const closureRows = db
     .prepare(
@@ -1576,16 +1437,13 @@ function readIssueFlow(db: StoreDb, projectId: string | undefined): IssueFlow {
                 select 1 from issue_transitions t
                 where t.issue_id = issues.id and t.imported = 1 and t.to_disposition = issues.disposition
               ) as imported
-       from issues ${scope ? `${scope} and` : "where"} disposition in (${TERMINAL_DISPOSITION_SQL})`,
+       from issues where disposition in (${TERMINAL_DISPOSITION_SQL})`,
     )
-    .all(...scopeParams) as Array<{ at: string | null; imported: number }>;
+    .all() as Array<{ at: string | null; imported: number }>;
 
   const openRow = db
-    .prepare(
-      `select count(*) as n from issues ${scope ? `${scope} and` : "where"} disposition = 'open' and ` +
-        SWITCHED_NOT_PRESENTED_SQL,
-    )
-    .get(...scopeParams) as { n: number };
+    .prepare(`select count(*) as n from issues where disposition = 'open' and ` + SWITCHED_NOT_PRESENTED_SQL)
+    .get() as { n: number };
 
   type Day = { captured: number; retired: number; importedCaptured: number; importedRetired: number };
   const days = new Map<string, Day>();
@@ -1701,145 +1559,6 @@ export function documentForPlan(
   if (candidates === undefined) return null;
   if (frozenPath !== null) return candidates.find((candidate) => candidate.path === frozenPath) ?? null;
   return candidates.length === 1 ? (candidates[0] as DocumentIdentityDTO) : null;
-}
-
-/**
- * see docs/specs/architecture/collaboration-authority.md - The project list, each row carrying its own open-issue count.
- *
- * `projectId` narrows the list to that one project, so a scoped read answers the
- * same span its residual count, milestones and issue flow do. The local lane and
- * the remote lane therefore answer one project the same way; `total` is the
- * narrowed list's own length in both.
- */
-function readProjectListOn(db: StoreDb, projectId?: string): ProjectListDTO {
-  const scope = projectId === undefined ? "" : " where project_ids.id = ?";
-  const statement = db.prepare(
-    `with project_ids as (
-       select project_id as id from projects
-       union select project_id as id from issues
-     )
-     select project_ids.id as id, projects.title, projects.description, projects.relative_path,
-            projects.lifecycle, projects.revision, projects.registered_at, projects.updated_at,
-            count(issues.id) as open_issues
-     from project_ids
-     left join projects on projects.project_id = project_ids.id
-     left join issues on issues.project_id = project_ids.id and issues.disposition = 'open'
-       and ${SWITCHED_NOT_PRESENTED_SQL}
-     ${scope}
-     group by project_ids.id
-     order by coalesce(projects.title, project_ids.id) asc, project_ids.id asc`,
-  );
-  const rows = (projectId === undefined ? statement.all() : statement.all(projectId)) as Array<{
-    id: string;
-    title: string | null;
-    description: string | null;
-    relative_path: string | null;
-    lifecycle: DocumentLifecycle | null;
-    revision: number | null;
-    registered_at: string | null;
-    updated_at: string | null;
-    open_issues: number;
-  }>;
-  const items = rows.map((row) => ({
-    projectId: row.id,
-    project:
-      row.title === null
-        ? null
-        : {
-            kind: "project" as const,
-            id: row.id,
-            title: row.title,
-            description: row.description,
-            relativePath: row.relative_path,
-            lifecycle: row.lifecycle ?? "active",
-            revision: row.revision ?? 1,
-            registeredAt: row.registered_at,
-            updatedAt: row.updated_at,
-          },
-    openIssues: row.open_issues,
-  }));
-  return { items, total: items.length };
-}
-
-function readProjectList(sources: StoreReadSources): ProjectListDTO {
-  return sources.remote === null ? readProjectListOn(collaborationSource(sources)) : remoteProjectList(sources.remote);
-}
-
-/**
- * One project row, or `null` when no project backs that id.
- *
- * Scoped to the requested id by construction: an unreadable SIBLING project cannot turn
- * this answer into a refusal, which is what a whole-list lookup would do in remote mode.
- */
-export async function readProjectRow(
-  context: StoreContext,
-  projectId: string,
-): Promise<ProjectListDTO["items"][number] | null> {
-  const envelope = await withStoreRead(context, queryProjectRow(projectId));
-  return envelope.data;
-}
-
-/** see packages/engine/src/application/store-read.ts - a single-project read: collaboration only. */
-function queryProjectRow(projectId: string): StoreReadQuery<ProjectListDTO["items"][number] | null> {
-  return {
-    view: "projects",
-    needsProjection: false,
-    documents: "not-requested",
-    collaboration: { scope: { kind: "query", key: `project:${projectId}` }, required: true, projectIds: [projectId] },
-    execution: "not-requested",
-    run: (sources) => ({
-      data:
-        sources.remote === null
-          ? projectRowOn(collaborationSource(sources), projectId)
-          : remoteProjectRow(sources.remote, projectId),
-    }),
-  };
-}
-
-/** see packages/engine/src/application/store-read.ts - `null` when no project row backs the id. */
-function projectRowOn(db: StoreDb, projectId: string): ProjectListDTO["items"][number] | null {
-  const row = db
-    .prepare(
-      `select projects.project_id as id, projects.title as title, projects.description, projects.relative_path,
-              projects.lifecycle, projects.revision, projects.registered_at, projects.updated_at,
-              (select count(*) from issues where issues.project_id = projects.project_id and issues.disposition = 'open'
-                 and ${SWITCHED_NOT_PRESENTED_SQL}) as open_issues
-       from projects where projects.project_id = ?`,
-    )
-    .get(projectId) as
-    | {
-        id: string;
-        title: string;
-        description: string | null;
-        relative_path: string;
-        lifecycle: DocumentLifecycle;
-        revision: number;
-        registered_at: string;
-        updated_at: string;
-        open_issues: number;
-      }
-    | undefined;
-  if (row === undefined) return null;
-  return {
-    projectId: row.id,
-    project: {
-      kind: "project",
-      id: row.id,
-      title: row.title,
-      description: row.description,
-      relativePath: row.relative_path,
-      lifecycle: row.lifecycle,
-      revision: row.revision,
-      registeredAt: row.registered_at,
-      updatedAt: row.updated_at,
-    },
-    openIssues: row.open_issues,
-  };
-}
-
-/** see packages/engine/src/domains/collaboration/collaboration-remote-read.ts - the same row from the admitted snapshot. */
-function remoteProjectRow(view: RemoteReadView, projectId: string): ProjectListDTO["items"][number] | null {
-  return remoteProjectListItem(view, projectId);
 }
 
 
@@ -2345,20 +2064,14 @@ function readIterationDetail(sources: StoreReadSources, filters: DashboardFilter
 
 /**
  * see docs/specs/architecture/collaboration-authority.md - the overview aggregate.
- * The overview is a collaboration aggregate: the project list carries each
- * project's open-issue count, so the page states its scope before any project is
- * chosen. It reads no projection and no execution store, which is why an
- * unavailable execution authority cannot empty or break it.
- *
- * A scoped read answers one project on every member, the project list included:
- * the member that answered a store-wide list on one lane and that project's row
- * on the other made the same page state two scopes, so the local and remote
- * lanes now narrow through the same `projectId`.
+ * The overview is a repository collaboration aggregate: open residuals, the
+ * repository's milestones and the dated issue flow. It reads no projection and
+ * no execution store, which is why an unavailable execution authority cannot
+ * empty or break it.
  */
-function readOverview(sources: StoreReadSources, filters: DashboardFilters): OverviewDTO {
+function readOverview(sources: StoreReadSources): OverviewDTO {
   const collaborationDb = sources.remote === null ? collaborationSource(sources) : null;
   const remote = sources.remote;
-  const projectId = text(filters.projectId);
   const member = <T>(read: () => T): OverviewMember<T> => {
     try {
       return { state: "read", data: read() };
@@ -2371,45 +2084,34 @@ function readOverview(sources: StoreReadSources, filters: DashboardFilters): Ove
   };
 
   return {
-    projectId,
-    projects: member(() =>
-      remote === null
-        ? readProjectListOn(collaborationDb as StoreDb, projectId ?? undefined)
-        : remoteProjectList(remote),
-    ),
     residuals:
       remote === null
-        ? member(() => readResidualCounts(collaborationDb as StoreDb, projectId ?? undefined))
+        ? member(() => readResidualCounts(collaborationDb as StoreDb))
         : member(() => {
-            const counts = remoteResidualCounts(remote, projectId ?? undefined);
+            const counts = remoteResidualCounts(remote);
             return { open: counts.open, bySeverity: counts.bySeverity as ResidualCounts };
           }),
     milestones:
-      projectId === null
-        ? { state: "not-applicable", reason: "no project resolves for this read" }
-        : remote === null
-          ? member(() => readMilestonesOn(collaborationDb as StoreDb, projectId))
-          : member(() => remoteMilestones(remote, projectId)),
+      remote === null
+        ? member(() => readMilestonesOn(collaborationDb as StoreDb))
+        : member(() => remoteMilestones(remote)),
     issueFlow:
       remote === null
-        ? member(() => readIssueFlow(collaborationDb as StoreDb, projectId ?? undefined))
-        : member(() => remoteIssueFlow(remote, projectId ?? undefined)),
+        ? member(() => readIssueFlow(collaborationDb as StoreDb))
+        : member(() => remoteIssueFlow(remote)),
   };
 }
 
 /** see docs/specs/architecture/store-authority.md
  * Open residuals by severity: all five literals, and `open` is their sum (D20).
- * Scoped by `projectId` when one resolves, so the count states the same span the
- * milestones and the issue flow of that same read do.
  */
-function readResidualCounts(db: StoreDb, projectId?: string): { open: number; bySeverity: ResidualCounts } {
+function readResidualCounts(db: StoreDb): { open: number; bySeverity: ResidualCounts } {
   const bySeverity: ResidualCounts = { critical: 0, high: 0, medium: 0, low: 0, nit: 0 };
-  const scope = projectId === undefined ? "" : " and project_id = ?";
   const rows = db
     .prepare(
-      `select severity, count(*) as n from issues where disposition = 'open' and ${SWITCHED_NOT_PRESENTED_SQL}${scope} group by severity`,
+      `select severity, count(*) as n from issues where disposition = 'open' and ${SWITCHED_NOT_PRESENTED_SQL} group by severity`,
     )
-    .all(...(projectId === undefined ? [] : [projectId])) as Array<{ severity: string; n: number }>;
+    .all() as Array<{ severity: string; n: number }>;
   for (const row of rows) {
     if (Object.hasOwn(bySeverity, row.severity)) bySeverity[row.severity as keyof ResidualCounts] = row.n;
   }

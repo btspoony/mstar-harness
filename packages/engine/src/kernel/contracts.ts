@@ -984,7 +984,7 @@ export type IssueRef = string;
 
 /** Scope addressed by a collaboration read or observation. */
 export type CollaborationScope = Readonly<{
-  kind: "repository" | "project" | "plan" | "milestone" | "query";
+  kind: "repository" | "plan" | "milestone" | "query";
   key: string;
 }>;
 
@@ -2759,7 +2759,7 @@ export type StoreReadQuery<T, TSources = StoreReadSourcesShape> = {
   view: string;
   needsProjection: boolean;
   documents: "required" | "not-requested";
-  collaboration: { scope: CollaborationScope; required: boolean; projectIds?: readonly string[] } | null;
+  collaboration: { scope: CollaborationScope; required: boolean } | null;
   execution: "not-requested" | "required" | "optional";
   run(sources: TSources): { data: T; collaborationGap?: string };
 };

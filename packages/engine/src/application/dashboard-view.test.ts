@@ -24,7 +24,6 @@ import {
 import { progressExecutionPlan } from "./execution-coordination.js";
 import { captureIssue, getIssue, ISSUE_DISPOSITIONS, ISSUE_KINDS, ISSUE_SEVERITIES } from "./issue-use-cases.js";
 import { addMilestone } from "./issue-use-cases.js";
-import { registerProject as registerProjectIdentity } from "../domains/collaboration/project.js";
 import { resolveCollaborationLocation } from "../kernel/collaboration-identity.js";
 import { initializeCollaborationStore, readCollaborationAuthority, writeCollaborationBinding } from "../kernel/collaboration-store.js";
 import { bindRemoteAuthority, ingestRemoteObservation } from "../domains/collaboration/collaboration-remote.js";
@@ -113,10 +112,14 @@ describe("dashboardFilters refusals", () => {
   });
 
   test("refuses an unsupported query field per view", () => {
-    expect(() => dashboardFilters("projects", { limit: "2" })).toThrow(/"limit" is not a supported projects query parameter/);
-    expect(() => dashboardFilters("projects", { project: "proj-a" })).toThrow(
-      /"project" is not a supported projects query parameter/,
+    expect(() => dashboardFilters("issues", { unknown: "2" })).toThrow(/"unknown" is not a supported issues query parameter/);
+    expect(() => dashboardFilters("overview", { project: "proj-a" })).toThrow(
+      /"project" is not a supported overview query parameter/,
     );
+    expect(() => dashboardFilters("milestones", { project: "proj-a" })).toThrow(
+      /"project" is not a supported milestones query parameter/,
+    );
+    expect(() => dashboardFilters("projects" as DashboardView)).toThrow(/unknown dashboard view "projects"/);
   });
 
   test("refuses a limit outside 1-200 and a non-numeric limit", () => {
@@ -140,10 +143,9 @@ describe("dashboardFilters refusals", () => {
     for (const unsafe of ["", ".", "..", "/", "\\", "a/b", "a\\b", "a\u0000b"]) {
       expect(() => dashboardFilters("issue-detail", {}, unsafe)).toThrow(/id must be a single safe id/);
     }
-    // An empty query value is "not supplied" (queryValue), not an unsafe id.
-    for (const unsafe of [".", "..", "/", "\\", "a/b", "a\\b", "a\u0000b"]) {
-      expect(() => dashboardFilters("issues", { project: unsafe })).toThrow(/project must be a single safe id/);
-    }
+    expect(() => dashboardFilters("issues", { project: "../elsewhere" })).toThrow(
+      /"project" is not a supported issues query parameter/,
+    );
   });
 
   test("refuses a detail view without an id", () => {
@@ -179,9 +181,10 @@ describe("dashboardFilters refusals", () => {
   test("maps raw query parameters onto the engine's filter shape", () => {
     expect(dashboardFilters("issues")).toEqual({ issue: {} });
     expect(
-      dashboardFilters("issues", { project: "proj-a", disposition: "open", kind: "bug", severity: "high", q: "race", limit: "10", offset: "5" }),
-    ).toEqual({ issue: { projectId: "proj-a", disposition: "open", kind: "bug", severity: "high", query: "race", limit: 10, offset: 5 } });
-    expect(dashboardFilters("overview", { project: "proj-a" })).toEqual({ projectId: "proj-a" });
+      dashboardFilters("issues", { disposition: "open", kind: "bug", severity: "high", q: "race", limit: "10", offset: "5" }),
+    ).toEqual({ issue: { disposition: "open", kind: "bug", severity: "high", query: "race", limit: 10, offset: 5 } });
+    expect(dashboardFilters("overview")).toEqual({});
+    expect(dashboardFilters("milestones")).toEqual({});
     expect(dashboardFilters("iteration-detail", {}, "iter-read")).toEqual({ id: "iter-read" });
   });
 });
@@ -192,7 +195,6 @@ describe("readDashboardView over a real store", () => {
     await captureIssue(
       context,
       {
-        projectId: "proj-a",
         title: "detail row",
         severity: "low",
         kind: "bug",
@@ -322,17 +324,17 @@ describe("dashboard collaboration disclosure", () => {
 });
 
 describe("overview read-model contract", () => {
-  test("overview is a collaboration-only view: no projection refresh, no execution store, only `project`", () => {
+  test("overview is a repository collaboration-only view: no projection refresh, no execution store, no selector", () => {
     const query = queryDashboard("overview");
     expect(query.view).toBe("overview");
-    // see docs/specs/architecture/store-authority.md - It joins non-projected collaboration tables (projects, issues, milestones),
+    // see docs/specs/architecture/store-authority.md - It joins non-projected collaboration tables (issues, milestones),
     // so it takes no refresh and never opens the execution authority.
     expect(query.needsProjection).toBe(false);
     expect(query.documents).toBe("not-requested");
     expect(query.execution).toBe("not-requested");
     expect(query.collaboration).not.toBeNull();
-    expect(dashboardFilters("overview", { project: "proj-a" })).toEqual({ projectId: "proj-a" });
-    for (const field of ["limit", "offset", "severity", "disposition", "kind", "q"]) {
+    expect(dashboardFilters("overview")).toEqual({});
+    for (const field of ["project", "limit", "offset", "severity", "disposition", "kind", "q"]) {
       expect(() => dashboardFilters("overview", { [field]: "1" })).toThrow(
         new RegExp(`"${field}" is not a supported overview query parameter`),
       );
@@ -346,20 +348,12 @@ describe("overview read-model contract", () => {
 
   test("the aggregated DTO is the wrapped members the type contract fixes", () => {
     const overview = {
-      projectId: "proj-a",
-      projects: { state: "read", data: { items: [], total: 0 } },
       residuals: { state: "read", data: { open: 0, bySeverity: { critical: 0, high: 0, medium: 0, low: 0, nit: 0 } } },
-      milestones: { state: "not-applicable", reason: "no project resolves for this read" },
+      milestones: { state: "read", data: { milestones: [], issues: [], unassignedIssues: 0 } },
       issueFlow: { state: "unavailable", reason: "the store answered with an error" },
     } satisfies OverviewDTO;
-    expect(Object.keys(overview)).toEqual([
-      "projectId",
-      "projects",
-      "residuals",
-      "milestones",
-      "issueFlow",
-    ]);
-    expect(overview.milestones.state).toBe("not-applicable");
+    expect(Object.keys(overview)).toEqual(["residuals", "milestones", "issueFlow"]);
+    expect(overview.milestones.state).toBe("read");
     const declared: DashboardViewData["overview"] = overview;
     expect(declared.issueFlow).toEqual({ state: "unavailable", reason: "the store answered with an error" });
   });
@@ -468,11 +462,6 @@ async function createPlanWorkflow(context: StoreContext, planId: string, planSta
  */
 async function scopedOverviewWorkspace(name: string): Promise<StoreContext> {
   const context = await workspace(name);
-  await registerProjectIdentity(
-    context,
-    { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
-    { operationId: "register-proj-a" },
-  );
 
   for (const entry of GATE_CASES) {
     const plans = entry.plans ?? [`p-${entry.iterationId}`];
@@ -487,7 +476,7 @@ async function scopedOverviewWorkspace(name: string): Promise<StoreContext> {
 
   await addMilestone(
     context,
-    { projectId: "proj-a", name: "Read boundary", effortSessions: 3, ordinal: 0 },
+    { name: "Read boundary", effortSessions: 3, ordinal: 0 },
     { operationId: "add-milestone-read-boundary", expectedStoreRevision: await storeRevision(context) },
   );
 
@@ -502,7 +491,6 @@ async function scopedOverviewWorkspace(name: string): Promise<StoreContext> {
     await captureIssue(
       context,
       {
-        projectId: "proj-a",
         title: `Residual ${id}`,
         severity,
         kind: "bug",
@@ -534,16 +522,10 @@ function scopedOverview(): Promise<StoreContext> {
 describe("overview read model", () => {
   test("every member answers from one store read", async () => {
     const context = await scopedOverview();
-    const envelope = await readDashboardView({ context, view: "overview", params: { project: "proj-a" } });
+    const envelope = await readDashboardView({ context, view: "overview" });
     const overview = envelope.data as OverviewDTO;
 
-    // see docs/specs/architecture/store-authority.md - Projects: the collaboration project list, with each project's open-issue
-    // count, so the page states its scope before any project is chosen.
-    const projects = readMember(overview.projects);
-    expect(projects.total).toBe(1);
-    expect(projects.items.map((item) => item.projectId)).toEqual(["proj-a"]);
-    expect(projects.items[0]?.openIssues).toBe(6);
-
+    expect(Object.keys(overview)).toEqual(["residuals", "milestones", "issueFlow"]);
     // Residuals: all five severity literals, the two empty ones as 0, and
     // `open` equals their sum (D20: the total is never a second query).
     expect(overview.residuals).toEqual({
@@ -551,13 +533,12 @@ describe("overview read model", () => {
       data: { open: 6, bySeverity: { critical: 2, high: 1, medium: 0, low: 0, nit: 3 } },
     });
 
-    // Milestones: the resolved project's grouping, populated.
+    // Milestones: the repository's grouping, populated.
     const milestones: MilestoneRead = readMember(overview.milestones);
-    expect(milestones.projectId).toBe("proj-a");
     expect(milestones.milestones.map((milestone) => milestone.name)).toEqual(["Read boundary"]);
     expect(milestones.milestones.map((milestone) => milestone.effortSessions)).toEqual([3]);
 
-    // Issue flow: the project-scoped series reconciles with the open total.
+    // Issue flow: the repository series reconciles with the open total.
     expect(readMember(overview.issueFlow).currentOpen).toBe(6);
 
     // One envelope, one revision: every member came from the same read.
@@ -568,61 +549,36 @@ describe("overview read model", () => {
     expect(envelope.execution).toBeNull();
   });
 
-  test("a project-scoped overview narrows its project member, total included", async () => {
-    const context = await workspace("overview-project-member-");
-    for (const [projectId, title] of [
-      ["proj-a", "Project A"],
-      ["proj-b", "Project B"],
-    ] as const) {
-      await registerProjectIdentity(
-        context,
-        { projectId, title, relativePath: projectId },
-        { operationId: `register-${projectId}` },
-      );
-    }
-    for (const [projectId, id] of [
-      ["proj-a", "I-a1"],
-      ["proj-a", "I-a2"],
-      ["proj-b", "I-b1"],
-    ] as const) {
-      await captureIssue(
-        context,
-        {
-          projectId,
-          title: `Residual ${id}`,
-          severity: "high",
-          kind: "bug",
-          impact: "The narrowed project member must state the same scope as the other members",
-          acceptance: "The scoped read lists the requested project and no other",
-          sourceIdentity: id,
-          rootCauseKey: id,
-          acceptanceKey: id,
-          occurrenceKey: id,
-          sourceKind: "test",
-          location: "dashboard-view.test.ts",
-          observedBehavior: `Residual ${id}`,
-          evidence: ["isolated fixture"],
-          discoveredAt: RECORDED_AT,
-        },
-        { actor: "project-manager", operationId: `capture-${id}` },
-      );
-    }
-
-    const scoped = (await readDashboardView({ context, view: "overview", params: { project: "proj-a" } }))
-      .data as OverviewDTO;
-    const member = readMember(scoped.projects);
-    // see docs/specs/architecture/collaboration-authority.md - A scoped read declares one project for the whole
-    // response; the local lane narrows the member exactly as the remote lane does.
-    expect(member.items.map((item) => item.projectId)).toEqual(["proj-a"]);
-    expect(member.total).toBe(1);
-    expect(member.items[0]?.openIssues).toBe(2);
-    expect(readMember(scoped.residuals).open).toBe(member.items[0]?.openIssues);
-
-    // see packages/engine/src/application/store-read.ts (`readProjectListOn`) - the all-project read is the
-    // whole store, so the narrowing above is the scope's and not the member's.
-    const whole = (await readDashboardView({ context, view: "overview" })).data as OverviewDTO;
-    expect(readMember(whole.projects).items.map((item) => item.projectId)).toEqual(["proj-a", "proj-b"]);
-    expect(readMember(whole.projects).total).toBe(2);
+  test("overview exposes only repository members and refuses project selectors", async () => {
+    const context = await workspace("overview-repository-");
+    await captureIssue(
+      context,
+      {
+        title: "Residual I-1",
+        severity: "high",
+        kind: "bug",
+        impact: "The overview states one repository scope",
+        acceptance: "The overview exposes repository members only",
+        sourceIdentity: "I-1",
+        rootCauseKey: "I-1",
+        acceptanceKey: "I-1",
+        occurrenceKey: "I-1",
+        sourceKind: "test",
+        location: "dashboard-view.test.ts",
+        observedBehavior: "Residual I-1",
+        evidence: ["isolated fixture"],
+        discoveredAt: RECORDED_AT,
+      },
+      { actor: "project-manager", operationId: "capture-I-1" },
+    );
+    const overview = (await readDashboardView({ context, view: "overview" })).data as OverviewDTO;
+    expect(overview).not.toHaveProperty("projectId");
+    expect(overview).not.toHaveProperty("projects");
+    expect(readMember(overview.residuals).open).toBe(1);
+    expect(readMember(overview.milestones)).toEqual({ milestones: [], issues: [], unassignedIssues: 1 });
+    await expect(
+      readDashboardView({ context, view: "overview", params: { project: "proj-a" } }),
+    ).rejects.toThrow(/"project" is not a supported overview query parameter/);
   });
 
   test("gateStep follows the store-provable mapping", async () => {
@@ -738,42 +694,21 @@ describe("overview read model", () => {
     expect(paused?.executionLifecycle).toBe("active");
   });
 
-  test("without a project the project-scoped member answers not-applicable only", async () => {
-    const context = await workspace("overview-unscoped-");
+  test("an empty repository overview answers every member with data", async () => {
+    const context = await workspace("overview-empty-repository-");
     writeCompassDocument(context, { iterationId: "iter-loose", status: "active", startDate: "2026-09-01", plans: [] });
 
     const overview = (await readDashboardView({ context, view: "overview" })).data as OverviewDTO;
-    expect(overview.projectId).toBeNull();
-    expect(overview.milestones).toEqual({ state: "not-applicable", reason: "no project resolves for this read" });
-    // The store-wide members still answer; none of them is project-scoped.
-    expect(readMember(overview.projects)).toEqual({ items: [], total: 0 });
+    expect(Object.keys(overview)).toEqual(["residuals", "milestones", "issueFlow"]);
     expect(readMember(overview.residuals)).toEqual({
       open: 0,
       bySeverity: { critical: 0, high: 0, medium: 0, low: 0, nit: 0 },
     });
+    expect(readMember(overview.milestones)).toEqual({ milestones: [], issues: [], unassignedIssues: 0 });
     expect(readMember(overview.issueFlow).currentOpen).toBe(0);
 
     const listed = await readDashboardView({ context, view: "iterations" });
     expect((listed.data as IterationListDTO).items.map((item) => item.iterationId)).toEqual(["iter-loose"]);
-  });
-
-  test("a resolved project with no milestones answers milestones with data, never not-applicable", async () => {
-    const context = await workspace("overview-empty-project-");
-    await registerProjectIdentity(
-      context,
-      { projectId: "proj-empty", title: "Empty project", relativePath: "proj-empty" },
-      { operationId: "register-proj-empty" },
-    );
-
-    const overview = (await readDashboardView({ context, view: "overview", params: { project: "proj-empty" } }))
-      .data as OverviewDTO;
-    expect(readMember(overview.milestones)).toEqual({
-      projectId: "proj-empty",
-      milestones: [],
-      issues: [],
-      unassignedIssues: 0,
-    });
-    expect(readMember(overview.residuals).open).toBe(0);
   });
 
   test("a compass row with no status answers the least step the store can prove", async () => {
@@ -801,11 +736,6 @@ describe("overview read model", () => {
 
   test("an unreadable execution projection cannot empty the overview", async () => {
     const context = await workspace("overview-projection-unavailable-");
-    await registerProjectIdentity(
-      context,
-      { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
-      { operationId: "register-proj-a" },
-    );
     // see docs/specs/architecture/store-authority.md - A malformed registry entry makes every projection capture unusable WITHOUT
     // throwing (the refresh retains health, no generation published). The
     // overview no longer reads the projection: its members still answer in
@@ -826,12 +756,12 @@ describe("overview read model", () => {
       handle.close();
     }
 
-    const envelope = await readDashboardView({ context, view: "overview", params: { project: "proj-a" } });
+    const envelope = await readDashboardView({ context, view: "overview" });
     const overview = envelope.data as OverviewDTO;
     expect(envelope.projection.observed).toBe(false);
     expect(envelope.projection.generation).toBeNull();
     expect(envelope.execution).toBeNull();
-    for (const member of [overview.projects, overview.residuals, overview.milestones, overview.issueFlow] as const) {
+    for (const member of [overview.residuals, overview.milestones, overview.issueFlow] as const) {
       expect(member.state).toBe("read");
     }
     // see docs/specs/architecture/store-authority.md - The unreadable registry still refuses the execution-only reads: the graph
@@ -840,31 +770,18 @@ describe("overview read model", () => {
     expect(dashboardFailure(runtimeFailure).code).toBe("store.corrupt");
   });
 
-  test("one throwing reader degrades only its own member", async () => {
+  test("a collaboration store missing a required table refuses the overview instead of claiming zero", async () => {
     const context = await workspace("overview-unavailable-");
-    await registerProjectIdentity(
-      context,
-      { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
-      { operationId: "register-proj-a" },
-    );
     const lane = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
     try {
-      lane.exec("delete from projects where project_id = 'proj-a'");
+      lane.exec("drop table milestones");
       lane.prepare("update collaboration_meta set revision = revision + 1 where id = 1").run();
     } finally {
       lane.close();
     }
 
-    const overview = (await readDashboardView({ context, view: "overview", params: { project: "proj-a" } }))
-      .data as OverviewDTO;
-    expect(overview.milestones.state).toBe("unavailable");
-    // The reason is the store's own message, not a rewritten one.
-    expect(overview.milestones.state === "unavailable" ? overview.milestones.reason : "").toContain(
-      "Project proj-a does not exist",
-    );
-    for (const member of [overview.residuals, overview.issueFlow] as const) {
-      expect(member.state).toBe("read");
-    }
+    const failure = await readDashboardView({ context, view: "overview" }).catch((error: unknown) => error);
+    expect(dashboardFailure(failure)).toMatchObject({ code: "collaboration.unreadable" });
   });
 
   test("a malformed knowledge corpus cannot refuse the overview, which reads no document at all", async () => {
@@ -882,7 +799,7 @@ describe("overview read model", () => {
     // see docs/specs/architecture/store-authority.md - `overview` requests no documents, so it carries no token.
     expect(envelope.documentToken).toBeUndefined();
     expect(envelope.collaboration?.completeness).toBe("complete");
-    expect((envelope.data as OverviewDTO).projects).toMatchObject({ state: "read" });
+    expect((envelope.data as OverviewDTO).milestones).toMatchObject({ state: "read" });
   });
 });
 
@@ -1062,7 +979,7 @@ describe("runtime read model", () => {
     // The overview is a collaboration aggregate: it reads no document at all.
     const overview = await readDashboardView({ context, view: "overview" });
     expect(overview.documentToken).toBeUndefined();
-    expect(overview.data).toMatchObject({ projectId: null });
+    expect(overview.data).toMatchObject({ residuals: { state: "read" }, milestones: { state: "read" } });
 
     // The healthy record still answers its own detail; the broken plan reports its own error.
     expect((await readDashboardView({ context, view: "workflow-detail", id: "p-good" })).data).toMatchObject({ id: "p-good" });
@@ -1175,7 +1092,7 @@ describe("remote dashboard transport", () => {
     expect(page.providerIssues).toEqual([expect.objectContaining({ kind: "provider-only", nativeStatus: "Done" })]);
     expect(envelope.collaboration).toMatchObject({ source: "remote", completeness: "complete" });
 
-    const detail = await readDashboardView({ context, view: "issue-detail", id: REMOTE_IDS.providerOnlyIssueId, params: { project: REMOTE_IDS.projectId } });
+    const detail = await readDashboardView({ context, view: "issue-detail", id: REMOTE_IDS.providerOnlyIssueId });
     expect(detail.data).toMatchObject({ kind: "provider-only", nativeStatus: "Done" });
   });
 
