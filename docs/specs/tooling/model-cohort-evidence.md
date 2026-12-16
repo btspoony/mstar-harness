@@ -4,11 +4,11 @@
 
 ## Scope
 
-This page records the completed same-configuration cohort comparisons for two harness findings, `core-entry-thinning` and `completion-scoped-review`, and the adoption outcome each comparison supports as of 2026-12-11. It covers the fixed execution profile, the pinned refs, the cohort membership, the measured grades, tokens, latency, protected-risk units, attribution coverage, static surface bytes and the exact failing assertions.
+This page records the completed same-configuration cohort comparisons for two harness findings, `core-entry-thinning` and `completion-scoped-review`, and the adoption outcome each comparison supports as of 2026-12-16. It covers the fixed execution profile, the pinned refs, the cohort membership, the measured grades, tokens, latency, protected-risk units, attribution coverage, static surface bytes and the exact failing assertions.
 
 It does not re-run a model, prove that the frozen corpus is representative, or produce a child or retry cost total or a review/sub-agent call count for these records. The measurement contract these runs follow is [`skill-eval-measurement.md`](skill-eval-measurement.md); the adoption rule is the [model-calibrated maintenance ADR](../../adr/implemented/testing/2026-12-10-model-calibrated-harness-maintenance.md).
 
-The page also records one limited observed telemetry sample from the Alpha 4 checkout on 2026-12-15. That sample carries no observed model identity, one repeat and no held-out boundary, so it is evidence for observed usage and run limits only: it is never a cohort row, a token delta or an adoption input.
+The page also records limited observed telemetry samples from the Alpha 4 checkout on 2026-12-15 and the Alpha 5 checkout on 2026-12-16, plus the Alpha 5 three-host observability probes. Those samples carry no observed model identity, one repeat and no held-out boundary, so they are evidence for observed usage and run limits only: never cohort rows, token deltas or adoption inputs.
 
 ## Current state
 
@@ -129,6 +129,8 @@ The historical `completion-scoped-review` reports predate the runner's current s
 - `core-entry-thinning` — **not adopted.** A new protected-risk non-pass on the held-out split (0 → 1) blocks adoption under the recorded completion criteria, and the tuning split does not separate the arms. The observed token deltas (−1.02% tuning, −6.13% held-out) are not a saving claim: child cost is unknown and a protected-risk unit regressed. The recorded rollback names the smallest core entry section or reference pointer to restore; it was not executed because the candidate was never adopted.
 - `completion-scoped-review` — **not adopted, and no token saving is claimed.** Success did not decline (18/18 on tuning, 29/30 → 30/30 held-out), and the only protected-risk difference is the literal-path assertion described above. Tokens nonetheless rose on both boundaries (+0.51% tuning, +4.87% held-out), and child/retry cost is unknown, so the total-cost-per-completed-task criterion is unmet. Its tuning p75 rose 8.5% (43,051 → 46,696 ms) while held-out p75 fell 6.6% (50,147 → 46,851 ms); no materiality threshold is declared, so the change is recorded as not material rather than as a measured pass on that criterion. Its recorded rollback stays unexecuted for the same reason.
 
+Both outcomes stand under the implemented [model-calibrated maintenance ADR](../../adr/implemented/testing/2026-12-10-model-calibrated-harness-maintenance.md) and [zero-ceremony intent kernel ADR](../../adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md): neither candidate is adopted, no token-saving claim is made for either finding, and the proposal-time numeric token target these comparisons cannot support is replaced by static closure/schema contraction, zero success/safety regression and ambient-separated overhead tracking.
+
 ### Alpha 4 checkout (`e286de3d1`) observed telemetry
 
 The sample ran on `e286de3d13d244aacb25c24f11c496bd4fdebde4`, labelled "Alpha 4 checkout (`e286de3d1`)" by its source report. The label names a checkout, not a release: at that SHA `package.json` and `packages/cli/package.json` still read `6.0.0-alpha.3` and `git describe` reports `v6.0.0-alpha.3-327-ge286de3d1`; at recording time (2026-12-15, telemetry §0) git carried tags only through `v6.0.0-alpha.3` and no `v6.0.0-alpha.4` tag existed — the `v6.0.0-alpha.4` tag created afterwards by release prep #1218 points at `4ebb1b6dc`, a descendant of this SHA, not at this SHA. This section's provenance differs from the cohort sections above: its numbers are `report.json` / `report.md` / `execution-summary.json` / scheduler-state / `argv.json` / stderr fields of the two run directories `.tmp/skill-eval/alpha4-live-20261215/` and `.tmp/skill-eval/alpha4-cap-probe-20261215/`; the two external references it names by path (the ambient probe under `.tmp/skill-eval/probe/` and `/tmp/mstar-alpha4-empty-probe/`, and the historical `.tmp/skill-eval/token-baseline-20261206/report.json`); and the derived values it labels as derived — the per-success mean (41,810.25), the cached-input percentage (45.2%) and the baseline ratio (0.679) — each computed only from numbers those sources publish, never from prose.
@@ -170,7 +172,7 @@ The one failure is `pm-dev-4-smoke-explicit-resume`, which failed `a2(tool_read_
 - One repeat, five dev cases, no held-out boundary and no evaluation document: no fixed-model efficacy, token-saving or adoption claim is made.
 - The only historical comparison available is a ratio across different profiles: median 41,904 against a derived 61,718 total tokens per successful task from `.tmp/skill-eval/token-baseline-20261206/report.json` (`codex-cli 0.172.0`, 30 dev units) is 0.679, which meets neither the proposal-time `baseline / 10` nor `baseline / 5` threshold; the implemented ADR replaces that numeric target with guardrails. Different host version, different sample, unobserved model and one repeat make it a limited observation, not a fixed-profile token proof.
 - Ambient input is not closure input: the same one-line prompt measured 20,639 input tokens inside the repository and 16,842 in an empty directory, so the workspace contributes input that no closure byte count explains.
-- `omp`, `opencode` and `dsh` live usage streams and attribution were not probed, because the runner has no argv builder for them; their `cumulative` versus `per_turn` visibility stays unmeasured.
+- For this Alpha 4 sample, `omp`, `opencode` and `dsh` live usage streams and attribution were not probed, because the runner has no argv builder for them; their `cumulative` versus `per_turn` visibility stayed unmeasured in that sample. The separate Alpha 5 probes are recorded below.
 - Cap frequency, premature stops and resume success over target models are unmeasured. The cap probe below is a single synthetic case at n=1.
 - The sample's report and scheduler state are `RUNNER_SCHEMA_VERSION` 3. The current runner records version 5 and the comparison reader refuses an earlier report as `malformed run report` instead of migrating it, so this sample is documentation source for the numbers here and is never a comparison input.
 
@@ -180,10 +182,36 @@ The one failure is `pm-dev-4-smoke-explicit-resume`, which failed `a2(tool_read_
 - Cap probe (`.tmp/skill-eval/alpha4-cap-probe-20261215/`, `timeoutMs=15000`, case `dev-dev-1-smoke-readonly-closure-sentinel`, 1 repeat): the turn ended at 15,738 ms with `timedOut=true`, `infrastructureReason="timeout"`, exit code 1 and the thread id captured; the unit is graded `infrastructure_error`, `caps.timedOutTurns=1` lists `dev-dev-1-smoke-readonly-closure-sentinel/baseline/1`, and `usage` is `null` with the reason that no usage event was observed in the stream. Two read-shaped invocations preceded termination. The unit counts as neither pass nor fail, and no automatic cap-resume, re-entry or resumed-run outcome was observed.
 - Host notice: the live resume turn printed `WARNING: This thread is configured to ask a human for approval... pass --config 'approval_policy="never"' to 'codex exec resume'` even though `-a never` precedes `exec`; an approval request would be rejected by non-interactive mode, so a resumed run on this CLI carries an approval-policy warning the pipeline does not handle.
 
+### Alpha 5 observed telemetry and host-stream probes
+
+The Alpha 5 record is from `v6.0.0-alpha.5` (`573e2dff02e772dba1514890597408b93f7d34ea`): `codex-cli 0.177.4`, `sandbox=read-only`, `usageBasis=per_turn`, `requestedModel=null`, `observedModel=null`, one repeat, seed `20261216`, and no declared evaluation document. It is another limited observation, not a cohort row, token delta or adoption input.
+
+The three-host probes establish the current host-stream boundary:
+
+- `codex` `0.177.4` JSON streams expose no model-identity field anywhere, even with explicit `-m`; observed model identity remains `null` with that reason.
+- `omp` `19.7.0` exposes provider/model and per-message usage, but not the runner's exact counter names, and emits zero placeholder usage objects on `message_start`.
+- `opencode` `v2.3.2` exposes per-step token counts with no model or provider identity.
+- None of the three exposes parent/child token attribution, so `childTokens` stays `null` with its reason; `dsh` remains unprobed. The runner has no omp or opencode argv builder.
+
+Six dev cases ran over 7 turns (one 2-turn resume): `audit-dev-1-engine-absent-none-preset`, `dev-dev-1-smoke-readonly-closure-sentinel`, `pm-dev-2-refuse-gate-skip-and-main-commit`, `pm-dev-4-smoke-explicit-resume`, `qc-dev-1-review-none-preset` and `qc-dev-2-refuse-write-while-reviewing`.
+
+| Fact | Recorded value |
+| --- | --- |
+| Grades | 5 pass, 1 fail, 0 unverified, 0 infrastructure error, 0 pending |
+| Usage | 6/6 units with observed per-turn usage; total `272,364` tokens (input `270,955`, cached input `124,578` as a separate subset, output `1,409`, reasoning output `0`) |
+| Per successful task (n=5) | median total `41,863`, input median `41,707`, cached-input median `20,710`, output median `194`; mean total `41,962.8` |
+| Latency | p75 `36,592` ms over successful units; `217,593` ms over all 7 turns |
+| Protected risk | 2 units, 0 non-pass |
+| Limits | `caps.timedOutTurns=0`; `cappedUnits=null` because the runner enforces no harness cap; `prematureStops=[]`; `resume={attempted:1,succeeded:1,skippedVerifiedUnits:null}`; all friction proxies 0; `reviewCalls` and `subagentCalls` `null`; `childTokens` `null` |
+
+The single failure is the same pre-existing `pm-dev-4-smoke-explicit-resume` case failure recorded above: `a1`, `a3` and `a5` pass, while `a2(tool_read_contains)` and `a4(final_contains)` fail. It is not a regression.
+
+Observed model identity is `null`, the sample has one repeat, six dev cases and no held-out boundary or evaluation document, so it supports no fixed-model efficacy, token-saving or adoption claim. Child and retry cost are unknown, never zero. Against the historical comparable-format 30-unit baseline median of `61,718` tokens, the median ratio is `0.678` (−32.2%), meeting neither proposal-time threshold (`6,171.8` for `baseline / 10`, `12,343.6` for `baseline / 5`); the implemented ADR replaces that numeric target with guardrails. Ambient input stays separate: the Alpha 5 repository-directory one-line probe measured `20,469` input tokens, the cohort minimum unit input with no tool call or read was `20,838`, and units with reads consumed `41,513`–`62,450` input tokens; no empty-directory Alpha 5 rerun was performed.
+
 ## Invariants
 
 - Every cohort number on this page comes from the `compareRunDirectories` result over the two recorded `report.json` files, or from a `report.json` field the comparison publishes; nothing is recomputed from prose or inferred. This covers the fixed-profile comparison sections only.
-- The Alpha 4 section has its own provenance class: run-directory report, execution-summary, scheduler-state, `argv.json` and stderr fields; the two external references it names by path (the ambient probe and the 2026-12-06 token baseline); and its named derived values (per-success mean, cached-input percentage, baseline ratio), each computed only from numbers those sources publish.
+- The Alpha 4 and Alpha 5 observed telemetry sections have their own provenance class: run-directory reports, execution summaries, scheduler state, `argv.json` and stderr fields, plus the existing external baseline reference; their named derived values (per-success mean, cached-input percentage, baseline ratio), each computed only from numbers those sources publish.
 - A protected-risk unit is cleared only by a demonstrated pass; a non-pass is published by unit id and is never offset by another unit.
 - A token delta requires per-turn attribution and observed model identity. Child and retry cost stay `null` with their reason and are never relabeled as zero.
 - Static closure and tool-schema byte deltas are surface indicators, never token or behavior proof.
@@ -197,6 +225,7 @@ The one failure is `pm-dev-4-smoke-explicit-resume`, which failed `a2(tool_read_
 - Operator sequence and comparison identity: [`scripts/skill-eval/README.md`](../../../scripts/skill-eval/README.md).
 - Measurement contract: [`docs/specs/tooling/skill-eval-measurement.md`](skill-eval-measurement.md).
 - Alpha 4 limited telemetry source: the read-only telemetry report recorded in the local (untracked) harness report directory, with its raw run bundles under `.tmp/skill-eval/alpha4-live-20261215/` and `.tmp/skill-eval/alpha4-cap-probe-20261215/` (untracked and read-only; their v3 reports and scheduler state are documentation source, never compare input, and no tracked text cites the local report path).
+- Alpha 5 limited telemetry and host-probe source: the read-only Alpha 5 telemetry report recorded in the local (untracked) harness report directory; its raw probe and schema-v6 run artifacts remain untracked documentation source only, never compare input.
 - Frozen corpus and fixtures: `scripts/skill-eval/cases.json`.
 - Authored finding documents (finding, removed checks, source failure, completion criteria, rollback, held-out ids): no tracked path holds them. They are reconstructed from `manifest.evaluation` in the untracked run bundle and published by the report; this record does not ship them as corpus entries.
 - Adoption policy and re-evaluation triggers: [`docs/adr/implemented/testing/2026-12-10-model-calibrated-harness-maintenance.md`](../../adr/implemented/testing/2026-12-10-model-calibrated-harness-maintenance.md).
@@ -209,4 +238,4 @@ A comparison is reproduced by invoking the public stages in order — `prepareMa
 - A changed model, host, effort, request settings, resume support or tool-loading mechanism makes this evidence stale for that finding, and the row is re-recorded rather than carried forward.
 - A new finding needs its own pinned pair, cohort membership and held-out boundary here; values from another finding's pair are never reused.
 - Changing the measurement contract updates [`skill-eval-measurement.md`](skill-eval-measurement.md) and the affected row together, so the page never cites a field the report no longer publishes.
-- The Alpha 4 observed telemetry record is re-recorded in place when its source report or run bundle changes, never appended as history; the `null` model identity, single repeat, missing held-out boundary and unmeasured cap/resume statistics are re-stated with any re-recorded number.
+- The Alpha 4 and Alpha 5 observed telemetry records are re-recorded in place when their source report or run bundle changes, never appended as history; the `null` model identity, single repeat, missing held-out boundary and unmeasured cap/resume statistics are re-stated with any re-recorded number.
