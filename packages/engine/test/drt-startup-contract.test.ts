@@ -288,8 +288,6 @@ describe("role binding and request kinds", () => {
       "mstar-sdd",
       "mstar-conventions",
       "mstar-branch-worktree",
-      "mstar-design-md",
-      "mstar-design-system",
       "mstar-use-cli",
       "mstar-artifacts",
       "mstar-review-qc",
@@ -306,6 +304,8 @@ describe("role binding and request kinds", () => {
       "mstar-skill-authoring",
       "mstar-prose",
       "mstar-doc-corpus",
+      "mstar-design-md",
+      "mstar-design-system",
     ];
     for (const skill of domainMethods) {
       const text = readFileSync(join(SKILLS_ROOT, skill, "SKILL.md"), "utf8");
