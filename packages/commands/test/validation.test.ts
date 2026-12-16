@@ -756,7 +756,144 @@ describe("validation command family", () => {
     expect(readOnly.status).toBe("ok");
     if (readOnly.status !== "ok") return;
     const readOnlyData = readOnly.data as { triggers: string[]; closure: Array<{ target: string }> };
-    expect(readOnlyData.triggers).not.toContain("repo-write");
+      expect(readOnlyData.triggers).not.toContain("repo-write");
     expect(readOnlyData.closure.map((row) => row.target)).not.toContain("mstar-branch-worktree");
+  });
+});
+
+describe("dispatch validate — delegation decision and review selection (D12/D13)", () => {
+  type FixtureValue = string | string[] | undefined;
+  function assignmentText(overrides: Record<string, FixtureValue> = {}): string {
+    const base: Record<string, FixtureValue> = {
+      execute_as: "fullstack-dev",
+      delegation: "forbidden",
+      task_category: "logic",
+      working_branch: "feature/foo",
+      task_budget: "S - one implementer round",
+      ...overrides,
+    };
+    const lines = ["---"];
+    for (const [key, value] of Object.entries(base)) {
+      if (value === undefined) continue;
+      if (Array.isArray(value)) {
+        if (value.length === 0) lines.push(`${key}: []`);
+        else {
+          lines.push(`${key}:`);
+          for (const item of value) lines.push(`- ${item}`);
+        }
+      } else {
+        lines.push(`${key}: ${value}`);
+      }
+    }
+    lines.push("---", "", "## Assignment", "");
+    return lines.join("\n");
+  }
+  function writeAssignment(text: string): { cwd: string; file: string } {
+    const cwd = tempRoot();
+    const file = path.join(cwd, "assignment.md");
+    writeFileSync(file, text);
+    return { cwd, file };
+  }
+  async function validate(overrides: Record<string, FixtureValue> = {}) {
+    const { cwd, file } = writeAssignment(assignmentText(overrides));
+    return definition("dispatch.validate").execute({ assignmentFile: file }, context(cwd));
+  }
+
+  test("F1-1 blank delegation_reason is refused with delegation.reason.missing", async () => {
+    const result = await validate({ write_domain: "work", delegation_reason: '"  "' });
+    expect(result).toMatchObject({ status: "refused", code: "delegation.reason.missing" });
+    expect(violationsOf(result).map(({ code }) => code)).toContain("delegation.reason.missing");
+  });
+
+  test("F1-2 read-only role claiming a writable lead unit is refused", async () => {
+    const result = await validate({
+      execute_as: "verifier",
+      write_domain: "work",
+      delegation_reasons: ["facts-in-context"],
+      delegation_reason: "facts already in context",
+    });
+    expect(result).toMatchObject({ status: "refused", code: "delegation.direct.not-allowed" });
+  });
+
+  test("F1-3 parallel writable unit requires verified isolation and returns the checked decision", async () => {
+    const base = {
+      write_domain: "work",
+      working_branch: ["feature/a", "feature/b"],
+      delegation_reasons: ["parallel-work"],
+      delegation_reason: "two tracks write one package",
+    };
+    expect(await validate(base)).toMatchObject({ status: "refused", code: "delegation.isolation.missing" });
+    const accepted = await validate({ ...base, delegation_isolated: "true" });
+    expect(accepted.status).toBe("ok");
+    if (accepted.status !== "ok") return;
+    expect(accepted.data).toMatchObject({
+      delegation: {
+        unit: "assignment.md",
+        execution: "child",
+        reasons: ["parallel-work"],
+        reason: "two tracks write one package",
+      },
+    });
+  });
+
+  test("F1-4 declaration-free Assignment leaves the envelope key set unchanged", async () => {
+    const result = await validate();
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") return;
+    expect(result.data).toMatchObject({ ok: true, violations: [] });
+    expect(result.data).not.toHaveProperty("delegation");
+    expect(result.data).not.toHaveProperty("review");
+  });
+
+  test("F1-5 invalid delegation keys surface the dispatch refusal codes", async () => {
+    const cases = [
+      [{ delegation_reasons: ["facts-in-context", "parallel-work"], delegation_reason: "contradictory" }, "assignment.field.delegation-reasons-conflict"],
+      [{ delegation_reasons: ["made-up"], delegation_reason: "reason" }, "assignment.field.delegation-reason-unknown"],
+      [{ delegation_isolated: "yes", delegation_reason: "reason" }, "assignment.field.delegation-isolated-invalid"],
+    ] as const;
+    for (const [overrides, code] of cases) {
+      expect(await validate(overrides)).toMatchObject({ status: "refused", code });
+    }
+  });
+
+  test("F1-5 review selection refusals and ok envelope", async () => {
+    expect(await validate({ execution_mode: "sdd" })).toMatchObject({ status: "refused", code: "review-selection.risks.missing" });
+    expect(await validate({ execution_mode: "sdd", review_risks: ["nonexistent"] })).toMatchObject({ status: "refused", code: "review-selection.risk.unknown" });
+    expect(await validate({ execution_mode: "inline", review_risks: ["security"] })).toMatchObject({ status: "refused", code: "review-selection.mode.not-sdd" });
+    const selected = await validate({ execution_mode: "sdd", review_risks: ["security"], review_handoffs: ["interface-handoff"] });
+    expect(selected.status).toBe("ok");
+    if (selected.status !== "ok") return;
+    expect(selected.data).toMatchObject({
+      review: { taskReview: "selected", seats: expect.arrayContaining(["qc-specialist-2"]) },
+    });
+    const none = await validate({ execution_mode: "sdd", review_risks: ["none"] });
+    expect(none.status).toBe("ok");
+    if (none.status !== "ok") return;
+    expect(none.data).toMatchObject({ review: { taskReview: "none" } });
+  });
+
+  test("D13 review seats falls back to the Assignment's review_risks/review_handoffs and explicit flags win", async () => {
+    const { cwd, file } = writeAssignment(assignmentText({
+      execution_mode: "sdd",
+      review_risks: ["security"],
+      review_handoffs: ["interface-handoff"],
+    }));
+    const unspecified = await definition("review.seats").execute({ assignmentFile: file }, context(cwd));
+    expect(unspecified.status).toBe("ok");
+    if (unspecified.status !== "ok") return;
+    expect(unspecified.data).toMatchObject({
+      taskReview: "selected",
+      seats: ["qc-specialist", "qc-specialist-2"],
+    });
+    const validated = await definition("dispatch.validate").execute({ assignmentFile: file }, context(cwd));
+    expect(validated.status).toBe("ok");
+    if (validated.status !== "ok") return;
+    expect(validated.data).toMatchObject({
+      review: { taskReview: "selected", seats: ["qc-specialist", "qc-specialist-2"] },
+    });
+    const overridden = await definition("review.seats").execute({ assignmentFile: file, risks: ["none"], handoffs: ["none"] }, context(cwd));
+    expect(overridden.status).toBe("ok");
+    if (overridden.status !== "ok") return;
+    expect(overridden.data).toMatchObject({ taskReview: "none" });
   });
 });
