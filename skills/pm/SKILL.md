@@ -1,6 +1,6 @@
 ---
 name: pm
-description: "PM entry: force `project-manager` orchestration for one plan or hotfix when the user invokes this skill (`pm`). Iteration or multi-plan scope stops and names the `pm-iteration` skill; bounded direct work belongs to the `drt` skill."
+description: "Delivery-lead entry for one plan or hotfix via `project-manager`. Multi-plan iteration stops and names `pm-iteration`; bounded direct work belongs to `drt`."
 ---
 
 # PM (entry shim)

@@ -705,11 +705,11 @@ describe("lint --type report --plan", () => {
   // nonvisual plan leaves incidental Scenario prose alone even when it declares a prototype design baseline.
   const SCENARIO_PROSE = "## Task 1 report\n\nScenario: first paint looked right.\n\nChanged the renderer and checked the visible layout by eye.\n";
 
-  test.each(["N/A", "unit-lint"])("a %s plan does not turn incidental Scenario prose into a record", async (mode) => {
+  test.each(["none", "behavioral"])("a %s plan does not turn incidental Scenario prose into a record", async (surface) => {
     const result = await withTree(
       {
         "task-1-report.md": SCENARIO_PROSE,
-        "plan.md": `${HEADER}goal_contract_revision: r1\nui_verification_mode: ${mode}\nprototype_revision: p1\nprototype_confirmation: owner-confirmed\n---\n`,
+        "plan.md": `${HEADER}goal_contract_revision: r1\nverification_surface: ${surface}\nverification_cadence: final\nverification_confirmation: owner-confirmed\nprototype_revision: p1\nprototype_confirmation: owner-confirmed\n---\n`,
       },
       (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
     );
@@ -721,7 +721,7 @@ describe("lint --type report --plan", () => {
     const result = await withTree(
       {
         "task-1-report.md": SCENARIO_PROSE,
-        "plan.md": `${HEADER}goal_contract_revision: r1\nui_verification_mode: N/A\n---\n`,
+        "plan.md": `${HEADER}goal_contract_revision: r1\nverification_surface: none\nverification_cadence: final\n---\n`,
       },
       (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
     );
@@ -729,11 +729,44 @@ describe("lint --type report --plan", () => {
     expect(result.exitCode).toBe(0);
   });
 
-  test("a visual-e2e plan still refuses an incomplete Scenario record", async () => {
+  test("a visual + final plan still refuses an incomplete Scenario record", async () => {
     const result = await withTree(
       {
         "task-1-report.md": REPORT.replace("Contract result: match\n", ""),
-        "plan.md": `${HEADER}goal_contract_revision: r1\nui_verification_mode: visual-e2e\nui_verification_confirmation: owner-confirmed\nprototype_revision: p1\nprototype_confirmation: owner-confirmed\n---\n`,
+        "plan.md": `${HEADER}goal_contract_revision: r1\nverification_surface: visual\nverification_cadence: final\nverification_confirmation: owner-confirmed\nprototype_revision: p1\nprototype_confirmation: owner-confirmed\n---\n`,
+      },
+      (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
+    );
+    expect(result.status).toBe("refused");
+    expect(JSON.stringify(result.details)).toContain("lint.sdd-evidence.scenario-contract-result");
+  });
+
+  test.each(["sync-checkpoint", "async-sidecar"])("a visual + %s plan scopes final Scenario records away", async (cadence) => {
+    const result = await withTree(
+      {
+        "task-1-report.md": SCENARIO_PROSE,
+        "plan.md": `${HEADER}goal_contract_revision: r1\nverification_surface: visual\nverification_cadence: ${cadence}\nverification_confirmation: owner-confirmed\nprototype_revision: p1\nprototype_confirmation: owner-confirmed\n---\n`,
+      },
+      (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
+    );
+    expect(result.status).toBe("ok");
+    expect(result.exitCode).toBe(0);
+  });
+
+  test.each([
+    ["surface", "verification_surface: visual\n", "verification_surface: visal\n", "verification_cadence: final\n"],
+    ["cadence", "verification_cadence: final\n", "verification_cadence: finla\n", "verification_surface: visual\n"],
+    ["surface with async cadence", "verification_surface: visual\n", "verification_surface: visal\n", "verification_cadence: async-sidecar\n"],
+    ["cadence with behavioral surface", "verification_cadence: final\n", "verification_cadence: finla\n", "verification_surface: behavioral\n"],
+  ])("a misspelled %s declaration cannot drop Scenario validation", async (_label, good, bad, otherAxis) => {
+    const base = `${HEADER}goal_contract_revision: r1\nverification_surface: visual\nverification_cadence: final\nverification_confirmation: owner-confirmed\nprototype_revision: p1\nprototype_confirmation: owner-confirmed\n---\n`
+      .replace(good, bad)
+      .replace("verification_surface: visual\n", otherAxis.startsWith("verification_surface:") ? otherAxis : "verification_surface: visual\n")
+      .replace("verification_cadence: final\n", otherAxis.startsWith("verification_cadence:") ? otherAxis : "verification_cadence: final\n");
+    const result = await withTree(
+      {
+        "task-1-report.md": REPORT.replace("Contract result: match\n", ""),
+        "plan.md": base,
       },
       (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
     );

@@ -1,6 +1,8 @@
 # ADR: A standalone orche entry coordinates agents without project authority
 
 Status: implemented — the standalone host-agnostic communication guidance and its authority boundary are accepted and delivered; the entry ships as a skill only.
+Archived: 2026-12-17 — superseded by docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md
+Superseded-by: docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md
 Date: 2026-12-09
 Scope: the `orche` entry, host communication channels, agent addressing and orchestrator-owned memory.
 

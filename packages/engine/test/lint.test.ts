@@ -1555,28 +1555,37 @@ Check result: exit 0; the changed rule and referenced boundary are present.
   // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Only visual-e2e owes capture records, so a
   // nonvisual plan (even one carrying a prototype design baseline) leaves its report's incidental Scenario prose
   // alone; the same text still refuses without a plan.
-  test.each(["unit-lint", "N/A"])("a %s plan scopes the scenario record check away", (uiVerificationMode) => {
+  test.each(["behavioral", "none"])("a %s plan scopes the scenario record check away", (verificationSurface) => {
     const prose = "## Task 1 report\nScenario: first paint looked right.\n";
     expect(
-      assertSddTddTriple(prose, { contractRevision: "r1", prototypeRevision: "p1", prototypeConfirmed: true, uiVerificationMode }),
+      assertSddTddTriple(prose, { contractRevision: "r1", prototypeRevision: "p1", prototypeConfirmed: true, verificationSurface }),
     ).toEqual({ ok: true, violations: [] });
     expect(assertSddTddTriple(prose).violations.map((v) => v.code)).toContain("lint.sdd-evidence.scenario-criterion");
   });
 
-  test("a visual-e2e plan still validates every scenario block", () => {
+  test("a visual plan still validates every scenario block", () => {
     const incomplete = scenarioBlock.split("\n").filter((line) => !line.startsWith("Contract result:")).join("\n");
-    const result = assertSddTddTriple(incomplete, { contractRevision: "r1", prototypeRevision: "p1", prototypeConfirmed: true, uiVerificationMode: "visual-e2e" });
+    const result = assertSddTddTriple(incomplete, { contractRevision: "r1", prototypeRevision: "p1", prototypeConfirmed: true, verificationSurface: "visual", verificationCadence: "final" });
     expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-contract-result"]);
   });
 
-  test("planEvidenceBaselines carries the declared ui verification mode", () => {
+  test.each(["sync-checkpoint", "async-sidecar"])("a visual + %s plan scopes final scenario records away", (verificationCadence) => {
+    const prose = "## Task 1 report\nScenario: first paint looked right.\n";
+    expect(
+      assertSddTddTriple(prose, { contractRevision: "r1", prototypeRevision: "p1", prototypeConfirmed: true, verificationSurface: "visual", verificationCadence }),
+    ).toEqual({ ok: true, violations: [] });
+  });
+
+  test("planEvidenceBaselines carries the declared verification surface and cadence", () => {
     const plan = planFrontMatter("20991231-example-plan", "# Plan\n", {
-      ui_verification_mode: "unit-lint",
-      ui_verification_confirmation: "owner-confirmed",
+      verification_surface: "behavioral",
+      verification_confirmation: "owner-confirmed",
+      verification_cadence: "async-sidecar",
       prototype_revision: "p1",
       prototype_confirmation: "owner-confirmed",
     });
-    expect(planEvidenceBaselines(plan)?.uiVerificationMode).toBe("unit-lint");
+    expect(planEvidenceBaselines(plan)?.verificationSurface).toBe("behavioral");
+    expect(planEvidenceBaselines(plan)?.verificationCadence).toBe("async-sidecar");
   });
 
   test("`missing` is not a named baseline in any of the three baseline fields", () => {
@@ -1834,15 +1843,15 @@ describe("planQualityBar", () => {
     const result = planQualityBar(VALID_PLAN_FENCE + PLAN_WITH_PLACEHOLDERS);
     expect(result.ok).toBe(false);
     expect(result.findings).toEqual([
-      { token: "TBD", line: 47, text: "- [ ] Task 1: figure out TBD details" },
-      { token: "TODO", line: 48, text: "- [ ] Task 2: TODO list" },
-      { token: "TBA", line: 49, text: "The API version is TBA." },
-      { token: "...", line: 50, text: "Files: a.ts, b.ts, ..." },
+      { token: "TBD", line: 48, text: "- [ ] Task 1: figure out TBD details" },
+      { token: "TODO", line: 49, text: "- [ ] Task 2: TODO list" },
+      { token: "TBA", line: 50, text: "The API version is TBA." },
+      { token: "...", line: 51, text: "Files: a.ts, b.ts, ..." },
     ]);
     expect(result.violations).toHaveLength(4);
     expect(result.violations.every((v) => v.code === "lint.plan-quality.placeholder")).toBe(true);
     expect(result.violations[0].message).toContain('"TBD"');
-    expect(result.violations[0].message).toContain("line 47");
+    expect(result.violations[0].message).toContain("line 48");
   });
 
   test("matches tbd/todo case-insensitively", () => {
@@ -2015,7 +2024,7 @@ describe("planQualityBar plan front-matter schema", () => {
     const plan = VALID_PLAN_FENCE.replace("status: InProgress", "status: InProgress\nflavor: spicy") + "# Plan\n";
     const result = planQualityBar(plan);
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.frontmatter.unknown"]);
-    expect(result.violations[0]!.message).toContain("plan:9: unknown field flavor");
+    expect(result.violations[0]!.message).toContain("plan:10: unknown field flavor");
   });
 });
 
@@ -2412,9 +2421,10 @@ The frontmatter reader stays the admission seam.
   const TWO_GOALS = contract("G1 changes the outcome and G2 carries the handoff.", "- G1: it works.\n- G2: it hands off.");
   const ONE_GOAL = contract("G1 changes the outcome.", "- G1: it works.");
 
-  function tracePlan(body: string, declarations = TRACE_DECLARATIONS, mode = "N/A"): string {
+  function tracePlan(body: string, declarations = TRACE_DECLARATIONS, surface = "none", cadence = "final"): string {
     return planFrontMatter("20991231-example-plan", body, { execution: "inline", goal_contract: "" })
-      .replace(/^ui_verification_mode: N\/A$/m, `ui_verification_mode: ${mode}`)
+      .replace(/^verification_surface: none$/m, `verification_surface: ${surface}`)
+      .replace(/^verification_cadence: final$/m, `verification_cadence: ${cadence}`)
       .replace(/^goal_contract_.*$\n?/gm, "")
       .replace("status: InProgress", `status: InProgress\n${declarations}`);
   }
@@ -2439,10 +2449,10 @@ The frontmatter reader stays the admission seam.
   const TRACE_DECLARATIONS = [GOAL_CONTRACT_DECLARATIONS, "prototype_revision: p1", "prototype_confirmation: owner-confirmed"].join("\n");
   /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Only visual-e2e owes a capture, so it is the one
    * mode that also declares the owner's mode confirmation. */
-  const VISUAL_DECLARATIONS = [TRACE_DECLARATIONS, "ui_verification_confirmation: owner-confirmed"].join("\n");
+  const VISUAL_DECLARATIONS = [TRACE_DECLARATIONS, "verification_confirmation: owner-confirmed"].join("\n");
 
   function visualTracePlan(body: string): string {
-    return tracePlan(body, VISUAL_DECLARATIONS, "visual-e2e");
+    return tracePlan(body, VISUAL_DECLARATIONS, "visual");
   }
 
   test("a six-column table with all four evidence types and traced tasks admits", () => {
@@ -2552,10 +2562,10 @@ The frontmatter reader stays the admission seam.
   // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A fixture override is declared verbatim, so an
   // empty or invalid prototype declaration reaches the gate as the invalid variant instead of defaulting to confirmed.
   test("an explicit empty or invalid prototype declaration stays declared and is refused", () => {
-    for (const mode of ["visual-e2e", "unit-lint"]) {
+    for (const surface of ["visual", "behavioral"]) {
       const emptyRevision = planFrontMatter("20991231-example-plan", "# Plan\n", {
-        ui_verification_mode: mode,
-        ui_verification_confirmation: "owner-confirmed",
+        verification_surface: surface,
+        verification_confirmation: "owner-confirmed",
         prototype_revision: "",
         prototype_confirmation: "owner-confirmed",
       });
@@ -2563,8 +2573,8 @@ The frontmatter reader stays the admission seam.
       expect(planQualityBar(emptyRevision).violations.map((v) => v.code)).toContain("lint.plan.frontmatter.invalid");
 
       const invalidConfirmation = planFrontMatter("20991231-example-plan", "# Plan\n", {
-        ui_verification_mode: mode,
-        ui_verification_confirmation: "owner-confirmed",
+        verification_surface: surface,
+        verification_confirmation: "owner-confirmed",
         prototype_revision: "p2",
         prototype_confirmation: "draft",
       });
@@ -2572,8 +2582,8 @@ The frontmatter reader stays the admission seam.
       expect(planQualityBar(invalidConfirmation).violations.map((v) => v.code)).toContain("lint.plan.frontmatter.invalid");
 
       const emptyConfirmation = planFrontMatter("20991231-example-plan", "# Plan\n", {
-        ui_verification_mode: mode,
-        ui_verification_confirmation: "owner-confirmed",
+        verification_surface: surface,
+        verification_confirmation: "owner-confirmed",
         prototype_revision: "p2",
         prototype_confirmation: "",
       });
@@ -2584,11 +2594,11 @@ The frontmatter reader stays the admission seam.
 
   // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The nonblank rule reaches direct
   // planQualityBar callers through the shared schema pass: omission stays optional, a declared blank line refuses.
-  test.each(["N/A", "unit-lint"])("%s refuses an explicitly blank prototype revision", (mode) => {
+  test.each(["none", "behavioral"])("%s refuses an explicitly blank prototype revision", (surface) => {
     for (const revision of ["", "   ", '""', '"   "']) {
       const plan = planFrontMatter("20991231-example-plan", "# Plan\n", {
-        ui_verification_mode: mode,
-        ...(mode === "N/A" ? {} : { ui_verification_confirmation: "owner-confirmed" }),
+        verification_surface: surface,
+        ...(surface === "none" ? {} : { verification_confirmation: "owner-confirmed" }),
         prototype_revision: revision,
         prototype_confirmation: "owner-confirmed",
       });
@@ -2597,14 +2607,14 @@ The frontmatter reader stays the admission seam.
     }
   });
 
-  test("N/A without a prototype declaration stays admitted", () => {
-    expect(planQualityBar(planFrontMatter("20991231-example-plan", "# Plan\n", { ui_verification_mode: "N/A" })).violations).toEqual([]);
+  test("a none plan without a prototype declaration stays admitted", () => {
+    expect(planQualityBar(planFrontMatter("20991231-example-plan", "# Plan\n", { verification_surface: "none" })).violations).toEqual([]);
   });
 
-  test.each(["N/A", "unit-lint"])("%s admits a quoted prototype revision id", (mode) => {
+  test.each(["none", "behavioral"])("%s admits a quoted prototype revision id", (surface) => {
     const plan = planFrontMatter("20991231-example-plan", "# Plan\n", {
-      ui_verification_mode: mode,
-      ...(mode === "N/A" ? {} : { ui_verification_confirmation: "owner-confirmed" }),
+      verification_surface: surface,
+      ...(surface === "none" ? {} : { verification_confirmation: "owner-confirmed" }),
       prototype_revision: '"1.10"',
       prototype_confirmation: "owner-confirmed",
     });
@@ -2613,7 +2623,7 @@ The frontmatter reader stays the admission seam.
 
   test("a nonvisual fixture emits the prototype overrides it is given and the gate judges them", () => {
     const declared = planFrontMatter("20991231-example-plan", "# Plan\n", {
-      ui_verification_mode: "N/A",
+      verification_surface: "none",
       prototype_revision: "p7",
       prototype_confirmation: "owner-confirmed",
     });
@@ -2621,7 +2631,7 @@ The frontmatter reader stays the admission seam.
     expect(planQualityBar(declared).violations).toEqual([]);
 
     const emptyRevision = planFrontMatter("20991231-example-plan", "# Plan\n", {
-      ui_verification_mode: "N/A",
+      verification_surface: "none",
       prototype_revision: "",
       prototype_confirmation: "owner-confirmed",
     });
@@ -2787,30 +2797,30 @@ The frontmatter reader stays the admission seam.
 
   // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A capture belongs to the owner-confirmed
   // visual-e2e mode alone: another declared mode owes no capture task, so its screenshot/video row refuses instead.
-  test.each(["unit-lint", "N/A"])("a %s plan declaring a screenshot/video criterion refuses the mode", (mode) => {
-    const declarations = mode === "unit-lint" ? VISUAL_DECLARATIONS : TRACE_DECLARATIONS;
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, declarations, mode));
+  test.each(["behavioral", "none"])("a %s plan declaring a screenshot/video criterion refuses the surface", (surface) => {
+    const declarations = surface === "behavioral" ? VISUAL_DECLARATIONS : TRACE_DECLARATIONS;
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, declarations, surface));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.prototype.mode"]);
-    expect(result.violations[0]!.message).toContain(`"${mode}"`);
-    expect(result.violations[0]!.message).toContain("visual-e2e");
-    expect(result.violations[0]!.fix).toContain("ui_verification_mode: visual-e2e");
+    expect(result.violations[0]!.message).toContain(`"${surface}"`);
+    expect(result.violations[0]!.message).toContain("visual surface");
+    expect(result.violations[0]!.fix).toContain("verification_surface: visual");
   });
 
-  test("a visual-e2e plan with a confirmed prototype admits its screenshot/video criterion", () => {
-    expect(planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, VISUAL_DECLARATIONS, "visual-e2e")).violations).toEqual([]);
+  test("a visual plan with a confirmed prototype admits its screenshot/video criterion", () => {
+    expect(planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, VISUAL_DECLARATIONS, "visual")).violations).toEqual([]);
   });
 
-  test.each(["unit-lint", "N/A"])("a %s plan declaring only nonvisual criteria admits its confirmed prototype baseline", (mode) => {
+  test.each(["behavioral", "none"])("a %s plan declaring only nonvisual criteria admits its confirmed prototype baseline", (surface) => {
     const rows = VALID_ROWS.filter((row) => !row.includes("screenshot/video"));
-    const declarations = mode === "unit-lint" ? VISUAL_DECLARATIONS : TRACE_DECLARATIONS;
-    expect(planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`, declarations, mode)).violations).toEqual([]);
+    const declarations = surface === "behavioral" ? VISUAL_DECLARATIONS : TRACE_DECLARATIONS;
+    expect(planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`, declarations, surface)).violations).toEqual([]);
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A visual-e2e plan owes the prototype revision
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A visual plan owes the prototype revision
   // its capture is judged against; the schema and the baseline check name the same missing declaration.
-  test("a visual criterion under visual-e2e without a declared prototype revision refuses naming the declaration", () => {
-    const declarations = [GOAL_CONTRACT_DECLARATIONS, "ui_verification_confirmation: owner-confirmed"].join("\n");
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, declarations, "visual-e2e"));
+  test("a visual criterion under the visual surface without a declared prototype revision refuses naming the declaration", () => {
+    const declarations = [GOAL_CONTRACT_DECLARATIONS, "verification_confirmation: owner-confirmed"].join("\n");
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, declarations, "visual"));
     // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - visual-e2e owes both the revision and its
     // confirmation, so the schema names both before the baseline check names the same declaration.
     expect(result.violations.map((v) => v.code)).toEqual([
@@ -2823,8 +2833,8 @@ The frontmatter reader stays the admission seam.
   });
 
   test("a declared prototype revision without owner confirmation refuses naming it", () => {
-    const declarations = [GOAL_CONTRACT_DECLARATIONS, "ui_verification_confirmation: owner-confirmed", "prototype_revision: p1"].join("\n");
-    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, declarations, "visual-e2e"));
+    const declarations = [GOAL_CONTRACT_DECLARATIONS, "verification_confirmation: owner-confirmed", "prototype_revision: p1"].join("\n");
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, declarations, "visual"));
     // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The declared revision owes its confirmation in the
     // front matter itself, so the schema refusal and the baseline refusal name the same missing declaration.
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.frontmatter.missing", "lint.plan.prototype.confirmation"]);
@@ -2859,6 +2869,116 @@ The frontmatter reader stays the admission seam.
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.prototype.nonvisual"]);
     expect(result.violations[0]!.message).toContain("AC-1");
     expect(result.violations[0]!.fix).toContain("N/A");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// planQualityBar — orthogonal verification cadence sections
+// see skills/mstar-phase-gates/references/verification.md
+// ---------------------------------------------------------------------------
+
+describe("planQualityBar verification cadence", () => {
+  const ASYNC_SECTION = [
+    "## Async Verification",
+    "",
+    "- base_sha: base-sha-1",
+    "- bootstrap: bun run build",
+    "- probe: bun test",
+    "- scenarios: S1",
+    "- redaction: none",
+  ].join("\n");
+
+  function cadencePlan(surface: string, cadence: string, body: string, extra: Record<string, string> = {}): string {
+    return planFrontMatter("20991231-cadence-plan", body, {
+      verification_surface: surface,
+      verification_confirmation: "owner-confirmed",
+      verification_cadence: cadence,
+      ...extra,
+    });
+  }
+
+  test("sync-checkpoint requires ## Verification Checkpoints", () => {
+    const result = planQualityBar(cadencePlan("behavioral", "sync-checkpoint", "# Plan\n"));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.verification.section"]);
+    expect(result.violations[0]!.message).toContain("## Verification Checkpoints");
+  });
+
+  const TEMPLATE = readFileSync(join(import.meta.dir, "../../../skills/mstar-artifacts/templates/plan.main.md"), "utf8");
+  function templateSection(name: string): string {
+    const start = TEMPLATE.indexOf(`## ${name}\n`);
+    const next = TEMPLATE.indexOf("\n## ", start + 1);
+    return TEMPLATE.slice(start, next === -1 ? undefined : next);
+  }
+
+  test("the unfilled plan-template cadence sections do not satisfy validation", () => {
+    const sync = planQualityBar(cadencePlan("behavioral", "sync-checkpoint", `${templateSection("Verification Checkpoints")}\n`));
+    expect(sync.violations.map((v) => v.code)).toEqual(["lint.plan.verification.section"]);
+    expect(sync.violations[0]!.message).toContain("no complete Verification Checkpoint record");
+
+    const async = planQualityBar(cadencePlan("behavioral", "async-sidecar", `${templateSection("Async Verification")}\n`));
+    expect(async.violations.map((v) => v.code)).toEqual(Array.from({ length: 5 }, () => "lint.plan.verification.field"));
+    expect(async.violations.map((v) => v.message).join(" ")).toContain("base_sha");
+  });
+
+  test("empty or placeholder async-sidecar field values refuse", () => {
+    const body = ASYNC_SECTION.replace("- base_sha: base-sha-1", "- base_sha: ").replace("- bootstrap: bun run build", "- bootstrap: <value>");
+    const result = planQualityBar(cadencePlan("behavioral", "async-sidecar", body));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.verification.field", "lint.plan.verification.field"]);
+    expect(result.violations.map((v) => v.message).join(" ")).toContain("base_sha");
+    expect(result.violations.map((v) => v.message).join(" ")).toContain("bootstrap");
+  });
+
+  test("sync-checkpoint with a filled ## Verification Checkpoints admits", () => {
+    const result = planQualityBar(cadencePlan("behavioral", "sync-checkpoint", "## Verification Checkpoints\n\n- CP1: goals=G1; probe=expected vs observed replay.\n"));
+    expect(result.violations).toEqual([]);
+  });
+
+  test.each(["- CP1:", "- unrelated list item", "- CP1: goals=G1; probe=", "- CP1: goals=G1; probe=<value>"])(
+    "a sync-checkpoint record %s refuses",
+    (record) => {
+      const result = planQualityBar(cadencePlan("behavioral", "sync-checkpoint", `## Verification Checkpoints\n\n${record}\n`));
+      expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.verification.section"]);
+    },
+  );
+
+  test("async-sidecar requires ## Async Verification and its five fields", () => {
+    const missing = planQualityBar(cadencePlan("behavioral", "async-sidecar", "# Plan\n"));
+    expect(missing.violations.map((v) => v.code)).toEqual(["lint.plan.verification.section"]);
+
+    const incomplete = planQualityBar(cadencePlan("behavioral", "async-sidecar", ASYNC_SECTION.replace("- redaction: none", "")));
+    expect(incomplete.violations.map((v) => v.code)).toEqual(["lint.plan.verification.field"]);
+    expect(incomplete.violations[0]!.message).toContain("redaction");
+  });
+
+  test("async-sidecar with all five fields admits", () => {
+    const result = planQualityBar(cadencePlan("behavioral", "async-sidecar", ASYNC_SECTION));
+    expect(result.violations).toEqual([]);
+  });
+
+  test("behavioral can pair with async-sidecar without a prototype baseline", () => {
+    const plan = cadencePlan("behavioral", "async-sidecar", ASYNC_SECTION);
+    expect(plan).not.toContain("prototype_revision");
+    expect(planQualityBar(plan).violations).toEqual([]);
+  });
+
+  test.each([
+    ["sync-checkpoint", "## Verification Checkpoints\n\n- CP1: goals=G1; probe=expected vs observed replay.\n"],
+    ["async-sidecar", ASYNC_SECTION],
+  ])("visual can pair with %s when its prototype baseline is confirmed", (cadence, body) => {
+    const result = planQualityBar(cadencePlan("visual", cadence, body));
+    expect(result.violations).toEqual([]);
+  });
+
+  test("none with a non-final cadence refuses as an invalid combination", () => {
+    const result = planQualityBar(planFrontMatter("20991231-cadence-plan", "# Plan\n", { verification_cadence: "async-sidecar" }));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.frontmatter.invalid"]);
+    expect(result.violations[0]!.message).toContain("none permits only verification_cadence: final");
+  });
+
+  test("a development plan declaring external-e2e refuses", () => {
+    const result = planQualityBar(cadencePlan("visual", "external-e2e", "# Plan\n"));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.frontmatter.invalid"]);
+    expect(result.violations[0]!.message).toContain("external-e2e");
   });
 });
 

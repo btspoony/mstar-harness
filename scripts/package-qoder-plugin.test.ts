@@ -20,7 +20,9 @@ describe("Qoder release package", () => {
       execFileSync("unzip", ["-q", archive, "-d", unpacked]);
       expect(entries).toContain(".qoder-plugin/plugin.json");
       expect(entries).toContain("README.md");
-      expect(entries.some((entry) => entry.startsWith("skills/orche/"))).toBe(false);
+      expect(entries).not.toContain("skills/orche/SKILL.md");
+      expect(entries.some((entry) => entry.startsWith("skills/orche/") && !entry.endsWith("/") && entry !== "skills/orche/references/channel.md")).toBe(false);
+      expect(entries).toContain("skills/orche/references/channel.md");
       for (const forbidden of [".git/", "node_modules/", ".zcode-plugin/", ".cursor-plugin/", ".claude-plugin/", "hooks/", "packages/", "scripts/"]) {
         expect(entries.some((entry) => entry.startsWith(forbidden))).toBe(false);
       }
@@ -118,6 +120,15 @@ describe("Qoder release package", () => {
       expect(bridge).not.toContain("SwitchMode");
       expect(readFileSync(join(unpacked, "skills/mstar-iteration/references/phase-1-prepare.md"), "utf8")).toContain("mstar plan bind --workflow <id>");
       expect(readFileSync(join(unpacked, "skills/mstar-issue-mirror/references/linear-mcp.md"), "utf8")).not.toContain("## DSH specifics");
+      const qoderMgr = readFileSync(join(unpacked, "skills/mgr/SKILL.md"), "utf8");
+      const qoderPrLoop = readFileSync(join(unpacked, "skills/mstar-pr-loop/references/external-review-seat.md"), "utf8");
+      expect(qoderMgr).toContain("orche/references/channel.md");
+      expect(qoderPrLoop).toContain("orche/references/channel.md");
+      const qoderChannel = readFileSync(join(unpacked, "skills/orche/references/channel.md"), "utf8");
+      expect(qoderChannel).toContain("Qoder has no mapped external cross-session channel");
+      expect(qoderChannel).toContain("An unshown state is unconfirmed, never inferred.");
+      expect(qoderChannel).toContain("never substitute another carrier");
+      expect(qoderChannel).not.toMatch(/\b(?:herdr|hc|omp|dsh)\b/i);
       for (const entry of entries.filter((name) => name.startsWith("skills/") && name.endsWith(".md"))) {
         const body = readFileSync(join(unpacked, entry), "utf8");
         expect(body).not.toMatch(/(?:mstar-host\/)?references\/(?:agy|codex|cursor|devin|dsh|kimi|omp|opencode|zcode)(?:[-\w]*)?\.md/i);

@@ -26,12 +26,19 @@ export type DocumentSchema = {
   optional: readonly DocumentField[];
 };
 
-const UI_VERIFICATION_MODES = ["visual-e2e", "unit-lint", "N/A"] as const;
+const VERIFICATION_SURFACES = ["visual", "behavioral", "none"] as const;
+const VERIFICATION_CADENCES = ["final", "sync-checkpoint", "async-sidecar", "external-e2e"] as const;
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A frontend deliverable declares `visual-e2e`
- * or `unit-lint`; either owes the owner's confirmation and the confirmed prototype baseline. */
+/** see docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md - A plan declaring visual or behavioral
+ * surface owes the owner's confirmation; only a visual deliverable owes the confirmed prototype baseline. */
 function isVisualOrBehavioralPlan(values: Record<string, unknown>): boolean {
-  return values.ui_verification_mode === "visual-e2e" || values.ui_verification_mode === "unit-lint";
+  return values.verification_surface === "visual" || values.verification_surface === "behavioral";
+}
+
+/** see skills/mstar-phase-gates/references/verification.md - A visual deliverable owes a confirmed prototype
+ * baseline; a behavioral plan needs none unless it explicitly declares one. */
+function isVisualPlan(values: Record<string, unknown>): boolean {
+  return values.verification_surface === "visual";
 }
 
 function planSchema(): DocumentSchema {
@@ -43,22 +50,22 @@ function planSchema(): DocumentSchema {
       { name: "working_branch" },
       { name: "main_worktree_branch" },
       { name: "delivery_kind", enum: WORKFLOW_DELIVERY_KINDS },
-      { name: "ui_verification_mode", enum: UI_VERIFICATION_MODES },
+      { name: "verification_surface", enum: VERIFICATION_SURFACES },
+      { name: "verification_cadence", enum: VERIFICATION_CADENCES },
       {
-        name: "ui_verification_confirmation",
+        name: "verification_confirmation",
         enum: ["owner-confirmed"],
         requiredWhen: isVisualOrBehavioralPlan,
       },
-      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - the confirmed prototype revision is the
-      // visual and behavioral acceptance baseline; a screenshot criteria set also owes it in `planQualityBar`,
-      // because a plan may declare no frontend mode and still judge a capture. A revision declared under any mode
-      // owes its confirmation, since `N/A` says nothing about whether a capture is judged.
-      { name: "prototype_revision", type: "string", requiredWhen: isVisualOrBehavioralPlan },
+      // see skills/mstar-phase-gates/references/verification.md - the confirmed prototype revision is the visual
+      // acceptance baseline; a screenshot criteria set also owes it in `planQualityBar`, because a plan may declare
+      // no visual surface and still judge a capture. A revision declared under any surface owes its confirmation.
+      { name: "prototype_revision", type: "string", requiredWhen: isVisualPlan },
       {
         name: "prototype_confirmation",
         enum: ["owner-confirmed"],
         requiredWhen: (values) =>
-          isVisualOrBehavioralPlan(values) ||
+          isVisualPlan(values) ||
           (typeof values.prototype_revision === "string" && values.prototype_revision.trim() !== ""),
       },
       { name: "status", enum: ["Todo", "InProgress", "InReview", "Done", "Blocked"] },
@@ -473,6 +480,38 @@ export function validateDocumentFrontmatterExtraction(
           "document.frontmatter.invalid",
           `${source}:${entry.line}: invalid ${field.name} ${JSON.stringify(entry.value)} \u2014 accepted values: a string; quote a numeric-looking id so it stays text`,
           `quote the ${field.name} value \u2014 write ${field.name}: "1.10" so a numeric-looking id is never decoded as a number`,
+        ),
+      );
+    }
+  }
+
+  if (kind === "plan") {
+    const surfaceEntry = entries.get("verification_surface");
+    const cadenceEntry = entries.get("verification_cadence");
+    const surfaceValue = typeof surfaceEntry?.value === "string" ? surfaceEntry.value : "";
+    const cadenceValue = typeof cadenceEntry?.value === "string" ? cadenceEntry.value : "";
+    // see skills/mstar-phase-gates/references/verification.md - development plans never declare the external-e2e
+    // cadence; only a separately Owner-authorized mstar-e2e workflow runs it. `none` allows only `final`.
+    if (cadenceValue === "external-e2e") {
+      violations.push(
+        violation(
+          "high",
+          "document.frontmatter.invalid",
+          `${source}:${cadenceEntry!.line}: invalid verification_cadence "external-e2e" \u2014 a development plan never declares external-e2e; only a separately Owner-authorized mstar-e2e workflow runs that cadence`,
+          "set verification_cadence to final, sync-checkpoint or async-sidecar, and run mstar-e2e as its own authorized workflow",
+        ),
+      );
+    } else if (
+      surfaceValue === "none" &&
+      (VERIFICATION_CADENCES as readonly string[]).includes(cadenceValue) &&
+      cadenceValue !== "final"
+    ) {
+      violations.push(
+        violation(
+          "high",
+          "document.frontmatter.invalid",
+          `${source}:${cadenceEntry!.line}: invalid verification combination \u2014 verification_surface: none permits only verification_cadence: final`,
+          "set verification_cadence: final, or choose verification_surface: visual | behavioral",
         ),
       );
     }

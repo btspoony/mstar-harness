@@ -15,13 +15,11 @@
  * core stays the lifecycle/authorization semantic authority and owns
  * entry / Boot resolution; the role-selection authority is `mstar-roles`
  * (Spec A2: single role-selection authority, no second mandatory-role
- * table). Direct topics declare core first in their Load Order / First
- * action section, except four exemptions keyed on exact names, each of
- * which skips both the section and the core-first check: standalone
- * `mstar-coding-behavior`, the standalone `mstar-doc-corpus` corpus
- * contract, the standalone `mstar-solution-options` advice contract, and
- * the standalone `mstar-feedback` on-demand export contract. The
- * `mstar-roles` hub keeps its section and declares its identity→preset
+ * table). Lifecycle topics declare core first in their Load Order / First
+ * action section. Layer 3 pure domain methods instead declare
+ * `Lifecycle-independent (Layer 3 pure domain method)` in that section and
+ * load on demand, with no per-skill name list. The `mstar-roles` hub keeps
+ * its section and declares its identity→preset
  * decision matrix there (identity-first, `Skill presets:` none/standard
  * arms, role-owned methods, unknown-preset refusal) plus the conditional
  * core conflict-authority pointer, in place of core-first.
@@ -401,6 +399,8 @@ const hasSelfNamingClosure = (section: string, name: string): boolean =>
 const STANDALONE_PACK_EXCLUDED_CORE_RE = /excluded=[a-z0-9+-]*\bmstar-harness-core\b/;
 const STANDALONE_PACK_EXCLUDED_LIST_RE = /excluded=[a-z0-9+-]*/g;
 const EXCLUDED_SKILL_NAME_RE = /\bmstar-(?:harness-core|roles|host)\b/;
+/** see skills/mstar-harness-core/SKILL.md § 与其它 `mstar-*` skill 的加载契约 - Layer 3 pure domain methods declare this marker in their Load Order; no per-skill name list exists. */
+const LAYER3_MARKER = "lifecycle-independent (layer 3 pure domain method)";
 
 /**
  * Extract the first Load Order / First action section (heading + body until
@@ -439,21 +439,13 @@ export function extractLoadOrderSection(text: string): string | null {
  * core` itself and non-`mstar-*` skills are exempt unless registered as a
  * standalone task pack; topic Load-Order requirements apply only to `mstar-*`.
  *
- * - `mstar-coding-behavior` is independently usable: exempt by exact name
- * from both the Load Order section and the core-first requirement.
- * - `mstar-doc-corpus` is the standalone document-corpus contract: exempt by
- * exact name from both checks, because corpus authoring precedes — and
- * never requires — lifecycle loading.
- * - `mstar-solution-options` is the standalone owner-facing advice contract:
- * exempt by exact name from both checks, because presenting advice must not
- * require a lifecycle topic, a phase gate, a plan row or a store.
- * - `mstar-feedback` is the standalone on-demand export contract: exempt by
- * exact name from both checks, because exporting one finished or interrupted
- * task's feedback must not require a lifecycle topic, a plan row, a store or
- * prior recording.
+ * - Every `mstar-*` topic skill declares a Load Order / First action section.
+ * - Layer 3 pure domain methods declare `Lifecycle-independent (Layer 3 pure
+ * domain method)` there and load on demand; they are recognized by that
+ * layer rule, never by a per-skill name exemption.
  * - Every other `mstar-*` topic skill (reached by direct invocation) must
- * have a Load Order / First action section naming `mstar-harness-core`
- * as its first dependency (mentions in later sections do not count).
+ * name `mstar-harness-core` as its first dependency in that section
+ * (mentions in later sections do not count).
  * - The `mstar-roles` hub bootstrap declares the preset decision matrix
  * instead of core-first (`roles.loadorder.hub.bootstrap.missing` when
  * tokens are missing) and retains the conditional core conflict-authority
@@ -489,14 +481,6 @@ export function lintLoadOrder(skillTexts: Record<string, string>, registeredPack
     const isTopic = name.startsWith("mstar-");
     const isRegistered = registeredPacks.has(name);
     if (name === "mstar-harness-core") continue;
-    if (isTopic && name === "mstar-coding-behavior") continue;
-    // Standalone corpus skill: skips both the Load Order section and the
-    // core-first check — it owns document shape and loads no lifecycle topic.
-    if (isTopic && name === "mstar-doc-corpus") continue;
-    // Standalone advice contract: it owns no lifecycle topic, so it skips both checks — see skills/mstar-solution-options/SKILL.md.
-    if (isTopic && name === "mstar-solution-options") continue;
-    // Standalone export contract: an on-demand report of one task owns no lifecycle topic — see skills/mstar-feedback/SKILL.md.
-    if (isTopic && name === "mstar-feedback") continue;
     const section = extractLoadOrderSection(text);
     if (section === null) {
       if (isTopic) {
@@ -504,8 +488,8 @@ export function lintLoadOrder(skillTexts: Record<string, string>, registeredPack
           violation(
             "medium",
             "roles.loadorder.section.missing",
-            `skill "${name}" has no Load Order / First action section \u2014 mstar-* topics require a load declaration except the exact-name exemptions mstar-coding-behavior, mstar-doc-corpus, mstar-solution-options and mstar-feedback (mstar-harness-core load contract; mstar-roles \u00a7 Load Order)`,
-            `add a "## Load Order" section: topics name mstar-harness-core first; mstar-roles declares the Skill presets decision matrix`,
+            `skill "${name}" has no Load Order / First action section \u2014 every mstar-* topic declares its layer in a Load Order section (lifecycle topics name mstar-harness-core first; Layer 3 pure domain methods declare "${LAYER3_MARKER}" and load on demand)`,
+            `add a "## Load Order" section: lifecycle topics name mstar-harness-core first; Layer 3 pure domain methods declare "${LAYER3_MARKER}"`,
           ),
         );
       } else if (isRegistered) {
@@ -564,13 +548,15 @@ export function lintLoadOrder(skillTexts: Record<string, string>, registeredPack
       STANDALONE_PACK_SHAPE_RE.test(section) ||
       hasSelfNamingClosure(section, name);
     if (isTopic && !packShape) {
+      // see skills/mstar-harness-core/SKILL.md § 与其它 `mstar-*` skill 的加载契约 - a pure domain method opts out of core-first by declaring its layer; no name list exists.
+      if (lowerSection.includes(LAYER3_MARKER)) continue;
       if (!section.includes("mstar-harness-core")) {
         violations.push(
           violation(
             "medium",
             "roles.loadorder.core.missing",
-            `skill "${name}" Load Order section does not declare mstar-harness-core as its first dependency (mstar-harness-core load contract: exceptions are the mstar-roles hub bootstrap and the exact standalone mstar-coding-behavior, mstar-doc-corpus, mstar-solution-options and mstar-feedback)`,
-            "name mstar-harness-core first in the Load Order section",
+            `skill "${name}" Load Order section does not declare mstar-harness-core as its first dependency (mstar-harness-core load contract: exceptions are the mstar-roles hub bootstrap and Layer 3 pure domain methods declaring "${LAYER3_MARKER}")`,
+            `name mstar-harness-core first in the Load Order section, or declare "${LAYER3_MARKER}" for a pure domain method`,
           ),
         );
       }

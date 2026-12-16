@@ -6,7 +6,7 @@ The Boot chain loads the startup kernel: `mstar-harness-core` → `mstar-harness
 |-------|--------------------|
 | Route selection or first dispatch | `mstar-dispatch-gates`; `mstar-host` + active host reference; `mstar-conventions`; `references/project-manager/operating-contract.md` § Host Dispatch Rule / Dispatch preconditions / PM Task Board Contract |
 | Prepare / Execute gate | `mstar-phase-gates`; `references/project-manager/operating-contract.md` § Phase Gates / Phase Routing Pre-Flight |
-| Prepare or materially revise a development outcome (`prepare`, standalone or iteration) | `mstar-prepare` and `references/project-manager/routing-and-dev-allocation.md` § Goal checkpoints, alongside the phase gate. Exclude compressed hotfixes and unchanged resumes. |
+| Prepare or materially revise a development outcome (`prepare`, standalone or iteration) | `mstar-prepare` and `references/project-manager/routing-and-dev-allocation.md` § Verification framing, alongside the phase gate. Exclude compressed hotfixes and unchanged resumes. |
 | Authoring product documents (PRD, user stories, prioritization, research synthesis) | `mstar-doc-corpus` |
 | Prepare involves DESIGN.md (design-intent input or gate) | `mstar-design-md` |
 | Presenting an implementation solution to the owner | `mstar-solution-options` |
@@ -88,7 +88,7 @@ Pick one `Primary` route per Assignment; attach additional gates as needed.
 | Prompt/rules/skills | `prompt-engineer` |
 | Market/user research | `PM` synthesizes; `verifier` for an independent read-only challenge when product judgment matters |
 | New experience or prototype revision | `prototyper` for the trial and handoff; PM presents and records disposition |
-| Goal drift, misleading checks or independent product judgment | `verifier` for a read-only challenge, not QC or acceptance → `references/project-manager/routing-and-dev-allocation.md` § Goal checkpoints |
+| Goal drift, misleading checks or independent product judgment | `verifier` for a read-only challenge, not QC or acceptance → `references/project-manager/routing-and-dev-allocation.md` § Verification framing |
 | Report-only investigation / verification | Existing specialist supplies the scoped report -> PM Acceptance against registered fulfilment policy |
 | High-risk ops | `ops-engineer` (+independent QC by risk) -> PM Acceptance |
 

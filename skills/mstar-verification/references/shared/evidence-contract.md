@@ -27,15 +27,15 @@ Neither a full SDD report nor an E2E report is a blind packet.
 
 Use the role-owned `mstar-roles/references/verifier-methods.md` § Blind packet for the three inputs, exclusions, eligibility record and missingness table. That chapter is loaded by PM Acceptance and the verifier; this shared contract supplies the producer observation mapping above.
 
-## Goal checkpoints
+## Verification checkpoints
 
-Opt-in only: a plan or iteration opts in by declaring `## Goal Checkpoints` with CP entries; absence leaves the current continuous flow unchanged and imposes no checkpoints on 1–2 task plans, hotfixes or pure low-level atomic refactors. Declare a CP only at a high-risk pivot boundary: first exercise of a load-bearing Assumption, a cross-plan contract handoff, or an irreversible/expensive-to-unwind integration point. This adds no new role, review seat, numeric gate, score or store/frontmatter field.
+Opt-in only: a plan opts in by declaring `verification_cadence: sync-checkpoint` and `## Verification Checkpoints` with Verification Checkpoint (CP) entries; absence leaves the current continuous flow unchanged and imposes no checkpoints on 1–2 task plans, hotfixes or pure low-level atomic refactors. Declare a Verification Checkpoint only at a high-risk pivot boundary: first exercise of a load-bearing Assumption, a cross-plan contract handoff, or an irreversible/expensive-to-unwind integration point. This adds no new role, review seat, numeric gate, score or store/frontmatter key beyond the orthogonal verification declaration (`mstar-phase-gates/references/verification.md`).
 
-Each CP declares:
-- Slice boundary: the tasks or plan that must land first (`delivery.head_ref` for an inter-plan CP).
+Each Verification Checkpoint declares:
+- Slice boundary: the tasks or plan that must land first (`delivery.head_ref` for an inter-plan checkpoint).
 - First-tested Goal items (`G<N>`) and Assumptions this slice first exercises.
-- One discriminating development-layer Checkpoint Probe with its expected and disproving observation: no mock-only unit-test rerun, and no live provider, deployed environment, real device or authenticated account (separately authorized `mstar-e2e` stays unchanged).
-- Gated dependent tasks or plans that may start only after the CP is `on-track`.
+- One discriminating development-layer Verification Checkpoint Probe with its expected and disproving observation: no mock-only unit-test rerun, and no live provider, deployed environment, real device or authenticated account (separately authorized `mstar-e2e` stays unchanged).
+- Gated dependent tasks or plans that may start only after the checkpoint is `on-track`.
 - In-slice claims this slice makes and its probe can decide now.
 - Deferred-to-later-CP exclusions: Goal items, prototype aspects or behavior this slice does not claim.
 
@@ -47,4 +47,8 @@ PM records one state and its recovery:
 - `goal-or-assumption-break`: halt affected downstream work and invoke the existing `mstar-phase-gates` §B / `mstar-prepare` reopen path with the counterexample; escalate to the human only for a material change to the five owner-confirmed Goal Contract fields or `Blocked`.
 - `evidence-missing`: halt dependent scope and have the producer re-run or repair the probe.
 
-Unrelated ready work stays parallel. Inter-plan checkpoints evaluate cumulative `delivery.head_ref` goal and prototype alignment on gated plan landing and stay separate from `mstar-iteration` § Phase 2's scheduling-only `Rescheduling checkpoint`. PM Acceptance remains the sole L4 authority, `verifier` stays strictly read-only, and review-seat selection, budgets and truncation are untouched.
+Unrelated ready work stays parallel. Inter-plan Verification Checkpoints evaluate cumulative `delivery.head_ref` goal and prototype alignment on gated plan landing and stay separate from `mstar-iteration` § Phase 2's scheduling-only `Rescheduling trigger`. PM Acceptance remains the sole L4 authority, `verifier` stays strictly read-only, and review-seat selection, budgets and truncation are untouched.
+
+## Async shadow sidecar
+
+The async shadow-worktree verification sidecar contract lives once in `mstar-verification/references/shared/async-sidecar.md`: `mgr` owns shadow-verification orchestration and dispatch, keeps paired sanitized Base vs CP-k observations in `.mstar/evidence/<workflow-id>/`, and dispatches a fresh read-only verifier with the four-input packet. It is the async counterpart to § Verification checkpoints (`sync-checkpoint`): Verification Checkpoints pulse synchronously inside the plan flow at declared high-risk pivots, while the sidecar (`async-sidecar`) captures paired Base vs CP-k evidence asynchronously off the Primary PM's critical path and uses this contract's § Producer observation and § Blind packet rules; packet rules grow in `mstar-roles/references/verifier-methods.md` § Blind packet.

@@ -1,13 +1,13 @@
 ---
 name: mstar-verification
-description: "Use when an assigned role must collect product evidence or independently judge supplied evidence: behavior, visual state, browser, desktop, terminal, API or plugin verification. Not for ordinary unit tests, authorization, QC or PM Acceptance."
+description: "Use to collect product evidence or independently judge supplied evidence across browser, desktop, terminal, API or plugin surfaces. Not for unit tests, authorization, QC or PM Acceptance."
 ---
 
 # Verification Methods
 
 ## Load Order
 
-Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit takes Mode/Authority/Evidence from `drt` § Direct protocol. The dispatching workflow names the actor, target and permitted actions. This skill supplies methods only and grants no execution authority.
+Lifecycle-independent (Layer 3 pure domain method). Load on demand from the dispatching identity; read `mstar-harness-core` only on demand for a lifecycle or authorization conflict. The dispatching workflow names the actor, target and permitted actions. This skill supplies methods only and grants no execution authority.
 
 ## Scope
 
@@ -18,9 +18,10 @@ Choose exactly one method from the assigned action. Both methods use `references
 | Collect a new observation | `## Execution` and the relevant surface practice | Producer evidence in the owning report |
 | Judge supplied observations | `## Evaluation`, plus `evaluation/visual.md` for visual evidence | Independent claim rows and optional dimensional ratings |
 | Project producer records for blind review | `references/shared/evidence-contract.md` § Blind packet | The three-input packet, or a named contamination/missingness gap |
-| Run a declared high-risk Goal Checkpoint pulse | `references/shared/evidence-contract.md` § Goal checkpoints | Independent judgment of only the In-slice claims, any counterexample and the smallest missing gap |
+| Run a declared high-risk Verification Checkpoint pulse (`sync-checkpoint`) | `references/shared/evidence-contract.md` § Verification checkpoints | Independent judgment of only the In-slice claims, any counterexample and the smallest missing gap |
+| Capture or judge async shadow sidecar evidence | `references/shared/async-sidecar.md` and the selected Execution or Evaluation practice | Paired sanitized Base vs CP-k observation or the four-input blind diff return |
 
-A verifier uses evaluation only. Ordinary unit tests stay in their owning test workflow. `unit-lint` and `N/A` plans owe no capture. Real-environment authorization stays in `mstar-e2e`; plan capture and publication gates stay in `mstar-phase-gates`.
+A verifier uses evaluation only. Ordinary unit tests stay in their owning test workflow. `verification_surface: behavioral` and `none` owe no local visual capture; a plan with `verification_cadence: async-sidecar` still owes its declared sidecar capture. Real-environment authorization stays in `mstar-e2e` (`verification_cadence: external-e2e`); plan capture and publication gates stay in `mstar-phase-gates/references/verification.md`.
 
 ## Workflow
 
@@ -46,7 +47,7 @@ Done means every goal and criterion has an independent result, evidence pointer,
 - Preserve the declared evidence kind and original provenance. Repair or block a failed capture; never substitute a still for a flow video or a fixture for an installed product.
 - Keep goal and prototype comparisons independent. A faithful prototype can still defeat the goal; a useful deviation can still violate a confirmed interaction.
 - Report counts for owed, reached and compared states. An empty probe is unknown coverage, not zero defects.
-- Goal Checkpoint pulses are opt-in (`## Goal Checkpoints`): producer observations use the shared contract, the verifier judges only In-slice claims with Deferred-to-later-CP exclusions not counted as drift, and probes stay in the development layer; PM routes the four states and `on-track` needs no human.
+- Verification Checkpoint pulses are opt-in (`verification_cadence: sync-checkpoint` + `## Verification Checkpoints`): producer observations use the shared contract, the verifier judges only In-slice claims with Deferred-to-later-CP exclusions not counted as drift, and probes stay in the development layer; PM routes the four states and `on-track` needs no human.
 - Keep source, identities, producer verdicts, prior scores and human labels out of a blind packet. PM records reviewer eligibility separately.
 
 ## Evidence
@@ -62,4 +63,5 @@ The producer returns the shared contract's observation fields in its existing re
 | Judging behavior | `references/evaluation/methodology.md` |
 | Judging visual evidence | `references/evaluation/visual.md` |
 | Preparing or checking a blind review | `references/evaluation/blind-review.md` |
+| Async shadow sidecar capture or blind diff verification | `references/shared/async-sidecar.md` |
 | Scoring is requested | `references/evaluation/scoring-rubric.md` |

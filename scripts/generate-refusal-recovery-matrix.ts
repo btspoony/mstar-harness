@@ -136,7 +136,7 @@ async function buildFixture(root: string, scratch: string): Promise<Fixture> {
   // completed lifecycle is reachable without manufacturing delivery evidence.
   writeFileSync(join(harness, "plans", `${PLAN_ID}.md`),
     planFrontMatter(PLAN_ID, "# Matrix plan\n\nbody\n", { delivery_kind: "verification/report-only" })
-      .replace("ui_verification_mode: N/A", "ui_verification_mode: N/A\ncompletion_policy: acceptance report"));
+      .replace("verification_cadence: final", "verification_cadence: final\ncompletion_policy: acceptance report"));
   const context: StoreContext = { harnessDir: harness };
   (await initializeStore(context)).close();
   await ensureCollaborationAuthority(context);

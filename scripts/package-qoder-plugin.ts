@@ -49,7 +49,7 @@ export function qoderHostSkill(source: string): string {
       "1. **Delegation & Role Binding:** Treat the live `Agent` schema as SSOT and build every call **envelope-first**. Set `subagent_type` to `morning-star-harness:<role-id>` when listed, else `general-purpose` plus **C5b prompt binding** (YAML front matter `execute_as: <role-id>`, `Act as <role-id>`, and the `mstar-roles` + reference + topic load list). Enforce `1 Assignment ⇒ 1 invoke` (paste-only `## Assignment` starts nothing). For `N >= 2` independent seats, complete prerequisite reads first, then emit all `N` invocations in one message when allowed. A call omitting its role field (including sequential `N=1` Review-&-Edit turns) is incomplete dispatch. Without a callable invoke tool when dispatch is required, return `Blocked` unless the user explicitly overrides for this turn. Caller-scoped anti-recursion stays prompt-level (→ `mstar-dispatch-gates`).",
       "2. **Clarify:** Use `AskUserQuestion` when available; otherwise ask concise Markdown questions after codebase exploration cannot resolve the ambiguity. Plan approval uses `ExitPlanMode`, never a casual clarify prompt.",
       "3. **Plan & `/goal` Projections (No Host Todo Tools):** Do **not** invoke host Todo tools; track progress in Morning Star's own `{HARNESS_DIR}/store.db`, `{PLAN_DIR}`, and `{SDD_DIR}/progress.md`. Host session plans and `/goal` directives are UX projections only, so `store.db` and `{PLAN_DIR}` remain SSOT and host approval is not harness `Done`. Whenever `/goal` exists, bind its objective to the full lifecycle (`pm-iteration` entry lifecycle or full `per-plan → delivery`), never a sub-stage, and sync changes to the SSOT plan in the same round. When Plan mode is active, load `references/plan-mode-bridge.md`.",
-      "4. **Host Hooks (Anchor Contract):** Shared lifecycle skills declare four frozen host-agnostic anchors (`direction-lock`, `phase-1-lock`, `phase-2-entry`, `rescheduling-checkpoint`) via `<!-- host-hook: <anchor> -->` markers inside `skills/mstar-iteration/`. Qoder declares no native host-hook tool, so treat each anchor as a no-op without inventing calls. **Shared-text boundary:** files outside `mstar-host` and canonical commands use capability wording rather than host names, tool names, field names, or extension filenames.",
+      "4. **Host Hooks (Anchor Contract):** Shared lifecycle skills declare four frozen host-agnostic anchors (`direction-lock`, `phase-1-lock`, `phase-2-entry`, `rescheduling-trigger`) via `<!-- host-hook: <anchor> -->` markers inside `skills/mstar-iteration/`. Qoder declares no native host-hook tool, so treat each anchor as a no-op without inventing calls. **Shared-text boundary:** files outside `mstar-host` and canonical commands use capability wording rather than host names, tool names, field names, or extension filenames.",
       "5. **Skill Root, Runtime & Install:** Resolve skill assets by plugin-qualified skill name (`morning-star-harness:<name>` → `./skills/<name>/references/...`), or via `mstar host skill-root --host qoder --skill <name>` (`resolveSkillRoot`), rather than reading `skills/<name>/...` from a consumer app cwd. Store-backed Node entrypoints require Node `>=24.18.0` with native `node:sqlite`; MCP launches via `npx @mstar-harness/cli mcp`; install, upgrade, and health belong to `mstar-harness doctor --target qoder`, `INSTALL.md`, and package `README.md`. Where no host-native execution seat exists, coordinated writes use the shared CLI or MCP under an independently acquired execution identity (→ `mstar-use-cli/references/plan-and-workflow.md`).",
       "",
       "",
@@ -96,8 +96,30 @@ export function qoderSkillDocument(file: string, source: string): string {
     result = replaceRequired(result, /\n## DSH specifics\n[\s\S]*$/, "\n");
   } else if (file === "skills/mstar-remote-collaboration/SKILL.md") {
     result = result.replace("or the DSH `@deepseek-ai/dsh-linear` connector and its authorization must be configured (enable it, then Connect Linear on the Plugins page)", "or the Linear server and its authorization must be configured");
-  } else if (file === "skills/mstar-pr-loop/references/terminal-agent-channel.md") {
-    result = replaceRequired(result, /## Agent target mapping\n[\s\S]*?(?=## Carrier adapters)/, "## Agent target mapping\n\nUse a Qoder-compatible target only when the loaded carrier exposes it. If none is available, report that the external review-seat channel is unavailable and use the ordinary in-session path. Never guess a target.\n\n");
+  } else if (file === "skills/orche/references/channel.md") {
+    result = replaceRequired(
+      result,
+      /## Carriers\n[\s\S]*$/,
+      [
+        "## Qoder channel",
+        "",
+        "Qoder has no mapped external cross-session channel; report that and use the in-session path. Never guess a target. When the current Qoder session exposes an in-session agent interface, launch a lead session only as the Layer 0 permission matrix allows and follow the contract steps above; otherwise hand the work to the owning lead or Owner.",
+        "",
+        "## Recovery",
+        "",
+        "- **Skill absent / environment check fails:** name the leg; follow the carrier's instruction; otherwise use the in-session path.",
+        "- **No mapped target:** report it; never substitute one.",
+        "- **Start fails / not-ready:** read the session, repair collision/prompt, retry once; if unrepaired, report cause and repair.",
+        "- **Agent lost:** verify this run's artifact matches the round's head/baseline; if not, open a fresh session and re-dispatch.",
+        "- **Approval/question dialog:** read the UI, stop for the Owner's decision, resume after it is answered; never force past a permission decision.",
+        "",
+        "## Limits",
+        "",
+        "- Another machine's session uses the carrier's transport; never substitute another carrier.",
+        "- An unshown state is unconfirmed, never inferred.",
+        "",
+      ].join("\n"),
+    );
   } else if (file === "skills/mstar-audit/references/pr-review.md") {
     result = result.replace(" (omp: the seat's card / `read agent://<id>`; a result that already reached the main agent is a completion whatever the card says)", " (a result that reached the main agent is complete)");
     result = replaceRequired(result, /^\*\*Host difference\*\* — nudging needs .*$/m, "**Host difference** — nudge a running seat only when the current Qoder session exposes a supported message operation. Otherwise keep the tier, shared cap and remaining budget in the dispatch prompt, and read overrun declarations from the returned result.");
@@ -177,7 +199,8 @@ export function isQoderSharedFile(file: string): boolean {
   if (!parts.every((part) => part !== "" && part !== ".." && !part.startsWith("."))) return false;
   if (parts.some((part) => /^(node_modules|__macosx|cache|logs)$/i.test(part))) return false;
   if (/(?:^|\/)(?:credentials?|secrets?)(?:[./]|$)|(?:^|\/)id_(?:rsa|ed25519)(?:\.|$)|\.(?:env|log|pem|key)$/i.test(file)) return false;
-  if (file === "skills/orche/SKILL.md" || file.startsWith("skills/orche/references/")) return false;
+  if (file === "skills/orche/SKILL.md") return false;
+  if (file.startsWith("skills/orche/references/") && file !== "skills/orche/references/channel.md") return false;
   return !file.startsWith("skills/mstar-host/references/") || hostReferences.has(file);
 }
 

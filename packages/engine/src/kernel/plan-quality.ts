@@ -127,12 +127,18 @@ function goalContractRevisionViolations(frontmatter: string): ValidationResult[]
   ];
 }
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The revisions a capture record is compared with, read from the plan's
+/** see docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md - The revisions a capture record is compared with, read from the plan's
  * front matter — the one declaration surface; `null` means that block is unreadable, so no baseline exists to compare.
- * A revision is a baseline only once the owner confirmed it, so the state travels with it. The declared mode travels
- * too: only `visual-e2e` owes capture records, while a nonvisual plan may still declare a prototype design baseline.
- * An omitted mode leaves `uiVerificationMode` undefined, and the record check keeps proving structure. */
-export type PlanEvidenceBaselines = { contractRevision: string; prototypeRevision: string; prototypeConfirmed: boolean; uiVerificationMode?: string };
+ * A revision is a baseline only once the owner confirmed it, so the state travels with it. The declared surface travels
+ * too: only `visual` + `final` owes final capture records, while a nonvisual or nonfinal plan uses its own cadence
+ * evidence contract. An omitted surface/cadence leaves the field empty, and the record check keeps proving structure. */
+export type PlanEvidenceBaselines = {
+  contractRevision: string;
+  prototypeRevision: string;
+  prototypeConfirmed: boolean;
+  verificationSurface?: string;
+  verificationCadence?: string;
+};
 
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Report lint compares a scenario record with these values; without them the
  * same check proves structure only and cannot tell current evidence from stale. */
@@ -143,7 +149,8 @@ export function planEvidenceBaselines(planText: string): PlanEvidenceBaselines |
       contractRevision: typeof doc.goal_contract_revision === "string" ? doc.goal_contract_revision : "",
       prototypeRevision: typeof doc.prototype_revision === "string" ? doc.prototype_revision : "",
       prototypeConfirmed: doc.prototype_confirmation === "owner-confirmed",
-      uiVerificationMode: typeof doc.ui_verification_mode === "string" ? doc.ui_verification_mode : "",
+      verificationSurface: typeof doc.verification_surface === "string" ? doc.verification_surface : "",
+      verificationCadence: typeof doc.verification_cadence === "string" ? doc.verification_cadence : "",
     };
   } catch {
     return null;
@@ -353,6 +360,106 @@ function goalContractSectionViolations(
   return violations;
 }
 
+const ASYNC_VERIFICATION_FIELDS = ["base_sha", "bootstrap", "probe", "scenarios", "redaction"] as const;
+
+/** see skills/mstar-phase-gates/references/verification.md - A cadence section must carry its required fields.
+ * The section ends at the next level-1/2 heading; fenced, commented and guidance lines are already masked out. */
+function level2Section(visible: readonly string[], name: string): string[] | null {
+  const start = visible.findIndex((text) => {
+    const heading = atxHeading(text);
+    return heading !== null && heading.level === 2 && heading.name === name;
+  });
+  if (start === -1) return null;
+  const lines: string[] = [];
+  for (let index = start + 1; index < visible.length; index++) {
+    const heading = atxHeading(visible[index]!);
+    if (heading !== null && heading.level <= 2) break;
+    const text = visible[index]!.trim();
+    if (text !== "") lines.push(text);
+  }
+  return lines;
+}
+
+/** see skills/mstar-phase-gates/references/verification.md - Validate the declared cadence content in the plan body:
+ * sync-checkpoint owes `## Verification Checkpoints`; async-sidecar owes `## Async Verification` with its five fields.
+ * An invalid surface/cadence combination is already refused by the shared schema pass. */
+function verificationCadenceViolations(visible: readonly string[], frontmatter: string): ValidationResult[] {
+  let doc: JsonObject;
+  try {
+    doc = parseDocumentFrontmatter(frontmatter, "plan");
+  } catch {
+    return [];
+  }
+  const cadence = typeof doc.verification_cadence === "string" ? doc.verification_cadence : "";
+  const surface = typeof doc.verification_surface === "string" ? doc.verification_surface : "";
+  if (cadence === "external-e2e" || surface === "none") return [];
+  if (cadence === "sync-checkpoint") {
+    const section = level2Section(visible, "Verification Checkpoints");
+    if (section === null) {
+      return [
+        violation(
+          "high",
+          "lint.plan.verification.section",
+          "verification_cadence: sync-checkpoint requires a ## Verification Checkpoints section \u2014 declare each Verification Checkpoint at a high-risk pivot boundary",
+          "add a ## Verification Checkpoints section with slice boundary, probe, gated dependents, In-slice claims and Deferred-to-later-CP exclusions, or set verification_cadence: final",
+        ),
+      ];
+    }
+    const record = /^\s*[-*+]\s+CP\d+\s*:\s*(\S.*)$/;
+    const hasCheckpoint = section.some((line) => {
+      const match = record.exec(line);
+      if (match === null) return false;
+      const body = match[1]!.trim();
+      const probe = /\bprobe\s*[=:]\s*([^;]*)/i.exec(body);
+      const probeValue = probe?.[1]?.trim() ?? "";
+      return /\bG\d+\b/.test(body) && probeValue !== "" && !/^<.*>$|^\[.*\]$/.test(probeValue);
+    });
+    if (!hasCheckpoint) {
+      return [
+        violation(
+          "high",
+          "lint.plan.verification.section",
+          "## Verification Checkpoints has no complete Verification Checkpoint record \u2014 declare at least one `- CP<N>: goals=G<N>; probe=<...>` list item or set verification_cadence: final",
+          "replace the section guidance with one `- CP<N>: goals=G<N>; probe=<observed probe and expected vs disproving observation>` list item per Verification Checkpoint",
+        ),
+      ];
+    }
+    return [];
+  }
+  if (cadence === "async-sidecar") {
+    const section = level2Section(visible, "Async Verification");
+    if (section === null) {
+      return [
+        violation(
+          "high",
+          "lint.plan.verification.section",
+          "verification_cadence: async-sidecar requires a ## Async Verification section \u2014 declare base_sha, bootstrap, probe, scenarios and redaction",
+          "add a ## Async Verification section with its required fields, or set verification_cadence: final",
+        ),
+      ];
+    }
+    return ASYNC_VERIFICATION_FIELDS.flatMap((field) => {
+      const declaration = new RegExp(`^\\s*(?:[-*+]\\s+)?(?:\\*\\*)?${field}(?:\\*\\*)?\\s*:\\s*(.*)$`);
+      const declared = section.some((line) => {
+        const match = declaration.exec(line);
+        if (match === null) return false;
+        const value = match[1]!.trim();
+        return value !== "" && !/^<.*>$|^\[.*\]$/.test(value);
+      });
+      if (declared) return [];
+      return [
+        violation(
+          "high",
+          "lint.plan.verification.field",
+          `## Async Verification is missing or has an empty required field "${field}" \u2014 async-sidecar must declare ${ASYNC_VERIFICATION_FIELDS.join(", ")}`,
+          `add "${field}: <concrete value>" on its own line under ## Async Verification (see mstar-phase-gates/references/verification.md \u00a7 async-sidecar)`,
+        ),
+      ];
+    });
+  }
+  return [];
+}
+
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The six criterion columns, in order; the header is
  * identified by name so a reworded or reordered column is a malformed table, never a silent column shift. */
 const TRACE_COLUMNS = ["ID", "Contract revision", "Goal items", "Evidence type", "Prototype revision", "Definition"] as const;
@@ -484,17 +591,17 @@ function goalTraceViolations(
   let declaredRevision = "";
   let declaredPrototype = "";
   let prototypeConfirmed = false;
-  let declaredMode = "";
+  let declaredSurface = "";
   try {
     const doc = parseDocumentFrontmatter(frontmatter, "plan");
     if (typeof doc.goal_contract_revision === "string" && doc.goal_contract_revision.trim() !== "") {
       declaredRevision = doc.goal_contract_revision;
     }
-    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - the prototype revision is TEXT and is
+    // see docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md - the prototype revision is TEXT and is
     // compared as text; a non-string declaration is the schema's refusal, never a coerced value.
     declaredPrototype = typeof doc.prototype_revision === "string" ? doc.prototype_revision.trim() : "";
     prototypeConfirmed = doc.prototype_confirmation === "owner-confirmed";
-    declaredMode = typeof doc.ui_verification_mode === "string" ? doc.ui_verification_mode : "";
+    declaredSurface = typeof doc.verification_surface === "string" ? doc.verification_surface : "";
   } catch {
     // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md - The schema refusal owns an unreadable fence.
   }
@@ -641,16 +748,16 @@ function goalTraceViolations(
         const prototype = cellText(cells[4]!);
         if (evidence === "screenshot/video") {
           visualRows += 1;
-          // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A capture exists only under the
-          // owner-confirmed visual-e2e mode; another declared mode owes no capture task, so the row refuses.
-          if (declaredMode !== "visual-e2e") {
-            const found = declaredMode === "" ? "(none)" : `"${declaredMode}"`;
+          // see docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md - A capture exists only under the
+          // owner-confirmed visual surface; another declared surface owes no capture task, so the row refuses.
+          if (declaredSurface !== "visual") {
+            const found = declaredSurface === "" ? "(none)" : `"${declaredSurface}"`;
             violations.push(
               violation(
                 "high",
                 "lint.plan.prototype.mode",
-                `${label} declares evidence type "screenshot/video" but ui_verification_mode is ${found} \u2014 a screenshot or video criterion is judged only under the owner-confirmed visual-e2e mode`,
-                `set ui_verification_mode: visual-e2e with ui_verification_confirmation: owner-confirmed and run the plan's local capture task, or change the ${label} evidence type to test, trace or manual checklist`,
+                `${label} declares evidence type "screenshot/video" but verification_surface is ${found} \u2014 a screenshot or video criterion is judged only under the owner-confirmed visual surface`,
+                `set verification_surface: visual with verification_confirmation: owner-confirmed and follow its declared cadence's evidence contract (final runs the local capture task; sync-checkpoint/async-sidecar record the observation in their packet or paired evidence), or change the ${label} evidence type to test, trace or manual checklist`,
               ),
             );
           }
@@ -910,6 +1017,7 @@ export function planQualityBar(planText: string): PlanQualityResult {
       ...goalContractRevisionViolations(extraction.frontmatter),
       ...goalContractSectionViolations(trace.body, trace.visible),
       ...goalTraceViolations(trace, extraction.frontmatter),
+      ...verificationCadenceViolations(trace.visible, extraction.frontmatter),
     );
   }
   // see skills/mstar-coding-behavior/references/comments.md - Verification set: a Files entry on a mapped code surface must be paired

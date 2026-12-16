@@ -14,7 +14,7 @@ When multiple routes apply, set one `Primary` route in Assignment and treat othe
 6. Bug fix
 7. Refactor
 8. Feature size bucket (large/medium/small)
-9. User-visible UI/critical-flow unit evidence (additional gate); a frontend plan's owner-confirmed `ui_verification_mode` adds its declared local capture task (`mstar-phase-gates/references/ui-verification-mode.md`), while device/deployment/provider/authenticated-environment verification requires an explicit independent `mstar-e2e` request, never an automatic iteration acceptance gate
+9. User-visible UI/critical-flow unit evidence (additional gate); a frontend plan's owner-confirmed `verification_surface: visual` with `verification_cadence: final` adds its declared local capture task (`mstar-phase-gates/references/verification.md`), while device/deployment/provider/authenticated-environment verification requires an explicit independent `mstar-e2e` request, never an automatic iteration acceptance gate
 
 ## Size Heuristics
 
@@ -23,7 +23,7 @@ When multiple routes apply, set one `Primary` route in Assignment and treat othe
 - Small: limited file set, micro UI/config update
 - Hotfix: urgent production issue requiring fastest safe path
 
-## Goal checkpoints
+## Verification framing
 
 At framing, prototype revision, criterion selection and delivery ask: **what could pass here while the user's task still fails?** Use the following specialists when the question is live, not a standing pair of extra gates.
 
@@ -31,8 +31,9 @@ At framing, prototype revision, criterion selection and delivery ask: **what cou
 - Use `verifier` when the promise is ambiguous, a proposal changes the journey, automation may prove a proxy, evidence conflicts, or independent judgment is requested. For an advisory round send the original request and confirmed corrections, current goal/criterion IDs, the candidate and relevant observations. Ask for one concrete counterexample or the evidence excluding it. Reuse sufficient automatic checks; skip discretionary review when no material doubt remains.
 - Use `design-system` for prototype handoff and baseline convergence, `mstar-verification` § Evaluation for visual judgment, and `ui` for tokens. For an authorized single prototype write, assign `prototyper` with `execution_mode: inline` and exact targets. For ignored control-only files (standalone plan previews or iteration package), use `write_domain: control` and `control_write_paths` per `mstar-branch-worktree`. Without an authorized write scope, request an in-conversation trial for PM to retain. Respect Plan limits.
 - Assign `verifier` read-only (`task_category: logic`, `task_budget`, omit `execution_mode` and review outputs). Send a design mismatch to the prototype owner, an evidence gap to the producer and a product failure to the implementer. Reopen a changed goal with the owner; recheck only affected claims. A blind request is one bounded read-only pass before PM Acceptance, never a fourth QC seat → `references/project-manager/acceptance.md` § Independent product evidence.
-- Name one existing implementation seat as producer for each local evidence scenario, normally `frontend-dev` for UI and `fullstack-dev` / `fullstack-dev-2` for their behavior. The final `visual-e2e` task uses that seat; separately authorized environment checks use `ops-engineer` through `mstar-e2e`. Producers load `mstar-verification` § Execution, while the verifier keeps evaluation only.
-- For an opted-in `## Goal Checkpoints` plan, run the Checkpoint Pulse when a declared slice integrates or a gated plan lands on `delivery.head_ref`: PM sends the clean blind packet (frozen Goal Contract revision, applicable confirmed prototype slice or `N/A`, producer probe observation, In-slice claims, Deferred-to-later-CP exclusions; no implementer self-assessment, source or diff) to a read-only `verifier`, then routes `on-track` / `impl-drift` / `goal-or-assumption-break` / `evidence-missing` per `mstar-verification/references/shared/evidence-contract.md` § Goal checkpoints; probes stay in the development layer.
+- Name one existing implementation seat as producer for each local evidence scenario, normally `frontend-dev` for UI and `fullstack-dev` / `fullstack-dev-2` for their behavior. The final `verification_surface: visual` capture task uses that seat; separately authorized environment checks use `ops-engineer` through `mstar-e2e`. Producers load `mstar-verification` § Execution, while the verifier keeps evaluation only.
+- For an opted-in `verification_cadence: sync-checkpoint` plan (`## Verification Checkpoints`), run the Verification Checkpoint pulse when a declared slice integrates or a gated plan lands on `delivery.head_ref`: PM sends the clean blind packet (frozen Goal Contract revision, applicable confirmed prototype slice or `N/A`, producer probe observation, In-slice claims, Deferred-to-later-CP exclusions; no implementer self-assessment, source or diff) to a read-only `verifier`, then routes `on-track` / `impl-drift` / `goal-or-assumption-break` / `evidence-missing` per `mstar-verification/references/shared/evidence-contract.md` § Verification checkpoints; probes stay in the development layer.
+- For a plan with `verification_cadence: async-sidecar`, shadow-verification orchestration and dispatch belong solely to `mgr` loaded through `mgr/references/async-shadow-verification.md` (bounded `drt` Collector and fresh read-only verifier dispatch, self-held detached validation worktrees, Owner digest, Steering Memo only on confirmed drift); the Primary PM keeps feature implementation, implementation-side dispatch, branch decisions, progress control and L4 Acceptance only and never performs shadow orchestration, Base/CP capture, Collector/Verifier shadow dispatch, routine Owner progress responses or sidecar worktree registration. Contract → `mstar-verification/references/shared/async-sidecar.md`.
 
 ## Dev Allocation Rules
 
@@ -97,4 +98,4 @@ Document `Dev owner tie-break: single id — <reason>` for an explicit owner loc
 
 - Record the `Primary` route and matching `Task category`. Align `Dev routing` with board ownership and parallel intent with branch/worktree policy.
 - Acceptance is PM-owned for every scope → `references/project-manager/acceptance.md`; `Acceptance gate: pm-acceptance` is the fixed gate value.
-- UI-visible changes require relevant unit/component evidence mapped to ACs plus the plan's declared `ui_verification_mode` capture when set; disclose unverified real-environment behavior separately, never dispatch another acceptance role or add an automatic E2E gate.
+- UI-visible changes require relevant unit/component evidence mapped to ACs plus the plan's declared `verification_surface: visual` capture when set (with `verification_cadence: final`); disclose unverified real-environment behavior separately, never dispatch another acceptance role or add an automatic E2E gate.

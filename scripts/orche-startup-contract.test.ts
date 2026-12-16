@@ -49,16 +49,21 @@ describe("orche pack selection", () => {
     expect(routed).toEqual(shipped);
   });
 
-  test("one host signal selects one page, and no signal is claimed twice", () => {
-    // see skills/orche/SKILL.md — one row routes the `report` closure token instead of a host page.
-    const signals = rows
-      .filter((row) => row.condition.includes("`host-"))
-      .map((row) => {
-        const found = row.condition.match(/`host-[a-z0-9-]+`/g) ?? [];
-        expect(found).toHaveLength(1);
-        return found[0];
-      });
-    expect(new Set(signals).size).toBe(signals.length);
-    expect(rows.length - signals.length).toBe(1);
+  test("every host signal routes to the single channel contract and is claimed once", () => {
+    const hostRows = rows.filter((row) => row.condition.includes("`host-"));
+    expect(hostRows).toHaveLength(1);
+    const found = hostRows[0]!.condition.match(/`host-[a-z0-9-]+`/g) ?? [];
+    expect(found.sort()).toEqual(["`host-dsh`", "`host-herdr`", "`host-herdr-core`", "`host-omp`"].sort());
+    expect(hostRows[0]!.page).toBe("`references/channel.md`");
+  });
+
+  test("non-host rows route only the report and wish-handoff closure tokens", () => {
+    const nonHost = rows.filter((row) => !row.condition.includes("`host-"));
+    expect(nonHost.map((row) => row.page).sort()).toEqual([
+      "`references/report.md`",
+      "`references/wish-handoff.md`",
+    ]);
+    expect(nonHost.find((row) => row.page === "`references/report.md`")?.condition).toContain("`report`");
+    expect(nonHost.find((row) => row.page === "`references/wish-handoff.md`")?.condition).toContain("`wish`");
   });
 });

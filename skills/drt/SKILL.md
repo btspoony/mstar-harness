@@ -1,6 +1,6 @@
 ---
 name: drt
-description: "Direct work entry: one View completes one bounded unit and ends, with no PM, plan row, Done, QC tri-review or delivery chain. Use when the user wants a bounded request executed directly (audit, review, cleanup, governance pass, docs, harness text) without iteration or multi-plan orchestration."
+description: "Direct leaf entry: one View completes one bounded unit and ends with no plan row, Done or delivery chain. Use for direct execution or verification without orchestration."
 ---
 
 # drt（direct entry）

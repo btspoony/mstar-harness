@@ -83,15 +83,15 @@ describe("shipped direct-entry registry", () => {
     expect(result.violations.map((violation) => `${violation.code}: ${violation.message}`)).toEqual([]);
   });
 
-  test("orche-with-wish stays an on-demand skill with no command or task-pack closure", () => {
+  test("orche-with-wish is retired and its stages live in the orche pack", () => {
     const corpus = readShippedPackCorpus(SKILLS_ROOT);
-    const card = corpus.files["skills/orche-with-wish/SKILL.md"] ?? "";
+    expect(corpus.files["skills/orche-with-wish/SKILL.md"]).toBeUndefined();
     expect(corpus.commands["commands/orche-with-wish.md"]).toBeUndefined();
     expect(rows.some((row) => row.name === "orche-with-wish")).toBe(false);
-    expect(card).not.toContain("Closure:");
-    expect(corpus.files["skills/orche-with-wish/references/wish.md"]).toBeDefined();
-    expect(corpus.files["skills/orche-with-wish/references/handoff.md"]).toBeDefined();
-    expect(card).toContain("`dry-run`");
+    expect(corpus.files["skills/orche/references/wish-handoff.md"]).toBeDefined();
+    const card = corpus.files["skills/orche/SKILL.md"] ?? "";
+    expect(card).toContain("references/wish-handoff.md=wish+handoff");
+    expect(corpus.files["skills/orche/references/wish-handoff.md"]).toContain("`dry-run`");
   });
 
   test("each pack's unconditional closure stays within two files and 4,096 bytes", () => {
@@ -116,11 +116,10 @@ describe("shipped direct-entry registry", () => {
   test("the orche card ships under the 3,072-byte ceiling and its report page is routed", () => {
     const card = readFileSync(join(SKILLS_ROOT, "orche", "SKILL.md"), "utf8");
     expect(statSync(join(SKILLS_ROOT, "orche", "SKILL.md")).size).toBeLessThanOrEqual(CLOSURE_LIMITS.card);
-    expect(card).toContain("one carrier, no cross-host shape");
+    expect(card).toContain("Cross-session orchestration only");
     expect(card).toContain("references/report.md=report");
-    const reportStep = card.split("\n").find((line) => line.startsWith("6. **Report.**")) ?? "";
-    expect(reportStep).toContain("`report`");
-    expect(reportStep).not.toContain("references/report.md");
+    expect(card).toContain("report through `report`");
+    expect(card).toContain("references/report.md=report");
     const report = readFileSync(join(SKILLS_ROOT, "orche", "references", "report.md"), "utf8");
     expect(Buffer.byteLength(report)).toBeLessThanOrEqual(CLOSURE_LIMITS.reference);
   });

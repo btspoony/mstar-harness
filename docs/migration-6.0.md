@@ -132,7 +132,7 @@ The `## Acceptance Criteria` table has six columns — `ID | Contract revision |
 
 ### Confirmed prototype baseline and dual-baseline evidence
 
-A plan that judges a capture — `ui_verification_mode` `visual-e2e` or `unit-lint`, or any criterion whose evidence type is `screenshot/video` — declares `prototype_revision` and `prototype_confirmation: owner-confirmed`; a criterion whose evidence type is `screenshot/video` refuses plan lock with `lint.plan.prototype.mode` unless the owner-confirmed mode is `visual-e2e`. Prototype confirmation approves a design baseline only and authorizes no implementation or merge.
+A plan that judges a capture — `verification_surface: visual`, or any criterion whose evidence type is `screenshot/video` — declares `prototype_revision` and `prototype_confirmation: owner-confirmed`; a criterion whose evidence type is `screenshot/video` refuses plan lock with `lint.plan.prototype.mode` unless `verification_surface` is `visual`. A `behavioral` plan needs no prototype baseline, and a declared `prototype_revision` under any surface owes its owner confirmation. Prototype confirmation approves a design baseline only and authorizes no implementation or merge.
 
 The confirmed prototype revision is the acceptance baseline beside the Goal Contract: a later prototype change invalidates that comparison, not the criterion, and a result that matches one baseline but reports `missing` or `mismatch` against the other is an acceptance finding. A stale record is repaired only by updating it to the plan's declared revisions with **both** results `missing`, or by recapturing or re-judging the scenario against its declared baseline. A task report's `Scenario:` block carries the five baseline fields `Criterion`, `Contract revision`, `Prototype revision`, `Contract result` and `Prototype result`, plus `Artifact` as a separate required field:
 
@@ -144,7 +144,7 @@ Contract result: match | mismatch | missing
 Prototype result: match | mismatch | missing
 ```
 
-`Artifact: missing` states both results as `missing`. Report lint checks the block against the plan only when given it: `mstar lint <report> --type report --plan <plan-file> --profile mstar` refuses a block naming a revision other than the plan's `goal_contract_revision` or `prototype_revision`, and for a `visual-e2e` plan refuses a block when the plan declares no confirmed `prototype_revision`. Without `--plan`, report lint proves structure only, never freshness.
+`Artifact: missing` states both results as `missing`. Report lint checks the block against the plan only when given it: `mstar lint <report> --type report --plan <plan-file> --profile mstar` refuses a block naming a revision other than the plan's `goal_contract_revision` or `prototype_revision`, and for a `visual` + `final` plan refuses a block when the plan declares no confirmed `prototype_revision`. Without `--plan`, report lint proves structure only, never freshness.
 
 ### Blind product review and dimensional scores
 
