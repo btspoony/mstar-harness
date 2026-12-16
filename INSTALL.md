@@ -664,6 +664,8 @@ Step-by-step guide, including remote binding, rebind, backup and restore, and th
 
 ## Upgrading from 5.x
 
+The 5.x → 6.0 breaking and behavioral changes and the upgrade path are consolidated in [`docs/migration-6.0.md`](docs/migration-6.0.md).
+
 For a prerelease, use **one exact published version** instead of `latest` for the CLI and each plugin. After completing the shutdown and backup below, set `VERSION` to the desired release. For example, for omp:
 
 ```bash
@@ -730,3 +732,4 @@ Redaction uses a finite pattern set; its count is distinct matched line/type fin
 - CLI reference: the **`mstar-use-cli`** skill (`skill://mstar-use-cli`)
 - OpenCode package install: [`packages/opencode/INSTALL.md`](packages/opencode/INSTALL.md)
 - User guide (narrative): [`README.md`](README.md) / [`README_CN.md`](README_CN.md)
+- Migration guide (5.x → 6.0): [`docs/migration-6.0.md`](docs/migration-6.0.md)
