@@ -33,7 +33,6 @@ import {
   IssueMove,
   IssueOccurrence,
   IssuePage,
-  IssueProjectMove,
   IssueProvenance,
   IssueReceipt,
   IssueRelation,
@@ -50,6 +49,7 @@ import {
   SWITCHED_NOT_PRESENTED_SQL,
   TERMINAL_DISPOSITIONS,
   assertPresented,
+  collisionIdentityKey,
   computeIdentityKey,
   frozenMoveRefusal,
   lengthDelimited,
@@ -101,7 +101,6 @@ export {
   type IssueOccurrence,
   type IssuePage,
   type IssuePayloadName,
-  type IssueProjectMove,
   type IssueProvenance,
   type IssueProvenanceKind,
   type IssueReceipt,
@@ -122,8 +121,7 @@ export {
 };
 export type { PayloadFieldSchema } from "../../kernel/contracts.js";
 
-export type ObservedProjectRef = {
-  projectId: string;
+export type ObservedIssueScope = {
   issues: readonly {
     identity: { issueId: string };
     mstar: { issueRef: string } | null;
@@ -408,9 +406,8 @@ export function captureIssueOn(
   const title = input.title.trim();
   const impact = input.impact.trim();
   const acceptance = input.acceptance.trim();
-  const projectId = input.projectId.trim();
   const cols = occurrenceColumns(input);
-  const identityKey = computeIdentityKey(projectId, cols.sourceIdentity, cols.rootCauseKey, cols.acceptanceKey);
+  const canonicalIdentityKey = computeIdentityKey(cols.sourceIdentity, cols.rootCauseKey, cols.acceptanceKey);
   const hash = requestHash("captureIssue", { input, mutation: { operationId: mutation.operationId, actor: mutation.actor } });
 
   const existingOp = lookupOperation(db, mutation.operationId);
@@ -418,12 +415,19 @@ export function captureIssueOn(
 
   const existingOcc = findOccurrence(db, cols.occurrenceKey);
   if (existingOcc) {
-    const issue = db.prepare("select id, revision, identity_key from issues where id = ?").get(existingOcc.issue_id) as {
+    const issue = db.prepare("select id, revision, identity_key, issue_ref from issues where id = ?").get(existingOcc.issue_id) as {
       id: string;
       revision: number;
       identity_key: string;
+      issue_ref: string;
     };
-    if (issue.identity_key !== identityKey) {
+    const collisionIdentity = collisionIdentityKey(
+      issue.issue_ref,
+      cols.sourceIdentity,
+      cols.rootCauseKey,
+      cols.acceptanceKey,
+    );
+    if (issue.identity_key !== canonicalIdentityKey && issue.identity_key !== collisionIdentity) {
       throw new IssueError(
         "issue.ambiguous-identity",
         "occurrence_key already belongs to a different identity; refusing a guessed merge",
@@ -446,7 +450,7 @@ export function captureIssueOn(
     return receipt;
   }
 
-  const existing = findByIdentity(db, identityKey);
+  const existing = findByIdentity(db, canonicalIdentityKey);
   const at = nowRfc3339();
   if (existing) {
     // see docs/specs/architecture/collaboration-authority.md — symmetric half of
@@ -459,7 +463,7 @@ export function captureIssueOn(
     if (owner !== undefined && owner.provider !== "local") {
       throw new IssueError(
         "issue.scope-refused",
-        `identity_key ${identityKey} belongs to a "${owner.provider}" mirrored issue; a local capture never appends to an imported row. ` +
+        `identity_key ${canonicalIdentityKey} belongs to a "${owner.provider}" mirrored issue; a local capture never appends to an imported row. ` +
           `Choose a sourceIdentity outside the reserved "${owner.provider}:" namespace.`,
       );
     }
@@ -484,11 +488,10 @@ export function captureIssueOn(
   const issueId = `I-${String(counter.nextValue).padStart(6, "0")}`;
   db.prepare("update issue_counter set next_value = next_value + 1 where id = 1").run();
   db.prepare(
-    "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, created_at, updated_at, revision, provider, identity_key, issue_ref) " +
-      "values (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, 1, 'local', ?, ?)",
+    "insert into issues(id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, created_at, updated_at, revision, provider, identity_key, issue_ref) " +
+      "values (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, 1, 'local', ?, ?)",
   ).run(
     issueId,
-    projectId,
     title,
     input.kind,
     input.severity,
@@ -498,7 +501,7 @@ export function captureIssueOn(
     at,
     at,
     at,
-    identityKey,
+    canonicalIdentityKey,
     mintIssueRef(),
   );
   const occurrenceId = insertOccurrence(db, issueId, cols, at);
@@ -579,7 +582,7 @@ export function observedIssue<T extends { identity: { issueId: string }; mstar: 
   );
 }
 
-export function assertObservedRelation(observed: ObservedProjectRef, issueId: string, link: IssueLink): void {
+export function assertObservedRelation(observed: ObservedIssueScope, issueId: string, link: IssueLink): void {
   if (!("relation" in link)) return;
   const other = link.issueId;
   if (!ISSUE_REF_PATTERN.test(other)) return;
@@ -599,7 +602,7 @@ export function assertObservedRelation(observed: ObservedProjectRef, issueId: st
  * the ordinary remote closure and the plan-scoped residual-close composite.
  */
 export function resolveObservedCanonicalTarget(
-  observed: ObservedProjectRef,
+  observed: ObservedIssueScope,
   issueId: string,
   disposition: TerminalDisposition,
   evidence: ClosureEvidence,
@@ -615,12 +618,12 @@ export function resolveObservedCanonicalTarget(
   }
   const target = observedIssue(observed, canonical);
   if (target === undefined) {
-    throw new IssueError("issue.not-found", `Canonical issue ${canonical} is not observed in project ${observed.projectId}`);
+    throw new IssueError("issue.not-found", `Canonical issue ${canonical} is not observed in the repository scope`);
   }
   if (target.mstar === null) {
     throw new IssueError(
       "issue.invalid-disposition",
-      `Canonical issue ${canonical} is observed in project ${observed.projectId} without a portable reference, so a ` +
+      `Canonical issue ${canonical} is observed without a portable reference, so a ` +
         `duplicate/superseded relation cannot name it. Adopt that issue first, then retry with its mstar:issue reference.`,
     );
   }
@@ -823,8 +826,8 @@ export function appendOccurrenceOn(
   const existingOp = lookupOperation(db, mutation.operationId);
   if (existingOp) return replayOrConflict(existingOp, hash);
 
-  const issue = db.prepare("select id, revision, disposition, project_id, identity_key, provider from issues where id = ?").get(issueId) as
-    | { id: string; revision: number; disposition: string; project_id: string; identity_key: string; provider: string }
+  const issue = db.prepare("select id, revision, disposition, identity_key, issue_ref, provider from issues where id = ?").get(issueId) as
+    | { id: string; revision: number; disposition: string; identity_key: string; issue_ref: string; provider: string }
     | undefined;
   if (!issue) {
     throw new IssueError("issue.not-found", `Issue ${issueId} does not exist`);
@@ -836,7 +839,14 @@ export function appendOccurrenceOn(
         `Record it against a local issue, or let the import carry the remote revision.`,
     );
   }
-  if (computeIdentityKey(issue.project_id, cols.sourceIdentity, cols.rootCauseKey, cols.acceptanceKey) !== issue.identity_key) {
+  const canonicalIdentity = computeIdentityKey(cols.sourceIdentity, cols.rootCauseKey, cols.acceptanceKey);
+  const collisionIdentity = collisionIdentityKey(
+    issue.issue_ref,
+    cols.sourceIdentity,
+    cols.rootCauseKey,
+    cols.acceptanceKey,
+  );
+  if (issue.identity_key !== canonicalIdentity && issue.identity_key !== collisionIdentity) {
     throw new IssueError(
       "issue.ambiguous-identity",
       "The occurrence's source/root-cause/acceptance identity does not match this issue; refusing a guessed merge",
@@ -920,7 +930,6 @@ export function issuePageScope(filter: IssueFilter, limit: number, offset: numbe
   return {
     kind: "query",
     key: `issues:${JSON.stringify({
-      projectId: filter.projectId ?? null,
       disposition: filter.disposition ?? "open",
       kind: filter.kind ?? null,
       severity: filter.severity ?? null,
@@ -934,10 +943,6 @@ export function issuePageScope(filter: IssueFilter, limit: number, offset: numbe
 function bindFilter(filter: IssueFilter): { where: string; params: unknown[] } {
   const clauses: string[] = [];
   const params: unknown[] = [];
-  if (filter.projectId) {
-    clauses.push("issues.project_id = ?");
-    params.push(filter.projectId);
-  }
   const disposition = filter.disposition ?? "open";
   if (!Object.hasOwn(DISPOSITIONS, disposition)) {
     throw new IssueError("issue.scope-refused", "disposition is not a contract vocabulary value");
@@ -987,9 +992,6 @@ export async function listIssuesLocal(
     const collaboration = readCollaborationObservation(handle, issuePageScope(filter, limit, offset));
     const storeRevision = collaboration.revision;
     const totalRow = db.prepare(`select count(*) as n from issues ${where}`).get(...params) as { n: number };
-    const spanRow = db
-      .prepare(`select count(distinct project_id) as n from issues ${where}`)
-      .get(...params) as { n: number };
     const order = `order by case issues.severity
         when 'critical' then 5 when 'high' then 4 when 'medium' then 3 when 'low' then 2 when 'nit' then 1 else 0 end desc,
       case when (${LAST_ACTIVITY_SQL}) is null then 1 else 0 end asc,
@@ -997,14 +999,13 @@ export async function listIssuesLocal(
       issues.id asc`;
     const rows = db
       .prepare(
-        `select issues.id, issues.project_id as projectId, issues.title, issues.kind, issues.severity, issues.disposition,
+        `select issues.id, issues.title, issues.kind, issues.severity, issues.disposition,
                 issues.registered_at as registeredAt, issues.revision, issues.milestone_id as milestoneId,
                 (${LAST_ACTIVITY_SQL}) as lastActivity
          from issues ${where} ${order} limit ? offset ?`,
       )
       .all(...params, limit, offset) as Array<{
       id: string;
-      projectId: string;
       title: string;
       kind: IssueKind;
       severity: Severity;
@@ -1018,7 +1019,6 @@ export async function listIssuesLocal(
     return {
       items: rows.map((row) => ({
         id: row.id,
-        projectId: row.projectId,
         title: row.title,
         kind: row.kind,
         severity: row.severity,
@@ -1029,7 +1029,6 @@ export async function listIssuesLocal(
         milestoneId: row.milestoneId ?? null,
       })),
       total: totalRow.n,
-      projectCount: spanRow.n,
       storeRevision,
       collaboration,
     };
@@ -1059,12 +1058,11 @@ export async function getIssueLocal(
     const collaboration = readCollaborationObservation(handle, { kind: "query", key: `issue:${id}` });
     const issue = db
       .prepare(
-        `select id, project_id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, closed_at, closure_note, created_at, updated_at, revision, milestone_id, provider, external_id, url, identity_key, issue_ref from issues where id = ?`,
+        `select id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, closed_at, closure_note, created_at, updated_at, revision, milestone_id, provider, external_id, url, identity_key, issue_ref from issues where id = ?`,
       )
       .get(id) as
       | {
           id: string;
-          project_id: string;
           title: string;
           kind: IssueKind;
           severity: Severity;
@@ -1192,31 +1190,8 @@ export async function getIssueLocal(
       importedAt: row.imported_at,
     }));
 
-    const projectMoves = (
-      db
-        .prepare(
-          "select from_project_id, to_project_id, actor, reason, occurred_at, issue_revision from issue_project_moves where issue_id = ? order by id asc",
-        )
-        .all(id) as Array<{
-        from_project_id: string;
-        to_project_id: string;
-        actor: string;
-        reason: string;
-        occurred_at: string;
-        issue_revision: number;
-      }>
-    ).map((row) => ({
-      fromProject: row.from_project_id,
-      toProject: row.to_project_id,
-      actor: row.actor,
-      reason: row.reason,
-      occurredAt: row.occurred_at,
-      issueRevision: row.issue_revision,
-    }));
-
     return {
       id: issue.id,
-      projectId: issue.project_id,
       title: issue.title,
       kind: issue.kind,
       severity: issue.severity,
@@ -1240,7 +1215,6 @@ export async function getIssueLocal(
       transitions,
       relations,
       provenance,
-      projectMoves,
       collaboration,
     };
   } catch (error) {
@@ -1262,12 +1236,12 @@ export type IssueShow = (IssueDetail & { collaboration: CollaborationObservation
 /**
  * `mstar issue show`. Local/mirror keeps the existing display-id lookup.
  *
- * A remote selection resolves the stable `mstar:issue:<uuid>` reference, or —
- * ONLY with `--project <local-project-id>` — the exact immutable provider issue
- * id. An unmarked provider issue answers its own visible DTO; its title and
- * native `Done` are display facts that never adopt, close or count it.
+ * A remote selection resolves the stable `mstar:issue:<uuid>` reference or the
+ * exact immutable provider issue id in the repository scope. An unmarked
+ * provider issue answers its own visible DTO; its title and native `Done` are
+ * display facts that never adopt, close or count it.
  */
-export async function showIssueLocal(context: StoreContext, id: string, _projectId?: string): Promise<IssueShow> {
+export async function showIssueLocal(context: StoreContext, id: string): Promise<IssueShow> {
   const target = requireNonblank("id", id);
   if (resolveCollaborationLocation(context).mode === "remote") {
     throw remoteModeUnavailable("showIssue");
@@ -1312,7 +1286,7 @@ export function assertIssueWriteSeat(actor: string): void {
 
 export function requireExpectedRevision(mutation: MutationContext, current: number): void {
   if (mutation.expectedRevision === undefined) {
-    throw new IssueError("issue.revision-conflict", "expectedRevision is mandatory for triage, disposition, relation and project changes");
+    throw new IssueError("issue.revision-conflict", "expectedRevision is mandatory for triage, disposition, relation and milestone changes");
   }
   if (mutation.expectedRevision !== current) {
     throw new IssueError(
@@ -1362,20 +1336,16 @@ export function assertObservedMultiPlanAcceptance(plans: readonly string[], evid
 
 /**
  * note: The terminal-state transition refusal with its usable next steps, shared by the local
- * closure body and both remote paths. The inspect command is valid for the ADDRESSED alias: a
- * provider UUID needs `--project` in remote mode, a stable reference does not. Reopening a
- * terminal issue is never the default suggestion — the recovery states the deliberate inputs a
- * reopen requires instead of pointing at reopen as the next step.
+ * closure body and both remote paths. The inspect command uses the addressed issue id in the
+ * repository scope. Reopening a terminal issue is never the default suggestion — the recovery
+ * states the deliberate inputs a reopen requires instead of pointing at reopen as the next step.
  */
 export function terminalTransitionRefusal(
   observedDisposition: string,
   disposition: TerminalDisposition,
-  address: { issueId: string; projectId?: string } = { issueId: "<id>" },
+  address: { issueId: string } = { issueId: "<id>" },
 ): IssueError {
-  const showId =
-    ISSUE_REF_PATTERN.test(address.issueId) || address.projectId === undefined
-      ? address.issueId
-      : `${address.issueId} --project ${address.projectId}`;
+  const showId = address.issueId;
   return refusalWithDetails(
     "issue.invalid-disposition",
     `Only open\u2192terminal is accepted; ${observedDisposition} cannot transition to ${disposition}`,
@@ -1644,176 +1614,10 @@ export async function reopenIssueLocal(
   return withWrite(context, (handle) => reopenIssueOn(handle.db, issueId, payload, mutation), issueId);
 }
 
-/**
- * One project reassignment on a handle the caller already owns and has already
- * authorized, composed like `captureIssueOn`: the seat, the request validation
- * and the transaction belong to the transport, and a caller that owns its
- * transaction passes the `ComposedTransactionRevision` its single
- * store-revision advance commits at.
- *
- * `identity_key` is derived from the project, so it is recomputed for the
- * target and the UNIQUE column stays a real dedup boundary: an identity the
- * target project already holds refuses instead of merging two findings. A
- * milestone is project-scoped, so the same UPDATE clears `milestone_id` —
- * including one that is already delivered or dropped, whose status only
- * restricts assignment. Every refusal runs before the first write, so nothing
- * is changed.
- *
- * The caller also pins the shared store revision it planned against (the
- * `assignIssueMilestone` pattern): a store that moved under the request
- * refuses instead of moving an issue against a stale view.
- */
-export function moveIssueOn(
-  db: StoreDb,
-  issueId: string,
-  input: IssueMove,
-  mutation: AuthorizedIssueMutation & { expectedStoreRevision: number },
-  composed?: ComposedTransactionRevision,
-): IssueReceipt {
-  const projectId = input.projectId.trim();
-  const reason = input.reason.trim();
-  if (!Number.isSafeInteger(mutation.expectedStoreRevision) || mutation.expectedStoreRevision < 0) {
-    throw new IssueError("issue.scope-refused", "expectedStoreRevision is required for a project move");
-  }
-  const hash = requestHash("moveIssue", {
-    issueId,
-    projectId,
-    reason,
-    mutation: {
-      operationId: mutation.operationId,
-      actor: mutation.actor,
-      expectedRevision: mutation.expectedRevision,
-      expectedStoreRevision: mutation.expectedStoreRevision,
-    },
-  });
-  const existingOp = lookupOperation(db, mutation.operationId);
-  if (existingOp) return replayOrConflict(existingOp, hash);
-
-  const issue = db.prepare("select id, project_id, revision, milestone_id from issues where id = ?").get(issueId) as
-    | { id: string; project_id: string; revision: number; milestone_id: string | null }
-    | undefined;
-  if (!issue) throw new IssueError("issue.not-found", `Issue ${issueId} does not exist`);
-  if (entryStoreRevisionOf(db, composed) !== mutation.expectedStoreRevision) {
-    throw refusalWithDetails(
-      "milestone.revision-conflict",
-      `expectedStoreRevision ${mutation.expectedStoreRevision} does not match the current store revision; nothing was changed.`,
-      {
-        expectedStoreRevision: mutation.expectedStoreRevision,
-        recovery: `Run \`mstar issue list --project <project-id>\` and read the current \`storeRevision\`, then rerun \`mstar issue move --id ${issueId} --payload '{"projectId":"<target>","reason":"<text>"}' --expect <issue-revision> --expect-store <current-store-revision> --actor project-manager\`.`,
-      },
-    );
-  }
-  requireExpectedRevision(mutation, issue.revision);
-  if (!db.prepare("select 1 as ok from projects where project_id = ?").get(projectId)) {
-    throw refusalWithDetails("issue.not-found", `Project ${projectId} is not a registered project; nothing was changed.`, {
-      projectId,
-      recovery: `Register the target project with \`mstar project register --project <project-id> --title <title> --operation <operation-id>\` (run \`mstar project show\` to read the registered ids), then read the fresh \`storeRevision\` from \`mstar issue list --project <project-id>\` and rerun \`mstar issue move --id ${issueId} --payload '{"projectId":"<target>","reason":"<text>"}' --expect ${issue.revision} --expect-store <current-store-revision> --actor project-manager\`.`,
-    });
-  }
-
-  if (issue.project_id === projectId) {
-    const receipt: IssueReceipt = {
-      issueId,
-      revision: issue.revision,
-      storeRevision: receiptStoreRevision(db, composed),
-      created: false,
-      fromProject: issue.project_id,
-      toProject: projectId,
-      clearedMilestoneId: null,
-    };
-    recordOperation(db, mutation.operationId, hash, receipt, nowRfc3339());
-    return receipt;
-  }
-
-  // see docs/specs/architecture/collaboration-authority.md — every occurrence
-  // of one issue carries the same triple, so the earliest one is representative.
-  const occurrence = db
-    .prepare("select source_identity, root_cause_key, acceptance_key from occurrences where issue_id = ? order by id asc limit 1")
-    .get(issueId) as { source_identity: string; root_cause_key: string; acceptance_key: string } | undefined;
-  if (!occurrence) {
-    throw refusalWithDetails(
-      "issue.ambiguous-identity",
-      `Issue ${issueId} has no recorded occurrence identity, so its project-scoped identity cannot be recomputed; nothing was changed.`,
-      {
-        recovery: `Capture the finding against the target project with \`mstar issue add --payload '<CaptureInput JSON>'\`; without a recorded source/root-cause/acceptance triple the move has no identity to carry.`,
-      },
-    );
-  }
-  const identityKey = computeIdentityKey(projectId, occurrence.source_identity, occurrence.root_cause_key, occurrence.acceptance_key);
-  const collision = db.prepare("select id from issues where identity_key = ?").get(identityKey) as { id: string } | undefined;
-  if (collision) {
-    throw refusalWithDetails(
-      "issue.ambiguous-identity",
-      `Moving ${issueId} to ${projectId} would reuse the identity held by issue ${collision.id}; nothing was changed.`,
-      {
-        collidingIssueId: collision.id,
-        recovery: `Read the surviving issue with \`mstar issue show --id ${collision.id}\`. Retire ${issueId} in its favour with \`mstar issue supersede --id ${issueId} --payload '{"reason":"<text>","canonicalIssueId":"${collision.id}"}' --expect <issue-revision> --actor project-manager\`, or move ${issueId} to another project.`,
-      },
-    );
-  }
-
-  const at = nowRfc3339();
-  const revision = issue.revision + 1;
-  db.prepare("update issues set project_id = ?, identity_key = ?, milestone_id = null, revision = ?, updated_at = ? where id = ?").run(
-    projectId,
-    identityKey,
-    revision,
-    at,
-    issueId,
-  );
-  // see docs/specs/architecture/collaboration-authority.md — a move leaves the
-  // disposition untouched, so an `issue_transitions` row would claim a
-  // lifecycle change that did not happen.
-  db.prepare(
-    "insert into issue_project_moves(issue_id, from_project_id, to_project_id, actor, reason, occurred_at, recorded_at, issue_revision) " +
-      "values (?, ?, ?, ?, ?, ?, ?, ?)",
-  ).run(issueId, issue.project_id, projectId, mutation.actor, reason, at, at, revision);
-  const storeRevision = receiptStoreRevision(db, composed);
-  const receipt: IssueReceipt = {
-    issueId,
-    revision,
-    storeRevision,
-    created: false,
-    fromProject: issue.project_id,
-    toProject: projectId,
-    // see packages/engine/src/kernel/collaboration-store.ts — `issues_milestone_project_update`
-    // forbids a foreign-project milestone, so the receipt names what the move removed.
-    clearedMilestoneId: issue.milestone_id,
-  };
-  recordOperation(db, mutation.operationId, hash, receipt, at);
-  return receipt;
-}
-
 function refusalWithDetails(code: IssueErrorCode, message: string, details: Record<string, unknown>): IssueError {
   const error = new IssueError(code, message);
   error.details = details;
   return error;
-}
-
-/**
- * The public project-move route. The seat check and the request validation run
- * BEFORE the store is opened (the public contract's refusal precedence), and
- * this route owns the transaction the body runs in.
- */
-export async function moveIssueLocal(
-  context: StoreContext,
-  issueId: string,
-  input: IssueMove,
-  mutation: MutationContext & { expectedStoreRevision: number },
-): Promise<IssueReceipt> {
-  assertIssueWriteSeat(mutation.actor);
-  parseIssuePayload("IssueMove", input);
-  if (input.toAuthority !== undefined) {
-    throw remoteModeUnavailable("moveIssue(--to-authority)");
-  }
-  if (resolveCollaborationLocation(context).mode === "remote") {
-    throw new StoreError(
-      "collaboration.mode-unavailable",
-      "A project move is not an admitted remote rewrite: it re-bases the issue's portable identity and clears its " +
-        "project-scoped milestone, which must be reviewed as a replacement event. Nothing was changed.",
-    );
-  }
-  return withWrite(context, (handle) => moveIssueOn(handle.db, issueId, input, mutation), issueId);
 }
 
 // see packages/engine/src/kernel/contracts.ts — MoveReceipt re-exported above
@@ -1831,7 +1635,6 @@ export function assignIssueMilestoneOn(
   mutation: AuthorizedIssueMutation & { expectedStoreRevision: number },
   composed?: ComposedTransactionRevision,
 ): IssueReceipt {
-  const projectId = input.projectId.trim();
   const reason = input.reason.trim();
   const milestoneId = input.milestoneId === null ? null : input.milestoneId.trim();
   if (!mutation.operationId?.trim() || !Number.isSafeInteger(mutation.expectedStoreRevision) || mutation.expectedStoreRevision < 0) {
@@ -1839,27 +1642,25 @@ export function assignIssueMilestoneOn(
   }
   const hash = requestHash("assignIssueMilestone", {
     issueId,
-    input: { projectId, milestoneId, reason },
+    input: { milestoneId, reason },
     mutation: { operationId: mutation.operationId, actor: mutation.actor, expectedRevision: mutation.expectedRevision, expectedStoreRevision: mutation.expectedStoreRevision },
   });
   const existing = lookupOperation(db, mutation.operationId);
   if (existing) return replayOrConflict(existing, hash);
-  const issue = db.prepare("select project_id, revision, milestone_id from issues where id=?").get(issueId) as
-    | { project_id: string; revision: number; milestone_id: string | null } | undefined;
+  const issue = db.prepare("select revision, milestone_id from issues where id=?").get(issueId) as
+    | { revision: number; milestone_id: string | null } | undefined;
   if (!issue) throw new IssueError("issue.not-found", `Issue ${issueId} does not exist`);
-  if (issue.project_id !== projectId) throw new IssueError("milestone.project-mismatch", "Issue does not belong to the requested project");
   if (entryStoreRevisionOf(db, composed) !== mutation.expectedStoreRevision) {
     throw new IssueError("milestone.revision-conflict", "expectedStoreRevision does not match the current store revision");
   }
   requireExpectedRevision(mutation, issue.revision);
   if (milestoneId !== null) {
-    const milestone = db.prepare("select project_id, status from project_milestones where milestone_id=?").get(milestoneId) as { project_id: string; status: string } | undefined;
+    const milestone = db.prepare("select status from milestones where milestone_id=?").get(milestoneId) as { status: string } | undefined;
     if (!milestone) throw new IssueError("milestone.not-found", "Milestone does not exist");
-    if (milestone.project_id !== projectId) throw new IssueError("milestone.project-mismatch", "Milestone belongs to another project");
     if (milestone.status === "delivered" || milestone.status === "dropped") throw new IssueError("milestone.terminal", "Reopen the target milestone before assigning an issue to it");
   }
   if (issue.milestone_id !== null) {
-    const current = db.prepare("select status from project_milestones where milestone_id=?").get(issue.milestone_id) as { status: string } | undefined;
+    const current = db.prepare("select status from milestones where milestone_id=?").get(issue.milestone_id) as { status: string } | undefined;
     if (current?.status === "delivered" || current?.status === "dropped") throw new IssueError("milestone.terminal", "Reopen the current milestone before moving or clearing its issue");
   }
   const at = nowRfc3339();
@@ -1886,7 +1687,6 @@ export async function assignIssueMilestoneLocal(
 ): Promise<IssueReceipt> {
   assertIssueWriteSeat(mutation.actor);
   parseIssuePayload("MilestoneAssignment", input);
-  const projectId = input.projectId.trim();
   const reason = input.reason.trim();
   if (!mutation.operationId?.trim() || !Number.isSafeInteger(mutation.expectedStoreRevision) || mutation.expectedStoreRevision < 0) {
     throw new IssueError("issue.scope-refused", "operationId and expectedStoreRevision are required");
@@ -1894,7 +1694,7 @@ export async function assignIssueMilestoneLocal(
   if (resolveCollaborationLocation(context).mode === "remote") {
     throw remoteModeUnavailable("assignIssueMilestone");
   }
-  return withWrite(context, (handle) => assignIssueMilestoneOn(handle.db, issueId, { projectId, milestoneId: input.milestoneId, reason }, mutation), issueId);
+  return withWrite(context, (handle) => assignIssueMilestoneOn(handle.db, issueId, { milestoneId: input.milestoneId, reason }, mutation), issueId);
 }
 
 /**

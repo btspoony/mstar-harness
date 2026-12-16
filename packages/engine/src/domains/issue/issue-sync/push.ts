@@ -2,7 +2,7 @@ import type { Severity } from "../../../kernel/core.js";
 /** see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md */
 import { createHash } from "node:crypto";
 import type { StoreDb } from "../../../kernel/store-db.js";
-import type { Disposition, IssueKind } from "../../../kernel/contracts.js";
+import { REPOSITORY_BINDING_ID, type Disposition, type IssueKind } from "../../../kernel/contracts.js";
 import type { LinearFacetMapping } from "../../../kernel/mstarc.js";
 import {
   isOlderInstant,
@@ -27,7 +27,6 @@ export const PUSH_DIRECTION = "push" as const;
 
 /** Everything one item plan needs that is not local content. */
 export type PushContext = {
-  bindingId: string;
   identity: { repo: string; author: string };
   mapping?: LinearFacetMapping;
   runId?: string;
@@ -87,26 +86,25 @@ export type PushOutcome = {
 };
 
 /**
- * The bound project's pushable issues: local captures, never imported mirrors.
+ * This repository's pushable issues: local captures, never imported mirrors.
  * An imported row's 'provider' is 'linear', so the import direction can never
  * echo its own mirror back as a create. A record a cross-authority move has
  * frozen (a source row in a blocking phase) is excluded the same way: it is
  * read-only until the move publishes or is discarded, so a push of it could
  * never be reconciled.
  */
-export function selectPushCandidates(db: StoreDb, bindingId: string): PushCandidate[] {
-  const projectId = projectIdOf(bindingId);
+export function selectPushCandidates(db: StoreDb): PushCandidate[] {
   return db
     .prepare(
       "select id as localId, title, kind, severity, disposition, impact, acceptance from issues" +
-        " where project_id = ? and provider = 'local'" +
+        " where provider = 'local'" +
         " and not exists (" +
         "   select 1 from issue_moves m where m.role = 'source'" +
         "   and m.phase in ('staged','verified','switched') and m.source_issue_id = issues.id" +
         " )" +
         " order by id",
     )
-    .all(projectId) as PushCandidate[];
+    .all() as PushCandidate[];
 }
 
 function candidateOf(db: StoreDb, localId: string): PushCandidate | null {
@@ -115,14 +113,6 @@ function candidateOf(db: StoreDb, localId: string): PushCandidate | null {
       .prepare("select id as localId, title, kind, severity, disposition, impact, acceptance from issues where id = ?")
       .get(localId) as PushCandidate | undefined) ?? null
   );
-}
-
-function projectIdOf(bindingId: string): string {
-  const prefix = "linear:";
-  if (typeof bindingId !== "string" || !bindingId.startsWith(prefix) || bindingId.length === prefix.length) {
-    throw new Error('[sync.invalid-input] bindingId must be "linear:<project_id>"; push drives one Linear binding');
-  }
-  return bindingId.slice(prefix.length);
 }
 
 /**
@@ -144,8 +134,8 @@ export function requestHash(payload: ProviderWritePayload): string {
     .digest("hex");
 }
 
-function createClaimId(bindingId: string, localId: string, hash: string): string {
-  return "linear-push:" + bindingId + ":" + localId + ":create:" + hash;
+function createClaimId(localId: string, hash: string): string {
+  return "linear-push:" + REPOSITORY_BINDING_ID + ":" + localId + ":create:" + hash;
 }
 
 /** see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - Markdown description: the two local sections that have no remote field, then the marker. */
@@ -193,8 +183,8 @@ function planOf(
  */
 export function planItem(db: StoreDb, context: PushContext, candidate: PushCandidate): PlanOutcome {
   const localId = candidate.localId;
-  requireRunLease(db, { bindingId: context.bindingId, direction: PUSH_DIRECTION, runId: context.runId });
-  const ledger = readItem(db, { bindingId: context.bindingId, direction: PUSH_DIRECTION, localId });
+  requireRunLease(db, { direction: PUSH_DIRECTION, runId: context.runId });
+  const ledger = readItem(db, { direction: PUSH_DIRECTION, localId });
   const externalId = ledger?.externalId ?? null;
   // see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - A 'pending' row with no id is the residue of a create nobody confirmed. Its
   // state is the ONLY record that a remote issue may exist, so nothing in this
@@ -239,10 +229,9 @@ export function planItem(db: StoreDb, context: PushContext, candidate: PushCandi
   // A 'pending' claim is still refused here (the residue guard above answers
   // first), so a crashed attempt's send right is never silently taken twice.
   const claim = claimItem(db, {
-    bindingId: context.bindingId,
     direction: PUSH_DIRECTION,
     localId,
-    operationId: createClaimId(context.bindingId, localId, hash),
+    operationId: createClaimId(localId, hash),
     ...(context.runId === undefined ? {} : { runId: context.runId }),
   });
   if (!claim.claimed) {
@@ -284,14 +273,14 @@ export function planItem(db: StoreDb, context: PushContext, candidate: PushCandi
  * become common.
  */
 export function recordResults(db: StoreDb, context: PushContext, results: readonly PushResult[]): PushOutcome[] {
-  requireRunLease(db, { bindingId: context.bindingId, direction: PUSH_DIRECTION, runId: context.runId });
+  requireRunLease(db, { direction: PUSH_DIRECTION, runId: context.runId });
   return results.map((result) => recordOne(db, context, result));
 }
 
 function recordOne(db: StoreDb, context: PushContext, result: PushResult): PushOutcome {
   const localId = typeof result.localId === "string" ? result.localId : "";
   try {
-    const ledger = readItem(db, { bindingId: context.bindingId, direction: PUSH_DIRECTION, localId });
+    const ledger = readItem(db, { direction: PUSH_DIRECTION, localId });
     if (ledger === null) {
       throw new SyncError(
         "sync.not-found",
@@ -308,7 +297,7 @@ function recordOne(db: StoreDb, context: PushContext, result: PushResult): PushO
     const { hash, kindLabel } = planOf(context, candidate, ledger);
     const entryRevision = ledger.revision;
     const opId = (step: string): string =>
-      "linear-push:" + context.bindingId + ":" + localId + ":" + step + ":" + hash + ":" + entryRevision;
+      "linear-push:" + REPOSITORY_BINDING_ID + ":" + localId + ":" + step + ":" + hash + ":" + entryRevision;
     const lease = context.runId === undefined ? {} : { runId: context.runId };
 
     // see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - A create cycle this run did not open is not this run's to record — neither a
@@ -359,7 +348,6 @@ function recordOne(db: StoreDb, context: PushContext, result: PushResult): PushO
       // this write may have applied becomes ownership a corrective update
       // replaces.
       markUnconfirmed(db, {
-        bindingId: context.bindingId,
         direction: PUSH_DIRECTION,
         localId,
         kindLabel,
@@ -395,7 +383,6 @@ function recordOne(db: StoreDb, context: PushContext, result: PushResult): PushO
     }
 
     markApplied(db, {
-      bindingId: context.bindingId,
       direction: PUSH_DIRECTION,
       localId,
       externalId,
@@ -430,7 +417,7 @@ function openedByThisRun(db: StoreDb, context: PushContext, ledger: SyncItem): b
   // pair is the whole evidence, so the cycle is taken as planned. The command
   // path always carries a lease, and that is where the reviewed adoption hole was.
   if (context.runId === undefined) return true;
-  const run = readRun(db, { bindingId: context.bindingId, direction: PUSH_DIRECTION });
+  const run = readRun(db, { direction: PUSH_DIRECTION });
   if (run === null || run.runId !== context.runId) return false;
   return !isOlderInstant(ledger.updatedAt, run.startedAt);
 }
@@ -446,28 +433,26 @@ function failed(
 ): PushOutcome {
   const message = "[" + code + "] " + cause;
   try {
-    const ledger = readItem(db, { bindingId: context.bindingId, direction: PUSH_DIRECTION, localId });
+    const ledger = readItem(db, { direction: PUSH_DIRECTION, localId });
     // see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - An item that never reached the ledger still gets a row here, so the
     // operator can SEE why it is not pushed; 'failed → pending' is a legal retry
     // edge, so the next run tries again once the cause is addressed.
     if (ledger === null && planRow) {
       openLedgerCycle(db, {
-        bindingId: context.bindingId,
         direction: PUSH_DIRECTION,
         localId,
-        operationId: "linear-push:" + context.bindingId + ":" + localId + ":plan:preflight",
+        operationId: "linear-push:" + REPOSITORY_BINDING_ID + ":" + localId + ":plan:preflight",
         ...(context.runId === undefined ? {} : { runId: context.runId }),
       });
     }
-    const current = ledger ?? readItem(db, { bindingId: context.bindingId, direction: PUSH_DIRECTION, localId });
+    const current = ledger ?? readItem(db, { direction: PUSH_DIRECTION, localId });
     if (current !== null) {
       // see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - 'markFailed' is the retry edge and is legal only from 'pending'.
       const retryable = current.itemState === "pending";
       const step = retryable ? "failed" : "refused";
       const operationId =
-        "linear-push:" + context.bindingId + ":" + localId + ":" + step + ":" + (hash ?? "preflight") + ":" + current.revision;
+        "linear-push:" + REPOSITORY_BINDING_ID + ":" + localId + ":" + step + ":" + (hash ?? "preflight") + ":" + current.revision;
       const input = {
-        bindingId: context.bindingId,
         direction: PUSH_DIRECTION,
         localId,
         operationId,
@@ -498,13 +483,12 @@ const RELEASE_REASON =
   "released by the operator after reconciliation found no remote issue carrying this item's correlation marker; the next plan may create";
 
 function releasePendingCreate(db: StoreDb, context: PushContext, localId: string): void {
-  const current = readItem(db, { bindingId: context.bindingId, direction: PUSH_DIRECTION, localId });
+  const current = readItem(db, { direction: PUSH_DIRECTION, localId });
   markFailed(db, {
-    bindingId: context.bindingId,
     direction: PUSH_DIRECTION,
     localId,
     error: RELEASE_REASON,
-    operationId: "linear-push:" + context.bindingId + ":" + localId + ":release:" + (current?.revision ?? 0),
+    operationId: "linear-push:" + REPOSITORY_BINDING_ID + ":" + localId + ":release:" + (current?.revision ?? 0),
     ...(context.runId === undefined ? {} : { runId: context.runId }),
   });
 }
@@ -515,9 +499,9 @@ function releasePendingCreate(db: StoreDb, context: PushContext, localId: string
  * write — and the command calls this before its own first write, so a bad
  * '--release' cannot land after an '--adopt' already did.
  */
-export function assertReleaseTargets(db: StoreDb, bindingId: string, release: ReadonlySet<string>): void {
+export function assertReleaseTargets(db: StoreDb, release: ReadonlySet<string>): void {
   for (const localId of release) {
-    const item = readItem(db, { bindingId, direction: PUSH_DIRECTION, localId });
+    const item = readItem(db, { direction: PUSH_DIRECTION, localId });
     if (item === null || item.itemState !== "pending" || item.externalId !== null) {
       throw new SyncError(
         "sync.illegal-transition",
@@ -561,12 +545,12 @@ export function reconcileWith(
   options: { release?: ReadonlySet<string> } = {},
 ): ReconcileReport {
   const release = options.release ?? new Set<string>();
-  assertReleaseTargets(db, context.bindingId, release);
+  assertReleaseTargets(db, release);
   const pending = db
     .prepare(
       "select local_id from issue_sync_state where binding_id = ? and direction = ? and item_state = 'pending' and external_id is null",
     )
-    .all(context.bindingId, PUSH_DIRECTION) as Array<{ local_id: string }>;
+    .all(REPOSITORY_BINDING_ID, PUSH_DIRECTION) as Array<{ local_id: string }>;
   const report: ReconcileReport = { adopted: [], unresolved: [] };
   if (pending.length === 0) return report;
 
@@ -612,11 +596,10 @@ export function reconcileWith(
     }
     const externalId = found[0]!;
     markApplied(db, {
-      bindingId: context.bindingId,
       direction: PUSH_DIRECTION,
       localId,
       externalId,
-      operationId: "linear-push:" + context.bindingId + ":" + localId + ":adopt:" + externalId,
+      operationId: "linear-push:" + REPOSITORY_BINDING_ID + ":" + localId + ":adopt:" + externalId,
       ...(context.runId === undefined ? {} : { runId: context.runId }),
     });
     report.adopted.push({ localId, externalId });
@@ -652,13 +635,12 @@ export function reconcileWith(
  */
 export function adoptItem(
   db: StoreDb,
-  bindingId: string,
   localId: string,
   reference: string,
   options: { force?: boolean; runId?: string } = {},
 ): SyncItem {
   const externalId = externalIdOf(reference);
-  const existing = readItem(db, { bindingId, direction: PUSH_DIRECTION, localId });
+  const existing = readItem(db, { direction: PUSH_DIRECTION, localId });
   const conflict = identityConflict(existing, localId, externalId);
   if (conflict !== null && options.force !== true) throw conflict;
   // see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - The row's revision is the generation this adoption is applied OVER, and it
@@ -671,11 +653,10 @@ export function adoptItem(
   const generation = existing?.revision ?? 0;
   if (existing === null || existing.itemState === "failed") {
     openLedgerCycle(db, {
-      bindingId,
       direction: PUSH_DIRECTION,
       localId,
       externalId,
-      operationId: "linear-push:" + bindingId + ":" + localId + ":adopt-plan:" + externalId + ":" + generation,
+      operationId: "linear-push:" + REPOSITORY_BINDING_ID + ":" + localId + ":adopt-plan:" + externalId + ":" + generation,
       ...(options.runId === undefined ? {} : { runId: options.runId }),
     });
   }
@@ -683,7 +664,6 @@ export function adoptItem(
   // ownership still describe this same remote issue.
   const keepProof = existing?.externalId === externalId;
   return markApplied(db, {
-    bindingId,
     direction: PUSH_DIRECTION,
     localId,
     externalId,
@@ -696,7 +676,7 @@ export function adoptItem(
     // Only a re-point needs the generation: going back to an issue this row held
     // earlier repeats every other fact of the adoption that first recorded it.
     operationId:
-      "linear-push:" + bindingId + ":" + localId + ":" + (keepProof ? "adopt-confirm" : "adopt-apply") + ":" + externalId +
+      "linear-push:" + REPOSITORY_BINDING_ID + ":" + localId + ":" + (keepProof ? "adopt-confirm" : "adopt-apply") + ":" + externalId +
       (keepProof ? "" : ":" + generation),
     ...(options.runId === undefined ? {} : { runId: options.runId }),
   });

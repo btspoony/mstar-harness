@@ -14,7 +14,7 @@
  *    difference is DRIFT: reported, never repaired (mstar does not write back).
  * 2. ... its `author` differs from this checkout's → FOREIGN: another
  *    operator's clone of the same repository pushed it. Reported, no write.
- * 3. ... `local` is unknown in this store, or belongs to another project → ORPHAN.
+ * 3. ... `local` is unknown in this store → ORPHAN.
  *    Reported, no write.
  * 4. no marker, a marker of the deleted format, or another repository's marker
  *    → UNMANAGED. Never adopted by title or description, and never written.
@@ -40,7 +40,7 @@ import {
   requestHash,
 } from "./push.js";
 import { priorityOfSeverity, severityOfPriority, labelOfKind } from "./field-mapping.js";
-import { ISSUE_KINDS, type IssueKind } from "../../../kernel/contracts.js";
+import { ISSUE_KINDS, REPOSITORY_BINDING_ID, type IssueKind } from "../../../kernel/contracts.js";
 import { decodeMarker } from "./marker.js";
 import type { ProviderItem, ProviderWritePayload } from "./provider.js";
 import { isNewerInstant, SyncError, markApplied, planItem as openLedgerCycle, readItem, type SyncItem } from "../issue-sync.js";
@@ -69,8 +69,6 @@ export type IngestReport = {
 
 /** Everything one ingest needs that is not the listing. */
 export type IngestContext = {
-  /** see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - `"linear:<project_id>"`, the ledger's binding key. */
-  bindingId: string;
   /** see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - This checkout's repository identity and git author. */
   identity: { repo: string; author: string };
   /** see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - The `.mstarc` mapping the pushed payload was built with. */
@@ -127,28 +125,14 @@ function labelsConverged(presentOwned: readonly string[], desired: string): bool
   return presentOwned.length === 1 && presentOwned[0] === desired;
 }
 
-/** see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - The store project a `"linear:<project_id>"` binding drives (`sync.invalid-input` otherwise). */
-function projectIdOf(bindingId: string): string {
-  const prefix = "linear:";
-  if (typeof bindingId !== "string" || !bindingId.startsWith(prefix) || bindingId.length === prefix.length) {
-    throw new SyncError("sync.invalid-input", `bindingId must be "${prefix}<project_id>"; ingest drives one Linear binding`);
-  }
-  return bindingId.slice(prefix.length);
-}
-
-/** see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - Does ANY issue in this store carry this id? Used only to word the orphan cause. */
-function localIssueExists(db: StoreDb, localId: string): boolean {
-  return db.prepare("select id from issues where id = ?").get(localId) !== undefined;
-}
-
 /**
  * The local row's kind — the one field that decides which remote label mstar
- * owns. `undefined` when this project has no such issue, which is the orphan
+ * owns. `undefined` when this store has no such issue, which is the orphan
  * case: no local row means no owned label, so no hash is compared at all.
  * see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md
  */
-function localKindInProject(db: StoreDb, projectId: string, localId: string): IssueKind | undefined {
-  const row = db.prepare("select kind from issues where id = ? and project_id = ?").get(localId, projectId) as
+function localKindOf(db: StoreDb, localId: string): IssueKind | undefined {
+  const row = db.prepare("select kind from issues where id = ?").get(localId) as
     | { kind?: unknown }
     | undefined;
   // The column's CHECK constraint keeps this enum-valid; the guard keeps a store
@@ -159,7 +143,7 @@ function localKindInProject(db: StoreDb, projectId: string, localId: string): Is
 }
 
 function associate(db: StoreDb, context: IngestContext, localId: string, record: ProviderItem): void {
-  const key = { bindingId: context.bindingId, direction: PUSH_DIRECTION, localId };
+  const key = { direction: PUSH_DIRECTION, localId };
   const ledger = readItem(db, key);
   if (
     ledger !== null &&
@@ -169,7 +153,7 @@ function associate(db: StoreDb, context: IngestContext, localId: string, record:
   ) {
     return;
   }
-  const step = "linear-ingest:" + context.bindingId + ":" + record.externalId + ":" + record.updatedAt;
+  const step = "linear-ingest:" + REPOSITORY_BINDING_ID + ":" + record.externalId + ":" + record.updatedAt;
   if (ledger === null) {
     openLedgerCycle(db, { ...key, externalId: record.externalId, operationId: step + ":plan" });
   }
@@ -221,22 +205,18 @@ export function ingestRecords(
       });
       continue;
     }
-    const projectId = projectIdOf(context.bindingId);
-    const localKind = localKindInProject(db, projectId, marker.localId);
+    const localKind = localKindOf(db, marker.localId);
     if (localKind === undefined) {
-      const elsewhere = localIssueExists(db, marker.localId);
       report.orphan.push({
         ...entry,
         localId: marker.localId,
-        cause: elsewhere
-          ? "names local issue " + JSON.stringify(marker.localId) + ", which belongs to a DIFFERENT project than the one this run mirrors (" +
-            JSON.stringify(projectId) + "); nothing was written. Run ingest for the project that owns it, or capture the issue here first"
-          : "names local issue " + JSON.stringify(marker.localId) + ", which this store does not hold; nothing was written. Capture that issue here, or close the remote one yourself if it is obsolete",
+        cause:
+          "names local issue " + JSON.stringify(marker.localId) + ", which this store does not hold; nothing was written. Capture that issue here, or close the remote one yourself if it is obsolete",
       });
       continue;
     }
     try {
-      const ledger = readItem(db, { bindingId: context.bindingId, direction: PUSH_DIRECTION, localId: marker.localId });
+      const ledger = readItem(db, { direction: PUSH_DIRECTION, localId: marker.localId });
       // see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - The identity conflict is decided BEFORE anything is written: associating
       // first and then reporting the mismatch would still have moved the row's
       // watermark to a revision the ledger refuses to own.

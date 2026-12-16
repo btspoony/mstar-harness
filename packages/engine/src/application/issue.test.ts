@@ -20,7 +20,6 @@ import {
   submission,
 } from "../remote-scope.fixture.js";
 import { moveAcrossAuthorities } from "./cross-authority-move.js";
-import { readExecutionState } from "../domains/workflow/execution-store.js";
 import { initializeStore, openStore, type StoreContext, type StoreDb } from "../kernel/store-db.js";
 import {
   assertIssueLinkedToPlanOn,
@@ -41,7 +40,8 @@ import {
   linkIssue,
   listIssues,
   linkIssueScoped,
-  moveIssue,
+  addMilestone,
+  assignIssueMilestone,
   triageIssue,
   type CaptureInput,
   type Disposition,
@@ -57,6 +57,7 @@ import {
   triageIssue as triageIssueFromIndex,
 } from "./issue.js";
 import { parseIssuePayload } from "../domains/issue/issue-payload-schema.js";
+import { collisionIdentityKey } from "../kernel/contracts.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-issue-test-"));
 const HOME = join(ROOT, "home");
@@ -152,7 +153,6 @@ function collaborationRevision(context: StoreContext): Promise<number> {
 
 function baseInput(overrides: Partial<CaptureInput> = {}): CaptureInput {
   return {
-    projectId: "proj-a",
     title: "Shared title",
     kind: "bug",
     severity: "high",
@@ -228,11 +228,16 @@ describe("collaboration issues", () => {
       execution.close();
     }
     expect(executionRevision).not.toBe(await collaborationRevision(context));
+    const milestone = await addMilestone(
+      context,
+      { name: "CAS milestone", effortSessions: null, ordinal: 0 },
+      { operationId: "cas-milestone", expectedStoreRevision: await collaborationRevision(context) },
+    );
     await expect(
-      moveIssue(
+      assignIssueMilestone(
         context,
         captured.issueId,
-        { projectId: "proj-b", reason: "wrong lane" },
+        { milestoneId: milestone.milestoneId, reason: "wrong lane" },
         {
           operationId: "cas-move",
           actor: "project-manager",
@@ -241,7 +246,7 @@ describe("collaboration issues", () => {
         },
       ),
     ).rejects.toMatchObject({ code: "milestone.revision-conflict" });
-    expect((await getIssue(context, captured.issueId)).projectId).toBe("proj-a");
+    expect((await getIssue(context, captured.issueId)).milestoneId).toBeNull();
   });
 
   test("an operation id another collaboration domain recorded refuses a reused payload", async () => {
@@ -250,8 +255,8 @@ describe("collaboration issues", () => {
     const at = "2026-11-21T00:00:00.000Z";
     await seedCollab(context, (db) => {
       db.prepare(
-        "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, revision, provider, identity_key, issue_ref)" +
-          " values ('I-000001', 'proj-a', 'Ledger row', 'bug', 'high', 'open', 'i', 'a', ?, ?, 1, 'local', 'ledger-row', 'mstar:issue:11111111-1111-4111-8111-111111111111')",
+        "insert into issues(id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, revision, provider, identity_key, issue_ref)" +
+          " values ('I-000001', 'Ledger row', 'bug', 'high', 'open', 'i', 'a', ?, ?, 1, 'local', 'ledger-row', 'mstar:issue:11111111-1111-4111-8111-111111111111')",
       ).run(at, at);
     });
     await seedCollab(context, (db) => {
@@ -304,6 +309,21 @@ describe("collaboration issues", () => {
       code: "collaboration.not-active",
     });
   });
+
+  test("issue reads and pages carry no project scope, and intra-repository move helpers are removed", async () => {
+    const context = ctx("issue-no-project-");
+    await activeIssueStore(context);
+    const created = await captureIssue(context, baseInput(), mut("no-project"));
+    const page = await listIssues(context, {});
+    expect("projectCount" in page).toBe(false);
+    expect(page.items[0]).not.toHaveProperty("projectId");
+    const detail = await getIssue(context, created.issueId);
+    expect(detail).not.toHaveProperty("projectId");
+    expect(detail).not.toHaveProperty("projectMoves");
+    const mod = await import("./issue-use-cases.js");
+    expect("moveIssueOn" in mod).toBe(false);
+    expect("moveIssueLocal" in mod).toBe(false);
+  });
 });
 
 /** Observation half of `baseInput`; a recurrence differs only in these fields. */
@@ -334,7 +354,7 @@ describe("capture identity", () => {
     expect(receipt.storeRevision).toBe(1);
     const detail = await getIssue(context, receipt.issueId);
     expect(detail.identityKey).toBe(
-      computeIdentityKey("proj-a", "qc/review.md", "missing-null-check", "null-guard-present"),
+      computeIdentityKey("qc/review.md", "missing-null-check", "null-guard-present"),
     );
     expect(detail.occurrences).toHaveLength(1);
     expect(detail.provenance).toHaveLength(1);
@@ -365,7 +385,6 @@ const context = { harnessDir: process.argv[2] };
 const occurrenceKey = process.argv[3];
 const operationId = process.argv[4];
 const input = {
-  projectId: "proj-a",
   title: "Shared title",
   kind: "bug",
   severity: "high",
@@ -414,7 +433,6 @@ const context = { harnessDir: process.argv[2] };
 const occurrenceKey = process.argv[3];
 const operationId = process.argv[4];
 const input = {
-  projectId: "proj-a",
   title: "Shared title",
   kind: "bug",
   severity: "high",
@@ -477,7 +495,7 @@ process.stdout.write(JSON.stringify(receipt));
     expect(failure).toMatchObject({ code: "issue.invalid-payload" });
     const paths = (failure as IssueError).details.errors as Array<{ path: string }>;
     for (const field of [
-      "projectId", "impact", "acceptance", "kind", "severity", "sourceIdentity", "rootCauseKey", "acceptanceKey",
+      "impact", "acceptance", "kind", "severity", "sourceIdentity", "rootCauseKey", "acceptanceKey",
       "occurrenceKey", "sourceKind", "location", "observedBehavior", "evidence", "discoveredAt",
     ]) {
       expect(paths).toContainEqual(expect.objectContaining({ path: field }));
@@ -561,6 +579,29 @@ describe("occurrence replay and recurrence", () => {
     expect(detail.occurrences).toHaveLength(2);
   });
 
+  test("capture dedups on the canonical key and append accepts a collision-key issue", async () => {
+    const context = ctx("collision-identity-");
+    await activeIssueStore(context);
+    const canonical = await captureIssue(context, baseInput(), mut("collision-capture-canonical"));
+    const collisionRef = "mstar:issue:cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const collisionKey = collisionIdentityKey(collisionRef, "qc/review.md", "missing-null-check", "null-guard-present");
+    await seedCollab(context, (db) => {
+      db.prepare(
+        "insert into issues(id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, revision, provider, identity_key, issue_ref)" +
+          " values ('I-000002', 'Collision sibling', 'bug', 'high', 'open', 'i', 'a', 'now', 'now', 1, 'local', ?, ?)",
+      ).run(collisionKey, collisionRef);
+    });
+    const recurrence = await captureIssue(context, baseInput({ occurrenceKey: "collision-recurrence" }), mut("collision-capture-recurrence"));
+    expect(recurrence).toMatchObject({ issueId: canonical.issueId, created: false });
+    const appended = await appendOccurrence(
+      context,
+      "I-000002",
+      occInput({ occurrenceKey: "collision-append" }),
+      mut("collision-append"),
+    );
+    expect(appended).toMatchObject({ issueId: "I-000002", revision: 2, created: false });
+  });
+
   test("a recurrence for a different root cause refuses without appending", async () => {
     const context = ctx("occurrence-identity-");
     await activeIssueStore(context);
@@ -574,7 +615,7 @@ describe("occurrence replay and recurrence", () => {
     const detail = await getIssue(context, created.issueId);
     expect(detail.occurrences).toHaveLength(1);
     expect(detail.revision).toBe(created.revision);
-    expect(detail.identityKey).toBe(computeIdentityKey("proj-a", "qc/review.md", "missing-null-check", "null-guard-present"));
+    expect(detail.identityKey).toBe(computeIdentityKey("qc/review.md", "missing-null-check", "null-guard-present"));
   });
 
   test("an imported row refuses a by-id occurrence", async () => {
@@ -708,22 +749,22 @@ describe("query order and literal search", () => {
     await seedCollab(context, (db) => {
       db
         .prepare(
-          "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, registered_at, created_at, updated_at, revision, identity_key, issue_ref) values (?, 'p', 'null-activity', 'bug', 'high', 'open', 'i', 'a', null, ?, ?, 1, 'k-null', 'mstar:issue:10000000-0000-4000-8000-000000000000')",
+          "insert into issues(id, title, kind, severity, disposition, impact, acceptance, registered_at, created_at, updated_at, revision, identity_key, issue_ref) values (?, 'null-activity', 'bug', 'high', 'open', 'i', 'a', null, ?, ?, 1, 'k-null', 'mstar:issue:10000000-0000-4000-8000-000000000000')",
         )
         .run("I-000010", now, now);
       db
         .prepare(
-          "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, registered_at, created_at, updated_at, revision, identity_key, issue_ref) values (?, 'p', 'older-high', 'bug', 'high', 'open', 'i', 'a', ?, ?, ?, 1, 'k-old', 'mstar:issue:11000000-0000-4000-8000-000000000000')",
+          "insert into issues(id, title, kind, severity, disposition, impact, acceptance, registered_at, created_at, updated_at, revision, identity_key, issue_ref) values (?, 'older-high', 'bug', 'high', 'open', 'i', 'a', ?, ?, ?, 1, 'k-old', 'mstar:issue:11000000-0000-4000-8000-000000000000')",
         )
         .run("I-000011", "2026-09-01T00:00:00.000Z", now, now);
       db
         .prepare(
-          "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, registered_at, created_at, updated_at, revision, identity_key, issue_ref) values (?, 'p', 'newer-medium', 'bug', 'medium', 'open', 'i', 'a', ?, ?, ?, 1, 'k-med', 'mstar:issue:12000000-0000-4000-8000-000000000000')",
+          "insert into issues(id, title, kind, severity, disposition, impact, acceptance, registered_at, created_at, updated_at, revision, identity_key, issue_ref) values (?, 'newer-medium', 'bug', 'medium', 'open', 'i', 'a', ?, ?, ?, 1, 'k-med', 'mstar:issue:12000000-0000-4000-8000-000000000000')",
         )
         .run("I-000012", "2026-09-18T00:00:00.000Z", now, now);
       db
         .prepare(
-          "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, registered_at, created_at, updated_at, revision, identity_key, issue_ref) values (?, 'p', 'critical-old', 'bug', 'critical', 'open', 'i', 'a', ?, ?, ?, 1, 'k-crit', 'mstar:issue:13000000-0000-4000-8000-000000000000')",
+          "insert into issues(id, title, kind, severity, disposition, impact, acceptance, registered_at, created_at, updated_at, revision, identity_key, issue_ref) values (?, 'critical-old', 'bug', 'critical', 'open', 'i', 'a', ?, ?, ?, 1, 'k-crit', 'mstar:issue:13000000-0000-4000-8000-000000000000')",
         )
         .run("I-000013", "2026-08-01T00:00:00.000Z", now, now);
     });
@@ -958,8 +999,6 @@ describe("issue dispositions, revisions, and relations", () => {
     const context = ctx("actor-only-active-");
     await initializeStore(context).then((handle) => handle.close());
     await activeIssueStore(context);
-    const activated = await readExecutionState(context);
-    expect(activated.data.workflows).toEqual([]);
     const store = await openStore(context, "read");
     try {
       expect(store.execution?.authorityState).toBe("active");
@@ -1589,13 +1628,12 @@ describe("remote issue reads", () => {
     expect(page.collaboration).toMatchObject({ source: "remote", completeness: "complete" });
 
     const shown = await showIssue(context, REMOTE_IDS.issueRef);
-    expect(shown).toMatchObject({ issueRef: REMOTE_IDS.issueRef, projectId: REMOTE_IDS.projectId });
-    const native = await showIssue(context, REMOTE_IDS.providerOnlyIssueId, REMOTE_IDS.projectId);
+    expect(shown).toMatchObject({ issueRef: REMOTE_IDS.issueRef });
+    const native = await showIssue(context, REMOTE_IDS.providerOnlyIssueId);
     expect(native).toMatchObject({ kind: "provider-only", issueRef: null, nativeStatus: "Done" });
 
     await expect(getIssue(context, REMOTE_IDS.providerOnlyIssueId)).rejects.toMatchObject({ code: "issue.scope-refused" });
-    await expect(showIssue(context, REMOTE_IDS.providerOnlyIssueId)).rejects.toMatchObject({ code: "issue.scope-refused" });
-    await expect(showIssue(context, "I-000001", REMOTE_IDS.projectId)).rejects.toMatchObject({ code: "issue.scope-refused" });
+    await expect(showIssue(context, "I-000001")).rejects.toMatchObject({ code: "issue.scope-refused" });
 
     await expect(
       closeIssue(
@@ -1730,20 +1768,8 @@ describe("cross-authority relations", () => {
     await initializeCollaborationStore(location);
     await writeCollaborationStage(location, ({ db }) => {
       db.prepare("update collaboration_meta set authority_state = 'active' where id = 1").run();
-      db.prepare(
-        "insert into projects(project_id, title, description, relative_path, lifecycle, revision, registered_at, updated_at, source_hash) " +
-          "values (?, ?, null, ?, 'active', 1, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', null)",
-      ).run(projectId, projectId, `projects/${projectId}`);
     });
-  }
-
-  async function registerLaneProject(context: StoreContext, projectId: string): Promise<void> {
-    await withCollaborationWrite(context, ({ db }) => {
-      db.prepare(
-        "insert into projects(project_id, title, description, relative_path, lifecycle, revision, registered_at, updated_at, source_hash) " +
-          "values (?, ?, null, ?, 'active', 1, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', null)",
-      ).run(projectId, projectId, `projects/${projectId}`);
-    });
+    void projectId;
   }
 
   test("an unresolved relation reads toIssue null with the target's reference, and a local one is unchanged", async () => {
@@ -1780,10 +1806,10 @@ describe("cross-authority relations", () => {
     await seedCollab(context, (db) => {
       db.prepare(
         "insert into issue_moves(operation_id, role, request_hash, issue_ref, source_issue_id, destination_issue_id, " +
-          "source_authority, destination_authority, destination_project, actor, reason, phase, payload_json, payload_digest, " +
-          "staged_counts, source_store_id, source_epoch, created_at, updated_at) " +
-          "values ('move-refusal', 'source', 'hash', ?, ?, 'I-000001', ?, 'github.com/acme/elsewhere', 'p-dest', " +
-          "'project-manager', 'moved on', 'switched', '{}', 'digest', '{}', 'store-one', 1, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z')",
+          "source_authority, destination_authority, actor, reason, phase, payload_json, payload_digest, " +
+          "staged_counts, source_store_id, source_epoch, created_at, updated_at, route) " +
+          "values ('move-refusal', 'source', 'hash', ?, ?, 'I-000001', ?, 'github.com/acme/elsewhere', " +
+          "'project-manager', 'moved on', 'switched', '{}', 'digest', '{}', 'store-one', 1, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'local-remote')",
       ).run(aRef, a.issueId, repoKey);
     });
 
@@ -1884,7 +1910,6 @@ describe("cross-authority relations", () => {
     }
     await initializeStore(boundContext).then((handle) => handle.close());
     activate(boundContext);
-    await registerLaneProject(context, "proj-a");
     await moveAcrossAuthorities(boundContext, {
       operationId: "move-back",
       actor: "project-manager",

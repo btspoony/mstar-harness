@@ -943,7 +943,6 @@ export type IssueErrorCode =
   | "issue.invalid-payload"
   | "milestone.schema-outdated"
   | "issue.schema-outdated"
-  | "milestone.project-mismatch"
   | "milestone.invalid-input"
   | "milestone.not-found"
   | "milestone.revision-conflict"
@@ -1110,7 +1109,6 @@ export type MutationContext = {
 };
 
 export type CaptureInput = {
-  projectId: string;
   title: string;
   kind: IssueKind;
   severity: Severity;
@@ -1141,7 +1139,6 @@ export type OccurrenceInput = {
 };
 
 export type MilestoneAssignment = {
-  projectId: string;
   milestoneId: string | null;
   reason: string;
 };
@@ -1191,9 +1188,6 @@ export type IssueReceipt = {
   revision: number;
   storeRevision: number;
   created: boolean;
-  fromProject?: string;
-  toProject?: string;
-  clearedMilestoneId?: string | null;
 };
 
 export type IssueFilter = {
@@ -1287,15 +1281,6 @@ export type IssueProvenance = {
   importedAt: string | null;
 };
 
-export type IssueProjectMove = {
-  fromProject: string;
-  toProject: string;
-  actor: string;
-  reason: string;
-  occurredAt: string;
-  issueRevision: number;
-};
-
 export type IssueDetail = {
   id: string;
   title: string,
@@ -1320,7 +1305,6 @@ export type IssueDetail = {
   transitions: IssueTransition[];
   relations: IssueRelation[];
   provenance: IssueProvenance[];
-  projectMoves: IssueProjectMove[];
   issueRef?: string;
   nativeTitle?: string;
   nativeStatus?: string;
@@ -1358,7 +1342,6 @@ export function payloadForms(spec: IssuePayloadSpec): readonly PayloadForm[] {
 
 export const ISSUE_PAYLOAD_SCHEMAS = {
   CaptureInput: {
-    projectId: { required: true, type: "string", description: "Project identifier", nonblankWhenPresent: true },
     title: { required: true, type: "string", description: "Finding title", nonblankWhenPresent: true },
     kind: { required: true, type: "string", description: "Issue kind", values: ISSUE_KINDS },
     severity: { required: true, type: "string", description: "Severity", values: ISSUE_SEVERITIES },
@@ -1436,7 +1419,6 @@ export const ISSUE_PAYLOAD_SCHEMAS = {
     reason: { required: true, type: "string", description: "Reason for moving the issue; nonblank", nonblankWhenPresent: true },
   },
   MilestoneAssignment: {
-    projectId: { required: true, type: "string", description: "Project that holds the issue", nonblankWhenPresent: true },
     milestoneId: { required: true, type: "string | null", description: "Milestone to assign, or null to clear", nullable: true, nonblankWhenPresent: true },
     reason: { required: true, type: "string", description: "Reason for the assignment or clearing", nonblankWhenPresent: true },
   },
@@ -1587,7 +1569,7 @@ function valueAt(root: unknown, path: readonly (string | number)[]): unknown {
   return current;
 }
 
-const SIMPLE_OP_NAMES = ["add", "occurrence", "triage", "reopen", "move", "link", "assign-milestone"] as const;
+const SIMPLE_OP_NAMES = ["add", "occurrence", "triage", "reopen", "link", "assign-milestone"] as const;
 
 function fewestBranch(branches: readonly (readonly z.core.$ZodIssue[])[]): readonly z.core.$ZodIssue[] {
   return branches.reduce((best, branch) => (branch.length < best.length ? branch : best), branches[0] ?? []);
@@ -1774,7 +1756,6 @@ export const ISSUE_BATCH_OPS = [
   "triage",
   "close",
   "reopen",
-  "move",
   "link",
   "assign-milestone",
 ] as const;
@@ -1786,12 +1767,10 @@ export type IssueBatchOperation =
   | { op: "triage"; id: string; triage: IssueTriage; expect: number }
   | { op: "close"; id: string; disposition: TerminalDisposition; evidence: ClosureEvidence; expect: number }
   | { op: "reopen"; id: string; reason: string; expect: number }
-  | { op: "move"; id: string; projectId: string; reason: string; expect: number }
   | { op: "link"; id: string; link: IssueLink; expect: number }
   | {
       op: "assign-milestone";
       id: string;
-      projectId: string;
       milestoneId: string | null;
       reason: string;
       expect: number;
@@ -1804,7 +1783,7 @@ const batchIdSchema = z.string().min(1);
 const expectStoreSchema = revisionSchema
   .optional()
   .describe(
-    "The collaboration store revision the batch was planned against. Required when the manifest contains a move or assign-milestone operation, and CAS-checked whenever supplied.",
+    "The collaboration store revision the batch was planned against. Required when the manifest contains an assign-milestone operation, and CAS-checked whenever supplied.",
   );
 
 const addOperation = z.object({ op: z.literal("add"), capture: issuePayloadSchema("CaptureInput") });
@@ -1822,11 +1801,6 @@ const triageOperation = z.object({
 });
 const reopenOperation = issuePayloadSchema("IssueReopen").extend({
   op: z.literal("reopen"),
-  id: batchIdSchema,
-  expect: revisionSchema,
-});
-const moveOperation = issuePayloadSchema("IssueMove").extend({
-  op: z.literal("move"),
   id: batchIdSchema,
   expect: revisionSchema,
 });
@@ -1855,7 +1829,6 @@ const operationSchemas = [
   occurrenceOperation,
   triageOperation,
   reopenOperation,
-  moveOperation,
   linkOperation,
   assignMilestoneOperation,
   ...closeOperations,
@@ -1871,13 +1844,13 @@ export const ISSUE_BATCH_SCHEMA = z
   .superRefine((manifest, ctx) => {
     if (manifest.expectStore !== undefined) return;
     const requiresStore = (manifest.operations as Array<{ op: string }>).some(
-      (operation) => operation.op === "move" || operation.op === "assign-milestone",
+      (operation) => operation.op === "assign-milestone",
     );
     if (requiresStore) {
       ctx.addIssue({
         code: "custom",
         path: ["expectStore"],
-        message: "expectStore is required when the manifest moves an issue or assigns a milestone",
+        message: "expectStore is required when the manifest assigns a milestone",
       });
     }
   });
@@ -1912,7 +1885,7 @@ export const ISSUE_BATCH_JSON_SCHEMA: Record<string, unknown> = {
             contains: {
               type: "object",
               required: ["op"],
-              properties: { op: { enum: ["move", "assign-milestone"] } },
+              properties: { op: { enum: ["assign-milestone"] } },
             },
           },
         },
@@ -2679,10 +2652,10 @@ export type ProjectMilestoneDTO = {
   otherRetiredIssues: number;
 };
 
-export type MilestoneAdd = { projectId: string; name: string; effortSessions: number | null; ordinal: number };
+export type MilestoneAdd = { name: string; effortSessions: number | null; ordinal: number };
 export type MilestonePatch = { name?: string; effortSessions?: number | null; ordinal?: number; status?: ProjectMilestoneStatus };
 export type MilestoneMutation = { operationId: string; expectedStoreRevision: number };
-export type MilestoneReceipt = { projectId: string; milestoneId: string; revision: number; storeRevision: number; changed: boolean };
+export type MilestoneReceipt = { milestoneId: string; revision: number; storeRevision: number; changed: boolean };
 export type MilestoneIssueDTO = { id: string; title: string; acceptance: string; disposition: Disposition; revision: number };
 export type MilestoneRead = {
   milestones: ProjectMilestoneDTO[],
@@ -2695,10 +2668,10 @@ export type MilestoneErrorCode =
   | "milestone.schema-outdated"
   | "store.not-active"
   | "store.corrupt"
-  | "milestone.project-not-found"
   | "milestone.not-found"
-  | "milestone.project-mismatch"
   | "milestone.invalid-input"
+  | "milestone.ordinal-conflict"
+  | "milestone.name-conflict"
   | "milestone.revision-conflict"
   | "milestone.operation-conflict"
   | "store.operation-conflict"
@@ -2750,12 +2723,11 @@ export type RemoteMigrationManifest = Readonly<{
 
 export type CoordinationRole = "coordinator";
 export type CoordinationSeat = { role: CoordinationRole; sessionId: string };
-export type ResidualInput = Omit<CaptureInput, "projectId">;
 
 export type PlanCoordinationOperation =
   | { kind: "prepare"; config?: PlanPrepareConfig }
   | { kind: "progress"; progress: PlanProgress }
-  | { kind: "residual-add"; entries: ResidualInput[] }
+  | { kind: "residual-add"; entries: CaptureInput[] }
   | { kind: "residual-close"; issueId: string; disposition: TerminalDisposition; evidence: ClosureEvidence; expectedIssueRevision: number }
   | { kind: "complete"; evidence: CompletionEvidence; delivery?: DeliveryResultInput; evidence_file?: string };
 
