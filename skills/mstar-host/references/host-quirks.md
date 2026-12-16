@@ -70,11 +70,11 @@ Per-host runtime traps, payloads, hooks, and delivery limits not inferable from 
 
 ## Run origin, elapsed and resume (disclosure)
 
-Hosted-subagent adapters inject no `MSTAR_RUN_ORIGIN`, measure no elapsed/remaining and declare unsupported; plan resume stays lead-side CLI, host session resume is separate, and `unverified` means no observed host fact.
+Hosted-subagent adapters inject no `MSTAR_RUN_ORIGIN` and measure no elapsed; each row states its remaining support — `omp` alone wires `MSTAR_RUN_CAPACITY` from `getContextUsage()`, the rest declare unsupported. Plan resume stays lead-side CLI, host session resume is separate, and `unverified` means no observed host fact.
 
 | Entry | `MSTAR_RUN_ORIGIN` forwarding | elapsed | remaining | plan resume | host session resume |
 |---|---|---|---|---|---|
-| CLI child (`mstar sdd exec`) | inherited from the lead's env; missing/invalid refused before spawn with a named code (`process.ts:92-94`) | from inherited origin + own clock (`readRunOrigin`) | `unsupported` | lead CLI `mstar sdd resume` (unsupported conditions → `mstar-harness-core/references/run-outcome.md`) | N/A (CLI child) |
+| CLI child (`mstar sdd exec`) | inherited from the lead's env; missing/invalid refused before spawn with a named code (`process.ts:92-94`) | from inherited origin + own clock (`readRunOrigin`) | host-published `MSTAR_RUN_CAPACITY` read and reported; `unsupported` only when absent/unmeasured | lead CLI `mstar sdd resume` (unsupported conditions → `mstar-harness-core/references/run-outcome.md`) | N/A (CLI child) |
 | `stepcode` | not wired — declare unsupported | not wired — declare unsupported | not wired — declare unsupported | lead CLI `mstar sdd resume` (unsupported conditions → `mstar-harness-core/references/run-outcome.md`) | unverified |
 | `qoder` | not wired — declare unsupported | not wired — declare unsupported | not wired — declare unsupported | lead CLI `mstar sdd resume` (unsupported conditions → `mstar-harness-core/references/run-outcome.md`) | unverified |
 | `devin` | not wired — declare unsupported | not wired — declare unsupported | not wired — declare unsupported | lead CLI `mstar sdd resume` (unsupported conditions → `mstar-harness-core/references/run-outcome.md`) | unverified |
