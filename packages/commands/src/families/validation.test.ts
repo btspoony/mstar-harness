@@ -753,6 +753,22 @@ describe("lint --type report --plan", () => {
     expect(result.exitCode).toBe(0);
   });
 
+  test.each([
+    ["surface", "verification_surface: visual\n", "verification_surface: visal\n"],
+    ["cadence", "verification_cadence: final\n", "verification_cadence: finla\n"],
+  ])("a misspelled %s declaration cannot drop Scenario validation", async (_label, good, bad) => {
+    const plan = `${HEADER}goal_contract_revision: r1\nverification_surface: visual\nverification_cadence: final\nverification_confirmation: owner-confirmed\nprototype_revision: p1\nprototype_confirmation: owner-confirmed\n---\n`.replace(good, bad);
+    const result = await withTree(
+      {
+        "task-1-report.md": REPORT.replace("Contract result: match\n", ""),
+        "plan.md": plan,
+      },
+      (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
+    );
+    expect(result.status).toBe("refused");
+    expect(JSON.stringify(result.details)).toContain("lint.sdd-evidence.scenario-contract-result");
+  });
+
   test("--plan under another type is a usage error naming --type report", async () => {
     const result = await withTree(
       { "task-1-report.md": REPORT, "plan.md": `${HEADER}goal_contract_revision: r1\n---\n` },

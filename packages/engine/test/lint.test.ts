@@ -2903,6 +2903,31 @@ describe("planQualityBar verification cadence", () => {
     expect(result.violations[0]!.message).toContain("## Verification Checkpoints");
   });
 
+  const TEMPLATE = readFileSync(join(import.meta.dir, "../../../skills/mstar-artifacts/templates/plan.main.md"), "utf8");
+  function templateSection(name: string): string {
+    const start = TEMPLATE.indexOf(`## ${name}\n`);
+    const next = TEMPLATE.indexOf("\n## ", start + 1);
+    return TEMPLATE.slice(start, next === -1 ? undefined : next);
+  }
+
+  test("the unfilled plan-template cadence sections do not satisfy validation", () => {
+    const sync = planQualityBar(cadencePlan("behavioral", "sync-checkpoint", `${templateSection("Verification Checkpoints")}\n`));
+    expect(sync.violations.map((v) => v.code)).toEqual(["lint.plan.verification.section"]);
+    expect(sync.violations[0]!.message).toContain("no Verification Checkpoint record");
+
+    const async = planQualityBar(cadencePlan("behavioral", "async-sidecar", `${templateSection("Async Verification")}\n`));
+    expect(async.violations.map((v) => v.code)).toEqual(Array.from({ length: 5 }, () => "lint.plan.verification.field"));
+    expect(async.violations.map((v) => v.message).join(" ")).toContain("base_sha");
+  });
+
+  test("empty or placeholder async-sidecar field values refuse", () => {
+    const body = ASYNC_SECTION.replace("- base_sha: base-sha-1", "- base_sha: ").replace("- bootstrap: bun run build", "- bootstrap: <value>");
+    const result = planQualityBar(cadencePlan("behavioral", "async-sidecar", body));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.verification.field", "lint.plan.verification.field"]);
+    expect(result.violations.map((v) => v.message).join(" ")).toContain("base_sha");
+    expect(result.violations.map((v) => v.message).join(" ")).toContain("bootstrap");
+  });
+
   test("sync-checkpoint with a filled ## Verification Checkpoints admits", () => {
     const result = planQualityBar(cadencePlan("behavioral", "sync-checkpoint", "## Verification Checkpoints\n\n- CP1: slice boundary and probe.\n"));
     expect(result.violations).toEqual([]);

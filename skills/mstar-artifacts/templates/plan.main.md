@@ -5,10 +5,10 @@ execution: sdd
 working_branch: <branch that carries this plan's work>
 main_worktree_branch: <recorded residency of the primary checkout (main worktree) — PM observes and records before the lifecycle writes, then passes it unchanged in writable Assignments; never invented at check time, and never `branch.base` (that is a creation/merge anchor, not a residency fact)>
 delivery_kind: development
-verification_surface: <visual | behavioral | none — owner-confirmed in Prepare; visual or behavioral for a frontend deliverable, none otherwise>
-verification_cadence: <final | sync-checkpoint | async-sidecar | external-e2e — final for normal delivery; sync-checkpoint or async-sidecar only with its declared cadence section; external-e2e only in a separately authorized mstar-e2e workflow>
+verification_surface: <visual | behavioral | none — owner-confirmed in Prepare; choose by evidence obligation: visual for user-visible capture, behavioral for deterministic command/state probes or tests, none only when neither is owed>
+verification_cadence: <final | sync-checkpoint | async-sidecar — final for normal delivery; sync-checkpoint or async-sidecar only with its declared cadence section; external-e2e only in a separately authorized mstar-e2e workflow, never a development plan>
 verification_confirmation: <owner-confirmed — required for visual and behavioral; omit for none>
-prototype_revision: <confirmed prototype baseline revision — required for visual and behavioral and for any plan whose criteria judge a screenshot/video; omit otherwise>
+prototype_revision: <confirmed prototype baseline revision — required for visual and whenever criteria judge a screenshot/video; optional for behavioral/none unless declared; any declared revision requires prototype_confirmation>
 prototype_confirmation: <owner-confirmed — the owner confirmed prototype_revision; declared exactly when prototype_revision is>
 goal_contract_revision: <revision id of this plan's Goal Contract — advances only when a confirmed part changes>
 goal_contract_confirmed_revision: <revision id the owner confirmed — must equal goal_contract_revision to lock>
@@ -48,11 +48,11 @@ status: Todo
 
 ## Verification Checkpoints
 
-[Omit unless `verification_cadence: sync-checkpoint`. Each Verification Checkpoint names its slice boundary (`delivery.head_ref` for inter-plan), first-tested `G<N>` items and Assumptions, one discriminating development-layer probe with expected and disproving observation, gated dependents, In-slice claims and Deferred-to-later-CP exclusions. Contract → `mstar-verification/references/shared/evidence-contract.md` § Verification checkpoints.]
+<!-- Omit unless `verification_cadence: sync-checkpoint`. Replace this comment with one `- CP<N>: <record>` list item per Verification Checkpoint naming its slice boundary (`delivery.head_ref` for inter-plan), first-tested `G<N>` items and Assumptions, one discriminating development-layer probe with expected and disproving observation, gated dependents, In-slice claims and Deferred-to-later-CP exclusions. Contract → `mstar-verification/references/shared/evidence-contract.md` § Verification checkpoints. -->
 
 ## Async Verification
 
-[Omit unless `verification_cadence: async-sidecar`. Declare `base_sha` (immutable anchor `branch.base` / `delivery.base_sha`), deterministic local `bootstrap` and `probe`, paired `scenarios` and `redaction`; `visual` requires an ephemeral port, isolated temp state dir and real local visuals, `behavioral` a deterministic command/state probe. Contract → `mstar-verification/references/shared/async-sidecar.md` § Async Verification.]
+<!-- Omit unless `verification_cadence: async-sidecar`. Replace this comment with one `key: value` line per required field (concrete non-blank value): `base_sha` (immutable anchor `branch.base` / `delivery.base_sha`), `bootstrap`, `probe`, `scenarios`, `redaction`; `visual` requires an ephemeral port, isolated temp state dir and real local visuals, `behavioral` a deterministic command/state probe. Contract → `mstar-verification/references/shared/async-sidecar.md` § Async Verification. -->
 
 ## Global Constraints
 
@@ -154,7 +154,7 @@ The plan's final task captures on the accepted source head and owes local record
 3. **Type consistency:** names match across tasks
 4. **Capacity (task shape / session fit):** every task closes its declared Files and verification gates in one implementer round — effort band declared, split point named, budget pressure never shortens verification (`mstar-artifacts/references/plan-quality-bar.md` item 7)
 5. **Compile clusters:** tasks sharing a compile cluster are not split into different publication layers, and an undeclared cluster leaves layer shape to the build probe (`mstar-iteration/references/pr-stack.md`「Sizing」)
-6. **Verification declaration:** every plan carries `verification_surface` and `verification_cadence`; a frontend plan carries owner-confirmed `visual` or `behavioral` and, for `visual` + `final`, its final capture task; other plans declare `none` (`mstar-phase-gates/references/verification.md`)
+6. **Verification declaration:** every plan carries `verification_surface` and `verification_cadence` selected by evidence obligation; `visual` carries owner-confirmed surface and, for `visual` + `final`, its final capture task and confirmed prototype; `behavioral` needs no prototype baseline; a plan with no visual/behavioral obligation declares `none` with `final` (`mstar-phase-gates/references/verification.md`)
 
 ## SDD runtime (ephemeral)
 

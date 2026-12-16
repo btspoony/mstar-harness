@@ -363,8 +363,8 @@ function goalContractSectionViolations(
 const ASYNC_VERIFICATION_FIELDS = ["base_sha", "bootstrap", "probe", "scenarios", "redaction"] as const;
 
 /** see skills/mstar-phase-gates/references/verification.md - A cadence section must carry its required fields.
- * The section ends at the next level-1/2 heading; fenced or commented examples are already masked out. */
-function level2Section(visible: readonly string[], name: string): string | null {
+ * The section ends at the next level-1/2 heading; fenced, commented and guidance lines are already masked out. */
+function level2Section(visible: readonly string[], name: string): string[] | null {
   const start = visible.findIndex((text) => {
     const heading = atxHeading(text);
     return heading !== null && heading.level === 2 && heading.name === name;
@@ -377,7 +377,7 @@ function level2Section(visible: readonly string[], name: string): string | null 
     const text = visible[index]!.trim();
     if (text !== "") lines.push(text);
   }
-  return lines.join("\n");
+  return lines;
 }
 
 /** see skills/mstar-phase-gates/references/verification.md - Validate the declared cadence content in the plan body:
@@ -405,13 +405,13 @@ function verificationCadenceViolations(visible: readonly string[], frontmatter: 
         ),
       ];
     }
-    if (section === "") {
+    if (!section.some((line) => /^\s*(?:[-*+]|\d+[.)])\s+\S/.test(line))) {
       return [
         violation(
           "high",
           "lint.plan.verification.section",
-          "## Verification Checkpoints is empty \u2014 declare at least one Verification Checkpoint or set verification_cadence: final",
-          "fill the ## Verification Checkpoints section with the declared Verification Checkpoint(s)",
+          "## Verification Checkpoints has no Verification Checkpoint record \u2014 declare at least one `- CP<N>: ...` list item or set verification_cadence: final",
+          "replace the section guidance with one `- CP<N>: <record>` list item per Verification Checkpoint",
         ),
       ];
     }
@@ -429,15 +429,24 @@ function verificationCadenceViolations(visible: readonly string[], frontmatter: 
         ),
       ];
     }
-    const missing = ASYNC_VERIFICATION_FIELDS.filter((field) => !new RegExp(`\\b${field}\\b`).test(section));
-    return missing.map((field) =>
-      violation(
-        "high",
-        "lint.plan.verification.field",
-        `## Async Verification is missing required field "${field}" \u2014 async-sidecar must declare ${ASYNC_VERIFICATION_FIELDS.join(", ")}`,
-        `add "${field}" under ## Async Verification (see mstar-phase-gates/references/verification.md \u00a7 async-sidecar)`,
-      ),
-    );
+    return ASYNC_VERIFICATION_FIELDS.flatMap((field) => {
+      const declaration = new RegExp(`^\\s*(?:[-*+]\\s+)?(?:\\*\\*)?${field}(?:\\*\\*)?\\s*:\\s*(.*)$`);
+      const declared = section.some((line) => {
+        const match = declaration.exec(line);
+        if (match === null) return false;
+        const value = match[1]!.trim();
+        return value !== "" && !/^<.*>$|^\[.*\]$/.test(value);
+      });
+      if (declared) return [];
+      return [
+        violation(
+          "high",
+          "lint.plan.verification.field",
+          `## Async Verification is missing or has an empty required field "${field}" \u2014 async-sidecar must declare ${ASYNC_VERIFICATION_FIELDS.join(", ")}`,
+          `add "${field}: <concrete value>" on its own line under ## Async Verification (see mstar-phase-gates/references/verification.md \u00a7 async-sidecar)`,
+        ),
+      ];
+    });
   }
   return [];
 }

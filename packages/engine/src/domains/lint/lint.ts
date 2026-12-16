@@ -1120,10 +1120,17 @@ function maskHtmlComments(lines: readonly string[]): string[] {
  * see docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md
  */
 function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidenceBaselines): ValidationResult[] {
-  // see docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md - Only an explicit nonvisual surface or a
-  // nonfinal cadence skips the record check; an absent value keeps it, so an invalid declaration cannot drop validation.
-  if (baselines?.verificationSurface !== undefined && baselines.verificationSurface !== "" && baselines.verificationSurface !== "visual") return [];
-  if (baselines?.verificationCadence !== undefined && baselines.verificationCadence !== "" && baselines.verificationCadence !== "final") return [];
+  // see docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md - Only an explicit valid nonvisual surface or
+  // valid nonfinal cadence skips the final-record check; an absent or unknown value keeps the structural check, so a
+  // misspelled declaration cannot drop validation.
+  if (baselines !== undefined) {
+    const surface = baselines.verificationSurface ?? "";
+    const cadence = baselines.verificationCadence ?? "";
+    const knownSurface = surface === "" || surface === "visual" || surface === "behavioral" || surface === "none";
+    const knownCadence = cadence === "" || cadence === "final" || cadence === "sync-checkpoint" || cadence === "async-sidecar" || cadence === "external-e2e";
+    if (knownSurface && surface !== "" && surface !== "visual") return [];
+    if (knownCadence && cadence !== "" && cadence !== "final") return [];
+  }
   const violations: ValidationResult[] = [];
   type Block = { name: string; fields: Map<string, string[]> };
   const blocks: Block[] = [];
