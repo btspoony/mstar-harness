@@ -21,7 +21,7 @@ Choose exactly one method from the assigned action. Both methods use `references
 | Run a declared high-risk Goal Checkpoint pulse | `references/shared/evidence-contract.md` § Goal checkpoints | Independent judgment of only the In-slice claims, any counterexample and the smallest missing gap |
 | Capture or judge async shadow sidecar evidence | `references/shared/async-sidecar.md` and the selected Execution or Evaluation practice | Paired sanitized Base vs CP-k observation or the four-input blind diff return |
 
-A verifier uses evaluation only. Ordinary unit tests stay in their owning test workflow. `unit-lint` and `N/A` plans owe no capture. Real-environment authorization stays in `mstar-e2e`; plan capture and publication gates stay in `mstar-phase-gates`.
+A verifier uses evaluation only. Ordinary unit tests stay in their owning test workflow. `ui_verification_mode: unit-lint` and `N/A` owe no local visual capture; a development plan declaring `## Evidence Surface` other than `N/A` still owes its declared async sidecar capture. Real-environment authorization stays in `mstar-e2e`; plan capture and publication gates stay in `mstar-phase-gates`.
 
 ## Workflow
 
