@@ -573,6 +573,7 @@ const READS: readonly string[] = [
   "store.collaboration.remote.outbox-show",
   "sdd.check-context",
   "audit.scan",
+  "audit.validate",
   "dispatch.validate",
   "worktree.verify",
   "worktree.qc-alignment",

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { REVIEW_RUN_LEVELS, resolveReviewDir } from "@mstar-harness/engine/kernel";
+import { pageAuditValidate, REVIEW_RUN_LEVELS, resolveReviewDir, validateAuditDoc } from "@mstar-harness/engine/kernel";
 import { AUDIT_CATEGORIES, AUDIT_CONFIDENCES, AUDIT_EFFORTS, AUDIT_PRIORITIES, AUDIT_RISKS, scanSecrets, scaffoldAuditReport, supplyChainChecks } from "@mstar-harness/engine/review-qc";
 import type { AuditFinding } from "@mstar-harness/engine/review-qc";
 import { SddScriptError } from "@mstar-harness/engine/workflow";
@@ -10,7 +10,7 @@ import { refusalEnvelope } from "../envelope.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { launchDirectoryRefusal } from "./launch-workspace.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
-import { idFor, type Input, type Verb } from "./audit.js";
+import { idFor, type Input, type ValidateInput, type Verb } from "./audit.js";
 
 /**
  * see skills/mstar-audit/SKILL.md
@@ -125,6 +125,58 @@ function parseFindings(text: string): { findings: AuditFinding[]; needsVerificat
     ...(parsedHardening !== undefined ? { hardeningChecked: parsedHardening } : {}),
   };
 }
+export async function executeAuditValidate(
+  input: ValidateInput,
+  context: InvocationContext,
+  commandId: string = "audit.validate",
+): Promise<CommandEnvelope> {
+  const id = commandId;
+  const unnamedReport = launchDirectoryRefusal(id, context, {
+    fields: [{ field: "report", subject: "the report file", value: input.report }],
+  });
+  if (unnamedReport !== undefined) return unnamedReport;
+  const abs = resolvePath(context.cwd, input.report);
+  if (!existsSync(abs)) {
+    return refusalEnvelope({
+      command: id,
+      status: "refused",
+      code: "audit.validate.report-missing",
+      exitCode: 1,
+      message: `report file not found: ${abs}`,
+      recovery: "Confirm report_path is an absolute path to an existing review report; resolve {REVIEW_DIR} with `mstar harness paths`.",
+    });
+  }
+  let text: string;
+  try {
+    text = readFileSync(abs, "utf8");
+  } catch (error) {
+    const reason = (error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : "read failed");
+    return refusalEnvelope({
+      command: id,
+      status: "refused",
+      code: "audit.validate.report-unreadable",
+      exitCode: 1,
+      message: `report file unreadable (${reason}): ${abs}`,
+      recovery: "Confirm report_path names a readable regular file, not a directory or permission-denied path; resolve {REVIEW_DIR} with `mstar harness paths`.",
+    });
+  }
+  const result = validateAuditDoc(text, abs);
+  const paged = pageAuditValidate(result, {
+    ...(input.list !== undefined ? { list: input.list } : {}),
+    ...(input.offset !== undefined ? { offset: input.offset } : {}),
+  });
+  if (result.ok) return ok(id, paged);
+  return refusalEnvelope({
+    command: id,
+    status: "refused",
+    code: "audit.validate.secrets-found",
+    exitCode: 1,
+    message: `${paged.counts.secrets} credential finding(s) in ${abs} \u2014 mstar-audit Hard Rule 4`,
+    details: { ...paged },
+    recovery: "redact the value; reference the file:line and credential type only, then rerun mstar audit validate <report>",
+  });
+}
+
 export async function executeAudit(verb: Verb, input: Input, context: InvocationContext, commandId: string = idFor(verb)): Promise<CommandEnvelope> {
   const id = commandId;
   try {

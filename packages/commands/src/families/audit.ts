@@ -122,6 +122,46 @@ function makeScanDefinition(): CommandDefinition<ScanInput, unknown> {
   };
 }
 
+const validateInputSchema = z.object({
+  report: z.string().min(1),
+  list: z.enum(["violations", "secrets"]).optional(),
+  offset: z.number().int().min(0).optional(),
+}).strict();
+export type ValidateInput = z.infer<typeof validateInputSchema>;
+
+function makeValidateDefinition(): CommandDefinition<ValidateInput, unknown> {
+  const id = "audit.validate";
+  const input = validateInputSchema;
+  return {
+    id,
+    cli: {
+      path: ["audit", "validate"], aliases: [],
+      arguments: [{ key: "report", required: true, variadic: false }],
+      options: [
+        { key: "list", flags: "--list <violations|secrets>", required: false, help: "Which list to page; omit to return the first page of both lists." },
+        { key: "offset", flags: "--offset <n>", required: false, help: "Zero-based row offset; pass page.nextOffset to fetch the next page." },
+      ],
+    },
+    input, output: commandEnvelopeSchema, effects: ["read", "validate"],
+    description: "Validate a review report for credentials (mstar-audit Hard Rule 4) without reproducing secret values; returns full counts and bounded pages of violations and {line, type} secret rows.",
+    requirements: (["cli", "mcp"] as const).flatMap((route) => [
+      { name: "report", ownership: "caller" as const, route, required: true, constraint: "path to one review report file" },
+      { name: "list", ownership: "caller" as const, route, required: false, constraint: "violations | secrets; omitted returns the first page of both lists" },
+      { name: "offset", ownership: "caller" as const, route, required: false, constraint: "zero-based row offset; pass page.nextOffset to fetch the next page" },
+    ]),
+    async execute(raw, context) {
+      const parsed = input.safeParse(raw);
+      return parsed.success
+        ? executeAuditValidate(parsed.data, context, id)
+        : refusalEnvelope({
+            command: id, status: "usage", code: "command.invalid-input", exitCode: 2,
+            message: "Invalid input.",
+            diagnostics: decodeInputDiagnostics(parsed.error, raw),
+          });
+    },
+  };
+}
+
 export function getAuditCommandDefinitions(): readonly CommandDefinition[] {
   return [
     makeAuditDefinition("scaffold", (verb, input, context) => executeAudit(verb, input, context, "audit.report"), {
@@ -130,9 +170,14 @@ export function getAuditCommandDefinitions(): readonly CommandDefinition[] {
       withHarness: true,
     }),
     makeScanDefinition(),
+    makeValidateDefinition(),
   ];
 }
 
 function executeAudit(verb: Verb, input: Input, context: InvocationContext, commandId?: string): Promise<CommandEnvelope> {
   return import("./audit.impl.js").then((module) => module.executeAudit(verb, input, context, commandId));
+}
+
+function executeAuditValidate(input: ValidateInput, context: InvocationContext, commandId?: string): Promise<CommandEnvelope> {
+  return import("./audit.impl.js").then((module) => module.executeAuditValidate(input, context, commandId));
 }
