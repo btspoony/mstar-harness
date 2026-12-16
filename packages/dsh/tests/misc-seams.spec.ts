@@ -8,9 +8,11 @@
  * drive were duplicates of the MCP tools (`mstar_design_md` / `mstar_compound`
  * / `mstar_roles`), so they went away with the rest of the native command
  * surface; the seam VALIDATORS they wrapped are the same ones the gates below
- * exercise, which is where their coverage lives now. `mstar_audit_validate`
- * survives (the `mstar_audit` family publishes no report validator), so its
- * tool arm is driven at the end of this file.
+ * exercise, which is where their coverage lives now. `mstar_audit_validate` is
+ * retired too — the shared `audit.validate` command (parity suite in
+ * `packages/commands/src/families/audit.test.ts`) owns the tool-path coverage,
+ * while the audit gate cases below keep proving a secret-bearing report is
+ * refused.
  *
  * Composition: the app boots the REAL-composition harness with the dsh-tools
  * registry installed from the npm registry, so gate listeners exercise the
@@ -34,10 +36,7 @@ import {
   lintRolesWrite,
   type SeamLintAdvisory,
 } from '../src/index.ts'
-import type { ToolCallId } from '@deepseek-ai/dsh-llm'
-import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
-import { bootApp, executeToolCall, gitInit, FakeLoaderRegistry, seedHarness, valueOf, type BootResult } from './harness.ts'
-import { AUDIT_VALIDATE_PAGE_SIZE } from '../src/gates/native-commands.ts'
+import { bootApp, gitInit, FakeLoaderRegistry, seedHarness, type BootResult } from './harness.ts'
 
 let booted: BootResult | undefined
 
@@ -115,12 +114,6 @@ Every order-list render issues 1+N queries.
 const auditFixturePassword = randomBytes(24).toString('hex')
 const AUDIT_SECRET = `${AUDIT_REPORT}
 const password = "${auditFixturePassword}";
-`
-
-/** Many distinct credential lines → more than one page of findings and violations. see packages/dsh/src/gates/native-commands.ts (AUDIT_VALIDATE_PAGE_SIZE) */
-const auditManySecretValues = Array.from({ length: 60 }, () => randomBytes(16).toString('hex'))
-const AUDIT_MANY_SECRETS = `${AUDIT_REPORT}
-${auditManySecretValues.map((value) => `const password = "${value}";`).join('\n')}
 `
 
 /** schema.yaml-compliant bug-track knowledge doc (engine fixture shape). */
@@ -902,194 +895,5 @@ describe('shared envelope', () => {
     } finally {
       await ctx.fiber.dispose().catch(() => {})
     }
-  })
-})
-
-// ---------------------------------------------------------------------------
-// mstar_audit_validate — the surviving native validator (no MCP twin)
-// ---------------------------------------------------------------------------
-
-/** Branded call identity for registry executes. */
-const callId = 'misc-seams.spec' as ToolCallId
-/** Test signal (never aborted). */
-const signal = new AbortController().signal
-
-/** Run one tool call through the composed registry. */
-function run(ctx: BootResult['ctx'], name: string, args: Record<string, unknown>): Promise<ToolExecutionResult> {
-  return executeToolCall(ctx, { callId, name, arguments: args, signal })
-}
-
-type AuditValidateValue = {
-  ok: boolean
-  violations: Array<{ code: string; severity: string; message: string; fix?: string }>
-  secrets: Array<{ line: number; type: string }>
-  counts: { violations: number; secrets: number }
-  page: { list: 'violations' | 'secrets' | null; offset: number; nextOffset: number | null }
-  refused: { code: string; message: string; recovery: string } | null
-}
-
-/** Narrow one audit validate result to its tool contract value. see packages/dsh/src/gates/native-commands.ts (auditValidateTool) */
-function auditValueOf(result: ToolExecutionResult): AuditValidateValue {
-  if (result.isError) throw new Error(`audit validate failed: ${result.error?.message ?? 'unknown error'}`)
-  return valueOf(result) as unknown as AuditValidateValue
-}
-
-/** Join the rendered text blocks of one tool result. see packages/dsh/tests/harness.ts (executeToolCall) */
-function renderedTextOf(result: ToolExecutionResult): string {
-  return result.content
-    .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
-    .map((block) => block.text)
-    .join('\n')
-}
-
-/** Assert the generic-card presentCall contract (title / kind / rawInput). */
-function expectGenericCall(view: unknown, rawInput: unknown): void {
-  const card = view as { card?: string; title?: string; kind?: string; rawInput?: unknown } | undefined
-  expect(card).toBeDefined()
-  expect(card!.card).toBe('generic')
-  expect(typeof card!.title).toBe('string')
-  expect(card!.kind).toBe('other')
-  expect(card!.rawInput).toEqual(rawInput)
-}
-
-describe('mstar_audit_validate', () => {
-  it('presentCall renders a generic card carrying the report path', async () => {
-    const app = booted = await bootApp()
-    // The surviving validator keeps its presentation arm: the transcript card
-    // names the report it scanned instead of the command that ran.
-    expectGenericCall(app.ctx.tools.get('mstar_audit_validate')!.presentCall?.({ report_path: '/r.md' }), '/r.md')
-  })
-
-  it('clean report → ok true', async () => {
-    const app = booted = await bootApp()
-    const report = reviewReportPath(app.root)
-    await seedFile(report, AUDIT_REPORT)
-
-    const result = await run(app.ctx, 'mstar_audit_validate', { report_path: report })
-
-    expect(result.isError).toBe(false)
-    if (result.isError) return
-    expect(valueOf(result).ok).toBe(true)
-    expect(valueOf(result).violations).toEqual([])
-    expect(valueOf(result).secrets).toEqual([])
-    expect(valueOf(result).counts).toEqual({ violations: 0, secrets: 0 })
-    expect(valueOf(result).page).toEqual({ list: null, offset: 0, nextOffset: null })
-  })
-
-  it('report reproducing a secret → violations + secrets findings', async () => {
-    const app = booted = await bootApp()
-    const report = reviewReportPath(app.root)
-    await seedFile(report, AUDIT_SECRET)
-
-    const result = await run(app.ctx, 'mstar_audit_validate', { report_path: report })
-
-    expect(result.isError).toBe(false)
-    if (result.isError) return
-    expect(valueOf(result).ok).toBe(false)
-    expect(valueOf(result).violations.map((v: { code: string }) => v.code)).toContain('audit.secrets.found')
-    expect(valueOf(result).secrets!.some((s: { type: string }) => s.type === 'password')).toBe(true)
-  })
-
-  it('bounds both lists to one page, reports full counts, and discloses the handle', async () => {
-    const app = booted = await bootApp()
-    const report = reviewReportPath(app.root)
-    await seedFile(report, AUDIT_MANY_SECRETS)
-
-    const result = await run(app.ctx, 'mstar_audit_validate', { report_path: report })
-
-    expect(result.isError).toBe(false)
-    const value = auditValueOf(result)
-    expect(value.ok).toBe(false)
-    expect(value.counts).toEqual({ violations: 60, secrets: 60 })
-    expect(value.violations).toHaveLength(AUDIT_VALIDATE_PAGE_SIZE)
-    expect(value.secrets).toHaveLength(AUDIT_VALIDATE_PAGE_SIZE)
-    expect(value.page).toEqual({ list: null, offset: 0, nextOffset: AUDIT_VALIDATE_PAGE_SIZE })
-    expect(value.refused).toBeNull()
-    expect(renderedTextOf(result)).toBe('audit validate: FAIL (60 secret findings; page 0.., nextOffset 25)')
-    const serialized = JSON.stringify(result.value) + JSON.stringify(result.content)
-    for (const secret of auditManySecretValues) expect(serialized).not.toContain(secret)
-  })
-
-  it('pages one list independently with page.nextOffset as the retrieval handle', async () => {
-    const app = booted = await bootApp()
-    const report = reviewReportPath(app.root)
-    await seedFile(report, AUDIT_MANY_SECRETS)
-
-    const first = await run(app.ctx, 'mstar_audit_validate', { report_path: report, list: 'violations' })
-    const firstValue = auditValueOf(first)
-    expect(firstValue.violations).toHaveLength(AUDIT_VALIDATE_PAGE_SIZE)
-    expect(firstValue.secrets).toEqual([])
-    expect(firstValue.counts).toEqual({ violations: 60, secrets: 60 })
-    expect(firstValue.page).toEqual({ list: 'violations', offset: 0, nextOffset: AUDIT_VALIDATE_PAGE_SIZE })
-    expect(renderedTextOf(first)).toBe('audit validate: FAIL (60 secret findings; page 0.., nextOffset 25)')
-
-    const second = auditValueOf(await run(app.ctx, 'mstar_audit_validate', {
-      report_path: report,
-      list: 'violations',
-      offset: firstValue.page.nextOffset!,
-    }))
-    expect(second.page).toEqual({ list: 'violations', offset: 25, nextOffset: 50 })
-
-    const last = await run(app.ctx, 'mstar_audit_validate', { report_path: report, list: 'violations', offset: 50 })
-    const lastValue = auditValueOf(last)
-    expect(lastValue.violations).toHaveLength(10)
-    expect(lastValue.page).toEqual({ list: 'violations', offset: 50, nextOffset: null })
-    expect(renderedTextOf(last)).toBe('audit validate: FAIL (60 secret findings; page 50.., nextOffset null)')
-
-    const secretPage = auditValueOf(await run(app.ctx, 'mstar_audit_validate', {
-      report_path: report,
-      list: 'secrets',
-      offset: 25,
-    }))
-    expect(secretPage.secrets).toHaveLength(25)
-    expect(Object.keys(secretPage.secrets[0]!)).toEqual(['line', 'type'])
-    expect(secretPage.violations).toEqual([])
-    expect(secretPage.page).toEqual({ list: 'secrets', offset: 25, nextOffset: 50 })
-
-    for (const page of [first, last]) {
-      const serialized = JSON.stringify(page.value) + JSON.stringify(page.content)
-      for (const secret of auditManySecretValues) expect(serialized).not.toContain(secret)
-    }
-    for (const value of [second, lastValue, secretPage]) {
-      const serialized = JSON.stringify(value)
-      for (const secret of auditManySecretValues) expect(serialized).not.toContain(secret)
-    }
-  })
-
-  it('missing report file → structured audit.validate.report-missing refusal', async () => {
-    const app = booted = await bootApp()
-
-    const result = await run(app.ctx, 'mstar_audit_validate', { report_path: join(app.root, 'nope.md') })
-
-    expect(result.isError).toBe(false)
-    const value = auditValueOf(result)
-    expect(value.ok).toBe(false)
-    expect(value.violations).toEqual([])
-    expect(value.secrets).toEqual([])
-    expect(value.counts).toEqual({ violations: 0, secrets: 0 })
-    expect(value.page).toEqual({ list: null, offset: 0, nextOffset: null })
-    expect(value.refused?.code).toBe('audit.validate.report-missing')
-    expect(value.refused?.message.length).toBeGreaterThan(0)
-    expect(value.refused?.recovery).toContain('mstar harness paths')
-    expect(renderedTextOf(result)).toBe('audit validate: REFUSED audit.validate.report-missing')
-  })
-
-  it('unreadable report path → structured audit.validate.report-unreadable refusal', async () => {
-    const app = booted = await bootApp()
-    const report = reviewReportPath(app.root, 'as-directory.md')
-    await mkdir(report, { recursive: true })
-
-    const result = await run(app.ctx, 'mstar_audit_validate', { report_path: report })
-
-    expect(result.isError).toBe(false)
-    const value = auditValueOf(result)
-    expect(value.ok).toBe(false)
-    expect(value.refused?.code).toBe('audit.validate.report-unreadable')
-    expect(value.refused?.message.length).toBeGreaterThan(0)
-    expect(value.refused?.recovery).toContain('mstar harness paths')
-    expect(value.violations).toEqual([])
-    expect(value.secrets).toEqual([])
-    expect(value.counts).toEqual({ violations: 0, secrets: 0 })
-    expect(renderedTextOf(result)).toBe('audit validate: REFUSED audit.validate.report-unreadable')
   })
 })

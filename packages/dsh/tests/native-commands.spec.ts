@@ -1,9 +1,10 @@
 /**
- * The dsh native tool surface — exactly three tools, each justified by the rule
+ * The dsh native tool surface — exactly two tools, each justified by the rule
  * its module header states: `mstar_plan_bind` (the producer of the dsh-local
- * durable execution binding + adoption receipt the MCP bind cannot write),
- * `mstar_audit_validate` (a capability the MCP surface does not publish) and
+ * durable execution binding + adoption receipt the MCP bind cannot write) and
  * `mstar_execution_clear` (no shared command exists).
+ *
+ * see packages/dsh/README.md (Native command surface)
  *
  * Fourteen mstar commands used to be registered here and in `gates/tools.ts` as
  * dsh tools, each duplicating an MCP tool of the SAME name 1:1 (two identical
@@ -61,7 +62,6 @@ import {
   type ExecutionBindingRootStore,
 } from '../src/gates/execution-binding-roots-domain.ts'
 import {
-  AUDIT_VALIDATE_PAGE_SIZE,
   adoptionRecoveryText,
   nativeMissingDefinitionRefusal,
   postCommitAdoptionRefusal,
@@ -90,7 +90,6 @@ const PLAN_ID = 'plan-native-surface'
 const PARENT_ID = 'session-native-parent'
 const CHILD_ID = 'session-native-child'
 const BIND_TOOL = 'mstar_plan_bind'
-const AUDIT_TOOL = 'mstar_audit_validate'
 const CLEAR_TOOL = 'mstar_execution_clear'
 
 /**
@@ -99,15 +98,18 @@ const CLEAR_TOOL = 'mstar_execution_clear'
  * durable record the MCP route cannot write, or as a capability the MCP surface
  * does not publish at all.
  */
-const NATIVE_SURFACE = [AUDIT_TOOL, CLEAR_TOOL, BIND_TOOL] as const
+const NATIVE_SURFACE = [CLEAR_TOOL, BIND_TOOL] as const
 
 /**
- * The twelve tools this change removed: the six remaining writable commands
- * (now MCP `mstar_plan` / `mstar_workflow` / `mstar_issue` actions, one tool per
- * family) and the six remaining read-only mirrors (now `mstar_sdd` /
- * `mstar_iteration` / `mstar_design_md` / `mstar_compound` / `mstar_roles`).
- * `mstar_plan_bind` and `mstar_audit_validate` are NOT here: they survive
+ * The tools this host no longer registers: the twelve removed in the earlier
+ * surface cut (the six remaining writable commands — now MCP `mstar_plan` /
+ * `mstar_workflow` / `mstar_issue` actions, one tool per family — and the six
+ * read-only mirrors now `mstar_sdd` / `mstar_iteration` / `mstar_design_md` /
+ * `mstar_compound` / `mstar_roles`), plus the retired `mstar_audit_validate`
+ * (now the shared `audit.validate` command on the `mstar_audit` family).
+ * `mstar_plan_bind` and `mstar_execution_clear` are NOT here: they survive
  * because no MCP route replaces what they uniquely do.
+ * see packages/dsh/README.md (Native command surface)
  */
 const REMOVED_TOOLS = [
   'mstar_plan_prepare',
@@ -122,6 +124,7 @@ const REMOVED_TOOLS = [
   'mstar_design_md_validate',
   'mstar_compound_validate',
   'mstar_roles_validate',
+  'mstar_audit_validate',
 ] as const
 
 let booted: BootResult | undefined
@@ -371,11 +374,12 @@ async function bootedWithFixture(): Promise<BootResult> {
 }
 
 // ---------------------------------------------------------------------------
-// Registration surface — three tools, twelve absences
+// Registration surface — two tools, thirteen absences
+// see packages/dsh/README.md (Native command surface)
 // ---------------------------------------------------------------------------
 
-describe('native tool surface — three tools, no MCP duplicates', () => {
-  it('registers exactly mstar_plan_bind, mstar_audit_validate and mstar_execution_clear', async () => {
+describe('native tool surface — two tools, no MCP duplicates', () => {
+  it('registers exactly mstar_plan_bind and mstar_execution_clear', async () => {
     const app = booted = await bootApp()
     // The model-facing registry view: every `mstar_` name the model can call
     // on this host. The COUNT is the assertion — a fourth native tool means
@@ -395,7 +399,7 @@ describe('native tool surface — three tools, no MCP duplicates', () => {
     }
   })
 
-  it('publishes result, refusal, identity and write contracts in all three descriptions', async () => {
+  it('publishes result, refusal, identity and write contracts in both descriptions', async () => {
     const app = booted = await bootApp()
     const bind = app.ctx.tools.get(BIND_TOOL)!.description
     for (const fragment of [
@@ -432,20 +436,6 @@ describe('native tool surface — three tools, no MCP duplicates', () => {
       'bounded command envelope',
       'never writes anywhere else',
     ]) expect(clear, fragment).toContain(fragment)
-
-    const audit = app.ctx.tools.get(AUDIT_TOOL)!.description
-    for (const fragment of [
-      'Read-only',
-      'never writes',
-      'counts',
-      'page.nextOffset',
-      'audit.validate.report-missing',
-      'audit.validate.report-unreadable',
-      'secret values are never reproduced',
-      'containment is not enforced',
-      `up to ${AUDIT_VALIDATE_PAGE_SIZE} rows per list per call`,
-      'no CLI equivalent',
-    ]) expect(audit, fragment).toContain(fragment)
   })
 
   it('unregisters every native tool on fiber.dispose (HMR: a post-dispose lookup finds none)', async () => {
