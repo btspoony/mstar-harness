@@ -12,7 +12,7 @@
  * into "unverified" by a later artifact change.
  *
  * see skills/mstar-sdd/references/file-handoffs.md § Progress ledger
- * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md § 4
+ * see docs/adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md § 4
  */
 import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeSync } from "node:fs";

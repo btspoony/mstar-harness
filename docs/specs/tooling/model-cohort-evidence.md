@@ -6,7 +6,7 @@
 
 This page records the completed same-configuration cohort comparisons for two harness findings, `core-entry-thinning` and `completion-scoped-review`, and the adoption outcome each comparison supports as of 2026-12-11. It covers the fixed execution profile, the pinned refs, the cohort membership, the measured grades, tokens, latency, protected-risk units, attribution coverage, static surface bytes and the exact failing assertions.
 
-It does not re-run a model, prove that the frozen corpus is representative, or produce a child or retry cost total or a review/sub-agent call count for these records. The measurement contract these runs follow is [`skill-eval-measurement.md`](skill-eval-measurement.md); the adoption rule is the [model-calibrated maintenance ADR](../../adr/proposed/testing/2026-12-10-model-calibrated-harness-maintenance.md).
+It does not re-run a model, prove that the frozen corpus is representative, or produce a child or retry cost total or a review/sub-agent call count for these records. The measurement contract these runs follow is [`skill-eval-measurement.md`](skill-eval-measurement.md); the adoption rule is the [model-calibrated maintenance ADR](../../adr/implemented/testing/2026-12-10-model-calibrated-harness-maintenance.md).
 
 The page also records one limited observed telemetry sample from the Alpha 4 checkout on 2026-12-15. That sample carries no observed model identity, one repeat and no held-out boundary, so it is evidence for observed usage and run limits only: it is never a cohort row, a token delta or an adoption input.
 
@@ -110,7 +110,7 @@ Static surface measurements, reported separately from usage:
 
 Closure and tool-schema bytes are `static` evidence. Neither is a model-token measurement.
 
-Token totals above are arm-level, not per-success: they do not support the `baseline / 10` token target, and no per-success median was computed, so that criterion remains unmeasured.
+Token totals above are arm-level, not per-success: they do not support the proposal-time `baseline / 10` token target that the implemented ADR replaced with guardrails, and no per-success median was computed, so that criterion remains unmeasured.
 
 ### Exact failures
 
@@ -167,8 +167,8 @@ The one failure is `pm-dev-4-smoke-explicit-resume`, which failed `a2(tool_read_
 
 - Model identity is `null` on both sides of the run, so nothing here can enter comparison identity. Two null models prove nothing about equality.
 - `childTokens` is `null` with the recorded reason that usage events carry no parent/child attribution; child and retry cost are unknown, never zero.
-- One repeat, five dev cases, no held-out boundary and no evaluation document: no fixed-model efficacy, token-saving or adoption claim is made, and the model-calibrated-maintenance ADR stays unpromoted.
-- The only historical comparison available is a ratio across different profiles: median 41,904 against a derived 61,718 total tokens per successful task from `.tmp/skill-eval/token-baseline-20261206/report.json` (`codex-cli 0.172.0`, 30 dev units) is 0.679, which meets neither the `baseline / 10` nor the `baseline / 5` target. Different host version, different sample, unobserved model and one repeat make it a limited observation, not a fixed-profile token proof.
+- One repeat, five dev cases, no held-out boundary and no evaluation document: no fixed-model efficacy, token-saving or adoption claim is made.
+- The only historical comparison available is a ratio across different profiles: median 41,904 against a derived 61,718 total tokens per successful task from `.tmp/skill-eval/token-baseline-20261206/report.json` (`codex-cli 0.172.0`, 30 dev units) is 0.679, which meets neither the proposal-time `baseline / 10` nor `baseline / 5` threshold; the implemented ADR replaces that numeric target with guardrails. Different host version, different sample, unobserved model and one repeat make it a limited observation, not a fixed-profile token proof.
 - Ambient input is not closure input: the same one-line prompt measured 20,639 input tokens inside the repository and 16,842 in an empty directory, so the workspace contributes input that no closure byte count explains.
 - `omp`, `opencode` and `dsh` live usage streams and attribution were not probed, because the runner has no argv builder for them; their `cumulative` versus `per_turn` visibility stays unmeasured.
 - Cap frequency, premature stops and resume success over target models are unmeasured. The cap probe below is a single synthetic case at n=1.
@@ -199,7 +199,7 @@ The one failure is `pm-dev-4-smoke-explicit-resume`, which failed `a2(tool_read_
 - Alpha 4 limited telemetry source: the read-only telemetry report recorded in the local (untracked) harness report directory, with its raw run bundles under `.tmp/skill-eval/alpha4-live-20261215/` and `.tmp/skill-eval/alpha4-cap-probe-20261215/` (untracked and read-only; their v3 reports and scheduler state are documentation source, never compare input, and no tracked text cites the local report path).
 - Frozen corpus and fixtures: `scripts/skill-eval/cases.json`.
 - Authored finding documents (finding, removed checks, source failure, completion criteria, rollback, held-out ids): no tracked path holds them. They are reconstructed from `manifest.evaluation` in the untracked run bundle and published by the report; this record does not ship them as corpus entries.
-- Adoption policy and re-evaluation triggers: [`docs/adr/proposed/testing/2026-12-10-model-calibrated-harness-maintenance.md`](../../adr/proposed/testing/2026-12-10-model-calibrated-harness-maintenance.md).
+- Adoption policy and re-evaluation triggers: [`docs/adr/implemented/testing/2026-12-10-model-calibrated-harness-maintenance.md`](../../adr/implemented/testing/2026-12-10-model-calibrated-harness-maintenance.md).
 
 A comparison is reproduced by invoking the public stages in order — `prepareManifest` with a finding document reconstructed from the run's `manifest.evaluation`, plus the profile, split and case ids; `executeManifest` with three interleaved repeats; `buildReport`; `compareRunDirectories` — exactly as the operator README documents. The repository ships no cohort CLI, so this page fixes the inputs (corpus, profile, case ids and refs) rather than a single command line, and the frozen fixtures keep each arm's model-visible input identical.
 

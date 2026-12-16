@@ -3,7 +3,7 @@
  * limit, and truthful outcome classification. Every case injects the clock:
  * no test sleeps, and no expectation pins a version or a wall-clock reading.
  *
- * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md § 4
+ * see docs/adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md § 4
  */
 import { describe, expect, test } from "bun:test";
 import {

@@ -7,7 +7,7 @@
  * value already carries (directly or under `details`) win when valid; the
  * commit-state vocabulary is the `RecoveryDetails` one.
  *
- * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md
+ * see docs/adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md
  */
 import { randomUUID } from "node:crypto";
 import type { RecoveryDetails } from "./recovery-intent.js";
