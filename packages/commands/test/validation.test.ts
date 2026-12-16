@@ -890,6 +890,41 @@ describe("dispatch validate — delegation decision and review selection (D12/D1
     expect(none.data).toMatchObject({ review: { taskReview: "none" } });
   });
 
+  test("F1-5 scalar review none validates and explicit empty delegation_reasons refuses with recovery", async () => {
+    const scalarNone = await validate({ execution_mode: "sdd", review_risks: "none" });
+    expect(scalarNone.status).toBe("ok");
+    if (scalarNone.status === "ok") {
+      expect(scalarNone.data).toMatchObject({ review: { taskReview: "none", seats: ["qc-specialist"] } });
+    }
+
+    const scalarCase = await validate({ execution_mode: "sdd", review_risks: "NONE", review_handoffs: "None" });
+    expect(scalarCase.status).toBe("ok");
+    if (scalarCase.status === "ok") {
+      expect(scalarCase.data).toMatchObject({ review: { taskReview: "none", seats: ["qc-specialist"] } });
+    }
+
+    expect(await validate({ execution_mode: "sdd", review_risks: "security" }))
+      .toMatchObject({ status: "refused", code: "document.frontmatter.invalid" });
+
+    const empty = await validate({ delegation_reasons: [], delegation_reason: "child owns this unit" });
+    expect(empty).toMatchObject({ status: "refused", code: "assignment.field.delegation-reasons-empty" });
+    const violations = violationsOf(empty) as { code: string; message: string; fix?: string }[];
+    const refusal = violations.find((entry) => entry.code === "assignment.field.delegation-reasons-empty");
+    expect(refusal?.message).toContain("delegation_reasons");
+    expect(refusal?.fix).toContain("remove the delegation_reasons key");
+    expect(refusal?.fix).toContain("omit the delegation decision");
+    for (const reason of [
+      "facts-in-context",
+      "separate-context",
+      "parallel-work",
+      "fresh-inspection",
+      "narrower-permissions",
+      "independent-control",
+    ]) {
+      expect(refusal?.fix).toContain(reason);
+    }
+  });
+
   test("D13 review seats falls back to the Assignment's review_risks/review_handoffs and explicit flags win", async () => {
     const { cwd, file } = writeAssignment(assignmentText({
       execution_mode: "sdd",

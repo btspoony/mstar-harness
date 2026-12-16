@@ -466,6 +466,30 @@ describe("assignment delegation validation", () => {
     );
     expect(codes(isolated)).toEqual(["assignment.field.delegation-isolated-invalid"]);
   });
+
+  test("an explicit empty delegation_reasons list is refused before any decision", () => {
+    const result = validateAssignmentFields(
+      assignmentDocument({ delegation_reasons: [], delegation_reason: "child owns this unit" }),
+    );
+    expect(codes(result)).toEqual(["assignment.field.delegation-reasons-empty"]);
+    expect(result.delegation).toBeUndefined();
+    const entry = result.violations[0]!;
+    expect(entry.message).toContain("delegation_reasons");
+    expect(entry.message).toContain("remove the delegation_reasons key");
+    expect(entry.message).toContain("omit the delegation decision");
+    expect(entry.fix).toContain("remove the delegation_reasons key");
+    expect(entry.fix).toContain("omit the delegation decision");
+    for (const reason of [
+      "facts-in-context",
+      "separate-context",
+      "parallel-work",
+      "fresh-inspection",
+      "narrower-permissions",
+      "independent-control",
+    ]) {
+      expect(entry.fix).toContain(reason);
+    }
+  });
 });
 
 describe("assignment review selection validation", () => {
@@ -519,6 +543,28 @@ describe("assignment review selection validation", () => {
     expect(none.ok).toBe(true);
     expect(none.review?.taskReview).toBe("none");
     expect(none.review?.seats).toEqual(["qc-specialist"]);
+  });
+
+  test("scalar none selects no task review for review_risks and review_handoffs", () => {
+    const risks = validateAssignmentFields(
+      assignmentDocument({ execution_mode: "sdd", review_risks: "none" }),
+      { reviewSelection: true },
+    );
+    expect(codes(risks)).toEqual([]);
+    expect(risks.review).toMatchObject({ taskReview: "none", seats: ["qc-specialist"] });
+
+    const both = validateAssignmentFields(
+      assignmentDocument({ execution_mode: "sdd", review_risks: "NONE", review_handoffs: "None" }),
+      { reviewSelection: true },
+    );
+    expect(codes(both)).toEqual([]);
+    expect(both.review).toMatchObject({ taskReview: "none", seats: ["qc-specialist"] });
+
+    const unsupported = validateAssignmentFields(
+      assignmentDocument({ execution_mode: "sdd", review_risks: "security" }),
+      { reviewSelection: true },
+    );
+    expect(codes(unsupported)).toContain("document.frontmatter.invalid");
   });
 
   test("F1-5 inline refuses selection keys and other modes run no selection", () => {

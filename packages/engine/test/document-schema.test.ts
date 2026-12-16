@@ -1059,3 +1059,30 @@ describe("validateDocumentFrontmatter — usable required content", () => {
     expect(blankGate.violations.some((v) => v.code === "document.frontmatter.missing" && v.message.includes("budget"))).toBe(true);
   });
 });
+
+describe("validateDocumentFrontmatter — scalar none for review list fields", () => {
+  const withField = (line: string) => validateDocumentFrontmatter("assignment", doc(`${ASSIGNMENT_FM}\n${line}`), "assignment");
+
+  test("scalar none is accepted case-insensitively for review_risks and review_handoffs", () => {
+    for (const line of ["review_risks: none", "review_risks: NONE", "review_handoffs: none", "review_handoffs: None"]) {
+      const gate = withField(line);
+      expect(gate.violations).toEqual([]);
+      expect(gate.ok).toBe(true);
+    }
+  });
+
+  test("unsupported scalar review names and scalar none on other list fields still refuse", () => {
+    for (const [line, field] of [
+      ["review_risks: security", "review_risks"],
+      ["review_handoffs: interface-handoff", "review_handoffs"],
+      ["delegation_reasons: none", "delegation_reasons"],
+      ["control_write_paths: none", "control_write_paths"],
+    ] as const) {
+      const gate = withField(line);
+      expect(gate.ok).toBe(false);
+      const invalid = gate.violations.find((v) => v.code === "document.frontmatter.invalid");
+      expect(invalid?.message).toContain(field);
+      expect(invalid?.fix).toContain("as a");
+    }
+  });
+});

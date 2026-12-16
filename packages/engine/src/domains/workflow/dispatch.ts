@@ -916,31 +916,43 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
     let reasonsValid = true;
     if (fields.delegationReasons !== undefined) {
       const normalized = fields.delegationReasons.map((name) => name.trim().toLowerCase());
-      const unknown = normalized.filter((name) => !(DELEGATION_REASON_VALUES as readonly string[]).includes(name));
-      if (unknown.length > 0) {
+      if (normalized.length === 0) {
         reasonsValid = false;
         violations.push(
           violation(
             "high",
-            "assignment.field.delegation-reason-unknown",
-            `unknown delegation reason${unknown.length === 1 ? "" : "s"}: ${unknown.map((name) => JSON.stringify(name)).join(", ")}`,
-            `declare each delegation_reasons entry as one of: ${DELEGATION_REASON_VALUES.join(", ")}`,
+            "assignment.field.delegation-reasons-empty",
+            "delegation_reasons is declared but lists no reasons; remove the delegation_reasons key to omit the delegation decision",
+            `declare each delegation_reasons entry as one of: ${DELEGATION_REASON_VALUES.join(", ")}, or remove the delegation_reasons key to omit the delegation decision`,
           ),
         );
       } else {
-        const distinct = [...new Set(normalized)] as DelegationReason[];
-        if (distinct.includes("facts-in-context") && distinct.length > 1) {
+        const unknown = normalized.filter((name) => !(DELEGATION_REASON_VALUES as readonly string[]).includes(name));
+        if (unknown.length > 0) {
           reasonsValid = false;
           violations.push(
             violation(
               "high",
-              "assignment.field.delegation-reasons-conflict",
-              "delegation_reasons combines facts-in-context with another reason \u2014 a lead unit has no other reason",
-              'keep only "facts-in-context" for a lead decision, or remove it and declare the child reasons',
+              "assignment.field.delegation-reason-unknown",
+              `unknown delegation reason${unknown.length === 1 ? "" : "s"}: ${unknown.map((name) => JSON.stringify(name)).join(", ")}`,
+              `declare each delegation_reasons entry as one of: ${DELEGATION_REASON_VALUES.join(", ")}`,
             ),
           );
         } else {
-          declaredReasons = distinct;
+          const distinct = [...new Set(normalized)] as DelegationReason[];
+          if (distinct.includes("facts-in-context") && distinct.length > 1) {
+            reasonsValid = false;
+            violations.push(
+              violation(
+                "high",
+                "assignment.field.delegation-reasons-conflict",
+                "delegation_reasons combines facts-in-context with another reason \u2014 a lead unit has no other reason",
+                'keep only "facts-in-context" for a lead decision, or remove it and declare the child reasons',
+              ),
+            );
+          } else {
+            declaredReasons = distinct;
+          }
         }
       }
     }

@@ -264,6 +264,16 @@ describe("sdd checkpoint", () => {
 });
 
 describe("sdd resume", () => {
+  test("resume help leaves task-review verification to the shared option help", () => {
+    const resume = definitionOf("sdd.resume");
+    const help = resume.cli.options.find((option) => option.key === "taskReview")?.help ?? "";
+    expect(help).toContain("Omitted, each ledger row verifies the unit by its own clause");
+    expect(help).toContain("`none` accepts only the no-review clause");
+    expect(resume.description).toContain("Report which units resume skips");
+    expect(resume.description).not.toContain("review mode: none");
+    expect(resume.description).not.toContain("only declaration");
+  });
+
   test("skips only ledger-verified units and continues at the first unfinished one", async () => {
     const f = await fixture();
     writeProgress(f, "Task 1: complete (aaaaaaa..bbbbbbb, review clean, review: task-1-review.md)");

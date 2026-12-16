@@ -83,6 +83,7 @@ function isReviewOrAuditRound(values: Record<string, unknown>): boolean {
 }
 
 const ROUND_TEXT_FIELDS: Record<string, true> = { task_budget: true, budget: true, return_shape: true };
+const SCALAR_NONE_LIST_FIELDS: Record<string, true> = { review_risks: true, review_handoffs: true };
 
 const ASSIGNMENT_SCHEMA: DocumentSchema = {
   kind: "assignment",
@@ -424,7 +425,15 @@ export function validateDocumentFrontmatterExtraction(
           `set ${field.name} to an integer`,
         ),
       );
-    } else if (field.type === "list" && !Array.isArray(entry.value)) {
+    } else if (
+      field.type === "list" &&
+      !Array.isArray(entry.value) &&
+      !(
+        SCALAR_NONE_LIST_FIELDS[field.name] === true &&
+        typeof entry.value === "string" &&
+        entry.value.trim().toLowerCase() === "none"
+      )
+    ) {
       violations.push(
         violation(
           "high",

@@ -862,4 +862,43 @@ describe("mstar dispatch validate — delegation decision and review selection (
       expect(envelope.data).toMatchObject({ review: { taskReview: "none" } });
     });
   });
+
+  test("F1-5 scalar review none validates and empty delegation_reasons refuses with recovery", () => {
+    const scalarCases: Array<Record<string, FixtureValue>> = [
+      { execution_mode: "sdd", review_risks: "none" },
+      { execution_mode: "sdd", review_risks: "NONE", review_handoffs: "None" },
+    ];
+    for (const overrides of scalarCases) {
+      withAssignment(assignment(overrides), (file) => {
+        const result = runCli(["dispatch", "validate", file]);
+        expect(result.exitCode).toBe(0);
+        const envelope = expectEnvelope(result, "ok", "dispatch.validate.ok");
+        expect(envelope.data).toMatchObject({ review: { taskReview: "none", seats: ["qc-specialist"] } });
+      });
+    }
+    withAssignment(assignment({ execution_mode: "sdd", review_risks: "security" }), (file) => {
+      const result = runCli(["dispatch", "validate", file]);
+      expect(result.exitCode).toBe(1);
+      expect(violationCodes(result)).toContain("document.frontmatter.invalid");
+    });
+    withAssignment(assignment({ delegation_reasons: [], delegation_reason: "child owns this unit" }), (file) => {
+      const result = runCli(["dispatch", "validate", file]);
+      expect(result.exitCode).toBe(1);
+      const envelope = JSON.parse(result.stdout) as { details?: { violations?: { code: string; message: string; fix?: string }[] } };
+      const refusal = envelope.details?.violations?.find((entry) => entry.code === "assignment.field.delegation-reasons-empty");
+      expect(refusal?.message).toContain("delegation_reasons");
+      expect(refusal?.fix).toContain("remove the delegation_reasons key");
+      expect(refusal?.fix).toContain("omit the delegation decision");
+      for (const reason of [
+        "facts-in-context",
+        "separate-context",
+        "parallel-work",
+        "fresh-inspection",
+        "narrower-permissions",
+        "independent-control",
+      ]) {
+        expect(refusal?.fix).toContain(reason);
+      }
+    });
+  });
 });
