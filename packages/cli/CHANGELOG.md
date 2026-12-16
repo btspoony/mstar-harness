@@ -6,6 +6,30 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-rc.1] - 2026-12-16
+
+### Breaking
+
+- Removed the dsh native `mstar_audit_validate` tool (use the shared `mstar audit validate <report>` command, also folded as `mstar_audit` action `validate`). Added `mstar audit validate <report> [--list violations|secrets] [--offset <n>]` — the shared review-report credential validator, available on the CLI, the folded `mstar_audit` MCP family (action `validate`) and the command schema; a clean report returns zero counts, findings return `audit.validate.secrets-found` with a bounded page and `page.nextOffset` retrieval handle (secret rows carry only `line` and `type`), and missing/unreadable reports refuse as `audit.validate.report-missing` / `audit.validate.report-unreadable`.
+- The dsh audit write-intent gate now consumes the shared engine validator through the kernel entry (the credential scan is unchanged) and the dsh surface exposes the two boundary tools only (`mstar_plan_bind`, `mstar_execution_clear`).
+- The tool-admission manifest, spec and checker tests are updated for the retired record — no `pending-retirement` entry remains.
+- Updated the `mstar-host` host-quirks dsh bullet to name the shared `mstar audit validate <report>` command.
+
+### Changed
+
+- `mstar iteration push-check` gains an optional `--pr <n>`: with it, the command scans every commit of that pull request for active `mstar-inspector*` check-runs and refuses with `iteration.push-check.inspector-active` (listing each active `{sha, name, status}`) or `iteration.push-check.pr-unreadable` instead of passing; without `--pr` it keeps the caller-supplied boolean verdict and its exact data keys.
+- The non-terminal workflow-discard repair text now carries the runnable `mstar workflow close --workflow <id> --reason <text>` argv, and the `workflow-close` reference cites the current `mstar iteration next --iteration <id> …` close probe.
+- Updated the `mstar-roles` (project-manager `pr-delivery`) and `mstar-use-cli` references for the `--pr` scan.
+- **Resume and review contracts:** `mstar sdd resume --help` now states one omitted-policy behavior matching the implementation; scalar `review_risks: none` and `review_handoffs: none` validate, and a progress row that pairs `review mode: none` with a non-empty `review:` pointer no longer counts as complete under omitted, `selected`, or `none` policies — resume reports the unit as a gap.
+- **Delegation validation:** an explicit empty `delegation_reasons: []` now refuses with `assignment.field.delegation-reasons-empty` and named recovery instead of silently selecting a delegation decision.
+- **Push-check coverage:** `iteration push-check --pr` fixtures now cover the wrapped `gh api check-runs` response (`{ check_runs: [...] }`) for both clear-scan and active-inspector blocker verdicts without network access.
+- **Execution observation shape change:** the dashboard execution observation now publishes only `{ asOf }`; `storeId`, `epoch`, and `revision` are no longer published, and the unavailable form stays `{ asOf: null, code }`. CLI paged-read consistency compares collaboration identity and revision, document token, projection state, and unavailable execution codes, but not per-page execution timestamps.
+- **Documentation provenance:** `docs/specs/tooling/model-cohort-evidence.md` now records its Alpha 4/5 telemetry by observed source class and keeps every recorded number and limit, without tracked citations to local scratch run directories.
+
+- Version alignment with harness **6.0.0-rc.1**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-rc.1**.
+
 ## [6.0.0-alpha.5] - 2026-12-16
 
 ### Added

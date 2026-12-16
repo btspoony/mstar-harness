@@ -10395,9 +10395,9 @@ var init_index_effq6yxe = __esm(() => {
   ]);
 });
 
-// packages/engine/dist/chunks/index-6xakpa81.js
+// packages/engine/dist/chunks/index-70y3jsj0.js
 var GOAL_CONTRACT_PARTS, GOAL_CONTRACT_PART_LIST, TRACE_COLUMNS, TRACE_COLUMN_LIST, TRACE_SEPARATOR_ROW, TRACE_SEPARATOR_REFUSAL;
-var init_index_6xakpa81 = __esm(() => {
+var init_index_70y3jsj0 = __esm(() => {
   init_index_4n6163ym();
   GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"];
   GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
@@ -10430,7 +10430,7 @@ var init_index_mj3ctmdw = __esm(() => {
   init_index_4n6163ym();
 });
 
-// packages/engine/dist/chunks/index-n57mcbzq.js
+// packages/engine/dist/chunks/index-s70jaj6p.js
 import { basename as basename6, isAbsolute as isAbsolute2, join as join33, relative as relative3, resolve as resolve23, sep as sep3 } from "node:path";
 function violation2(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
@@ -11120,11 +11120,11 @@ async function readExecutionAuthority2(context, selection = {}) {
   return { data: view, token, storeId: state.storeId, epoch: state.epoch };
 }
 var OPERATION_CHECKOUT_KEYS, DELIVERY_COMMIT_RE, GitInputPinError2, COMMIT_PATTERN, SHA256_PATTERN, SESSION_DECODER, GIT_CAPTURE_MAX_BYTES2;
-var init_index_n57mcbzq = __esm(() => {
+var init_index_s70jaj6p = __esm(() => {
   init_index_4n6163ym();
   init_index_3asjetqp();
   init_index_effq6yxe();
-  init_index_6xakpa81();
+  init_index_70y3jsj0();
   init_index_rpnxkbgf();
   init_index_mj3ctmdw();
   OPERATION_CHECKOUT_KEYS = [
@@ -11159,8 +11159,8 @@ var init_workflow = __esm(() => {
   init_index_4n6163ym();
   init_index_3asjetqp();
   init_index_effq6yxe();
-  init_index_n57mcbzq();
-  init_index_6xakpa81();
+  init_index_s70jaj6p();
+  init_index_70y3jsj0();
   init_index_rpnxkbgf();
   init_index_mj3ctmdw();
   invocation = new AsyncLocalStorage3;
