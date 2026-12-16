@@ -754,14 +754,19 @@ describe("lint --type report --plan", () => {
   });
 
   test.each([
-    ["surface", "verification_surface: visual\n", "verification_surface: visal\n"],
-    ["cadence", "verification_cadence: final\n", "verification_cadence: finla\n"],
-  ])("a misspelled %s declaration cannot drop Scenario validation", async (_label, good, bad) => {
-    const plan = `${HEADER}goal_contract_revision: r1\nverification_surface: visual\nverification_cadence: final\nverification_confirmation: owner-confirmed\nprototype_revision: p1\nprototype_confirmation: owner-confirmed\n---\n`.replace(good, bad);
+    ["surface", "verification_surface: visual\n", "verification_surface: visal\n", "verification_cadence: final\n"],
+    ["cadence", "verification_cadence: final\n", "verification_cadence: finla\n", "verification_surface: visual\n"],
+    ["surface with async cadence", "verification_surface: visual\n", "verification_surface: visal\n", "verification_cadence: async-sidecar\n"],
+    ["cadence with behavioral surface", "verification_cadence: final\n", "verification_cadence: finla\n", "verification_surface: behavioral\n"],
+  ])("a misspelled %s declaration cannot drop Scenario validation", async (_label, good, bad, otherAxis) => {
+    const base = `${HEADER}goal_contract_revision: r1\nverification_surface: visual\nverification_cadence: final\nverification_confirmation: owner-confirmed\nprototype_revision: p1\nprototype_confirmation: owner-confirmed\n---\n`
+      .replace(good, bad)
+      .replace("verification_surface: visual\n", otherAxis.startsWith("verification_surface:") ? otherAxis : "verification_surface: visual\n")
+      .replace("verification_cadence: final\n", otherAxis.startsWith("verification_cadence:") ? otherAxis : "verification_cadence: final\n");
     const result = await withTree(
       {
         "task-1-report.md": REPORT.replace("Contract result: match\n", ""),
-        "plan.md": plan,
+        "plan.md": base,
       },
       (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
     );

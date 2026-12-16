@@ -405,13 +405,18 @@ function verificationCadenceViolations(visible: readonly string[], frontmatter: 
         ),
       ];
     }
-    if (!section.some((line) => /^\s*(?:[-*+]|\d+[.)])\s+\S/.test(line))) {
+    const record = /^\s*[-*+]\s+CP\d+\s*:\s*(\S.*)$/;
+    const hasCheckpoint = section.some((line) => {
+      const match = record.exec(line);
+      return match !== null && /\bG\d+\b/.test(match[1]!) && /\bprobe\b/i.test(match[1]!);
+    });
+    if (!hasCheckpoint) {
       return [
         violation(
           "high",
           "lint.plan.verification.section",
-          "## Verification Checkpoints has no Verification Checkpoint record \u2014 declare at least one `- CP<N>: ...` list item or set verification_cadence: final",
-          "replace the section guidance with one `- CP<N>: <record>` list item per Verification Checkpoint",
+          "## Verification Checkpoints has no complete Verification Checkpoint record \u2014 declare at least one `- CP<N>: goals=G<N>; probe=<...>` list item or set verification_cadence: final",
+          "replace the section guidance with one `- CP<N>: goals=G<N>; probe=<observed probe and expected vs disproving observation>` list item per Verification Checkpoint",
         ),
       ];
     }

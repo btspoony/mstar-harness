@@ -48,7 +48,7 @@ status: Todo
 
 ## Verification Checkpoints
 
-<!-- Omit unless `verification_cadence: sync-checkpoint`. Replace this comment with one `- CP<N>: <record>` list item per Verification Checkpoint naming its slice boundary (`delivery.head_ref` for inter-plan), first-tested `G<N>` items and Assumptions, one discriminating development-layer probe with expected and disproving observation, gated dependents, In-slice claims and Deferred-to-later-CP exclusions. Contract → `mstar-verification/references/shared/evidence-contract.md` § Verification checkpoints. -->
+<!-- Omit unless `verification_cadence: sync-checkpoint`. Replace this comment with one `- CP<N>: goals=G<N>; probe=<discriminating probe and expected vs disproving observation>` list item per Verification Checkpoint naming its slice boundary (`delivery.head_ref` for inter-plan), first-tested `G<N>` items and Assumptions, gated dependents, In-slice claims and Deferred-to-later-CP exclusions. Contract → `mstar-verification/references/shared/evidence-contract.md` § Verification checkpoints. -->
 
 ## Async Verification
 

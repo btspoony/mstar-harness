@@ -2913,7 +2913,7 @@ describe("planQualityBar verification cadence", () => {
   test("the unfilled plan-template cadence sections do not satisfy validation", () => {
     const sync = planQualityBar(cadencePlan("behavioral", "sync-checkpoint", `${templateSection("Verification Checkpoints")}\n`));
     expect(sync.violations.map((v) => v.code)).toEqual(["lint.plan.verification.section"]);
-    expect(sync.violations[0]!.message).toContain("no Verification Checkpoint record");
+    expect(sync.violations[0]!.message).toContain("no complete Verification Checkpoint record");
 
     const async = planQualityBar(cadencePlan("behavioral", "async-sidecar", `${templateSection("Async Verification")}\n`));
     expect(async.violations.map((v) => v.code)).toEqual(Array.from({ length: 5 }, () => "lint.plan.verification.field"));
@@ -2929,8 +2929,13 @@ describe("planQualityBar verification cadence", () => {
   });
 
   test("sync-checkpoint with a filled ## Verification Checkpoints admits", () => {
-    const result = planQualityBar(cadencePlan("behavioral", "sync-checkpoint", "## Verification Checkpoints\n\n- CP1: slice boundary and probe.\n"));
+    const result = planQualityBar(cadencePlan("behavioral", "sync-checkpoint", "## Verification Checkpoints\n\n- CP1: goals=G1; probe=expected vs observed replay.\n"));
     expect(result.violations).toEqual([]);
+  });
+
+  test.each(["- CP1:", "- unrelated list item"])("a sync-checkpoint record %s refuses", (record) => {
+    const result = planQualityBar(cadencePlan("behavioral", "sync-checkpoint", `## Verification Checkpoints\n\n${record}\n`));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.verification.section"]);
   });
 
   test("async-sidecar requires ## Async Verification and its five fields", () => {
@@ -2954,7 +2959,7 @@ describe("planQualityBar verification cadence", () => {
   });
 
   test.each([
-    ["sync-checkpoint", "## Verification Checkpoints\n\n- CP1: slice boundary and probe.\n"],
+    ["sync-checkpoint", "## Verification Checkpoints\n\n- CP1: goals=G1; probe=expected vs observed replay.\n"],
     ["async-sidecar", ASYNC_SECTION],
   ])("visual can pair with %s when its prototype baseline is confirmed", (cadence, body) => {
     const result = planQualityBar(cadencePlan("visual", cadence, body));

@@ -1128,8 +1128,12 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
     const cadence = baselines.verificationCadence ?? "";
     const knownSurface = surface === "" || surface === "visual" || surface === "behavioral" || surface === "none";
     const knownCadence = cadence === "" || cadence === "final" || cadence === "sync-checkpoint" || cadence === "async-sidecar" || cadence === "external-e2e";
-    if (knownSurface && surface !== "" && surface !== "visual") return [];
-    if (knownCadence && cadence !== "" && cadence !== "final") return [];
+    // see docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md - a skip needs BOTH axes known valid; one
+    // misspelled axis may not borrow exemption from the other.
+    if (knownSurface && knownCadence) {
+      if (surface !== "" && surface !== "visual") return [];
+      if (cadence !== "" && cadence !== "final") return [];
+    }
   }
   const violations: ValidationResult[] = [];
   type Block = { name: string; fields: Map<string, string[]> };
