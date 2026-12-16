@@ -19,8 +19,9 @@ Choose exactly one method from the assigned action. Both methods use `references
 | Judge supplied observations | `## Evaluation`, plus `evaluation/visual.md` for visual evidence | Independent claim rows and optional dimensional ratings |
 | Project producer records for blind review | `references/shared/evidence-contract.md` § Blind packet | The three-input packet, or a named contamination/missingness gap |
 | Run a declared high-risk Goal Checkpoint pulse | `references/shared/evidence-contract.md` § Goal checkpoints | Independent judgment of only the In-slice claims, any counterexample and the smallest missing gap |
+| Capture or judge async shadow sidecar evidence | `references/shared/async-sidecar.md` and the selected Execution or Evaluation practice | Paired sanitized Base vs CP-k observation or the four-input blind diff return |
 
-A verifier uses evaluation only. Ordinary unit tests stay in their owning test workflow. `unit-lint` and `N/A` plans owe no capture. Real-environment authorization stays in `mstar-e2e`; plan capture and publication gates stay in `mstar-phase-gates`.
+A verifier uses evaluation only. Ordinary unit tests stay in their owning test workflow. `ui_verification_mode: unit-lint` and `N/A` owe no local visual capture; a development plan declaring `## Evidence Surface` other than `N/A` still owes its declared async sidecar capture. Real-environment authorization stays in `mstar-e2e`; plan capture and publication gates stay in `mstar-phase-gates`.
 
 ## Workflow
 
@@ -62,4 +63,5 @@ The producer returns the shared contract's observation fields in its existing re
 | Judging behavior | `references/evaluation/methodology.md` |
 | Judging visual evidence | `references/evaluation/visual.md` |
 | Preparing or checking a blind review | `references/evaluation/blind-review.md` |
+| Async shadow sidecar capture or blind diff verification | `references/shared/async-sidecar.md` |
 | Scoring is requested | `references/evaluation/scoring-rubric.md` |
