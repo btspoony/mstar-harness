@@ -1,0 +1,155 @@
+# Migrating to Morning Star 6.0
+
+This page is the operator path from the 5.0 line to 6.0: the breaking and behavioral changes in the approved GA scope, the exact commands and refusals this build emits, and links to the contracts that own each behavior. The durable command contract is [commands.md](commands.md) and the [object-first command surface spec](specs/architecture/object-first-command-surface.md); the decision record is the [object-first command surface ADR](adr/implemented/architecture/2026-12-10-object-first-command-surface.md). The 4.9-line cutover and backup mechanics remain [Migrating to Morning Star 5.0](migration-5.0.md).
+
+## At a glance
+
+| Breaking or behavioral item | Consequence | Section |
+| --- | --- | --- |
+| Object-first command surface | Retired 5.0 command ids are gone; an old invocation is an unknown command (exit `2`, `command.invalid-input`) with no alias. | [Object-first CLI and command surface](#object-first-cli-and-command-surface) |
+| MCP tool profile | A default `mstar mcp` connection publishes the runtime surface only; ten maintenance commands are withheld until `--profile full`. | [Runtime and full MCP tool profiles](#runtime-and-full-mcp-tool-profiles) |
+| Entry and task-pack layout | `pm` and `pm-iteration` are the two lead skill entries; `/iteration-*` commands are retired; direct entries use registered packs and `Closure:` declarations. | [Lead, direct entries, and task packs](#lead-direct-entries-and-task-packs) |
+| Completion-scoped review | Plan QC defaults to one seat; risks add lens seats; task review is selected only for a handoff or protected risk; tri needs explicit `--tri`. | [Completion-scoped review and review_risks](#completion-scoped-review-and-review_risks) |
+| Visible run limits | `RUN_LIMITS` states owner, measurement, outcome and enforcement; `MSTAR_RUN_CAPACITY` feeds measured remaining context to `sdd exec`. | [Visible run limits and MSTAR_RUN_CAPACITY](#visible-run-limits-and-mstar_run_capacity) |
+| dsh audit validation moved | The native `mstar_audit_validate` tool is removed; use the shared `mstar audit validate <report>` command or folded `mstar_audit` action `validate`. | [dsh audit validation uses the shared command](#dsh-audit-validation-uses-the-shared-command) |
+| omp extension surface | omp ships three extensions; Phase-2 orchestration and model-handoff state are gone; only the `prepareSlow` plugin setting remains. | [omp extension slimming and goal-verification](#omp-extension-slimming-and-goal-verification) |
+| Goal Contract, prototype baseline, blind review | Plans freeze a confirmed Goal Contract and prototype revision; evidence records both baselines; independent blind product review uses a three-input packet. | [Goal Contract, prototype baseline, and blind product review](#goal-contract-prototype-baseline-and-blind-product-review) |
+
+## Before you start
+
+- Finish in-flight plans, iterations and sessions on the 5.0 CLI. Continuing a row across the update is not verified by this release.
+- Stop every host writer before updating or copying the store: other CLI invocations, host sessions, hooks, dashboards and editor plugins that open the store. A running host keeps the code it loaded until it is restarted or reloaded.
+- Take your own recovery copy of the control checkout's `{HARNESS_DIR}/store.db`. Stopped handles alone are not a verified snapshot after an unclean writer exit: take a SQLite-consistent copy with `sqlite3 <abs>/store.db ".backup '<abs>/recovery.db'"`, or a file copy only after a completed `PRAGMA wal_checkpoint(TRUNCATE)` that reports every frame checkpointed. The consistent-copy rules and the narrower scope of `store backup --out` (the verified image of one `ACTIVE` collaboration lane) with its `store collaboration restore` are in [Backup and restore](migration-5.0.md#backup-and-restore).
+- Keep the CLI and each host plugin on the same exact published version. For a prerelease, pin one exact version instead of `latest`; the per-host refresh commands are in the [re-install table](../INSTALL.md#upgrading-from-3x), and the retired-to-current command table and prerelease example are in [Upgrading from 5.0](../INSTALL.md#upgrading-from-5x). `mstar doctor --target <host>` reports the installed tree and plugin version mismatches.
+- Update the CLI and each host's plugin copy, then restart or reload the host (on omp, updated extensions require a new host process; `/reload-plugins` refreshes skills and commands). Verify read-only before writing anything:
+
+```bash
+mstar harness paths --check
+mstar plan status --plan <id>
+mstar workflow status --workflow <id>
+mstar iteration next --iteration <id>
+mstar doctor --target <host>
+mstar schema --family <name>
+```
+
+If one of those reads refuses, stop there, capture the refusal with `mstar report`, and restore your own copy with every writer stopped rather than editing the store by hand.
+
+## Object-first CLI and command surface
+
+The command catalogue is object-first: a command id is `<object>.<action>`, such as `plan run`, `plan done`, `workflow resume` and `iteration run`. Cross-object reads keep their own top-level families (`status`, `lint`, `doctor`, `schema`, `dashboard`, `report`), and collaboration verbs (`issue`, `milestone`, `project`, `issue-sync`, and the collaboration subset of `store`) keep their ids and data contracts. Execution entries are one-shot and expose ids, state, evidence handles and executable `next[]` navigation; none of the eight daily Plan/Workflow entries (`plan run`, `plan status`, `plan progress`, `plan done`, `workflow status`, `workflow resume`, `workflow close`, `workflow cleanup`) merges or writes `Done` outside `plan done`.
+
+The command ids superseded by the cutover are removed. An old invocation is refused as an unknown command with exit `2` and `command.invalid-input`; no alias keeps it working, and the retired `status` backlog and archive routes have no replacement verb (issues, milestones and projects use the `issue`, `milestone` and `project` families). The `pr-review` family, `path resolve|check`, `worktree check`, `harness scaffold`, `audit scaffold|secret-scan|supply-chain`, `migrate`, and the succeeded workflow/iteration/plan/session/status ids are gone from CLI help, MCP discovery, `schema`, skills and recovery text. Read the retired-to-current table in [Upgrading from 5.0](../INSTALL.md#upgrading-from-5x) and the current entry point map in [commands.md](commands.md) before updating scripts or host overrides.
+
+Per-action admission is strict: each action publishes and accepts only the fields it consumes, and a foreign or unselected-mode field is refused rather than stripped. `mstar schema --family <name>` prints a family's actions and `mstar schema --command <id>` prints one action's shape. The catalogue, seat split and transport rules are owned by the [object-first command surface spec](specs/architecture/object-first-command-surface.md) and its [ADR](adr/implemented/architecture/2026-12-10-object-first-command-surface.md).
+
+## Runtime and full MCP tool profiles
+
+`mstar mcp --profile <runtime|full>` chooses what an MCP connection publishes:
+
+```bash
+mstar mcp --profile runtime
+mstar mcp --profile full
+```
+
+The default is `runtime`, the executing surface every leaf or coordinator unit calls. `full` adds the ten maintenance commands: `status.findings-cleanup`, `status.tech-debt`, `planboard.check`, `issue-sync.pending`, `issue-sync.apply`, `issue-sync.ingest`, `design-md.validate`, `skill.lint`, `roles.validate` and `plugin.validate`. A host launcher that omits `--profile` inherits `runtime`; an operator's trailing `--profile full` or `--profile=full` arguments are preserved by the OpenCode plugin's refresh.
+
+A call naming one of the three withheld actions inside a family tool the runtime profile still publishes — `mstar_roles` (`roles.validate`) and `mstar_status` (`status.findings-cleanup`, `status.tech-debt`) — refuses with `<id>.profile-hidden` (exit `1`) and recovery to reconnect the server with `mstar mcp --profile full`. The other seven withheld actions belong to families whose every action is maintenance (`mstar_issue_sync` 3, `mstar_planboard` 1, `mstar_design_md` 1, `mstar_skill` 1, `mstar_plugin` 1), which publish no runtime tool, so `tools/call` answers with the transport's unknown-tool error and correction hint rather than `<id>.profile-hidden`. Discover their members with `mstar schema --family <family>`, which lists them with the full-profile requirement.
+
+`store.*` remains CLI-only on both profiles. Its actions stay listed on `mstar_store`, and each call refuses with `<id>.cli-only` naming the command's own shell route. The profile lists are declared in `packages/commands/src/tool-profiles.ts`; the flag and refusal contract are in `packages/cli/src/mcp/command.ts` and `packages/cli/src/mcp/register.ts`.
+
+## Lead, direct entries, and task packs
+
+The lead entries are exactly two skills: `pm` for one plan or hotfix, and `pm-iteration` for an iteration. `pm` stops at iteration scope and names `pm-iteration`; `pm-iteration` resumes an active locked iteration, runs autonomous Phase 1 only on explicit opt-in or a declared scale, and otherwise runs interactive Phase 1. The former `/iteration-start`, `/iteration-drive` and `/iteration-loop` slash commands are retired with no alias.
+
+Direct work enters through the `drt` skill (skill-form only, with no slash command of its own; a skill-invoking host loads it as `/skill:drt`) or through one of the eight direct slash commands: `/amazing-audit`, `/amazing-wish`, `/amazing-test-audit`, `/amazing-pr-review`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance` and `/codebase-skills-improve`. Each direct slash command is a registered bounded task pack that declares one `Closure:` line in its command router; `orche` is a skill-only coordination entry (`direct · coordination`) and ships no `/orche` command. `drt` is the one tracked exception whose closure is selected at run time from the role capability declarations, and the `/amazing-wish` pack is registered separately as a standalone read-only pack.
+
+A registered pack boots only its own bounded closure and excludes `mstar-harness-core`, `mstar-roles` and `mstar-host` from unconditional startup; lifecycle, authorization, role or host needs stop the pack and hand off to `pm` or `pm-iteration`. The registry, closure grammar, byte bounds and per-pack reference triggers are owned by the [standalone task-pack loading spec](specs/architecture/task-pack-loading.md) and the [entry inventory](../skills/mstar-harness-core/references/entry-inventory.md). Direct commands never become a coordinator, dispatch no second role seat beyond an authorized read-only `scout`/`explore` fan-out, and hand multi-plan, iteration, delivery-chain, merge-authorization or independent multi-seat review work to the lead entry. The full command index is [commands.md](commands.md).
+
+## Completion-scoped review and review_risks
+
+Plan QC is selected by declared risk, not fixed seat arithmetic. For an `sdd` round, the default is the single `qc-specialist` seat; each declared risk name from `REVIEW_RISKS` adds the seat its `RISK_LENS` mapping selects from `QC_SEAT_IDS` (`qc-specialist`, `qc-specialist-2`, `qc-specialist-3`). `mstar review seats` projects the selection:
+
+```bash
+mstar review seats <assignment-file> [--mode sdd|inline|targeted] [--reviewers <list>] [--risks <list>] [--handoffs <list>] [--tri "<owner>: <reason>"]
+```
+
+The three-seat full tri wave is selected only by an explicit `--tri "<owner>: <reason>"` policy override; a supplied `--reviewers` list must equal the selected seats (an override wave must be the exact tri set), otherwise the call refuses `dispatch.seat-selection.mismatch`, and a bad tri identity refuses `dispatch.tri-identity.invalid` — a bad tri-override reviewer set refuses that code before the generic `dispatch.seat-selection.mismatch` check. An `inline` round keeps its fixed single seat and refuses review-selection fields with `review-selection.mode.not-sdd`; a `targeted` re-review lists one to three seats. `mstar sdd resume --task-review <selected|none>` defaults to per-round: omitted, each progress-ledger row verifies its unit by its own clause (a selected review row is `review clean, review: task-N-review.md`; an unreviewed row is `review mode: none`), while explicit `selected` accepts only reviewed rows and explicit `none` only unreviewed rows.
+
+Targeted task review (L2 by `code-reviewer`) is selected only for a declared handoff (`interface-handoff` or `expensive-downstream-decision`), a protected risk (`security`, `permission`, `destructive-action`, `compliance`, `pm-acceptance`), or an explicit handoff claim — not by default. Risk selection and delegation decisions are validated by `mstar dispatch validate <assignment-file>`:
+
+- An Assignment on `execution_mode: sdd` must declare `review_risks` (`none` is a valid recorded decision) or validation refuses `review-selection.risks.missing`. An unknown risk refuses `review-selection.risk.unknown` and an unknown handoff refuses `review-selection.handoff.unknown`; declaring a non-empty `review_risks`/`review_handoffs` or a policy override on an `inline` round refuses `review-selection.mode.not-sdd`, while the declared-empty token `none` normalizes to an empty list and passes.
+- `mstar review seats` reads the Assignment's `review_risks` and `review_handoffs` front matter when `--risks` and `--handoffs` are omitted, so the CLI and dispatch validation answer the same for one file.
+- `mstar dispatch validate` also checks the declared lead/child delegation decision keys (`delegation_reasons`, `delegation_reason`, `delegation_isolated`, `delegation_unit`) and returns the checked decision and projected `runLimits`.
+
+The pure selection tables (`REVIEW_RISKS`, `REVIEW_HANDOFFS`, `RISK_LENS`, `PROTECTED_CONTROL_OWNERS`, `selectReview`) live in `packages/engine/src/domains/workflow/review-selection.ts`; the CLI projection and Assignment front-matter fallback are in `packages/commands/src/families/validation.impl.ts` and `packages/engine/src/domains/workflow/dispatch.ts`. Review orchestration and seat budgets belong to the `mstar-review-qc` skill.
+
+## Visible run limits and MSTAR_RUN_CAPACITY
+
+Every enforced limit states its owner and purpose, measurement source, observable outcome and enforcement (`engine` or `external`) in `RUN_LIMITS` (`packages/engine/src/domains/workflow/run-outcome.ts`). The catalog includes `review-seat-expansion`, `implement-round-capacity`, `host-process-timeout`, `host-context-window`, `pr-review-tier-caps` and `skill-eval-unit-timeout`; owning symbols carry the numeric ceilings rather than this guide. A stop records a known `RUN_LIMITS` id, never a free-form name, and `limitRecord` refuses an externally enforced id. `mstar dispatch validate` projects the declared limits in `runLimits`.
+
+`mstar sdd exec` reads the host's remaining capacity from one-line JSON in the child environment variable `MSTAR_RUN_CAPACITY`:
+
+```json
+{"limitId":"host-context-window","remaining":<finite number>,"unit":"tokens","measurementSource":"<non-blank source>"}
+```
+
+The only accepted limit id for capacity is the engine-enforced `host-context-window` (an externally enforced id, a non-capacity id, a mismatched `unit`, a non-finite `remaining` or a blank `measurementSource` is invalid). A valid value is reported in the run context (`run.context.capacity.supported: true`); a remaining value at or below zero classifies the run as `capped` under `host-context-window`. An unset variable keeps the explicit `unsupported` disclosure. An invalid value is refused as `sdd.exec.run-capacity-invalid` before any child process starts; the recovery is to replace `MSTAR_RUN_CAPACITY` with the JSON the host published or unset it, then rerun the `mstar sdd exec` invocation.
+
+On omp, the coordinator extension publishes `MSTAR_RUN_CAPACITY` from the host's context usage on shell calls (`ExtensionContext.getContextUsage()`, `contextWindow - tokens`); when no valid reading exists it adds no prefix. `MSTAR_RUN_ORIGIN` remains unsupported on omp (as on every hosted-subagent adapter): the lead's origin is minted only by a CLI lead (`session run` or `mstar run origin --shell`) and inherited by `mstar sdd exec`, which refuses missing/invalid inheritance with `sdd.exec.run-origin-missing` or `sdd.exec.run-origin-invalid`. The per-host disclosure table and the `capped`/`timed_out` recovery contract are in [host-quirks](../skills/mstar-host/references/host-quirks.md#run-origin-elapsed-and-resume-disclosure) and [run-outcome](../skills/mstar-harness-core/references/run-outcome.md).
+
+## dsh audit validation uses the shared command
+
+The native dsh `mstar_audit_validate` tool is removed. Use the shared review-report credential validator:
+
+```bash
+mstar audit validate <report> [--list violations|secrets] [--offset <n>]
+```
+
+It is available on the CLI, on the folded `mstar_audit` MCP family as action `validate`, and in the command schema. Omitting `--list` returns the first page of both lists; `--list` narrows one; `--offset` is a zero-based row offset passed from `page.nextOffset` to retrieve the next page. A clean report returns zero counts with `audit.validate.ok` (exit `0`). Findings refuse `audit.validate.secrets-found` (exit `1`) with full counts, a bounded page and the `page.nextOffset` handle; secret rows carry only `{line, type}` and never reproduce the value. A missing report refuses `audit.validate.report-missing`, and a directory or permission-denied path refuses `audit.validate.report-unreadable`. The recovery is to redact the value, reference the file:line and credential type only, then rerun the command.
+
+On dsh, the surface exposes only the two boundary tools `mstar_plan_bind` and `mstar_execution_clear`. The dsh audit write-intent gate consumes the shared engine validator through the kernel entry, and its credential scan is unchanged. dsh review-report validation is `mstar audit validate <report>` (or `mstar_audit` action `validate`); coordinator ledger attribution uses native `mstar_plan_bind`, and slot clearing uses `mstar_execution_clear`. The retirement is recorded in `packages/engine/src/kernel/audit-validate.ts`, `packages/commands/src/families/audit.ts`, and the dsh row of [host-quirks](../skills/mstar-host/references/host-quirks.md#dsh).
+
+## omp extension slimming and goal-verification
+
+`@mstar-harness/omp` ships three extensions: `extensions/coordinator.js` (the host-derived `mstar_coordinator` tool and shell identity injection for `MSTAR_HOST_SESSION_ID`/`MSTAR_LEAF_SEAT`), `extensions/goal-verification.js` (the Goal + Verification hints below), and `extensions/mcp-identity.js` (per-call host session-id injection for eligible MCP actions). The former Phase-2 orchestration extension (including background advisory/extra-turn messages) and the former iteration model-handoff state machine (its tool, plugin settings, notices and readiness state) are removed; `mstar_model_handoff` and `mstar_phase2` no longer exist and no extension emits background notices, advisories or automatic continuation turns.
+
+The goal-verification extension works only from the native plugin setting `prepareSlow` (default `false`), which is the only plugin setting on this surface:
+
+- On a non-empty `verifier` subagent spawn, `before_subagent_spawn` returns `{ model: event.patterns, note }`. The `note` reports whether the configured verifier candidate model family differs from the parent session's current family (or states `cross-family unavailable` when the candidate stays in the same family or a family is unresolved). `model` is an unchanged echo of the already-configured `event.patterns` so omp retains the `note`; the extension never selects a different model, returns `block`/`reason`, or overrides native verifier configuration. Empty patterns and non-verifier agents return no result.
+- With `prepareSlow: true`, a top-level session that reads `mstar-prepare` (`skill://mstar-prepare`) switches once to `@slow` and stays there while prepare runs. When a plan's Goal Contract becomes owner-confirmed (`goal_contract_confirmation: owner-confirmed` with equal non-empty `goal_contract_revision` and `goal_contract_confirmed_revision`), it restores the prior model. A manual model change while pending cancels the pending restore; failures stay silent and no notices, advisories or automatic continuation turns are emitted.
+
+The three-extension surface and setting are documented in the [omp package README](../packages/omp/README.md) and the omp row of [host-quirks](../skills/mstar-host/references/host-quirks.md#omp). Keep the plugin and CLI on the same release; `mstar doctor --target omp` reports a mismatch.
+
+## Goal Contract, prototype baseline, and blind product review
+
+Prepare now freezes the owner's intent before specifications rewrite it, and plans keep criteria, tasks and evidence traceable to it. The [goal-driven proposed ADR](adr/proposed/process/2026-12-11-goal-driven-delivery.md) states the decision; its status remains **proposed** because human-rated anchor calibration and fixed-cohort adoption evidence are still pending. The delivered slices changed the plan template and gates as follows.
+
+### Goal Contract and trace
+
+A plan carries one `## Goal Contract` section with six required parts: Goal, Target users, Expected behavior change, Non-goals, Success signals and Assumptions. The first five are owner-confirmed; changing any of them advances `goal_contract_revision` and requires renewed owner confirmation of `goal_contract_confirmed_revision`. Assumptions are the author's inferences and do not by themselves advance the revision or require re-confirmation. A plan front matter records `goal_contract_revision`, `goal_contract_confirmed_revision`, `goal_contract_confirmation: owner-confirmed` and `goal_contract_confirmed_at`; an incomplete contract or unequal revisions refuses plan lock.
+
+The `## Acceptance Criteria` table has six columns — `ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition`. Every row repeats the plan's `goal_contract_revision`, names at least one goal item enumerated as `- G<N>: …` under Expected behavior change or Success signals, and declares exactly one evidence type (`test`, `trace`, `screenshot/video`, `manual checklist`). Every task carries `Satisfies: <criterion ids>`. An untraced criterion, an uncovered goal item, an invalid evidence type, or a task without `Satisfies` refuses plan lock. The template and rules live in the [plan template](../skills/mstar-artifacts/templates/plan.main.md) and [phase gates](../skills/mstar-phase-gates/SKILL.md).
+
+### Confirmed prototype baseline and dual-baseline evidence
+
+A plan that judges a capture — `ui_verification_mode` `visual-e2e` or `unit-lint`, or any criterion whose evidence type is `screenshot/video` — declares `prototype_revision` and `prototype_confirmation: owner-confirmed`; a criterion whose evidence type is `screenshot/video` refuses plan lock with `lint.plan.prototype.mode` unless the owner-confirmed mode is `visual-e2e`. Prototype confirmation approves a design baseline only and authorizes no implementation or merge.
+
+The confirmed prototype revision is the acceptance baseline beside the Goal Contract: a later prototype change invalidates that comparison, not the criterion, and a result that matches one baseline but reports `missing` or `mismatch` against the other is an acceptance finding. A stale record is repaired only by updating it to the plan's declared revisions with **both** results `missing`, or by recapturing or re-judging the scenario against its declared baseline. A task report's `Scenario:` block carries the five baseline fields `Criterion`, `Contract revision`, `Prototype revision`, `Contract result` and `Prototype result`, plus `Artifact` as a separate required field:
+
+```text
+Criterion: <criterion>
+Contract revision: <plan goal_contract_revision>
+Prototype revision: <plan prototype_revision or N/A>
+Contract result: match | mismatch | missing
+Prototype result: match | mismatch | missing
+```
+
+`Artifact: missing` states both results as `missing`. Report lint checks the block against the plan only when given it: `mstar lint <report> --type report --plan <plan-file> --profile mstar` refuses a block naming a revision other than the plan's `goal_contract_revision` or `prototype_revision`, and for a `visual-e2e` plan refuses a block when the plan declares no confirmed `prototype_revision`. Without `--plan`, report lint proves structure only, never freshness.
+
+### Blind product review and dimensional scores
+
+Before PM Acceptance, one independent blind product reviewer may judge the product. It starts in a fresh session with no contribution to the design, implementation or advisory review and runs on a model family different from the implementer's; where the host cannot supply one, the record states `cross-family: unavailable` with its reason. The packet has exactly three inputs: the confirmed Goal Contract with its revision; the applicable confirmed prototype revision or `N/A`; and one evidence entry per locked criterion (its goal item, definition, evidence type, revision and actual evidence or explicit `missing`), with redacted user-visible inputs and outputs. The packet excludes source, diffs, identities, plan narrative, task reports, self-assessment, producer verdicts, previous scores, operator ratings and feedback exports.
+
+Reviewer eligibility is recorded out of band, never inside the packet: the model family's identity or the reason it is unavailable, any `cross-family` limitation and its reason, session independence and any truncation. If a cross-family reviewer is unavailable, prior involvement exists, the packet is contaminated or truncated, or family or session independence is unobservable, the record discloses the reason and uncovered claims and is never treated as a blind pass. This review adds no QC seat, changes no completion-scoped selection and never supplies missing execution evidence; PM Acceptance remains the sole completion authority.
+
+When scoring is requested, the reviewer reports five separate dimensions — Requirement understanding, Prototype fidelity, Behavior coverage, Goal attainment and Over-design (higher means less excess) — with observable anchors and no total, average, threshold or automatic pass/fail. Ratings stay subordinate to observed claim rows; a missing artifact stays `missing`, and a human rating may cover an abstained dimension on the same evidence but never a missing criterion or the blind conclusion. Without recorded judge-human agreement, scores are reported `uncalibrated`, and no score decides acceptance, priority or merge. The procedure, packet rules, rubric and rating-record template are in [PM Acceptance](../skills/mstar-roles/references/project-manager/acceptance.md), [blind review](../skills/mstar-verification/references/evaluation/blind-review.md), [scoring rubric](../skills/mstar-verification/references/evaluation/scoring-rubric.md), [product-review-rubric.md](product-review-rubric.md) and [product-review-rating-record.md](product-review-rating-record.md). The earlier implemented decisions remain [zero-ceremony intent kernel](adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md) and [model-calibrated harness maintenance](adr/implemented/testing/2026-12-10-model-calibrated-harness-maintenance.md).

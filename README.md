@@ -69,7 +69,7 @@ Install through the host's native plugin manager, or this CLI's `init` flow wher
   - CLI: `npx @mstar-harness/cli init --target agy --scope project`
   - Native: `agy plugin install https://github.com/btspoony/mstar-harness`
 
-Upgrading an existing 4.x install is a reviewed cutover, not an installer step; follow [`docs/migration-5.0.md`](docs/migration-5.0.md). A 5.x install upgrades by finishing in-flight work first; the old-to-new command map and the checks around the update are in [Upgrading from 5.x](INSTALL.md#upgrading-from-5x).
+Upgrading an existing 4.x install is a reviewed cutover, not an installer step; follow [`docs/migration-5.0.md`](docs/migration-5.0.md). A 5.x install upgrades by finishing in-flight work first; the old-to-new command map and the checks around the update are in [Upgrading from 5.x](INSTALL.md#upgrading-from-5x). The 5.x → 6.0 breaking and behavioral changes and the upgrade path are in [`docs/migration-6.0.md`](docs/migration-6.0.md).
 
 ## Use
 
@@ -247,6 +247,7 @@ Host wiring, the issue and roadmap command families, and the details behind thes
 - [`INSTALL.md`](INSTALL.md) — install and verification per host, plus the `report` command in detail.
 - [`docs/commands.md`](docs/commands.md) — the eight direct slash commands and the two lead skill entries: arguments, when to use, owning skill.
 - [`docs/migration-5.0.md`](docs/migration-5.0.md) — upgrading from 4.9.x to the 5.0 collaboration authority: what breaks, the cutover ladder, and refusal recovery.
+- [`docs/migration-6.0.md`](docs/migration-6.0.md) — upgrading from 5.x to 6.0: breaking and behavioral changes, the upgrade path, and recovery.
 - [`CONCEPTS.md`](CONCEPTS.md) — the vocabulary the harness uses across skills and docs.
 - Release notes: [`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG_CN.md`](CHANGELOG_CN.md). CLI flags: the **`mstar-use-cli`** skill.
 - Maintainers: [`AGENTS.md`](AGENTS.md).
