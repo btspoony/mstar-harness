@@ -1197,8 +1197,7 @@ export type IssueReceipt = {
 };
 
 export type IssueFilter = {
-  projectId?: string;
-  disposition?: Disposition;
+  disposition?: Disposition,
   kind?: IssueKind;
   severity?: Severity;
   query?: string;
@@ -1208,8 +1207,7 @@ export type IssueFilter = {
 
 export type IssueSummary = {
   id: string;
-  projectId: string;
-  title: string;
+  title: string,
   kind: IssueKind;
   severity: Severity;
   disposition: Disposition;
@@ -1224,8 +1222,7 @@ export type IssueSummary = {
 export type ProviderOnlyIssue = {
   kind: "provider-only";
   issueRef: null;
-  projectId: string;
-  title: string;
+  title: string,
   nativeStatus: string;
   providerUpdatedAt: string;
   identity: ProviderIssueIdentity;
@@ -1234,8 +1231,7 @@ export type ProviderOnlyIssue = {
 export type IssuePage = {
   items: IssueSummary[];
   total: number;
-  projectCount: number;
-  storeRevision: number;
+  storeRevision: number,
   providerIssues?: ProviderOnlyIssue[];
 };
 
@@ -1302,8 +1298,7 @@ export type IssueProjectMove = {
 
 export type IssueDetail = {
   id: string;
-  projectId: string;
-  title: string;
+  title: string,
   kind: IssueKind;
   severity: Severity;
   disposition: Disposition;
@@ -2671,8 +2666,7 @@ export type ProjectMilestoneStatus = "planned" | "active" | "delivered" | "dropp
 
 export type ProjectMilestoneDTO = {
   milestoneId: string;
-  projectId: string;
-  name: string;
+  name: string,
   effortSessions: number | null;
   status: ProjectMilestoneStatus;
   ordinal: number;
@@ -2691,12 +2685,11 @@ export type MilestoneMutation = { operationId: string; expectedStoreRevision: nu
 export type MilestoneReceipt = { projectId: string; milestoneId: string; revision: number; storeRevision: number; changed: boolean };
 export type MilestoneIssueDTO = { id: string; title: string; acceptance: string; disposition: Disposition; revision: number };
 export type MilestoneRead = {
-  projectId: string;
-  milestones: ProjectMilestoneDTO[];
+  milestones: ProjectMilestoneDTO[],
   issues: Array<MilestoneIssueDTO & { milestoneId: string }>;
   unassignedIssues: number;
 };
-export type MilestoneNamesRead = { milestones: Array<{ projectId: string; name: string }> };
+export type MilestoneNamesRead = { milestones: Array<{ name: string }> };
 
 export type MilestoneErrorCode =
   | "milestone.schema-outdated"
@@ -2750,7 +2743,6 @@ export type RemoteMigrationIssue = Readonly<{
 export type RemoteMigrationManifest = Readonly<{
   version: 1;
   migrationId: string;
-  projectId: string;
   source: Readonly<{ repoKey: string; storeId: string; epoch: number; revision: number }>;
   milestones: readonly RemoteMilestone[];
   issues: readonly RemoteMigrationIssue[];

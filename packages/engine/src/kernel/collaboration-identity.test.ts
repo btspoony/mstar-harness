@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+
+
 import {
   assertSelectionUnchanged,
   clearSelectorObservation,
@@ -416,7 +418,6 @@ const CANONICAL_REPO_KEY = "github.com/acme/widgets";
 const SELECTOR_REF = "refs/heads/mstar-collaboration-authority";
 
 const SELECTED_PROJECT = {
-  localProjectId: "fixture-project",
   provider: "linear",
   workspaceId: "11111111-1111-4111-8111-111111111111",
   teamId: "22222222-2222-4222-8222-222222222222",
@@ -453,12 +454,12 @@ function makeSelectorOrigin(): { bare: string; publish(payload: unknown | string
 
 function selectorPayload(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    version: 1,
+    version: 2,
     repoKey: CANONICAL_REPO_KEY,
     generation: 3,
     mode: "remote",
     phase: "active",
-    projects: [SELECTED_PROJECT],
+    binding: SELECTED_PROJECT,
     previous: null,
     cutover: null,
     ...overrides,
@@ -535,7 +536,7 @@ describe("remote selector resolution", () => {
       commit,
       generation: 4,
       phase: "active",
-      projects: [SELECTED_PROJECT],
+      binding: SELECTED_PROJECT,
       previous: null,
       cutover: null,
     });
@@ -561,10 +562,10 @@ describe("remote selector resolution", () => {
     const origin = makeSelectorOrigin();
     const repo = remoteRepo(origin.bare);
 
-    origin.publish(selectorPayload({ mode: "local", projects: [] }));
+    origin.publish(selectorPayload({ mode: "local", binding: null }));
     expect(refusal(() => resolveAt(repo)).code).toBe("collaboration.stale-binding");
 
-    origin.publish(selectorPayload({ mode: "mirror", projects: [] }));
+    origin.publish(selectorPayload({ mode: "mirror", binding: null }));
     const mode = refusal(() => resolveAt(remoteRepo(origin.bare, "local")));
     expect(mode.code).toBe("collaboration.stale-binding");
     expect(mode.message).toContain("mode=mirror");
@@ -604,15 +605,17 @@ describe("remote selector resolution", () => {
     const origin = makeSelectorOrigin();
     const repo = remoteRepo(origin.bare);
     const cases: unknown[] = [
-      selectorPayload({ version: 2 }),
+      selectorPayload({ version: 3 }),
       selectorPayload({ generation: 0 }),
-      selectorPayload({ projects: [] }),
-      selectorPayload({ projects: [{ ...SELECTED_PROJECT, projectId: "ENG-42" }] }),
-      selectorPayload({ projects: [{ ...SELECTED_PROJECT, teamId: "Engineering" }] }),
-      selectorPayload({ projects: [{ ...SELECTED_PROJECT, workspaceId: "eng-42" }] }),
-      selectorPayload({ projects: [{ ...SELECTED_PROJECT, writerId: "writer-one" }] }),
-      selectorPayload({ projects: [SELECTED_PROJECT, SELECTED_PROJECT] }),
-      selectorPayload({ projects: [{ ...SELECTED_PROJECT, journalIssueId: "https://linear.app/issue" }] }),
+      selectorPayload({ version: 1 }),
+      selectorPayload({ binding: null }),
+      selectorPayload({ binding: { ...SELECTED_PROJECT, projectId: "ENG-42" } }),
+      selectorPayload({ binding: { ...SELECTED_PROJECT, teamId: "Engineering" } }),
+      selectorPayload({ binding: { ...SELECTED_PROJECT, workspaceId: "eng-42" } }),
+      selectorPayload({ binding: { ...SELECTED_PROJECT, writerId: "writer-one" } }),
+      selectorPayload({ binding: [SELECTED_PROJECT, SELECTED_PROJECT] }),
+      selectorPayload({ binding: { ...SELECTED_PROJECT, journalIssueId: "https://linear.app/issue" } }),
+
       selectorPayload({ previous: { selectorCommit: "a".repeat(40), generation: 4, mode: "local" } }),
       selectorPayload({ phase: "pending" }),
     ];
@@ -654,7 +657,7 @@ describe("remote selector resolution", () => {
 
   test("the commit-boundary fence names the observation and the recorded binding separately", () => {
     const observedOrigin = makeSelectorOrigin();
-    observedOrigin.publish(selectorPayload({ mode: "local", projects: [], generation: 3 }));
+    observedOrigin.publish(selectorPayload({ mode: "local", binding: null, generation: 3 }));
     const observed = remoteRepo(observedOrigin.bare, "local");
     expect(resolveAt(observed).mode).toBe("local");
     git(observedOrigin.bare, "update-ref", "-d", SELECTOR_REF);
@@ -751,7 +754,7 @@ describe("remote selector resolution", () => {
       commit,
       generation: 7,
       phase: "draining",
-      projects: [SELECTED_PROJECT],
+      binding: SELECTED_PROJECT,
       previous,
       cutover,
     });
@@ -768,7 +771,7 @@ describe("remote selector resolution", () => {
       selectorPayload({
         generation: 8,
         mode: "local",
-        projects: [],
+        binding: null,
         phase: "draining",
         previous: { selectorCommit: "a".repeat(40), generation: 7, mode: "local" },
         cutover: {
@@ -826,7 +829,7 @@ describe("remote selector resolution", () => {
   test("an origin that cannot be asked never turns a seen selector into a fresh absence", () => {
     for (const mode of ["local", "mirror"] as const) {
       const origin = makeSelectorOrigin();
-      const commit = origin.publish(selectorPayload({ mode, projects: [], generation: 3 }));
+      const commit = origin.publish(selectorPayload({ mode, binding: null, generation: 3 }));
       const repo = remoteRepo(origin.bare, mode);
       expect(resolveAt(repo).selection?.commit).toBe(commit);
       rmSync(origin.bare, { recursive: true, force: true });
@@ -860,7 +863,7 @@ describe("remote selector resolution", () => {
   test("a selector seen before a failed confirmation still fences an offline retry", () => {
     for (const mode of ["local", "mirror"] as const) {
       const origin = makeSelectorOrigin();
-      const commit = origin.publish(selectorPayload({ mode, projects: [], generation: 3 }));
+      const commit = origin.publish(selectorPayload({ mode, binding: null, generation: 3 }));
       const repo = remoteRepo(origin.bare, mode);
 
       const first = (() => {
@@ -896,7 +899,7 @@ describe("remote selector resolution", () => {
       const location = resolveAt(repo);
       expect("selection" in location).toBe(false);
 
-      const commit = origin.publish(selectorPayload({ mode, projects: [], generation: 3 }));
+      const commit = origin.publish(selectorPayload({ mode, binding: null, generation: 3 }));
       const fence = refusal(() => assertSelectionUnchanged(contextAt(repo), location));
       expect(fence.code).toBe("collaboration.stale-binding");
       expect(fence.message).toContain(commit);
@@ -911,7 +914,7 @@ describe("remote selector resolution", () => {
   test("a held selection keeps deletion and movement on separate recoveries", () => {
     for (const mode of ["local", "mirror"] as const) {
       const origin = makeSelectorOrigin();
-      const commit = origin.publish(selectorPayload({ mode, projects: [], generation: 3 }));
+      const commit = origin.publish(selectorPayload({ mode, binding: null, generation: 3 }));
       const repo = remoteRepo(origin.bare, mode);
       const location = resolveAt(repo);
       expect(location.selection?.commit).toBe(commit);
@@ -922,7 +925,7 @@ describe("remote selector resolution", () => {
       expect(deleted.message).toContain("Re-publish the reviewed");
 
       const movedOrigin = makeSelectorOrigin();
-      movedOrigin.publish(selectorPayload({ mode, projects: [], generation: 3 }));
+      movedOrigin.publish(selectorPayload({ mode, binding: null, generation: 3 }));
       const movedRepo = remoteRepo(movedOrigin.bare, mode);
       const movedLocation = resolveAt(movedRepo);
       expect(movedLocation.selection).toBeDefined();
@@ -957,7 +960,7 @@ describe("remote selector resolution", () => {
   test("a selector deleted after this checkout observed it is never a fresh absence", () => {
     for (const mode of ["local", "mirror"] as const) {
       const origin = makeSelectorOrigin();
-      const commit = origin.publish(selectorPayload({ mode, projects: [], generation: 3 }));
+      const commit = origin.publish(selectorPayload({ mode, binding: null, generation: 3 }));
       const observed = remoteRepo(origin.bare, mode);
       expect(resolveAt(observed).mode).toBe(mode);
       expect(
@@ -976,7 +979,7 @@ describe("remote selector resolution", () => {
 
   test("a selector observed by live lookup stays evidence when its payload cannot be read", () => {
     const fetchOrigin = makeSelectorOrigin();
-    const fetchCommit = fetchOrigin.publish(selectorPayload({ mode: "local", projects: [], generation: 3 }));
+    const fetchCommit = fetchOrigin.publish(selectorPayload({ mode: "local", binding: null, generation: 3 }));
     const fetchRepo = remoteRepo(fetchOrigin.bare, "local");
     git(fetchRepo, "config", "fetch.parallel", "bogus");
     const failedFetch = refusal(() => resolveAt(fetchRepo));
@@ -1049,7 +1052,7 @@ describe("selector observation withdrawal", () => {
 
   test("a confirmed-absent origin withdraws the recorded observation and permits local resolution", async () => {
     const origin = makeSelectorOrigin();
-    const commit = origin.publish(selectorPayload({ mode: "local", projects: [], generation: 3 }));
+    const commit = origin.publish(selectorPayload({ mode: "local", binding: null, generation: 3 }));
     const repo = remoteRepo(origin.bare, "local");
     expect(resolveAt(repo).mode).toBe("local");
     const observation = join(repo, ".mstar", "collaboration-selector-observation.json");
@@ -1081,7 +1084,7 @@ describe("selector observation withdrawal", () => {
     // observation, so an unreadable one must not dead-end in the fence's generic refusal; the ordinary fence
     // reader is asserted unchanged in its own case below.
     const origin = makeSelectorOrigin();
-    origin.publish(selectorPayload({ mode: "local", projects: [], generation: 3 }));
+    origin.publish(selectorPayload({ mode: "local", binding: null, generation: 3 }));
     const repo = remoteRepo(origin.bare, "local");
     expect(resolveAt(repo).mode).toBe("local");
     const observation = join(repo, ".mstar", "collaboration-selector-observation.json");
@@ -1109,7 +1112,7 @@ describe("selector observation withdrawal", () => {
 
   test("a malformed observation refuses the withdrawal and leaves it byte-identical", async () => {
     const origin = makeSelectorOrigin();
-    origin.publish(selectorPayload({ mode: "local", projects: [], generation: 3 }));
+    origin.publish(selectorPayload({ mode: "local", binding: null, generation: 3 }));
     const repo = remoteRepo(origin.bare, "local");
     expect(resolveAt(repo).mode).toBe("local");
     const observation = join(repo, ".mstar", "collaboration-selector-observation.json");
@@ -1133,7 +1136,7 @@ describe("selector observation withdrawal", () => {
     // see docs/specs/architecture/collaboration-authority.md — the withdrawal's translation is scoped to its
     // boundary, so resolution keeps the fence's own code.
     const origin = makeSelectorOrigin();
-    origin.publish(selectorPayload({ mode: "local", projects: [], generation: 3 }));
+    origin.publish(selectorPayload({ mode: "local", binding: null, generation: 3 }));
     const repo = remoteRepo(origin.bare, "local");
     expect(resolveAt(repo).mode).toBe("local");
     writeFileSync(join(repo, ".mstar", "collaboration-selector-observation.json"), "{not json");
@@ -1155,7 +1158,7 @@ describe("selector observation withdrawal", () => {
 
   test("a still-published selector refuses and keeps the observation", async () => {
     const origin = makeSelectorOrigin();
-    const commit = origin.publish(selectorPayload({ mode: "local", projects: [], generation: 3 }));
+    const commit = origin.publish(selectorPayload({ mode: "local", binding: null, generation: 3 }));
     const repo = remoteRepo(origin.bare, "local");
     expect(resolveAt(repo).mode).toBe("local");
     const out = withdrawalOut(repo);
@@ -1176,7 +1179,7 @@ describe("selector observation withdrawal", () => {
 
   test("an unreachable origin is never read as a withdrawal", async () => {
     const origin = makeSelectorOrigin();
-    origin.publish(selectorPayload({ mode: "local", projects: [], generation: 3 }));
+    origin.publish(selectorPayload({ mode: "local", binding: null, generation: 3 }));
     const repo = remoteRepo(origin.bare, "local");
     expect(resolveAt(repo).mode).toBe("local");
     rmSync(origin.bare, { recursive: true, force: true });
@@ -1212,7 +1215,7 @@ describe("selector observation withdrawal", () => {
 
   test("the receipt is create-only and an existing file refuses before any removal", async () => {
     const origin = makeSelectorOrigin();
-    origin.publish(selectorPayload({ mode: "local", projects: [], generation: 3 }));
+    origin.publish(selectorPayload({ mode: "local", binding: null, generation: 3 }));
     const repo = remoteRepo(origin.bare, "local");
     expect(resolveAt(repo).mode).toBe("local");
     git(origin.bare, "update-ref", "-d", SELECTOR_REF);
@@ -1338,11 +1341,10 @@ describe("selector observation withdrawal", () => {
     const db = new DatabaseSync(dbPath);
     try {
       db.prepare(
-        "insert into remote_bindings(generation, project_key, selector_commit, provider, workspace_id, team_id, " +
+        "insert into remote_bindings(generation, selector_commit, provider, workspace_id, team_id, " +
           "provider_project_id, journal_issue_id, verified_at, verification_json) " +
-          "values (2, ?, ?, 'linear', ?, ?, ?, ?, ?, '{}')",
+          "values (2, ?, 'linear', ?, ?, ?, ?, ?, '{}')",
       ).run(
-        SELECTED_PROJECT.localProjectId,
         "c".repeat(40),
         SELECTED_PROJECT.workspaceId,
         SELECTED_PROJECT.teamId,
@@ -1351,9 +1353,9 @@ describe("selector observation withdrawal", () => {
         "2026-12-14T00:00:00.000Z",
       );
       db.prepare(
-        "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, state, created_at, updated_at) " +
-          "values ('pending-intent', 2, ?, ?, '{}', 'enqueued', ?, ?)",
-      ).run(SELECTED_PROJECT.localProjectId, "a".repeat(64), "2026-12-14T00:00:00.000Z", "2026-12-14T00:00:00.000Z");
+        "insert into remote_outbox(operation_id, generation, request_hash, request_json, state, created_at, updated_at) " +
+          "values ('pending-intent', 2, ?, '{}', 'enqueued', ?, ?)",
+      ).run("a".repeat(64), "2026-12-14T00:00:00.000Z", "2026-12-14T00:00:00.000Z");
     } finally {
       db.close();
     }

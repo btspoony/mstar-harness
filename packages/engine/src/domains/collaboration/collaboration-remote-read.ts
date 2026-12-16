@@ -6,7 +6,7 @@ import {
   type CollaborationProviderScope,
   type CollaborationScope,
 } from "../../kernel/collaboration-store.js";
-import { resolveCollaborationLocation, assertSelectionUnchanged, type CollaborationLocation } from "../../kernel/collaboration-identity.js";
+import { resolveCollaborationLocation, assertSelectionUnchanged, type CollaborationLocation, type CollaborationSelectorBinding } from "../../kernel/collaboration-identity.js";
 import {
   conflictMerged,
   REMOTE_SCOPE_TTL_MS,
@@ -42,10 +42,9 @@ export function setRemoteReadSampleGapForTest(callback: (() => void | Promise<vo
   remoteReadSampleGapForTest = callback;
 }
 
-/** note: One selected project as this cache serves it, or why it cannot serve. */
-export type RemoteProjectEvidence = Readonly<{
-  projectId: string;
-  scope: ProviderProjectScope;
+/** note: The repository binding as this cache serves it, or why it cannot serve. */
+export type RemoteEvidence = Readonly<{
+  scope: ProviderProjectScope,
   journalIssueId: string;
   revision: number;
   asOf: string | null;
@@ -64,15 +63,12 @@ export type RemoteReadView = Readonly<{
   selectorCommit: string;
   generation: number;
   phase: "active" | "draining";
-  projectIds: readonly string[];
-  projects: ReadonlyMap<string, RemoteProjectEvidence>;
-  projectRows: ReadonlyMap<string, RemoteProjectIdentity>;
+  evidence: RemoteEvidence;
   revision: number;
 }>;
 
 type StoredEvidenceRow = {
-  project_key: string;
-  workspace_id: string;
+  workspace_id: string,
   team_id: string;
   provider_project_id: string;
   journal_issue_id: string;
@@ -107,7 +103,6 @@ type StoredEvidenceRow = {
  */
 export async function openRemoteReadView(
   context: StoreContext,
-  projectIds?: readonly string[],
   resolvedLocation?: CollaborationLocation,
 ): Promise<RemoteReadView> {
   const location = resolvedLocation ?? resolveCollaborationLocation(context);
@@ -126,14 +121,8 @@ export async function openRemoteReadView(
     );
   }
   const selection = location.selection;
-  const requested = projectIds ?? selection.projects.map((project) => project.localProjectId);
-  for (const projectId of requested) {
-    if (!selection.projects.some((project) => project.localProjectId === projectId)) {
-      throw new StoreError(
-        "remote.scope-mismatch",
-        `Project ${projectId} is not one of the selected remote projects, so this cache has no evidence for it. Nothing was read.`,
-      );
-    }
+  if (selection.binding === null) {
+    throw new StoreError("remote.scope-mismatch", "The checked remote selector publishes no repository binding. Nothing was read.");
   }
   await remoteReadSampleGapForTest?.();
   const handle = await openRemoteCache(context, "read", { location, binding });
@@ -152,109 +141,74 @@ export async function openRemoteReadView(
     }
     const rows = handle.db
       .prepare(
-        "select b.project_key, b.workspace_id, b.team_id, b.provider_project_id, b.journal_issue_id, b.verified_at, " +
+        "select b.workspace_id, b.team_id, b.provider_project_id, b.journal_issue_id, b.verified_at, " +
           "b.verification_json, o.revision, o.as_of, o.completeness, o.code, o.snapshot_json " +
-          "from remote_bindings b left join remote_observations o on o.generation = b.generation and o.project_key = b.project_key " +
-          `where b.generation = ? and b.project_key in (${requested.map(() => "?").join(", ")})`,
+          "from remote_bindings b left join remote_observations o on o.generation = b.generation " +
+          "where b.generation = ?",
       )
-      .all(binding.generation, ...requested) as StoredEvidenceRow[];
+      .all(binding.generation) as StoredEvidenceRow[];
     const outbox = handle.db
       .prepare(
-        "select operation_id, project_key, state, resolved_by from remote_outbox " +
-          `where generation = ? and project_key in (${requested.map(() => "?").join(", ")})`,
+        "select operation_id, state, resolved_by from remote_outbox where generation = ?",
       )
-      .all(binding.generation, ...requested) as Array<{
+      .all(binding.generation) as Array<{
       operation_id?: unknown;
-      project_key?: unknown;
       state?: unknown;
       resolved_by?: unknown;
     }>;
-    const storedProjectRows = new Map<string, RemoteProjectIdentity>();
-    const projectTable = handle.db
-      .prepare("select count(*) as n from sqlite_master where type = 'table' and name = 'projects'")
-      .get() as { n?: number } | undefined;
-    if (projectTable?.n) {
-      const stored = handle.db
-        .prepare("select project_id, title, description, lifecycle, revision from projects")
-        .all() as Array<Record<string, unknown>>;
-      for (const row of stored) {
-        if (typeof row.project_id !== "string" || row.project_id === "") continue;
-        storedProjectRows.set(row.project_id, {
-          id: row.project_id,
-          title: typeof row.title === "string" && row.title !== "" ? row.title : row.project_id,
-          description: typeof row.description === "string" ? row.description : null,
-          lifecycle: row.lifecycle === "archived" || row.lifecycle === "superseded" ? row.lifecycle : "active",
-          revision: typeof row.revision === "number" ? row.revision : 1,
-        });
-      }
-    }
     handle.db.exec("commit");
     assertSelectionUnchanged(context, location);
-    const byProject = new Map(rows.map((row) => [row.project_key, row]));
-    const links = new Map<string, { projectId: string; state: string; resolvedBy: string | null }>();
+    const links = new Map<string, { state: string; resolvedBy: string | null }>();
     for (const entry of outbox) {
-      if (typeof entry.operation_id !== "string" || typeof entry.project_key !== "string" || typeof entry.state !== "string") {
-        continue;
-      }
+      if (typeof entry.operation_id !== "string" || typeof entry.state !== "string") continue;
       links.set(entry.operation_id, {
-        projectId: entry.project_key,
         state: entry.state,
         resolvedBy: typeof entry.resolved_by === "string" ? entry.resolved_by : null,
       });
     }
-    const unresolvedForks = new Set<string>();
-    for (const [operationId, link] of links) {
-      if (link.state !== "conflict") continue;
-      const raw = byProject.get(link.projectId)?.snapshot_json;
+    const row = rows[0];
+    const unresolved = [...links].some(([operationId, link]) => {
+      if (link.state !== "conflict") return false;
       let snapshot: RemoteSnapshot | null = null;
-      if (typeof raw === "string") {
+      if (typeof row?.snapshot_json === "string") {
         try {
-          snapshot = JSON.parse(raw) as RemoteSnapshot;
+          snapshot = JSON.parse(row.snapshot_json) as RemoteSnapshot;
         } catch {
           snapshot = null;
         }
       }
-      if (!conflictMerged(handle.db, links, operationId, snapshot)) unresolvedForks.add(link.projectId);
-    }
+      return !conflictMerged(handle.db, links, operationId, snapshot);
+    });
     const now = Date.now();
-    const projects = new Map<string, RemoteProjectEvidence>();
-    for (const selected of selection.projects) {
-      if (!requested.includes(selected.localProjectId)) continue;
-      const row = byProject.get(selected.localProjectId);
-      if (row === undefined || unresolvedForks.has(selected.localProjectId)) {
-        projects.set(
-          selected.localProjectId,
-          unavailableEvidence(selected.localProjectId, selected, row === undefined ? undefined : "remote.effect-conflict"),
-        );
-        continue;
-      }
-      const completeness =
-        row.completeness === "complete" || row.completeness === "partial" || row.completeness === "unavailable"
-          ? row.completeness
-          : "unavailable";
-      const verified = outcomeLabel(row.verification_json) === "verified";
-      const current = verified && Math.abs(now - Date.parse(row.verified_at)) <= REMOTE_SCOPE_TTL_MS;
-      const asOfAt = row.as_of === null ? Number.NaN : Date.parse(row.as_of);
-      projects.set(selected.localProjectId, {
-        projectId: selected.localProjectId,
-        scope: {
-          provider: "linear",
-          workspaceId: row.workspace_id,
-          teamId: row.team_id,
-          projectId: row.provider_project_id,
-        },
-        journalIssueId: row.journal_issue_id,
-        revision: typeof row.revision === "number" ? row.revision : 0,
-        asOf: row.as_of,
-        completeness,
-        code: row.code,
-        freshness: current ? (completeness === "complete" ? "fresh" : "incomplete") : "expired",
-        asOfFresh: Number.isFinite(asOfAt) && Math.abs(now - asOfAt) <= REMOTE_SCOPE_TTL_MS,
-        snapshot: completeness === "unavailable" ? null : snapshotOf(row.snapshot_json, selected.localProjectId),
-      });
-    }
-    const projectRows = projectIdentitiesFromEvidence(projects, storedProjectRows);
-    const evidence = [...projects.values()];
+    const evidence: RemoteEvidence = row === undefined || unresolved
+      ? unavailableEvidence(selection.binding, unresolved ? "remote.effect-conflict" : undefined)
+      : {
+          scope: {
+            provider: "linear" as const,
+            workspaceId: row.workspace_id,
+            teamId: row.team_id,
+            projectId: row.provider_project_id,
+          },
+          journalIssueId: row.journal_issue_id,
+          revision: typeof row.revision === "number" ? row.revision : 0,
+          asOf: row.as_of,
+          completeness: row.completeness === "complete" || row.completeness === "partial" || row.completeness === "unavailable"
+            ? row.completeness
+            : "unavailable" as const,
+          code: row.code,
+          freshness: outcomeLabel(row.verification_json) === "verified" &&
+            Math.abs(now - Date.parse(row.verified_at)) <= REMOTE_SCOPE_TTL_MS &&
+            row.completeness === "complete"
+            ? "fresh" as const
+            : outcomeLabel(row.verification_json) === "verified" &&
+                Math.abs(now - Date.parse(row.verified_at)) <= REMOTE_SCOPE_TTL_MS &&
+                row.completeness !== "unavailable"
+              ? "incomplete" as const
+              : "expired" as const,
+          asOfFresh: row.as_of !== null && Number.isFinite(Date.parse(row.as_of)) &&
+            Math.abs(now - Date.parse(row.as_of)) <= REMOTE_SCOPE_TTL_MS,
+          snapshot: row.completeness === "unavailable" ? null : snapshotOf(row.snapshot_json),
+        };
     return {
       repoKey: handle.authority.repoKey,
       storeId: handle.authority.storeId,
@@ -262,10 +216,8 @@ export async function openRemoteReadView(
       selectorCommit: selection.commit,
       generation: selection.generation,
       phase: selection.phase,
-      projectIds: requested,
-      projects,
-      projectRows,
-      revision: evidence.reduce((sum, entry) => sum + entry.revision, 0),
+      evidence,
+      revision: evidence.revision,
     };
   } finally {
     handle.close();
@@ -273,12 +225,10 @@ export async function openRemoteReadView(
 }
 
 function unavailableEvidence(
-  projectId: string,
-  selected: { workspaceId: string; teamId: string; projectId: string; journalIssueId: string },
+  selected: CollaborationSelectorBinding,
   code = "remote.unavailable",
-): RemoteProjectEvidence {
+): RemoteEvidence {
   return {
-    projectId,
     scope: {
       provider: "linear",
       workspaceId: selected.workspaceId,
@@ -310,7 +260,7 @@ function outcomeLabel(verificationJson: string): string {
   return "unavailable";
 }
 
-function snapshotOf(raw: string | null, projectId: string): RemoteSnapshot | null {
+function snapshotOf(raw: string | null): RemoteSnapshot | null {
   if (raw === null || raw === "") return null;
   let parsed: unknown;
   try {
@@ -318,112 +268,76 @@ function snapshotOf(raw: string | null, projectId: string): RemoteSnapshot | nul
   } catch {
     throw new StoreError(
       "collaboration.unreadable",
-      `The stored observation for project ${projectId} is not valid JSON; this cache cannot serve it. Nothing was read.`,
+      "The stored repository observation is not valid JSON; this cache cannot serve it. Nothing was read.",
     );
   }
   if (!remoteSnapshotSchema.safeParse(parsed).success) {
     throw new StoreError(
       "collaboration.unreadable",
-      `The stored observation for project ${projectId} predates the current snapshot contract or is not a complete ` +
-        "project snapshot, so it cannot be served as current; nothing was read. Re-observe the project with " +
-        "`mstar store collaboration remote observe --harness <abs> --input <file|->` so the provider evidence is current.",
+      "The stored repository observation predates the current snapshot contract or is not a complete repository " +
+        "snapshot, so it cannot be served as current. Re-observe with " +
+        "`mstar store collaboration remote observe --harness <abs> --input <file|->`; nothing was read.",
     );
   }
   return parsed as RemoteSnapshot;
 }
 
-/** The exact project set one scope needs; a repository/plan scope needs every selected project. */
-export function remoteScopeProjectIds(view: RemoteReadView, scope: CollaborationScope): readonly string[] {
-  if (scope.kind === "project") return [scope.key];
-  if (scope.kind === "milestone") return [scope.key.split(":")[0] ?? scope.key];
-  return view.projectIds;
-}
-
-/**
- * invariant: The required-source gate. A selected project whose evidence is missing,
- * partial, unavailable or stale refuses with its own code - a required view never
- * answers placeholder rows or a zero total from it.
- */
-export function requireRemoteProjects(
-  view: RemoteReadView | null,
-  projectIds?: readonly string[],
-): readonly RemoteProjectEvidence[] {
+/** invariant: Missing, partial, unavailable or stale singleton evidence never answers a required read. */
+export function requireRemoteEvidence(view: RemoteReadView | null): RemoteEvidence {
   if (view === null) {
     throw new StoreError(
       "remote.unavailable",
       "This view requires the remote authority, which this request could not open. Nothing was read.",
     );
   }
-  const ids = projectIds ?? view.projectIds;
-  return ids.map((projectId) => {
-    const evidence = view.projects.get(projectId);
-    if (evidence === undefined) {
-      throw new StoreError(
-        "remote.scope-mismatch",
-        `Project ${projectId} is not one of the selected remote projects, so this cache has no evidence for it. Nothing was read.`,
-      );
-    }
-    if (evidence.snapshot === null || evidence.completeness === "unavailable") {
-      throw new StoreError(
-        "remote.unavailable",
-        `No complete observation is stored for project ${projectId}${evidence.code === null ? "" : ` (${evidence.code})`}. ` +
-          "Reverify with the host and submit a complete observation; this read never answers an empty result instead.",
-        { projectId, code: evidence.code },
-      );
-    }
-    if (evidence.completeness === "partial") {
-      throw new StoreError(
-        "collaboration.observation-incomplete",
-        `The stored observation for project ${projectId} is partial` +
-          `${evidence.code === null ? "" : ` (${evidence.code})`}; a required read never exposes unverified rows. ` +
-          "Refresh all required streams with a complete observation.",
-        { projectId, code: evidence.code },
-      );
-    }
-    if (evidence.freshness !== "fresh") {
-      throw new StoreError(
-        "collaboration.observation-stale",
-        `The access check for project ${projectId} is no longer current, so its data cannot serve a required read. ` +
-          "Reverify the scope and resubmit the observation.",
-        { projectId },
-      );
-    }
-    if (!evidence.asOfFresh) {
-      throw new StoreError(
-        "collaboration.observation-stale",
-        `The observation for project ${projectId} started its provider traversal at ` +
-          `${evidence.asOf ?? "an unrecorded time"}, outside the ${String(REMOTE_SCOPE_TTL_MS / 1000)}-second freshness ` +
-          `window, so it cannot serve a required read even though its access check is current. Re-observe the scope.`,
-        { projectId },
-      );
-    }
-    return evidence;
-  });
+  const evidence = view.evidence;
+  if (evidence.snapshot === null || evidence.completeness === "unavailable") {
+    throw new StoreError(
+      "remote.unavailable",
+      `No complete observation is stored for the repository${evidence.code === null ? "" : ` (${evidence.code})`}. ` +
+        "Reverify with the host and submit a complete observation; this read never answers an empty result instead.",
+      { code: evidence.code },
+    );
+  }
+  if (evidence.completeness === "partial") {
+    throw new StoreError(
+      "collaboration.observation-incomplete",
+      `The stored repository observation is partial${evidence.code === null ? "" : ` (${evidence.code})`}; ` +
+        "a required read never exposes unverified rows. Refresh all required streams with a complete observation.",
+      { code: evidence.code },
+    );
+  }
+  if (evidence.freshness !== "fresh") {
+    throw new StoreError(
+      "collaboration.observation-stale",
+      "The repository access check is no longer current, so its data cannot serve a required read. " +
+        "Reverify the scope and resubmit the observation.",
+    );
+  }
+  if (!evidence.asOfFresh) {
+    throw new StoreError(
+      "collaboration.observation-stale",
+      `The repository observation started its provider traversal at ${evidence.asOf ?? "an unrecorded time"}, outside the ` +
+        `${String(REMOTE_SCOPE_TTL_MS / 1000)}-second freshness window, so it cannot serve a required read even though its ` +
+        "access check is current. Re-observe the scope.",
+    );
+  }
+  return evidence;
 }
 
-/**
- * The remote arm of one scoped observation, from the evidence of exactly the
- * projects the read contributes. A caller that narrowed a query to one project
- * passes that set; every stamp (provider scopes, `asOf`, revisions) covers only
- * those projects, so an unrelated project's gap never taints this read and no
- * complete stamp is claimed over an expired access check.
- */
+/** The remote arm of one scoped observation over the repository's singleton evidence. */
 export function remoteCollaborationObservation(
   view: RemoteReadView,
   scope: CollaborationScope,
-  projectIds?: readonly string[],
 ): CollaborationObservation {
-  const ids = projectIds ?? remoteScopeProjectIds(view, scope);
-  const evidence = ids.map((projectId) => view.projects.get(projectId)).filter(
-    (entry): entry is RemoteProjectEvidence => entry !== undefined,
-  );
-  const providerScopes: CollaborationProviderScope[] = evidence.map((entry) => ({
-    projectId: entry.projectId,
-    scope: entry.scope,
-    completeness: entry.completeness,
-    asOf: entry.asOf,
-    revision: entry.revision,
-  }));
+  const evidence = view.evidence;
+  const providerScopes: CollaborationProviderScope[] = [{
+    projectId: evidence.scope.projectId,
+    scope: evidence.scope,
+    completeness: evidence.completeness,
+    asOf: evidence.asOf,
+    revision: evidence.revision,
+  }];
   const base = {
     scope,
     source: "remote" as const,
@@ -438,32 +352,26 @@ export function remoteCollaborationObservation(
     authority: null,
     code,
   });
-  if (evidence.length !== ids.length) {
-    return unavailable(evidence.length === 0 ? "remote.unavailable" : "collaboration.observation-incomplete");
+  if (evidence.snapshot === null || evidence.completeness === "unavailable" || evidence.asOf === null) {
+    return unavailable(evidence.code ?? "remote.unavailable");
   }
-  const absent = evidence.find((entry) => entry.snapshot === null || entry.completeness === "unavailable" || entry.asOf === null);
-  if (absent !== undefined) return unavailable(absent.code ?? "remote.unavailable");
-  if (evidence.some((entry) => entry.freshness === "expired")) return unavailable("collaboration.observation-stale");
-  if (evidence.some((entry) => !entry.asOfFresh)) return unavailable("collaboration.observation-stale");
-  const asOf = evidence.map((entry) => entry.asOf as string).sort()[0] as string;
-  const revision = evidence.reduce((sum, entry) => sum + entry.revision, 0);
-  const gap = evidence.find((entry) => entry.completeness !== "complete");
-  if (gap !== undefined) {
+  if (evidence.freshness === "expired" || !evidence.asOfFresh) return unavailable("collaboration.observation-stale");
+  if (evidence.completeness !== "complete") {
     return {
       ...base,
       completeness: "partial",
-      asOf,
+      asOf: evidence.asOf,
       authority: { repoKey: view.repoKey, mode: "remote", storeId: view.storeId, epoch: view.epoch },
-      revision,
-      code: gap.code ?? "collaboration.observation-incomplete",
+      revision: evidence.revision,
+      code: evidence.code ?? "collaboration.observation-incomplete",
     };
   }
   return {
     ...base,
     completeness: "complete",
-    asOf,
+    asOf: evidence.asOf,
     authority: { repoKey: view.repoKey, mode: "remote", storeId: view.storeId, epoch: view.epoch },
-    revision,
+    revision: evidence.revision,
   };
 }
 
@@ -473,59 +381,59 @@ function subjectOf(issue: RemoteIssue): Subject | null {
   return issue.mstar;
 }
 
-function unreadable(projectId: string, detail: string): never {
+function unreadable(detail: string): never {
   throw new StoreError(
     "collaboration.unreadable",
-    `The stored observation for project ${projectId} does not carry ${detail}; this read cannot serve it. Nothing was read.`,
+    `The stored repository observation does not carry ${detail}; this read cannot serve it. Nothing was read.`,
   );
 }
 
-function fieldsOf(projectId: string, issue: RemoteIssue): Record<string, unknown> {
+function fieldsOf(issue: RemoteIssue): Record<string, unknown> {
   const subject = subjectOf(issue);
-  if (subject === null) unreadable(projectId, "an MStar subject");
+  if (subject === null) unreadable("an MStar subject");
   return subject.fields;
 }
 
-function textField(projectId: string, issue: RemoteIssue, key: string): string {
-  const value = fieldsOf(projectId, issue)[key];
-  if (typeof value !== "string") unreadable(projectId, `fields.${key}`);
+function textField(issue: RemoteIssue, key: string): string {
+  const value = fieldsOf(issue)[key];
+  if (typeof value !== "string") unreadable(`fields.${key}`);
   return value;
 }
 
-function nullableTextField(projectId: string, issue: RemoteIssue, key: string): string | null {
-  const value = fieldsOf(projectId, issue)[key];
-  if (value !== null && typeof value !== "string") unreadable(projectId, `fields.${key}`);
+function nullableTextField(issue: RemoteIssue, key: string): string | null {
+  const value = fieldsOf(issue)[key];
+  if (value !== null && typeof value !== "string") unreadable(`fields.${key}`);
   return value;
 }
 
-function numberField(projectId: string, issue: RemoteIssue, key: string): number {
-  const value = fieldsOf(projectId, issue)[key];
-  if (typeof value !== "number" || !Number.isInteger(value)) unreadable(projectId, `fields.${key}`);
+function numberField(issue: RemoteIssue, key: string): number {
+  const value = fieldsOf(issue)[key];
+  if (typeof value !== "number" || !Number.isInteger(value)) unreadable(`fields.${key}`);
   return value;
 }
 
-function subjectField<T>(projectId: string, issue: RemoteIssue, key: keyof Subject): T {
+function subjectField<T>(issue: RemoteIssue, key: keyof Subject): T {
   const subject = subjectOf(issue);
-  if (subject === null) unreadable(projectId, "an MStar subject");
+  if (subject === null) unreadable("an MStar subject");
   return subject[key] as T;
 }
 
-function severityOf(projectId: string, issue: RemoteIssue): Severity {
-  const value = textField(projectId, issue, "severity");
-  if (!Object.hasOwn(SEVERITY_RANK, value)) unreadable(projectId, "fields.severity");
+function severityOf(issue: RemoteIssue): Severity {
+  const value = textField(issue, "severity");
+  if (!Object.hasOwn(SEVERITY_RANK, value)) unreadable("fields.severity");
   return value as Severity;
 }
 
-function dispositionOf(projectId: string, issue: RemoteIssue): Disposition {
-  const value = textField(projectId, issue, "disposition");
-  if (value !== "open" && !TERMINAL.has(value as Disposition)) unreadable(projectId, "fields.disposition");
+function dispositionOf(issue: RemoteIssue): Disposition {
+  const value = textField(issue, "disposition");
+  if (value !== "open" && !TERMINAL.has(value as Disposition)) unreadable("fields.disposition");
   return value as Disposition;
 }
 
-function lastActivityOf(projectId: string, issue: RemoteIssue): string | null {
+function lastActivityOf(issue: RemoteIssue): string | null {
   const subject = subjectOf(issue);
   if (subject === null) return issue.providerUpdatedAt;
-  const stamps: Array<string | null> = [nullableTextField(projectId, issue, "registeredAt")];
+  const stamps: Array<string | null> = [nullableTextField(issue, "registeredAt")];
   for (const occurrence of subject.occurrences) {
     const value = occurrence.discoveredAt;
     stamps.push(typeof value === "string" ? value : null);
@@ -570,89 +478,66 @@ function queryMatches(issue: RemoteIssue, query: string): boolean {
   });
 }
 
-/**
- * The issue page over admitted snapshots. `items`/`total`/`projectCount` are MStar
- * findings only; `providerIssues` makes an unmarked native issue visible without
- * giving it a disposition, severity or count. Both lists answer the SAME stable
- * `limit`/`offset` page: the provider list is ordered by provider update, project
- * and provider id, so output size is bounded by the requested page.
- */
+/** The repository issue page over admitted singleton evidence. */
 export function remoteIssuePage(view: RemoteReadView, filter: IssueFilter): IssuePage {
   const { limit, offset } = pageBounds(filter);
-  const projectIds = filter.projectId === undefined ? view.projectIds : [filter.projectId];
-  const evidence = requireRemoteProjects(view, projectIds);
+  const evidence = requireRemoteEvidence(view);
   const disposition = filter.disposition ?? "open";
-  const matched: Array<{ issue: RemoteIssue; projectId: string; evidence: RemoteProjectEvidence }> = [];
-  for (const entry of evidence) {
-    for (const issue of entry.snapshot?.issues ?? []) {
-      if (issue.mstar === null) continue;
-      if (dispositionOf(entry.projectId, issue) !== disposition) continue;
-      if (filter.kind !== undefined && textField(entry.projectId, issue, "kind") !== filter.kind) continue;
-      if (filter.severity !== undefined && severityOf(entry.projectId, issue) !== filter.severity) continue;
-      if (filter.query !== undefined && filter.query !== "" && !queryMatches(issue, filter.query)) continue;
-      matched.push({ issue, projectId: entry.projectId, evidence: entry });
-    }
-  }
+  const matched = (evidence.snapshot?.issues ?? []).filter((issue) => {
+    if (issue.mstar === null || dispositionOf(issue) !== disposition) return false;
+    if (filter.kind !== undefined && textField(issue, "kind") !== filter.kind) return false;
+    if (filter.severity !== undefined && severityOf(issue) !== filter.severity) return false;
+    return filter.query === undefined || filter.query === "" || queryMatches(issue, filter.query);
+  });
   matched.sort((left, right) => {
-    const rank = SEVERITY_RANK[severityOf(left.projectId, left.issue)] - SEVERITY_RANK[severityOf(right.projectId, right.issue)];
+    const rank = SEVERITY_RANK[severityOf(left)] - SEVERITY_RANK[severityOf(right)];
     if (rank !== 0) return -rank;
-    const leftAt = lastActivityOf(left.projectId, left.issue);
-    const rightAt = lastActivityOf(right.projectId, right.issue);
+    const leftAt = lastActivityOf(left);
+    const rightAt = lastActivityOf(right);
     if (leftAt !== rightAt) {
       if (leftAt === null) return 1;
       if (rightAt === null) return -1;
       return leftAt < rightAt ? 1 : -1;
     }
-    return subjectField<string>(left.projectId, left.issue, "issueRef") < subjectField<string>(right.projectId, right.issue, "issueRef") ? -1 : 1;
+    return subjectField<string>(left, "issueRef") < subjectField<string>(right, "issueRef") ? -1 : 1;
   });
-  const items: IssueSummary[] = matched.slice(offset, offset + limit).map(({ issue, projectId }) => ({
-    id: subjectField<string>(projectId, issue, "issueRef"),
-    issueRef: subjectField<string>(projectId, issue, "issueRef"),
-    projectId,
-    title: textField(projectId, issue, "title"),
-    kind: textField(projectId, issue, "kind") as IssueKind,
-    severity: severityOf(projectId, issue),
-    disposition: dispositionOf(projectId, issue),
-    registeredAt: nullableTextField(projectId, issue, "registeredAt"),
-    lastActivity: lastActivityOf(projectId, issue),
-    revision: numberField(projectId, issue, "revision"),
-    milestoneId: nullableTextField(projectId, issue, "milestoneId"),
+  const items: IssueSummary[] = matched.slice(offset, offset + limit).map((issue) => ({
+    id: subjectField<string>(issue, "issueRef"),
+    issueRef: subjectField<string>(issue, "issueRef"),
+    title: textField(issue, "title"),
+    kind: textField(issue, "kind") as IssueKind,
+    severity: severityOf(issue),
+    disposition: dispositionOf(issue),
+    registeredAt: nullableTextField(issue, "registeredAt"),
+    lastActivity: lastActivityOf(issue),
+    revision: numberField(issue, "revision"),
+    milestoneId: nullableTextField(issue, "milestoneId"),
     nativeStatus: issue.nativeStatus,
   }));
-  const providerIssues: ProviderOnlyIssue[] =
-    disposition === "open"
-      ? evidence
-          .flatMap((entry) =>
-            (entry.snapshot?.issues ?? [])
-              .filter((issue) => issue.mstar === null)
-              .filter((issue) => filter.query === undefined || filter.query === "" || queryMatches(issue, filter.query))
-              .map((issue) => ({ projectId: entry.projectId, issue })),
-          )
-          .sort((left, right) => {
-            const order = -instantOrder(left.issue.providerUpdatedAt, right.issue.providerUpdatedAt);
-            if (order !== 0) return order;
-            if (left.projectId !== right.projectId) return left.projectId < right.projectId ? -1 : 1;
-            const leftId = left.issue.identity.issueId;
-            const rightId = right.issue.identity.issueId;
-            return leftId < rightId ? -1 : leftId > rightId ? 1 : 0;
-          })
-          .slice(offset, offset + limit)
-          .map(({ projectId, issue }) => providerOnly(projectId, issue))
-      : [];
+  const providerIssues: ProviderOnlyIssue[] = disposition === "open"
+    ? (evidence.snapshot?.issues ?? [])
+        .filter((issue) => issue.mstar === null)
+        .filter((issue) => filter.query === undefined || filter.query === "" || queryMatches(issue, filter.query))
+        .sort((left, right) => {
+          const order = -instantOrder(left.providerUpdatedAt, right.providerUpdatedAt);
+          if (order !== 0) return order;
+          return left.identity.issueId < right.identity.issueId ? -1 : left.identity.issueId > right.identity.issueId ? 1 : 0;
+        })
+        .slice(offset, offset + limit)
+        .map(providerOnly)
+    : [];
   return {
     items,
     total: matched.length,
-    projectCount: new Set(matched.map((entry) => entry.projectId)).size,
     storeRevision: view.revision,
     ...(providerIssues.length === 0 ? {} : { providerIssues }),
   };
 }
 
-function providerOnly(projectId: string, issue: RemoteIssue): ProviderOnlyIssue {
+function providerOnly(issue: RemoteIssue): ProviderOnlyIssue {
   return {
     kind: "provider-only",
     issueRef: null,
-    projectId,
     title: issue.nativeTitle,
     nativeStatus: issue.nativeStatus,
     providerUpdatedAt: issue.providerUpdatedAt,
@@ -665,73 +550,27 @@ export type RemoteIssueRead =
   | Readonly<{ kind: "mstar"; detail: IssueDetail }>
   | Readonly<{ kind: "native"; detail: ProviderOnlyIssue }>;
 
-/**
- * `issue show` against admitted snapshots. An `IssueRef` resolves the portable
- * key across every selected project; a native issue is addressed ONLY by its
- * exact provider id plus the local project it belongs to. A display id such as
- * `I-000001`, a label, a URL, or a guessed project never resolves.
- */
-export function remoteIssueRead(view: RemoteReadView, id: string, projectId?: string): RemoteIssueRead {
-  if (ISSUE_REF_PATTERN.test(id)) {
-    const evidence = requireRemoteProjects(view);
-    const found: Array<{ issue: RemoteIssue; projectId: string }> = [];
-    for (const entry of evidence) {
-      for (const issue of entry.snapshot?.issues ?? []) {
-        if (issue.mstar !== null && issue.mstar.issueRef === id) found.push({ issue, projectId: entry.projectId });
-      }
-    }
-    if (found.length === 0) throw new IssueError("issue.not-found", `Issue ${id} does not exist in the observed remote scope.`);
-    if (found.length > 1) {
-      throw new StoreError(
-        "remote.scope-mismatch",
-        `Issue reference ${id} appears in more than one observed project, so this read cannot pick one. ` +
-          "Reconcile the duplicate reference in the provider; nothing was read.",
-        { issueRef: id, projects: found.map((entry) => entry.projectId) },
-      );
-    }
-    return {
-      kind: "mstar",
-      detail: mstarDetail(
-        found[0]!.projectId,
-        found[0]!.issue,
-        view,
-        evidence.map((entry) => entry.projectId),
-      ),
-    };
-  }
-  if (projectId === undefined || projectId.trim() === "") {
+/** Resolve an IssueRef or exact provider UUID within the repository's observed scope. */
+export function remoteIssueRead(view: RemoteReadView, id: string): RemoteIssueRead {
+  const evidence = requireRemoteEvidence(view);
+  if (!ISSUE_REF_PATTERN.test(id) && !PROVIDER_ISSUE_ID.test(id)) {
     throw new IssueError(
       "issue.scope-refused",
-      `Native provider issue ${JSON.stringify(id)} requires the local project it belongs to: ` +
-        "mstar issue show --id <provider-issue-id> --project <local-project-id>. A project is never guessed and a display " +
-        "issue number is not a provider id.",
+      `Issue detail addresses an 'mstar:issue:<uuid>' reference or exact provider UUID, not ${JSON.stringify(id)}.`,
     );
   }
-  if (!PROVIDER_ISSUE_ID.test(id)) {
-    throw new IssueError(
-      "issue.scope-refused",
-      `Native issue detail addresses the exact provider id (an immutable Linear UUID), not ${JSON.stringify(id)}. ` +
-        "Use the stable mstar:issue:<uuid> reference or the provider's UUID.",
-    );
-  }
-  const evidence = requireRemoteProjects(view, [projectId]);
-  const issue = (evidence[0]!.snapshot?.issues ?? []).find((entry) => entry.identity.issueId === id);
-  if (issue === undefined) {
-    throw new IssueError("issue.not-found", `Provider issue ${id} does not exist in the observed scope of project ${projectId}.`);
-  }
+  const issue = (evidence.snapshot?.issues ?? []).find((entry) =>
+    ISSUE_REF_PATTERN.test(id) ? entry.mstar?.issueRef === id : entry.identity.issueId === id,
+  );
+  if (issue === undefined) throw new IssueError("issue.not-found", `Issue ${id} does not exist in the observed repository scope.`);
   return issue.mstar === null
-    ? { kind: "native", detail: providerOnly(projectId, issue) }
-    : { kind: "mstar", detail: mstarDetail(projectId, issue, view, [projectId]) };
+    ? { kind: "native", detail: providerOnly(issue) }
+    : { kind: "mstar", detail: mstarDetail(issue, view) };
 }
 
-function mstarDetail(
-  projectId: string,
-  issue: RemoteIssue,
-  view: RemoteReadView,
-  projectIds: readonly string[],
-): IssueDetail {
+function mstarDetail(issue: RemoteIssue, view: RemoteReadView): IssueDetail {
   const subject = subjectOf(issue);
-  if (subject === null) unreadable(projectId, "an MStar subject");
+  if (subject === null) unreadable("an MStar subject");
   const issueRef = subject.issueRef;
   const occurrences = subject.occurrences.map((row, index) => ({
     id: index + 1,
@@ -765,7 +604,7 @@ function mstarDetail(
     fromIssue: issueRef,
     relation: String(row.relation),
     toIssue: String(row.target),
-    title: titleOfRef(view, String(row.target), projectIds),
+    title: titleOfRef(view, String(row.target)),
   }));
   const provenance = subject.provenance.map((row, index) => ({
     id: index + 1,
@@ -791,25 +630,24 @@ function mstarDetail(
   return {
     id: issueRef,
     issueRef,
-    projectId,
-    title: textField(projectId, issue, "title"),
-    kind: textField(projectId, issue, "kind") as IssueKind,
-    severity: severityOf(projectId, issue),
-    disposition: dispositionOf(projectId, issue),
-    impact: textField(projectId, issue, "impact"),
-    acceptance: textField(projectId, issue, "acceptance"),
-    owner: nullableTextField(projectId, issue, "owner"),
-    registeredAt: nullableTextField(projectId, issue, "registeredAt"),
-    closedAt: nullableTextField(projectId, issue, "closedAt"),
-    closureNote: nullableTextField(projectId, issue, "closureNote"),
-    createdAt: textField(projectId, issue, "createdAt"),
-    updatedAt: textField(projectId, issue, "updatedAt"),
-    revision: numberField(projectId, issue, "revision"),
+    title: textField(issue, "title"),
+    kind: textField(issue, "kind") as IssueKind,
+    severity: severityOf(issue),
+    disposition: dispositionOf(issue),
+    impact: textField(issue, "impact"),
+    acceptance: textField(issue, "acceptance"),
+    owner: nullableTextField(issue, "owner"),
+    registeredAt: nullableTextField(issue, "registeredAt"),
+    closedAt: nullableTextField(issue, "closedAt"),
+    closureNote: nullableTextField(issue, "closureNote"),
+    createdAt: textField(issue, "createdAt"),
+    updatedAt: textField(issue, "updatedAt"),
+    revision: numberField(issue, "revision"),
     provider: "linear",
     externalId: issue.identity.issueId,
     url: null,
     identityKey: issueRef,
-    milestoneId: nullableTextField(projectId, issue, "milestoneId"),
+    milestoneId: nullableTextField(issue, "milestoneId"),
     occurrences,
     transitions,
     relations,
@@ -821,64 +659,52 @@ function mstarDetail(
   };
 }
 
-function titleOfRef(view: RemoteReadView, issueRef: string, projectIds: readonly string[]): string | null {
-  for (const projectId of projectIds) {
-    const evidence = view.projects.get(projectId);
-    if (evidence === undefined || evidence.freshness !== "fresh" || !evidence.asOfFresh || evidence.snapshot === null) continue;
-    for (const issue of evidence.snapshot.issues) {
-      if (issue.mstar?.issueRef === issueRef) {
-        const title = issue.mstar.fields.title;
-        return typeof title === "string" ? title : null;
-      }
+function titleOfRef(view: RemoteReadView, issueRef: string): string | null {
+  const evidence = view.evidence;
+  if (evidence.freshness !== "fresh" || !evidence.asOfFresh || evidence.snapshot === null) return null;
+  for (const issue of evidence.snapshot.issues) {
+    if (issue.mstar?.issueRef === issueRef) {
+      const title = issue.mstar.fields.title;
+      return typeof title === "string" ? title : null;
     }
   }
   return null;
 }
 
-/** note: A complete plan-scoped findings observation: every OPEN MStar subject linked to the plan. */
+/** A complete plan-scoped findings observation over the repository evidence. */
 export function remotePlanFindings(view: RemoteReadView, planId: string): {
   observation: CollaborationObservation;
   open: readonly { id: string; severity: Severity }[];
 } {
-  const evidence = requireRemoteProjects(view);
-  const open: Array<{ id: string; severity: Severity }> = [];
-  for (const entry of evidence) {
-    for (const issue of entry.snapshot?.issues ?? []) {
-      const subject = issue.mstar;
-      if (subject === null || dispositionOf(entry.projectId, issue) !== "open") continue;
-      const linked = subject.provenance.some(
-        (row) => row.kind === "plan" && row.target === planId && (row.origin === "scoped" || row.origin === undefined),
-      );
-      if (linked) open.push({ id: subject.issueRef, severity: severityOf(entry.projectId, issue) });
-    }
-  }
-  open.sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
+  const evidence = requireRemoteEvidence(view);
+  const open = (evidence.snapshot?.issues ?? []).flatMap((issue) => {
+    const subject = issue.mstar;
+    if (subject === null || dispositionOf(issue) !== "open") return [];
+    const linked = subject.provenance.some(
+      (row) => row.kind === "plan" && row.target === planId && (row.origin === "scoped" || row.origin === undefined),
+    );
+    return linked ? [{ id: subject.issueRef, severity: severityOf(issue) }] : [];
+  });
+  open.sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
   return { observation: remoteCollaborationObservation(view, { kind: "plan", key: planId }), open };
 }
 
-/** note: The five closed severity literals, always all present (D20). */
-export function remoteResidualCounts(
-  view: RemoteReadView,
-  projectId?: string,
-): { open: number; bySeverity: Record<Severity, number>; byProject: Record<string, number> } {
-  const evidence = requireRemoteProjects(view, projectId === undefined ? view.projectIds : [projectId]);
+/** Repository residual counts; provider-only issues never count as findings. */
+export function remoteResidualCounts(view: RemoteReadView): {
+  open: number;
+  bySeverity: Record<Severity, number>;
+} {
+  const evidence = requireRemoteEvidence(view);
   const bySeverity: Record<Severity, number> = { critical: 0, high: 0, medium: 0, low: 0, nit: 0 };
-  const byProject: Record<string, number> = {};
-  for (const entry of evidence) {
-    let open = 0;
-    for (const issue of entry.snapshot?.issues ?? []) {
-      if (issue.mstar === null || dispositionOf(entry.projectId, issue) !== "open") continue;
-      bySeverity[severityOf(entry.projectId, issue)] += 1;
-      open += 1;
-    }
-    if (open > 0) byProject[entry.projectId] = open;
+  for (const issue of evidence.snapshot?.issues ?? []) {
+    if (issue.mstar !== null && dispositionOf(issue) === "open") bySeverity[severityOf(issue)] += 1;
   }
-  return { open: Object.values(bySeverity).reduce((sum, count) => sum + count, 0), bySeverity, byProject };
+  return { open: Object.values(bySeverity).reduce((sum, count) => sum + count, 0), bySeverity };
 }
 
-/** note: The dated history over MStar subjects only; provider-only issues carry no MStar dates. */
-export function remoteIssueFlow(view: RemoteReadView, projectId?: string) {
-  const evidence = requireRemoteProjects(view, projectId === undefined ? view.projectIds : [projectId]);
+/** The dated history over repository MStar subjects; provider-only issues carry no MStar dates. */
+export function remoteIssueFlow(view: RemoteReadView) {
+  const evidence = requireRemoteEvidence(view);
   type Day = { captured: number; retired: number; importedCaptured: number; importedRetired: number };
   const days = new Map<string, Day>();
   const dayOf = (date: string): Day => {
@@ -890,38 +716,34 @@ export function remoteIssueFlow(view: RemoteReadView, projectId?: string) {
   };
   const utcDay = (timestamp: string | null): string | null => {
     if (timestamp === null || timestamp === "") return null;
-    if (/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(timestamp)) return timestamp;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(timestamp)) return timestamp;
     const parsed = new Date(timestamp);
     return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString().slice(0, 10);
   };
   let unknownCaptureDates = 0;
   let unknownClosureDates = 0;
   let currentOpen = 0;
-  for (const entry of evidence) {
-    for (const issue of entry.snapshot?.issues ?? []) {
-      const subject = issue.mstar;
-      if (subject === null) continue;
-      const disposition = dispositionOf(entry.projectId, issue);
-      if (disposition === "open") currentOpen += 1;
-      const captured = utcDay(nullableTextField(entry.projectId, issue, "registeredAt"));
-      if (captured === null) unknownCaptureDates += 1;
-      else {
-        const day = dayOf(captured);
-        day.captured += 1;
-        if (subject.occurrences.some((row) => row.imported === true)) day.importedCaptured += 1;
-      }
-      if (!TERMINAL.has(disposition)) continue;
-      const closed = utcDay(nullableTextField(entry.projectId, issue, "closedAt"));
-      if (closed === null) {
-        unknownClosureDates += 1;
-        continue;
-      }
-      const day = dayOf(closed);
-      day.retired += 1;
-      if (subject.transitions.some((row) => row.imported === true && row.toDisposition === disposition)) {
-        day.importedRetired += 1;
-      }
+  for (const issue of evidence.snapshot?.issues ?? []) {
+    const subject = issue.mstar;
+    if (subject === null) continue;
+    const disposition = dispositionOf(issue);
+    if (disposition === "open") currentOpen += 1;
+    const captured = utcDay(nullableTextField(issue, "registeredAt"));
+    if (captured === null) unknownCaptureDates += 1;
+    else {
+      const day = dayOf(captured);
+      day.captured += 1;
+      if (subject.occurrences.some((row) => row.imported === true)) day.importedCaptured += 1;
     }
+    if (!TERMINAL.has(disposition)) continue;
+    const closed = utcDay(nullableTextField(issue, "closedAt"));
+    if (closed === null) {
+      unknownClosureDates += 1;
+      continue;
+    }
+    const day = dayOf(closed);
+    day.retired += 1;
+    if (subject.transitions.some((row) => row.imported === true && row.toDisposition === disposition)) day.importedRetired += 1;
   }
   const buckets = [];
   let capturedCumulative = 0;
@@ -930,8 +752,8 @@ export function remoteIssueFlow(view: RemoteReadView, projectId?: string) {
     const day = days.get(date) as Day;
     capturedCumulative += day.captured;
     retiredCumulative += day.retired;
-    const allImported =
-      day.importedCaptured === day.captured && day.importedRetired === day.retired && day.importedCaptured + day.importedRetired > 0;
+    const allImported = day.importedCaptured === day.captured && day.importedRetired === day.retired &&
+      day.importedCaptured + day.importedRetired > 0;
     buckets.push({
       date,
       capturedCumulative,
@@ -949,177 +771,22 @@ export function remoteIssueFlow(view: RemoteReadView, projectId?: string) {
   };
 }
 
-// see packages/engine/src/domains/collaboration/collaboration-remote-read.ts - // ---------------------------------------------------------------------------
-// note: Projects and milestones
-// ---------------------------------------------------------------------------
-
-/** note: Project identity as collaboration `projects` records it. */
-export type RemoteProjectIdentity = Readonly<{
-  id: string;
-  title: string;
-  description: string | null;
-  lifecycle: "active" | "archived" | "superseded";
-  revision: number;
-}>;
-
-function currentEvidence(entry: RemoteProjectEvidence): boolean {
-  return (
-    entry.snapshot !== null &&
-    entry.completeness === "complete" &&
-    entry.freshness === "fresh" &&
-    entry.asOfFresh
-  );
-}
-
-/**
- * The project identities the CURRENT admitted observations prove, merged over the
- * identities a retained cache row carries. Provider identity is authoritative in
- * remote mode and a remote project write is refused, so a retained row cannot
- * outvote a newer observation (an active row becomes archived when the provider
- * says so); a row stands only where no current observation proves one. Neither
- * source invents a title, a lifecycle or a revision.
- */
-export function projectIdentitiesFromEvidence(
-  evidence: ReadonlyMap<string, RemoteProjectEvidence>,
-  retained: ReadonlyMap<string, RemoteProjectIdentity> = new Map(),
-): Map<string, RemoteProjectIdentity> {
-  const identities = new Map<string, RemoteProjectIdentity>(retained);
-  for (const entry of evidence.values()) {
-    if (!currentEvidence(entry)) continue;
-    const identity = entry.snapshot?.project.identity;
-    if (identity === undefined) {
-      identities.delete(entry.projectId);
-      continue;
-    }
-    identities.set(entry.projectId, {
-      id: entry.projectId,
-      title: identity.title,
-      description: identity.description,
-      lifecycle: identity.lifecycle,
-      revision: entry.revision,
-    });
-  }
-  return identities;
-}
-
-/**
- * One selected project's CURRENT provider identity, or `null` when its observation
- * carries none. Evidence that is missing, partial, unavailable or stale refuses
- * through `requireRemoteProjects` — an expired observation never proves an
- * identity the provider may have changed, and the gap propagates to the caller
- * instead of being flattened into "no such project".
- */
-export function currentProjectIdentity(view: RemoteReadView, projectId: string): RemoteProjectIdentity | null {
-  const evidence = requireRemoteProjects(view, [projectId])[0];
-  if (evidence === undefined) return null;
-  if (evidence.snapshot?.project.identity === undefined) {
-    throw new StoreError(
-      "remote.unavailable",
-      `The stored observation for project ${projectId} carries no provider project identity; a retained local row is not ` +
-        "provider authority in a remote checkout. Re-observe the scope so the identity is provider-backed; nothing was read as one.",
-      { projectId },
-    );
-  }
-  return projectIdentitiesFromEvidence(view.projects).get(projectId) ?? null;
-}
-
-/**
- * The project identities of the requested selected projects, as the collaboration
- * `projects` rows record them. A selection proves a project is IN SCOPE, never
- * what it is: an id without a stored row has no identity (its own id and an
- * `active` lifecycle would be invented), so it is absent here and the caller
- * discloses that absence.
- */
-export function remoteProjectIdentities(view: RemoteReadView, projectIds: readonly string[]): RemoteProjectIdentity[] {
-  const selected = new Set(view.projectIds);
-  return projectIds.flatMap((projectId) => {
-    if (!selected.has(projectId)) return [];
-    const row = view.projectRows.get(projectId);
-    return row === undefined ? [] : [row];
-  });
-}
-
-/** note: The project roll-up over MStar subjects; an unmarked issue never counts as an open finding. */
-export function remoteProjectList(view: RemoteReadView): {
-  items: RemoteProjectListItem[];
-  total: number;
-} {
-  const evidence = requireRemoteProjects(view);
-  const identities = remoteProjectIdentities(view, view.projectIds);
-  const items = evidence.map((entry) => {
-    const identity = identities.find((row) => row.id === entry.projectId) ?? null;
-    const openIssues = (entry.snapshot?.issues ?? []).filter(
-      (issue) => issue.mstar !== null && dispositionOf(entry.projectId, issue) === "open",
-    ).length;
-    return {
-      projectId: entry.projectId,
-      project:
-        identity === null
-          ? null
-          : { id: identity.id, title: identity.title, description: identity.description, lifecycle: identity.lifecycle },
-      openIssues,
-    };
-  });
-  items.sort((left, right) => {
-    const a = left.project?.title ?? "";
-    const b = right.project?.title ?? "";
-    return a < b ? -1 : a > b ? 1 : 0;
-  });
-  return { items, total: items.length };
-}
-
-/**
- * note: One selected project's list row. `projectId` is the id the scope and the
- * observation name, so a row without an identity is still attributable; `project`
- * carries the identity only when the lane (or the evidence) proves one.
- */
-export type RemoteProjectListItem = Readonly<{
-  projectId: string;
-  project: { id: string; title: string; description: string | null; lifecycle: "active" | "archived" | "superseded" } | null;
-  openIssues: number;
-}>;
-
-/**
- * One selected project's row. The selector gate still refuses an id outside the
- * selection (that is a scope error, not an absence), but a selected project the
- * lane never registered answers `null`: selection and snapshot evidence prove
- * scope, never a project identity or its lifecycle.
- */
-export function remoteProjectListItem(view: RemoteReadView, projectId: string): RemoteProjectListItem | null {
-  requireRemoteProjects(view, [projectId]);
-  const identity = remoteProjectIdentities(view, [projectId])[0] ?? null;
-  if (identity === null) return null;
-  const evidence = view.projects.get(projectId);
-  const openIssues =
-    evidence === undefined
-      ? 0
-      : (evidence.snapshot?.issues ?? []).filter((issue) => issue.mstar !== null && dispositionOf(projectId, issue) === "open").length;
-  return {
-    projectId,
-    project: { id: identity.id, title: identity.title, description: identity.description, lifecycle: identity.lifecycle },
-    openIssues,
-  };
-}
-
-/** note: One project's milestone grouping and MStar membership from admitted evidence. */
-export function remoteMilestones(view: RemoteReadView, projectId: string, milestoneId?: string): MilestoneRead {
-  const evidence = requireRemoteProjects(view, [projectId])[0]!;
+/** One repository milestone grouping and its MStar membership from admitted evidence. */
+export function remoteMilestones(view: RemoteReadView, milestoneId?: string): MilestoneRead {
+  const evidence = requireRemoteEvidence(view);
   const source = evidence.snapshot?.project.milestones ?? [];
   if (milestoneId !== undefined && !source.some((row) => row.milestoneId === milestoneId)) {
     throw new MilestoneError("milestone.not-found", `Milestone ${milestoneId} does not exist.`);
   }
-  const subjects = (evidence.snapshot?.issues ?? []).flatMap((issue) =>
-    issue.mstar === null ? [] : [{ issue, subject: issue.mstar }],
-  );
+  const subjects = (evidence.snapshot?.issues ?? []).flatMap((issue) => issue.mstar === null ? [] : [{ issue, subject: issue.mstar }]);
   const milestones: ProjectMilestoneDTO[] = source
     .filter((row) => milestoneId === undefined || row.milestoneId === milestoneId)
     .sort((left, right) => left.ordinal - right.ordinal || (left.milestoneId < right.milestoneId ? -1 : 1))
     .map((row) => {
-      const held = subjects.filter((entry) => nullableTextField(projectId, entry.issue, "milestoneId") === row.milestoneId);
-      const dispositions = held.map((entry) => dispositionOf(projectId, entry.issue));
+      const held = subjects.filter((entry) => nullableTextField(entry.issue, "milestoneId") === row.milestoneId);
+      const dispositions = held.map((entry) => dispositionOf(entry.issue));
       return {
         milestoneId: row.milestoneId,
-        projectId,
         name: row.name,
         effortSessions: row.effortSessions,
         status: row.status,
@@ -1130,50 +797,30 @@ export function remoteMilestones(view: RemoteReadView, projectId: string, milest
         totalIssues: held.length,
         openIssues: dispositions.filter((value) => value === "open").length,
         resolvedIssues: dispositions.filter((value) => value === "resolved").length,
-        otherRetiredIssues: dispositions.filter((value) => value === "open" ? false : value !== "resolved").length,
+        otherRetiredIssues: dispositions.filter((value) => value !== "open" && value !== "resolved").length,
       };
     });
   const issues = subjects
-    .filter((entry) => nullableTextField(projectId, entry.issue, "milestoneId") !== null)
-    .filter((entry) => milestoneId === undefined || nullableTextField(projectId, entry.issue, "milestoneId") === milestoneId)
+    .filter((entry) => nullableTextField(entry.issue, "milestoneId") !== null)
+    .filter((entry) => milestoneId === undefined || nullableTextField(entry.issue, "milestoneId") === milestoneId)
     .sort((left, right) => {
-      const leftId = nullableTextField(projectId, left.issue, "milestoneId") as string;
-      const rightId = nullableTextField(projectId, right.issue, "milestoneId") as string;
+      const leftId = nullableTextField(left.issue, "milestoneId") as string;
+      const rightId = nullableTextField(right.issue, "milestoneId") as string;
       return leftId < rightId ? -1 : leftId > rightId ? 1 : left.subject.issueRef < right.subject.issueRef ? -1 : 1;
     })
     .map((entry) => ({
       id: entry.subject.issueRef,
-      title: textField(projectId, entry.issue, "title"),
-      acceptance: textField(projectId, entry.issue, "acceptance"),
-      disposition: dispositionOf(projectId, entry.issue),
-      revision: numberField(projectId, entry.issue, "revision"),
-      milestoneId: nullableTextField(projectId, entry.issue, "milestoneId") as string,
+      title: textField(entry.issue, "title"),
+      acceptance: textField(entry.issue, "acceptance"),
+      disposition: dispositionOf(entry.issue),
+      revision: numberField(entry.issue, "revision"),
+      milestoneId: nullableTextField(entry.issue, "milestoneId") as string,
     }));
-  const unassignedIssues = subjects.filter((entry) => nullableTextField(projectId, entry.issue, "milestoneId") === null).length;
-  return { projectId, milestones, issues, unassignedIssues };
+  const unassignedIssues = subjects.filter((entry) => nullableTextField(entry.issue, "milestoneId") === null).length;
+  return { milestones, issues, unassignedIssues };
 }
 
-/**
- * see packages/engine/src/application/store-read.ts - the remote arm of the milestone-name
- * read. Milestone names come from the admitted EVIDENCE of each selected
- * project, keyed by the project id the selection and the snapshot agree on: a
- * collaboration `projects` row is identity, not evidence, so its absence must
- * not hide milestones the snapshot proves. The order is the stored title when a
- * row exists and the project id otherwise, so it stays deterministic either
- * way; genuinely incomplete evidence (missing, partial, unavailable or stale)
- * refuses through `requireRemoteProjects` instead of reading as an empty list.
- */
+/** Repository milestone names, ordered by their stable ordinal. */
 export function remoteMilestoneNames(view: RemoteReadView): MilestoneNamesRead {
-  const evidence = requireRemoteProjects(view);
-  const titleOf = (projectId: string): string => view.projectRows.get(projectId)?.title ?? projectId;
-  const ordered = [...evidence].sort((left, right) => {
-    const a = titleOf(left.projectId);
-    const b = titleOf(right.projectId);
-    return a < b ? -1 : a > b ? 1 : 0;
-  });
-  return {
-    milestones: ordered.flatMap((entry) =>
-      remoteMilestones(view, entry.projectId).milestones.map((milestone) => ({ projectId: entry.projectId, name: milestone.name })),
-    ),
-  };
+  return { milestones: remoteMilestones(view).milestones.map((milestone) => ({ name: milestone.name })) };
 }

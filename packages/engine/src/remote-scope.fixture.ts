@@ -92,22 +92,19 @@ export function createRemoteScope(root: string, name: string): RemoteScopeFixtur
     context: () => context,
     publish(overrides = {}) {
       const payload = {
-        version: 1,
+        version: 2,
         repoKey,
         generation: 3,
         mode: "remote",
         phase: "active",
-        projects: [
-          {
-            localProjectId: REMOTE_IDS.projectId,
-            provider: "linear",
-            workspaceId: REMOTE_IDS.workspaceId,
-            teamId: REMOTE_IDS.teamId,
-            projectId: REMOTE_IDS.providerProjectId,
-            journalIssueId: REMOTE_IDS.journalIssueId,
-            writerId: REMOTE_IDS.writerId,
-          },
-        ],
+        binding: {
+          provider: "linear",
+          workspaceId: REMOTE_IDS.workspaceId,
+          teamId: REMOTE_IDS.teamId,
+          projectId: REMOTE_IDS.providerProjectId,
+          journalIssueId: REMOTE_IDS.journalIssueId,
+          writerId: REMOTE_IDS.writerId,
+        },
         previous: null,
         cutover: null,
         ...overrides,
@@ -144,7 +141,6 @@ const CAPABILITIES: ScopeCapabilities = {
 /** note: A positive check, current unless the caller overrides `checkedAt`. */
 export function positiveCheck(overrides: Partial<ScopeCheck> = {}): ScopeCheck {
   return {
-    projectId: REMOTE_IDS.projectId,
     scope: providerScope(),
     journalIssueId: REMOTE_IDS.journalIssueId,
     checkedAt: new Date(Date.now() - 1_000).toISOString(),
@@ -230,8 +226,6 @@ export function completeSnapshot(check: ScopeCheck = positiveCheck()): RemoteSna
     asOf: new Date(Date.parse(check.checkedAt) - 5_000).toISOString(),
     coverage: { kind: "complete" },
     project: {
-      projectId: check.projectId,
-      identity: { title: "Fixture project", description: null, lifecycle: "active" },
       head: ["1".repeat(64)],
       binding: check.scope,
       milestones: [
@@ -280,7 +274,6 @@ export function secondScope(): ProviderProjectScope {
 export function secondCheck(overrides: Partial<ScopeCheck> = {}): ScopeCheck {
   return {
     ...positiveCheck(),
-    projectId: SECOND_IDS.projectId,
     scope: secondScope(),
     journalIssueId: SECOND_IDS.journalIssueId,
     ...overrides,
@@ -297,7 +290,6 @@ export function secondSnapshot(check: ScopeCheck, coverage: "complete" | "partia
     coverage: coverage === "complete" ? { kind: "complete" } : { kind: "partial", stream: "issues", nextCursor: "cursor-2", code: "remote.observation.partial" },
     project: {
       ...base.project,
-      identity: { title: "Fixture project two", description: null, lifecycle: "active" },
       milestones: [],
     },
     issues: [
@@ -346,7 +338,7 @@ async function forkObservationOf(context: StoreContext, resolution: RemoteIntent
     version: 1,
     selectorCommit: resolution.binding.selectorCommit,
     generation: resolution.generation,
-    projectId: resolution.projectId,
+
     conflictOperationId: conflicted.operationId,
     asOf: new Date(Date.parse(evidence.recordedAt) + 1_000).toISOString(),
     coverage: "complete",
@@ -363,7 +355,7 @@ function receiptOf(
     version: 1,
     selectorCommit: read.binding.selectorCommit,
     generation: read.generation,
-    projectId: read.projectId,
+
     operationId: read.operationId,
     attemptId,
     requestHash: read.requestHash,
