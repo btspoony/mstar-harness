@@ -10420,8 +10420,8 @@ var init_index_6xakpa81 = __esm(() => {
   };
 });
 
-// packages/engine/dist/chunks/index-pww3yfan.js
-var init_index_pww3yfan = __esm(() => {
+// packages/engine/dist/chunks/index-rpnxkbgf.js
+var init_index_rpnxkbgf = __esm(() => {
   init_index_4n6163ym();
 });
 
@@ -10430,7 +10430,7 @@ var init_index_mj3ctmdw = __esm(() => {
   init_index_4n6163ym();
 });
 
-// packages/engine/dist/chunks/index-6160ws5y.js
+// packages/engine/dist/chunks/index-n57mcbzq.js
 import { basename as basename6, isAbsolute as isAbsolute2, join as join33, relative as relative3, resolve as resolve23, sep as sep3 } from "node:path";
 function violation2(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
@@ -10515,7 +10515,7 @@ function deliveryEvidenceViolations2(value, what) {
     invalid("must be an object");
     return violations;
   }
-  const members = ["compound", "merge", "head_ref", "base_sha", "head_sha", "accepted_floor", "delivery_close"];
+  const members = ["compound", "merge", "head_ref", "base_sha", "head_sha", "accepted_floor", "snapshot_rewrite", "delivery_close"];
   const unknownMembers = Object.keys(value).filter((key) => !members.includes(key));
   if (unknownMembers.length > 0)
     invalid(`unknown member(s) ${unknownMembers.join(", ")} — expected ${members.join(" | ")}`);
@@ -10541,6 +10541,27 @@ function deliveryEvidenceViolations2(value, what) {
         invalid("accepted_floor.head_ref must be a non-empty string naming the preserved accepted head ref");
       if (floor.head_sha !== undefined && (typeof floor.head_sha !== "string" || floor.head_sha.trim() === ""))
         invalid("accepted_floor.head_sha must be a non-empty string naming the preserved accepted result");
+    }
+  }
+  const rewrite = value.snapshot_rewrite;
+  if (rewrite !== undefined) {
+    if (!isPlainObject2(rewrite))
+      invalid("snapshot_rewrite must be an object");
+    else {
+      const unknown = Object.keys(rewrite).filter((key) => !["previous_head_ref", "previous_head_sha", "previous_floor", "reason", "operation_id"].includes(key));
+      if (unknown.length > 0) {
+        invalid(`snapshot_rewrite has unknown key(s) ${unknown.join(", ")} — expected previous_head_ref | previous_head_sha | previous_floor | reason | operation_id`);
+      }
+      if (rewrite.previous_head_ref !== null && (typeof rewrite.previous_head_ref !== "string" || rewrite.previous_head_ref.trim() === "")) {
+        invalid("snapshot_rewrite.previous_head_ref must be null or a non-empty string naming the replaced delivery head ref");
+      }
+      for (const member of ["previous_head_sha", "reason", "operation_id"]) {
+        if (typeof rewrite[member] !== "string" || rewrite[member].trim() === "") {
+          invalid(`snapshot_rewrite.${member} must be a non-empty string`);
+        }
+      }
+      if (typeof rewrite.previous_floor !== "boolean")
+        invalid("snapshot_rewrite.previous_floor must be a boolean");
     }
   }
   const close = value.delivery_close;
@@ -11099,12 +11120,12 @@ async function readExecutionAuthority2(context, selection = {}) {
   return { data: view, token, storeId: state.storeId, epoch: state.epoch };
 }
 var OPERATION_CHECKOUT_KEYS, DELIVERY_COMMIT_RE, GitInputPinError2, COMMIT_PATTERN, SHA256_PATTERN, SESSION_DECODER, GIT_CAPTURE_MAX_BYTES2;
-var init_index_6160ws5y = __esm(() => {
+var init_index_n57mcbzq = __esm(() => {
   init_index_4n6163ym();
   init_index_3asjetqp();
   init_index_effq6yxe();
   init_index_6xakpa81();
-  init_index_pww3yfan();
+  init_index_rpnxkbgf();
   init_index_mj3ctmdw();
   OPERATION_CHECKOUT_KEYS = [
     "path",
@@ -11138,9 +11159,9 @@ var init_workflow = __esm(() => {
   init_index_4n6163ym();
   init_index_3asjetqp();
   init_index_effq6yxe();
-  init_index_6160ws5y();
+  init_index_n57mcbzq();
   init_index_6xakpa81();
-  init_index_pww3yfan();
+  init_index_rpnxkbgf();
   init_index_mj3ctmdw();
   invocation = new AsyncLocalStorage3;
   MAX_OUTPUT_BYTES = 1024 * 1024;

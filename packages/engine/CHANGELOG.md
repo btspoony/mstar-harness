@@ -6,6 +6,26 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-alpha.5] - 2026-12-16
+
+### Added
+
+- **Rewritten delivery snapshot recovery:** `mstar workflow delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --accept-rewritten --reason <text>` (with `--expect <revision>` and `--operation <id>` as applicable) recovers a running iteration whose accepted delivery snapshot was replaced by rewritten post-acceptance work, records the proven landed layer with `delivery.snapshot_rewrite` provenance, and lets `workflow close --outcome completed` succeed. The default `delivery-snapshot` path stays strictly descendant-only; close refusals, `next[]` and recovery text name the recovery only when the engine proves it admissible, while CLI help and schema always publish the valueless `--accept-rewritten` option.
+
+### Changed
+
+- **Recorded main-worktree residency for workflow entry and L1:** The CLI `mstar worktree verify --entry` and L1 resolver resolve the recorded plan `main_worktree_branch` declaration through the shared plan frontmatter reader. An `origin/main` branch base with main resident on the recorded branch now passes; switched or detached main refuses `worktree.main.residency-switched`; in this resolver missing, unreadable, malformed and conflicting declarations refuse `worktree.main.declaration-{missing,unreadable,malformed,conflicting}`. Standalone plans require the header declaration there, `--main-branch` still overrides L1 only, and delivery-checkout checks remain enforced. SDD (`packages/engine/src/domains/workflow/sdd.ts:1168`) and the dsh gate (`packages/dsh/src/gates/dispatch-worktree.ts:202-205`) still use existing `branch.base` fallbacks outside this change. Covers duplicate I-001509.
+
+### Fixed
+
+- **`pr.review.post` refuses a moved PR head before submitting:** after the publication plan is formed and before any receipt is written, the command resolves the PR head a second time. A head that advanced past the planned commit refuses with `pr.review.post.head-advanced` (details `pr`, `inspHead`, `currentHead`) and a recovery naming the current head; it sends no POST and leaves no pending receipt, so a rerun on the current head posts cleanly. The 422 fold-retry republishes the verified head without a second resolve, and the replay-head, unknown-outcome and duplicate-prevention behavior is unchanged (I-001471).
+- **Concurrency proofs for the audited failure boundaries:** deterministic tests now pin the two-coordinator + leaf bind race (one owner, loser `execution.stale-token`, leaf `coordination.leaf-seat`, one session row and one operation receipt), two concurrent terminal discards (one deletion and one receipt, loser `workflow.discard-unknown`) and two concurrent `review prepare` calls on one target path (one worktree, loser `prreview.setup.worktree-add-failed`, no orphan).
+- **Removed the unreachable `workflow.cleanup.discard` requirement metadata** from the workflow command builder; the published `workflow cleanup` definition, its input schema, help and `workflow.cleanup-*` refusals are unchanged (I-001465).
+
+- Version alignment with harness **6.0.0-alpha.5**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-alpha.5**.
+
 ## [6.0.0-alpha.4] - 2026-12-15
 
 ### Changed

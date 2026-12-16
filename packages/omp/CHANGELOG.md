@@ -6,6 +6,23 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-alpha.5] - 2026-12-16
+
+### Added
+
+- **@mstar-harness/omp** adds the opt-in `goal-verification` extension: a `before_subagent_spawn` hint for the `verifier` agent returns a `note` reporting configured candidate model-family status (different family or `cross-family unavailable`) alongside an unchanged echo of the already-configured `event.patterns` as `model` (omp 19.6 retains the `note` when `model` is present); it never selects a different model, returns `block`/`reason`, or overrides native verifier configuration.
+- With the native plugin setting `prepareSlow` (default `false`), a top-level `mstar-prepare` load switches once to `@slow` and restores the prior model once a plan Goal Contract becomes owner-confirmed; a manual model change cancels pending, failures stay silent, and no notices, advisories, or automatic continuation turns are emitted.
+- Updated the omp README, host quirks, and bundle-smoke coverage for the three-extension surface.
+
+### Changed
+
+- **@mstar-harness/omp** cut over to a minimal two-extension surface in this change: `coordinator.js` (the `mstar_coordinator` tool plus host session-id / leaf-seat shell injection) and `mcp-identity.js`. The old Phase-2 orchestration extension (including its background advisory/extra-turn messages) and the old iteration model handoff state machine (its tool, its own plugin settings, notices and readiness modules) were removed; `mstar-gates.js` and `mcp-identity.js` behavior is unchanged.
+- Updated the tool-admission manifest and contract, gate-registry selector, bundled README, host quirks, and knowledge references for that two-extension cutover surface.
+
+- Version alignment with harness **6.0.0-alpha.5**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-alpha.5**.
+
 ## [6.0.0-alpha.4] - 2026-12-15
 
 ### Changed
