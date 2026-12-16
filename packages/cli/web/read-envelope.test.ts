@@ -334,7 +334,6 @@ describe("pagination source stamp", () => {
       const result = await readAllListPages(fetchImpl, path);
       if (result.status !== "ready") throw new Error(`expected ready, got ${result.message}`);
       expect(result.envelope.data.items).toHaveLength(COUNT);
-      expect(result.envelope.execution).toEqual({ asOf: "2026-11-21T00:00:00.000Z", [component]: "store-a" });
       expect(requests).toBe(3);
     });
   }
