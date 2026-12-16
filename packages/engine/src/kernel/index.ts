@@ -3,6 +3,7 @@ export * from "./git-probe.js";
 export * from "./mstarc.js";
 export * from "./document-frontmatter.js";
 export * from "./redaction.js";
+export * from "./audit-validate.js";
 export * from "./composite-identity.js";
 export * from "./coordination-primitives.js";
 export * from "./workflow-policy.js";

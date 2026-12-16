@@ -614,6 +614,60 @@ describe("mstar audit scan supply-chain — lockfile + workflow checks", () => {
   });
 });
 
+describe("mstar audit validate — review report credential validation", () => {
+  test("clean report → ok exit 0; help and schema publish the verb", () => {
+    withTempDir("mstar-audit-validate-", (dir) => {
+      const report = join(dir, "README.md");
+      writeFileSync(report, "# Codebase audit — standard round 1\n\n## Findings\nClean.\n");
+      const help = runCli(["audit", "--help"]);
+      expect(help.exitCode).toBe(0);
+      expect(help.stdout).toContain("validate");
+      const schema = runCli(["schema", "--command", "audit.validate"]);
+      expect(schema.exitCode).toBe(0);
+      const payload = JSON.parse(schema.stdout) as {
+        data: { descriptor: { id: string; effects: string[]; required: string[]; input: { properties: Record<string, unknown> } } };
+      };
+      const descriptor = payload.data.descriptor;
+      expect(descriptor.id).toBe("audit.validate");
+      expect(descriptor.effects).toEqual(["read", "validate"]);
+      expect(descriptor.required).toEqual(["report"]);
+      expect(Object.keys(descriptor.input.properties).sort()).toEqual(["list", "offset", "report"]);
+
+      const result = runCli(["audit", "validate", report]);
+      expect(result.exitCode).toBe(0);
+      const envelope = cliEnvelope(result, "ok", "audit.validate.ok");
+      expect(envelope.data).toEqual({
+        ok: true,
+        violations: [],
+        secrets: [],
+        counts: { violations: 0, secrets: 0 },
+        page: { list: null, offset: 0, nextOffset: null },
+      });
+    });
+  });
+
+  test("missing report, directory report and invalid offset refuse with the shared contract", () => {
+    withTempDir("mstar-audit-validate-refused-", (dir) => {
+      const missing = runCli(["audit", "validate", join(dir, "missing.md")]);
+      expect(missing.exitCode).toBe(1);
+      expect(cliEnvelope(missing, "refused", "audit.validate.report-missing").details?.recovery).toEqual(expect.stringContaining("mstar harness paths"));
+      const dirReport = join(dir, "as-directory.md");
+      mkdirSync(dirReport, { recursive: true });
+      const unreadable = runCli(["audit", "validate", dirReport]);
+      expect(unreadable.exitCode).toBe(1);
+      expect(cliEnvelope(unreadable, "refused", "audit.validate.report-unreadable").details?.recovery).toEqual(expect.stringContaining("mstar harness paths"));
+      const clean = join(dir, "README.md");
+      writeFileSync(clean, "# Codebase audit\n\nClean.\n");
+      for (const args of [["--offset=-1"], ["--offset=1.5"]]) {
+        const invalid = runCli(["audit", "validate", clean, ...args]);
+        expect(invalid.exitCode).toBe(2);
+        const envelope = cliEnvelope(invalid, "usage", "command.invalid-input");
+        expect(envelope.details?.diagnostics).toEqual(expect.arrayContaining([expect.objectContaining({ path: "offset" })]));
+      }
+    });
+  });
+});
+
 // ---------------------------------------------------------------------------
 // mstar audit — retired verbs
 // ---------------------------------------------------------------------------
@@ -622,7 +676,7 @@ describe("mstar audit verbs", () => {
   test("help lists only the published verbs; every retired verb is a usage error", () => {
     const help = runCli(["audit", "--help"]);
     expect(help.exitCode).toBe(0);
-    for (const verb of ["report", "scan"]) expect(help.stdout).toContain(verb);
+    for (const verb of ["report", "scan", "validate"]) expect(help.stdout).toContain(verb);
     expect(help.stdout).not.toContain("promote");
     expect(help.stdout).not.toContain("--delivery-kind");
     for (const retired of ["scaffold", "secret-scan", "supply-chain"]) {

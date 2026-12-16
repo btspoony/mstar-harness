@@ -7,22 +7,24 @@
  * pre-write on-disk document with the status-gate repair-escape policy; the
  * known-document entry (`lintSeamWrite` + bound forms) implements the typed
  * hard veto (`SeamVetoError`). The per-seam validators (`validateDesignDoc` /
- * `validateAuditDoc` / `validateCompoundDoc` / `validateRolesState`) are the
- * module's wiring exports for the on-demand validate tools. *
+ * `validateCompoundDoc` / `validateRolesState`) are the module's wiring
+ * exports; the audit seam runs the shared kernel `validateAuditDoc`.
+ *
  * Module boundary: no barrel — the entry and the tools module import by
  * explicit relative path; public exports are re-exported verbatim by the
  * entry.
+ * see packages/dsh/README.md (Seam lints)
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { type Context } from '@deepseek-ai/cordis'
 import {
   canonicalizeNearestExisting,
-  redactSecrets,
   resolveKnowledgeDir,
   resolveReviewDir,
+  validateAuditDoc,
 } from '@mstar-harness/engine/kernel'
-import type { GateResult, SecretFinding, ValidationResult } from '@mstar-harness/engine/kernel'
+import type { GateResult, ValidationResult } from '@mstar-harness/engine/kernel'
 import { probeCheckoutRoot } from '@mstar-harness/engine/workflow'
 import {
   assertLightDarkParity,
@@ -171,18 +173,6 @@ function isSeamTarget(seam: SeamId, harnessDir: string | null, target: FsTarget)
   }
 }
 
-/** One audit secret finding mapped to a gate violation (mstar-audit Hard
- * Rule 4: never reproduce secret values — reference file:line and type). */
-function auditSecretsViolations(findings: readonly { line: number; type: string }[], file: string): ValidationResult[] {
-  return findings.map((f) => ({
-    ok: false,
-    severity: 'high' as const,
-    code: 'audit.secrets.found',
-    message: `credential pattern "${f.type}" found on line ${f.line} in ${file} — review reports must never reproduce secret values (mstar-audit Hard Rule 4)`,
-    fix: 'redact the value; reference the file:line and credential type only',
-  }))
-}
-
 /**
  * Validate a DESIGN.md / DESIGN.dark.md document: token frontmatter plus
  * light/dark parity against the on-disk sibling when it exists (parity is
@@ -200,19 +190,6 @@ export function validateDesignDoc(doc: string, path: string): GateResult {
     violations.push(...assertLightDarkParity(light, dark).violations)
   }
   return violations.length === 0 ? { ok: true, violations } : { ok: false, violations }
-}
-
-/**
- * Validate a review report document: the credential scan (mstar-audit Hard
- * Rule 4) — a review report carries no plan Status block, so the scan is the
- * seam's whole contract. The findings summary (line + type only — secret
- * values are never reproduced) rides along for the validate tool's `secrets`
- * output field; the gate path reads only `ok`/`violations`.
- */
-export function validateAuditDoc(doc: string, path: string): GateResult & { findings: SecretFinding[] } {
-  const redacted = redactSecrets(doc, path)
-  const violations = auditSecretsViolations(redacted.findings, path)
-  return { ok: violations.length === 0, violations, findings: redacted.findings }
 }
 
 /**

@@ -553,6 +553,14 @@ PROBES["audit.scan"] = {
     return refused(run(f, "audit.scan", { kind: "secret-scan", path: f.root }, { cwd: f.root, spawn: systemSpawn }));
   },
 };
+PROBES["audit.validate"] = {
+  ok: async (f) => {
+    const report = join(f.root, "audit-report.md");
+    writeFileSync(report, "# Codebase audit\n\nClean report.\n");
+    return ok(run(f, "audit.validate", { report }, { cwd: f.root }));
+  },
+  refused: (f) => refused(run(f, "audit.validate", { report: join(f.root, "missing-report.md") }, { cwd: f.root })),
+};
 const assignmentText = "---\nexecute_as: fullstack-dev\ndelegation: forbidden\ntask_category: logic\ntask_budget: one round\nworking_branch: feature/walk\n---\n\n## Assignment\n\nBody prose.\n";
 PROBES["dispatch.validate"] = {
   ok: async (f) => { const file = join(f.root, "assignment.md"); writeFileSync(file, assignmentText); return ok(run(f, "dispatch.validate", { assignmentFile: file }, { cwd: f.root })); },

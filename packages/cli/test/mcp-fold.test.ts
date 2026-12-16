@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, InMemoryTransport, type CallToolResult } from "@modelcontextprotocol/client";
@@ -192,6 +192,7 @@ describe("folded MCP command families", () => {
       "run.origin",
       "dispatch.validate",
       "roles.direct",
+      "audit.validate",
     ];
     const folded = foldFamilyTools(publishedMembers().map((entry) => entry.member));
     for (const id of owned) {
@@ -206,6 +207,29 @@ describe("folded MCP command families", () => {
         ...definition.cli.options.filter(({ context }) => context === undefined).map(({ key }) => key),
       ].sort();
       expect({ id, accepted: [...accepted].sort() }).toEqual({ id, accepted: syntax });
+    }
+  });
+
+  test("mstar_audit validate dispatches the shared envelope and refuses a missing report", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mstar-audit-fold-"));
+    try {
+      const report = join(dir, "report.md");
+      writeFileSync(report, "# Codebase audit\n\nClean report.\n");
+      await withClient(async (client) => {
+        const clean = envelope(await call(client, "mstar_audit", { action: "validate", report }));
+        expect(clean).toMatchObject({
+          version: 1,
+          command: "audit.validate",
+          status: "ok",
+          code: "audit.validate.ok",
+          exitCode: 0,
+          data: { ok: true, violations: [], secrets: [], counts: { violations: 0, secrets: 0 }, page: { list: null, offset: 0, nextOffset: null } },
+        });
+        const refused = envelope(await call(client, "mstar_audit", { action: "validate", report: join(dir, "missing.md") }));
+        expect(refused).toMatchObject({ version: 1, command: "audit.validate", status: "refused", code: "audit.validate.report-missing", exitCode: 1 });
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

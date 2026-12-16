@@ -9,10 +9,9 @@
  *    `mstar_execution_clear` read. The MCP `mstar_plan` action `bind` binds the
  *    engine row only; it cannot reach the dsh plugin's own store slot;
  * 2. it is a capability the MCP surface does not publish at all —
- *    `mstar_audit_validate` (the review-report credential scan behind
- *    `mstar audit report`; the `mstar_audit` family publishes the `report` /
- *    `scan` actions, neither of which validates an existing report file) and
  *    `mstar_execution_clear` (there is no shared `execution.clear` command).
+ *    Review-report validation is the shared `audit.validate` command on the
+ *    `mstar_audit` MCP family, not a native tool.
  *
  * Everything else is the MCP surface (`mcp__mstar__<family>` with an `action`),
  * carried over the ONE shared `mstar-mcp` connection the bundle mounts for the
@@ -45,10 +44,9 @@
  * returns the `CommandEnvelope` it received as the canonical value — no
  * second validation layer, no paraphrase.
  *
- * Module boundary: self-contained for the bind adoption, the report validator
- * and the clear — the only imports are the cordis context type, the dsh-tools
- * seam, `@mstar-harness/commands`, the engine's execution-session primitives,
- * the seam validator (`seams.ts`) plus the shared violation view, the
+ * Module boundary: self-contained for the bind adoption and the clear — the
+ * only imports are the cordis context type, the dsh-tools seam,
+ * `@mstar-harness/commands`, the engine's execution-session primitives, the
  * execution-session clear internals, the shared leaf-seat predicate
  * (`leaf-seat.ts`), the adoption-root receipt (`execution-binding-roots.ts`),
  * and the shared cwd reader / workflow-selection resolvers.
@@ -62,8 +60,6 @@
  * see docs/adr/implemented/architecture/2026-10-19-dsh-native-identity-channels.md
  * engine holds no second leaf rule, only the adapter-attested fact.
  */
-import { existsSync, readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { type Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
@@ -85,8 +81,7 @@ import type {
   CommandSchemaDescriptor,
   InvocationContext,
 } from '@mstar-harness/commands'
-import { iterationViolationView, sessionCwdOf } from './_shared.ts'
-import { validateAuditDoc } from './seams.ts'
+import { sessionCwdOf } from './_shared.ts'
 import { coordinatorIdentityFor, isLeafSeatHeader } from './leaf-seat.ts'
 import { adoptExecutionBinding, refusalOf } from './workflow-selection.ts'
 import { clearExecutionSessionBinding } from './execution-session.ts'
@@ -1014,184 +1009,6 @@ function executionClearTool(
   })
 }
 
-/** Max rows per list per call; `page.nextOffset` is the retrieval handle. see docs/specs/tooling/tool-admission.md */
-export const AUDIT_VALIDATE_PAGE_SIZE = 25
-
-/** One violation row of `auditValidateTool`'s output schema — its only consumer, and not a public surface. */
-const AUDIT_VALIDATE_VIOLATION_SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    severity: { type: 'string', required: true, enum: ['critical', 'high', 'medium', 'low', 'nit'] },
-    code: { type: 'string', required: true },
-    message: { type: 'string', required: true },
-    fix: { type: 'string' },
-  },
-} as const
-
-const AUDIT_VALIDATE_REFUSED_SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    code: { type: 'string', required: true },
-    message: { type: 'string', required: true },
-    recovery: { type: 'string', required: true },
-  },
-} as const
-
-/** Build one audit validate refusal result. see packages/dsh/src/gates/native-commands.ts (auditValidateTool) */
-function auditValidateRefusal(code: string, message: string, recovery: string) {
-  return {
-    ok: false,
-    violations: [],
-    secrets: [],
-    counts: { violations: 0, secrets: 0 },
-    page: { list: null, offset: 0, nextOffset: null },
-    refused: { code, message, recovery },
-  }
-}
-
-function auditValidateTool() {
-  return defineTool({
-    name: 'mstar_audit_validate',
-    description:
-      'Validate a review report at a review report file path (typically under `{REVIEW_DIR}`; path containment is not enforced by this tool): the credential scan of mstar-audit Hard ' +
-      'Rule 4 (redactSecrets) — no CLI equivalent, the validator behind `mstar audit report`; the mstar_audit MCP family publishes no report validator. ' +
-      'Read-only: available to any calling seat and never writes files, stores, or control-root state; it takes no session identity. ' +
-      `Result: ok, full counts {violations, secrets} before truncation, and bounded pages of up to ${AUDIT_VALIDATE_PAGE_SIZE} rows per list per call; ` +
-      'omit list for the first page of both lists, or pass list: "violations" | "secrets" with offset to page one list independently. ' +
-      'page.nextOffset is the retrieval handle: call again with the same report_path and list (or omit list to continue both) with offset = page.nextOffset until page.nextOffset is null. ' +
-      'secrets rows carry only {line, type} and secret values are never reproduced. ' +
-      'Refusal: a missing report returns ok false with refused.code audit.validate.report-missing, an unreadable report returns refused.code audit.validate.report-unreadable (each with message and recovery), never a thrown error.',
-    parameters: {
-      report_path: {
-        type: 'string',
-        required: true,
-        description: 'Path to one review report file (typically under `{REVIEW_DIR}`; containment is not enforced by this tool).',
-      },
-      list: {
-        type: 'string',
-        enum: ['violations', 'secrets'],
-        description: 'Which list to page; omit to return the first page of both lists.',
-      },
-      offset: {
-        type: 'integer',
-        description: 'Zero-based row offset for the requested list (default 0); pass page.nextOffset to fetch the next page.',
-      },
-    },
-    output: {
-      schema: {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          ok: { type: 'boolean', required: true },
-          violations: { type: 'array', required: true, items: AUDIT_VALIDATE_VIOLATION_SCHEMA },
-          secrets: {
-            type: 'array',
-            required: true,
-            items: {
-              type: 'object',
-              additionalProperties: false,
-              properties: {
-                line: { type: 'integer', required: true },
-                type: { type: 'string', required: true },
-              },
-            },
-          },
-          counts: {
-            type: 'object',
-            required: true,
-            additionalProperties: false,
-            properties: {
-              violations: { type: 'integer', required: true },
-              secrets: { type: 'integer', required: true },
-            },
-          },
-          page: {
-            type: 'object',
-            required: true,
-            additionalProperties: false,
-            properties: {
-              list: {
-                required: true,
-                oneOf: [{ type: 'string', enum: ['violations', 'secrets'] }, { type: 'null' }],
-              },
-              offset: { type: 'integer', required: true },
-              nextOffset: {
-                required: true,
-                oneOf: [{ type: 'integer' }, { type: 'null' }],
-              },
-            },
-          },
-          refused: {
-            required: true,
-            oneOf: [AUDIT_VALIDATE_REFUSED_SCHEMA, { type: 'null' }],
-          },
-        },
-      },
-      render: (_args, value) => {
-        if (value.refused !== null) {
-          return [{ type: 'text', text: `audit validate: REFUSED ${value.refused.code}` }]
-        }
-        const findings = value.counts.secrets
-        return [{
-          type: 'text',
-          text: `audit validate: ${value.ok ? 'PASS' : 'FAIL'} (${findings} secret finding${findings === 1 ? '' : 's'}; page ${value.page.offset}.., nextOffset ${value.page.nextOffset ?? 'null'})`,
-        }]
-      },
-    },
-    presentCall: args => ({ card: 'generic', title: 'Validate review report', kind: 'other', rawInput: args.report_path }),
-    // Read-only evaluation — exclusive anyway (registry default).
-    isConcurrencySafe: () => false,
-    async execute(args) {
-      const abs = resolve(args.report_path)
-      if (!existsSync(abs)) {
-        return auditValidateRefusal(
-          'audit.validate.report-missing',
-          `report file not found: ${abs}`,
-          'Confirm report_path is an absolute path to an existing review report; resolve {REVIEW_DIR} with `mstar harness paths`.',
-        )
-      }
-      let text: string
-      try {
-        text = readFileSync(abs, 'utf8')
-      } catch (error) {
-        const reason = (error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : 'read failed')
-        return auditValidateRefusal(
-          'audit.validate.report-unreadable',
-          `report file unreadable (${reason}): ${abs}`,
-          'Confirm report_path names a readable regular file, not a directory or permission-denied path; resolve {REVIEW_DIR} with `mstar harness paths`.',
-        )
-      }
-      // Shared gate validator; secret findings carry line + type only. see packages/dsh/src/gates/seams.ts (validateAuditDoc)
-      const result = validateAuditDoc(text, abs)
-      const violations = result.violations.map(iterationViolationView)
-      const secrets = result.findings
-      const offset = typeof args.offset === 'number' && Number.isFinite(args.offset) && args.offset > 0 ? Math.floor(args.offset) : 0
-      const pageOf = <T>(rows: readonly T[]) => {
-        const end = offset + AUDIT_VALIDATE_PAGE_SIZE
-        return { rows: rows.slice(offset, end), nextOffset: end < rows.length ? end : null }
-      }
-      const requested = args.list ?? null
-      const violationsPage = requested === 'secrets' ? { rows: [], nextOffset: null } : pageOf(violations)
-      const secretsPage = requested === 'violations' ? { rows: [], nextOffset: null } : pageOf(secrets)
-      const nextOffset = requested === 'violations'
-        ? violationsPage.nextOffset
-        : requested === 'secrets'
-          ? secretsPage.nextOffset
-          : violationsPage.nextOffset ?? secretsPage.nextOffset
-      return {
-        ok: result.ok,
-        violations: violationsPage.rows,
-        secrets: secretsPage.rows,
-        counts: { violations: violations.length, secrets: secrets.length },
-        page: { list: requested, offset, nextOffset },
-        refused: null,
-      }
-    },
-  })
-}
-
 /**
  * Register the native tool surface. The registrations are deferred with
  * `ctx.inject(['tools'], …)` (the optional-unit pattern, as in every tool
@@ -1199,9 +1016,10 @@ function auditValidateTool() {
  * so an HMR reload of the plugin fiber unregisters the tools cleanly (a
  * post-dispose lookup finds none).
  *
- * The surface is exactly three tools (see the module header for the rule):
- * `mstar_plan_bind` (the durable-slot producer), `mstar_audit_validate` (no MCP
- * twin) and `mstar_execution_clear` (no shared command).
+ * The surface is exactly two tools (see the module header for the rule):
+ * `mstar_plan_bind` (the durable-slot producer) and `mstar_execution_clear`
+ * (no shared command).
+ * see packages/dsh/README.md (Native command surface)
  * @param ctx - registrant context carrying the tool registry.
  * @param resolver - the per-workspace `{HARNESS_DIR}` resolver (the control
  * root resolves per the calling session's workspace — never the process cwd).
@@ -1251,7 +1069,6 @@ export function registerNativeCommandTools(ctx: Context, resolver: { forAgent(ag
             async execute() { return toCanonicalValue(nativeMissingDefinitionRefusal()) },
           }))]
         : [toolsCtx.tools.register(nativeCommandTool(definition, resolver))]),
-      toolsCtx.tools.register(auditValidateTool()),
       toolsCtx.tools.register(executionClearTool(resolver)),
     ]
     return () => {

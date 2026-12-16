@@ -20,6 +20,7 @@ const OWNED = [
   "run.origin",
   "dispatch.validate",
   "roles.direct",
+  "audit.validate",
 ] as const;
 
 const CONSUMED = {
@@ -33,6 +34,7 @@ const CONSUMED = {
   "run.origin": {},
   "dispatch.validate": { assignmentFile: join("/tmp", "assignment.md") },
   "roles.direct": { role: "code-reviewer" },
+  "audit.validate": { report: "report.md" },
 } satisfies Record<(typeof OWNED)[number], Record<string, unknown>>;
 
 function definitionOf(id: (typeof OWNED)[number]): CommandDefinition {
@@ -231,6 +233,15 @@ describe("owned support-family input contracts", () => {
     }
   });
 
+  test("audit.validate publishes report as caller-required on both routes and list/offset optional", () => {
+    const descriptor = getCommandSchemas([definitionOf("audit.validate")])[0]!;
+    for (const route of ["cli", "mcp"] as const) {
+      expect(descriptor.requirements).toContainEqual(expect.objectContaining({ name: "report", route, ownership: "caller", required: true }));
+      expect(descriptor.requirements).toContainEqual(expect.objectContaining({ name: "list", route, ownership: "caller", required: false }));
+      expect(descriptor.requirements).toContainEqual(expect.objectContaining({ name: "offset", route, ownership: "caller", required: false }));
+    }
+  });
+
   test("discovery publishes the conditional and mode rules admission enforces", () => {
     const roles = getCommandSchemas([definitionOf("roles.direct")])[0]!;
     expect(roles.requirements).toContainEqual(expect.objectContaining({
@@ -330,6 +341,7 @@ describe("owned support-family input contracts", () => {
         { id: "run.origin", input: {}, cwd: root, ok: true },
         { id: "dispatch.validate", input: { assignmentFile: join(root, "missing-assignment.md") }, cwd: root, ok: false },
         { id: "roles.direct", input: { role: "code-reviewer" }, cwd: join(import.meta.dir, "../../../.."), ok: true },
+        { id: "audit.validate", input: { report: join(root, "missing-report.md") }, cwd: root, ok: false },
       ];
       for (const entry of cases) {
         const envelope = await executeCommand(entry.id, entry.input, invocation(entry.cwd));

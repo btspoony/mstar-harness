@@ -972,12 +972,12 @@ export function apply(ctx: Context, config: Config): void {
       ),
   })
 
-  // The dsh-native tool surface — three tools, registered and HMR-disposed in
+  // The dsh-native tool surface — two tools, registered and HMR-disposed in
   // the module: `mstar_plan_bind` (producer of the dsh durable execution
-  // binding + its adoption receipt, which the MCP bind cannot write),
-  // `mstar_audit_validate` (no MCP twin) and `mstar_execution_clear` (no
-  // shared command). Every other command is an action of the shared MCP
-  // connection.
+  // binding + its adoption receipt, which the MCP bind cannot write) and
+  // `mstar_execution_clear` (no shared command). Every other command is an
+  // action of the shared MCP connection.
+  // see packages/dsh/README.md (Native command surface)
   registerNativeCommandTools(ctx, resolver)
 
   // Leaf-seat shell signal (#548): export `DSH_MSTAR_LEAF_SEAT=1` on shell-tool

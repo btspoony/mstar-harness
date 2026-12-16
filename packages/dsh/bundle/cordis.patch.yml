@@ -60,7 +60,7 @@
 # CAS token. A deployment that connects callers it does not trust must remove
 # the flag (or add transport authentication); the refusal then names the
 # host-proven routes -- the native tools `mstar_plan_bind`,
-# `mstar_audit_validate`, `mstar_execution_clear` and the CLI.
+# `mstar_execution_clear` and the CLI.
 
 - insert:
     - id: mstar

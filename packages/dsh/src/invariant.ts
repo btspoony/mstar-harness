@@ -26,8 +26,8 @@ export const name = 'dsh-invariant'
  * L1/L2 gates), the advisory `agent/pre-step` catalog listener (change-driven
  * engine-status row: iteration-gate section + workspace-state digest), the
  * dsh-native tools registered on `ctx.tools` (`mstar_plan_bind`, the
- * durable-slot producer; `mstar_audit_validate`; `mstar_execution_clear`), the
-  * `ctx.dshMstar` and `ctx.dshHostAdapter` services, and the child skill-filesystem
+ * durable-slot producer; `mstar_execution_clear`), the `ctx.dshMstar` and
+ * `ctx.dshHostAdapter` services, and the child skill-filesystem
  * mount (skills provider registration) — whose presence and removal are
  * asserted by the real-composition suites and the HMR-safety disposal tests
  * (hmr-safety.spec.ts aggregate, catalog.spec.ts teardown, skill-lint.spec.ts

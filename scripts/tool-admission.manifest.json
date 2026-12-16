@@ -60,25 +60,6 @@
       "evidence": [
         "packages/dsh/tests/native-commands.spec.ts"
       ]
-    },
-    {
-      "id": "mstar_audit_validate",
-      "primaryInterface": "audit.report-validate",
-      "complements": "the `mstar_audit` MCP family, which publishes no report validator",
-      "specialization": "pending-retirement",
-      "justification": "Tracked capability gap pending migration: the MCP surface publishes no validator for an existing review report today, so this dsh native tool remains recorded only until the shared command route lands. No boundary, protocol or measurement rationale is claimed.",
-      "protectedControls": [],
-      "retirement": {
-        "followUp": "I-001516",
-        "target": "the shared `mstar audit validate` command route (CLI command and folded `mstar_audit` MCP family)"
-      },
-      "routingIntents": [
-        "validate-review-report"
-      ],
-      "owner": "packages/dsh/src/gates/native-commands.ts",
-      "evidence": [
-        "packages/dsh/tests/misc-seams.spec.ts"
-      ]
     }
   ]
 }

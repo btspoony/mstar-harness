@@ -54,6 +54,7 @@ describe("coordinator-seat derivation", () => {
       "iteration.push-check",
       "worktree.verify",
       "schema",
+      "audit.validate",
     ]) {
       expect(isCoordinatorSeatCommand(id)).toBe(false);
     }
