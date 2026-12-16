@@ -395,7 +395,7 @@ describe("folded MCP command families", () => {
     });
     const fields = new Map(foldFamilyTools(members).flatMap((family) => [...family.acceptedFields]));
     expect([...fields.get("run")!].sort()).toEqual(["branchBase", "branchTargetIteration", "compass", "deliveryHead", "harness", "mergePolicy", "operation"]);
-    expect([...fields.get("push-check")!].sort()).toEqual(["ciRunning", "iteration", "reviewWave"]);
+    expect([...fields.get("push-check")!].sort()).toEqual(["ciRunning", "iteration", "pr", "reviewWave"]);
     expect([...fields.get("register")!].sort()).toEqual(["delivery", "harness", "operation", "path", "purpose", "reason", "status", "workflow"]);
 
     await withClient(async (client) => {
@@ -403,9 +403,11 @@ describe("folded MCP command families", () => {
         action: "push-check", iteration: "iter-a", compass: "iterations/iter-a/delivery-compass.md",
       }));
       expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input" });
-      expect([...(refused.details?.acceptedFields as string[] ?? [])].sort()).toEqual(["ciRunning", "iteration", "reviewWave"]);
+      expect([...(refused.details?.acceptedFields as string[] ?? [])].sort()).toEqual(["ciRunning", "iteration", "pr", "reviewWave"]);
       expect(refused.message).toContain("compass");
-    }, members.map(({ definition }) => definition));
+      const scanned = envelope(await call(client, "mstar_iteration", { action: "push-check", iteration: "iter-a", pr: 7 }));
+      expect(scanned).toMatchObject({ command: "iteration.push-check", status: "refused", code: "iteration.push-check.pr-unreadable", exitCode: 1 });
+      }, members.map(({ definition }) => definition));
   });
 
   /**

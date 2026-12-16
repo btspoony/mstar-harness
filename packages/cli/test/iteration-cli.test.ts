@@ -1,10 +1,14 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
+import type { InvocationContext } from "@mstar-harness/commands";
 import { createExecutionWorkflow, readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { initializeStore, openStore } from "@mstar-harness/engine/kernel";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runCli, type RunResult } from "./harness";
+import { cleanupAll, newFixture, run } from "./support/fixture-matrix.js";
+
+afterAll(() => cleanupAll());
 
 const WORKFLOW_ID = "v9-9-9";
 const COMPASS_REF = `iterations/${WORKFLOW_ID}/delivery-compass.md`;
@@ -560,6 +564,29 @@ plans: ["ok"]
 });
 
 describe("mstar iteration push-check — §5.1a push gate", () => {
+  type Spawn = NonNullable<InvocationContext["effects"]["spawn"]>;
+  const view = { url: "https://github.com/acme/widget/pull/7", headRefOid: "bbbbbbb" };
+  const commits = [{ sha: "aaaaaaa" }, { sha: "bbbbbbb" }];
+  function pushCheckSpawn(reply: { view?: unknown; commits?: () => unknown; checkRuns?: (sha: string) => unknown }): Spawn {
+    return async (request) => {
+      const argv = request.argv;
+      let value: unknown;
+      if (argv[1] === "pr" && argv[2] === "view") value = reply.view ?? view;
+      else if (argv[1] === "api" && typeof argv[2] === "string" && argv[2].includes("/pulls/7/commits?")) value = reply.commits?.() ?? commits;
+      else {
+        const sha = /\/commits\/([^/]+)\/check-runs\?/.exec(typeof argv[2] === "string" ? argv[2] : "")?.[1];
+        if (sha === undefined) throw new Error(`unexpected gh invocation: ${argv.join(" ")}`);
+        value = reply.checkRuns?.(sha) ?? [];
+      }
+      if (value instanceof Error) throw value;
+      if (value !== null && typeof value === "object" && "exitCode" in value && "stdout" in value && "stderr" in value) {
+        const failure = value as { exitCode: number | null; stdout: string; stderr: string };
+        return { exitCode: failure.exitCode, signal: null, stdout: failure.stdout, stderr: failure.stderr };
+      }
+      return { exitCode: 0, signal: null, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr: "" };
+    };
+  }
+
   test("no flags (CI idle, no review wave) → push allowed, exit 0", () => {
     const result = runCli(["iteration", "push-check", "--iteration", WORKFLOW_ID]);
     expect(result.exitCode).toBe(0);
@@ -586,5 +613,61 @@ describe("mstar iteration push-check — §5.1a push gate", () => {
     expect(result.exitCode).toBe(1);
     expect(violationCodes(result)).toContain("PUSH_BLOCKED_CI");
     expect(violationCodes(result)).toContain("PUSH_BLOCKED_REVIEW_WAVE");
+  });
+
+  test("--pr refuses while an mstar-inspector check-run across the PR commits is active (F4-1)", async () => {
+    const f = await newFixture();
+    const spawn = pushCheckSpawn({
+      checkRuns: (sha) => sha === "aaaaaaa"
+        ? [{ name: "mstar-inspector review", status: "in_progress" }]
+        : [{ name: "mstar-inspector test", status: "queued" }, { name: "ci / build", status: "in_progress" }],
+    });
+    const result = await run(f, "iteration.push-check", { iteration: f.planId, pr: 7 }, { spawn });
+    expect(result).toMatchObject({
+      status: "refused", code: "iteration.push-check.inspector-active", exitCode: 1,
+      details: {
+        pr: 7,
+        blockers: [
+          { sha: "aaaaaaa", name: "mstar-inspector review", status: "in_progress" },
+          { sha: "bbbbbbb", name: "mstar-inspector test", status: "queued" },
+        ],
+      },
+    });
+  });
+
+  test("--pr allows when every check-run across the PR commits is completed (F4-2)", async () => {
+    const f = await newFixture();
+    const result = await run(f, "iteration.push-check", { iteration: f.planId, pr: 7 }, {
+      spawn: pushCheckSpawn({ checkRuns: () => [{ name: "mstar-inspector review", status: "completed" }] }),
+    });
+    expect(result).toMatchObject({ status: "ok", exitCode: 0, data: { allowed: true, blockers: [], pr: 7, scannedCommits: 2 } });
+  });
+
+  test("--pr fails closed when gh is missing or the PR is unreadable (F4-3)", async () => {
+    const f = await newFixture();
+    const missingGh: Spawn = async () => { throw Object.assign(new Error("spawn gh ENOENT"), { name: "ENOENT" }); };
+    const cases: ReadonlyArray<readonly [string, Spawn]> = [
+      ["gh missing", missingGh],
+      ["pr view exit 1", pushCheckSpawn({ view: { exitCode: 1, signal: null, stdout: "", stderr: "HTTP 404: Not Found" }, commits: () => commits })],
+      ["non-JSON commits page", pushCheckSpawn({ commits: () => "not-json" })],
+      ["head not last", pushCheckSpawn({ commits: () => [{ sha: "bbbbbbb" }, { sha: "aaaaaaa" }], checkRuns: () => [] })],
+    ];
+    for (const [name, spawn] of cases) {
+      const result = await run(f, "iteration.push-check", { iteration: f.planId, pr: 7 }, { spawn });
+      expect(
+        { name, status: result.status, code: result.status === "ok" ? undefined : result.code, exitCode: result.exitCode },
+        name,
+      ).toEqual({ name, status: "refused", code: "iteration.push-check.pr-unreadable", exitCode: 1 });
+    }
+  });
+
+  test("without --pr keeps the boolean-mode data keys and never spawns (F4-4)", async () => {
+    const f = await newFixture();
+    let spawned = false;
+    const spawn: Spawn = async () => { spawned = true; return { exitCode: 0, signal: null, stdout: "[]", stderr: "" }; };
+    const result = await run(f, "iteration.push-check", { iteration: f.planId }, { spawn });
+    expect(result).toMatchObject({ status: "ok", exitCode: 0, data: { allowed: true, blockers: [] } });
+    expect(Object.keys((result.data ?? {}) as Record<string, unknown>).sort()).toEqual(["allowed", "blockers", "iteration"]);
+    expect(spawned).toBe(false);
   });
 });

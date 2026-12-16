@@ -14,14 +14,14 @@ import { planFrontMatter } from "../../engine/src/plan-frontmatter.test-support.
 const roots: string[] = [];
 afterAll(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
-function context(cwd: string, sessionId?: string): InvocationContext {
+function context(cwd: string, sessionId?: string, spawn?: InvocationContext["effects"]["spawn"]): InvocationContext {
   return {
     cwd, controlRoot: null, ...(sessionId === undefined ? {} : { sessionId }),
     versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
     signal: new AbortController().signal,
     effects: {
       async readInput() { return ""; },
-      async spawn() { throw new Error("iteration and worktree commands must not spawn a process"); },
+      spawn: spawn ?? (async () => { throw new Error("iteration and worktree commands must not spawn a process"); }),
       async startDashboard() { throw new Error("dashboard is unavailable in this test"); },
       async openBrowser() { throw new Error("browser is unavailable in this test"); },
     },
@@ -994,6 +994,56 @@ describe("iteration.status / iteration.next / iteration.push-check", () => {
     expect(after.workflowToken).toBe(before.workflowToken);
   });
 
+  test("--pr scans PR commits through effects.spawn without changing the iteration", async () => {
+    const fixture = await iterationFixture();
+    const ctx = context(fixture.root, "iteration-session");
+    const registered = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
+    if (registered.status !== "ok") throw new Error(`fixture: run failed: ${JSON.stringify(registered)}`);
+    const before = await activeWorkflowState(fixture.harness, "iter-object-first");
+    const view = { url: "https://github.com/acme/widget/pull/7", headRefOid: "bbbbbbb" };
+    const commits = [{ sha: "aaaaaaa" }, { sha: "bbbbbbb" }];
+    const checks: Record<string, Array<{ name: string; status: string }>> = {
+      aaaaaaa: [{ name: "mstar-inspector review", status: "in_progress" }],
+      bbbbbbb: [{ name: "mstar-inspector test", status: "queued" }],
+    };
+    const gh = async (request: { argv: readonly string[] }) => {
+      const argv = request.argv;
+      const endpoint = typeof argv[2] === "string" ? argv[2] : "";
+      const body = argv[1] === "pr" && argv[2] === "view"
+        ? view
+        : endpoint.includes("/pulls/7/commits?")
+          ? commits
+          : checks[/\/commits\/([^/]+)\/check-runs\?/.exec(endpoint)?.[1] ?? ""] ?? [];
+      return { exitCode: 0, signal: null, stdout: JSON.stringify(body), stderr: "" };
+    };
+    const refused = await executeCommand("iteration.push-check", { iteration: "iter-object-first", pr: 7 }, context(fixture.root, "iteration-session", gh));
+    expect(refused).toMatchObject({
+      status: "refused", code: "iteration.push-check.inspector-active", exitCode: 1,
+      details: {
+        iteration: "iter-object-first", pr: 7,
+        blockers: [
+          { sha: "aaaaaaa", name: "mstar-inspector review", status: "in_progress" },
+          { sha: "bbbbbbb", name: "mstar-inspector test", status: "queued" },
+        ],
+      },
+    });
+    const afterRefusal = await activeWorkflowState(fixture.harness, "iter-object-first");
+    expect(afterRefusal.workflowToken).toBe(before.workflowToken);
+
+    checks.aaaaaaa![0]!.status = "completed";
+    checks.bbbbbbb![0]!.status = "completed";
+    const allowed = await executeCommand("iteration.push-check", { iteration: "iter-object-first", pr: 7 }, context(fixture.root, "iteration-session", gh));
+    expect(allowed).toMatchObject({
+      status: "ok",
+      data: { iteration: "iter-object-first", allowed: true, blockers: [], pr: 7, scannedCommits: 2 },
+    });
+    if (allowed.status === "ok") {
+      expect(Object.keys(allowed.data as Record<string, unknown>).sort()).toEqual(["allowed", "blockers", "iteration", "pr", "scannedCommits"]);
+    }
+    const after = await activeWorkflowState(fixture.harness, "iter-object-first");
+    expect(after.workflowToken).toBe(before.workflowToken);
+  });
+
   test("publishes a fresh operation id in the Phase-2 entry argv that actually transitions", async () => {
     const fixture = await iterationFixture();
     const ctx = context(fixture.root, "iteration-session");
@@ -1433,7 +1483,7 @@ describe("object-first discovery", () => {
       "iteration.run": ["branchBase", "branchTargetIteration", "compass", "deliveryHead", "harness", "mergePolicy", "operation"],
       "iteration.status": ["harness", "iteration"],
       "iteration.next": ["deliveryHead", "harness", "iteration", "target"],
-      "iteration.push-check": ["ciRunning", "iteration", "reviewWave"],
+      "iteration.push-check": ["ciRunning", "iteration", "pr", "reviewWave"],
       "worktree.register": ["delivery", "harness", "operation", "path", "purpose", "reason", "status", "workflow"],
     };
     for (const [id, fields] of Object.entries(expected)) {

@@ -3,11 +3,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import { lintIterationCompass } from "@mstar-harness/engine/lint";
-import { evaluatePhaseGate, parseCompassFrontmatterText, pushCadenceProbe, readExecutionState, readRegisteredWorkflowFromExecutionAuthority } from "@mstar-harness/engine/workflow";
-import type { PhaseGateResult, WorkflowSnapshot } from "@mstar-harness/engine/workflow";
+import { evaluatePhaseGate, parseCompassFrontmatterText, pushCadenceProbe, pushCheckInspectorBlockers, readExecutionState, readRegisteredWorkflowFromExecutionAuthority } from "@mstar-harness/engine/workflow";
+import type { PhaseGateResult, PushCheckCheckRun, PushCheckCommit, WorkflowSnapshot } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import { refusalEnvelope } from "../envelope.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
+import { launchDirectoryRefusal } from "./launch-workspace.js";
+import { spawn } from "./pr-providers.js";
 
 /**
  * see docs/knowledge/architecture-patterns/active-authority-projection-capture.md
@@ -51,15 +53,39 @@ export async function executeCoordinationCheck(
 ): Promise<CommandEnvelope> {
   if (verb === "iteration.push-check") {
     const id = "iteration.push-check";
-    const parsed = input as { iteration: string; ciRunning?: boolean; reviewWave?: boolean };
+    const parsed = input as { iteration: string; ciRunning?: boolean; reviewWave?: boolean; pr?: number };
+    if (parsed.pr !== undefined) {
+      const unnamedRepository = launchDirectoryRefusal(id, context, { subject: "the repository that resolves the pull request (via gh)" });
+      if (unnamedRepository !== undefined) return unnamedRepository;
+    }
     const gate = pushCadenceProbe(parsed.ciRunning === true, parsed.reviewWave === true);
-    return gate.ok
-      ? ok(id, { iteration: parsed.iteration, allowed: true, blockers: [] })
-      : refusalEnvelope({
+    if (!gate.ok) {
+      return refusalEnvelope({
         command: id, status: "refused", code: gate.violations[0]?.code ?? "iteration.push-check.blocked", exitCode: 1,
         message: "push blocked by active CI or review wave", details: { iteration: parsed.iteration, blockers: gate.violations },
         recovery: "Wait for the reported CI/review wave to settle, then rerun mstar iteration push-check --iteration <id>.",
       });
+    }
+    if (parsed.pr === undefined) return ok(id, { iteration: parsed.iteration, allowed: true, blockers: [] });
+    const scanned = await scanPushCheckPr(parsed.pr, context);
+    if (!scanned.ok) {
+      return refusalEnvelope({
+        command: id, status: "refused", code: `${id}.pr-unreadable`, exitCode: 1,
+        message: `push-check cannot read PR #${parsed.pr}: ${scanned.cause}`,
+        details: { iteration: parsed.iteration, pr: parsed.pr, cause: scanned.cause },
+        recovery: "Confirm gh is installed and authenticated (gh auth status) and that --pr <n> names a readable pull request of the current repository, then rerun mstar iteration push-check --iteration <id> --pr <n>. Without --pr the command keeps its caller-supplied boolean verdict.",
+      });
+    }
+    const blockers = pushCheckInspectorBlockers(scanned.commits);
+    if (blockers.length > 0) {
+      return refusalEnvelope({
+        command: id, status: "refused", code: `${id}.inspector-active`, exitCode: 1,
+        message: `push blocked by active mstar-inspector check-runs on PR #${parsed.pr}`,
+        details: { iteration: parsed.iteration, pr: parsed.pr, blockers },
+        recovery: "Wait for every listed mstar-inspector check to complete (gh pr checks <n> --watch), then rerun mstar iteration push-check --iteration <id> --pr <n>. The command never waits or retries by itself.",
+      });
+    }
+    return ok(id, { iteration: parsed.iteration, allowed: true, blockers: [], pr: parsed.pr, scannedCommits: scanned.commits.length });
   }
   if (verb === "iteration.status" || verb === "iteration.next") {
     const id = verb;
@@ -132,6 +158,137 @@ export async function executeCoordinationCheck(
     }
   }
   throw new Error(`unhandled coordination check ${String(verb)}`);
+}
+
+const PUSH_CHECK_PAGE_SIZE = 100;
+const PUSH_CHECK_MAX_PAGES = 100;
+
+type PushCheckGhResult = { ok: true; stdout: string } | { ok: false; cause: string };
+type PushCheckScan = { ok: true; commits: PushCheckCommit[] } | { ok: false; cause: string };
+
+function pushCheckSpawnCause(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const detail = error.message.trim();
+  if (error.name !== "" && error.name !== "Error") return detail === "" ? error.name : `${error.name}: ${detail}`;
+  return detail !== "" ? detail : error.name !== "" ? error.name : "spawn failed";
+}
+
+async function pushCheckGh(
+  context: InvocationContext,
+  argv: string[],
+  label: string,
+  env?: Readonly<Record<string, string>>,
+): Promise<PushCheckGhResult> {
+  let result;
+  try {
+    result = await spawn(context, argv, env === undefined ? {} : { env });
+  } catch (error) {
+    return { ok: false, cause: `${label}: ${pushCheckSpawnCause(error)}` };
+  }
+  if (result.exitCode !== 0 || result.signal !== null) {
+    const firstLine = result.stderr.split(/\r?\n/).map((line) => line.trim()).find((line) => line !== "");
+    if (firstLine !== undefined) return { ok: false, cause: `${label}: ${firstLine}` };
+    if (result.signal !== null) return { ok: false, cause: `${label}: gh terminated by signal ${result.signal}` };
+    return { ok: false, cause: `${label}: gh exited ${result.exitCode === null ? "without a status" : String(result.exitCode)}` };
+  }
+  return { ok: true, stdout: result.stdout };
+}
+
+async function pushCheckGhJson(
+  context: InvocationContext,
+  argv: string[],
+  label: string,
+  env?: Readonly<Record<string, string>>,
+): Promise<{ ok: true; value: unknown } | { ok: false; cause: string }> {
+  const result = await pushCheckGh(context, argv, label, env);
+  if (!result.ok) return result;
+  try {
+    return { ok: true, value: JSON.parse(result.stdout) };
+  } catch {
+    return { ok: false, cause: `${label} returned non-JSON` };
+  }
+}
+
+function checkRunsPage(value: unknown): unknown[] | undefined {
+  // see skills/mstar-roles/references/project-manager/pr-delivery.md (Push cadence)
+  if (Array.isArray(value)) return value;
+  if (value === null || typeof value !== "object" || !("check_runs" in value)) return undefined;
+  const runs = value.check_runs;
+  return Array.isArray(runs) ? runs : undefined;
+}
+
+async function scanPushCheckPr(pr: number, context: InvocationContext): Promise<PushCheckScan> {
+  const view = await pushCheckGhJson(context, ["gh", "pr", "view", String(pr), "--json", "url,headRefOid"], "gh pr view");
+  if (!view.ok) return view;
+  if (view.value === null || typeof view.value !== "object" || Array.isArray(view.value)) {
+    return { ok: false, cause: "gh pr view returned no resolvable repository url/head" };
+  }
+  const viewRecord = view.value;
+  const url = "url" in viewRecord && typeof viewRecord.url === "string" ? viewRecord.url : "";
+  const head = "headRefOid" in viewRecord && typeof viewRecord.headRefOid === "string" ? viewRecord.headRefOid : "";
+  const target = /^https?:\/\/([^/]+)\/([^/]+)\/([^/]+)\/pull\/(\d+)\/?$/.exec(url);
+  if (target === null || head === "") return { ok: false, cause: "gh pr view returned no resolvable repository url/head" };
+  if (Number(target[4]) !== pr) return { ok: false, cause: `gh pr view resolved PR #${target[4]}, expected #${pr}` };
+  const host = target[1]!;
+  const owner = target[2]!;
+  const repo = target[3]!;
+  const env = { GH_HOST: host };
+  const commits: Array<{ sha: string }> = [];
+  for (let page = 1; page <= PUSH_CHECK_MAX_PAGES; page += 1) {
+    const result = await pushCheckGhJson(
+      context,
+      ["gh", "api", `repos/${owner}/${repo}/pulls/${pr}/commits?per_page=${PUSH_CHECK_PAGE_SIZE}&page=${page}`],
+      `commits page ${page}`,
+      env,
+    );
+    if (!result.ok) return result;
+    if (!Array.isArray(result.value)) return { ok: false, cause: `commits page ${page} is not a list` };
+    for (const entry of result.value) {
+      if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+        return { ok: false, cause: `commits page ${page} entry has no string sha` };
+      }
+      const sha = "sha" in entry ? entry.sha : undefined;
+      if (typeof sha !== "string" || sha === "") {
+        return { ok: false, cause: `commits page ${page} entry has no string sha` };
+      }
+      commits.push({ sha });
+    }
+    if (result.value.length < PUSH_CHECK_PAGE_SIZE) break;
+    if (page === PUSH_CHECK_MAX_PAGES) return { ok: false, cause: `commit list exceeds ${PUSH_CHECK_MAX_PAGES} pages` };
+  }
+  if (commits.length === 0 || commits[commits.length - 1]!.sha !== head) {
+    return { ok: false, cause: `PR head ${head} is not the last commit` };
+  }
+  const scanned: PushCheckCommit[] = [];
+  for (const { sha } of commits) {
+    const checkRuns: PushCheckCheckRun[] = [];
+    for (let page = 1; page <= PUSH_CHECK_MAX_PAGES; page += 1) {
+      const result = await pushCheckGhJson(
+        context,
+        ["gh", "api", `repos/${owner}/${repo}/commits/${sha}/check-runs?per_page=${PUSH_CHECK_PAGE_SIZE}&page=${page}`],
+        `check-runs page ${page} for ${sha}`,
+        env,
+      );
+      if (!result.ok) return result;
+      const list = checkRunsPage(result.value);
+      if (list === undefined) return { ok: false, cause: `check-runs page ${page} for ${sha} is not a list` };
+      for (const run of list) {
+        if (run === null || typeof run !== "object" || Array.isArray(run)) {
+          return { ok: false, cause: `check-runs page ${page} for ${sha} entry is malformed` };
+        }
+        const name = "name" in run ? run.name : undefined;
+        const status = "status" in run ? run.status : undefined;
+        if (typeof name !== "string" || typeof status !== "string") {
+          return { ok: false, cause: `check-runs page ${page} for ${sha} entry is malformed` };
+        }
+        checkRuns.push({ name, status });
+      }
+      if (list.length < PUSH_CHECK_PAGE_SIZE) break;
+      if (page === PUSH_CHECK_MAX_PAGES) return { ok: false, cause: `check-runs pages for ${sha} exceed ${PUSH_CHECK_MAX_PAGES} pages` };
+    }
+    scanned.push({ sha, checkRuns });
+  }
+  return { ok: true, commits: scanned };
 }
 
 /** see skills/mstar-iteration/SKILL.md — the one gate evaluation `iteration.next` reads. */

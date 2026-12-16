@@ -242,6 +242,18 @@ describe("owned support-family input contracts", () => {
     }
   });
 
+  test("iteration.push-check publishes pr as optional on cli and mcp and admits only a positive integer", () => {
+    const definition = getCommandDefinitions().find((candidate) => candidate.id === "iteration.push-check");
+    if (definition === undefined) throw new Error("missing definition: iteration.push-check");
+    const descriptor = getCommandSchemas([definition])[0]!;
+    for (const route of ["cli", "mcp"] as const) {
+      expect(descriptor.requirements).toContainEqual(expect.objectContaining({ name: "pr", route, ownership: "caller", required: false }));
+    }
+    expect(descriptor.cli.options).toContainEqual(expect.objectContaining({ key: "pr", flags: "--pr <n>", required: false }));
+    expect(definition.input.safeParse({ iteration: "iter-a", pr: 7 }).success).toBe(true);
+    expect(definition.input.safeParse({ iteration: "iter-a", pr: 0 }).success).toBe(false);
+  });
+
   test("discovery publishes the conditional and mode rules admission enforces", () => {
     const roles = getCommandSchemas([definitionOf("roles.direct")])[0]!;
     expect(roles.requirements).toContainEqual(expect.objectContaining({

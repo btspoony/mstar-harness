@@ -1057,7 +1057,7 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
  * the root class is — only the handler knows whether it reads a path.
  */
 const LAUNCH_CWD_DEFAULT: Readonly<Record<string, null | { readonly args: Record<string, unknown>; readonly subject: string }>> = {
-  "iteration.push-check": null,
+  "iteration.push-check": { args: { iteration: "iter-1", pr: 1 }, subject: "the repository that resolves the pull request (via gh)" },
   "store.collaboration.plan": null,
   "store.collaboration.apply": null,
   "store.collaboration.activate": null,

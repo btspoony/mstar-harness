@@ -122,7 +122,7 @@ export function discardRefusal(facts: ExecutionDiscardFacts): ExecutionDiscardRe
     // drops the row.
     // see packages/engine/src/application/execution-workflow.ts (residueRepair)
     const repair = !terminal
-      ? `finish the lifecycle through \`mstar workflow close --workflow ${header.id}\`, then retry.`
+      ? `finish the lifecycle through \`mstar workflow close --workflow ${header.id} --reason <text>\`, then retry.`
       : header.status === "completed"
         ? `replay its own close with \`mstar workflow close --workflow ${header.id}\` to clear that residue, then retry.`
         : `replay its own close with \`mstar workflow close --workflow ${header.id} --outcome ${String(header.status)} ` +
