@@ -128,6 +128,8 @@ export const RUN_LIMITS = {
 /** Identifier of an enforced limit; a stop records one of these, never a free-form name. */
 export type RunLimitId = keyof typeof RUN_LIMITS;
 
+const CAPACITY_LIMIT_IDS: readonly RunLimitId[] = ["host-context-window"];
+
 /**
  * The core review budget a dispatch declaration may tighten, never widen: a
  * larger `budget` value is refused instead of projected as a usable limit.
@@ -318,6 +320,9 @@ export function readRunCapacity(env: Readonly<Record<string, string | undefined>
   const limit: RunLimit = RUN_LIMITS[limitId as RunLimitId];
   if (limit.enforcement === "external") {
     throw new TypeError(`run outcome: ${RUN_CAPACITY_ENV} limitId ${JSON.stringify(limitId)} is enforced externally, not by the engine \u2014 publish only an engine-enforced limit`);
+  }
+  if (!CAPACITY_LIMIT_IDS.includes(limitId as RunLimitId)) {
+    throw new TypeError(`run outcome: ${RUN_CAPACITY_ENV} limitId ${JSON.stringify(limitId)} is not a capacity limit \u2014 publish only a limit whose remaining capacity the engine caps (${CAPACITY_LIMIT_IDS.join(", ")})`);
   }
   if (typeof remaining !== "number" || !Number.isFinite(remaining)) {
     throw new TypeError(`run outcome: ${RUN_CAPACITY_ENV} remaining must be a finite number (got ${JSON.stringify(remaining)}) \u2014 publish the numeric remaining the host measured`);

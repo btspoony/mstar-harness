@@ -170,6 +170,13 @@ describe("readRunCapacity", () => {
     expectCapacityRefusal(published({ limitId: "skill-eval-unit-timeout", unit: "milliseconds" }), /enforced externally/);
   });
 
+  test("refuses an engine-enforced limit that is not capacity-capable", () => {
+    expectCapacityRefusal(
+      published({ limitId: "host-process-timeout", remaining: 0, unit: "milliseconds" }),
+      /limitId "host-process-timeout" is not a capacity limit/,
+    );
+  });
+
   test("refuses a non-finite remaining value", () => {
     expectCapacityRefusal(
       '{"limitId":"host-context-window","remaining":1e400,"unit":"tokens","measurementSource":"omp getContextUsage()"}',
