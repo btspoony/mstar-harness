@@ -1,6 +1,6 @@
 # ADR: Goal-contracted, prototype-bound delivery with independent blind product review
 
-Status: proposed — the owner selected this strategy after a read-only goal-drift investigation; this change records the decision only, and no runtime skill, plan template, command or schema carries it yet
+Status: proposed — the owner selected this strategy after a read-only goal-drift investigation; the Goal Contract, confirmed prototype baseline and independent blind product review runtime stages plus the five-dimension rubric and rating-record template are delivered, while human-rated anchor calibration and fixed-cohort adoption evidence and promotion remain pending; scores remain uncalibrated
 Date: 2026-12-11
 Scope: development plans from Prepare through PM Acceptance: how owner intent is frozen, how acceptance criteria and tasks derive from it, what a prototype and visual evidence prove, what an independent product review receives and reports, and how its dimensional scores may be used
 
@@ -66,7 +66,7 @@ For any deliverable a user can see or use, Prepare or the first plan task produc
 - Final evidence records the prototype revision it was compared with. A prototype change after the comparison invalidates the comparison, not the criterion.
 - Prototype approval is not implementation authorization and not merge authorization. It says the design is the one to build; execution, review, delivery and merge keep their existing authorities.
 
-This changes the status the current iteration references give a retained prototype: "design context only" becomes "confirmed acceptance baseline". The change is named under *Implementation boundary* and is not made by this record.
+This changes the status the current iteration references give a retained prototype: "design context only" becomes "confirmed acceptance baseline". The references and capture-record comparison target have been amended to carry that baseline; anchor calibration, fixed-cohort adoption evidence and promotion remain pending.
 
 ### 4. An independent blind product review supplies acceptance evidence
 
@@ -133,19 +133,19 @@ This record is `proposed`. It carries no `Supersedes:` header and no existing re
 
 No record in `docs/adr/proposed/` conflicts with this decision. No implemented record is demoted, narrowed or archived by it.
 
-The only conflicting text is outside the ADR tree, in two current iteration references: `skills/mstar-iteration/references/iteration-artifact-boundaries.md` files a retained prototype under `iteration_refs` as "design context only", and `iteration-corpus-hygiene.md` treats the retained revision as context that criteria must not contradict. Under this decision the confirmed prototype revision is the acceptance baseline that final evidence is compared with. Those two lines change in the implementing change, named below; they are not changed by this one.
+The only conflicting text was outside the ADR tree, in two current iteration references: `skills/mstar-iteration/references/iteration-artifact-boundaries.md` filed a retained prototype under `iteration_refs` as "design context only", and `iteration-corpus-hygiene.md` treated the retained revision as context that criteria must not contradict. Under this decision the confirmed prototype revision is the acceptance baseline that final evidence is compared with. Both references have since been amended to carry that baseline, together with the capture-record comparison target.
 
 ## Implementation boundary
 
-**This change records the decision only.** It adds this record and a changelog fragment. No runtime behavior changes.
+**This record was originally filed as the decision only.** The Goal Contract, confirmed prototype baseline and independent blind product-review runtime stages, plus the five-dimension rubric and rating-record template, have since been delivered. Human-rated anchor calibration, fixed-cohort adoption evidence and promotion remain pending; scores remain `uncalibrated`.
 
-Runtime adoption is a later change, or a staged set of changes, each with its own evidence. Its scope:
+Delivered runtime stages, each with its own evidence:
 
-1. **Goal Contract** — add the contract, its revision and owner confirmation to the Prepare outputs and the plan metadata; add the trace fields to acceptance criteria and task briefs; add the coverage checks to plan lock.
-2. **Prototype baseline** — in the same change, amend `iteration-artifact-boundaries.md` and `iteration-corpus-hygiene.md` so a confirmed prototype revision is an acceptance baseline rather than design context only, and add the comparison target (prototype revision, contract revision) to the `visual-e2e` capture record. These edits land together: a baseline that evidence is compared with, or evidence with no declared baseline, each leaves the chain open.
-3. **Independent review and rubric** — add the blind input set and the five dimensions as acceptance evidence in the PM acceptance procedure, and the rubric, anchor set and agreement record as documents. Adoption evidence follows the model-calibrated protocol.
+1. **Goal Contract** — delivered: the contract, its revision and owner confirmation are in the Prepare outputs and the plan metadata; acceptance criteria and task briefs carry the trace fields; plan lock carries the coverage checks.
+2. **Prototype baseline** — delivered together: `iteration-artifact-boundaries.md` and `iteration-corpus-hygiene.md` now state a confirmed prototype revision as an acceptance baseline rather than design context only, and the `visual-e2e` capture record carries the comparison target (prototype revision, contract revision).
+3. **Independent review and rubric** — delivered: the blind input set and the five dimensions are acceptance evidence in the PM acceptance procedure, and the five-dimension rubric and rating-record template are documents. Pending: human-rated anchor calibration, recorded judge-human agreement and fixed-cohort adoption evidence under the model-calibrated protocol.
 
-Each stage promotes nothing in the ADR tree by itself. The record moves to `implemented/` when all three are delivered.
+The delivered stages promote nothing in the ADR tree by themselves. The record moves to `implemented/` when the pending anchor calibration and fixed-cohort adoption evidence are delivered.
 
 ## Acceptance criteria
 
@@ -171,7 +171,7 @@ Evidence types: `test`, `trace`, `screenshot`/`video`, `manual checklist`. No pr
 | 16 | No judge service, scoring dependency, store row or command is introduced; the rubric and rating records are documents. | §7 | `manual checklist` over the dependency manifests and the command catalogue |
 | 17 | Runtime adoption carries attributable before/after evidence on a fixed cohort, including a task that fails without the Goal Contract and passes with it. | §7 | `trace`: a recorded comparison with observed model identity, or the explicit limitation where identity is unavailable |
 
-This record's own acceptance, before runtime adoption starts, is the gate set in the implementing plan: the ADR tree lint and drift validation pass, and the diff contains this record and its changelog fragment only.
+This record stays `proposed` until the pending anchor calibration and fixed-cohort adoption evidence exist; the delivered stages did not alter the criterion contract above.
 
 ## Risks
 
@@ -184,6 +184,6 @@ This record's own acceptance, before runtime adoption starts, is the gate set in
 - **The product review drifts into a fourth QC seat.** It is not selected by `mstar review seats` and criterion 10 keeps that selection unchanged. Its cost is one bounded read-only pass per development plan, owed once before PM Acceptance.
 - **The rubric quietly becomes the gate it was meant to replace.** No total is produced, each dimension is reported with its observations, and criterion 13 keeps any score out of the automatic completion judgment. Agreement below what the anchor set supports makes scores uncalibrated rather than disqualifying.
 - **A small anchor set calibrates badly.** Record the set with the rubric, record agreement per use, and report uncalibrated scores as such. Growing the set is a harness change and follows the model-calibrated protocol.
-- **The prototype-baseline change contradicts the two iteration references until they are amended.** They are amended in the same change as the capture-record comparison target (criterion 15); until then this record is proposed and the references stand.
+- **The prototype-baseline change contradicted the two iteration references until they were amended.** They have been amended together with the capture-record comparison target (criterion 15); the record stays `proposed` for the remaining pending calibration and adoption evidence.
 - **Over-design findings are used to cut scope the owner wanted.** An over-design finding is advice. Removing traced work needs a material goal change and owner confirmation; untraced work is removed at plan lock under §2.
 - **Trace fields add ceremony to small plans.** The contract is one page and the trace is one line per criterion. Whether a single-row plan may carry a shorter form is left to the implementing plan, which must still satisfy criteria 1 to 4.
