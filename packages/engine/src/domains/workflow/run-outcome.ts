@@ -254,6 +254,8 @@ export function createRunResourceContext(input: RunResourceContextInput): RunRes
  * see packages/commands/src/families/process.ts (sdd.exec) */
 export const RUN_ORIGIN_ENV = "MSTAR_RUN_ORIGIN";
 
+export const RUN_CAPACITY_ENV = "MSTAR_RUN_CAPACITY";
+
 /** The ONE origin a lead and every child share: which run it is, and when it started. */
 export type RunOrigin = { runId: string; startedAt: string };
 
@@ -290,6 +292,43 @@ export function readRunOrigin(env: Readonly<Record<string, string | undefined>>)
     throw new TypeError(`run outcome: ${RUN_ORIGIN_ENV} carries no startedAt \u2014 read the origin the parent published`);
   }
   return { runId, startedAt: new Date(originMilliseconds(startedAt)).toISOString() };
+}
+
+export function readRunCapacity(env: Readonly<Record<string, string | undefined>>): RunCapacity | undefined {
+  const raw = env[RUN_CAPACITY_ENV];
+  if (raw === undefined) return undefined;
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(raw);
+  } catch {
+    throw new TypeError(`run outcome: ${RUN_CAPACITY_ENV} is not JSON (got ${JSON.stringify(raw)}) \u2014 publish the one-line JSON capacity the host measured`);
+  }
+  if (decoded === null || typeof decoded !== "object" || Array.isArray(decoded)) {
+    throw new TypeError(`run outcome: ${RUN_CAPACITY_ENV} must hold a JSON object with limitId, remaining, unit and measurementSource (got ${JSON.stringify(raw)})`);
+  }
+  const { limitId, remaining, unit, measurementSource } = decoded as {
+    limitId?: unknown;
+    remaining?: unknown;
+    unit?: unknown;
+    measurementSource?: unknown;
+  };
+  if (typeof limitId !== "string" || !Object.prototype.hasOwnProperty.call(RUN_LIMITS, limitId)) {
+    throw new TypeError(`run outcome: ${RUN_CAPACITY_ENV} limitId ${JSON.stringify(limitId)} is not a known RUN_LIMITS id \u2014 publish only a limit from RUN_LIMITS`);
+  }
+  const limit: RunLimit = RUN_LIMITS[limitId as RunLimitId];
+  if (limit.enforcement === "external") {
+    throw new TypeError(`run outcome: ${RUN_CAPACITY_ENV} limitId ${JSON.stringify(limitId)} is enforced externally, not by the engine \u2014 publish only an engine-enforced limit`);
+  }
+  if (typeof remaining !== "number" || !Number.isFinite(remaining)) {
+    throw new TypeError(`run outcome: ${RUN_CAPACITY_ENV} remaining must be a finite number (got ${JSON.stringify(remaining)}) \u2014 publish the numeric remaining the host measured`);
+  }
+  if (limit.unit === undefined || unit !== limit.unit) {
+    throw new TypeError(`run outcome: ${RUN_CAPACITY_ENV} unit ${JSON.stringify(unit)} does not match the unit ${JSON.stringify(limit.unit ?? null)} declared for limit ${JSON.stringify(limitId)} \u2014 publish the unit that limit measures`);
+  }
+  if (typeof measurementSource !== "string" || measurementSource.trim() === "") {
+    throw new TypeError(`run outcome: ${RUN_CAPACITY_ENV} measurementSource must be a non-blank string naming where the host measured the capacity`);
+  }
+  return { supported: true, limitId: limitId as RunLimitId, remaining, unit: limit.unit, measurementSource };
 }
 
 /**
