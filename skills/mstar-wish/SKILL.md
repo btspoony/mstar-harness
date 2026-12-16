@@ -36,7 +36,7 @@ description: "Use for delusional 10x/100x wishes or `/amazing-wish`: falsifiable
 ## Evidence
 
 - `Evidence`: product, user, baseline, direction, sources, assumptions.
-- `Problem-existence`: should it belong?
+- `Problem-existence challenge`: needed?
 - `Delusional wish`: target, mechanism, feasibility/cost/risk, validation.
 - `Ambitious` / `Conservative`: same fields, plus why not the lead.
 - `Metric package`: metric, factor, guardrails, baseline -> target (source or `unknown` + first measure), experiment, kill/change-mind.
