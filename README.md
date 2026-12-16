@@ -24,7 +24,7 @@ English / [中文](README_CN.md)
 
 </div>
 
-Morning Star brings a delivery process to the AI coding tools you already use — dsh, omp, OpenCode, Cursor, Kimi Code, StepCode, Devin, ZCode, Codex, Qoder, and Antigravity CLI (`agy`). You describe what you want; a `project-manager` agent clarifies the request, keeps a plan, and carries the work from requirements through implementation, review, and acceptance to a pull request. Requirements, architecture, implementation, review, acceptance, and audits each go to a role that owns that part.
+Morning Star brings a delivery process to the AI coding tools you already use — dsh, omp, OpenCode, Cursor, Kimi Code, StepCode, Devin, ZCode, Codex, Qoder, and Antigravity CLI (`agy`). You describe what you want; the four execution identities (`orche`, `mgr`, `pm`, `drt`) route it — `orche` coordinates across sessions, `mgr` runs persistent multi-seat non-delivery work, `pm` owns the delivery lifecycle and acceptance, and `drt` completes one bounded unit. Requirements, architecture, implementation, review, acceptance, and audits each go to a role that owns that part.
 
 **Why use it**
 
@@ -127,6 +127,7 @@ An iteration ends only after Workflow Close Out. `orche` provides top-level cros
 | `/codebase-skills-improve [path\|subsystem] [dry-run]` | Audits and compresses agent-facing text, lifting each requirement to its strongest carrier. |
 
 Two boundaries: `/amazing-pr-review` posts findings as a GitHub comment review when given a PR number (never approve, request changes or merge); `/amazing-e2e-check` runs only on explicit request with explicit authorization for real-environment steps. Arguments and owning skills: [`docs/commands.md`](docs/commands.md). `mstar-feedback` exports one task's sanitized feedback report on request; see [`docs/runtime-reference.md`](docs/runtime-reference.md#roles-and-skills).
+
 ## Workflow
 
 ![Layered delivery: from execute to Workflow Close Out — layer PRs run beside execute, only a close-delta layer depends on close, every required layer merges, then whole-chain proof and Workflow Close Out](assets/workflow.svg)
@@ -157,6 +158,21 @@ Details: [`docs/runtime-reference.md`](docs/runtime-reference.md#cli-contract).
 
 From a coding tool that supports MCP, look up issues, the roadmap, and workflows, and run the matching CLI operations and checks, without writing a shell command. `mstar-harness mcp` is the stdio server in this package. It follows the same rules as the CLI — not a new permission — and there is no separate MCP package.
 
+After install, a host usually already has its launch configuration; see [`INSTALL.md`](INSTALL.md#installing-the-mcp-tools). Static JSON configs use the shape below (`npx` runs the bin on the Node on `PATH`, as in [Prerequisites](INSTALL.md#prerequisites)). Do not paste it over a file the host already wrote. OpenCode does not read a static file — its plugin injects the server from the `config` hook. dsh is the exception: the shipped row stays inert until the profile includes `@deepseek-ai/dsh-mcp-client` (`dsh plugin --profile web add @deepseek-ai/dsh-mcp-client`).
+
+```json
+{
+  "mcpServers": {
+    "morning-star": {
+      "command": "npx",
+      "args": ["@mstar-harness/cli", "mcp"]
+    }
+  }
+}
+```
+
+Further detail: [`docs/runtime-reference.md`](docs/runtime-reference.md#mcp).
+
 ## Four-layer skill architecture and roles
 
 Layer 0 execution identities: `orche` → `pm` / `pm-iteration` (delivery) or `mgr` (non-delivery orchestration) → `drt` (leaf). The single permission matrix lives in `mstar-dispatch-gates`; the entry contract lives in `mstar-harness-core/references/entry-contract.md`.
@@ -173,16 +189,6 @@ Role catalogue:
 |----------|----------------|
 | `project-manager` | Delivery lifecycle orchestration, routing, PM Acceptance and sole Done sign-off |
 | `prototyper` | Explore user journeys, build prototypes and derive component test inputs |
-## Documentation
-
-- [`docs/runtime-reference.md`](docs/runtime-reference.md) — components, storage layout, four-layer architecture, roles and skills, CLI and MCP reference.
-- [`INSTALL.md`](INSTALL.md) — install and verification per host, plus the `report` command in detail.
-- [`docs/commands.md`](docs/commands.md) — the eight direct slash commands (`amazing-*`, `codebase-*`) and skill entries (`orche`, `mgr`, `pm`, `pm-iteration`, `drt`): arguments, when to use, owning skill.
-- [`docs/migration-5.0.md`](docs/migration-5.0.md) — upgrading from 4.9.x to 5.0: breaking changes, cutover ladder and refusal recovery.
-- [`docs/migration-6.0.md`](docs/migration-6.0.md) — upgrading from 5.x to 6.0: breaking and behavioral changes, upgrade path and recovery.
-- [`CONCEPTS.md`](CONCEPTS.md) — the vocabulary the harness uses across skills and docs.
-- Release notes: [`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG_CN.md`](CHANGELOG_CN.md). CLI flags: the **`mstar-use-cli`** skill.
-- Maintainers: [`AGENTS.md`](AGENTS.md).
 | `verifier` | Read-only challenge of goal fit, prototype fidelity and evidence quality |
 | `architect` | Architecture and technical contracts |
 | `fullstack-dev` / `fullstack-dev-2` | Backend-led implement / second parallel track |
@@ -194,20 +200,6 @@ Role catalogue:
 | `prompt-engineer` | Prompt / skill / rule work |
 
 Roles follow the `mstar-*` skills. Acceptance procedure: [`mstar-roles/references/project-manager/acceptance.md`](skills/mstar-roles/references/project-manager/acceptance.md).
-After install, a host usually already has its launch configuration; see [`INSTALL.md`](INSTALL.md#installing-the-mcp-tools). Static JSON configs use the shape below (`npx` runs the bin on the Node on `PATH`, as in [Prerequisites](INSTALL.md#prerequisites)). Do not paste it over a file the host already wrote. OpenCode does not read a static file — its plugin injects the server from the `config` hook. dsh is the exception: the shipped row stays inert until the profile includes `@deepseek-ai/dsh-mcp-client` (`dsh plugin --profile web add @deepseek-ai/dsh-mcp-client`).
-
-```json
-{
-  "mcpServers": {
-    "morning-star": {
-      "command": "npx",
-      "args": ["@mstar-harness/cli", "mcp"]
-    }
-  }
-}
-```
-
-Further detail: [`docs/runtime-reference.md`](docs/runtime-reference.md#mcp).
 
 ## CI lint workflow
 
@@ -265,6 +257,17 @@ mstar-harness schema --command issue.close  # the same contract as machine-reada
 - `mstar-harness report` drafts an offline, redacted GitHub issue report for you to review before posting.
 
 Host wiring, the issue and roadmap command families, and the details behind these surfaces are in [`docs/runtime-reference.md`](docs/runtime-reference.md).
+
+## Documentation
+
+- [`docs/runtime-reference.md`](docs/runtime-reference.md) — components, storage layout, four-layer architecture, roles and skills, CLI and MCP reference.
+- [`INSTALL.md`](INSTALL.md) — install and verification per host, plus the `report` command in detail.
+- [`docs/commands.md`](docs/commands.md) — the eight direct slash commands (`amazing-*`, `codebase-*`) and skill entries (`orche`, `mgr`, `pm`, `pm-iteration`, `drt`): arguments, when to use, owning skill.
+- [`docs/migration-5.0.md`](docs/migration-5.0.md) — upgrading from 4.9.x to 5.0: breaking changes, cutover ladder and refusal recovery.
+- [`docs/migration-6.0.md`](docs/migration-6.0.md) — upgrading from 5.x to 6.0: breaking and behavioral changes, upgrade path and recovery.
+- [`CONCEPTS.md`](CONCEPTS.md) — the vocabulary the harness uses across skills and docs.
+- Release notes: [`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG_CN.md`](CHANGELOG_CN.md). CLI flags: the **`mstar-use-cli`** skill.
+- Maintainers: [`AGENTS.md`](AGENTS.md).
 
 ## License
 

@@ -25,7 +25,7 @@ Harness Workflow Engine · Agent Plugin
 
 </div>
 
-Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支持 dsh、omp、OpenCode、Cursor、Kimi Code、StepCode、Devin、ZCode、Codex、Qoder 与 Antigravity CLI（`agy`）。你描述需求，`project-manager` 负责澄清、维护计划，并把工作从需求推进到实现、审查、验收，直到 PR。需求、架构、实现、审查、验收、审计各自有专属角色负责。
+Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支持 dsh、omp、OpenCode、Cursor、Kimi Code、StepCode、Devin、ZCode、Codex、Qoder 与 Antigravity CLI（`agy`）。你描述需求，四身份体系（`orche`、`mgr`、`pm`、`drt`）负责路由：`orche` 跨会话统筹，`mgr` 编排持久多席位非交付工作，`pm` 负责交付生命周期与验收，`drt` 完成单个有界单元。需求、架构、实现、审查、验收、审计各自有专属角色负责。
 
 **为什么用它**
 
@@ -128,6 +128,7 @@ Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支�
 | `/codebase-skills-improve [path\|subsystem] [dry-run]` | 审计并压缩 agent 可见文本，把每条要求提升到最强载体。 |
 
 两条边界：`/amazing-pr-review` 在给出 PR 编号时将发现作为 GitHub comment review 发布（从不 approve、request changes 或 merge）；`/amazing-e2e-check` 只在明确请求时运行，真实环境步骤需明确授权。参数与归属 skill 见 [`docs/commands.md`](docs/commands.md)。`mstar-feedback` 按请求导出一个任务的脱敏反馈报告；见 [`docs/runtime-reference.md`](docs/runtime-reference.md#roles-and-skills)。
+
 ## 工作流
 
 ![分层交付：从执行到 Workflow Close Out — 层 PR 与执行并行，只有 close-delta 层依赖 close，所有必需层合并后整链证明，最后 Workflow Close Out](assets/workflow.zh.svg)
@@ -158,6 +159,21 @@ mstar-harness dashboard
 
 在支持 MCP 的编程工具中，可以查看 issue、roadmap 和 workflow，并调用对应的 CLI 操作与检查，而不必编写 shell 命令。`mstar-harness mcp` 是本包中的 stdio 服务。它遵守与 CLI 相同的规则 —— 不是一项新权限 —— 也没有单独的 MCP 包。
 
+安装之后，宿主通常已经带有启动配置，见 [`INSTALL.md`](INSTALL.md#installing-the-mcp-tools)。带静态 JSON 配置的宿主使用下面这种形式（`npx` 使用 PATH 上的 Node 执行该 bin，见 [安装前置要求](INSTALL.md#prerequisites)）。不要把它粘贴到宿主已经写好的文件上。OpenCode 不读取静态文件 —— 它的插件通过 `config` hook 注入该服务。dsh 是例外：自带的配置行在 profile 包含 `@deepseek-ai/dsh-mcp-client` 之前不会生效（`dsh plugin --profile web add @deepseek-ai/dsh-mcp-client`）。
+
+```json
+{
+  "mcpServers": {
+    "morning-star": {
+      "command": "npx",
+      "args": ["@mstar-harness/cli", "mcp"]
+    }
+  }
+}
+```
+
+命令细节见 [`docs/runtime-reference.md`](docs/runtime-reference.md#mcp)。
+
 ## 四层技能架构与角色
 
 Layer 0 执行身份：`orche` → `pm` / `pm-iteration`（交付）或 `mgr`（非交付编排）→ `drt`（叶执行）。唯一权限矩阵在 `mstar-dispatch-gates`；入口契约在 `mstar-harness-core/references/entry-contract.md`。
@@ -174,16 +190,6 @@ Layer 3 纯领域方法：`mstar-verification`、`mstar-audit`、`mstar-wish`、
 |----------|------|
 | `project-manager` | 交付生命周期编排、路由、PM Acceptance 与唯一 Done 签署 |
 | `prototyper` | 探索用户路径，制作原型，提取组件测试输入 |
-## 文档
-
-- [`docs/runtime-reference.md`](docs/runtime-reference.md) —— 组件、存储布局、四层架构、角色与技能、CLI 与 MCP 参考。
-- [`INSTALL.md`](INSTALL.md) —— 各宿主的安装与校验，以及 `report` 命令的完整说明。
-- [`docs/commands.md`](docs/commands.md) —— 八个直接斜杠命令（`amazing-*`、`codebase-*`）与 skill 入口（`orche`、`mgr`、`pm`、`pm-iteration`、`drt`）：参数、适用场景、归属 skill。
-- [`docs/migration-5.0.md`](docs/migration-5.0.md) —— 从 4.9.x 升级到 5.0：破坏性变更、cutover 阶梯与拒绝恢复。
-- [`docs/migration-6.0.md`](docs/migration-6.0.md) —— 从 5.x 升级到 6.0：破坏性与行为变更、升级路径与恢复。
-- [`CONCEPTS.md`](CONCEPTS.md) —— harness 在 skills 与文档中使用的术语表。
-- 更新说明：[`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG_CN.md`](CHANGELOG_CN.md)。CLI 参数：**`mstar-use-cli`** skill。
-- 维护者：[`AGENTS.md`](AGENTS.md)。
 | `verifier` | 只读核对用户目标、原型还原度与证据充分性 |
 | `architect` | 架构与技术契约 |
 | `fullstack-dev` / `fullstack-dev-2` | 后端主导实现 / 第二并行轨 |
@@ -195,20 +201,6 @@ Layer 3 纯领域方法：`mstar-verification`、`mstar-audit`、`mstar-wish`、
 | `prompt-engineer` | prompt / skill / rule |
 
 角色遵循 `mstar-*` skills。验收流程见 [`mstar-roles/references/project-manager/acceptance.md`](skills/mstar-roles/references/project-manager/acceptance.md)。
-安装之后，宿主通常已经带有启动配置，见 [`INSTALL.md`](INSTALL.md#installing-the-mcp-tools)。带静态 JSON 配置的宿主使用下面这种形式（`npx` 使用 PATH 上的 Node 执行该 bin，见 [安装前置要求](INSTALL.md#prerequisites)）。不要把它粘贴到宿主已经写好的文件上。OpenCode 不读取静态文件 —— 它的插件通过 `config` hook 注入该服务。dsh 是例外：自带的配置行在 profile 包含 `@deepseek-ai/dsh-mcp-client` 之前不会生效（`dsh plugin --profile web add @deepseek-ai/dsh-mcp-client`）。
-
-```json
-{
-  "mcpServers": {
-    "morning-star": {
-      "command": "npx",
-      "args": ["@mstar-harness/cli", "mcp"]
-    }
-  }
-}
-```
-
-命令细节见 [`docs/runtime-reference.md`](docs/runtime-reference.md#mcp)。
 
 ## CI lint 工作流
 
@@ -266,6 +258,17 @@ mstar-harness schema --command issue.close  # 同一份契约的机器可读 JSO
 - `mstar-harness report` 生成离线、脱敏的 GitHub issue 报告草稿，供你检查后再提交。
 
 宿主接入、issue 与 roadmap 命令族，以及这些界面背后的细节，见 [`docs/runtime-reference.md`](docs/runtime-reference.md)。
+
+## 文档
+
+- [`docs/runtime-reference.md`](docs/runtime-reference.md) —— 组件、存储布局、四层架构、角色与技能、CLI 与 MCP 参考。
+- [`INSTALL.md`](INSTALL.md) —— 各宿主的安装与校验，以及 `report` 命令的完整说明。
+- [`docs/commands.md`](docs/commands.md) —— 八个直接斜杠命令（`amazing-*`、`codebase-*`）与 skill 入口（`orche`、`mgr`、`pm`、`pm-iteration`、`drt`）：参数、适用场景、归属 skill。
+- [`docs/migration-5.0.md`](docs/migration-5.0.md) —— 从 4.9.x 升级到 5.0：破坏性变更、cutover 阶梯与拒绝恢复。
+- [`docs/migration-6.0.md`](docs/migration-6.0.md) —— 从 5.x 升级到 6.0：破坏性与行为变更、升级路径与恢复。
+- [`CONCEPTS.md`](CONCEPTS.md) —— harness 在 skills 与文档中使用的术语表。
+- 更新说明：[`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG_CN.md`](CHANGELOG_CN.md)。CLI 参数：**`mstar-use-cli`** skill。
+- 维护者：[`AGENTS.md`](AGENTS.md)。
 
 ## 许可
 
