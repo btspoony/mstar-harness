@@ -112,6 +112,7 @@ async function createHarness(options: {
   sessionDir: string;
   sessionManager?: SessionManager;
   mode?: HostMode;
+  getContextUsage?: ExtensionContextActions["getContextUsage"];
 }): Promise<Harness> {
   const sessionManager = options.sessionManager ?? SessionManager.create(options.cwd, options.sessionDir);
 
@@ -164,7 +165,7 @@ async function createHarness(options: {
     abort: () => {},
     hasPendingMessages: () => false,
     shutdown: () => {},
-    getContextUsage: () => undefined,
+    getContextUsage: options.getContextUsage ?? (() => undefined),
     compact: async () => {},
     getSystemPrompt: () => [],
     getSkills: () => [],
@@ -571,6 +572,165 @@ describe("host session identity injection", () => {
       }),
     ).toBeUndefined();
     expect(input.command).toBe(command);
+  }, 30_000);
+});
+
+function publishedCapacities(command: string): unknown[] {
+  const values: unknown[] = [];
+  const pattern = /export MSTAR_RUN_CAPACITY=('(?:[^']|'\\'')*'); /g;
+  for (const match of command.matchAll(pattern)) {
+    const raw = match[1]!.slice(1, -1).replaceAll(`'\\''`, "'");
+    values.push(JSON.parse(raw));
+  }
+  return values;
+}
+
+const EXPECTED_CAPACITY = {
+  limitId: "host-context-window",
+  remaining: 80000,
+  unit: "tokens",
+  measurementSource: "omp ExtensionContext.getContextUsage()",
+};
+
+describe("run capacity publication", () => {
+  test("publishes the context-window reading after the identity prefix", async () => {
+    const repo = buildControlRepo();
+    const harness = await createHarness({
+      cwd: repo.main,
+      sessionDir: scratchDir("unused-"),
+      sessionManager: newSession(repo.main),
+      getContextUsage: () => ({ tokens: 120000, contextWindow: 200000, percent: 60 }),
+    });
+    const sessionId = harness.sessionManager.getSessionId();
+    const baseCommand = "true";
+    const revision = await harness.emitToolCall({
+      type: "tool_call",
+      toolCallId: "call-capacity-valid",
+      toolName: "bash",
+      input: { command: baseCommand },
+    });
+    if (!isPlainFixtureRecord(revision) || !isPlainFixtureRecord(revision.input)) {
+      throw new Error("expected a revised bash input");
+    }
+    const command = String(revision.input.command);
+    const identityPrefix = `export MSTAR_HOST_SESSION_ID='${sessionId}'; `;
+    expect(command.startsWith(identityPrefix)).toBe(true);
+    const rest = command.slice(identityPrefix.length);
+    expect(rest.startsWith("export MSTAR_RUN_CAPACITY=")).toBe(true);
+    expect(rest.endsWith(`; ${baseCommand}`)).toBe(true);
+    const published = publishedCapacities(rest);
+    expect(published).toHaveLength(1);
+    expect(published[0]).toEqual(EXPECTED_CAPACITY);
+    expect(command).not.toContain("MSTAR_RUN_ORIGIN");
+  }, 30_000);
+
+  test("an absent or invalid reading publishes no capacity export", async () => {
+    const repo = buildControlRepo();
+    const readings: ReadonlyArray<readonly [string, { tokens: number; contextWindow: number; percent: number } | undefined]> = [
+      ["undefined", undefined],
+      ["non-finite tokens", { tokens: Number.NaN, contextWindow: 200000, percent: 0 }],
+      ["infinite tokens", { tokens: Number.POSITIVE_INFINITY, contextWindow: 200000, percent: 0 }],
+      ["zero window", { tokens: 1000, contextWindow: 0, percent: 0 }],
+      ["negative window", { tokens: 1000, contextWindow: -1, percent: 0 }],
+      ["non-finite window", { tokens: 1000, contextWindow: Number.POSITIVE_INFINITY, percent: 0 }],
+    ];
+    for (const [label, reading] of readings) {
+      const harness = await createHarness({
+        cwd: repo.main,
+        sessionDir: scratchDir("unused-"),
+        sessionManager: newSession(repo.main),
+        getContextUsage: () => reading,
+      });
+      const sessionId = harness.sessionManager.getSessionId();
+      const baseCommand = "true";
+      const revision = await harness.emitToolCall({
+        type: "tool_call",
+        toolCallId: `call-capacity-invalid-${label}`,
+        toolName: "bash",
+        input: { command: baseCommand },
+      });
+      if (!isPlainFixtureRecord(revision) || !isPlainFixtureRecord(revision.input)) {
+        throw new Error(`expected a revised bash input for ${label}`);
+      }
+      const command = String(revision.input.command);
+      expect(command).not.toContain("MSTAR_RUN_CAPACITY");
+      expect(command).toBe(`export MSTAR_HOST_SESSION_ID='${sessionId}'; ${baseCommand}`);
+    }
+  }, 30_000);
+
+  test("an existing capacity export is left alone and not repeated", async () => {
+    const repo = buildControlRepo();
+    const harness = await createHarness({
+      cwd: repo.main,
+      sessionDir: scratchDir("unused-"),
+      sessionManager: newSession(repo.main),
+      getContextUsage: () => ({ tokens: 120000, contextWindow: 200000, percent: 60 }),
+    });
+    const sessionId = harness.sessionManager.getSessionId();
+    const callerValue = {
+      limitId: "host-context-window",
+      remaining: 5,
+      unit: "tokens",
+      measurementSource: "caller",
+    };
+    const callerCommand = `export MSTAR_RUN_CAPACITY='${JSON.stringify(callerValue)}'; true`;
+    let input: Record<string, unknown> = { command: callerCommand };
+    for (let fire = 0; fire < 2; fire += 1) {
+      const revision = await harness.emitToolCall({
+        type: "tool_call",
+        toolCallId: `call-capacity-existing-${fire}`,
+        toolName: "bash",
+        input,
+      });
+      if (isPlainFixtureRecord(revision) && isPlainFixtureRecord(revision.input)) input = revision.input;
+    }
+    const command = String(input.command);
+    expect(command.startsWith(`export MSTAR_HOST_SESSION_ID='${sessionId}'; `)).toBe(true);
+    expect(command.endsWith(callerCommand)).toBe(true);
+    const published = publishedCapacities(command);
+    expect(published).toHaveLength(1);
+    expect(published[0]).toEqual(callerValue);
+  }, 30_000);
+
+  test("a leaf session keeps its marker order and a managed bind stays refused", async () => {
+    const repo = buildControlRepo();
+    const taskSession = newSession(repo.main);
+    taskSession.appendSessionInit({ systemPrompt: ["task"], task: "scout", tools: ["bash"], agent: "scout" });
+    const harness = await createHarness({
+      cwd: repo.main,
+      sessionDir: scratchDir("unused-"),
+      sessionManager: taskSession,
+      getContextUsage: () => ({ tokens: 120000, contextWindow: 200000, percent: 60 }),
+    });
+    const sessionId = harness.sessionManager.getSessionId();
+    const baseCommand = "true";
+    const revision = await harness.emitToolCall({
+      type: "tool_call",
+      toolCallId: "call-capacity-leaf",
+      toolName: "bash",
+      input: { command: baseCommand },
+    });
+    if (!isPlainFixtureRecord(revision) || !isPlainFixtureRecord(revision.input)) {
+      throw new Error("expected a revised bash input");
+    }
+    const command = String(revision.input.command);
+    const identityPrefix = `export MSTAR_HOST_SESSION_ID='${sessionId}'; export MSTAR_LEAF_SEAT=1; `;
+    expect(command.startsWith(identityPrefix)).toBe(true);
+    const rest = command.slice(identityPrefix.length);
+    expect(rest.startsWith("export MSTAR_RUN_CAPACITY=")).toBe(true);
+    expect(rest.endsWith(`; ${baseCommand}`)).toBe(true);
+    const published = publishedCapacities(rest);
+    expect(published).toHaveLength(1);
+    expect(published[0]).toEqual(EXPECTED_CAPACITY);
+    expect(command).not.toContain("MSTAR_RUN_ORIGIN");
+
+    const refused = await harness.emitToolCall({
+      type: "tool_call",
+      toolCallId: "call-capacity-bind",
+      toolName: "bash",
+      input: { command: "mstar workflow resume --workflow wf-a" },
+    });
+    expect(refused).toMatchObject({ block: true, reason: expect.stringContaining(COORDINATOR_TOOL_NAME) });
   }, 30_000);
 });
 

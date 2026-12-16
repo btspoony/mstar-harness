@@ -4,8 +4,8 @@ import path from "node:path";
 import { resolveProcessHarnessDir, readMainWorktree } from "@mstar-harness/engine/kernel";
 import type { WorkflowSnapshot } from "@mstar-harness/engine/kernel";
 import { pickReviewBranchName, preflightChangeset } from "@mstar-harness/engine/review-qc";
-import { RUN_ORIGIN_ENV, ResumeRefusal, SddScriptError, cancelResumeBoundary, checkSddAction, classifyRunOutcome, createRunResourceContext, isTerminalSnapshot, observeRunBoundary, readRunOrigin, recordResumeBoundary, resolveSddExecutionContext, readExecutionCleanupState, planWorktreeCleanup, shellQuote } from "@mstar-harness/engine/workflow";
-import type { CleanupDecision, CleanupFacts, CleanupOperationClaims, CleanupTarget, RunOrigin, RunResourceContext, RunResumeHandle, RunSupervision, ResumeRefusalCode, SddExecutionContext } from "@mstar-harness/engine/workflow";
+import { RUN_ORIGIN_ENV, ResumeRefusal, SddScriptError, cancelResumeBoundary, checkSddAction, classifyRunOutcome, createRunResourceContext, isTerminalSnapshot, observeRunBoundary, readRunCapacity, readRunOrigin, recordResumeBoundary, resolveSddExecutionContext, readExecutionCleanupState, planWorktreeCleanup, shellQuote } from "@mstar-harness/engine/workflow";
+import type { CleanupDecision, CleanupFacts, CleanupOperationClaims, CleanupTarget, RunCapacity, RunOrigin, RunResourceContext, RunResumeHandle, RunSupervision, ResumeRefusalCode, SddExecutionContext } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, CommandRequirement, InvocationContext } from "../types.js";
@@ -90,9 +90,11 @@ export function failure(id: string, error: unknown, context?: InvocationContext)
       // reachability: manual — the standalone restart route names `mstar run origin`, whose leading verb token is the action word the candidate scan splits on, so the static argv reader cannot prove it; packages/cli/test/sdd-cli.test.ts executes the printed export line.
       return refusalEnvelope({ command: id, status: "refused", code: code ?? `${id}.refused`, exitCode: 1, message, ...(details === undefined ? {} : { details }) , recovery: code === "sdd.exec.run-origin-missing"
         ? "No operation can add an origin to an already-running lead. Managed lead: restart it through mstar session run --workflow <id> --role coordinator <argv>, which publishes MSTAR_RUN_ORIGIN. Standalone lead: mstar run origin --shell prints exactly the one export line to run; run it in the launcher's environment and restart the standalone launcher, which begins a new run, and the old process's elapsed time cannot be carried over. Then rerun mstar sdd exec --context <absolute-json> -- <executable> [args...]."
-        : code === "sdd.exec.run-origin-invalid"
-          ? "Replace MSTAR_RUN_ORIGIN in the launcher's environment with the JSON {runId, startedAt} the lead published (no operation can change a running lead's environment). If no valid value is recoverable: standalone lead, mstar run origin --shell prints exactly the one export line to run; run it in the launcher's environment and restart the standalone launcher, which begins a new run, and the old process's elapsed time is not preserved. Managed lead, unset MSTAR_RUN_ORIGIN and start the lead through mstar session run --workflow <id> --role coordinator <argv>. Then rerun mstar sdd exec --context <absolute-json> -- <executable> [args...]."
-          : id === "sdd.exec"
+          : code === "sdd.exec.run-origin-invalid"
+            ? "Replace MSTAR_RUN_ORIGIN in the launcher's environment with the JSON {runId, startedAt} the lead published (no operation can change a running lead's environment). If no valid value is recoverable: standalone lead, mstar run origin --shell prints exactly the one export line to run; run it in the launcher's environment and restart the standalone launcher, which begins a new run, and the old process's elapsed time is not preserved. Managed lead, unset MSTAR_RUN_ORIGIN and start the lead through mstar session run --workflow <id> --role coordinator <argv>. Then rerun mstar sdd exec --context <absolute-json> -- <executable> [args...]."
+            : code === "sdd.exec.run-capacity-invalid"
+              ? "Replace MSTAR_RUN_CAPACITY in the launcher's environment with the JSON {limitId, remaining, unit, measurementSource} the host published, or unset it to run without a measured capacity (the run then reports capacity unsupported). Then rerun mstar sdd exec --context <absolute-json> -- <executable> [args]."
+              : id === "sdd.exec"
         ? "Verify the admitted executable, feature-worktree context, working directory, and child environment. Run mstar sdd exec <command> <args...>."
         : code === "prreview.setup.probe-signaled"
           ? `A signal-terminated optional probe leaves the base unknown, so no fallback base is assumed. Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar review prepare --path <worktree-path> --branch <branch>.`
@@ -123,6 +125,15 @@ function inheritedRunOrigin(env: Readonly<Record<string, string | undefined>>): 
   }
   if (origin === undefined) throw Object.assign(new Error(`sdd exec needs the run origin its lead published in ${RUN_ORIGIN_ENV}, and this invocation inherits none. No child was started, and no operation can add the origin to an already-running lead.`), { code: "sdd.exec.run-origin-missing" });
   return origin;
+}
+
+/** see packages/engine/src/domains/workflow/run-outcome.ts (RUN_CAPACITY_ENV) */
+function inheritedRunCapacity(env: Readonly<Record<string, string | undefined>>): RunCapacity | undefined {
+  try {
+    return readRunCapacity(env);
+  } catch (error) {
+    throw Object.assign(new Error(error instanceof Error ? error.message : String(error)), { code: "sdd.exec.run-capacity-invalid" });
+  }
 }
 
 /** The one supported repair for each resume cause a launch can refuse with; no arm may name a route that refuses again with the same code.
@@ -185,6 +196,7 @@ function definitions(): readonly CommandDefinition[] {
         if (!gate.ok) throw new SddScriptError(gate.violations.map(({ code, message }) => `${code}: ${message}`).join("; "), 1);
         if (invocation.signal.aborted) throw Object.assign(new Error("process admission cancelled"), { code: "command.cancelled" });
         const origin = inheritedRunOrigin(process.env);
+        const capacity = inheritedRunCapacity(process.env);
         // see skills/mstar-sdd/references/file-handoffs.md (Bound child launch) - the attempt is recorded before any child effect is possible, so an interrupted launch leaves a named operation resume must reconcile.
         const attempt = input.task === undefined || input.operation === undefined
           ? undefined
@@ -216,7 +228,7 @@ function definitions(): readonly CommandDefinition[] {
         const now = Date.now();
         let runContext: RunResourceContext;
         try {
-          runContext = createRunResourceContext({ runId: origin.runId, startedAt: origin.startedAt, now, resume });
+          runContext = createRunResourceContext({ runId: origin.runId, startedAt: origin.startedAt, now, capacity, resume });
         } catch (error) {
           // see packages/engine/src/domains/workflow/run-outcome.ts (createRunResourceContext) - the child already ran, so an unmeasurable clock names its own cause instead of discarding the child's output.
           throw Object.assign(new Error(`${error instanceof Error ? error.message : String(error)} \u2014 the child's own result is preserved in details`), {

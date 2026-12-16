@@ -705,6 +705,17 @@ function inheritLeadOrigin(value: string | undefined = JSON.stringify(LEAD_RUN_O
   };
 }
 
+const PUBLISHED_CAPACITY = { limitId: "host-context-window", remaining: 80000, unit: "tokens", measurementSource: "omp ExtensionContext.getContextUsage()" };
+function inheritLeadCapacity(value: string | undefined = JSON.stringify(PUBLISHED_CAPACITY)): () => void {
+  const prior = process.env.MSTAR_RUN_CAPACITY;
+  if (value === undefined) delete process.env.MSTAR_RUN_CAPACITY;
+  else process.env.MSTAR_RUN_CAPACITY = value;
+  return () => {
+    if (prior === undefined) delete process.env.MSTAR_RUN_CAPACITY;
+    else process.env.MSTAR_RUN_CAPACITY = prior;
+  };
+}
+
 describe("process command family", () => {
   test("engine refusal mapper preserves the engine message and adds help routing", () => {
     const error = Object.assign(new Error("engine refused process operation"), { code: "execution.consumer-not-ready" });
@@ -890,6 +901,102 @@ describe("process command family", () => {
       expect(recovery).toContain("elapsed time");
     } finally {
       restore();
+    }
+  });
+
+  test("sdd exec reports the published capacity and keeps an absent measurement unsupported", async () => {
+    const { control, featureCwd, contextPath } = await sddExecFixture();
+    control.effects.spawn = async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" });
+    const launch = () => definition("sdd.exec").execute({ context: contextPath, argv: [process.execPath, "-e", "process.exit(0)"] }, { ...control, cwd: featureCwd });
+    const restoreOrigin = inheritLeadOrigin();
+    const restoreCapacity = inheritLeadCapacity();
+    try {
+      expect(await launch()).toMatchObject({
+        status: "ok",
+        data: { run: { context: { capacity: { supported: true, ...PUBLISHED_CAPACITY } } } },
+      });
+      delete process.env.MSTAR_RUN_CAPACITY;
+      expect(await launch()).toMatchObject({
+        status: "ok",
+        data: { run: { context: { capacity: { supported: false, reason: "this host exposes no remaining-capacity measurement for the run" } } } },
+      });
+    } finally {
+      restoreCapacity();
+      restoreOrigin();
+    }
+  });
+
+  test("sdd exec caps a run when the published capacity is at or below zero", async () => {
+    const { control, featureCwd, contextPath } = await sddExecFixture();
+    control.effects.spawn = async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" });
+    const launch = () => definition("sdd.exec").execute({ context: contextPath, argv: [process.execPath, "-e", "process.exit(0)"] }, { ...control, cwd: featureCwd });
+    const restoreOrigin = inheritLeadOrigin();
+    try {
+      for (const remaining of [0, -5]) {
+        const restoreCapacity = inheritLeadCapacity(JSON.stringify({ ...PUBLISHED_CAPACITY, remaining }));
+        try {
+          expect(await launch()).toMatchObject({
+            status: "ok",
+            data: {
+              run: {
+                context: { capacity: { supported: true, remaining } },
+                outcome: { status: "capped", limits: [{ id: "host-context-window", observed: expect.stringContaining(`${remaining} tokens remaining`) }] },
+              },
+            },
+          });
+        } finally {
+          restoreCapacity();
+        }
+      }
+    } finally {
+      restoreOrigin();
+    }
+  });
+
+  test("sdd exec refuses an invalid published capacity before any checkpoint or spawn", async () => {
+    const { control, featureCwd, contextPath } = await sddExecFixture();
+    const planFile = path.join(control.cwd, ".mstar", "plans", "smoke.md");
+    const checkpointFile = path.join(control.cwd, ".mstar", "sdd", "smoke", "resume-checkpoint.json");
+    writeFileSync(planFile, "# Smoke\n\n## Task 1: unit\n");
+    let spawned = 0;
+    control.effects.spawn = async () => {
+      spawned += 1;
+      return { exitCode: 0, signal: null, stdout: "", stderr: "" };
+    };
+    const invalidValues = [
+      JSON.stringify({ ...PUBLISHED_CAPACITY, limitId: "made-up" }),
+      JSON.stringify({ ...PUBLISHED_CAPACITY, limitId: "pr-review-tier-caps" }),
+      JSON.stringify({ ...PUBLISHED_CAPACITY, remaining: "many" }),
+      '{"limitId":"host-context-window","remaining":1e400,"unit":"tokens","measurementSource":"test host"}',
+      JSON.stringify({ ...PUBLISHED_CAPACITY, measurementSource: " " }),
+      JSON.stringify({ ...PUBLISHED_CAPACITY, unit: "minutes" }),
+      "{ not json",
+    ];
+    const recovery = "Replace MSTAR_RUN_CAPACITY in the launcher's environment with the JSON {limitId, remaining, unit, measurementSource} the host published, or unset it to run without a measured capacity (the run then reports capacity unsupported). Then rerun mstar sdd exec --context <absolute-json> -- <executable> [args].";
+    const restoreOrigin = inheritLeadOrigin();
+    try {
+      for (const [index, value] of invalidValues.entries()) {
+        const restoreCapacity = inheritLeadCapacity(value);
+        try {
+          const result = await definition("sdd.exec").execute(
+            { context: contextPath, task: "1", operation: `op-capacity-${index + 1}`, argv: [process.execPath, "-e", "process.exit(0)"] },
+            { ...control, cwd: featureCwd },
+          );
+          expect(spawned).toBe(0);
+          expect(existsSync(checkpointFile)).toBe(false);
+          expect(result).toMatchObject({
+            status: "refused",
+            code: "sdd.exec.run-capacity-invalid",
+            exitCode: 1,
+            details: { recovery },
+          });
+          expect(result.message).toContain("run outcome: MSTAR_RUN_CAPACITY");
+        } finally {
+          restoreCapacity();
+        }
+      }
+    } finally {
+      restoreOrigin();
     }
   });
 
