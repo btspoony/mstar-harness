@@ -59,6 +59,15 @@ describe("orche pack selection", () => {
         return found[0];
       });
     expect(new Set(signals).size).toBe(signals.length);
-    expect(rows.length - signals.length).toBe(1);
+  });
+
+  test("non-host rows route only the report closure token and the conditional shadow Orchestrator entry", () => {
+    const nonHost = rows.filter((row) => !row.condition.includes("`host-"));
+    expect(nonHost.map((row) => row.page).sort()).toEqual([
+      "`references/async-shadow-orchestrator.md`",
+      "`references/report.md`",
+    ]);
+    expect(nonHost.find((row) => row.page === "`references/report.md`")?.condition).toContain("`report`");
+    expect(nonHost.find((row) => row.page === "`references/async-shadow-orchestrator.md`")?.condition).toContain("Shadow");
   });
 });
