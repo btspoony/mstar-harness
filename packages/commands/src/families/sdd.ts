@@ -43,7 +43,7 @@ const sddExecutionContextSchema = z.object({
 
 const contextHelp = "Absolute path of an SddExecutionContext JSON document. Required fields: planId (non-empty string), workingBranch (non-empty string), controlHarnessRoot (absolute path), featureCwd (absolute path), planFile (absolute path), sddDir (absolute path).";
 const contextPayload = { contextDocument: { schema: sddExecutionContextSchema } };
-const taskReviewHelp = "The plan's per-task review policy. `selected` (default) verifies a unit only from a `review clean, review: task-N-review.md` ledger row; `none` is the explicit declaration under which a `review mode: none` row verifies it. Never infer it from the ledger.";
+const taskReviewHelp = "The plan's per-task review policy. Omitted, each ledger row verifies the unit by its own clause: a `review clean, review: task-N-review.md` row or a `review mode: none` row. `selected` accepts only the reviewed clause; `none` accepts only the no-review clause. Never infer it from the ledger.";
 
 const runOutcomeStatuses = ["timed_out", "capped", "quality_failure", "interrupted", "verified", "completed"] as const satisfies readonly RunOutcomeStatus[];
 

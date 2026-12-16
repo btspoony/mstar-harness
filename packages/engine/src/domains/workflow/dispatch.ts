@@ -58,7 +58,13 @@ import type { GateResult, ValidationResult, Severity } from "../../kernel/core.j
 import { DocumentFrontmatterError, extractFrontmatterAndBody, fencedCodeTracker, parseDocumentFrontmatterEntries, type FrontmatterEntry, type FrontmatterProfile } from "../../kernel/document-frontmatter.js";
 import { validateDocumentFrontmatterExtraction } from "../../kernel/document-schema.js";
 import { REVIEW_SEAT_BUDGET, RUN_LIMITS, type DeclaredRunLimit } from "./run-outcome.js";
-import { selectReview, type ReviewSelection } from "./review-selection.js";
+import {
+  decideDelegation,
+  selectReview,
+  type DelegationDecision,
+  type DelegationReason,
+  type ReviewSelection,
+} from "./review-selection.js";
 import {
   BUDGET_LABELS,
   RETURN_SHAPE_LABELS,
@@ -105,6 +111,13 @@ export type ValidateAssignmentFieldsOptions = {
  * branch fields per mstar-branch-worktree ("每个可写 Assignment…").
  */
   writable?: boolean;
+  /**
+   * Opt into the D13 review selection over `review_risks` / `review_handoffs`;
+   * `mstar dispatch validate` enables it while runtime dispatch gates keep the
+   * baseline (no selection refusals).
+   * see packages/engine/src/domains/workflow/review-selection.ts `selectReview`
+   */
+  reviewSelection?: boolean;
 
   /**
    * True when the text came from a RESOLVED assignment file carrier (compass
@@ -114,6 +127,8 @@ export type ValidateAssignmentFieldsOptions = {
    * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
    */
   fileCarrier?: boolean;
+  /** see packages/engine/src/domains/workflow/review-selection.ts `DelegationFacts.unit` - the Assignment file basename used when neither `delegation_unit` nor `plan_id` is declared. */
+  unit?: string;
   /**
    * Already-parsed front matter entries of this document (map form of
    * `parseDocumentFrontmatterEntries`; `null` for invalid YAML): reuse one
@@ -163,6 +178,30 @@ const REQUIRED_FIELDS: ReadonlyArray<{ key: "executeAs" | "delegation" | "taskCa
   { key: "delegation", label: "delegation", code: "delegation" },
   { key: "taskCategory", label: "task_category", code: "task-category" },
 ];
+
+// see packages/engine/src/domains/workflow/review-selection.ts `DelegationReason`
+const DELEGATION_REASON_VALUES: readonly DelegationReason[] = [
+  "facts-in-context",
+  "separate-context",
+  "parallel-work",
+  "fresh-inspection",
+  "narrower-permissions",
+  "independent-control",
+];
+
+export type AssignmentReviewSelection = Pick<ReviewSelection, "taskReview" | "taskReviewReasons" | "seats">;
+
+export type ValidateAssignmentFieldsResult = GateResult & {
+  delegation?: DelegationDecision;
+  review?: AssignmentReviewSelection;
+};
+
+// see packages/commands/src/families/validation.impl.ts `declaredSelectionNames`
+function normalizeSelectionNames(raw: readonly string[] | undefined): string[] | undefined {
+  if (raw === undefined) return undefined;
+  const names = raw.map((name) => name.trim()).filter((name) => name !== "");
+  return names.length === 1 && names[0]!.toLowerCase() === "none" ? [] : names;
+}
 
 // see packages/engine/src/kernel/contracts.ts — REVIEW_SEAT_ROLES, BUDGET_LABELS, RETURN_SHAPE_LABELS, isAuditTaskCategory, normalizeAssignmentRole, classifyReviewOrAuditRound re-exported above
 
@@ -325,6 +364,23 @@ export function parseAssignmentFieldsFromFrontmatter(frontmatter: string | Map<s
   fields.budget = scalar("budget");
   fields.returnShape = scalar("return_shape");
   fields.taskBudget = scalar("task_budget");
+  fields.planId = scalar("plan_id");
+  fields.delegationReason = scalar("delegation_reason");
+  fields.delegationIsolated = scalar("delegation_isolated");
+  fields.delegationUnit = scalar("delegation_unit");
+  const listOf = (key: string): string[] | undefined => {
+    const entry = entries.get(key);
+    if (entry === undefined) return undefined;
+    if (Array.isArray(entry.value)) {
+      return entry.value.filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter(Boolean);
+    }
+    const single = scalarOf(entry);
+    if (single === undefined) return undefined;
+    return single === "" ? [] : [single];
+  };
+  fields.delegationReasons = listOf("delegation_reasons");
+  fields.reviewRisks = listOf("review_risks");
+  fields.reviewHandoffs = listOf("review_handoffs");
   // Parallel-track declarations (dsh): a `working_branch` / `worktree_path`
   // string list (flow array or `- item` block list) is the schema-owned
   // parallel shape — the scalar field stays for the single value, the flat
@@ -613,7 +669,7 @@ export function parseBranchPolicyDirectOnBranch(assignmentText: string): string 
  * routinely quotes the template labels (template blocks, `## Task` bodies,
  * the `**Task**:` line's own prose), and a quoted front matter key in the
  * body must not satisfy a gate the Assignment front matter left open. */
-export function validateAssignmentFields(assignmentText: string, opts: ValidateAssignmentFieldsOptions = {}): GateResult {
+export function validateAssignmentFields(assignmentText: string, opts: ValidateAssignmentFieldsOptions = {}): ValidateAssignmentFieldsResult {
   // Pointer provenance: an explicit `Assignment file:` carrier commits to
   // the Assignment contract — a readable but unshaped file is ONE invalid
   // Assignment with the front matter recovery, never a silent non-Assignment
@@ -849,7 +905,120 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
     }
   }
 
-  return { ok: violations.length === 0, violations };
+  let delegationDecision: DelegationDecision | undefined;
+  const delegationDeclared =
+    fields.delegationReasons !== undefined ||
+    fields.delegationReason !== undefined ||
+    fields.delegationIsolated !== undefined ||
+    fields.delegationUnit !== undefined;
+  if (delegationDeclared) {
+    let declaredReasons: DelegationReason[] = ["separate-context"];
+    let reasonsValid = true;
+    if (fields.delegationReasons !== undefined) {
+      const normalized = fields.delegationReasons.map((name) => name.trim().toLowerCase());
+      const unknown = normalized.filter((name) => !(DELEGATION_REASON_VALUES as readonly string[]).includes(name));
+      if (unknown.length > 0) {
+        reasonsValid = false;
+        violations.push(
+          violation(
+            "high",
+            "assignment.field.delegation-reason-unknown",
+            `unknown delegation reason${unknown.length === 1 ? "" : "s"}: ${unknown.map((name) => JSON.stringify(name)).join(", ")}`,
+            `declare each delegation_reasons entry as one of: ${DELEGATION_REASON_VALUES.join(", ")}`,
+          ),
+        );
+      } else {
+        const distinct = [...new Set(normalized)] as DelegationReason[];
+        if (distinct.includes("facts-in-context") && distinct.length > 1) {
+          reasonsValid = false;
+          violations.push(
+            violation(
+              "high",
+              "assignment.field.delegation-reasons-conflict",
+              "delegation_reasons combines facts-in-context with another reason \u2014 a lead unit has no other reason",
+              'keep only "facts-in-context" for a lead decision, or remove it and declare the child reasons',
+            ),
+          );
+        } else {
+          declaredReasons = distinct;
+        }
+      }
+    }
+    let isolated = false;
+    let isolatedValid = true;
+    if (fields.delegationIsolated !== undefined) {
+      const token = fields.delegationIsolated.trim().toLowerCase();
+      if (token === "true") isolated = true;
+      else if (token === "false") isolated = false;
+      else {
+        isolatedValid = false;
+        violations.push(
+          violation(
+            "high",
+            "assignment.field.delegation-isolated-invalid",
+            `delegation_isolated must be true or false, got ${JSON.stringify(fields.delegationIsolated)}`,
+            'set "delegation_isolated: true" or "delegation_isolated: false"',
+          ),
+        );
+      }
+    }
+    if (reasonsValid && isolatedValid) {
+      const hasReason = (reason: DelegationReason) => declaredReasons.includes(reason);
+      const unit =
+        [fields.delegationUnit, fields.planId, opts.unit]
+          .map((value) => value?.trim())
+          .find((value) => value !== undefined && value !== "") ?? "assignment";
+      const hasBranchForm =
+        (fields.workingBranch !== undefined && fields.workingBranch.trim() !== "") ||
+        (fields.workingBranches?.some((branch) => branch.trim() !== "") ?? false) ||
+        (fields.branchPolicy !== undefined && fields.branchPolicy.trim() !== "");
+      const declaresWriteIntent =
+        (fields.writeDomain !== undefined && fields.writeDomain.trim() !== "") ||
+        hasBranchForm ||
+        (fields.controlWritePaths?.length ?? 0) > 0;
+      const result = decideDelegation({
+        unit,
+        writable: writable && declaresWriteIntent,
+        factsInContext: !hasReason("separate-context"),
+        isolationNeeded: hasReason("parallel-work"),
+        isolated,
+        freshInspectionNeeded: hasReason("fresh-inspection"),
+        narrowerPermissionsNeeded: hasReason("narrower-permissions"),
+        directWriteAllowed: !isReadOnlyAssignmentRole(fields.executeAs ?? ""),
+        protectedRisks: hasReason("independent-control") ? ["independent-control"] : [],
+        reason: fields.delegationReason ?? "",
+      });
+      if (result.ok && result.decision !== undefined) delegationDecision = result.decision;
+      else if (!result.ok) violations.push(...result.violations);
+    }
+  }
+
+  let review: AssignmentReviewSelection | undefined;
+  const modeToken = (fields.executionMode ?? "").trim().toLowerCase().split(/\s+/)[0] ?? "";
+  const selectionDeclared = fields.reviewRisks !== undefined || fields.reviewHandoffs !== undefined;
+  if (opts.reviewSelection === true && (modeToken === "sdd" || (modeToken === "inline" && selectionDeclared))) {
+    const result = executionModeToN(modeToken, {
+      risks: normalizeSelectionNames(fields.reviewRisks),
+      handoffs: normalizeSelectionNames(fields.reviewHandoffs),
+    });
+    if (!result.ok) {
+      violations.push(...result.violations);
+    } else if (result.selection !== undefined) {
+      review = {
+        taskReview: result.selection.taskReview,
+        taskReviewReasons: result.selection.taskReviewReasons,
+        seats: result.selection.seats,
+      };
+    }
+  }
+
+  const ok = violations.length === 0;
+  return {
+    ok,
+    violations,
+    ...(ok && delegationDecision !== undefined ? { delegation: delegationDecision } : {}),
+    ...(ok && review !== undefined ? { review } : {}),
+  };
 }
 
 /**

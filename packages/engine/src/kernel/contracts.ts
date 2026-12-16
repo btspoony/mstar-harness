@@ -818,6 +818,13 @@ export type AssignmentFields = {
   budget?: string;
   returnShape?: string;
   taskBudget?: string;
+  planId?: string;
+  delegationReasons?: string[];
+  delegationReason?: string;
+  delegationIsolated?: string;
+  delegationUnit?: string;
+  reviewRisks?: string[];
+  reviewHandoffs?: string[];
 };
 
 /** Parsed branch forms of an Assignment. */

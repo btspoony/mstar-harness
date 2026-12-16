@@ -1252,8 +1252,14 @@ describe("Task 3: sub-agent call observation (synthetic)", () => {
     return JSON.stringify({ type: "item.completed", id, item: { id, ...item } });
   }
 
-  test("RUNNER_SCHEMA_VERSION is bumped to 6 and AGENT_CALL_SHAPES ships empty", () => {
-    expect(RUNNER_SCHEMA_VERSION).toBe(6);
+  test("RUNNER_SCHEMA_VERSION is a positive integer and a fresh scheduler state carries it", async () => {
+    expect(Number.isInteger(RUNNER_SCHEMA_VERSION) && RUNNER_SCHEMA_VERSION >= 1).toBe(true);
+    const { io, manifest } = await preparedRunDir();
+    await runSmoke(io, manifest, syntheticSpawn(io, passHandler(manifest)));
+    expect(readState(io).schemaVersion).toBe(RUNNER_SCHEMA_VERSION);
+  });
+
+  test("AGENT_CALL_SHAPES ships empty", () => {
     expect(AGENT_CALL_SHAPES).toEqual({});
   });
 

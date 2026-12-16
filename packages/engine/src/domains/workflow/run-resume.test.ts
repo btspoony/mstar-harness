@@ -30,6 +30,7 @@ import {
   type ResumeCheckpointRead,
 } from "./run-resume.js";
 import { createRunResourceContext } from "./run-outcome.js";
+import { readProgressCompletions } from "./sdd.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -137,6 +138,69 @@ describe("deriveResumeState \u2014 the ledger entry is the verification marker",
     const derived = deriveResumeState(f);
     expect(derived.units).toEqual([]);
     expect(derived.gaps.map((gap) => gap.task)).toEqual([1, 2]);
+  });
+
+  test("accepts each mixed-ledger row by its own clause when no policy is given", () => {
+    const f = fixture();
+    progress(
+      f.sddDir,
+      "Task 1: complete (aaaaaaa..bbbbbbb, review clean, review: task-1-review.md)",
+      "Task 2: complete (ccccccc..ddddddd, review mode: none)",
+    );
+    review(f.sddDir, 1);
+
+    const omitted = deriveResumeState(f);
+    expect(omitted.units).toEqual([
+      { task: 1, commits: "aaaaaaa..bbbbbbb", review: "task-1-review.md" },
+      { task: 2, commits: "ccccccc..ddddddd", review: null },
+    ]);
+    expect(omitted.gaps.map((gap) => gap.task)).toEqual([3]);
+    expect(omitted.gaps[0]!.reason).toContain("review clean");
+    expect(omitted.gaps[0]!.reason).toContain("review mode: none");
+
+    const selected = deriveResumeState({ ...f, taskReview: "selected" });
+    expect(selected.units.map((unit) => unit.task)).toEqual([1]);
+    expect(selected.gaps.map((gap) => gap.task)).toEqual([2, 3]);
+
+    const none = deriveResumeState({ ...f, taskReview: "none" });
+    expect(none.units.map((unit) => unit.task)).toEqual([2]);
+    expect(none.gaps.map((gap) => gap.task)).toEqual([1, 3]);
+  });
+
+  test("never verifies a contradictory or clause-less row under any policy", () => {
+    const cases = [
+      ["both review clauses", "Task 1: complete (aaaaaaa..bbbbbbb, review clean, review mode: none)"],
+      ["neither review clause", "Task 1: complete (aaaaaaa..bbbbbbb)"],
+    ] as const;
+    for (const [label, row] of cases) {
+      const f = fixture(1);
+      progress(f.sddDir, row);
+      review(f.sddDir, 1);
+      for (const taskReview of [undefined, "selected", "none"] as const) {
+        expect({ label, policy: taskReview, units: deriveResumeState({ ...f, taskReview }).units }).toEqual({
+          label,
+          policy: taskReview,
+          units: [],
+        });
+      }
+    }
+  });
+
+  test("readProgressCompletions accepts each row by its own clause when the policy is omitted", () => {
+    const f = fixture(2);
+    progress(
+      f.sddDir,
+      "Task 1: complete (aaaaaaa..bbbbbbb, review clean, review: task-1-review.md)",
+      "Task 2: complete (ccccccc..ddddddd, review mode: none)",
+    );
+    const bothRows = [
+      { task: 1, commits: "aaaaaaa..bbbbbbb", review: "task-1-review.md" },
+      { task: 2, commits: "ccccccc..ddddddd", review: null },
+    ];
+    expect(readProgressCompletions(f.sddDir)).toEqual(bothRows);
+    expect(readProgressCompletions(f.sddDir, { taskReview: undefined })).toEqual(bothRows);
+    expect(readProgressCompletions(f.sddDir, { taskReview: "selected" })).toEqual([bothRows[0]]);
+    expect(readProgressCompletions(f.sddDir, { taskReview: "none" })).toEqual([bothRows[1]]);
   });
 
   test("keeps a partially finished unit unfinished when only its implementer report exists", () => {
@@ -561,13 +625,14 @@ describe("resumeRun", () => {
     expect(status).toMatchObject({ status: "complete", skip: [1, 2], next: null, unfinished: [] });
   });
 
-  test("verifies a no-review row only under the declared task-review policy", () => {
+  test("verifies a no-review row by default or under the no-review policy, not under selected", () => {
     const f = fixture();
     progress(f.sddDir, "Task 1: complete (aaaaaaa..bbbbbbb, review mode: none)");
-    // see skills/mstar-sdd/references/file-handoffs.md (Progress ledger) — a plan that runs no task review declares it; the row alone never decides.
-    expect(deriveResumeState(f).units).toEqual([]);
-    expect(deriveResumeState({ ...f, taskReview: "none" }).units).toEqual([{ task: 1, commits: "aaaaaaa..bbbbbbb", review: null }]);
-    expect(resumeRun(scope(f))).toMatchObject({ status: "unsupported", skip: [], next: 1 });
+    const unit = { task: 1, commits: "aaaaaaa..bbbbbbb", review: null };
+    expect(deriveResumeState(f).units).toEqual([unit]);
+    expect(deriveResumeState({ ...f, taskReview: "none" }).units).toEqual([unit]);
+    expect(deriveResumeState({ ...f, taskReview: "selected" }).units).toEqual([]);
+    expect(resumeRun(scope(f))).toMatchObject({ status: "unsupported", skip: [1], next: 2 });
   });
 
   test("keeps a reviewed row missing its report pointer, an empty pointer, and a contradictory row unfinished", () => {

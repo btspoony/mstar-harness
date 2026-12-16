@@ -755,3 +755,111 @@ describe("dispatch validate — foreign option diagnostics", () => {
     }
   });
 });
+
+describe("mstar dispatch validate — delegation decision and review selection (D12/D13)", () => {
+  test("F1-1 blank delegation_reason refuses delegation.reason.missing, exit 1", () => {
+    withAssignment(assignment({ write_domain: "work", delegation_reason: '"  "' }), (file) => {
+      const result = runCli(["dispatch", "validate", file]);
+      expect(result.exitCode).toBe(1);
+      expect(violationCodes(result)).toContain("delegation.reason.missing");
+    });
+  });
+
+  test("F1-2 read-only role claiming a writable lead unit refuses delegation.direct.not-allowed, exit 1", () => {
+    withAssignment(
+      assignment({
+        execute_as: "verifier",
+        write_domain: "work",
+        delegation_reasons: ["facts-in-context"],
+        delegation_reason: "facts already in context",
+      }),
+      (file) => {
+        const result = runCli(["dispatch", "validate", file]);
+        expect(result.exitCode).toBe(1);
+        expect(violationCodes(result)).toContain("delegation.direct.not-allowed");
+      },
+    );
+  });
+
+  test("F1-3 parallel writable unit requires verified isolation and the ok envelope carries the decision", () => {
+    const base: Record<string, FixtureValue> = {
+      write_domain: "work",
+      working_branch: ["feature/a", "feature/b"],
+      delegation_reasons: ["parallel-work"],
+      delegation_reason: "two tracks write one package",
+    };
+    withAssignment(assignment(base), (file) => {
+      const refused = runCli(["dispatch", "validate", file]);
+      expect(refused.exitCode).toBe(1);
+      expect(violationCodes(refused)).toContain("delegation.isolation.missing");
+    });
+    withAssignment(assignment({ ...base, delegation_isolated: "true" }), (file) => {
+      const result = runCli(["dispatch", "validate", file]);
+      expect(result.exitCode).toBe(0);
+      const envelope = expectEnvelope(result, "ok", "dispatch.validate.ok");
+      expect(envelope.data).toMatchObject({
+        delegation: {
+          unit: "assignment.md",
+          execution: "child",
+          reasons: ["parallel-work"],
+          reason: "two tracks write one package",
+        },
+      });
+    });
+  });
+
+  test("F1-4 declaration-free Assignment carries neither delegation nor review", () => {
+    withAssignment(assignment(), (file) => {
+      const result = runCli(["dispatch", "validate", file]);
+      expect(result.exitCode).toBe(0);
+      const envelope = expectEnvelope(result, "ok", "dispatch.validate.ok");
+      expect(envelope.data).not.toHaveProperty("delegation");
+      expect(envelope.data).not.toHaveProperty("review");
+    });
+  });
+
+  test("F1-4 read-only Assignment with a branch form and no delegation key keeps the baseline verdict", () => {
+    withAssignment(assignment({ execute_as: "verifier", working_branch: "create feature/x" }), (file) => {
+      const result = runCli(["dispatch", "validate", file]);
+      expect(result.exitCode).toBe(0);
+      const envelope = expectEnvelope(result, "ok", "dispatch.validate.ok");
+      expect(envelope.data).not.toHaveProperty("delegation");
+      expect(envelope.data).not.toHaveProperty("review");
+    });
+  });
+
+  test("F1-5 delegation key refusals and review-selection refusals are visible, exit 1", () => {
+    const cases: Array<[Record<string, FixtureValue>, string]> = [
+      [{ delegation_reasons: ["facts-in-context", "parallel-work"], delegation_reason: "contradictory" }, "assignment.field.delegation-reasons-conflict"],
+      [{ delegation_reasons: ["made-up"], delegation_reason: "reason" }, "assignment.field.delegation-reason-unknown"],
+      [{ delegation_isolated: "yes", delegation_reason: "reason" }, "assignment.field.delegation-isolated-invalid"],
+      [{ execution_mode: "sdd" }, "review-selection.risks.missing"],
+      [{ execution_mode: "sdd", review_risks: ["nonexistent"] }, "review-selection.risk.unknown"],
+      [{ execution_mode: "inline", review_risks: ["security"] }, "review-selection.mode.not-sdd"],
+    ];
+    for (const [overrides, code] of cases) {
+      withAssignment(assignment(overrides), (file) => {
+        const result = runCli(["dispatch", "validate", file]);
+        expect(result.exitCode).toBe(1);
+        expect(violationCodes(result)).toContain(code);
+      });
+    }
+  });
+
+  test("F1-5 ok envelopes carry the selected taskReview and seats", () => {
+    withAssignment(assignment({ execution_mode: "sdd", review_risks: ["security"], review_handoffs: ["interface-handoff"] }), (file) => {
+      const result = runCli(["dispatch", "validate", file]);
+      expect(result.exitCode).toBe(0);
+      const envelope = expectEnvelope(result, "ok", "dispatch.validate.ok");
+      expect(envelope.data).toMatchObject({
+        review: { taskReview: "selected", seats: expect.arrayContaining(["qc-specialist-2"]) },
+      });
+    });
+    withAssignment(assignment({ execution_mode: "sdd", review_risks: ["none"] }), (file) => {
+      const result = runCli(["dispatch", "validate", file]);
+      expect(result.exitCode).toBe(0);
+      const envelope = expectEnvelope(result, "ok", "dispatch.validate.ok");
+      expect(envelope.data).toMatchObject({ review: { taskReview: "none" } });
+    });
+  });
+});

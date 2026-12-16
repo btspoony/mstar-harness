@@ -1110,6 +1110,7 @@ execute_as: fullstack-dev
 delegation: forbidden
 task_category: logic
 execution_mode: sdd
+review_risks: [none]
 working_branch: feature/fixture
 task_budget: S - one focused implementer round
 ---

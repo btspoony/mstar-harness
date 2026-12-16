@@ -95,6 +95,12 @@ const ASSIGNMENT_SCHEMA: DocumentSchema = {
     { name: "task_budget", requiredWhen: (values) => !isReviewOrAuditRound(values) },
   ],
   optional: [
+    { name: "delegation_reasons", type: "list" },
+    { name: "delegation_reason" },
+    { name: "delegation_isolated" },
+    { name: "delegation_unit" },
+    { name: "review_risks", type: "list" },
+    { name: "review_handoffs", type: "list" },
     { name: "execution_mode" },
     { name: "sdd_implementer_session" },
     { name: "sdd_dir" },

@@ -399,11 +399,24 @@ describe("sdd resume", () => {
     expect(readResumeCheckpoint(realpathSync(f.sddDir))).toEqual(before);
   });
 
-  test("verifies a `review mode: none` row only under --task-review none", async () => {
+  test("verifies a `review mode: none` row under omitted and --task-review none, not under selected", async () => {
     const f = await fixture();
     writeProgress(f, "Task 1: complete (aaaaaaa..bbbbbbb, review mode: none)");
-    expect(okData(await run(definitionOf("sdd.resume"), f, { context: f.contextFile }))).toMatchObject({ skip: [], next: 1 });
+    expect(okData(await run(definitionOf("sdd.resume"), f, { context: f.contextFile }))).toMatchObject({ skip: [1], next: 2 });
     expect(okData(await run(definitionOf("sdd.resume"), f, { context: f.contextFile, taskReview: "none" }))).toMatchObject({ skip: [1], next: 2 });
+    expect(okData(await run(definitionOf("sdd.resume"), f, { context: f.contextFile, taskReview: "selected" }))).toMatchObject({ skip: [], next: 1 });
+  });
+
+  test("reads each mixed-ledger row by its own clause unless --task-review narrows it (F1-7)", async () => {
+    const f = await fixture();
+    writeProgress(
+      f,
+      "Task 1: complete (aaaaaaa..bbbbbbb, review clean, review: task-1-review.md)",
+      "Task 2: complete (ccccccc..ddddddd, review mode: none)",
+    );
+    expect(okData(await run(definitionOf("sdd.resume"), f, { context: f.contextFile }))).toMatchObject({ skip: [1, 2], next: 3, unfinished: [3] });
+    expect(okData(await run(definitionOf("sdd.resume"), f, { context: f.contextFile, taskReview: "selected" }))).toMatchObject({ skip: [1], next: 2, unfinished: [2, 3] });
+    expect(okData(await run(definitionOf("sdd.resume"), f, { context: f.contextFile, taskReview: "none" }))).toMatchObject({ skip: [2], next: 1, unfinished: [1, 3] });
   });
 
   test("keeps its refusal code when the context cannot be resolved", async () => {
