@@ -5,7 +5,6 @@
  * see packages/engine/src/kernel/index.ts
  */
 import { createHash, randomUUID } from "node:crypto";
-import { readdirSync, type Dirent } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { SEVERITY_ORDER, type GateResult, type Severity, type ValidationResult } from "./core.js";
@@ -2463,9 +2462,6 @@ export function assertPresented(db: StoreDb, issueId: string): void {
 export const SWITCHED_NOT_PRESENTED_SQL =
   "not exists (select 1 from issue_moves m where m.role = 'source' and m.phase = 'switched' and m.source_issue_id = issues.id)";
 
-export const PROJECT_REFERENCES_DIR = "references";
-export const PROJECT_REGISTER_FILE = "residuals.json";
-
 /** Validate a legacy project register document (`projects/<id>/residuals.json`). */
 export function validateProjectRegister(doc: unknown): GateResult {
   const violations: ValidationResult[] = [];
@@ -2528,35 +2524,6 @@ export function validateProjectRegister(doc: unknown): GateResult {
   }
 
   return { ok: violations.length === 0, violations };
-}
-
-/** List theme-scoped research files under `<projectDir>/references/`. */
-export function listProjectReferenceFiles(projectDir: string): string[] {
-  const root = join(projectDir, PROJECT_REFERENCES_DIR);
-  let entries: Dirent[];
-  try {
-    entries = readdirSync(root, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-  const files: string[] = [];
-  for (const entry of entries) {
-    if (entry.name === PROJECT_REGISTER_FILE) continue;
-    if (entry.isFile()) {
-      files.push(entry.name);
-    } else if (entry.isDirectory()) {
-      let nested: Dirent[];
-      try {
-        nested = readdirSync(join(root, entry.name), { withFileTypes: true });
-      } catch {
-        continue;
-      }
-      for (const child of nested) {
-        if (child.isFile()) files.push(`${entry.name}/${child.name}`);
-      }
-    }
-  }
-  return files.sort();
 }
 
 export type FindingsEvidenceCode = "collaboration.observation-incomplete" | "collaboration.observation-stale";

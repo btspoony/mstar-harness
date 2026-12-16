@@ -157,7 +157,7 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
           // disposable-execution route rather than an impossible upgrade.
           ? "Preserve the store file. When the refusal says it still holds collaboration rows, publish them with the release that wrote the store and verify that handoff, then initialize a fresh execution store and recover work items from Git and collaboration; use a newer mstar release only when the refusal names this build as older than the store."
           : id === "store.init" && (message.includes("legacy execution state exists at ") || message.includes("legacy issue data exists at "))
-          ? "Run mstar store init --discard-legacy --harness <control-root> for execution-only history; a tree holding a project register or an iterations README first needs the reviewed register migration steps this diagnostic lists, each targeting the selected control root, then the same discard."
+          ? "Run mstar store init --discard-legacy --harness <control-root> for execution-only history; a tree holding an iterations README first needs the reviewed legacy-input retirement steps this diagnostic lists, each targeting the selected control root, then the same discard. File-era residual registers are not read or moved here: migrate them with 5.x or 6.0.0-rc.1 `mstar store migrate` before upgrading to 6.0.0-rc.2."
           : code === "store.already-exists"
             ? "Inspect the existing execution authority with mstar status validate; do not initialize an existing store and do not migrate it."
             : code === "store.created-handle-failed"
@@ -171,7 +171,7 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
                     : id === "store.upgrade"
                       ? "Correct the collaboration-lane state named by the upgrade diagnostic, then run mstar store upgrade --operator <name>."
                       : id === "store.migrate"
-                        ? "Correct the legacy source layout or manifest named by the migration diagnostic. Run mstar store migrate."
+                        ? "File-era residual register auto-discovery is retired in 6.0: migrate them with 5.x or 6.0.0-rc.1 `mstar store migrate` before upgrading to 6.0.0-rc.2. Correct an already reviewed manifest named by the diagnostic, then run mstar store migrate --apply --manifest <path>."
                         : id === "store.backup"
                           ? "Choose a writable backup destination and confirm the active store is readable. Run mstar store backup."
                           : id === "store.activate"
@@ -191,21 +191,13 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
 }
 
 type LegacyWorkspaceInput = {
-  kind: "project-register" | "status" | "workflow-snapshot" | "iteration-index";
+  kind: "status" | "workflow-snapshot" | "iteration-index";
   path: string;
   execution: boolean;
 };
 
 function legacyWorkspaceInputs(harnessDir: string): LegacyWorkspaceInput[] {
   const inputs: LegacyWorkspaceInput[] = [];
-  const projectsDir = path.join(harnessDir, "projects");
-  if (existsSync(projectsDir)) {
-    for (const entry of readdirSync(projectsDir, { withFileTypes: true })) {
-      if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
-      const residualsPath = path.join(projectsDir, entry.name, "residuals.json");
-      if (existsSync(residualsPath)) inputs.push({ kind: "project-register", path: residualsPath, execution: false });
-    }
-  }
   const statusPath = path.join(harnessDir, "status.json");
   if (existsSync(statusPath)) inputs.push({ kind: "status", path: statusPath, execution: true });
   const workflowsDir = path.join(harnessDir, "workflows");
@@ -239,8 +231,9 @@ function findLegacyWorkspaceFact(harnessDir: string): string | null {
     `legacy execution state exists at ${first.path} and prevents store initialization. For a fresh workspace, run ` +
     `"mstar harness init" then "mstar store init --harness ${harness}". Execution state is never imported: ` +
     `execution-only history is retired by "mstar store init --discard-legacy --harness ${harness}", and a tree that ` +
-    `also holds a project register or an iterations README first needs the reviewed register migration (${ladder}), ` +
-    `then the same discard.`
+    `also holds an iterations README first needs the reviewed legacy-input retirement (${ladder}), ` +
+    `then the same discard. File-era residual registers are migrated with 5.x or 6.0.0-rc.1 "mstar store migrate" ` +
+    `before upgrading to 6.0.0-rc.2.`
   );
 }
 
@@ -254,7 +247,7 @@ function legacyPreflightRefusal(detail: string, cause: unknown): StoreError {
     ),
     {
       recovery:
-        "repair the legacy input layout (a readable projects/, workflows/ or iterations/ directory and readable input files), then rerun mstar store init --discard-legacy --harness <abs>",
+        "repair the legacy input layout (a readable workflows/ or iterations/ directory and readable input files), then rerun mstar store init --discard-legacy --harness <abs>. File-era residual registers are left untouched here; migrate them with 5.x or 6.0.0-rc.1 `mstar store migrate` before upgrading to 6.0.0-rc.2.",
     },
   );
 }

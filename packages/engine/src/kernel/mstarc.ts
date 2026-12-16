@@ -29,8 +29,31 @@ export const MSTARC_SPECS_DIR_KEY = "specs_dir";
 export const MSTARC_ADR_DIR_KEY = "adr_dir";
 /** `[config]` key declaring `{WORKFLOW_DIR}` (v3 workflow lifecycle layout). */
 export const MSTARC_WORKFLOW_DIR_KEY = "workflow_dir";
-/** `[config]` key declaring `{PROJECT_DIR}` (v3 project roadmap/register). */
-export const MSTARC_PROJECT_DIR_KEY = "project_dir";
+/** `[config]` key declaring `{NOTES_DIR}` (gitignored dated local notes). */
+export const MSTARC_NOTES_DIR_KEY = "notes_dir";
+/** Retired `[config]` key replaced by `notes_dir`; refuses with its recovery. */
+const RETIRED_PROJECT_DIR_KEY = "project_dir";
+
+/** Refusal for a `.mstarc` carrying a retired layout key. */
+export class HarnessLayoutKeyRetiredError extends Error {
+  readonly code = "harness.layout-key-retired";
+  readonly recovery =
+    "Remove project_dir from .mstarc and declare local notes with notes_dir (default .mstar/notes/). " +
+    "Repositories still holding file-era residual registers migrate them with 5.x or 6.0.0-rc.1 " +
+    "`mstar store migrate` before upgrading to 6.0.0-rc.2.";
+  constructor(
+    readonly key: string,
+    file?: string,
+  ) {
+    super(
+      `harness.layout-key-retired: ${file ?? ".mstarc"} declares the retired [config] ${key} key; ` +
+        "the key is no longer read. Recovery: remove project_dir and use notes_dir for local dated notes " +
+        "(default .mstar/notes/). Repositories still holding file-era residual registers migrate them with " +
+        "5.x or 6.0.0-rc.1 `mstar store migrate` before upgrading to 6.0.0-rc.2.",
+    );
+    this.name = "HarnessLayoutKeyRetiredError";
+  }
+}
 /** `[config]` key declaring `{REVIEW_DIR}` (codebase-audit / PR-review run reports). */
 export const MSTARC_REVIEW_DIR_KEY = "review_dir";
 /** `[config]` key declaring the repo hard-gate policy (`hard` / `soft`). */
@@ -50,7 +73,7 @@ export type MstarcConfig = {
   specsDir?: string;
   adrDir?: string;
   workflowDir?: string;
-  projectDir?: string;
+  notesDir?: string;
   reviewDir?: string;
   enforcement?: "hard" | "soft";
   jevMode?: string;
@@ -74,7 +97,7 @@ const CONFIG_KEYS: Record<string, keyof MstarcConfig> = {
   [MSTARC_SPECS_DIR_KEY]: "specsDir",
   [MSTARC_ADR_DIR_KEY]: "adrDir",
   [MSTARC_WORKFLOW_DIR_KEY]: "workflowDir",
-  [MSTARC_PROJECT_DIR_KEY]: "projectDir",
+  [MSTARC_NOTES_DIR_KEY]: "notesDir",
   [MSTARC_REVIEW_DIR_KEY]: "reviewDir",
   [MSTARC_ENFORCEMENT_KEY]: "enforcement",
   jev_mode: "jevMode",
@@ -126,7 +149,9 @@ export function parseMstarc(text: string): MstarcConfig {
     if (section !== MSTARC_SECTION) continue;
     const eq = line.indexOf("=");
     if (eq === -1) continue;
-    const field = CONFIG_KEYS[line.slice(0, eq).trim()];
+    const rawKey = line.slice(0, eq).trim();
+    if (rawKey === RETIRED_PROJECT_DIR_KEY) throw new HarnessLayoutKeyRetiredError(rawKey);
+    const field = CONFIG_KEYS[rawKey];
     if (field === undefined) continue;
     const value = line.slice(eq + 1).trim();
     if (value === "") {
@@ -286,7 +311,12 @@ export type LoadedMstarc = {
 export function loadMstarc(startDir: string, boundary: string): LoadedMstarc | null {
   const file = findMstarc(startDir, boundary);
   if (file === null) return null;
-  return { file, dir: dirname(file), config: parseMstarc(readFileSync(file, "utf8")) };
+  try {
+    return { file, dir: dirname(file), config: parseMstarc(readFileSync(file, "utf8")) };
+  } catch (error) {
+    if (error instanceof HarnessLayoutKeyRetiredError) throw new HarnessLayoutKeyRetiredError(error.key, file);
+    throw error;
+  }
 }
 
 function isAtOrBelow(dir: string, root: string): boolean {
