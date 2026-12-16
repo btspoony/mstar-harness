@@ -1272,6 +1272,9 @@
       "status.validate": {
         "excluded": "status corpus/authority mutation; only the retired-route scenario is represented concretely"
       },
+      "audit.validate": {
+        "excluded": "covered by the shared audit.validate parity tests; no bounded-resolution scenario"
+      },
       "workflow.close": {
         "excluded": "composed terminal close; needs an isolated delivery-evidence fixture"
       },
