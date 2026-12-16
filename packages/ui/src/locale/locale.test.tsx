@@ -52,7 +52,6 @@ describe("the two dictionaries declare the same key set", () => {
     // signature, and it uses the narrowest argument every template accepts.
     const probes: Array<[string, () => string]> = [
       ["overview.milestonesSummary", () => en.overview.milestonesSummary(3, 4)],
-      ["overview.projectsTruncated", () => en.overview.projectsTruncated(1, 50)],
       ["focus.bindingBound", () => en.focus.bindingBound("w")],
       ["focus.groupHeading", () => en.focus.groupHeading("InProgress", 2)],
       ["focus.deliveryLine", () => en.focus.deliveryLine("iter", 2, 5)],
@@ -60,17 +59,29 @@ describe("the two dictionaries declare the same key set", () => {
       ["issues.range", () => en.issues.range(1, 50, 120)],
       ["issueDetail.occurrenceCount", () => en.issueDetail.occurrenceCount(2)],
       ["workflows.truncated", () => en.workflows.truncated(1, 50)],
-      ["projectDetail.milestones.unassigned", () => en.projectDetail.milestones.unassigned(3)],
-      ["projectDetail.scope.label", () => en.projectDetail.scope.label("engine")],
+      ["milestones.unassigned", () => en.milestones.unassigned(3)],
+      ["milestones.effort", () => en.milestones.effort(4)],
     ];
     for (const [name, probe] of probes) expect(`${name}: ${probe()}`.length).toBeGreaterThan(name.length + 3);
     for (const [name, probe] of [
-      ["zh.overview.projectsTruncated", () => zh.overview.projectsTruncated(1, 50)],
       ["zh.runtime.truncated", () => zh.runtime.truncated(1, 50)],
       ["zh.focus.deliveryLine", () => zh.focus.deliveryLine("iter", 2, 5)],
       ["zh.issues.range", () => zh.issues.range(1, 50, 120)],
+      ["zh.milestones.unassigned", () => zh.milestones.unassigned(3)],
     ] as Array<[string, () => string]>) {
       expect(`${name}: ${probe()}`.length).toBeGreaterThan(name.length + 3);
+    }
+  });
+
+  test("no project-tier copy remains in either locale", () => {
+    for (const [locale, tree] of [["en", en], ["zh", zh]] as const) {
+      expect("projects" in tree).toBe(false);
+      expect("projectDetail" in tree).toBe(false);
+      expect("scope" in tree.shell).toBe(false);
+      const offenders = Object.entries(leaves(tree))
+        .filter(([key, value]) => /project(?!ion|ed)/i.test(key) || /all projects|project scope|项目/i.test(value))
+        .map(([key, value]) => `${locale}.${key} = ${value}`);
+      expect(offenders).toEqual([]);
     }
   });
 
@@ -116,8 +127,8 @@ describe("enum values, ids, paths and timestamps stay literal", () => {
     // `resolved` ARE the words a reader sees. Everywhere else a label that equals the
     // enum is the bug this test exists for.
     const COUNTER_LABELS = new Set([
-      "projectDetail.milestones.countLabels.open",
-      "projectDetail.milestones.countLabels.resolved",
+      "milestones.countLabels.open",
+      "milestones.countLabels.resolved",
       // see packages/ui/design-system/prototype.html (`f.done`): the completion column
       // heads with the status word itself, `Done`, not `Completed`.
       "runtime.planColumns.done",

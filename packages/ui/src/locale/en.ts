@@ -30,7 +30,7 @@ export const en = {
     absent: {
       labelWord: "not declared",
       body: "The record declares nothing here.",
-      pointer: "The concept exists elsewhere in this project.",
+      pointer: "The concept exists elsewhere in this repository.",
     },
     empty: {
       labelWord: "empty",
@@ -59,16 +59,15 @@ export const en = {
       primary: "Primary",
       overview: "Overview",
       issues: "Issues",
+      milestones: "Milestones",
       workflows: "Workflows",
       iterations: "Iterations",
-      projects: "Projects",
     },
     skipLink: "Skip to content",
     footer: "Milestones are editable here · every other change goes through the CLI",
     openIssueCount: (n: number): string => `${n} open ${n === 1 ? "issue" : "issues"}`,
     storeRevision: (n: number) => `${n} store revision`,
     theme: { label: "Colour scheme", light: "Light", dark: "Dark" },
-    scope: { label: "Project scope", all: "All projects" },
     language: { label: "Language", en: "English", zh: "中文" },
     store: {
       sessionOnly: "This browser blocks storage, so these choices last for this session only.",
@@ -90,18 +89,9 @@ export const en = {
     identityBuilt: (at: string) => `built ${at}`,
     identityBuiltUnknown: "never built",
     identityRead: (at: string) => `read ${at}`,
-    screenScopeAll: "All projects",
-    noProjectReason: "no project resolves for this read",
-    screenSubtitle: (scope: string, open: number, clock: string | null) =>
-      `${scope} · ${open} open issues${clock === null ? "" : ` · ${clock}`}`,
+    screenSubtitle: (open: number, clock: string | null) =>
+      `${open} open ${open === 1 ? "issue" : "issues"}${clock === null ? "" : ` · ${clock}`}`,
     pageTitle: "Overview",
-    projectsHeading: "Projects",
-    projectsMeta: (total: number) =>
-      `${total} ${total === 1 ? "project" : "projects"} · this read's collaboration scope`,
-    projectsTruncated: (shown: number, total: number) => `Showing ${shown} of ${total} projects`,
-    projectOpenIssues: (open: number) => `${open} open`,
-    noDescription: "—",
-    noLifecycle: "no lifecycle",
     trendHeading: "Issue flow trend",
     trendRange: (from: string, to: string) => `${from} → ${to}`,
     trendChartTitle: (from: string, to: string) => `Cumulative captured and retired issues, ${from} to ${to}`,
@@ -130,9 +120,8 @@ export const en = {
      * panel already states every number it would repeat.
      */
     residualsTotal: () => "by severity",
-    residualsScope: "all projects",
-    milestoneProjectUnattributed: "unattributed",
     milestonesHeading: "Milestones",
+    openMilestones: "Open milestones",
     milestonesSummary: (milestones: number, open: number) => `${milestones} milestones · ${open} open`,
     milestoneProgress: (done: number, total: number) => `${done}/${total}`,
     milestoneEffort: (sessions: number | null) => (sessions === null ? "unestimated" : `${sessions} sessions`),
@@ -228,27 +217,19 @@ export const en = {
       severity: "Severity",
       disposition: "Disposition",
       kind: "Kind",
-      project: "Project",
       milestone: "Milestone",
       lastActivity: "Last activity",
     },
     filters: {
       disposition: "Disposition",
-      project: "Project",
       kind: "Kind",
       severity: "Severity",
       search: "Search",
       clear: "Clear filters",
     },
     // The prototype's screen meta (`prototype.html:1098`), stating the disposition
-    // the filters actually select — `open` is only true for the default view. A
-    // partial page cannot count the projects it never saw, so the span drops
-    // rather than guessing.
-    scope: (disposition: string, projects: number | null) => {
-      const word = disposition === "" ? "all" : disposition;
-      if (projects === null) return word;
-      return projects === 1 ? `${word} across 1 project` : `${word} across ${projects} projects`;
-    },
+    // the filters actually select — `open` is only true for the default view.
+    scope: (disposition: string) => (disposition === "" ? "all" : disposition),
     order: "severity desc, last activity desc, id asc",
     /** The Issues screen keeps its own dated-history disclosure (the Overview one is gone). */
     trendTableSummary: "Dated history (table alternative)",
@@ -262,7 +243,6 @@ export const en = {
     revisionLabel: "Revision",
     fields: {
       id: "ID",
-      project: "Project",
       milestone: "Milestone",
       kind: "Kind",
       severity: "Severity",
@@ -371,7 +351,7 @@ export const en = {
       "not-applicable": {
         labelWord: "n/a",
         heading: "Workflow",
-        body: "No project resolves for this read, so the workflow is undetermined.",
+        body: "No subject resolves for this read, so the workflow is undetermined.",
       },
       absent: {
         labelWord: "not declared",
@@ -469,60 +449,36 @@ export const en = {
     planProgressAbsent: "Records no progress.",
   },
 
-  projects: {
-    listHeading: "Projects",
-    listMeta: "Select a project to open its milestones and issues",
-    lifecycleNote: "Lifecycle is the project record's, never the execution state.",
-    noLifecycle: "no lifecycle",
-    pageTitle: "Projects",
-    totalMeta: (n: number): string => `${n} ${n === 1 ? "project" : "projects"}`,
-    openIssuesMeta: (n: number): string => `${n} open ${n === 1 ? "issue" : "issues"}`,
-    headNote: "a project owns its milestones and its issues",
-    tableCaption: "Projects",
-    openIssues: (count: number) => `${count} open`,
-    noDescription: "—",
-  },
-
-  projectDetail: {
-  openIssuesUnit: "open issues",
-    breadcrumb: { label: "Breadcrumb", trail: "Projects" },
-    tabLabel: "Project features",
-    /** see packages/ui/src/locale/en.ts - The fixed list features, in their fixed order (IA §4). */
-    features: { issues: "Issues" },
-    milestones: {
-      milestonesHeading: "Milestone board",
+  milestones: {
+    pageTitle: "Milestones",
+    milestonesHeading: "Milestone board",
     milestonesUnit: "milestones",
     unassignedUnit: "unassigned issues",
-      milestoneOpen: (open: number) => `${open} open`,
-      effort: (sessions: number) => `${sessions} sessions`,
-      unestimated: "unestimated",
+    milestoneOpen: (open: number) => `${open} open`,
+    effort: (sessions: number) => `${sessions} sessions`,
+    unestimated: "unestimated",
     countLabels: { open: "open", resolved: "resolved", retired: "retired without resolution", total: "total" },
-      unassigned: (count: number) => `${count} issues are not assigned to a milestone`,
-      timelineUnassigned: "unassigned",
-      timelineUnassignedIssues: (count: number) => `${count} ${count === 1 ? "issue" : "issues"}`,
-      writes: {
-        create: "Create",
-        nameLabel: "Milestone name",
-        effortLabel: "Sessions",
-        effortInvalid: "The session count must be a whole number of at least 1, or left empty.",
-        statusLabel: "Status",
-        edit: "Edit",
-        save: "Save",
-        cancel: "Cancel",
-        assign: "Assign issues",
-        unassign: "Unassign",
-        assignCap: "Showing the first 50 unassigned open issues. Narrow the issue list to see the rest.",
-        assignLoading: "Loading assignable issues…",
-        assignFailed: "The assignable issues could not be read:",
-        assignRetry: "Retry",
-        remove: "Remove",
-        removeConfirm: "Remove this milestone?",
-        refusalLead: "The store refused the change:",
-      },
-    },
-    scope: {
-      label: (projectId: string) => `project: ${projectId}`,
-      clear: "Clear the project scope",
+    unassigned: (count: number) => `${count} issues are not assigned to a milestone`,
+    timelineUnassigned: "unassigned",
+    timelineUnassignedIssues: (count: number) => `${count} ${count === 1 ? "issue" : "issues"}`,
+    writes: {
+      create: "Create",
+      nameLabel: "Milestone name",
+      effortLabel: "Sessions",
+      effortInvalid: "The session count must be a whole number of at least 1, or left empty.",
+      statusLabel: "Status",
+      edit: "Edit",
+      save: "Save",
+      cancel: "Cancel",
+      assign: "Assign issues",
+      unassign: "Unassign",
+      assignCap: "Showing the first 50 unassigned open issues. Narrow the issue list to see the rest.",
+      assignLoading: "Loading assignable issues…",
+      assignFailed: "The assignable issues could not be read:",
+      assignRetry: "Retry",
+      remove: "Remove",
+      removeConfirm: "Remove this milestone?",
+      refusalLead: "The store refused the change:",
     },
   },
 } as const;

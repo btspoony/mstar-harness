@@ -3,7 +3,6 @@ import type { Resolved } from "./state.ts";
 import { resolveMember } from "./state.ts";
 import { SEVERITIES, severityTone, type Tone, milestoneStatusTone } from "./status.ts";
 import { projectionState, type ProjectionState } from "./format.ts";
-import { projectRow, type ProjectRow } from "./projects.ts";
 
 /** How many milestones the landing view shows. IA §3.1: up to three. */
 export const OVERVIEW_MILESTONE_LIMIT = 3;
@@ -116,33 +115,9 @@ export type MilestoneRow = {
   openIssues: number;
 };
 
-/**
- * The projects member, with the truncation fact.
- *
- * The collaboration overview's `projects` member is scoped by the reading lane:
- * a local read carries every project, a remote read only the projects its
- * collaboration scope covers. It is NOT a full catalogue under every host — the
- * unscoped list is its own `/api/projects` read. The screen states the scope
- * honestly rather than presenting these rows as the whole store.
- *
- * Mapping straight to rows drops `total`, so a truncated page looks like the
- * whole set; the count and the shown total travel beside the rows.
- */
-export type OverviewProjects = {
-  readonly kind: "populated";
-  readonly value: readonly ProjectRow[];
-  readonly total: number;
-  readonly shown: number;
-  readonly truncated: boolean;
-};
-
 export type OverviewModel = {
-  projects: OverviewProjects | Exclude<Resolved<readonly ProjectRow[]>, { kind: "populated" }>;
   residuals: Resolved<ResidualModel>;
   milestones: Resolved<readonly MilestoneRow[]>;
-  /** The project those milestones belong to — the panel head states it, as the prototype's
-   *  does (`engine`). `null` when the read resolved no project. */
-  milestoneProject: string | null;
   /**
    * The dated history. `empty` when the store has fewer than two dated buckets: a
    * one-point line is a dot pretending to be a trend, so the shared empty arm says so.
@@ -192,12 +167,6 @@ export function overviewModel(
   const phase = options.phase ?? "loaded";
   const limit = options.milestoneLimit ?? OVERVIEW_MILESTONE_LIMIT;
 
-  const projects = resolveMember(read.projects, {
-    phase,
-    whenNull: "empty",
-    isEmpty: (list) => list.items.length === 0,
-  });
-
   const residuals = resolveMember(read.residuals, { phase, whenNull: "absent" });
 
   const milestones = resolveMember(read.milestones, {
@@ -214,17 +183,6 @@ export function overviewModel(
   const flowSeries = issueFlow.kind === "populated" ? flowModel(issueFlow.value) : null;
 
   return {
-    milestoneProject: read.projectId ?? null,
-    projects:
-      projects.kind === "populated"
-        ? {
-            kind: "populated",
-            value: projects.value.items.map(projectRow),
-            total: projects.value.total,
-            shown: projects.value.items.length,
-            truncated: projects.value.total > projects.value.items.length,
-          }
-        : projects,
     residuals:
       residuals.kind === "populated"
         ? { kind: "populated", value: residualModel(residuals.value.bySeverity) }

@@ -34,7 +34,6 @@ const projection = (generation: number | null) => ({
 
 const summary = (over: Partial<IssuePage["items"][number]> = {}): IssuePage["items"][number] => ({
   id: "I-000001",
-  projectId: "engine",
   title: "A title",
   kind: "bug",
   severity: "high",
@@ -53,16 +52,23 @@ const page = (items: IssuePage["items"], total = items.length): IssuePage => ({
 });
 
 describe("the address-bar pair", () => {
-  test("defaults are open-only across all projects", () => {
-    expect(DEFAULT_ISSUE_FILTERS).toEqual({ project: "", disposition: "open", kind: "", severity: "", q: "" });
+  test("defaults are open-only across the repository", () => {
+    expect(DEFAULT_ISSUE_FILTERS).toEqual({ disposition: "open", kind: "", severity: "", q: "" });
   });
 
   test("a query string round-trips through both halves", () => {
     const query = {
-      filters: { project: "engine", disposition: "resolved", kind: "bug", severity: "high", q: "chart" },
+      filters: { disposition: "resolved", kind: "bug", severity: "high", q: "chart" },
       offset: 50,
     };
     expect(parseIssueQuery(issueQuery(query))).toEqual(query);
+  });
+
+  test("a retired project query parameter is ignored", () => {
+    expect(parseIssueQuery("?project=engine&disposition=resolved")).toEqual({
+      filters: { ...DEFAULT_ISSUE_FILTERS, disposition: "resolved" },
+      offset: 0,
+    });
   });
 
   test("an unknown enum value falls back to the default instead of being forwarded", () => {
@@ -89,10 +95,10 @@ describe("the address-bar pair", () => {
 
   test("the emitted query is in a fixed field order and always carries the page size", () => {
     const emitted = issueQuery({
-      filters: { project: "engine", disposition: "open", kind: "", severity: "high", q: "" },
+      filters: { disposition: "open", kind: "", severity: "high", q: "" },
       offset: 0,
     });
-    expect(emitted).toBe("disposition=open&project=engine&severity=high&limit=50");
+    expect(emitted).toBe("disposition=open&severity=high&limit=50");
   });
 
   test("the default filters are recognised, and a chip exists only for a real narrowing", () => {
@@ -106,10 +112,10 @@ describe("the address-bar pair", () => {
   });
 
   test("clearing one filter restores that field's default only", () => {
-    const filtered = { project: "engine", disposition: "resolved", kind: "bug", severity: "high", q: "x" };
+    const filtered = { disposition: "resolved", kind: "bug", severity: "high", q: "x" };
     expect(clearIssueFilter(filtered, "disposition").disposition).toBe("open");
-    expect(clearIssueFilter(filtered, "project").project).toBe("");
-    expect(clearIssueFilter(filtered, "project").severity).toBe("high");
+    expect(clearIssueFilter(filtered, "kind").kind).toBe("");
+    expect(clearIssueFilter(filtered, "kind").severity).toBe("high");
   });
 });
 
@@ -166,7 +172,6 @@ describe("the list state machine", () => {
         "kind",
         "lastActivity",
         "milestoneId",
-        "projectId",
         "severity",
         "severityEmphasised",
         "severityTone",
@@ -196,7 +201,6 @@ describe("the list state machine", () => {
 describe("the detail fact block", () => {
   const detail = (over: Partial<IssueDetail> = {}): IssueDetail => ({
     id: "I-000001",
-    projectId: "engine",
     title: "A title",
     kind: "bug",
     severity: "high",
@@ -248,7 +252,6 @@ describe("the detail fact block", () => {
     transitions: [],
     relations: [],
     provenance: [],
-    projectMoves: [],
     ...over,
   });
 

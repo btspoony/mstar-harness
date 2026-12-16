@@ -1,9 +1,9 @@
 /**
  * `IssueDetail` — where the contraction cut deepest (IA §8.1, §8.2).
  *
- * The whole page is: one fact block (id, title, project, milestone, kind,
- * severity, disposition, owner, **the occurrence count**, registered date, closed
- * date), two long-text fields (impact, acceptance), and — only when the issue is
+ * The whole page is: one fact block (id, title, milestone, kind, severity,
+ * disposition, owner, **the occurrence count**, registered date, closed date),
+ * two long-text fields (impact, acceptance), and — only when the issue is
  * closed — its closure note.
  *
  * It does **not** render occurrence rows, disposition transitions, provenance,
@@ -36,7 +36,6 @@ export type IssueDetailCopy = {
   revisionLabel: string;
   fields: {
     id: string;
-    project: string;
     milestone: string;
     kind: string;
     severity: string;
@@ -136,12 +135,10 @@ export function IssueDetail(props: IssueDetailProps) {
               <TruncatedText text={record.value.title} />
             </h1>
             <div className={"detail-meta"}>
-              {/* see packages/ui/src/screens/IssueDetail.tsx - The prototype's six segments: the store id, the project that owns it, the
-                  severity, the kind, the disposition, then the issue revision. Dot +
-                  literal enum + weight: never colour alone. */}
+              {/* The prototype's five segments: the store id, the severity, the kind,
+                  the disposition, then the issue revision. Dot + literal enum +
+                  weight: never colour alone. */}
               <span className={"mono"}>{record.value.id}</span>
-              <span aria-hidden="true">·</span>
-              <span className={"mono"}>{record.value.projectId}</span>
               <span aria-hidden="true">·</span>
               <StatusDot
                 label={record.value.severity}
@@ -165,9 +162,6 @@ export function IssueDetail(props: IssueDetailProps) {
           <FieldGroup title={copy.identityHeading}>
             <Field label={copy.fields.id} mono>
               {record.value.id}
-            </Field>
-            <Field label={copy.fields.project} mono>
-              {record.value.projectId}
             </Field>
             <Field label={copy.fields.milestone} mono>
               {record.value.milestoneId ?? copy.fields.noMilestone}

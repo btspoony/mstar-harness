@@ -73,8 +73,6 @@ export function resolveMember<T>(member: OverviewMember<T>, options: ResolveOpti
   if ((options.phase ?? "loaded") === "loading") return { kind: "loading" };
 
   switch (member.state) {
-    case "not-applicable":
-      return { kind: "not-applicable", reason: member.reason };
     case "unavailable":
       return { kind: "unavailable", reason: member.reason };
     case "read": {
@@ -91,8 +89,8 @@ export function resolveMember<T>(member: OverviewMember<T>, options: ResolveOpti
 export type SubjectResolveOptions<T> = ResolveOptions<T> & {
   /**
    * Whether the subject this member belongs to resolves. `false` means "there is
-   * no such subject here" — an unbound session, a project that does not exist —
-   * and it is what separates `not-applicable` from `absent`.
+   * no such subject here" — an unbound session — and it is what separates
+   * `not-applicable` from `absent`.
    */
   readonly subjectResolves: boolean;
   /** The subject-level reason, used when it does not resolve. */
@@ -111,19 +109,20 @@ export type SubjectResolveOptions<T> = ResolveOptions<T> & {
  * Precedence, and the reason for it:
  *
  *   1. `loading` — a pending read has no subject state yet, so it borrows none.
- *   2. the member's own arm — when the read itself says `not-applicable` or
- *      `unavailable`, that answer wins; the subject test cannot override a
- *      statement the store already made.
+   *   2. the member's own arm — when the read itself says `unavailable`, that
+   *      answer wins; the subject test cannot override a statement the store
+   *      already made.
  *   3. the subject test — an un-resolved subject is `not-applicable` for a
  *      *successful* read, because "there is nothing here" and "this thing does
  *      not exist" are different facts.
  *   4. the ordinary null / emptiness rules.
  */
 export function resolveSubjectMember<T>(
-  member: OverviewMember<T>,
+  member: OverviewMember<T> | { readonly state: "not-applicable"; readonly reason: string },
   options: SubjectResolveOptions<T>,
 ): Resolved<T> {
   if ((options.phase ?? "loaded") === "loading") return { kind: "loading" };
+  if (member.state === "not-applicable") return { kind: "not-applicable", reason: member.reason };
   if (member.state !== "read") return resolveMember(member, options);
   if (!options.subjectResolves) return { kind: "not-applicable", reason: options.unresolvedReason };
   return resolveMember(member, options);

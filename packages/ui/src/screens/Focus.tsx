@@ -6,8 +6,8 @@
  * blocked reason) of the plans that are moving, the session's delivery line, and
  * the enforcement flag.
  *
- * Not here, by construction and by test: every project-scoped panel (residuals,
- * milestones, the trend), the knowledge rollup (D30), and any page-validity fact.
+ * Not here, by construction and by test: the issue trend, the knowledge rollup
+ * (D30), and any page-validity fact.
  * Each of those is answered by a second session differently or belongs one
  * destination away, and IA §2 states the rule the screen must not break.
  *
@@ -59,12 +59,8 @@ export type FocusCopy = {
   deliveryUnknownStep: string;
   /** The overview read's plan count for the delivery iteration. */
   enforcementLabel: (flag: string) => string;
-  /** The three project-scoped panels, shared with the Overview screen's copy. */
+  /** The repository panels, shared with the Overview screen's copy. */
   residualsHeading: string;
-  /** The residuals panel's scope, so its counts cannot be read as a project's. */
-  residualsScope: string;
-  /** The milestones panel's prefix for the store's unattributed bucket. */
-  milestoneProjectUnattributed: string;
   milestonesHeading: string;
   milestoneProgress: (done: number, total: number) => string;
   milestoneEffort: (sessions: number | null) => string;
@@ -209,8 +205,8 @@ function Group(props: { group: FocusGroup; copy: FocusCopy }) {
   );
 }
 
-/** One project-scoped panel's arm, chosen from the model's own resolution. */
-function ProjectArm(props: {
+/** One repository panel's arm, chosen from the model's own resolution. */
+function PanelArm(props: {
   arm: AbsenceArm;
   copy: FocusCopy;
   heading: string;
@@ -240,13 +236,6 @@ function ResidualsPanel(props: { overview: NonNullable<FocusModel["overview"]>; 
         <h2 className="panel-title" id="ms-focus-residuals">
           {copy.residualsHeading}
         </h2>
-        {/* The scope, stated: these counts are store-wide while the milestones beside
-            them are project-scoped, and the two must not be read as one another's. */}
-        {residuals.kind === "populated" ? (
-          <span className="panel-meta" data-ms-residuals-scope="">
-            {copy.residualsScope}
-          </span>
-        ) : null}
       </div>
       <div className="panel-body">
         {residuals.kind === "populated" ? (
@@ -261,7 +250,7 @@ function ResidualsPanel(props: { overview: NonNullable<FocusModel["overview"]>; 
             ))}
           </dl>
         ) : residuals.kind === "loading" ? null : (
-          <ProjectArm
+          <PanelArm
             arm={residuals.kind}
             copy={copy}
             heading={copy.residualsHeading}
@@ -273,7 +262,7 @@ function ResidualsPanel(props: { overview: NonNullable<FocusModel["overview"]>; 
   );
 }
 
-/** Panel 3 — the project's milestones, up to the overview's own cap. */
+/** Panel 3 — the repository's milestones, up to the overview's own cap. */
 function MilestonesPanel(props: { overview: NonNullable<FocusModel["overview"]>; copy: FocusCopy }) {
   const { overview, copy } = props;
   const milestones = overview.milestones;
@@ -283,12 +272,6 @@ function MilestonesPanel(props: { overview: NonNullable<FocusModel["overview"]>;
         <h2 className="panel-title" id="ms-focus-milestones">
           {copy.milestonesHeading}
         </h2>
-        {overview.milestoneProject === null ? null : (
-          <span className="panel-meta mono" data-ms-milestone-scope="">
-            {overview.milestoneProject === "_default" ? `${copy.milestoneProjectUnattributed} ` : null}
-            {overview.milestoneProject}
-          </span>
-        )}
       </div>
       <div className="panel-body">
         {milestones.kind === "populated" ? (
@@ -319,7 +302,7 @@ function MilestonesPanel(props: { overview: NonNullable<FocusModel["overview"]>;
             ))}
           </div>
         ) : milestones.kind === "loading" ? null : (
-          <ProjectArm
+          <PanelArm
             arm={milestones.kind}
             copy={copy}
             heading={copy.milestonesHeading}
@@ -421,9 +404,9 @@ export function Focus(props: FocusProps) {
         </div>
       </section>
 
-      {/* 2 + 3 — the project-scoped panels from ONE shared overview read (plan
-          Task 1, contract C3). No overview read wired, nothing renders for them:
-          an arm no transport answered must not be claimed. */}
+      {/* 2 + 3 — the repository panels from ONE shared overview read (contract
+          C3). No overview read wired, nothing renders for them: an arm no
+          transport answered must not be claimed. */}
       {model.overview === undefined ? null : (
         <>
           <ResidualsPanel overview={model.overview} copy={copy} />

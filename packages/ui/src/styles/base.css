@@ -88,8 +88,8 @@
   min-inline-size: 0;
 }
 
-/* A screen embedded in another screen — `ProjectDetail`'s Issues and Iterations
-   tabs — must not pay the page gutter twice. The frame belongs to the product
+/* A screen embedded in another screen must not pay the page gutter twice. The
+   frame belongs to the product
    surface; a nested screen is content inside one, so it keeps its own layout but
    gives up the outer inset, the max width and the centring. */
 .ms-container [data-ms-screen] [data-ms-screen] {

@@ -2,10 +2,9 @@
  * `Overview` — the product's landing page (IA §2, §3.1).
  *
  * Wide (≥ 900px of container) it is the prototype's two columns — `minmax(0, 1.85fr)
- * minmax(0, 1fr)`, `packages/ui/design-system/prototype.html:317-318`: the collaboration
- * read's projects and
- * the issue trend on the left, residuals and milestones on the right. Narrow it is
- * the sidebar's single run, still in that reading order. One set of sections, two
+ * minmax(0, 1fr)`, `packages/ui/design-system/prototype.html:317-318`: the issue
+ * trend on the left, residuals and milestones on the right. Narrow it is the
+ * sidebar's single run, still in that reading order. One set of sections, two
  * forms.
  *
  * The trend is drawn from `model.issueFlow`, which maps `overview.issueFlow` without
@@ -30,9 +29,8 @@ import { formatClock, type ProjectionNotice } from "../view-model/format.ts";
 import { EmptyState, type AbsenceArm } from "../components/EmptyState.tsx";
 import { IssueFlowChart } from "../components/IssueFlowChart.tsx";
 import { Notice } from "../components/Notice.tsx";
-import { Panel, PanelBody, PanelHead } from "../components/Panel.tsx";
+import { Panel, PanelBody, PanelFoot, PanelHead } from "../components/Panel.tsx";
 import { ProgressBar } from "../components/ProgressBar.tsx";
-import { ProjectListRow } from "../components/ProjectListRow.tsx";
 import { StatusDot } from "../components/StatusDot.tsx";
 import { TruncatedText } from "../components/TruncatedText.tsx";
 import type { IssueFlowSeries, MilestoneRow, OverviewModel } from "../view-model/overview.ts";
@@ -40,25 +38,17 @@ import type { IssueFlowSeries, MilestoneRow, OverviewModel } from "../view-model
 /** Every visible string this screen needs. Task 5 supplies them. */
 export type OverviewCopy = {
   pageTitle: string;
-  /** The line under the title: which projects, how many are open. */
-  /** `All projects · 134 open issues · 14:35:02` — the clock is the read's, and is
-   *  omitted when the read did not carry one. */
-  screenSubtitle: (scope: string, open: number, clock: string | null) => string;
-  /** The word this screen uses when the read covers every project. */
-  screenScopeAll: string;
-  noProjectReason: string;
+  /**
+   * The line under the title: how many issues are open and the read's clock.
+   * The clock is the read's, and is omitted when the read did not carry one.
+   */
+  screenSubtitle: (open: number, clock: string | null) => string;
   /** `built 13:56:02` — when the projection was built, or the word for "never". */
   identityBuilt: (at: string) => string;
   identityBuiltUnknown: string;
   /** `read 13:58:04` — when this read happened. */
   identityRead: (at: string) => string;
 
-  projectsHeading: string;
-  projectsMeta: (total: number) => string;
-  projectsTruncated: (shown: number, total: number) => string;
-  projectOpenIssues: (open: number) => string;
-  noDescription: string;
-  noLifecycle: string;
   /** The trend card's title and the range its head states. */
   trendHeading: string;
   trendRange: (from: string, to: string) => string;
@@ -74,6 +64,8 @@ export type OverviewCopy = {
   /** The residuals panel's meta: a grouping descriptor, as the prototype's is. */
   residualsTotal: () => string;
   milestonesHeading: string;
+  /** The panel foot's link to the repository Milestones destination. */
+  openMilestones: string;
   /** The short-container summary: `n milestones · m open`. */
   milestonesSummary: (milestones: number, open: number) => string;
   milestoneProgress: (done: number, total: number) => string;
@@ -106,7 +98,6 @@ export type OverviewProps = {
   copy: OverviewCopy;
   identity?: { packageName: string; version: string; harnessDir?: string };
   compact?: boolean;
-  onOpenProject?: (projectId: string) => void;
   /**
    * Open the issue list filtered to one severity. The prototype's residual rows are
    * links to exactly that (`prototype.html`, the `.res-row` links with `data-issue-sev`); without it they read as dead
@@ -154,9 +145,7 @@ function Absence(props: {
       heading={props.heading}
       body={copy.absence[arm as AbsenceArm].body}
       reason={arm === "unavailable" ? props.reason : undefined}
-      detail={arm === "not-applicable"
-        ? props.detail === "no project resolves for this read" ? copy.noProjectReason : props.detail
-        : undefined}
+      detail={arm === "not-applicable" ? props.detail : undefined}
       pointer={arm === "absent" ? copy.absence.absent.pointer : undefined}
       hint={arm === "empty" ? copy.absence.empty.hint : undefined}
     />
@@ -247,13 +236,12 @@ export function Overview(props: OverviewProps) {
           the document heading rule and loses the screen-head padding. */}
       <div className="screen-head">
         <h1>{copy.pageTitle}</h1>
-        {/* The prototype states the read's scope under the title: which projects, how many
-            issues are open. Only when the read carries that count — "0 open issues" on a
-            pending or failed read would be a claim about the store, not a summary of it. */}
+        {/* The prototype states the read's scope under the title: how many issues are
+            open. Only when the read carries that count — "0 open issues" on a pending or
+            failed read would be a claim about the store, not a summary of it. */}
         {model.issueFlow.kind === "populated" ? (
           <p className="screen-meta" data-ms-screen-sub="">
             {copy.screenSubtitle(
-              copy.screenScopeAll,
               model.issueFlow.value.recordedOpen,
               // The prototype's head ends with the read's own clock. `checkedAt` is that
               // fact: when this read happened, not when the page was painted.
@@ -265,56 +253,10 @@ export function Overview(props: OverviewProps) {
 
       <div className="overview-grid">
         {/* see packages/ui/design-system/prototype.html:317-318 — the wide form is two
-            columns: the projects and their trend left, residuals and milestones right.
+            columns: the issue trend left, residuals and milestones right.
             Below the 900px floor the same sections stack in that reading order. */}
         <div className="ov-col" data-ms-ov-column="">
-        {/* 1 — the collaboration read's projects; see
-            packages/ui/design-system/prototype.html for the column composition. */}
-        <Panel labelledBy="ms-overview-projects">
-          <PanelHead
-            id="ms-overview-projects"
-            title={copy.projectsHeading}
-            meta={model.projects.kind === "populated" ? copy.projectsMeta(model.projects.total) : undefined}
-          />
-          <PanelBody>
-          {model.projects.kind === "populated" ? (
-            <>
-              <div data-ms-overview-projects="">
-                {model.projects.value.map((row) => (
-                  <ProjectListRow
-                    key={row.projectId}
-                    row={row}
-                    openIssues={copy.projectOpenIssues(row.openIssues)}
-                    noDescription={copy.noDescription}
-                    noLifecycle={copy.noLifecycle}
-                    dataAttributes={{ "data-ms-overview-project": row.projectId }}
-                    onOpen={
-                      props.onOpenProject === undefined
-                        ? undefined
-                        : () => props.onOpenProject?.(row.projectId)
-                    }
-                  />
-                ))}
-              </div>
-              {model.projects.truncated ? (
-                <p data-ms-truncated={model.projects.total}>
-                  {copy.projectsTruncated(model.projects.shown, model.projects.total)}
-                </p>
-              ) : null}
-            </>
-          ) : (
-            <Absence
-              arm={model.projects.kind as AbsenceArm}
-              copy={copy}
-              heading={copy.projectsHeading}
-              reason={model.projects.kind === "unavailable" ? model.projects.reason : undefined}
-              detail={model.projects.kind === "not-applicable" ? model.projects.reason : undefined}
-            />
-          )}
-          </PanelBody>
-        </Panel>
-
-        {/* 2 — the dated history of that work. */}
+        {/* 1 — the dated history of the repository's work. */}
         {model.issueFlow.kind === "populated" ? (
           <TrendPanel series={model.issueFlow.value} copy={copy} />
         ) : (
@@ -393,14 +335,9 @@ export function Overview(props: OverviewProps) {
           </PanelBody>
         </Panel>
 
-        {/* 3 — milestones, before the iteration: the prototype's sidebar order. */}
+        {/* 3 — repository milestones, before the iteration: the prototype's sidebar order. */}
         <Panel labelledBy="ms-overview-milestones">
-          {/* The prototype's head states which project these milestones are. */}
-          <PanelHead
-            id="ms-overview-milestones"
-            title={copy.milestonesHeading}
-            meta={model.milestoneProject === null ? undefined : model.milestoneProject}
-          />
+          <PanelHead id="ms-overview-milestones" title={copy.milestonesHeading} />
           <PanelBody>
           {model.milestones.kind === "populated" ? (
             props.compact === true ? (
@@ -427,6 +364,11 @@ export function Overview(props: OverviewProps) {
             />
           )}
           </PanelBody>
+          <PanelFoot>
+            <a className={"link"} href="#/milestones" data-ms-open-milestones="">
+              {copy.openMilestones}
+            </a>
+          </PanelFoot>
         </Panel>
 
         </div>

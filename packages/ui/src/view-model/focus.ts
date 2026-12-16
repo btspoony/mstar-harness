@@ -16,10 +16,8 @@
  * beyond the enforcement flag. The digest the transport supplies still carries
  * `knowledge`; this module never reads it.
  *
- * The three project-scoped panels (open residuals, milestones, the latest
- * iteration) ride ONE optional `overview` read (plan
- * the dashboard alignment change, contract C3); the session facts above do
- * not depend on it.
+ * The repository panels (open residuals, milestones) ride ONE optional
+ * `overview` read (contract C3); the session facts above do not depend on it.
  *
  * The progress line is the plan's recorded note — never "the first uncompleted
  * step", because the store carries no checklist (contract §5).
@@ -105,30 +103,27 @@ export type FocusModel = {
   /** The harness enforcement flag — the only digest fact Focus renders. */
   enforcement: string;
   /**
-   * The three project-scoped panels (the dashboard alignment change, Task 1),
-   * all sourced from ONE `overview` dashboard-view read. `undefined` when the
-   * host supplies no overview read — the panels render nothing rather than an
-   * arm no transport answered.
+   * The repository panels, all sourced from ONE `overview` dashboard-view read.
+   * `undefined` when the host supplies no overview read — the panels render
+   * nothing rather than an arm no transport answered.
    */
   overview?: FocusOverview;
 };
 
-/** The overview read as the transport answers it (the workflow member's union). */
+/** The overview read as the transport answers it. */
 export type FocusOverviewInput =
   | { state: "read"; data: OverviewDTO }
   | { state: "not-applicable"; reason: string }
   | { state: "unavailable"; reason: string };
 
-/** The three project-scoped panels, each resolved to its own arm. */
+/** The repository panels, each resolved to its own arm. */
 export type FocusOverview = {
   residuals: Resolved<ResidualModel>;
   milestones: Resolved<readonly MilestoneRow[]>;
-  /** The project those milestones belong to — the milestones panel's head states it. */
-  milestoneProject: string | null;
 };
 
 /**
- * Build the three project panels from ONE overview read (contract C3): the
+ * Build the repository panels from ONE overview read (contract C3): the
  * engine's members already share one store snapshot, and `state.ts` maps each
  * to its own degrade arm — a failed read degrades these panels only, never the
  * session facts.
@@ -143,22 +138,13 @@ export function focusOverviewModel(input: FocusOverviewInput, phase: "loading" |
   // A failed whole-read answer stands in for every member: the arms travel as a
   // value, so the panels degrade without re-deriving anything.
   if (input.state !== "read") {
-    // Delegate to the read path with every member carrying the failure: the
-    // arms travel as a value, so the panels degrade without re-deriving.
-    const member = { state: input.state, reason: input.reason };
-    return focusOverviewModel(
-      {
-        state: "read",
-        data: {
-          projectId: null,
-          residuals: member as OverviewDTO["residuals"],
-          milestones: member as OverviewDTO["milestones"],
-          projects: member as OverviewDTO["projects"],
-          issueFlow: member as OverviewDTO["issueFlow"],
-        } as OverviewDTO,
-      },
-      phase,
-    );
+    const arm: Exclude<Resolved<unknown>, { kind: "populated" }> =
+      phase === "loading"
+        ? { kind: "loading" }
+        : input.state === "not-applicable"
+          ? { kind: "not-applicable", reason: input.reason }
+          : { kind: "unavailable", reason: input.reason };
+    return { residuals: sameArm<ResidualModel>(arm), milestones: sameArm<readonly MilestoneRow[]>(arm) };
   }
   const read = input.data;
   const residuals = resolveMember(read.residuals, { phase, whenNull: "absent" });
@@ -174,7 +160,6 @@ export function focusOverviewModel(input: FocusOverviewInput, phase: "loading" |
       milestones.kind === "populated"
         ? { kind: "populated", value: milestones.value.milestones.slice(0, OVERVIEW_MILESTONE_LIMIT).map(milestoneRow) }
         : sameArm(milestones),
-    milestoneProject: read.projectId ?? null,
   };
 }
 
@@ -246,7 +231,7 @@ export function focusModel(input: {
     | { state: "unavailable"; reason: string };
   /** The iteration that contains the bound workflow's plans, or `null`. */
   iteration: { iterationId: string; gateStep: IterationGateStep | null } | null;
-  /** The shared overview read behind the three project panels, when the host issues one. */
+  /** The shared overview read behind the repository panels, when the host issues one. */
   overview?: FocusOverviewInput;
   overviewPhase?: "loading" | "loaded";
   phase?: "loading" | "loaded";

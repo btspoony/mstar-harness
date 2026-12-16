@@ -20,10 +20,12 @@ const read = <T>(data: T) => ({ state: "read" as const, data });
 
 describe("the four absence arms are distinct answers", () => {
   test("not-applicable — the subject does not resolve", () => {
-    const arm = resolveMember({ state: "not-applicable", reason: "no project resolves for this read" }, {
+    const arm = resolveSubjectMember(read(null), {
       whenNull: "empty",
+      subjectResolves: false,
+      unresolvedReason: "no subject resolves for this read",
     });
-    expect(arm).toEqual({ kind: "not-applicable", reason: "no project resolves for this read" });
+    expect(arm).toEqual({ kind: "not-applicable", reason: "no subject resolves for this read" });
   });
 
   test("absent — the subject declares no such concept", () => {
@@ -56,11 +58,18 @@ describe("loading is a phase, not a subject state", () => {
     for (const member of [
       read(null),
       read(["x"]),
-      { state: "not-applicable" as const, reason: "no project" },
       { state: "unavailable" as const, reason: "failed" },
     ]) {
       expect(resolveMember(member, { phase: "loading", whenNull: "empty" }).kind).toBe("loading");
     }
+    expect(
+      resolveSubjectMember(read(null), {
+        phase: "loading",
+        whenNull: "empty",
+        subjectResolves: false,
+        unresolvedReason: "no subject",
+      }).kind,
+    ).toBe("loading");
   });
 
   test("loading borrows none of the four absence copy families", () => {
