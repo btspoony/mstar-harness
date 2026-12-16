@@ -55,7 +55,7 @@ A stack delivers an iteration as a chain of stacked PRs: every stacked layer PR'
 
 **顺序记忆**：`observe findings → fix locally early → wait until CI + review wave idle → push batch → wait new wave → repeat`。
 
-> **Engine check:** run `mstar iteration push-check [--ci-running] [--review-wave]` (engine `pushCadenceProbe`) to probe the push gate above. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts. `mstar iteration push-check` 只接收调用方布尔值，是补充探针，不代替上述跨 commit 观察。
+> **Engine check:** run `mstar iteration push-check [--ci-running] [--review-wave] [--pr <n>]` (engine `pushCadenceProbe`) to probe the push gate above. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts. `mstar iteration push-check --pr <n>` 扫描该 PR 各 commit 的 `mstar-inspector*` check-runs，任一未 completed 即拒绝；不带 `--pr` 时只接收调用方布尔值，是补充探针，不代替上述跨 commit 观察。
 History rewrite / force-with-lease / 改写后证据失效规则 SSOT → `mstar-branch-worktree`「History rewrite 与推送安全」节；本节只管 push 时序。
 
 ## Review paths and surfaces (HARD — one path, every attached surface settles)
