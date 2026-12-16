@@ -283,27 +283,34 @@ describe("role binding and request kinds", () => {
     }
   });
 
-  test("every direct-selected method qualifies core-first startup for direct units", () => {
-    const methods = [
-      "mstar-audit",
+  test("every direct-selected method follows its declared layer at startup", () => {
+    const lifecycleMethods = [
       "mstar-sdd",
       "mstar-conventions",
       "mstar-branch-worktree",
       "mstar-design-md",
       "mstar-design-system",
-      "mstar-verification",
       "mstar-use-cli",
       "mstar-artifacts",
       "mstar-review-qc",
+    ];
+    for (const skill of lifecycleMethods) {
+      const text = readFileSync(join(SKILLS_ROOT, skill, "SKILL.md"), "utf8");
+      expect(text).toContain("lead`/`standard` startup");
+      expect(text).toContain("`drt` § Direct protocol");
+    }
+    const domainMethods = [
+      "mstar-audit",
+      "mstar-verification",
       "mstar-e2e",
       "mstar-skill-authoring",
       "mstar-prose",
       "mstar-doc-corpus",
     ];
-    for (const skill of methods) {
+    for (const skill of domainMethods) {
       const text = readFileSync(join(SKILLS_ROOT, skill, "SKILL.md"), "utf8");
-      expect(text).toContain("lead`/`standard` startup");
-      expect(text).toContain("`drt` § Direct protocol");
+      expect(text).toContain("Lifecycle-independent (Layer 3 pure domain method)");
+      expect(text).not.toContain("lead`/`standard` startup");
     }
     // see skills/mstar-phase-gates/SKILL.md § 适用范围 — the gates are lead-only, so its
     // Load order names the lead/standard startup and never admits a direct unit.
