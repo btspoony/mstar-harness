@@ -15,7 +15,7 @@ This is the record template for one blind product review. It is a document only:
 | Applicable confirmed prototype revision | `<confirmed prototype revision>` or `N/A` with the reason the deliverable has no visual or behavioral prototype |
 | Evidence bundle reference | `<reference to the per-criterion evidence package: each locked criterion once, with goal item, definition, named evidence type, revision and actual evidence or explicit missing>` |
 | Blind presentation order | `<order in which the three inputs and materials were presented, without source, author or expected rating>` |
-| Record status | `<draft | complete>` |
+| Record status | `<draft \| complete>` |
 
 The blind input set is exactly three items: the confirmed Goal Contract and revision, the applicable confirmed prototype revision or `N/A`, and the evidence package. The record notes any contamination or exclusion so PM Acceptance can treat it as uncovered rather than a pass.
 
@@ -38,11 +38,11 @@ Freeze the observation before any rating. Report each dimension separately, with
 
 | Dimension | Frozen observation (goal item, criterion or prototype element and supporting evidence) | Rating | Limiting case and scope | Human rating on the exact same evidence |
 |---|---|---|---|---|
-| Requirement understanding | `<observed facts>` | `<0 | 1 | 2 | 3 | 4 | abstained | N/A>` | `<limiting case and scope>` | `human-rated` with `<reference>` or `none available` |
-| Prototype fidelity | `<observed facts>` | `<0 | 1 | 2 | 3 | 4 | abstained | N/A with reason>` | `<limiting case and scope>` | `human-rated` with `<reference>` or `none available` |
-| Behavior coverage | `<observed facts>` | `<0 | 1 | 2 | 3 | 4 | abstained | N/A>` | `<limiting case and scope>` | `human-rated` with `<reference>` or `none available` |
-| Goal attainment | `<observed facts>` | `<0 | 1 | 2 | 3 | 4 | abstained | N/A>` | `<limiting case and scope>` | `human-rated` with `<reference>` or `none available` |
-| Over-design | `<observed facts>` | `<0 | 1 | 2 | 3 | 4 | abstained | N/A>` | `<limiting case and scope>` | `human-rated` with `<reference>` or `none available` |
+| Requirement understanding | `<observed facts>` | `<0 \| 1 \| 2 \| 3 \| 4 \| abstained \| N/A>` | `<limiting case and scope>` | `human-rated` with `<reference>` or `none available` |
+| Prototype fidelity | `<observed facts>` | `<0 \| 1 \| 2 \| 3 \| 4 \| abstained \| N/A with reason>` | `<limiting case and scope>` | `human-rated` with `<reference>` or `none available` |
+| Behavior coverage | `<observed facts>` | `<0 \| 1 \| 2 \| 3 \| 4 \| abstained \| N/A>` | `<limiting case and scope>` | `human-rated` with `<reference>` or `none available` |
+| Goal attainment | `<observed facts>` | `<0 \| 1 \| 2 \| 3 \| 4 \| abstained \| N/A>` | `<limiting case and scope>` | `human-rated` with `<reference>` or `none available` |
+| Over-design | `<observed facts>` | `<0 \| 1 \| 2 \| 3 \| 4 \| abstained \| N/A>` | `<limiting case and scope>` | `human-rated` with `<reference>` or `none available` |
 
 A human rating requires the exact same evidence and a reference to that rating; it never satisfies a criterion whose named evidence is `missing`. Record missing criteria and the evidence type they owe separately in the record; each missing criterion stays unmet until its named evidence type exists. A criterion with no working evidence is not cured by any dimensional rating.
 
