@@ -105,7 +105,7 @@ This exception is limited to the registered owning skill and matching closure ta
 
 The shipped pack's static file and byte measurements establish closure size only. They do not prove model routing, model-visible bytes, token savings, or installed-host behavior. Token efficacy requires the separate same-configuration measurement contract in [skill evaluation measurement](../tooling/skill-eval-measurement.md).
 
-The task-pack direction and its rejected alternatives are recorded in [the zero-ceremony ADR](../../adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md). That decision remains proposed because the broader kernel migration and token gate are not complete.
+The task-pack direction and its rejected alternatives are recorded in [the zero-ceremony ADR](../../adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md). That decision is implemented; this spec describes the delivered task-pack loading contract.
 
 ## Invariants
 
