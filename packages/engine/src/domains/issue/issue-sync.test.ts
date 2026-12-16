@@ -32,8 +32,6 @@ import {
   withSyncWrite,
   writeCursor,
 } from "./issue-sync.js";
-import { planItem as planPushItem, recordResults, selectPushCandidates } from "./issue-sync/push.js";
-import { defaultLinearMapping } from "../../kernel/mstarc.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-issue-sync-test-"));
 const HOME = join(ROOT, "home");
@@ -94,12 +92,9 @@ async function openedStore(name: string): Promise<{ context: StoreContext; db: S
   await initializeCollaborationStore(location);
   activate(storeContext);
   const db = await connect(location.dbPath, "write", busyTimeoutMs(), { noCreate: true, keepJournalMode: true });
-  db.prepare(
-    "insert into projects(project_id, title, relative_path, registered_at, updated_at) values ('p-t', 'T', 'p-t/roadmap.md', 'now', 'now')",
-  ).run();
   const insertIssue = db.prepare(
-    "insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key, issue_ref)" +
-      " values (?, 'p-t', 'Issue', 'bug', 'high', 'impact', 'acceptance', 'now', 'now', ?, ?)",
+    "insert into issues(id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key, issue_ref)" +
+      " values (?, 'Issue', 'bug', 'high', 'impact', 'acceptance', 'now', 'now', ?, ?)",
   );
   for (const [index, id] of ["I-000301", "I-000302", "I-000303"].entries()) {
     insertIssue.run(id, `sync-issue-${id}`, `mstar:issue:00000000-0000-4000-8000-00000000030${String(index + 1)}`);
@@ -107,7 +102,8 @@ async function openedStore(name: string): Promise<{ context: StoreContext; db: S
   return { context: storeContext, db, close: () => db.close() };
 }
 
-const KEY = { bindingId: "linear:p-t", direction: "import" as const, localId: "I-000301" };
+const SYNC_BINDING = "linear:repository";
+const KEY = { direction: "import" as const, localId: "I-000301" };
 const PLAN = { ...KEY, externalId: "EXT-1", remoteUpdatedAt: "2026-10-31T00:00:00Z", operationId: "op-plan-1" };
 
 /** Run fn, return the SyncError code it throws (fail the test if it does not). */
@@ -134,7 +130,7 @@ function errorOf(fn: () => unknown): Error {
 function rowOf(db: StoreDb): { item_state: string; revision: number; updated_at: string } | undefined {
   return db
     .prepare("select item_state, revision, updated_at from issue_sync_state where binding_id=? and direction=? and local_id=?")
-    .get(KEY.bindingId, KEY.direction, KEY.localId) as { item_state: string; revision: number; updated_at: string } | undefined;
+    .get(SYNC_BINDING, KEY.direction, KEY.localId) as { item_state: string; revision: number; updated_at: string } | undefined;
 }
 
 function receiptCount(db: StoreDb): number {
@@ -356,28 +352,14 @@ describe("collaboration mirror binding", () => {
 
   test("a storage failure inside a result batch aborts it instead of committing an item's row", async () => {
     const { context: store, db, close } = await openedStore("batch-abort");
-    const push = {
-      bindingId: "linear:p-t",
-      identity: { repo: "acme/widgets", author: "Ada Lovelace <ada@example.test>" },
-      mapping: defaultLinearMapping(),
-    };
-    let runId = "";
     await withSyncWrite(store, (guarded) => {
-      runId = acquireRun(guarded, {
-        bindingId: push.bindingId,
-        direction: "push",
-        holderPid: 1,
-        holderHost: "fixture",
-        reason: "batch-abort fixture",
-      }).runId;
-      const context = { ...push, runId };
-      for (const candidate of selectPushCandidates(guarded, push.bindingId)) {
-        planPushItem(guarded, context, candidate);
-      }
+      planItem(guarded, PLAN);
+      planItem(guarded, { ...PLAN, localId: "I-000302", externalId: "EXT-2", operationId: "op-ba-plan-2" });
+      planItem(guarded, { ...PLAN, localId: "I-000303", externalId: "EXT-3", operationId: "op-ba-plan-3" });
     });
     const pending = (): Array<{ local_id: string; item_state: string }> =>
       db
-        .prepare("select local_id, item_state from issue_sync_state where direction = 'push' order by local_id")
+        .prepare("select local_id, item_state from issue_sync_state where direction = 'import' order by local_id")
         .all() as Array<{ local_id: string; item_state: string }>;
     expect(pending()).toEqual([
       { local_id: "I-000301", item_state: "pending" },
@@ -385,15 +367,16 @@ describe("collaboration mirror binding", () => {
       { local_id: "I-000303", item_state: "pending" },
     ]);
     expect(receiptCount(db)).toBe(3);
+    expect(
+      (db.prepare("select revision from collaboration_meta where id = 1").get() as { revision: number }).revision,
+    ).toBe(1);
 
-    const context = { ...push, runId };
     await expect(
-      withSyncWrite(store, (guarded) =>
-        recordResults(failingReceipts(guarded), context, [
-          { localId: "I-000301", outcome: "confirmed", externalId: "LIN-1" },
-          { localId: "I-000302", outcome: "confirmed", externalId: "LIN-2" },
-        ]),
-      ),
+      withSyncWrite(store, (guarded) => {
+        const failing = failingReceipts(guarded);
+        markApplied(failing, { ...KEY, operationId: "op-ba-apply-1" });
+        markApplied(failing, { ...KEY, localId: "I-000302", operationId: "op-ba-apply-2" });
+      }),
     ).rejects.toThrow(/simulated crash/);
     expect(pending()).toEqual([
       { local_id: "I-000301", item_state: "pending" },
@@ -532,7 +515,7 @@ describe("replanItem (applied -> pending)", () => {
     // "…:00.500Z" < "…:00Z" lexicographically.
     const row = rowOf(db) as { revision: number };
     db.prepare("update issue_sync_state set last_remote_updated_at = '2026-11-01T00:00:00Z' where binding_id=? and direction=? and local_id=?")
-      .run(KEY.bindingId, KEY.direction, KEY.localId);
+      .run(SYNC_BINDING, KEY.direction, KEY.localId);
     expect(replanItem(db, { ...KEY, remoteUpdatedAt: "2026-11-01T00:00:00.500Z", operationId: "op-frac" }).itemState)
       .toBe("pending");
     expect(row.revision).toBe(2);
@@ -611,14 +594,13 @@ describe("sync revision guard", () => {
 describe("sync input validation", () => {
   test("blank keys, unknown direction and blank payload are sync.invalid-input", async () => {
     const { db, close } = await openedStore("invalid-input");
-    expect(codeOf(() => planItem(db, { ...PLAN, bindingId: " " }))).toBe("sync.invalid-input");
     expect(codeOf(() => planItem(db, { ...PLAN, direction: "sideways" as never }))).toBe("sync.invalid-input");
     expect(codeOf(() => planItem(db, { ...PLAN, localId: "" }))).toBe("sync.invalid-input");
     expect(codeOf(() => planItem(db, { ...PLAN, operationId: " " }))).toBe("sync.invalid-input");
     expect(codeOf(() => planItem(db, { ...PLAN, externalId: " " }))).toBe("sync.invalid-input");
     expect(codeOf(() => markFailed(db, { ...KEY, operationId: "op-e", error: "" }))).toBe("sync.invalid-input");
     expect(codeOf(() => markSkipped(db, { ...KEY, operationId: "op-s", reason: "" }))).toBe("sync.invalid-input");
-    expect(codeOf(() => writeCursor(db, { bindingId: "linear:p-t", direction: "import", cursor: " ", operationId: "op-c" })))
+    expect(codeOf(() => writeCursor(db, { direction: "import", cursor: " ", operationId: "op-c" })))
       .toBe("sync.invalid-input");
     close();
   });
@@ -665,6 +647,10 @@ describe("ledger read path (task 3)", () => {
     planItem(db, { ...PLAN, localId: third.localId, externalId: "EXT-3", operationId: "op-sum-s" });
     markSkipped(db, { ...third, operationId: "op-sum-x", reason: "gone" });
     writeCursor(db, { ...KEY, cursor: "cur-9", operationId: "op-sum-cur" });
+    db.prepare(
+      "insert into issue_sync_state(binding_id, direction, local_id, external_id, item_state, last_remote_updated_at, pending_target, last_error, last_skip_reason, revision, updated_at)" +
+        " values ('linear:other', 'import', 'I-000303', 'EXT-other', 'pending', null, null, null, null, 1, 'now')",
+    ).run();
 
     const summary = readLedgerSummary(db, KEY);
     expect(summary.counts).toEqual({ unbound: 0, pending: 0, applied: 1, failed: 1, skipped: 1 });
@@ -677,10 +663,6 @@ describe("ledger read path (task 3)", () => {
     const failed = readItem(db, second);
     expect(failed?.lastError).toBe("boom last");
     expect(failed?.lastSkipReason).toBeNull();
-    // Unrelated bindings contribute nothing.
-    expect(readLedgerSummary(db, { bindingId: "linear:other", direction: "import" }).counts).toEqual({
-      unbound: 0, pending: 0, applied: 0, failed: 0, skipped: 0,
-    });
     close();
   });
 
@@ -696,7 +678,7 @@ describe("ledger read path (task 3)", () => {
 
   test("a store holding both directions summarises each one separately", async () => {
     const { db, close } = await openedStore("ledger-directions");
-    const push = { bindingId: KEY.bindingId, direction: "push" as const, localId: KEY.localId };
+    const push = { direction: "push" as const, localId: KEY.localId };
     planItem(db, { ...PLAN, operationId: "op-dir-imp-p" });
     markApplied(db, { ...KEY, operationId: "op-dir-imp-a" });
     writeCursor(db, { ...KEY, cursor: "cur-import", operationId: "op-dir-imp-c" });
@@ -709,7 +691,7 @@ describe("ledger read path (task 3)", () => {
     expect(imported.lastCursor).toBe("cur-import");
     expect(imported.lastError).toBeNull();
 
-    const pushed = readLedgerSummary(db, { bindingId: KEY.bindingId, direction: "push" });
+    const pushed = readLedgerSummary(db, { direction: "push" });
     expect(pushed.counts).toEqual({ unbound: 0, pending: 0, applied: 0, failed: 1, skipped: 0 });
     expect(pushed.lastCursor).toBe("cur-push");
     expect(pushed.lastError).toBe("push failed");
@@ -793,7 +775,7 @@ describe("recordRefusal records the error and moves nothing", () => {
     expect(after.revision).toBe(before.revision + 1);
     const stillPending = db
       .prepare("select local_id from issue_sync_state where binding_id = ? and direction = 'import' and item_state = 'pending' and external_id is null")
-      .all(KEY.bindingId) as Array<{ local_id: string }>;
+      .all(SYNC_BINDING) as Array<{ local_id: string }>;
     expect(stillPending).toEqual([{ local_id: KEY.localId }]);
     close();
   });
@@ -809,7 +791,7 @@ describe("recordRefusal records the error and moves nothing", () => {
 });
 
 describe("the run lease serialises one direction, with an explicit takeover", () => {
-  const RUN = { bindingId: "linear:p-t", direction: "push" as const, holderPid: 4242, holderHost: "builder-1" };
+  const RUN = { direction: "push" as const, holderPid: 4242, holderHost: "builder-1" };
 
   test("a second acquisition is refused naming the holder, its start time and both exits", async () => {
     const { db, close } = await openedStore("run-held");
@@ -822,8 +804,9 @@ describe("the run lease serialises one direction, with an explicit takeover", ()
     expect(error.message).toContain('"builder-1"');
     // Both exits are named, and both are executable: wait, or take it over.
     expect(error.message).toContain("--take-run");
-    expect(error.message).toContain("mstar issue-sync pending --project <project-id>");
-    expect(error.message).toContain("mstar issue-sync apply --project <project-id> --results <file|-> --take-run");
+    expect(error.message).toContain("mstar issue-sync pending");
+    expect(error.message).toContain("mstar issue-sync apply --results <file|-> --take-run");
+    expect(error.message).toContain("mstar store collaboration bind");
     // Nothing was replaced: the first holder still owns the direction.
     expect(readRun(db, RUN)).toEqual(held);
     close();
@@ -849,7 +832,7 @@ describe("the run lease serialises one direction, with an explicit takeover", ()
     // the cycle the dead holder opened.
     expect(taken.startedAt).toBe(dead.startedAt);
     // REPLACED, never coexisting: one row, and it is the taker's.
-    const rows = db.prepare("select run_id from sync_runs where binding_id = ? and direction = ?").all(RUN.bindingId, RUN.direction) as Array<{ run_id: string }>;
+    const rows = db.prepare("select run_id from sync_runs where binding_id = ? and direction = ?").all(SYNC_BINDING, RUN.direction) as Array<{ run_id: string }>;
     expect(rows).toEqual([{ run_id: taken.runId }]);
     expect(readRun(db, RUN)).toEqual(taken);
     close();
@@ -871,11 +854,10 @@ describe("the run lease serialises one direction, with an explicit takeover", ()
     close();
   });
 
-  test("the lease is per binding and per direction", async () => {
+  test("the lease is per direction on the singleton repository binding", async () => {
     const { db, close } = await openedStore("run-scope");
-    acquireRun(db, { ...RUN, reason: "issue-sync pending" });
-    // Another binding, and the import direction of the same binding, are free.
-    expect(acquireRun(db, { ...RUN, bindingId: "linear:p-other", reason: "issue-sync pending" }).bindingId).toBe("linear:p-other");
+    const held = acquireRun(db, { ...RUN, reason: "issue-sync pending" });
+    expect(held.bindingId).toBe(SYNC_BINDING);
     expect(acquireRun(db, { ...RUN, direction: "import", reason: "issue-sync import" }).direction).toBe("import");
     close();
   });

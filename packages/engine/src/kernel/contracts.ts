@@ -2508,18 +2508,6 @@ export const SWITCHED_NOT_PRESENTED_SQL =
 
 export const PROJECT_REFERENCES_DIR = "references";
 export const PROJECT_REGISTER_FILE = "residuals.json";
-export const _DEFAULT_PROJECT = "_default";
-
-export type ProjectRegisterEntry = ResidualEntry & {
-  source_plan: string;
-  registered_at: string;
-  lifecycle_id?: string;
-};
-
-export type ProjectRegisterDoc = {
-  entries?: Record<string, ProjectRegisterEntry[]>;
-  [key: string]: unknown;
-};
 
 /** Validate a legacy project register document (`projects/<id>/residuals.json`). */
 export function validateProjectRegister(doc: unknown): GateResult {
@@ -2536,7 +2524,7 @@ export function validateProjectRegister(doc: unknown): GateResult {
   } else if (!isPlainObject(doc.entries)) {
     violations.push(contractViolation("high", "project.register.invalid-entries", "entries must be an object keyed by plan id"));
   } else {
-    for (const [key, entries] of Object.entries(doc.entries)) {
+    for (const [key, entries] of Object.entries(doc.entries as Record<string, unknown>)) {
       if (key.trim() === "") {
         violations.push(contractViolation("medium", "project.register.invalid-key", "entries keys must be non-empty plan ids"));
       }
@@ -2550,7 +2538,7 @@ export function validateProjectRegister(doc: unknown): GateResult {
         );
         continue;
       }
-      for (const entry of entries) {
+      for (const entry of entries as unknown[]) {
         violations.push(...validateResidual(entry).violations);
         if (!isPlainObject(entry)) continue;
 
@@ -2628,13 +2616,13 @@ export class FindingsEvidenceError extends Error {
   }
 }
 
+export const REPOSITORY_BINDING_ID = "linear:repository";
+
 export type BindingErrorCode =
-  | "linear.project-unregistered"
   | "linear.rebind-refused"
   | "linear.binding-invalid"
   | "linear.binding-absent"
   | "linear.revision-conflict"
-  | "linear.binding-conflict"
   | "store.operation-conflict"
   | "store.not-active"
   | "store.corrupt";
@@ -2649,9 +2637,8 @@ export class BindingError extends Error {
   }
 }
 
-export type ProjectBinding = {
-  projectId: string;
-  provider: string;
+export type RepositoryBinding = {
+  provider: "linear";
   workspace: string;
   team: string;
   remoteProject: string;
@@ -2659,76 +2646,26 @@ export type ProjectBinding = {
   updatedAt: string;
 };
 
-export type ProjectBindingTarget = {
-  provider: string;
+export type RepositoryBindingTarget = {
+  provider: "linear";
   workspace: string;
   team: string;
   remoteProject: string;
 };
 
-export type ProjectBindingMutation = { operationId: string; expectedStoreRevision?: number };
+export type RepositoryBindingMutation = { operationId: string; expectedStoreRevision?: number };
 
-export type ProjectBindingRead =
-  | { kind: "bound"; binding: ProjectBinding }
+export type RepositoryBindingRead =
+  | { kind: "bound"; binding: RepositoryBinding }
   | { kind: "absent"; code: "linear.binding-absent"; message: string };
 
-export type ProjectBindingReceipt = {
-  projectId: string;
-  provider: string;
+export type RepositoryBindingReceipt = {
+  provider: "linear";
   remoteProject: string;
   revision: number;
   changed: boolean;
   storeRevision: number;
 };
-
-export type ProjectIdentityLifecycle = "active" | "archived" | "superseded";
-
-export type ProjectIdentity = {
-  projectId: string;
-  title: string;
-  description: string | null;
-  relativePath: string | null;
-  lifecycle: ProjectIdentityLifecycle;
-  revision: number;
-  registeredAt: string | null;
-  updatedAt: string | null;
-  sourceHash: string | null;
-};
-
-export type ProjectRegisterInput = {
-  projectId: string;
-  title: string;
-  description?: string | null;
-  relativePath?: string;
-};
-
-export type ProjectPatch = {
-  title?: string;
-  description?: string | null;
-  lifecycle?: ProjectIdentityLifecycle;
-};
-
-export type ProjectMutation = { operationId: string; expectedStoreRevision?: number };
-export type ProjectReceipt = { projectId: string; revision: number; changed: boolean; storeRevision: number };
-
-export type ProjectErrorCode =
-  | "project.invalid-input"
-  | "project.conflict"
-  | "project.not-found"
-  | "project.revision-conflict"
-  | "store.not-active"
-  | "store.corrupt"
-  | "store.operation-conflict";
-
-export class ProjectError extends Error {
-  readonly code: ProjectErrorCode;
-
-  constructor(code: ProjectErrorCode, message: string) {
-    super(`[${code}] ${message}`);
-    this.name = "ProjectError";
-    this.code = code;
-  }
-}
 
 export type ProjectMilestoneStatus = "planned" | "active" | "delivered" | "dropped";
 
