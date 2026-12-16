@@ -72,8 +72,6 @@
   {"file":"docs/knowledge/architecture-patterns/project-scoped-research-corpus.md","line":24,"claim":"v3.1.0","category":"resolved-patch"},
   {"file":"docs/knowledge/best-practices/host-tool-call-revision-idempotency.md","line":36,"claim":"18.3.0","category":"resolved-patch"},
   {"file":"docs/knowledge/best-practices/host-tool-call-revision-idempotency.md","line":89,"claim":"18.x","category":"cohort"},
-  {"file":"docs/knowledge/conventions/dsh-plugin-authoring.md","line":25,"claim":"~4.2.1","category":"range"},
-  {"file":"docs/knowledge/conventions/dsh-plugin-authoring.md","line":27,"claim":"^0.3.0-rc.3","category":"range"},
   {"file":"docs/knowledge/conventions/skill-thinning-sink-convention.md","line":30,"claim":"v3.0.0","category":"resolved-patch"},
   {"file":"docs/knowledge/README.md","line":15,"claim":"bun <1.4","category":"toolchain-floor"},
   {"file":"docs/knowledge/README.md","line":27,"claim":"v3.1.0","category":"resolved-patch"},
