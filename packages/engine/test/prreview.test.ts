@@ -909,6 +909,20 @@ describe("validatePrReviewReport — comments tri-state (failed ≠ n/a-no-pr)",
     expect(gate.ok).toBe(false);
     expect(codes(gate)).toContain("prreview.report.invalid-comments");
   });
+
+  test("n/a-not-authorized pairs with review_url n/a as a distinct local-report state", () => {
+    const local = report("")
+      .replace("comments: posted", "comments: n/a-not-authorized")
+      .replace("review_url: https://github.com/example/repo/pull/134#pullrequestreview-1", "review_url: n/a");
+    expect(validatePrReviewReport(local).ok).toBe(true);
+
+    const wrongUrl = report("")
+      .replace("comments: posted", "comments: n/a-not-authorized")
+      .replace("review_url: https://github.com/example/repo/pull/134#pullrequestreview-1", "review_url: failed: gh: error");
+    const gate = validatePrReviewReport(wrongUrl);
+    expect(gate.ok).toBe(false);
+    expect(codes(gate)).toContain("prreview.report.failed-comments-collapsed");
+  });
 });
 
 describe("validatePrReviewReport — structure checks", () => {

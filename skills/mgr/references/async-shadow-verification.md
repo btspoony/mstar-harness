@@ -14,9 +14,13 @@ Load `orche/references/channel.md` for launch, send, read, timeout/retry, patrol
 - **Evidence and digest.** Maintain `.mstar/evidence/<workflow-id>/manifest.json` with append-only CP `attempts[]`, fresh `base/<attempt>/` and `cp-<k>/<attempt>/` paths keyed by immutable `cp_sha` + `attempt_id`, `steering/<memo-id>.md` and `digest.md`. A changed-head fix opens a new attempt and retains the failing pair separately. Build the four-input blind packet and keep the Owner digest pre-materialized for on-demand reading.
 - **Steering and escalation.** Send a bounded Steering Memo to `pm` over the channel only on confirmed `impl-drift` or baseline regression, binding the original `cp_sha`, `attempt_id`, Base↔CP artifact pointers and verdict pointer; on `goal-or-assumption-break` send a pause request and Owner Escalation Card; on `evidence-missing` request a bounded Collector recapture as a fresh attempt. Never edit code or branches to address drift.
 
-## Read-only patrol
+## Read-only patrol and triggers
 
-Use the channel contract's patrol rules: host-native non-blocking timer/schedule or bounded wait, never a shell sleep loop; back off when quiet; cancel timers at workflow terminal or handoff. Patrol reads only, sends no nudges to a healthy running `pm`, and acts only on an explicit event or anomaly.
+Use the channel contract's patrol rules: host-native non-blocking timer/schedule or bounded wait, never a shell sleep loop; back off when quiet; cancel timers at workflow terminal or handoff. Patrol reads only and sends no nudges to a healthy running `pm`. Inspect the target branch's new immutable `base_sha` / `cp_sha`, `.mstar/evidence/<workflow-id>/manifest.json` and Collector/Verifier status; act only on an explicit event or anomaly:
+
+- A new immutable `base_sha` or `cp_sha` silently launches sidecar Collector capture at detached validation worktrees (never asking `pm` to relay).
+- Collector/Verifier completion silently refreshes `digest.md` on `on-track`; `impl-drift` / `goal-or-assumption-break` sends the Steering Memo / Owner Escalation Card per `mstar-verification/references/shared/async-sidecar.md`.
+- `pm`, Collector or Verifier abnormal exit, `blocked`, error or stalled without progress gets a read-only inspection first (never blind resend), then an Owner report or a bounded recovery.
 
 ## Boundaries
 

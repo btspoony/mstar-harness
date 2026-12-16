@@ -14,7 +14,7 @@
 
 Direct sub-kinds: **`direct · read-only`** writes no tracked file or state row and returns a report; **`direct · writable`** writes only inside scope, publishes ACs before editing and ends with `AC | Evidence | Result`; **`direct · verification`** runs only authorized environment checks and returns their evidence; **`direct · coordination`** resolves one channel, launches/observes/steers/relays without tracked writes or lifecycle rows, has one seat, no View, and returns a coordination report.
 
-A direct entry dispatches no second seat and never claims Done. An AC without evidence fails. Delivery lifecycle, merge authorization, Done or independent multi-seat delivery review stops the unit: `pm` owns one plan/hotfix; `pm-iteration` owns iteration work; persistent non-delivery orchestration belongs to `mgr`.
+A direct leaf entry (`read-only` / `writable` / `verification`) executes one bounded unit in its session and dispatches no second seat. `orche` (`direct · coordination`) launches external sessions over the channel only as its Layer 0 matrix row permits — a lead or a lightweight read-only fan-out of at most three `drt` seats — and never performs nested orchestration. No direct entry claims Done. An AC without evidence fails. Delivery lifecycle, merge authorization, Done or independent multi-seat delivery review stops a leaf unit: `pm` owns one plan/hotfix; `pm-iteration` owns iteration work; persistent non-delivery orchestration belongs to `mgr`.
 
 ## Entry contract fields
 

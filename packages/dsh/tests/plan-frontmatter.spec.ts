@@ -16,7 +16,7 @@ describe('planFrontMatter fixture', () => {
 
   test('a visual fixture emits the confirmed prototype baseline it owes', () => {
     const plan = planFrontMatter('visual-plan', '# Plan\n', {
-      verification_surface: 'behavioral',
+      verification_surface: 'visual',
       verification_confirmation: 'owner-confirmed',
     })
     expect(plan).toContain('prototype_revision: p1')

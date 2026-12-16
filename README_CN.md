@@ -119,7 +119,7 @@ Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支�
 | 命令 | 何时 |
 |------|------|
 | `/amazing-audit [keywords]` | 只读优先级发现报告；按类别聚焦（`bug`、`security`、`perf`、`tech-debt`、…）或 `prompt` / `harness` 目标模型审计。 |
-| `/amazing-pr-review [pr\|branch] [quick\|default\|deep]` | 合并前审查，给出唯一结论：`ship it`、`needs fixes`、`blocked`，或派生 `incomplete`。 |
+| `/amazing-pr-review [pr\|branch] [quick\|default\|deep]` | 单席位合并前审查，给出唯一结论：`ship it`、`needs fixes`、`blocked`，或派生 `incomplete`；独立多席位审查与发帖归 Owner 授权的 lead 轮次。 |
 | `/amazing-test-audit [scope] [quick\|deep] [campaign]` | 对测试面做只读审计 → 产出删除、修复、合并或迁移测试的计划。 |
 | `/amazing-wish [product\|goal] [constraints]` | 把产品愿望重写为 10 倍/100 倍愿望与最便宜的可否证实验，并给出可复用提示词 —— 不做实现。 |
 | `/amazing-e2e-check [environment] [scenarios]` | 在独立 `external-e2e` workflow 中运行明确要求的浏览器、真机或安装部署场景。 |
@@ -127,7 +127,7 @@ Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支�
 | `/codebase-arch-governance [path\|subsystem] [dry-run] [rounds N]` | 以闭环批次收敛代码库：每批只做复杂度最低的一项改动，迁移全部调用方，删除被替代路径。 |
 | `/codebase-skills-improve [path\|subsystem] [dry-run]` | 审计并压缩 agent 可见文本，把每条要求提升到最强载体。 |
 
-两条边界：`/amazing-pr-review` 在给出 PR 编号时将发现作为 GitHub comment review 发布（从不 approve、request changes 或 merge）；`/amazing-e2e-check` 只在明确请求时运行，真实环境步骤需明确授权。参数与归属 skill 见 [`docs/commands.md`](docs/commands.md)。`mstar-feedback` 按请求导出一个任务的脱敏反馈报告；见 [`docs/runtime-reference.md`](docs/runtime-reference.md#roles-and-skills)。
+两条边界：直接 `/amazing-pr-review` 入口从不发帖，lead 审查轮次仅在 Owner 明确授权对该 PR 发布时才发 GitHub `COMMENT` review（从不 approve、request changes 或 merge）；`/amazing-e2e-check` 只在明确请求时运行，真实环境步骤需明确授权。参数与归属 skill 见 [`docs/commands.md`](docs/commands.md)。`mstar-feedback` 按请求导出一个任务的脱敏反馈报告；见 [`docs/runtime-reference.md`](docs/runtime-reference.md#roles-and-skills)。
 
 ## 工作流
 

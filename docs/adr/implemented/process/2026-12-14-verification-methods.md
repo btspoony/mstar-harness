@@ -19,7 +19,7 @@ Before this decision, a producer found browser capture advice inside a phase gat
 | Work | Accountable actor | Limit |
 |---|---|---|
 | Local implementation evidence | The assigned `frontend-dev` for UI, or `fullstack-dev` / `fullstack-dev-2` for assigned behavior | Use the checks the task owes. PM names one producer per scenario. |
-| Final local `visual-e2e` task | The existing implementation seat named by PM, normally `frontend-dev` | Only confirmed scenarios on the accepted source head. `unit-lint` and `N/A` add no capture; publication remains a delivery step. |
+| Final local visual capture task (`visual` + `final`) | The existing implementation seat named by PM, normally `frontend-dev` | Only confirmed scenarios on the accepted source head. `behavioral` and `none` add no capture; non-final visual cadences use their own checkpoint or sidecar evidence contract; publication remains a delivery step. |
 | Separately requested browser, device, provider, account, installed artifact or deployed environment | `ops-engineer` through `mstar-e2e` | Only the authorized target, scenarios and side effects. A missing local observation never authorizes this route. |
 | Product judgment | `verifier` | Read supplied observations only; no product execution, captures, edits, delegation, QC or sign-off. |
 | Acceptance and recovery | `project-manager` | Check each criterion and route evidence gaps, failures and design conflicts to their owners. |

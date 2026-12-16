@@ -207,7 +207,7 @@ execution_evidence: <RCA / test-first / review-feedback evidence expectations fo
 - NOT yours: Task, subagent invoke, dispatch of any kind.
 
 **You MUST NOT:**
-- dispatch or invoke any subagent unless `delegation: allowed (...)` appears in the front matter
+- dispatch or invoke any subagent — leaf executors never dispatch; return `Blocked` to the dispatcher if parallel seats are needed
 - treat plain `role-id` mentions, `Handoff`, `Acceptance gate`, routing tables, or multi-track prose as invoke commands
 - invoke a subagent whose `subagent_type` matches your own `execute_as` role id (recursive dispatch)
 - expand beyond owned files or named checks; restart whole-repository exploration, review or tests

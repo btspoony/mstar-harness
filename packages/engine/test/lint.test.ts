@@ -1565,18 +1565,27 @@ Check result: exit 0; the changed rule and referenced boundary are present.
 
   test("a visual plan still validates every scenario block", () => {
     const incomplete = scenarioBlock.split("\n").filter((line) => !line.startsWith("Contract result:")).join("\n");
-    const result = assertSddTddTriple(incomplete, { contractRevision: "r1", prototypeRevision: "p1", prototypeConfirmed: true, verificationSurface: "visual" });
+    const result = assertSddTddTriple(incomplete, { contractRevision: "r1", prototypeRevision: "p1", prototypeConfirmed: true, verificationSurface: "visual", verificationCadence: "final" });
     expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.scenario-contract-result"]);
   });
 
-  test("planEvidenceBaselines carries the declared verification surface", () => {
+  test.each(["sync-checkpoint", "async-sidecar"])("a visual + %s plan scopes final scenario records away", (verificationCadence) => {
+    const prose = "## Task 1 report\nScenario: first paint looked right.\n";
+    expect(
+      assertSddTddTriple(prose, { contractRevision: "r1", prototypeRevision: "p1", prototypeConfirmed: true, verificationSurface: "visual", verificationCadence }),
+    ).toEqual({ ok: true, violations: [] });
+  });
+
+  test("planEvidenceBaselines carries the declared verification surface and cadence", () => {
     const plan = planFrontMatter("20991231-example-plan", "# Plan\n", {
       verification_surface: "behavioral",
       verification_confirmation: "owner-confirmed",
+      verification_cadence: "async-sidecar",
       prototype_revision: "p1",
       prototype_confirmation: "owner-confirmed",
     });
     expect(planEvidenceBaselines(plan)?.verificationSurface).toBe("behavioral");
+    expect(planEvidenceBaselines(plan)?.verificationCadence).toBe("async-sidecar");
   });
 
   test("`missing` is not a named baseline in any of the three baseline fields", () => {
@@ -2860,6 +2869,83 @@ The frontmatter reader stays the admission seam.
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.prototype.nonvisual"]);
     expect(result.violations[0]!.message).toContain("AC-1");
     expect(result.violations[0]!.fix).toContain("N/A");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// planQualityBar — orthogonal verification cadence sections
+// see skills/mstar-phase-gates/references/verification.md
+// ---------------------------------------------------------------------------
+
+describe("planQualityBar verification cadence", () => {
+  const ASYNC_SECTION = [
+    "## Async Verification",
+    "",
+    "- base_sha: base-sha-1",
+    "- bootstrap: bun run build",
+    "- probe: bun test",
+    "- scenarios: S1",
+    "- redaction: none",
+  ].join("\n");
+
+  function cadencePlan(surface: string, cadence: string, body: string, extra: Record<string, string> = {}): string {
+    return planFrontMatter("20991231-cadence-plan", body, {
+      verification_surface: surface,
+      verification_confirmation: "owner-confirmed",
+      verification_cadence: cadence,
+      ...extra,
+    });
+  }
+
+  test("sync-checkpoint requires ## Verification Checkpoints", () => {
+    const result = planQualityBar(cadencePlan("behavioral", "sync-checkpoint", "# Plan\n"));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.verification.section"]);
+    expect(result.violations[0]!.message).toContain("## Verification Checkpoints");
+  });
+
+  test("sync-checkpoint with a filled ## Verification Checkpoints admits", () => {
+    const result = planQualityBar(cadencePlan("behavioral", "sync-checkpoint", "## Verification Checkpoints\n\n- CP1: slice boundary and probe.\n"));
+    expect(result.violations).toEqual([]);
+  });
+
+  test("async-sidecar requires ## Async Verification and its five fields", () => {
+    const missing = planQualityBar(cadencePlan("behavioral", "async-sidecar", "# Plan\n"));
+    expect(missing.violations.map((v) => v.code)).toEqual(["lint.plan.verification.section"]);
+
+    const incomplete = planQualityBar(cadencePlan("behavioral", "async-sidecar", ASYNC_SECTION.replace("- redaction: none", "")));
+    expect(incomplete.violations.map((v) => v.code)).toEqual(["lint.plan.verification.field"]);
+    expect(incomplete.violations[0]!.message).toContain("redaction");
+  });
+
+  test("async-sidecar with all five fields admits", () => {
+    const result = planQualityBar(cadencePlan("behavioral", "async-sidecar", ASYNC_SECTION));
+    expect(result.violations).toEqual([]);
+  });
+
+  test("behavioral can pair with async-sidecar without a prototype baseline", () => {
+    const plan = cadencePlan("behavioral", "async-sidecar", ASYNC_SECTION);
+    expect(plan).not.toContain("prototype_revision");
+    expect(planQualityBar(plan).violations).toEqual([]);
+  });
+
+  test.each([
+    ["sync-checkpoint", "## Verification Checkpoints\n\n- CP1: slice boundary and probe.\n"],
+    ["async-sidecar", ASYNC_SECTION],
+  ])("visual can pair with %s when its prototype baseline is confirmed", (cadence, body) => {
+    const result = planQualityBar(cadencePlan("visual", cadence, body));
+    expect(result.violations).toEqual([]);
+  });
+
+  test("none with a non-final cadence refuses as an invalid combination", () => {
+    const result = planQualityBar(planFrontMatter("20991231-cadence-plan", "# Plan\n", { verification_cadence: "async-sidecar" }));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.frontmatter.invalid"]);
+    expect(result.violations[0]!.message).toContain("none permits only verification_cadence: final");
+  });
+
+  test("a development plan declaring external-e2e refuses", () => {
+    const result = planQualityBar(cadencePlan("visual", "external-e2e", "# Plan\n"));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.frontmatter.invalid"]);
+    expect(result.violations[0]!.message).toContain("external-e2e");
   });
 });
 

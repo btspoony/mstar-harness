@@ -29,7 +29,7 @@ Morning Star brings a delivery process to the AI coding tools you already use �
 **Why use it**
 
 - **From request to pull request** — describe the work once; the PM keeps the plan, brings in the right specialists, and drives everything to a pull request. If work stops partway, the plan records where it left off so the work can resume later.
-- **Specialists instead of one long prompt** — a PM orchestrates; separate roles own requirements, architecture, implementation, QC, acceptance, audits, and ops, each with a narrow brief.
+- **Four orthogonal identities instead of one long prompt** — `orche` coordinates across sessions, `mgr` runs persistent non-delivery multi-seat work, `pm` owns delivery, and `drt` completes one bounded unit; pure domain methods load on demand. Separate roles own requirements, architecture, implementation, QC, acceptance, audits, and ops, each with a narrow brief.
 - **A trail you can audit** — plans, findings, review reports, and decisions are recorded under the harness directory in your repo, not just in the chat.
 
 ![Morning Star Harness inside dsh: the PM writes the plan, the executor implements on a feature branch, three independent QC seats review it, PM Acceptance maps every criterion to evidence, and the Morning Star Workflow sidebar panel lists open items and issue flow](packages/dsh/docs/preview.svg)
@@ -118,7 +118,7 @@ An iteration ends only after Workflow Close Out. `orche` provides top-level cros
 | Command | When |
 |---------|------|
 | `/amazing-audit [keywords]` | Read-only prioritized findings report; narrow by category focus (`bug`, `security`, `perf`, `tech-debt`, …) or `prompt` / `harness` model-fit audit. |
-| `/amazing-pr-review [pr\|branch] [quick\|default\|deep]` | Pre-merge review ending in one verdict: `ship it`, `needs fixes`, `blocked`, or the derived `incomplete`. |
+| `/amazing-pr-review [pr\|branch] [quick\|default\|deep]` | Single-seat pre-merge review ending in one verdict: `ship it`, `needs fixes`, `blocked`, or the derived `incomplete`; independent multi-seat review and posting belong to an Owner-authorized lead round. |
 | `/amazing-test-audit [scope] [quick\|deep] [campaign]` | Read-only audit of the test surface → plans to delete, repair, consolidate or relocate tests. |
 | `/amazing-wish [product\|goal] [constraints]` | Rewrites one product desire as a deliberately delusional 10×/100× wish with the cheapest killing experiment plus a reusable prompt — no implementation. |
 | `/amazing-e2e-check [environment] [scenarios]` | Runs explicitly requested browser, device or installed-deployment scenarios in a separate `external-e2e` workflow. |
@@ -126,7 +126,7 @@ An iteration ends only after Workflow Close Out. `orche` provides top-level cros
 | `/codebase-arch-governance [path\|subsystem] [dry-run] [rounds N]` | Converges the codebase in closed verified batches: one lowest-complexity move, every caller migrated, replaced path deleted. |
 | `/codebase-skills-improve [path\|subsystem] [dry-run]` | Audits and compresses agent-facing text, lifting each requirement to its strongest carrier. |
 
-Two boundaries: `/amazing-pr-review` posts findings as a GitHub comment review when given a PR number (never approve, request changes or merge); `/amazing-e2e-check` runs only on explicit request with explicit authorization for real-environment steps. Arguments and owning skills: [`docs/commands.md`](docs/commands.md). `mstar-feedback` exports one task's sanitized feedback report on request; see [`docs/runtime-reference.md`](docs/runtime-reference.md#roles-and-skills).
+Two boundaries: the direct `/amazing-pr-review` entry never posts, and a lead review round posts a GitHub `COMMENT` review only when the Owner explicitly authorized publishing on that PR (never approve, request changes or merge); `/amazing-e2e-check` runs only on explicit request with explicit authorization for real-environment steps. Arguments and owning skills: [`docs/commands.md`](docs/commands.md). `mstar-feedback` exports one task's sanitized feedback report on request; see [`docs/runtime-reference.md`](docs/runtime-reference.md#roles-and-skills).
 
 ## Workflow
 

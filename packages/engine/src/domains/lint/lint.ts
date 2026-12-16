@@ -1114,15 +1114,16 @@ function maskHtmlComments(lines: readonly string[]): string[] {
  * Prototype revision, Contract result and Prototype result per block, the two results from the exact enum,
  * and an absent artifact stated as two `missing` results rather than a stale match.
  * With the plan's `baselines`, a named revision other than the declared one is stale evidence, and a declared
- * prototype baseline the owner has not confirmed refuses the record instead of certifying it. Only a `visual`
- * surface plan owes these records: a nonvisual plan may carry a prototype design baseline without ever capturing, so its
- * report's incidental Scenario prose is not a record. An absent or unrecognized surface keeps the structural check.
+ * prototype baseline the owner has not confirmed refuses the record instead of certifying it. Only a `visual` + `final`
+ * plan owes these final capture records: a nonvisual or nonfinal plan uses its own cadence evidence contract, so its
+ * report's incidental Scenario prose is not a record. An absent or unrecognized surface/cadence keeps the structural check.
  * see docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md
  */
 function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidenceBaselines): ValidationResult[] {
-  // see docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md - Only the two declared nonvisual surfaces skip
-  // the record check; an absent surface keeps it, so a plan naming none or an invalid surface cannot drop scenario validation.
-  if (baselines?.verificationSurface === "behavioral" || baselines?.verificationSurface === "none") return [];
+  // see docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md - Only an explicit nonvisual surface or a
+  // nonfinal cadence skips the record check; an absent value keeps it, so an invalid declaration cannot drop validation.
+  if (baselines?.verificationSurface !== undefined && baselines.verificationSurface !== "" && baselines.verificationSurface !== "visual") return [];
+  if (baselines?.verificationCadence !== undefined && baselines.verificationCadence !== "" && baselines.verificationCadence !== "final") return [];
   const violations: ValidationResult[] = [];
   type Block = { name: string; fields: Map<string, string[]> };
   const blocks: Block[] = [];

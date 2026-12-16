@@ -128,7 +128,7 @@ describe("validateDocumentFrontmatter — missing required fields", () => {
     expect(fields.join(" ")).toContain("goal_contract_confirmed_at");
     // The confirmation follows the mode: without a declared mode the plan
     // reports one defect, not a guess at whether it is a frontend plan.
-    // see docs/adr/implemented/process/2026-12-06-frontend-verification-mode.md
+    // see docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md
     expect(fields.join(" ")).not.toContain("verification_confirmation");
   });
 
@@ -497,6 +497,41 @@ describe("validateDocumentFrontmatter — plan verification declarations", () =>
     expect(v.code).toBe("document.frontmatter.invalid");
     expect(v.message).toContain("owner-confirmed");
   });
+
+  test("none with a non-final cadence refuses as an invalid combination", () => {
+    const v = onlyViolation(
+      validateDocumentFrontmatter(
+        "plan",
+        doc(PLAN_FM.replace("verification_cadence: final", "verification_cadence: async-sidecar")),
+        "plan",
+      ),
+    );
+    expect(v.code).toBe("document.frontmatter.invalid");
+    expect(v.message).toContain("verification_surface: none permits only verification_cadence: final");
+  });
+
+  test("a development plan never declares external-e2e", () => {
+    const v = onlyViolation(
+      validateDocumentFrontmatter(
+        "plan",
+        doc(
+          [
+            PLAN_FM.replace("verification_surface: none", "verification_surface: visual").replace(
+              "verification_cadence: final",
+              "verification_cadence: external-e2e",
+            ),
+            "verification_confirmation: owner-confirmed",
+            "prototype_revision: p1",
+            "prototype_confirmation: owner-confirmed",
+          ].join("\n"),
+        ),
+        "plan",
+      ),
+    );
+    expect(v.code).toBe("document.frontmatter.invalid");
+    expect(v.message).toContain("external-e2e");
+    expect(v.fix).toContain("mstar-e2e");
+  });
 });
 
 describe("validateDocumentFrontmatter — plan prototype declarations", () => {
@@ -509,12 +544,16 @@ describe("validateDocumentFrontmatter — plan prototype declarations", () => {
     ].join("\n");
   }
 
-  test.each(["visual", "behavioral"])("%s requires the prototype revision and its owner confirmation", (surface) => {
-    const gate = validateDocumentFrontmatter("plan", doc(prototypeFm(surface)), "plan");
+  test("visual requires the prototype revision and its owner confirmation", () => {
+    const gate = validateDocumentFrontmatter("plan", doc(prototypeFm("visual")), "plan");
     const messages = gate.violations.map((v) => v.message).join(" ");
     expect(gate.violations.map((v) => v.code)).toEqual(["document.frontmatter.missing", "document.frontmatter.missing"]);
     expect(messages).toContain("prototype_revision");
     expect(messages).toContain("prototype_confirmation");
+  });
+
+  test("behavioral needs no prototype baseline when none is declared", () => {
+    expect(validateDocumentFrontmatter("plan", doc(prototypeFm("behavioral")), "plan")).toEqual({ ok: true, violations: [] });
   });
 
   test.each(["visual", "behavioral"])("%s validates with a confirmed prototype revision", (surface) => {
@@ -931,7 +970,7 @@ describe("validateDocumentFrontmatter — empty fenced front matter", () => {
     // The confirmation is conditional on a declared frontend mode, so an
     // empty front matter owes only absences: the reader names each declaration
     // a plan must supply and never guesses a value.
-    // see docs/adr/implemented/process/2026-12-06-frontend-verification-mode.md
+    // see docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md
     expect(gate.violations.every((v) => v.code === "document.frontmatter.missing")).toBe(true);
     const fields = gate.violations.map((v) => v.message).join(" ");
     expect(fields).toContain("goal_contract_revision");

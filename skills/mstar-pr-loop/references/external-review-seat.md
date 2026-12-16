@@ -1,17 +1,18 @@
 # External review-seat channel
 
-Optional channel for running a PR review round in an independent host session. Carrier discovery, launch, send, read, timeout/retry, patrol and cleanup are owned once by **`orche/references/channel.md`**; this page carries only the PR-loop round contract.
+Optional channel for running a PR review round in an independent `mgr` review session (non-delivery) when the current session may use it. Carrier discovery, launch, send, read, timeout/retry, patrol and cleanup are owned once by **`orche/references/channel.md`**; this page carries only the PR-loop round contract.
 
 ## When the channel exists
 
-The channel exists only when the active host maps to a launcher target and the loaded carrier reports an addressable caller; otherwise report the missing leg and use the ordinary in-session review path. Load the carrier's own skill before any command; never mix carriers or aim at an unmapped target.
+The channel exists only when an authorized `mgr` review session can be reused or the current session holds launch permission (`orche` / `mgr`) and the active host maps to a launcher target whose loaded carrier reports an addressable caller. Otherwise report the missing leg or missing launch permission and use the ordinary in-session review path; a `pm` session never invents a launch right. Load the carrier's own skill before any command; never mix carriers or aim at an unmapped target.
 
 ## Dispatch a review round
 
+- The round runs in an `mgr` review session — a lead-identity session that owns the `mstar-audit` `pr` variant's multi-seat pipeline, synthesis, posting, capture and archive. A direct `/amazing-pr-review` card never owns this pipeline and must not be sent as the round prompt.
 - Immediately before prompting the channel for each round, record the newest archived report path as that round's baseline; if none exists, record its absence.
-- Send exactly one command entry as one prompt: `/amazing-pr-review pr:<n> [tier]`; append the tier only when the user named one. Round 1 goes through the launch task where the channel contract allows it; later rounds use the carrier's send surface.
-- Interpret waits by carrier, never by habit: a check-in timeout is not failure — inspect state per the channel contract and never resend. Derive the elapsed upper bound from the resolved tier's wall-clock budget printed by `mstar review budget` (`PR_REVIEW_TIER_BUDGETS`) plus margin, and declare overrun from elapsed time. With no user tier, use the review's own inference ladder; do not add an inferred tier to the prompt.
-- The seat session is an ordinary independent host session: it resolves mstar skills, creates the review worktree, runs seats, synthesizes, posts and archives exactly per `commands/amazing-pr-review.md`. This channel adds no review rule.
+- Send exactly one bounded prompt to that `mgr` session: target `pr:<n>`, the optional user-named tier only, and the **explicit Owner publishing authorization** for that PR (or the absence of it — then it is a local-report round with `comments: n/a-not-authorized`). Round 1 goes through the launch path where the channel contract and caller permission allow it; later rounds reuse the same `mgr` session through the send surface.
+- Interpret waits by carrier, never by habit: a check-in timeout is not failure — inspect state per the channel contract and never resend. Derive the elapsed upper bound from the resolved tier's wall-clock budget printed by `mstar review budget` (`PR_REVIEW_TIER_BUDGETS`) plus margin, and declare overrun from elapsed time. With no user tier, let the session use the review's own inference ladder; do not add an inferred tier to the prompt.
+- The `mgr` review session runs `mstar-audit/references/pr-review.md` exactly: it creates the review worktree, runs seats, synthesizes, posts only when publish-authorized and archives. This channel adds no review rule; when no authorized `mgr` session is reachable, use the ordinary in-session path.
 - Keep one channel agent per PR and reuse it across rounds; do not change cwd or create extra spaces/tabs unless the user requested that topology.
 
 ## Read the result
@@ -29,7 +30,7 @@ Do not nudge the channel session's seats; that session supervises them itself. C
 
 ## Recovery / refusals
 
-- **Skill absent / environment check fails / no mapped target:** follow `orche/references/channel.md` § Recovery; if unavailable, continue through the ordinary in-session path.
+- **Skill absent / environment check fails / no mapped target / current session lacks launch permission:** follow `orche/references/channel.md` § Recovery; reuse an existing authorized `mgr` session if one exists, otherwise continue through the ordinary in-session path.
 - **Start fails or not-ready:** repair via the carrier's own guidance (name collision, trust dialog, pane not at shell prompt), then retry start once; inspect an occupied terminal instead of starting over it. If unrepairable, report the cause and use the ordinary path.
 - **Agent exits or is lost mid-round:** use the round baseline. On loss, read the newest archived report and resume from it only when it is this round's output — its `head:` equals the round's resolved head, its verdict is not `incomplete`, and it is the baseline's successor: a higher `report-rN.md` sequence in the same run directory, or a report whose `supersedes:` names the baseline. A baseline that never existed means any report carrying the resolved head and a non-`incomplete` verdict qualifies. Otherwise open a fresh channel agent under the same layout/cwd rules and re-dispatch the same round.
 - **Archived report with `comments: failed`:** keep the local report and its error as the recorded outcome; do not advance the verdict transition. Repair the posting cause and re-dispatch the round.

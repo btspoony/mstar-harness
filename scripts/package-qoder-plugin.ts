@@ -96,8 +96,12 @@ export function qoderSkillDocument(file: string, source: string): string {
     result = replaceRequired(result, /\n## DSH specifics\n[\s\S]*$/, "\n");
   } else if (file === "skills/mstar-remote-collaboration/SKILL.md") {
     result = result.replace("or the DSH `@deepseek-ai/dsh-linear` connector and its authorization must be configured (enable it, then Connect Linear on the Plugins page)", "or the Linear server and its authorization must be configured");
-  } else if (file === "orche/references/channel.md") {
-    result = replaceRequired(result, /## Host → agent target mapping\n[\s\S]*?(?=## Recovery)/, "## Host → agent target mapping\n\nQoder has no mapped external cross-session channel; report that and use the in-session path. Never guess a target.\n\n");
+  } else if (file === "skills/orche/references/channel.md") {
+    result = replaceRequired(
+      result,
+      /## Carriers\n[\s\S]*$/,
+      "## Qoder channel\n\nQoder has no mapped external cross-session channel; report that and use the in-session path. Never guess a target. When the current Qoder session exposes an in-session agent interface, launch a lead session only as the Layer 0 permission matrix allows and follow the contract steps above; otherwise hand the work to the owning lead or Owner.\n",
+    );
   } else if (file === "skills/mstar-audit/references/pr-review.md") {
     result = result.replace(" (omp: the seat's card / `read agent://<id>`; a result that already reached the main agent is a completion whatever the card says)", " (a result that reached the main agent is complete)");
     result = replaceRequired(result, /^\*\*Host difference\*\* — nudging needs .*$/m, "**Host difference** — nudge a running seat only when the current Qoder session exposes a supported message operation. Otherwise keep the tier, shared cap and remaining budget in the dispatch prompt, and read overrun declarations from the returned result.");
@@ -177,7 +181,8 @@ export function isQoderSharedFile(file: string): boolean {
   if (!parts.every((part) => part !== "" && part !== ".." && !part.startsWith("."))) return false;
   if (parts.some((part) => /^(node_modules|__macosx|cache|logs)$/i.test(part))) return false;
   if (/(?:^|\/)(?:credentials?|secrets?)(?:[./]|$)|(?:^|\/)id_(?:rsa|ed25519)(?:\.|$)|\.(?:env|log|pem|key)$/i.test(file)) return false;
-  if (file === "skills/orche/SKILL.md" || file.startsWith("skills/orche/references/")) return false;
+  if (file === "skills/orche/SKILL.md") return false;
+  if (file.startsWith("skills/orche/references/") && file !== "skills/orche/references/channel.md") return false;
   return !file.startsWith("skills/mstar-host/references/") || hostReferences.has(file);
 }
 

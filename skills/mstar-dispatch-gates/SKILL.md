@@ -19,10 +19,10 @@ Read `mstar-harness-core` first. Same-repo worktree and QC/PM Acceptance checkou
 Methods (`mstar-audit`, `mstar-e2e`, `mstar-verification`, …) state *how*; this matrix decides *who* may fan out seats, post a PR review, capture an issue or write lifecycle rows. `project-manager` is never a dispatch target; a `drt` seat needing a second seat returns `Blocked` to its dispatcher.
 ## 🚨 承接方：如果你是 leaf executor，先读本节！（身份锁 + 反递归红线）
 
-- **`delegation: forbidden`（或未写 `delegation: allowed`）→ 你是 leaf executor**：`execute_as` 是身份锁，不是编排许可，工作由你在本会话内亲自完成（Read / Write / Edit / Shell / Grep / Glob）。
-- **`delegation: allowed (...)`** 是唯一授权来源：工具可用 ≠ 授权，`Task` / subagent 出现在工具列表里不构成派发权；超出能力范围 → 写 `## Blocked` 回报派发方。
+- **`delegation: forbidden`（或未写）→ 你是 leaf executor**：`execute_as` 是身份锁，不是编排许可，工作由你在本会话内亲自完成（Read / Write / Edit / Shell / Grep / Glob）。
+- **Layer 0 下叶执行者零二次派发**：即使 Assignment 带 `delegation: allowed (...)`，leaf executor（含 `drt`、`code-reviewer`、`ops-engineer` 等）也不得派发或调用 `Task` / subagent；工具可用 ≠ 授权；需要第二席位时写 `## Blocked` 回报派发方。
 - 收到 Assignment 先读其顶部 **`**You are a leaf executor. You MUST NOT:**`** 块（IDENTITY + CAPABILITY BOUNDARY + prohibitions，见 **`mstar-roles/references/project-manager/dispatch-and-assignment.md`**）；命中任一条 → 停止并亲自完成或 `## Blocked`。
-- **Direct invocation**（`code-reviewer` / `ops-engineer` 无派发 Assignment 时）：调用方请求即 Assignment，`execute_as` 为该角色，未写 `delegation: allowed` 即 forbidden，本节「回报派发方」改为回报调用方 → **`mstar-roles/references/_shared/leaf-executor-core.md`** § Direct invocation。
+- **Direct invocation**（`code-reviewer` / `ops-engineer` 无派发 Assignment 时）：调用方请求即 Assignment，`execute_as` 为该角色，`Delegation: forbidden`；本节「回报派发方」改为回报调用方 → **`mstar-roles/references/_shared/leaf-executor-core.md`** § Direct invocation。
 - 完整红线清单（doc-level 并行拆分 ≠ N 个 subagent、Handoff / 路由措辞 ≠ invoke、同角色 / 兄弟角色、零二次分派）→ **`mstar-roles/references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER + § Non-Recursive Dispatch Rule (shared shape)。
 
 ## Leaf 可执行命令契约（leaf 无 coordinator 席位）
@@ -37,7 +37,7 @@ Methods (`mstar-audit`, `mstar-e2e`, `mstar-verification`, …) state *how*; thi
 
 ## Direct owner boundary
 
-A `direct` entry owns its unit: its View session completes the work and ends under **`mstar-harness-core/references/entry-contract.md`**, and it dispatches no second role seat. A leaf receiving a command that declares a `direct` View executes under that View only when the entry's `## Entry` block names it; otherwise the leaf refuses and reports the mismatch instead of adopting the role.
+A `direct` leaf entry (`read-only` / `writable` / `verification`) owns its unit: its View session completes the work and ends under **`mstar-harness-core/references/entry-contract.md`**, and it dispatches no second role seat. A leaf receiving a command that declares a `direct` View executes under that View only when the entry's `## Entry` block names it; otherwise the leaf refuses and reports the mismatch instead of adopting the role. `orche` is `direct · coordination`: it launches external sessions over the channel only as its matrix row allows (a lead, or a lightweight read-only fan-out of at most three `drt` seats); it is not a leaf executor and never nested-orchestrates.
 
 > **Engine 执行范围（caller-scoped，#156）**：engine `antiRecursionPrecheck` 比较的是**派发方自身角色**（caller）与新 Assignment 的 `execute_as`（target）。能否在 engine 层做这个判定取决于宿主是否向 engine 提供派发方身份（dispatcher binding）：**提供方**在 hard enforcement 下真正硬执行（含 caller 空绑定 fail-closed）；**不提供方**的角色绑定字段携带的是**派发目标**——目标 == `execute_as` 正是 C5 合规派发模式——这些宿主上红线保持 prompt 级约束（本节），engine 不做判定。当前宿主属于哪一类、字段名与 fail-closed 细节 → 当前宿主的 **`mstar-host` reference**（角色绑定字段 / engine 判定范围两行）。
 
@@ -53,7 +53,7 @@ A `direct` entry owns its unit: its View session completes the work and ends und
 ## 调度防串扰（强制；权限以 § Layer 0 identity × permission matrix 为准）
 - 只有矩阵授权身份可以增加/并行 subagent：`orche`（拉起 lead 或轻量单次只读 fan-out）、`mgr`（持久多 `drt` 非交付编排）、`pm` / `pm-iteration`（单 plan/迭代交付席位）。承接方**默认不得二次分派**；`drt` 叶节点零二次派发。
 - **`execute_as: <role-id>`** = 承接方**亲自**完成本单，**不是**再起同名 subagent 或嵌套同角色绑定字段的 Task（禁止**递归误派**）。
-- 额外代理仅以 **`delegation: allowed (...)`** 为准；未显式写时视为 **`delegation: forbidden`**。
+- 额外代理只由 Layer 0 授权身份（`orche` / `mgr` / `pm`）派发；承接方不得二次派发，`drt` 叶节点零二次派发。
 - Assignment 正文中的 role 引用：默认 **plain id**（`architect`）。个别宿主会把堆叠的角色提及扩写成系统行——该宿主的 mention hygiene 规则见其 **`mstar-host` reference**。
 - 承接方若判断必须增加 subagent，应先回报 **`Blocked`** 请派发方重分派。
 - Per-task informal review, when PM explicitly allows it, must not use `qc-specialist*`; use `code-reviewer` (generic fallback only when that role agent is absent on the host). Formal QC remains `mstar-review-qc`; acceptance remains PM-owned.

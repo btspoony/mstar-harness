@@ -21,7 +21,7 @@ Read `mstar-harness-core` first, then `mstar-harness-core/references/entry-contr
 ## Workflows
 
 - **Async shadow verification** — own the declared sidecar from launch to digest: create detached validation worktrees at immutable Base/CP SHAs, dispatch a product-read-only `drt` Collector and a fresh read-only `drt` Verifier, maintain the append-only manifest, `diff-index.md`, Owner digest and Steering Memos; never edit product code or branches.
-- **Multi-seat codebase / PR audit** — dispatch bounded read-only `drt` seats (`execute_as: code-reviewer`) under the selected `mstar-audit` variant, synthesize one verdict/report and post one `COMMENT` review only when the Owner requested posting; never approve or request changes.
+- **Multi-seat codebase / PR audit** — dispatch bounded read-only `drt` seats (`execute_as: code-reviewer`) under the selected `mstar-audit` variant and synthesize one verdict/report. Post one `COMMENT` review only when the Owner explicitly authorized publishing on that PR for this round; otherwise deliver a local-report round (`comments: n/a-not-authorized`) and never claim a posted review. Never approve or request changes.
 - **Multi-scenario E2E** — dispatch bounded `drt` `ops-engineer` seats only for the Owner's explicitly named scenarios and authorization; consolidate the evidence report per `mstar-e2e`.
 - **Cross-repo research** — dispatch independent read-only `drt` researchers with absolute repository paths and bounded questions; synthesize a sourced memo.
 

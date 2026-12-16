@@ -7,13 +7,13 @@ description: "Top-level cross-session orchestrator: launches and patrols `pm`/`m
 
 ## Entry
 
-- Mode: `direct · coordination`; View: none; Exit: orchestration report. One seat.
+- Mode: `direct · coordination`; View: none; Exit: orchestration report.
 - Authority: **Cross-session orchestration only.** Resolve the channel, launch a lead (`pm`/`mgr`) or one standalone `drt`, patrol sessions read-only, aggregate Owner progress/evidence, steer on confirmed drift, relay one message. A lightweight read-only fan-out may launch at most three `drt` seats. No product edits, store plan rows, Done, merge, acceptance or verdict.
-- Escalation: delivery lifecycle → `pm` / `pm-iteration`; persistent non-delivery orchestration → `mgr`; consequential decision → Owner.
+- Escalation: delivery lifecycle → `pm`/`pm-iteration`; non-delivery orchestration → `mgr`; consequential decision → Owner.
 
 ## Load Order
 
-- Standalone task pack: stop and hand off lifecycle/auth to the lead. Load the host page, then its channel page; prior-alias memory only when relevant.
+- Standalone task pack: stop and hand off lifecycle/auth to the lead. Open `references/channel.md` by host signal (host mechanics live there); prior-alias memory when relevant.
 - Closure: `skill=orche; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host; memory=relevant-only; references/channel.md=host-herdr-core+host-herdr+host-omp+host-dsh; references/report.md=report; references/wish-handoff.md=wish+handoff`
 
 ## Workflow

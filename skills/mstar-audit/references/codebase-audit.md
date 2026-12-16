@@ -6,10 +6,10 @@ Full codebase audit process detail for the `mstar-audit` skill — Phase 2 (audi
 
 Audit across the categories in **`references/audit-playbook.md`** — read it now. Nine categories: **correctness/bugs, security, performance, test coverage, tech debt & architecture, dependencies & migrations, DX & tooling, docs, direction (features & what to build next)**.
 
-For repos of any real size, `code-reviewer` (the audit executor, PM-dispatched or directly invoked — `mstar-roles/references/code-reviewer.md` § Direct invocation) fans out parallel read-only subagents (`scout` / `explore` type) under Assignment `Delegation: allowed (scout/explore only, read-only)` — one per category or cluster; PM remains orchestrator/entry; a direct caller only supplies `Delegation` and receives the report (`mstar-roles/references/_shared/leaf-executor-core.md` § Direct invocation). **Subagents do not inherit this skill's context.** Resolve the loaded `mstar-audit` skill root and expand the paths below to absolute paths before dispatch, never relative to the reviewed repository. Each subagent prompt must include:
+For repos of any real size, the owning orchestration identity (`mgr` for persistent non-delivery audit, or `pm` during delivery preparation) fans out parallel read-only audit seats (`code-reviewer`, one per category or cluster) in one dispatch batch; each seat executes one bounded category slice personally and returns its report/findings only. A directly invoked `code-reviewer` is a single read-only seat and never dispatches; a request needing parallel category seats returns `Blocked` so the owning identity can fan out. **Audit seats do not inherit this skill's context.** Resolve the loaded `mstar-audit` skill root and expand the paths below to absolute paths before dispatch, never relative to the reviewed repository. Each audit seat prompt must include:
 
 - The **absolute path** to `mstar-audit`'s `SKILL.md` and exact headings **"### Phase 1 — Recon (always)"** and **"### Phase 2 — Audit (per variant)"** for shared load, connected-flow, and investigation rules only — do not execute the root workflow, recon survey, or report-writing duties.
-- The **absolute path** to `references/audit-playbook.md` plus the exact section headings to read — **always including "## Finding format"** (subagents can read files; this is cheaper than pasting).
+- The **absolute path** to `references/audit-playbook.md` plus the exact section headings to read — **always including "## Finding format"** (seats can read files; this is cheaper than pasting).
 - The **absolute path** to `references/finding-format.md` and exact headings **"## Template"**, **"## Structural remedies"**, **"## Category codes"**, and **"## What disqualifies a finding"**; also **"## Direction findings — adaptations"** for the direction category.
 - For the security category (or a security cluster), also give the **absolute path** to `references/security-review.md` alongside the playbook path. That seat prompt also carries two short seat-surface lists — **must check** and **not evidence** (what does not prove a security finding) — from the `seatPrompt` gate table in the harness repository's `packages/dsh/workflows/mstar-audit-fanout.js`; keep a hand-rolled prompt and that table in step, since `security-review.md` stays the method.
 - For the test-coverage category (or a `tests` cluster), also give the **absolute path** to `references/test-audit.md` (value bar, authoring gate, junk-pattern sweep, retention bar, campaign) alongside the playbook path.
@@ -26,7 +26,7 @@ Audit depth follows the **effort level** (default `standard`; set with `quick` /
 | | `quick` | `standard` (default) | `deep` |
 |---|---|---|---|
 | Breadth | Recon hotspots only — highest-churn, highest-criticality code | Hotspot-weighted, key packages | Whole repo, every package |
-| Subagents | 0–1 (sweep directly when feasible) | ≤4 concurrent | ≤8 concurrent, one per category |
+| Audit seats | 0–1 (sweep directly when feasible) | ≤4 concurrent | ≤8 concurrent, one per category |
 | Categories | correctness, security, tests | all nine | all nine |
 | Findings | top ~6, HIGH-confidence only | full table | full table incl. LOW-confidence "investigate" items |
 

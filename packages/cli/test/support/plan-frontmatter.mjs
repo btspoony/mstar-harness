@@ -36,7 +36,7 @@ function goalContract(revision) {
  * prototype revision, so those modes emit one; another plan emits the declarations only when a fixture asks for
  * them, and an explicit empty value stays in the fence so the invalid variant is visible. */
 function prototypeDeclarations(fields) {
-  const visual = fields.verification_surface === "visual" || fields.verification_surface === "behavioral";
+  const visual = fields.verification_surface === "visual";
   const revision = fields.prototype_revision ?? (visual ? "p1" : undefined);
   const confirmation = fields.prototype_confirmation ?? (visual ? "owner-confirmed" : undefined);
   return [

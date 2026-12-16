@@ -14,12 +14,12 @@ Every plan front matter declares two independent axes plus the owner confirmatio
 
 | Surface | Allowed cadence |
 |---|---|
-| `visual` | `final`, `sync-checkpoint`, `async-sidecar`, `external-e2e` (external-e2e only in a separately authorized `mstar-e2e` workflow) |
-| `behavioral` | `final`, `sync-checkpoint`, `async-sidecar`, `external-e2e` (same restriction) |
+| `visual` | `final`, `sync-checkpoint`, `async-sidecar` (development plan); `external-e2e` only in a separately authorized `mstar-e2e` workflow, never in a development plan |
+| `behavioral` | `final`, `sync-checkpoint`, `async-sidecar` (same development-plan rule) |
 | `none` | `final` only — no checkpoints, sidecar, or e2e obligation |
 
-- A frontend deliverable (user-visible page, component, interaction, styling or accessibility) declares the owner-confirmed surface (`visual` or `behavioral`) and `prototype_revision` with `prototype_confirmation: owner-confirmed`. A non-frontend plan declares `none`; a prototype design baseline may still be declared when a capture is judged. The declaration is never inferred from the diff.
-- A `screenshot/video` criterion is legal only under `verification_surface: visual`; it names the confirmed `prototype_revision` and owes the final local-capture task below. `behavioral` and `none` keep `N/A` in the Prototype revision column for every criterion and owe no capture.
+- A plan declaring `visual` or `behavioral` carries `verification_confirmation: owner-confirmed`. A `visual` deliverable (user-visible page, component, interaction, styling or accessibility) also declares `prototype_revision` with `prototype_confirmation: owner-confirmed`. A `behavioral` plan verifies deterministic command/state probes or tests and needs no prototype baseline; a prototype baseline may still be declared when a capture is judged (any declared `prototype_revision` owes `prototype_confirmation: owner-confirmed`). A plan with neither visual capture nor behavioral probe obligation declares `none`. The declaration is never inferred from the diff.
+- A `screenshot/video` criterion is legal only under `verification_surface: visual`; it names the confirmed `prototype_revision`. Its evidence follows the declared cadence: `visual` + `final` owes the final local-capture task below and Phase 2 PR publication; `visual` + `sync-checkpoint` records the observation in the Verification Checkpoint packet; `visual` + `async-sidecar` records it in the paired Base vs CP-k sidecar evidence. `behavioral` and `none` keep `N/A` in the Prototype revision column for every criterion and owe no capture.
 - Changing the surface or cadence after lock is a plan rewrite with fresh owner confirmation. A failed, flaky or unavailable capture is repaired or `Blocked`; it never downgrades `visual` to `behavioral`.
 - `behavioral` and `none` add no task and remove no check the change would otherwise owe.
 
@@ -27,15 +27,15 @@ Every plan front matter declares two independent axes plus the owner confirmatio
 
 ### `final`
 
-Verification lands with final acceptance: visual adds the local capture task (Phase 1) and its PR publication (Phase 2); behavioral uses the plan's normal deterministic probes and tests. No in-flight checkpoint section or sidecar block is owed.
+Verification lands with final acceptance: `visual` adds the local capture task (Phase 1) and its PR publication (Phase 2); `behavioral` uses the plan's normal deterministic probes and tests. No in-flight checkpoint section or sidecar block is owed.
 
 ### `sync-checkpoint`
 
-Opt-in for high-risk pivot boundaries only (first exercise of a load-bearing Assumption, cross-plan contract handoff, or irreversible/expensive-to-unwind integration point). The plan declares `## Verification Checkpoints`; each Verification Checkpoint names its slice boundary, first-tested `G<N>` items and Assumptions, one discriminating development-layer probe with expected and disproving observation, gated dependents, In-slice claims and Deferred-to-later-CP exclusions. The PM runs a synchronous blind `verifier` pulse at the declared boundary. Contract and states → `mstar-verification/references/shared/evidence-contract.md` § Verification checkpoints.
+Opt-in for high-risk pivot boundaries only (first exercise of a load-bearing Assumption, cross-plan contract handoff, or irreversible/expensive-to-unwind integration point). The plan declares `## Verification Checkpoints`; each Verification Checkpoint names its slice boundary, first-tested `G<N>` items and Assumptions, one discriminating development-layer probe with expected and disproving observation, gated dependents, In-slice claims and Deferred-to-later-CP exclusions. The PM runs a synchronous blind `verifier` pulse at the declared boundary. When `verification_surface: visual`, the Verification Checkpoint packet carries the visual criterion's observation instead of the final local-capture task and PR publication; `final` remains the only cadence that owes Phase 1/Phase 2 capture publication. Contract and states → `mstar-verification/references/shared/evidence-contract.md` § Verification checkpoints.
 
 ### `async-sidecar`
 
-The plan declares `## Async Verification` with `base_sha` (immutable `branch.base` / `delivery.base_sha`), deterministic local `bootstrap` and `probe`, paired `scenarios` and `redaction`. `visual` requires an ephemeral port, isolated temporary state directory and real local visuals (no fake server); `behavioral` requires a deterministic command/state probe (no unit-test downgrade). `none` must not use this cadence. `mgr` owns the async shadow-verification sidecar (detached validation worktrees, `drt` Collector and fresh read-only Verifier, digest and Steering Memos); the Primary PM starts Task 1 immediately and keeps L4 Acceptance. Contract → `mstar-verification/references/shared/async-sidecar.md`.
+The plan declares `## Async Verification` with `base_sha` (immutable `branch.base` / `delivery.base_sha`), deterministic local `bootstrap` and `probe`, paired `scenarios` and `redaction`. `visual` requires an ephemeral port, isolated temporary state directory and real local visuals (no fake server); `behavioral` requires a deterministic command/state probe (no unit-test downgrade). `none` must not use this cadence. `mgr` owns the async shadow-verification sidecar (detached validation worktrees, `drt` Collector and fresh read-only Verifier, digest and Steering Memos); the Primary PM starts Task 1 immediately and keeps L4 Acceptance. When `verification_surface: visual`, the paired Base vs CP-k sidecar evidence carries the visual criterion's observation; no final local-capture task or Phase 2 publication is owed under this cadence. Contract → `mstar-verification/references/shared/async-sidecar.md`.
 
 ### `external-e2e`
 
@@ -55,7 +55,7 @@ Task completion and PM Acceptance read these records and artifacts on the accept
 
 **Head handoff.** Publication is publisher-owned and sits outside this task. The publisher keeps each record's actual capture head, reconciles the capture with the publishable head (a post-`Done` compound commit, iteration delivery merge or further layer advance), and either records why it still applies (verified build inputs unchanged) or recaptures only the affected scenarios on the new head through this phase. A capture is never relabeled.
 
-**Hotfix.** Owner-confirmed `visual` work never enters the compressed hotfix lane or opens a draft ahead of the ordinary route. A standalone hotfix completes this phase on the accepted source head, then follows review/acceptance, `Done`, compound, the publisher's head handoff and its own PR delivery. An iteration-owned hotfix keeps layer delivery: no separate target PR; its evidence is published on the layer PR before merge-ready. Only the compressed route opens a draft immediately.
+**Hotfix.** Owner-confirmed `visual` + `final` work never enters the compressed hotfix lane or opens a draft ahead of the ordinary route. A standalone hotfix completes this phase on the accepted source head, then follows review/acceptance, `Done`, compound, the publisher's head handoff and its own PR delivery. An iteration-owned hotfix keeps layer delivery: no separate target PR; its evidence is published on the layer PR before merge-ready. Only the compressed route opens a draft immediately.
 
 ## Capture tooling
 

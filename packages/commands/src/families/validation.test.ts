@@ -729,7 +729,7 @@ describe("lint --type report --plan", () => {
     expect(result.exitCode).toBe(0);
   });
 
-  test("a visual plan still refuses an incomplete Scenario record", async () => {
+  test("a visual + final plan still refuses an incomplete Scenario record", async () => {
     const result = await withTree(
       {
         "task-1-report.md": REPORT.replace("Contract result: match\n", ""),
@@ -739,6 +739,18 @@ describe("lint --type report --plan", () => {
     );
     expect(result.status).toBe("refused");
     expect(JSON.stringify(result.details)).toContain("lint.sdd-evidence.scenario-contract-result");
+  });
+
+  test.each(["sync-checkpoint", "async-sidecar"])("a visual + %s plan scopes final Scenario records away", async (cadence) => {
+    const result = await withTree(
+      {
+        "task-1-report.md": SCENARIO_PROSE,
+        "plan.md": `${HEADER}goal_contract_revision: r1\nverification_surface: visual\nverification_cadence: ${cadence}\nverification_confirmation: owner-confirmed\nprototype_revision: p1\nprototype_confirmation: owner-confirmed\n---\n`,
+      },
+      (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
+    );
+    expect(result.status).toBe("ok");
+    expect(result.exitCode).toBe(0);
   });
 
   test("--plan under another type is a usage error naming --type report", async () => {

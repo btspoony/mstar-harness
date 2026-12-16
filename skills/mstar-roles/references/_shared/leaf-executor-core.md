@@ -58,13 +58,13 @@ Plan/documentation duties → **`references/_shared/leaf-optional-contracts.md` 
 All leaf executors share this hard rule (role-specific sibling lists stay in each role file):
 
 - Complete assigned work in this session.
-- Do not recursively dispatch sibling roles unless explicitly authorized via `Delegation: allowed (...)`.
+- Do not dispatch sibling roles, `scout`, `explore` or any helper subagent; a leaf executor is single-seat. When parallel seats are needed, return `Blocked` to the dispatcher.
 - `Execute as: {role_id}` is identity lock, not orchestration permission.
 - If required inputs are missing or prerequisites unmet, return `Blocked` to PM (or the direct caller — § Direct invocation) rather than inventing delegation.
 
 ## Direct invocation
 
-Every View a `direct` entry names — `drt` routing, `/amazing-*`, `/codebase-*`; entry list → `mstar-harness-core/references/entry-inventory.md` § Entry inventory — accepts the caller's request without a PM Assignment. The request **is** the Assignment: it supplies the bounded scope, the AC list a writable unit publishes before the first edit, and any branch/checkout form, and a missing branch form is asked for once, never guessed. No plan file, plan/workflow row, `Plan Path`, task list, PM branch policy, Done or QC tri applies. Identity lock, NEVER rules, write-scope discipline and anti-recursion are unchanged: `mstar-dispatch-gates` reads a direct call as `Execute as: {that View}` with `Delegation: forbidden` unless the caller writes `Delegation: allowed (...)`, and the role's NEVER rules stand in for the Assignment's `You MUST NOT` block.
+Every View a `direct` entry names — `drt` routing, `/amazing-*`, `/codebase-*`; entry list → `mstar-harness-core/references/entry-inventory.md` § Entry inventory — accepts the caller's request without a PM Assignment. The request **is** the Assignment: it supplies the bounded scope, the AC list a writable unit publishes before the first edit, and any branch/checkout form, and a missing branch form is asked for once, never guessed. No plan file, plan/workflow row, `Plan Path`, task list, PM branch policy, Done or QC tri applies. Identity lock, NEVER rules, write-scope discipline and anti-recursion are unchanged: `mstar-dispatch-gates` reads a direct call as `Execute as: {that View}` with `Delegation: forbidden`; a direct caller cannot grant a leaf a second seat, and the role's NEVER rules stand in for the Assignment's `You MUST NOT` block.
 
 - Every remaining field the role needs is asked for once, all together, before work starts; a missing field is never guessed.
 - Each `Blocked` / `PM` routing for refusals, ⚠️ items and reports in this file and the role file goes to the caller, with the cause and the input that resolves it.
@@ -74,11 +74,11 @@ Every View a `direct` entry names — `drt` routing, `/amazing-*`, `/codebase-*`
 
 All leaf executors share these anti-recursion red lines (role-specific sibling lists and role-specific NEVER variants stay in each role file). If any item below matches, **stop** and return `Blocked` to `project-manager` (or the direct caller — § Direct invocation) instead of inventing delegation:
 
-- **NEVER** treat document-level parallelism ("split into N plans", "Plan 002–010", "Phase X ∥ Phase Y", "N parallel tracks") as permission to **invoke N subagents** in this session. The plan/spec/ADR/report artifacts are your deliverable; **scheduling** parallel execution is **PM's next round**, not part of this assignment unless `Delegation: allowed (...)` explicitly lists callees.
+- **NEVER** treat document-level parallelism ("split into N plans", "Plan 002–010", "Phase X ∥ Phase Y", "N parallel tracks") as permission to **invoke N subagents** in this session. The plan/spec/ADR/report artifacts are your deliverable; **scheduling** parallel execution is the dispatcher's next round, never part of this assignment.
 - **NEVER** treat Handoff lines, role names inside Completion Report templates, routing tables, or "suggested owner" groupings as **host invoke commands**; they are **narrative**, not authorization.
-- **NEVER** infer you may call `Task` / subagents because the host **lists** `subagent_type` names (`architect`, `fullstack-dev`, …). **Tool availability ≠ delegation authorization**; only **`Delegation: allowed (...)`** grants callees.
-- **NEVER** execute parallel-agent dispatch yourself to fan out child agents; dispatch is **PM-orchestration-only** (see `mstar-dispatch-gates`). If parallel runners are needed, report to PM for re-dispatch.
-- **NEVER** invoke a same-role or sibling role to perform **this** assignment unless `Delegation: allowed (...)` explicitly lists them.
+- **NEVER** infer you may call `Task` / subagents because the host **lists** `subagent_type` names (`architect`, `fullstack-dev`, …). **Tool availability ≠ delegation authorization**; leaf executors never dispatch.
+- **NEVER** execute parallel-agent dispatch yourself to fan out child agents; dispatch belongs to the owning Layer 0 identity (see `mstar-dispatch-gates`). If parallel runners are needed, report to the dispatcher for re-dispatch.
+- **NEVER** invoke a same-role or sibling role to perform **this** assignment.
 
 ## Audit Mode (read-only review, shared)
 
