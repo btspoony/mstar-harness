@@ -391,7 +391,7 @@ describe("validateRoleMapping", () => {
 
 describe("lintLoadOrder", () => {
   test.skipIf(CORPUS === null)(
-    "real corpus: topics retain core-first except the exact-name standalone exemptions and the roles hub bootstrap",
+    "real corpus: topics retain core-first except Layer 3 pure domain methods and the roles hub bootstrap",
     () => {
       const corpus = CORPUS as string;
       const registered = registeredPackSkills(corpus);
@@ -434,91 +434,40 @@ describe("lintLoadOrder", () => {
     expect(result.ok).toBe(true);
   });
 
-  test("exact coding-behavior is exempt without a Load Order section or core mention", () => {
+  test("a topic without a Load Order section fails even when it is a pure domain name", () => {
     const result = lintLoadOrder({
       "mstar-coding-behavior": "# Coding Behavior\n## Workflow\nInspect the affected behavior.\n",
     });
-    expect(result.ok).toBe(true);
-    expect(result.violations).toEqual([]);
-  });
-
-  test("exact coding-behavior is exempt from core-first even with a Load Order section", () => {
-    const result = lintLoadOrder({
-      "mstar-coding-behavior": "## Load Order\nNo dependency.\n",
-    });
-    expect(result.ok).toBe(true);
-    expect(result.violations).toEqual([]);
-  });
-
-  test("exact doc-corpus is exempt without a Load Order section", () => {
-    const result = lintLoadOrder({
-      "mstar-doc-corpus": "# Doc Corpus\n## Purpose\nThree document layers, no lifecycle required.\n",
-    });
-    expect(result.ok).toBe(true);
-    expect(result.violations).toEqual([]);
-  });
-
-  test("exact doc-corpus stays exempt from core-first with a non-core-first Load Order section", () => {
-    const result = lintLoadOrder({
-      "mstar-doc-corpus":
-        "## Load order\nHarness loading is optional; this skill requires no lifecycle topic.\n",
-    });
-    expect(result.ok).toBe(true);
-    expect(result.violations).toEqual([]);
-  });
-
-  test("the doc-corpus exemption is exact: another topic with the same declaration still fails", () => {
-    const result = lintLoadOrder({
-      "mstar-doc-corpus-extra":
-        "## Load order\nHarness loading is optional; this skill requires no lifecycle topic.\n",
-    });
     expect(result.ok).toBe(false);
-    expect(violationsOf(result)).toEqual(["roles.loadorder.core.missing"]);
+    expect(violationsOf(result)).toEqual(["roles.loadorder.section.missing"]);
   });
 
-  test("exact solution-options is exempt without a Load Order section", () => {
+  test("Layer 3 marker exempts a pure domain method from core-first with no name list", () => {
+    for (const name of ["mstar-doc-corpus", "mstar-solution-options", "mstar-feedback", "mstar-audit", "mstar-new-method"]) {
+      const result = lintLoadOrder({
+        [name]:
+          "## Load Order\nLifecycle-independent (Layer 3 pure domain method). Load on demand; no lifecycle topic is required.\n",
+      });
+      expect(result.ok, name).toBe(true);
+      expect(result.violations, name).toEqual([]);
+    }
+  });
+
+  test("the Layer 3 marker is case-insensitive and exact-phrase", () => {
     const result = lintLoadOrder({
-      "mstar-solution-options": "# Solution Options\n## Workflow\nPresent three tiers.\n",
+      "mstar-new-method": "## Load Order\nlifecycle-independent (layer 3 pure domain method)\n",
     });
     expect(result.ok).toBe(true);
-    expect(result.violations).toEqual([]);
-  });
-
-  test("exact solution-options stays exempt with a standalone Load Order section naming no lifecycle topic", () => {
-    const result = lintLoadOrder({
-      "mstar-solution-options": "## Load Order\nStandalone: no lifecycle topic is required.\n",
+    const wrong = lintLoadOrder({
+      "mstar-new-method": "## Load Order\nLifecycle-independent pure method.\n",
     });
-    expect(result.ok).toBe(true);
-    expect(result.violations).toEqual([]);
+    expect(wrong.ok).toBe(false);
+    expect(violationsOf(wrong)).toEqual(["roles.loadorder.core.missing"]);
   });
 
-  test("the solution-options exemption is exact: another topic with the same standalone claim still fails", () => {
+  test("an arbitrary topic without the marker still needs core-first", () => {
     const result = lintLoadOrder({
-      "mstar-solution-options-extra": "## Load Order\nStandalone: no lifecycle topic is required.\n",
-    });
-    expect(result.ok).toBe(false);
-    expect(violationsOf(result)).toEqual(["roles.loadorder.core.missing"]);
-  });
-
-  test("exact feedback is exempt without a Load Order section", () => {
-    const result = lintLoadOrder({
-      "mstar-feedback": "# Feedback\n## Workflow\nExport one task.\n",
-    });
-    expect(result.ok).toBe(true);
-    expect(result.violations).toEqual([]);
-  });
-
-  test("exact feedback stays exempt with a standalone Load Order section naming no lifecycle topic", () => {
-    const result = lintLoadOrder({
-      "mstar-feedback": "## Load Order\nStandalone: exporting one task's feedback requires no lifecycle topic.\n",
-    });
-    expect(result.ok).toBe(true);
-    expect(result.violations).toEqual([]);
-  });
-
-  test("the feedback exemption is exact: another topic with the same standalone claim still fails", () => {
-    const result = lintLoadOrder({
-      "mstar-feedback-extra": "## Load Order\nStandalone: no lifecycle topic is required.\n",
+      "mstar-other-topic": "## Load Order\nStandalone use requires no other skill.\n",
     });
     expect(result.ok).toBe(false);
     expect(violationsOf(result)).toEqual(["roles.loadorder.core.missing"]);

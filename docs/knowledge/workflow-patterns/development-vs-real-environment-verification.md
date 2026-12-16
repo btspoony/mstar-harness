@@ -27,7 +27,7 @@ A development iteration owns **implementation plus unit/component checks**. A co
 
 A development plan's acceptance criteria, `Acceptance gate` (the fixed `pm-acceptance` value) and QC scope must not require that evidence. The verification flow exists for it; pulling it into an iteration both stalls delivery and duplicates the flow.
 
-One declared exception stays inside the development plan: a frontend plan whose owner confirmed `ui_verification_mode: visual-e2e` runs a single final local capture task against its own build (`mstar-phase-gates` → `references/ui-verification-mode.md`). That capture is local proof of the commit it ships, not real-environment evidence — devices, deployments, live providers, named or authenticated accounts and installed artifacts remain in the external flow. Producers use `mstar-verification` § Execution for the observation method and tool selection; the mode policy keeps the gate.
+One declared exception stays inside the development plan: a frontend plan whose owner confirmed `verification_surface: visual (verification_cadence: final)` runs a single final local capture task against its own build (`mstar-phase-gates` → `references/verification.md`). That capture is local proof of the commit it ships, not real-environment evidence — devices, deployments, live providers, named or authenticated accounts and installed artifacts remain in the external flow. Producers use `mstar-verification` § Execution for the observation method and tool selection; the mode policy keeps the gate.
 
 ## Why the narrower wording fails
 

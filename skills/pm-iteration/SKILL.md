@@ -1,6 +1,6 @@
 ---
 name: pm-iteration
-description: "Iteration entry: start, resume or drive a multi-plan iteration lifecycle (direction lock, autonomous execution with stacked layer PRs, iteration-close, whole-chain proof, Workflow Close Out). Use only for iteration or multi-plan lifecycle intent; single-plan and hotfix work stays in the `pm` skill."
+description: "Iteration entry: start, resume or drive a multi-plan iteration lifecycle through layer PRs, iteration-close and Workflow Close Out. Not for single-plan or hotfix work (`pm`)."
 ---
 
 # PM Iteration (entry)

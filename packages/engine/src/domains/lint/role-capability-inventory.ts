@@ -141,7 +141,7 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
     { target: "references/project-manager/operating-contract.md", chapter: "PM Task Board Contract", trigger: "route" },
     { target: "mstar-phase-gates", trigger: "phase-gate" },
     { target: "mstar-prepare", trigger: "prepare" },
-    { target: "references/project-manager/routing-and-dev-allocation.md", chapter: "Goal checkpoints", trigger: "prepare" },
+    { target: "references/project-manager/routing-and-dev-allocation.md", chapter: "Verification framing", trigger: "prepare" },
     { target: "references/project-manager/operating-contract.md", chapter: "Phase Gates", trigger: "phase-gate" },
     {
       target: "references/project-manager/operating-contract.md",

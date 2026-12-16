@@ -1,6 +1,6 @@
 ---
 name: mstar-review-qc
-description: "QC orchestration: completion-scoped review selection (`qc1` default, declared-risk lens seats, explicit tri override, consolidated decision), seat identity gate, residual registration. Read before dispatching or consolidating QC."
+description: "QC orchestration: review-seat selection, seat identity gate, consolidated decision and residual registration. Read before dispatching or consolidating QC."
 ---
 
 ## Load order（必读顺序）
@@ -23,7 +23,7 @@ Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit ta
 - **After `Request Changes` (default)**：**Targeted re-review** — 只派 raised blocking findings 的席位；各席原位更新**当前波次**的同一份报告（`## Revalidation`；首波 `qcN.md`，full tri 新波次后为对应 `qcN-rev2.md`），targeted **不另开波次**。命名 → **`mstar-artifacts/references/plan-files-and-reports.md`** § QC 触发时机。
 - **Tri re-review**（仅显式 `--tri` override；默认单席或具名 risk lens）：仅当三席都有受影响 findings；`QC re-review: full tri-review` 只表示席位数，不扩大范围，且用新波次文件名（`qcN-rev2.md`、`qc-consolidated-rev2.md`）保留首波——targeted re-review 只在**当前波次**的报告原位更新。
 
-> **On dsh:** the selected QC seats are read-only and settle in one round, so they run as fresh-context delegated children on that host's read-only fan-out channel; when the Assignment gives seats a report file (`QC report path`), the host routes them through a writable channel instead — channel mechanics, seat budget, and wake discipline are owned by `mstar-host` → `mstar-host/references/host-quirks.md` § `dsh` (with `workflow` unmounted, the one-`subagent`-per-seat fallback is unchanged).
+> **Dispatch channel:** selected QC seats are read-only and settle in one round; channel selection, report-file routing, seat budget and wake discipline belong to the active host reference and `mstar-host/references/host-quirks.md` § `<host>`.
 
 > **Engine check:** run `mstar review seats <assignment-file> [--mode sdd|inline|targeted] [--risks <list|none>] [--handoffs <list|none>] [--tri "<owner>: <reason>"] [--reviewers <role1,...>]` (engine `selectReview`, `executionModeToN`, `assertTriIdentity`) to resolve the seat count and lens rows above and assert tri identity. `--risks` is required for `sdd`; `none` records that the round assessed none. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 

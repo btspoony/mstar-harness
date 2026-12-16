@@ -1,0 +1,15 @@
+---
+category: Breaking
+packages: root
+---
+
+- **Four-layer orthogonal skill OS and four-identity execution hierarchy.** Added the `mgr` middle-layer lead for persistent multi-`drt` non-delivery orchestration, rewrote `orche` as the top-level cross-session orchestrator, slimmed `pm` / `pm-iteration` to the software delivery lifecycle, and kept `drt` single-seat. `mstar-dispatch-gates` now carries one four-row identity × permission matrix; the "Shadow Orchestrator" exception and PM-only patch are removed.
+- **Single cross-session channel contract.** Consolidated the duplicated `herdr-core` / `herdr` / `omp` / `dsh` carrier manuals into `orche/references/channel.md`; retired `orche-with-wish` (its `wish`/`handoff` stages fold into `orche/references/wish-handoff.md`); moved inline `On dsh:` patches back to `mstar-host`; classified `grill-me` explicitly as a bundled auxiliary skill.
+- **Unified verification declaration.** Replaced `ui_verification_mode`, `## Evidence Surface` and `## Goal Checkpoints` with `verification_surface` (`visual` | `behavioral` | `none`) × `verification_cadence` (`final` | `sync-checkpoint` | `async-sidecar` | `external-e2e`); renamed scheduling terms to `Rescheduling trigger` and verification terms to `Verification Checkpoint`; `mstar-e2e` is the `external-e2e` method, and async sidecar orchestration belongs to `mgr`.
+- **Pure domain methods by layer rule.** Lifecycle-independent skills declare `Lifecycle-independent (Layer 3 pure domain method)`; the engine load-order lint recognizes that marker instead of a four-name exemption list. Removed the lead-vs-direct authority carve-outs from `mstar-audit` and `mstar-e2e`, trimmed bloated skill descriptions by over 25%, and moved branch-worktree/knowledge detail into references. Raised the `mstar-coding-behavior` line ceiling from 76 to 80 solely for the Layer 3 Load Order declaration.
+
+<!-- CN -->
+- **四层正交技能 OS 与四身份执行层级。** 新增 `mgr` 中层 Lead 负责持久多 `drt` 非交付编排，将 `orche` 重写为顶层跨会话总控，把 `pm` / `pm-iteration` 收窄到软件交付生命周期，`drt` 保持单席位叶执行。`mstar-dispatch-gates` 以单张四行身份 × 权限矩阵取代 "Shadow Orchestrator" 例外与 PM-only 补丁。
+- **单一跨会话通道契约。** 将重复的 `herdr-core` / `herdr` / `omp` / `dsh` 载体手册合并为 `orche/references/channel.md`；退役 `orche-with-wish`（`wish`/`handoff` 阶段并入 `orche/references/wish-handoff.md`）；内联 `On dsh:` 补丁收回 `mstar-host`；`grill-me` 显式归类为随包辅助 skill。
+- **统一验证声明。** 以 `verification_surface`（`visual` | `behavioral` | `none`）× `verification_cadence`（`final` | `sync-checkpoint` | `async-sidecar` | `external-e2e`）取代 `ui_verification_mode`、`## Evidence Surface` 与 `## Goal Checkpoints`；调度术语改名为 `Rescheduling trigger`，验证术语统一为 `Verification Checkpoint`；`mstar-e2e` 承担 `external-e2e` 方法，异步 sidecar 编排归 `mgr`。
+- **纯领域方法按层规则识别。** 生命周期无关 skill 声明 `Lifecycle-independent (Layer 3 pure domain method)`；engine 加载顺序 lint 识别该标记而非硬编码四名豁免表。移除 `mstar-audit` / `mstar-e2e` 的 lead-vs-direct 权限 carve-out，skill description 总长度缩减超过 25%，`mstar-branch-worktree` / `mstar-knowledge` 细则下沉 references。`mstar-coding-behavior` 行上限仅因 Layer 3 Load Order 声明从 76 提高到 80。

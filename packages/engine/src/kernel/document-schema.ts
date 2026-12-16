@@ -26,12 +26,13 @@ export type DocumentSchema = {
   optional: readonly DocumentField[];
 };
 
-const UI_VERIFICATION_MODES = ["visual-e2e", "unit-lint", "N/A"] as const;
+const VERIFICATION_SURFACES = ["visual", "behavioral", "none"] as const;
+const VERIFICATION_CADENCES = ["final", "sync-checkpoint", "async-sidecar", "external-e2e"] as const;
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A frontend deliverable declares `visual-e2e`
- * or `unit-lint`; either owes the owner's confirmation and the confirmed prototype baseline. */
+/** see docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md - A frontend deliverable declares
+ * `visual` or `behavioral`; either owes the owner's confirmation and the confirmed prototype baseline. */
 function isVisualOrBehavioralPlan(values: Record<string, unknown>): boolean {
-  return values.ui_verification_mode === "visual-e2e" || values.ui_verification_mode === "unit-lint";
+  return values.verification_surface === "visual" || values.verification_surface === "behavioral";
 }
 
 function planSchema(): DocumentSchema {
@@ -43,9 +44,10 @@ function planSchema(): DocumentSchema {
       { name: "working_branch" },
       { name: "main_worktree_branch" },
       { name: "delivery_kind", enum: WORKFLOW_DELIVERY_KINDS },
-      { name: "ui_verification_mode", enum: UI_VERIFICATION_MODES },
+      { name: "verification_surface", enum: VERIFICATION_SURFACES },
+      { name: "verification_cadence", enum: VERIFICATION_CADENCES },
       {
-        name: "ui_verification_confirmation",
+        name: "verification_confirmation",
         enum: ["owner-confirmed"],
         requiredWhen: isVisualOrBehavioralPlan,
       },

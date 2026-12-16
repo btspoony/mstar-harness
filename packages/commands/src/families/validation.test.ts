@@ -705,11 +705,11 @@ describe("lint --type report --plan", () => {
   // nonvisual plan leaves incidental Scenario prose alone even when it declares a prototype design baseline.
   const SCENARIO_PROSE = "## Task 1 report\n\nScenario: first paint looked right.\n\nChanged the renderer and checked the visible layout by eye.\n";
 
-  test.each(["N/A", "unit-lint"])("a %s plan does not turn incidental Scenario prose into a record", async (mode) => {
+  test.each(["none", "behavioral"])("a %s plan does not turn incidental Scenario prose into a record", async (surface) => {
     const result = await withTree(
       {
         "task-1-report.md": SCENARIO_PROSE,
-        "plan.md": `${HEADER}goal_contract_revision: r1\nui_verification_mode: ${mode}\nprototype_revision: p1\nprototype_confirmation: owner-confirmed\n---\n`,
+        "plan.md": `${HEADER}goal_contract_revision: r1\nverification_surface: ${surface}\nverification_cadence: final\nverification_confirmation: owner-confirmed\nprototype_revision: p1\nprototype_confirmation: owner-confirmed\n---\n`,
       },
       (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
     );
@@ -721,7 +721,7 @@ describe("lint --type report --plan", () => {
     const result = await withTree(
       {
         "task-1-report.md": SCENARIO_PROSE,
-        "plan.md": `${HEADER}goal_contract_revision: r1\nui_verification_mode: N/A\n---\n`,
+        "plan.md": `${HEADER}goal_contract_revision: r1\nverification_surface: none\nverification_cadence: final\n---\n`,
       },
       (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
     );
@@ -729,11 +729,11 @@ describe("lint --type report --plan", () => {
     expect(result.exitCode).toBe(0);
   });
 
-  test("a visual-e2e plan still refuses an incomplete Scenario record", async () => {
+  test("a visual plan still refuses an incomplete Scenario record", async () => {
     const result = await withTree(
       {
         "task-1-report.md": REPORT.replace("Contract result: match\n", ""),
-        "plan.md": `${HEADER}goal_contract_revision: r1\nui_verification_mode: visual-e2e\nui_verification_confirmation: owner-confirmed\nprototype_revision: p1\nprototype_confirmation: owner-confirmed\n---\n`,
+        "plan.md": `${HEADER}goal_contract_revision: r1\nverification_surface: visual\nverification_cadence: final\nverification_confirmation: owner-confirmed\nprototype_revision: p1\nprototype_confirmation: owner-confirmed\n---\n`,
       },
       (dir) => runLint(dir, { target: "task-1-report.md", type: "report", plan: "plan.md" }),
     );

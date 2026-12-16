@@ -313,7 +313,7 @@ function goalContract(revision: string): string {
  * prototype revision, so those modes emit one; another plan emits the declarations only when a fixture asks for
  * them, and an explicit empty value stays in the fence so the invalid variant is visible. */
 function prototypeDeclarations(fields: Record<string, string>): string[] {
-  const visual = fields.ui_verification_mode === "visual-e2e" || fields.ui_verification_mode === "unit-lint";
+  const visual = fields.verification_surface === "visual" || fields.verification_surface === "behavioral";
   const revision = fields.prototype_revision ?? (visual ? "p1" : undefined);
   const confirmation = fields.prototype_confirmation ?? (visual ? "owner-confirmed" : undefined);
   return [
@@ -333,8 +333,9 @@ export function planFrontMatter(planId: string, body: string, fields: Record<str
     `working_branch: ${fields.working_branch ?? "main"}`,
     `main_worktree_branch: ${fields.main_worktree_branch ?? "main"}`,
     `delivery_kind: ${fields.delivery_kind ?? "development"}`,
-    `ui_verification_mode: ${fields.ui_verification_mode ?? "N/A"}`,
-    ...(fields.ui_verification_confirmation === undefined ? [] : [`ui_verification_confirmation: ${fields.ui_verification_confirmation}`]),
+    `verification_surface: ${fields.verification_surface ?? "none"}`,
+    `verification_cadence: ${fields.verification_cadence ?? "final"}`,
+    ...(fields.verification_confirmation === undefined ? [] : [`verification_confirmation: ${fields.verification_confirmation}`]),
     ...prototypeDeclarations(fields),
     `goal_contract_revision: ${fields.goal_contract_revision ?? "r1"}`,
     `goal_contract_confirmed_revision: ${fields.goal_contract_confirmed_revision ?? "r1"}`,

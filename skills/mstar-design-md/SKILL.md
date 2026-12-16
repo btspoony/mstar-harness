@@ -5,7 +5,7 @@ description: DESIGN.md 设计系统规范：创建/审计/维护 design tokens�
 
 ## Load order
 
-Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit takes Mode/Authority/Evidence from `drt` § Direct protocol. Load only the action-specific prerequisites below.
+Lifecycle-independent (Layer 3 pure domain method). Load on demand from the calling identity; read `mstar-harness-core` only on demand for a lifecycle or authorization conflict, and load only the action-specific prerequisites below.
 
 | 你还可能要 Read | 何时 |
 |-----------------|------|

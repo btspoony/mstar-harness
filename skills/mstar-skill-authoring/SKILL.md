@@ -1,6 +1,6 @@
 ---
 name: mstar-skill-authoring
-description: "Use when creating/rewriting a skill (`SKILL.md`), narrowing a description trigger, compressing a body, reviewing skill structure, auditing or pruning agent-facing text, deciding whether a requirement belongs in an executable constraint, a canonical link, or concise judgment prose, or editing model-visible non-body text (schemas, CLI help, refusals, Assignment fields). Not for app features."
+description: "Use when creating, rewriting, compressing or auditing a skill or other agent-facing text and choosing its strongest carrier. Not for app features."
 ---
 
 # Skill Authoring
@@ -9,7 +9,7 @@ description: "Use when creating/rewriting a skill (`SKILL.md`), narrowing a desc
 
 ## Load Order
 
-In this repository read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit takes Mode/Authority/Evidence from `drt` § Direct protocol. Elsewhere follow the local entry. Read the changed skill and its SSOT references; never rewrite neighbouring skills for style alone. Never copy the global Boot chain; its owner is `mstar-harness-core/references/entry-contract.md`.
+Lifecycle-independent (Layer 3 pure domain method). Load on demand from the calling identity; read `mstar-harness-core` only on demand for a lifecycle or authorization conflict. Elsewhere follow the local entry. Read the changed skill and its SSOT references; never rewrite neighbouring skills for style alone. Never copy the global Boot chain; its owner is `mstar-harness-core/references/entry-contract.md`.
 
 ## Workflow
 

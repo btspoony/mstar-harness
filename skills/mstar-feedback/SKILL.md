@@ -1,13 +1,13 @@
 ---
 name: mstar-feedback
-description: "Use when an operator asks to export the feedback for one completed, failed or interrupted task — a reviewable local Markdown report of what was asked, what changed, what the task actually observed and one next check — or asks which task such a report should cover. Not for background capture, transcript dumps, offline issue drafts built from supplied fields, provider writes, issue creation, benchmarks or cross-task profiling."
+description: "Use when an operator asks to export one completed, failed or interrupted task's sanitized feedback report, or asks which task it should cover. Not for background capture, transcript dumps, issue drafts, provider writes or benchmarks."
 ---
 
 # 单任务反馈导出（on-demand feedback export）
 
 ## Load Order
 
-Standalone and operator-requested: a request to export one task's feedback loads this contract on its own. It is never a standing step, a role preset or a lifecycle dependency — no lifecycle topic, phase gate, plan row, store, prior recording or task replay is required — and every context reaches it only when the operator asks: a direct unit selects it through the `feedback-export` capability trigger its role declaration carries, while a plan task, an iteration round and an ordinary conversation read it on request — never on startup, and never past a `none` preset.
+Lifecycle-independent (Layer 3 pure domain method). Standalone and operator-requested: a request to export one task's feedback loads this contract on its own. It is never a standing step, a role preset or a lifecycle dependency — no lifecycle topic, phase gate, plan row, store, prior recording or task replay is required — and every context reaches it only when the operator asks: a direct unit selects it through the `feedback-export` capability trigger its role declaration carries, while a plan task, an iteration round and an ordinary conversation read it on request — never on startup, and never past a `none` preset.
 
 ## Workflow
 

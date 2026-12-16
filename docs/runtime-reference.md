@@ -15,7 +15,7 @@ Read it when you are running Morning Star in your own repository or wiring it in
 | Harness Workflow Engine | `@mstar-harness/engine` — a TypeScript library with **no binary**. It implements the deterministic, machine-checkable rules: version, path, status, lease, dispatch, iteration, and lint checks. Skills cite it in `Engine check` callouts; engine exports are the machine-checkable mirror of rules the skills state in prose. |
 | Harness CLI | `@mstar-harness/cli` — the `mstar-harness` binary, with `mstar` as a short alias. It provides the installer bootstrap (`init`, `doctor`), the command surface, the stdio MCP server, and the offline report draft. |
 | Command registry | `@mstar-harness/commands` — one canonical definition per non-installer command. `--help`, refusal text, exit codes, and the MCP tools all derive from these definitions, so the help text and validation use the same definitions. It is **internal, never published**: the CLI and dsh artifacts bundle it, so a consumer installs neither package. |
-| Skills | `skills/` — the `mstar-*` family plus the `pm`, `pm-iteration`, `drt`, `orche` and `orche-with-wish` entry skills and the bundled `grill-me` skill. `pm` covers one request/hotfix and `pm-iteration` covers an iteration (interactive Phase 1 by default, resuming a locked iteration, or autonomous on explicit opt-in or a scale). These are the semantic source of truth for lifecycle, gates, roles, dispatch, review, coordination and knowledge; the engine checks a subset of what they state. |
+| Skills | `skills/` — the `mstar-*` family plus the Layer 0 identity entries `orche`, `mgr`, `pm`, `pm-iteration` and `drt`, and the bundled auxiliary `grill-me` skill. `orche` is the top-level cross-session orchestrator; `mgr` is the general middle-layer lead for persistent non-delivery orchestration; `pm` / `pm-iteration` own delivery; `drt` is the direct leaf. Layer 3 pure domain methods load on demand as methods, not authority. |
 | Entry commands | `commands/*.md` — the eight direct slash entries (`/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve`) that end at a report or an AC evidence report. The retired `/iteration-*` commands have no alias; lead work uses the `pm` or `pm-iteration` skill entry. Argument forms, modes and routing → [`docs/commands.md`](commands.md). |
 | Role shells | `agents/*.md` — the role identities hosts surface as named subagents (for example `fullstack-dev`, `qc-specialist`). |
 | Host plugins | `@mstar-harness/dsh`, `@mstar-harness/omp`, `@mstar-harness/opencode`, plus Cursor, Codex, Kimi, StepCode, ZCode, and Antigravity CLI (`agy`) packaging. They add skill discovery, session context, and — where the host exposes a refusal channel — engine-backed write gates. StepCode's declarative plugin supplies skills, commands, agents, and MCP; it does not load `entry` or provide file hooks. |
@@ -43,8 +43,8 @@ Where the rules live:
 
 - `mstar-harness-core` owns the entry and Boot order — the single loading authority, with the contract itself in [`references/entry-contract.md`](../skills/mstar-harness-core/references/entry-contract.md) — plus lifecycle, authorization, the state machine, Done ownership, task categories, and the skill index.
 - `mstar-roles` owns role identity, role prompts and preset selection only (its § Load Order). It does not own the entry/Boot order, and this page is not a load list.
-- `orche` owns standalone agent-to-agent coordination: [`skills/orche/SKILL.md`](../skills/orche/SKILL.md) defines the bounded communication contract, while the active host's live carrier decides exact mechanics.
-- `orche-with-wish` owns the Wish-to-PM handoff: [`skills/orche-with-wish/SKILL.md`](../skills/orche-with-wish/SKILL.md) runs the Wish pass when no Wish Prompt exists, then saves the lead design and sends the Wish Prompt to a PM session through `orche`.
+- `orche` is the top-level cross-session orchestrator: [`skills/orche/SKILL.md`](../skills/orche/SKILL.md) faces the Owner, launches and patrols `pm` / `mgr` / standalone `drt`, aggregates evidence, steers on confirmed drift and relays bounded messages; the `wish` / `handoff` stages live in [`skills/orche/references/wish-handoff.md`](../skills/orche/references/wish-handoff.md). Cross-session launch, send, read, timeout/retry, patrol and cleanup are owned once by [`skills/orche/references/channel.md`](../skills/orche/references/channel.md).
+- `mgr` is the general middle-layer lead: [`skills/mgr/SKILL.md`](../skills/mgr/SKILL.md) owns persistent multi-`drt` non-delivery orchestration (async shadow verification, multi-seat audits, multi-scenario E2E, cross-repo research) without product-branch edits, development execution rows or Done/merge authority.
 - `mstar-host` owns live capability detection, runtime quirks (`references/host-quirks.md`), and the shared Plan-mode bridge (`references/plan-mode-bridge.md`) across supported hosts (`stepcode`, `qoder`, `devin`, `agy`, `cursor`, `opencode`, `omp`, `dsh`, `kimi`, `zcode`, `codex`).
 
 PM Acceptance applies to features of every size, bug fixes, UI/residual-bearing work and report-only deliverables. It maps each required AC to evidence/result/applicability; QC approval is not a runtime log. PM may directly run only a named short bounded acceptance check; implementation, test authoring, long suites and ops stay with specialists. The procedure and report are owned by [`acceptance.md`](../skills/mstar-roles/references/project-manager/acceptance.md), not a dispatched role.
@@ -55,12 +55,12 @@ Topic skills, grouped by what they own:
 
 | Skill | Owns |
 |-------|------|
-| `mstar-harness-core` | Lifecycle state machine, authorization, task categories, skill index |
+| `mstar-harness-core` | Entry contract, lifecycle state machine, authorization, Layer 0 identity index |
 | `mstar-roles` | Role prompts and load selection |
 | `mstar-host` | Capability-first host adapter, quirks catalog, and Plan-mode bridge |
-| `mstar-phase-gates` | Prepare/Execute gates, clarify loop, hotfix route |
+| `mstar-phase-gates` | Prepare/Execute gates, clarify loop, hotfix route, unified verification policy |
 | `mstar-iteration` | Iteration lifecycle, phases 1–3, then the shared delivery and close-out references |
-| `mstar-dispatch-gates` | Dispatch, delegation boundaries, anti-recursion |
+| `mstar-dispatch-gates` | Layer 0 identity × permission matrix, delegation boundaries, anti-recursion |
 | `mstar-sdd` | Subagent-driven per-task implementation and review |
 | `mstar-branch-worktree` | Branches, worktrees, QC / PM Acceptance checkout alignment |
 | `mstar-conventions` | Harness paths, discovery, `.mstarc`, plan conventions |
@@ -76,12 +76,14 @@ Topic skills, grouped by what they own:
 | `mstar-prose` | Prose judged against HEAD: leaked-session narration, keep rules, and where durable rationale goes instead |
 | `mstar-audit` | Read-only audit variants: codebase, tests, PR review |
 | `mstar-pr-loop` | Opt-in PR review → fix loop until `ship it`; also the local iteration merge-ready review path under a recorded `reviewed-auto` (never under `reviewed-bot`) |
-| `mstar-e2e` | Explicit E2E, browser, device, and installed-deployment verification |
+| `mstar-e2e` | Pure domain method for explicit E2E, browser, device and installed-deployment verification (`external-e2e` cadence) |
 | `mstar-use-cli` | CLI reference: families, flags, exit and refusal codes |
 | `mstar-feedback` | On-demand export of one task's feedback: task boundary, source-labelled sanitized preview, fresh local save, no publish |
-| `pm` | Host-agnostic PM entry: one request/hotfix, or hand off iteration scope to `pm-iteration` |
+| `orche` | Top-level cross-session orchestrator entry: launch/patrol/steer/aggregate/relay, no product edits or lifecycle rows |
+| `mgr` | Middle-layer lead entry: persistent multi-`drt` non-delivery orchestration |
+| `pm` | Delivery-lead entry: one request/hotfix, or hand off iteration scope to `pm-iteration` |
 | `pm-iteration` | Iteration entry skill: interactive Phase 1 by default, resume of a locked iteration, or autonomous on explicit opt-in or a scale |
-| `drt` | Direct entry skill: one bounded unit, ending at a report or an AC evidence report |
+| `drt` | Direct leaf entry: one bounded unit, ending at a report or an AC evidence report |
 
 ## Storage and persistence
 
@@ -194,5 +196,5 @@ Context and limits:
 | Where do files live, and how do I change the layout? | **`mstar-conventions`** skill |
 | How does my host behave, and what does it enforce? | **`mstar-host`** (`SKILL.md`, `references/host-quirks.md`, and `references/plan-mode-bridge.md`) |
 | What does a term mean in this project? | [`CONCEPTS.md`](../CONCEPTS.md) |
-| How does the per-plan / iteration lifecycle run? | [`README.md`](../README.md#lead-entries), the **`pm`** and **`pm-iteration`** skill entries, and the **`mstar-iteration`** skill |
+| How does the per-plan / iteration lifecycle run? | [`README.md`](../README.md#delivery-lead-entries), the **`pm`** and **`pm-iteration`** skill entries, and the **`mstar-iteration`** skill |
 | How do I develop the harness itself? | [`AGENTS.md`](../AGENTS.md) |

@@ -29,8 +29,8 @@ Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支�
 
 **为什么用它**
 
-- **从请求到 PR** —— 描述一次需求即可：PM 维护计划、召集合适的专职角色，并推进到 PR；工作中断时，计划里记录了进度，方便之后继续。
-- **由专职角色分工，而不是一段超长 prompt** —— PM 负责编排；需求、架构、实现、QC、验收、审计、运维各有专属角色与明确边界。
+- **从请求到 PR** —— 描述一次需求即可：交付中层 `pm` 维护计划、召集合适的专职角色，并推进到 PR；工作中断时，计划里记录了进度，方便之后继续。
+- **四身份正交分层，而不是一段超长 prompt** —— `orche` 跨会话统筹，`mgr` 编排非交付多席位工作，`pm` 负责交付，`drt` 完成单席位有界单元；纯领域方法按需加载。
 - **留下可审计的轨迹** —— 计划、发现、审查报告与决策都记录在仓库的 harness 目录里，而不只是留在对话中。
 
 ![Morning Star Harness 在 dsh 中：PM 写出计划、executor 在功能分支上实现、三个独立 QC 席位审查、PM Acceptance 逐条标准映射证据，右侧栏「晨星工作流」面板列出未关闭项与问题走势](packages/dsh/docs/preview.zh.svg)
@@ -74,12 +74,21 @@ Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支�
 
 ## 使用
 
-两类入口对应两种工作模式。每个会话进入一次 **lead** 入口后描述工作，由 lead 推进生命周期；或者用一条 **direct** 入口，在接收它的会话里完成一个有界单元。
+四身份构成 Layer 0 权责层级。通过匹配工作的 skill 入口加载 `mstar-harness-core` 与入口契约。
+
+| 身份 | 入口 | 职责 |
+|------|------|------|
+| `orche` | `orche` skill | 直面 Owner：拉起并巡检 `pm` / `mgr` / 独立 `drt` 会话，汇总进度与证据，确认 drift 时纠偏，中继有界消息。不编辑产品分支、不写 store plan 行、不批 merge。 |
+| `mgr` | `mgr` skill | 持久多 `drt` 非交付编排：异步 shadow 验证、多席位 codebase/PR 审计、多场景 E2E、跨仓调研。不改产品分支、不写研发执行行、不签 merge/Done。 |
+| `pm` / `pm-iteration` | `pm` 或 `pm-iteration` skill | 软件交付生命周期：Prepare、Goal Contract、功能分支、SDD 派发、QC、PM Acceptance、PR 交付、Workflow Close Out。唯一 plan 执行行与 Done 写入者。 |
+| `drt` | `drt` skill | 单席位完成一个有界单元；零二次派发。 |
+
+各宿主进入 lead 入口的写法：
 
 | 宿主 | 进入 lead 入口 |
 |------|----------------|
-| dsh | `pm` skill |
-| omp | `/skill:pm` |
+| dsh | `pm` skill（或 `orche` / `mgr` skill） |
+| omp | `/skill:pm`（或 `/skill:orche`、`/skill:mgr`） |
 | OpenCode | `Project Manager` agent，或 `/pm` |
 | Cursor | `/pm` |
 | Kimi Code | 会话自动加载，或 `/skill:pm` |
@@ -90,38 +99,35 @@ Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支�
 | Qoder | `/morning-star-harness:pm` |
 | Antigravity CLI（`agy`） | `/pm` |
 
-### lead 入口
+### 交付 lead 入口
 
-`pm` 与 `pm-iteration` 是两个负责跑生命周期的 skill 入口：状态机、独立 QC、PM Acceptance、交付链与 Done。
+`pm` 与 `pm-iteration` 负责交付生命周期：状态机、独立 QC、PM Acceptance、交付链与 Done。
 
 | 入口 | 何时 |
 |------|------|
-| `pm` skill / `/pm` | 一个具体请求或 hotfix —— 例如*“给公开 API 加上限流，并补上测试。”* PM 补全模糊之处、写计划，在功能分支上走完 实现 → 独立 QC 审查 → 验收 → 完成。本轮没有修掉的已确认问题会被记录为 issue，而不是丢掉。`/pm` 停在迭代范围并指向 `pm-iteration` skill，不会直接进入 Phase 1。 |
-| `pm-iteration` skill | 一次迭代：默认在 Phase 1 进行交互式方向锁定（grill-me），随后继续推进执行（含分层 PR）、iteration-close 直到 Workflow Close Out；也可恢复已锁定的迭代；显式选择自主模式或给出 `scale`（`S` / `M` / `L` / `XL`，限制本次迭代承接的 plan 数量）时全程自动。 |
+| `pm` skill / `/pm` | 一个具体请求或 hotfix —— 澄清缺口、写计划、在功能分支上走完 实现 → 独立 QC → 验收 → 完成。`/pm` 停在迭代范围并指向 `pm-iteration`。 |
+| `pm-iteration` skill | 一次迭代：默认 Phase 1 交互式方向锁定，随后执行（含分层 PR）、iteration-close 与 Workflow Close Out；也可恢复已锁定迭代；显式选择自主模式或 `scale`（`S`/`M`/`L`/`XL`）时全程自动。 |
 
-一次迭代只有走完 Workflow Close Out 才算结束：已关闭的阶段、处于打开状态的 PR、已合并的 PR，单独都不构成完成。直接工作仍走八个斜杠命令 —— `/amazing-*` 与 `/codebase-*` —— 清单见 [`docs/commands.md`](docs/commands.md)；已退役的 `/iteration-*` 命令没有别名。各宿主的命令拼写不同 —— 有的需要插件前缀。
+一次迭代只有走完 Workflow Close Out 才算结束。`orche` 提供顶层跨会话总控，`mgr` 负责持久多 `drt` 非交付工作；二者都是 skill 入口，不是斜杠命令。
 
 ### direct 入口
 
-`drt` skill 入口 —— 像 `pm` 一样以 skill 方式调用（例如在支持 skill 调用的宿主上用 `/skill:drt`）—— 在接收它的会话里完成一个有界单元并停下：停在报告，写了代码则先公布验收标准、再在结束时停在 `AC | Evidence | Result` 表，验证请求则停在已授权环境检查的证据报告。它不登记 plan、不签署 Done、不跑交付链。direct 入口不派发第二个角色席位：需要多个 plan、迭代、交付链、合并授权或独立多席位评审时，改用 lead 入口。
+`drt` 在接收它的会话里完成一个有界单元并停下：停在报告、`AC | Evidence | Result` 表（写代码前先公布验收标准）或已授权验证报告。它不登记 plan、不签 Done、不跑交付链、不派发第二席位。需要多个 plan、迭代、交付、合并授权或独立多席位交付评审时使用 lead 入口；持久多席位非交付工作归属 `mgr`。
 
-`/amazing-*` 与 `/codebase-*` 命令是同一个 direct 模式。`amazing-*` 表示**不写仓库**（只读或验证）；`codebase-*` 表示**会写仓库**。
+`/amazing-*` 与 `/codebase-*` 是同一个 direct 模式：`amazing-*` **不写仓库**；`codebase-*` **会写仓库**。
 
 | 命令 | 何时 |
 |------|------|
-| `/amazing-audit [keywords]` | 只读盘点，产出按优先级排序、有证据支持的发现；按类别聚焦（`bug`、`security`、`perf`、`tech-debt`、…）可缩小范围，也可用 `prompt` / `harness` 审计目标模型适配并给出建议改动。 |
-| `/amazing-pr-review [pr\|branch] [quick\|default\|deep]` | 合并前审查 PR 或分支，三档强度，最终给出唯一结论：settled（无中断完成、必需领域全部打开、已解析的 diff basis 可读且完整）的 run 按 finding tally 给出 `ship it`、`needs fixes` 或 `blocked`；仅在三种情况下给出唯一派生的 `incomplete`：run 在综合之前被中止，必需领域从未打开，或已解析的 diff basis 不可读。超过 wall clock 预算不属于这三种情况：完整覆盖的 run 即使超时，仍按 tally 给出结论，并把超时作为 note 声明。 |
+| `/amazing-audit [keywords]` | 只读优先级发现报告；按类别聚焦（`bug`、`security`、`perf`、`tech-debt`、…）或 `prompt` / `harness` 目标模型审计。 |
+| `/amazing-pr-review [pr\|branch] [quick\|default\|deep]` | 合并前审查，给出唯一结论：`ship it`、`needs fixes`、`blocked`，或派生 `incomplete`。 |
 | `/amazing-test-audit [scope] [quick\|deep] [campaign]` | 对测试面做只读审计 → 产出删除、修复、合并或迁移测试的计划。 |
-| `/amazing-wish [product\|goal] [constraints]` | 把一个产品愿望重写为刻意“离谱”的 10 倍/100 倍愿望，与进取版、保守版方案对比，并给出最便宜的可否证实验与可直接复用的提示词 —— 不做任何实现。 |
-| `/amazing-e2e-check [environment] [scenarios]` | 在独立 workflow 中运行你明确要求的浏览器、真机或安装部署场景。 |
-| `/codebase-comment-cleanup [path\|subsystem] [dry-run]` | 把每条代码注释归入 删除 / ADR / issue / 保留并定型 四类；按 PR 逐个收紧（ratchet）只读取本次 diff 触及的注释，因此闸门只判定本次变更新增或修改的注释，既有语料保持 advisory。 |
-| `/codebase-arch-governance [path\|subsystem] [dry-run] [rounds N]` | 把代码库分闭环批次收敛到其当前需求本应产出的形态：每批只做总复杂度最低的一项改动，迁移全部调用方、删除被替代的实现，并把已确立的规则固化为可执行检查。`dry-run` 只在回复中给出排序后的候选与已观测基线——不建审计运行目录、不写报告/证据文件、不捕获 issue、不写 ADR，也不改代码。`rounds N`（正整数，默认 1）限定一次调用可完成的闭环批次数。 |
-| `/codebase-skills-improve [path\|subsystem] [dry-run]` | 审计并压缩 agent 可见文本——skill body、其 reference、agent 规则——把每条要求提升到其最强载体：可执行约束、已验证的 canonical 链接或精简判断散文。只有检查、已验证链接或针对无独立义务文本的 no-op 探针能证明时，才删除散文；`dry-run` 只报告要求清单与缺口，不做修改。 |
+| `/amazing-wish [product\|goal] [constraints]` | 把产品愿望重写为 10 倍/100 倍愿望与最便宜的可否证实验，并给出可复用提示词 —— 不做实现。 |
+| `/amazing-e2e-check [environment] [scenarios]` | 在独立 `external-e2e` workflow 中运行明确要求的浏览器、真机或安装部署场景。 |
+| `/codebase-comment-cleanup [path\|subsystem] [dry-run]` | 把注释归入 删除 / ADR / issue / 保留并定型；按 PR ratchet 只读取 diff 触及的注释。 |
+| `/codebase-arch-governance [path\|subsystem] [dry-run] [rounds N]` | 以闭环批次收敛代码库：每批只做复杂度最低的一项改动，迁移全部调用方，删除被替代路径。 |
+| `/codebase-skills-improve [path\|subsystem] [dry-run]` | 审计并压缩 agent 可见文本，把每条要求提升到最强载体。 |
 
-`amazing-*` 入口只读取并报告，从不改你的代码；`codebase-*` 会。有两条边界要知道：`/amazing-pr-review` 在你给出 PR 编号时会把发现以 comment review 发布到 GitHub —— 它从不 approve、request changes 或 merge；`/amazing-e2e-check` 只在你主动要求时运行，其中触及真实环境的步骤需要明确授权。参数、逐条细节与归属 skill 见 [`docs/commands.md`](docs/commands.md)。
-
-`mstar-feedback` skill 把某个已完成、失败或中断的任务导出为反馈，无需计划、回放或事先准备。像其他 skill 一样直接请求即可（例如*“导出上一个任务的反馈”*）：它先确定边界（有两个不同任务都符合时会先询问），再预览一份脱敏的 Markdown 报告，每条事实标注为已观测、推导或未观测，并且只在你要求时保存到本地的新文件（不覆盖、不进入跟踪路径）。它不发布任何内容：是否分享该文件由你决定，各宿主也不会预加载这个 skill。技能表见 [`docs/runtime-reference.md`](docs/runtime-reference.md#roles-and-skills)。
-
+两条边界：`/amazing-pr-review` 在给出 PR 编号时将发现作为 GitHub comment review 发布（从不 approve、request changes 或 merge）；`/amazing-e2e-check` 只在明确请求时运行，真实环境步骤需明确授权。参数与归属 skill 见 [`docs/commands.md`](docs/commands.md)。`mstar-feedback` 按请求导出一个任务的脱敏反馈报告；见 [`docs/runtime-reference.md`](docs/runtime-reference.md#roles-and-skills)。
 ## 工作流
 
 ![分层交付：从执行到 Workflow Close Out — 层 PR 与执行并行，只有 close-delta 层依赖 close，所有必需层合并后整链证明，最后 Workflow Close Out](assets/workflow.zh.svg)
@@ -152,6 +158,43 @@ mstar-harness dashboard
 
 在支持 MCP 的编程工具中，可以查看 issue、roadmap 和 workflow，并调用对应的 CLI 操作与检查，而不必编写 shell 命令。`mstar-harness mcp` 是本包中的 stdio 服务。它遵守与 CLI 相同的规则 —— 不是一项新权限 —— 也没有单独的 MCP 包。
 
+## 四层技能架构与角色
+
+Layer 0 执行身份：`orche` → `pm` / `pm-iteration`（交付）或 `mgr`（非交付编排）→ `drt`（叶执行）。唯一权限矩阵在 `mstar-dispatch-gates`；入口契约在 `mstar-harness-core/references/entry-contract.md`。
+
+Layer 1 派发与通道：一个权限矩阵加一份跨会话通道契约（`orche/references/channel.md`），覆盖拉起、发送、读取、超时/重试、只读巡检与清理，适配各受支持载体。
+
+Layer 2 交付生命周期：`pm` / `pm-iteration` 负责 Prepare → Execute → QC → PM Acceptance → 交付 → Workflow Close Out。验证以正交两轴声明：`verification_surface`（`visual` | `behavioral` | `none`）× `verification_cadence`（`final` | `sync-checkpoint` | `async-sidecar` | `external-e2e`）；策略见 `mstar-phase-gates/references/verification.md`。
+
+Layer 3 纯领域方法：`mstar-verification`、`mstar-audit`、`mstar-wish`、`mstar-coding-behavior`、`mstar-design-md`、`mstar-design-system`、`mstar-doc-corpus`、`mstar-knowledge`、`mstar-prose`、`mstar-solution-options`、`mstar-skill-authoring`、`mstar-feedback` 与 `mstar-e2e` 生命周期无关，按需作为方法加载，不携带权限。
+
+角色目录：
+
+| Agent ID | 职责 |
+|----------|------|
+| `project-manager` | 交付生命周期编排、路由、PM Acceptance 与唯一 Done 签署 |
+| `prototyper` | 探索用户路径，制作原型，提取组件测试输入 |
+## 文档
+
+- [`docs/runtime-reference.md`](docs/runtime-reference.md) —— 组件、存储布局、四层架构、角色与技能、CLI 与 MCP 参考。
+- [`INSTALL.md`](INSTALL.md) —— 各宿主的安装与校验，以及 `report` 命令的完整说明。
+- [`docs/commands.md`](docs/commands.md) —— 八个直接斜杠命令（`amazing-*`、`codebase-*`）与 skill 入口（`orche`、`mgr`、`pm`、`pm-iteration`、`drt`）：参数、适用场景、归属 skill。
+- [`docs/migration-5.0.md`](docs/migration-5.0.md) —— 从 4.9.x 升级到 5.0：破坏性变更、cutover 阶梯与拒绝恢复。
+- [`docs/migration-6.0.md`](docs/migration-6.0.md) —— 从 5.x 升级到 6.0：破坏性与行为变更、升级路径与恢复。
+- [`CONCEPTS.md`](CONCEPTS.md) —— harness 在 skills 与文档中使用的术语表。
+- 更新说明：[`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG_CN.md`](CHANGELOG_CN.md)。CLI 参数：**`mstar-use-cli`** skill。
+- 维护者：[`AGENTS.md`](AGENTS.md)。
+| `verifier` | 只读核对用户目标、原型还原度与证据充分性 |
+| `architect` | 架构与技术契约 |
+| `fullstack-dev` / `fullstack-dev-2` | 后端主导实现 / 第二并行轨 |
+| `frontend-dev` | UI、交互、前端性能 |
+| `code-reviewer` | SDD per-task 审查；codebase audit |
+| `qc-specialist` / `-2` / `-3` | QC 三审 |
+| `ops-engineer` | 部署、监控、基础设施、E2E 执行 |
+| `writing-specialist` | 文档、小说、文案、脚本 |
+| `prompt-engineer` | prompt / skill / rule |
+
+角色遵循 `mstar-*` skills。验收流程见 [`mstar-roles/references/project-manager/acceptance.md`](skills/mstar-roles/references/project-manager/acceptance.md)。
 安装之后，宿主通常已经带有启动配置，见 [`INSTALL.md`](INSTALL.md#installing-the-mcp-tools)。带静态 JSON 配置的宿主使用下面这种形式（`npx` 使用 PATH 上的 Node 执行该 bin，见 [安装前置要求](INSTALL.md#prerequisites)）。不要把它粘贴到宿主已经写好的文件上。OpenCode 不读取静态文件 —— 它的插件通过 `config` hook 注入该服务。dsh 是例外：自带的配置行在 profile 包含 `@deepseek-ai/dsh-mcp-client` 之前不会生效（`dsh plugin --profile web add @deepseek-ai/dsh-mcp-client`）。
 
 ```json
@@ -208,24 +251,6 @@ jobs:
 
 消费方没有的语料就是一次普通失败，因此只选择自己拥有语料的检查。
 
-## 角色与技能
-
-| Agent ID | 职责 |
-|----------|------|
-| `project-manager` | 路由、分派、阶段推进、产品需求/优先级/调研综合、证据驱动的 PM Acceptance 与唯一 Done 签署 |
-| `prototyper` | 探索用户路径，制作原型，提取组件测试输入 |
-| `verifier` | 只读核对用户目标、原型还原度与证据充分性，不做 QC、不签署验收 |
-| `architect` | 架构与技术契约 |
-| `fullstack-dev` / `fullstack-dev-2` | 后端主导实现 / 第二并行轨 |
-| `frontend-dev` | UI、交互、前端性能 |
-| `code-reviewer` | SDD per-task 快速验证；codebase audit（`audit` 类） |
-| `qc-specialist` / `-2` / `-3` | QC 三审 |
-| `ops-engineer` | 部署、监控、基础设施 |
-| `writing-specialist` | 文档、小说、文案、脚本 |
-| `prompt-engineer` | prompt / skill / rule |
-
-**project-manager** 在你的会话中运行，负责产品需求与验收，将架构、实现、独立审查、审计、运维和写作派给对应专业角色。每个角色遵循 `mstar-*` skills。验收流程见 [`mstar-roles/references/project-manager/acceptance.md`](skills/mstar-roles/references/project-manager/acceptance.md)。
-
 ## 命令行
 
 `mstar-harness` CLI 覆盖会话之外的事务：issue、roadmap、工作流状态、各类校验、看板与 MCP。
@@ -241,17 +266,6 @@ mstar-harness schema --command issue.close  # 同一份契约的机器可读 JSO
 - `mstar-harness report` 生成离线、脱敏的 GitHub issue 报告草稿，供你检查后再提交。
 
 宿主接入、issue 与 roadmap 命令族，以及这些界面背后的细节，见 [`docs/runtime-reference.md`](docs/runtime-reference.md)。
-
-## 文档
-
-- [`docs/runtime-reference.md`](docs/runtime-reference.md) —— 组件、存储布局、角色与技能、CLI 与 MCP 参考。
-- [`INSTALL.md`](INSTALL.md) —— 各宿主的安装与校验，以及 `report` 命令的完整说明。
-- [`docs/commands.md`](docs/commands.md) —— 八个直接斜杠命令与两个 lead skill 入口：参数、适用场景、归属 skill。
-- [`docs/migration-5.0.md`](docs/migration-5.0.md) —— 从 4.9.x 升级到 5.0 协作权威：有哪些破坏性变更、cutover 阶梯，以及拒绝后的恢复。
-- [`docs/migration-6.0.md`](docs/migration-6.0.md) —— 从 5.x 升级到 6.0：破坏性与行为变更、升级路径与恢复。
-- [`CONCEPTS.md`](CONCEPTS.md) —— harness 在 skills 与文档中使用的术语表。
-- 更新说明：[`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG_CN.md`](CHANGELOG_CN.md)。CLI 参数：**`mstar-use-cli`** skill。
-- 维护者：[`AGENTS.md`](AGENTS.md)。
 
 ## 许可
 

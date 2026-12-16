@@ -1,6 +1,8 @@
 # ADR: Add opt-in high-risk in-flight goal checkpoints
 
 Status: implemented — the workflow guidance gains opt-in high-risk pivot checkpoints only, with no new role, authority or engine surface.
+Archived: 2026-12-17 — superseded by docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md
+Superseded-by: docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md
 Date: 2026-12-16
 Scope: `mstar-verification`, `mstar-prepare`, `mstar-phase-gates`, `mstar-artifacts`, `mstar-roles` (`project-manager`, `verifier`), `mstar-sdd` and `mstar-iteration` workflow guidance.
 

@@ -1,6 +1,6 @@
 ---
 name: mstar-doc-corpus
-description: "Use for writing, auditing or maintaining the three-layer document corpus — `{KNOWLEDGE_DIR}` engineering knowledge, `{SPECS_DIR}` current-state specs and `{ADR_DIR}` decision records — covering layer boundaries, section skeletons, naming, lifecycle and the optional validator. No harness lifecycle or store is required."
+description: "Use when writing, auditing or maintaining `{KNOWLEDGE_DIR}`, `{SPECS_DIR}` or `{ADR_DIR}` documents: layer boundaries, skeletons, naming and lifecycle. No harness lifecycle or store required."
 ---
 
 # mstar-doc-corpus（三层文档语料契约）
@@ -20,7 +20,7 @@ Three layers, three jobs, one boundary: knowledge (`{KNOWLEDGE_DIR}`) carries wh
 
 ## Load order
 
-No harness: this skill plus the needed layer reference. Harness running on `lead`/`standard` startup: `mstar-harness-core` first; a `direct` unit takes Mode/Authority/Evidence from `drt` § Direct protocol; paths → `mstar-conventions`; process artifacts → `mstar-artifacts/references/knowledge-and-designs.md`.
+Lifecycle-independent (Layer 3 pure domain method). Load on demand from the calling identity with the needed layer reference; read `mstar-harness-core` only on demand for a lifecycle or authorization conflict; paths → `mstar-conventions`; process artifacts → `mstar-artifacts/references/knowledge-and-designs.md`.
 
 ## The three layers
 

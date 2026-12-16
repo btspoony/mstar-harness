@@ -130,14 +130,14 @@ Before writable dispatch, verify the actual source checkout/branch against ordin
 
 Cross-plan ready work follows the **Cross-plan parallel safety gate** above, including under an explicit worktree waiver. Delivery merges stay serial. No per-row execution lease/bind/claim qualification exists.
 
-### Rescheduling checkpoint（主动调度检查点）
+### Rescheduling trigger（主动调度触发点）
 
-<!-- host-hook: rescheduling-checkpoint -->
-> Execute the active host reference's `## Host hooks` declaration for `rescheduling-checkpoint`; this file defines no host action.
+<!-- host-hook: rescheduling-trigger -->
+> Execute the active host reference's `## Host hooks` declaration for `rescheduling-trigger`; this file defines no host action.
 
-Phase 2 缺的不是新调度器，而是一个**具名的重新评估时刻** —— `Rescheduling checkpoint` 就是它。本文件是 procedure 的**唯一 home**：**不**新增 scheduler / DAG / 第二 ready-state register，判断仍由 PM 按下列步骤做出，结果只落在 PM 正常 transcript / ledger。
+Phase 2 缺的不是新调度器，而是一个**具名的重新评估时刻** —— `Rescheduling trigger` 就是它。本文件是 procedure 的**唯一 home**：**不**新增 scheduler / DAG / 第二 ready-state register，判断仍由 PM 按下列步骤做出，结果只落在 PM 正常 transcript / ledger。
 
-**五个冻结 reason**（checkpoint 触发词；宿主若在 `rescheduling-checkpoint` 锚点声明 receipt，消费的是**同一词汇** —— 该 receipt 只记录「已按本 procedure 评估」的事实 + decision/reason，**不**推断依赖就绪、**不**选择派发；**禁止**自造同义词 —— 锚点契约 → **`mstar-host`** § 4. Host Hooks (Anchor Contract)）：
+**五个冻结 reason**（trigger 触发词；宿主若在 `rescheduling-trigger` 锚点声明 receipt，消费的是**同一词汇** —— 该 receipt 只记录「已按本 procedure 评估」的事实 + decision/reason，**不**推断依赖就绪、**不**选择派发；**禁止**自造同义词 —— 锚点契约 → **`mstar-host`** § 4. Host Hooks (Anchor Contract)）：
 
 | reason | 触发时刻 |
 | --- | --- |
@@ -147,9 +147,9 @@ Phase 2 缺的不是新调度器，而是一个**具名的重新评估时刻** �
 | `ownership-changed` | Assigned writable paths, source branches or checkout ownership change |
 | `capacity-changed` | Native leaf capacity changes as tasks start or settle |
 
-PR tracker 返回的结果是 `result-settled` 输入之一：只消费一次，把确认的 finding 作为普通 fix 派发给所属 implementer（每 PR head 一个 pusher），并在下一次 delivery line advance 时按既有 reason 安排传播检查点——不新增第六个 reason，也不把 tracker 报告当成已接受的工作 → `mstar-iteration/references/pr-stack.md`「Tracking」「Propagation」。
+PR tracker 返回的结果是 `result-settled` 输入之一：只消费一次，把确认的 finding 作为普通 fix 派发给所属 implementer（每 PR head 一个 pusher），并在下一次 delivery line advance 时按既有 reason 安排传播触发点——不新增第六个 reason，也不把 tracker 报告当成已接受的工作 → `mstar-iteration/references/pr-stack.md`「Tracking」「Propagation」。
 
-本节只管派发调度：`Rescheduling checkpoint` 五个冻结 reason 保持仅用于调度判断。若 plan 声明了可选的 `## Goal Checkpoints`，跨 plan Goal Checkpoint 与之分离——被门控的 plan 落到 `delivery.head_ref` 后、依赖它的 plan 开始构建前，由生产方运行 Checkpoint Probe，PM 将干净盲包交只读 `verifier` 脉冲，并按 `on-track` / `impl-drift` / `goal-or-assumption-break` / `evidence-missing` 路由恢复（契约 → `mstar-verification/references/shared/evidence-contract.md` § Goal checkpoints）；它不新增第六个调度 reason，无关就绪工作继续并行，`on-track` 零人工中断，权威与审阅席位不变。
+本节只管派发调度：`Rescheduling trigger` 五个冻结 reason 保持仅用于调度判断。若 plan 声明 `verification_cadence: sync-checkpoint`（正文 `## Verification Checkpoints`），跨 plan Verification Checkpoint 与之分离——被门控的 plan 落到 `delivery.head_ref` 后、依赖它的 plan 开始构建前，由生产方运行 Verification Checkpoint Probe，PM 将干净盲包交只读 `verifier` 脉冲，并按 `on-track` / `impl-drift` / `goal-or-assumption-break` / `evidence-missing` 路由恢复（契约 → `mstar-verification/references/shared/evidence-contract.md` § Verification checkpoints）；它不新增第六个调度 reason，无关就绪工作继续并行，`on-track` 零人工中断，权威与审阅席位不变。
 
 **Delivery line advance**：每次 coordinator 串行 merge 后，结果提交经 `mstar plan done` 的 `--delivery-base-sha` / `--delivery-result-sha` / `--delivery-layer-ref` 发布为该 plan 的 layer ref，并写入 `delivery.head_ref`；随后把 delivery worktree 对齐到该提交（clean checkout 中 `git checkout --detach <result>`）。交付线没有独立 upstream 同步：push 只按 layer ref 的普通 push cadence（`pr-stack.md`「Opening」）。size stop 只停该 layer PR，从不停已接受的交付线。
 

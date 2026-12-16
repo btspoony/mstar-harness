@@ -1,6 +1,6 @@
 ---
 name: mstar-issue-mirror
-description: "Use when asked to mirror this repository's local issues to Linear, or to pull Linear issue state back and associate it with local issues. Owns the mstar issue-sync pending/apply/ingest loop; every Linear call is made by the host's Linear MCP tools, never by mstar."
+description: "Use to mirror local issues to Linear or pull Linear state back, owning the issue-sync pending/apply/ingest loop through host Linear MCP tools."
 ---
 
 # Issue Mirror (Linear)

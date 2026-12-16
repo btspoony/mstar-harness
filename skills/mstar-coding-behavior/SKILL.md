@@ -1,11 +1,15 @@
 ---
 name: mstar-coding-behavior
-description: "Use when an implementer role (fullstack-dev, frontend-dev, ops-engineer) does non-trivial implementation, debugging or refactoring in any project — requirement drift, speculative complexity, agent-facing interfaces — or when a judging review or audit seat (qc-specialist, code-reviewer — the audit executor, `pr`-variant domain review seats and the independent cross-domain security seat, not a Stage 1 collect seat) judges § Requirement-first simplicity, § Surgical diagnosis and review, the § Evidence keep/delete rule, comment necessity or evidence and test selection. Not workflow or role selection."
+description: "Use for non-trivial implementation, debugging or refactoring, and for judging review or audit seats applying the requirement-first, diagnosis, evidence keep/delete, comment and test-selection rules. Not workflow or role selection."
 ---
 
 # Coding Behavior
 
 Start from the user's original outcome, not from the machinery already built.
+
+## Load Order
+
+Lifecycle-independent (Layer 3 pure domain method). Load on demand as an implementer or judging-seat method; read `mstar-harness-core` only on demand for a lifecycle or authorization conflict.
 
 ## Workflow
 

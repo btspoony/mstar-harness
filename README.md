@@ -73,12 +73,21 @@ Upgrading an existing 4.x install is a reviewed cutover, not an installer step; 
 
 ## Use
 
-Two entry families cover two work modes. Enter a **lead** entry once per session and describe the work; the lead runs the lifecycle. Or run one **direct** entry for one bounded unit in the session that receives it.
+Four execution identities form the Layer 0 hierarchy. Load `mstar-harness-core` and the entry contract through the skill entry that matches the work.
+
+| Identity | Entry | Owns |
+|----------|-------|------|
+| `orche` | `orche` skill | Faces the Owner: launches and patrols `pm` / `mgr` / standalone `drt` sessions, aggregates progress and evidence, steers on confirmed drift, relays bounded messages. Never edits product branches, writes store plan rows or approves merges. |
+| `mgr` | `mgr` skill | Persistent multi-`drt` non-delivery orchestration: async shadow verification, multi-seat codebase/PR audits, multi-scenario E2E, cross-repo research. Never edits product branches, writes development execution rows or approves merges/Done. |
+| `pm` / `pm-iteration` | `pm` or `pm-iteration` skill | Software delivery lifecycle: Prepare, Goal Contract, feature branches, SDD dispatch, QC, PM Acceptance, PR delivery, Workflow Close Out. Sole writer of plan execution rows and Done. |
+| `drt` | `drt` skill | One bounded unit in one seat; zero delegation. |
+
+Host spelling of the lead entries:
 
 | Host | Enter a lead entry |
 |------|--------------------|
-| dsh | `pm` skill |
-| omp | `/skill:pm` |
+| dsh | `pm` skill (or `orche` / `mgr` skill) |
+| omp | `/skill:pm` (or `/skill:orche`, `/skill:mgr`) |
 | OpenCode | `Project Manager` agent, or `/pm` |
 | Cursor | `/pm` |
 | Kimi Code | auto-loads in a session, or `/skill:pm` |
@@ -89,38 +98,35 @@ Two entry families cover two work modes. Enter a **lead** entry once per session
 | Qoder | `/morning-star-harness:pm` |
 | Antigravity CLI (`agy`) | `/pm` |
 
-### Lead entries
+### Delivery lead entries
 
-`pm` and `pm-iteration` are the two skill entries that run the lifecycle: state machine, independent QC, PM Acceptance, the delivery chain, and Done.
+`pm` and `pm-iteration` run the delivery lifecycle: state machine, independent QC, PM Acceptance, the delivery chain and Done.
 
 | Entry | When |
 |-------|------|
-| `pm` skill / `/pm` | One request or hotfix — for example, *"Add rate limiting to the public API and cover it with tests."* The PM clarifies the gaps, writes a plan, runs the work on a feature branch, and drives it through implement → independent QC review → acceptance → done. Confirmed problems that are not fixed in this round are captured as issues instead of being dropped. `/pm` stops at iteration scope and names the `pm-iteration` skill instead of entering Phase 1. |
-| `pm-iteration` skill | An iteration: interactive direction lock (grill-me) in Phase 1 by default, then continue through execution with its layered pull requests, iteration-close, and Workflow Close Out; resumes an already locked iteration; runs autonomously when you opt in or pass a scale (`S` / `M` / `L` / `XL`), which caps how many plans the iteration takes on. |
+| `pm` skill / `/pm` | One request or hotfix — clarify gaps, write a plan, work on a feature branch, drive implement → independent QC → acceptance → Done. `/pm` stops at iteration scope and names `pm-iteration`. |
+| `pm-iteration` skill | An iteration: interactive direction lock in Phase 1 by default, then execution with layered pull requests, iteration-close and Workflow Close Out; resumes a locked iteration; autonomous with explicit opt-in or scale (`S`/`M`/`L`/`XL`). |
 
-An iteration ends only after Workflow Close Out: a closed phase, an open pull request, or a merged pull request is not completion by itself. Direct work stays on the eight slash commands — `/amazing-*` and `/codebase-*` — listed in [`docs/commands.md`](docs/commands.md); the retired `/iteration-*` commands have no alias. Command spelling differs per host — some hosts require a plugin prefix.
+An iteration ends only after Workflow Close Out. `orche` provides top-level cross-session orchestration and `mgr` owns persistent non-delivery multi-`drt` work; both are skill entries, not slash commands.
 
 ### Direct entries
 
-The `drt` skill entry — invoked like `pm`, as a skill (for example `/skill:drt` on a host that invokes skills) — runs one bounded unit in the session that received it and stops: at a report, at an `AC | Evidence | Result` table when it wrote code (publishing the acceptance criteria before the first edit), or at the evidence report of the environment checks you authorized. It registers no plan, signs no Done, and runs no delivery chain. Direct entries never dispatch a second role seat: when the work needs several plans, an iteration, the delivery chain, merge authorization, or independent multi-seat review, use a lead entry.
+`drt` runs one bounded unit in the session that received it and stops: at a report, an `AC | Evidence | Result` table (publishing ACs before the first edit), or an authorized verification report. It registers no plan, signs no Done, runs no delivery chain and dispatches no second seat. Use a lead entry when the work needs several plans, an iteration, delivery, merge authorization or independent multi-seat delivery review; persistent multi-seat non-delivery work belongs to `mgr`.
 
-The `/amazing-*` and `/codebase-*` commands are the same direct mode. `amazing-*` means **no repository writes** — a read-only or verification entry; `codebase-*` means it **writes the repository**.
+`/amazing-*` and `/codebase-*` are the same direct mode: `amazing-*` makes **no repository writes**; `codebase-*` **writes the repository**.
 
 | Command | When |
 |---------|------|
-| `/amazing-audit [keywords]` | Read-only survey that produces prioritized, evidence-backed findings; narrow it with a category focus (`bug`, `security`, `perf`, `tech-debt`, …) or use `prompt` / `harness` for target-model fit and proposed changes. |
-| `/amazing-pr-review [pr\|branch] [quick\|default\|deep]` | Pre-merge review of a PR or branch at three strengths, ending in one verdict — `ship it`, `needs fixes`, or `blocked` from the finding tally on a settled run (completed without a stop, every required domain opened, the resolved diff basis readable and complete), or the single derived `incomplete` on exactly three conditions — the run stopped before synthesis, a required domain seat never opened, or the resolved diff basis could not be read. A wall-clock overrun is not one of them: a fully covered run past its budget publishes its tally-derived verdict and declares the overrun as a note. |
-| `/amazing-test-audit [scope] [quick\|deep] [campaign]` | Read-only audit of the test surface → plans to delete, repair, consolidate, or relocate tests. |
-| `/amazing-wish [product\|goal] [constraints]` | Rewrites one product desire as a deliberately delusional 10×/100× wish, sets it against ambitious and conservative baselines, and returns the cheapest experiment that could kill it plus a ready-to-reuse prompt — no implementation. |
-| `/amazing-e2e-check [environment] [scenarios]` | Runs browser, device, or installed-deployment scenarios you explicitly asked for, in a separate workflow. |
-| `/codebase-comment-cleanup [path\|subsystem] [dry-run]` | Triage every code comment into delete / ADR / issue / keep-with-shape; the per-PR ratchet only reads comments a diff touches, so the gate judges only what the change adds or edits and the existing corpus stays advisory. |
-| `/codebase-arch-governance [path\|subsystem] [dry-run] [rounds N]` | Converge the codebase toward the shape its current requirements would have produced, in closed batches: one lowest-total-complexity move at a time, every caller migrated, the replaced path deleted, the settled rule locked by a check. `dry-run` returns the ranked candidates and their observed baseline in the response — no audit run, report, issue or ADR write, and no editing. `rounds N` (a positive integer, one by default) bounds how many closed batches one invocation completes. |
-| `/codebase-skills-improve [path\|subsystem] [dry-run]` | Audit and compress agent-facing text — skill bodies, their references, agent rules — by lifting each requirement to its strongest carrier: an executable constraint, a validated canonical link, or concise judgment prose. Prose goes only when a check, validated link, or no-op probe for obligation-free text justifies it; `dry-run` reports the claim inventory and the gaps without editing. |
+| `/amazing-audit [keywords]` | Read-only prioritized findings report; narrow by category focus (`bug`, `security`, `perf`, `tech-debt`, …) or `prompt` / `harness` model-fit audit. |
+| `/amazing-pr-review [pr\|branch] [quick\|default\|deep]` | Pre-merge review ending in one verdict: `ship it`, `needs fixes`, `blocked`, or the derived `incomplete`. |
+| `/amazing-test-audit [scope] [quick\|deep] [campaign]` | Read-only audit of the test surface → plans to delete, repair, consolidate or relocate tests. |
+| `/amazing-wish [product\|goal] [constraints]` | Rewrites one product desire as a deliberately delusional 10×/100× wish with the cheapest killing experiment plus a reusable prompt — no implementation. |
+| `/amazing-e2e-check [environment] [scenarios]` | Runs explicitly requested browser, device or installed-deployment scenarios in a separate `external-e2e` workflow. |
+| `/codebase-comment-cleanup [path\|subsystem] [dry-run]` | Triages comments into delete / ADR / issue / keep-with-shape; the per-PR ratchet reads only touched comments. |
+| `/codebase-arch-governance [path\|subsystem] [dry-run] [rounds N]` | Converges the codebase in closed verified batches: one lowest-complexity move, every caller migrated, replaced path deleted. |
+| `/codebase-skills-improve [path\|subsystem] [dry-run]` | Audits and compresses agent-facing text, lifting each requirement to its strongest carrier. |
 
-The `amazing-*` entries read and report and never edit your code; the `codebase-*` entries do. Two boundaries to know: `/amazing-pr-review` posts its findings to GitHub as a comment review when you give it a pull-request number — it never approves, requests changes, or merges — and `/amazing-e2e-check` runs only when you ask for it, with steps that touch a real environment requiring explicit authorization. Arguments, per-entry detail, and owning skills: [`docs/commands.md`](docs/commands.md).
-
-The `mstar-feedback` skill exports the feedback for one completed, failed or interrupted task, with no plan, replay or prior setup. Ask for it like any other skill — for example *"export the feedback for the last task"* — and it fixes the boundary first (asking when two different tasks fit), previews a sanitized Markdown report with each fact labelled observed, derived or not observed, and saves it only when you ask, to a fresh local file outside tracked paths. It publishes nothing: sharing the file is your own action, and no host preloads the skill. Skill table: [`docs/runtime-reference.md`](docs/runtime-reference.md#roles-and-skills).
-
+Two boundaries: `/amazing-pr-review` posts findings as a GitHub comment review when given a PR number (never approve, request changes or merge); `/amazing-e2e-check` runs only on explicit request with explicit authorization for real-environment steps. Arguments and owning skills: [`docs/commands.md`](docs/commands.md). `mstar-feedback` exports one task's sanitized feedback report on request; see [`docs/runtime-reference.md`](docs/runtime-reference.md#roles-and-skills).
 ## Workflow
 
 ![Layered delivery: from execute to Workflow Close Out — layer PRs run beside execute, only a close-delta layer depends on close, every required layer merges, then whole-chain proof and Workflow Close Out](assets/workflow.svg)
@@ -151,6 +157,43 @@ Details: [`docs/runtime-reference.md`](docs/runtime-reference.md#cli-contract).
 
 From a coding tool that supports MCP, look up issues, the roadmap, and workflows, and run the matching CLI operations and checks, without writing a shell command. `mstar-harness mcp` is the stdio server in this package. It follows the same rules as the CLI — not a new permission — and there is no separate MCP package.
 
+## Four-layer skill architecture and roles
+
+Layer 0 execution identities: `orche` → `pm` / `pm-iteration` (delivery) or `mgr` (non-delivery orchestration) → `drt` (leaf). The single permission matrix lives in `mstar-dispatch-gates`; the entry contract lives in `mstar-harness-core/references/entry-contract.md`.
+
+Layer 1 dispatch and channels: one permission matrix plus one cross-session channel contract (`orche/references/channel.md`) covering launch, send, read, timeout/retry, read-only patrol and cleanup across supported carriers.
+
+Layer 2 delivery lifecycle: `pm` / `pm-iteration` own Prepare → Execute → QC → PM Acceptance → delivery → Workflow Close Out. Verification is declared orthogonally as `verification_surface` (`visual` | `behavioral` | `none`) × `verification_cadence` (`final` | `sync-checkpoint` | `async-sidecar` | `external-e2e`); policy in `mstar-phase-gates/references/verification.md`.
+
+Layer 3 pure domain methods: `mstar-verification`, `mstar-audit`, `mstar-wish`, `mstar-coding-behavior`, `mstar-design-md`, `mstar-design-system`, `mstar-doc-corpus`, `mstar-knowledge`, `mstar-prose`, `mstar-solution-options`, `mstar-skill-authoring`, `mstar-feedback` and `mstar-e2e` are lifecycle-independent and load on demand as methods, not authority.
+
+Role catalogue:
+
+| Agent ID | Responsibility |
+|----------|----------------|
+| `project-manager` | Delivery lifecycle orchestration, routing, PM Acceptance and sole Done sign-off |
+| `prototyper` | Explore user journeys, build prototypes and derive component test inputs |
+## Documentation
+
+- [`docs/runtime-reference.md`](docs/runtime-reference.md) — components, storage layout, four-layer architecture, roles and skills, CLI and MCP reference.
+- [`INSTALL.md`](INSTALL.md) — install and verification per host, plus the `report` command in detail.
+- [`docs/commands.md`](docs/commands.md) — the eight direct slash commands (`amazing-*`, `codebase-*`) and skill entries (`orche`, `mgr`, `pm`, `pm-iteration`, `drt`): arguments, when to use, owning skill.
+- [`docs/migration-5.0.md`](docs/migration-5.0.md) — upgrading from 4.9.x to 5.0: breaking changes, cutover ladder and refusal recovery.
+- [`docs/migration-6.0.md`](docs/migration-6.0.md) — upgrading from 5.x to 6.0: breaking and behavioral changes, upgrade path and recovery.
+- [`CONCEPTS.md`](CONCEPTS.md) — the vocabulary the harness uses across skills and docs.
+- Release notes: [`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG_CN.md`](CHANGELOG_CN.md). CLI flags: the **`mstar-use-cli`** skill.
+- Maintainers: [`AGENTS.md`](AGENTS.md).
+| `verifier` | Read-only challenge of goal fit, prototype fidelity and evidence quality |
+| `architect` | Architecture and technical contracts |
+| `fullstack-dev` / `fullstack-dev-2` | Backend-led implement / second parallel track |
+| `frontend-dev` | UI, interaction, frontend performance |
+| `code-reviewer` | SDD per-task review; codebase audit |
+| `qc-specialist` / `-2` / `-3` | QC trio |
+| `ops-engineer` | Deploy, monitoring, infrastructure, E2E execution |
+| `writing-specialist` | Docs, fiction, copy, scripts |
+| `prompt-engineer` | Prompt / skill / rule work |
+
+Roles follow the `mstar-*` skills. Acceptance procedure: [`mstar-roles/references/project-manager/acceptance.md`](skills/mstar-roles/references/project-manager/acceptance.md).
 After install, a host usually already has its launch configuration; see [`INSTALL.md`](INSTALL.md#installing-the-mcp-tools). Static JSON configs use the shape below (`npx` runs the bin on the Node on `PATH`, as in [Prerequisites](INSTALL.md#prerequisites)). Do not paste it over a file the host already wrote. OpenCode does not read a static file — its plugin injects the server from the `config` hook. dsh is the exception: the shipped row stays inert until the profile includes `@deepseek-ai/dsh-mcp-client` (`dsh plugin --profile web add @deepseek-ai/dsh-mcp-client`).
 
 ```json
@@ -207,24 +250,6 @@ Each selected check runs one `mstar-harness lint` command, in this order, first 
 
 A corpus a consumer does not have is an ordinary failure, so select only the checks whose corpus it has.
 
-## Roles and skills
-
-| Agent ID | Responsibility |
-|----------|----------------|
-| `project-manager` | Routing, assignment, phase progression, product requirements/prioritization/research synthesis, evidence-backed PM Acceptance and sole Done sign-off |
-| `prototyper` | Explore user journeys, build prototypes and derive component test inputs |
-| `verifier` | Challenge goal fit, prototype fidelity and evidence quality, read-only; not QC or sign-off |
-| `architect` | Architecture and technical contracts |
-| `fullstack-dev` / `fullstack-dev-2` | Backend-led implement / second parallel track |
-| `frontend-dev` | UI, interaction, frontend performance |
-| `code-reviewer` | SDD per-task review; codebase audit (`audit` category) |
-| `qc-specialist` / `-2` / `-3` | QC trio |
-| `ops-engineer` | Deploy, monitoring, infrastructure |
-| `writing-specialist` | Docs, fiction, copy, scripts |
-| `prompt-engineer` | Prompt / skill / rule work |
-
-A **project-manager** runs your session, owns product requirements and acceptance, and dispatches architecture, implementation, independent review, audits, operations and writing to their specialist roles. Every role follows the `mstar-*` skills. Acceptance procedure: [`mstar-roles/references/project-manager/acceptance.md`](skills/mstar-roles/references/project-manager/acceptance.md).
-
 ## Command line
 
 The `mstar-harness` CLI covers what you do outside a session: issues, roadmap, workflow state, checks, the dashboard, and MCP.
@@ -240,17 +265,6 @@ mstar-harness schema --command issue.close  # the same contract as machine-reada
 - `mstar-harness report` drafts an offline, redacted GitHub issue report for you to review before posting.
 
 Host wiring, the issue and roadmap command families, and the details behind these surfaces are in [`docs/runtime-reference.md`](docs/runtime-reference.md).
-
-## Documentation
-
-- [`docs/runtime-reference.md`](docs/runtime-reference.md) — components, storage layout, roles and skills, CLI and MCP reference.
-- [`INSTALL.md`](INSTALL.md) — install and verification per host, plus the `report` command in detail.
-- [`docs/commands.md`](docs/commands.md) — the eight direct slash commands and the two lead skill entries: arguments, when to use, owning skill.
-- [`docs/migration-5.0.md`](docs/migration-5.0.md) — upgrading from 4.9.x to the 5.0 collaboration authority: what breaks, the cutover ladder, and refusal recovery.
-- [`docs/migration-6.0.md`](docs/migration-6.0.md) — upgrading from 5.x to 6.0: breaking and behavioral changes, the upgrade path, and recovery.
-- [`CONCEPTS.md`](CONCEPTS.md) — the vocabulary the harness uses across skills and docs.
-- Release notes: [`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG_CN.md`](CHANGELOG_CN.md). CLI flags: the **`mstar-use-cli`** skill.
-- Maintainers: [`AGENTS.md`](AGENTS.md).
 
 ## License
 

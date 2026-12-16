@@ -1,6 +1,6 @@
 ---
 name: mstar-remote-collaboration
-description: "Use when a `remote` (provider-authoritative) checkout must verify or bind its provider scope, observe provider issues, dispatch one queued provider effect, record what the provider answered, adopt a provider issue, or migrate an existing project's issues and milestones in bounded batches — every provider call made by the host's own Linear MCP tools. Not for local or mirror-mode checkouts, mirror issue sync, or a provider client inside mstar."
+description: "Use for a `remote` provider-authoritative checkout: bind provider scope, observe issues, dispatch one queued effect, adopt or migrate provider issues and milestones through host MCP tools. Not for local/mirror checkouts or mirror sync."
 ---
 
 # Remote Collaboration (host lane)

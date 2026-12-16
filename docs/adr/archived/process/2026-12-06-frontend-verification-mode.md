@@ -1,6 +1,8 @@
 # ADR: Owner-confirmed frontend verification mode
 
 Status: implemented — plans declare an owner-confirmed UI verification mode, and `visual-e2e` adds a local final capture task whose evidence is published on the change's own PR after acceptance
+Archived: 2026-12-17 — superseded by docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md
+Superseded-by: docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md
 Date: 2026-12-06
 Scope: Morning Star Prepare, plan declarations, PM delivery, and PR publication
 

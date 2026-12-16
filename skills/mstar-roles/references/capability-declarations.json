@@ -324,7 +324,7 @@
     {"role_id":"project-manager","load_class":"task-selected","target":"references/project-manager/operating-contract.md","chapter":"PM Task Board Contract","trigger":"route","delegation":"forbidden"},
     {"role_id":"project-manager","load_class":"task-selected","target":"mstar-phase-gates","trigger":"phase-gate","delegation":"forbidden"},
     {"role_id":"project-manager","load_class":"task-selected","target":"mstar-prepare","trigger":"prepare","delegation":"forbidden"},
-    {"role_id":"project-manager","load_class":"task-selected","target":"references/project-manager/routing-and-dev-allocation.md","chapter":"Goal checkpoints","trigger":"prepare","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"task-selected","target":"references/project-manager/routing-and-dev-allocation.md","chapter":"Verification framing","trigger":"prepare","delegation":"forbidden"},
     {"role_id":"project-manager","load_class":"task-selected","target":"references/project-manager/operating-contract.md","chapter":"Phase Gates","trigger":"phase-gate","delegation":"forbidden"},
     {"role_id":"project-manager","load_class":"task-selected","target":"references/project-manager/operating-contract.md","chapter":"Phase Routing Pre-Flight","trigger":"phase-gate","delegation":"forbidden"},
     {"role_id":"project-manager","load_class":"task-selected","target":"mstar-artifacts","trigger":"dispatch","delegation":"forbidden"},
