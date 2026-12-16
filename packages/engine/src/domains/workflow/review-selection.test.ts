@@ -466,6 +466,81 @@ describe("assignment delegation validation", () => {
     );
     expect(codes(isolated)).toEqual(["assignment.field.delegation-isolated-invalid"]);
   });
+
+  test("an explicit empty delegation_reasons list is refused before any decision", () => {
+    const attached = {
+      delegation_reasons: [] as string[],
+      delegation_reason: "child owns this unit",
+      delegation_isolated: "true",
+      delegation_unit: "Task 4",
+    };
+    const result = validateAssignmentFields(assignmentDocument(attached));
+    expect(codes(result)).toEqual(["assignment.field.delegation-reasons-empty"]);
+    expect(result.delegation).toBeUndefined();
+    const entry = result.violations[0]!;
+    for (const key of ["delegation_reasons", "delegation_reason", "delegation_isolated", "delegation_unit"]) {
+      expect(entry.message).toContain(key);
+      expect(entry.fix).toContain(key);
+    }
+    expect(entry.message).toContain("non-empty");
+    expect(entry.message).toContain("remove");
+    expect(entry.message).toContain("omit");
+    expect(entry.message).toMatch(/retaining (the required )?delegation/);
+    expect(entry.fix).toContain("remove");
+    expect(entry.fix).toContain("omit");
+    expect(entry.fix).toMatch(/retaining (the required )?delegation/);
+    for (const reason of [
+      "facts-in-context",
+      "separate-context",
+      "parallel-work",
+      "fresh-inspection",
+      "narrower-permissions",
+      "independent-control",
+    ]) {
+      expect(entry.fix).toContain(reason);
+    }
+
+    const omitted = validateAssignmentFields(
+      assignmentDocument({
+        delegation_reasons: undefined,
+        delegation_reason: undefined,
+        delegation_isolated: undefined,
+        delegation_unit: undefined,
+      }),
+    );
+    expect(codes(omitted)).toEqual([]);
+    expect(omitted.ok).toBe(true);
+    expect(omitted.violations).toEqual([]);
+    expect(omitted.delegation).toBeUndefined();
+    expect(Object.hasOwn(omitted, "delegation")).toBe(false);
+
+    const valid = validateAssignmentFields(
+      assignmentDocument({
+        delegation_reasons: ["parallel-work"],
+        delegation_reason: "two tracks write one package",
+        delegation_isolated: "true",
+        delegation_unit: "Task 4",
+      }),
+    );
+    expect(codes(valid)).toEqual([]);
+    expect(valid.delegation).toEqual({
+      unit: "Task 4",
+      execution: "child",
+      reasons: ["parallel-work"],
+      reason: "two tracks write one package",
+    });
+
+    const defaulted = validateAssignmentFields(
+      assignmentDocument({ delegation_reason: "child owns this unit" }),
+    );
+    expect(codes(defaulted)).toEqual([]);
+    expect(defaulted.delegation).toEqual({
+      unit: "assignment",
+      execution: "child",
+      reasons: ["separate-context"],
+      reason: "child owns this unit",
+    });
+  });
 });
 
 describe("assignment review selection validation", () => {
@@ -519,6 +594,28 @@ describe("assignment review selection validation", () => {
     expect(none.ok).toBe(true);
     expect(none.review?.taskReview).toBe("none");
     expect(none.review?.seats).toEqual(["qc-specialist"]);
+  });
+
+  test("scalar none selects no task review for review_risks and review_handoffs", () => {
+    const risks = validateAssignmentFields(
+      assignmentDocument({ execution_mode: "sdd", review_risks: "none" }),
+      { reviewSelection: true },
+    );
+    expect(codes(risks)).toEqual([]);
+    expect(risks.review).toMatchObject({ taskReview: "none", seats: ["qc-specialist"] });
+
+    const both = validateAssignmentFields(
+      assignmentDocument({ execution_mode: "sdd", review_risks: "NONE", review_handoffs: "None" }),
+      { reviewSelection: true },
+    );
+    expect(codes(both)).toEqual([]);
+    expect(both.review).toMatchObject({ taskReview: "none", seats: ["qc-specialist"] });
+
+    const unsupported = validateAssignmentFields(
+      assignmentDocument({ execution_mode: "sdd", review_risks: "security" }),
+      { reviewSelection: true },
+    );
+    expect(codes(unsupported)).toContain("document.frontmatter.invalid");
   });
 
   test("F1-5 inline refuses selection keys and other modes run no selection", () => {

@@ -282,4 +282,80 @@ describe("pagination source stamp", () => {
     expect(result.envelope.projection.freshness).toBe("stale");
     expect(requests()).toBe(5);
   });
+
+  test("different execution timestamps do not split stable pages", async () => {
+    let requests = 0;
+    const fetchImpl = (async (url: string) => {
+      requests += 1;
+      const offset = Number(new URL(url, "http://dashboard.local").searchParams.get("offset"));
+      const items = Array.from({ length: COUNT }, (_, index) => ({ id: `I-${index}` })).slice(offset, offset + PAGE);
+      const envelope = {
+        data: { items, total: COUNT },
+        storeRevision: 3,
+        projection: { observed: true, generation: 2, freshness: "current" },
+        collaboration: {
+          scope: { kind: "query", key: `issues:*:open:*:*:${PAGE}:${offset}` },
+          completeness: "complete",
+          asOf: "2026-11-21T00:00:00.000Z",
+          authority: { repoKey: "github.com/acme/repo", mode: "local", storeId: "store-a", epoch: 1 },
+          revision: 3,
+        },
+        execution: { asOf: new Date(Date.UTC(2026, 10, 21, 0, 0, requests)).toISOString() },
+      };
+      return new Response(JSON.stringify(envelope), { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    const result = await readAllListPages<{ items: Array<{ id: string }>; total: number }>(fetchImpl, path);
+    if (result.status !== "ready") throw new Error(`expected ready, got ${result.message}`);
+    expect(result.status).toBe("ready");
+    expect(result.envelope.data.items.map((row) => row.id)).toEqual(["I-0", "I-1", "I-2", "I-3", "I-4"]);
+    expect(new Set(result.envelope.data.items.map((row) => row.id)).size).toBe(COUNT);
+    expect(requests).toBe(3);
+  });
+
+  for (const component of ["storeId", "epoch", "revision"] as const) {
+    test(`execution observation \`${component}\` is not a pagination state input`, async () => {
+      let requests = 0;
+      const fetchImpl = (async (url: string) => {
+        requests += 1;
+        const offset = Number(new URL(url, "http://dashboard.local").searchParams.get("offset"));
+        const items = Array.from({ length: COUNT }, (_, index) => ({ id: `I-${index}` })).slice(offset, offset + PAGE);
+        const envelope = {
+          data: { items, total: COUNT },
+          storeRevision: 3,
+          projection: { observed: false, generation: null, freshness: "current" },
+          collaboration: null,
+          execution: {
+            asOf: "2026-11-21T00:00:00.000Z",
+            ...{ [component]: requests === 1 ? "store-a" : "store-b" },
+          },
+        };
+        return new Response(JSON.stringify(envelope), { status: 200, headers: { "content-type": "application/json" } });
+      }) as unknown as typeof fetch;
+      const result = await readAllListPages(fetchImpl, path);
+      if (result.status !== "ready") throw new Error(`expected ready, got ${result.message}`);
+      expect(result.envelope.data.items).toHaveLength(COUNT);
+      expect(requests).toBe(3);
+    });
+  }
+
+  test("an unavailable execution code remains a pagination state input", async () => {
+    let requests = 0;
+    const fetchImpl = (async (url: string) => {
+      requests += 1;
+      const offset = Number(new URL(url, "http://dashboard.local").searchParams.get("offset"));
+      const items = Array.from({ length: COUNT }, (_, index) => ({ id: `I-${index}` })).slice(offset, offset + PAGE);
+      const envelope = {
+        data: { items, total: COUNT },
+        storeRevision: 3,
+        projection: { observed: false, generation: null, freshness: "current" },
+        collaboration: null,
+        execution: { asOf: null, code: requests === 1 ? "store.unreadable" : "store.not-initialized" },
+      };
+      return new Response(JSON.stringify(envelope), { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    const result = await readAllListPages(fetchImpl, path);
+    if (result.status !== "ready") throw new Error(`expected ready, got ${result.message}`);
+    expect(result.envelope.execution).toEqual({ asOf: null, code: "store.not-initialized" });
+    expect(requests).toBe(5);
+  });
 });

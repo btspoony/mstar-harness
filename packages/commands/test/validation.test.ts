@@ -890,6 +890,76 @@ describe("dispatch validate — delegation decision and review selection (D12/D1
     expect(none.data).toMatchObject({ review: { taskReview: "none" } });
   });
 
+  test("F1-5 scalar review none validates and explicit empty delegation_reasons refuses with recovery", async () => {
+    const scalarNone = await validate({ execution_mode: "sdd", review_risks: "none" });
+    expect(scalarNone.status).toBe("ok");
+    if (scalarNone.status === "ok") {
+      expect(scalarNone.data).toMatchObject({ review: { taskReview: "none", seats: ["qc-specialist"] } });
+    }
+
+    const scalarCase = await validate({ execution_mode: "sdd", review_risks: "NONE", review_handoffs: "None" });
+    expect(scalarCase.status).toBe("ok");
+    if (scalarCase.status === "ok") {
+      expect(scalarCase.data).toMatchObject({ review: { taskReview: "none", seats: ["qc-specialist"] } });
+    }
+
+    expect(await validate({ execution_mode: "sdd", review_risks: "security" }))
+      .toMatchObject({ status: "refused", code: "document.frontmatter.invalid" });
+
+    const empty = await validate({
+      delegation_reasons: [],
+      delegation_reason: "child owns this unit",
+      delegation_isolated: "true",
+      delegation_unit: "Task 4",
+    });
+    expect(empty).toMatchObject({ status: "refused", code: "assignment.field.delegation-reasons-empty" });
+    const violations = violationsOf(empty) as { code: string; message: string; fix?: string }[];
+    const refusal = violations.find((entry) => entry.code === "assignment.field.delegation-reasons-empty");
+    for (const key of ["delegation_reasons", "delegation_reason", "delegation_isolated", "delegation_unit"]) {
+      expect(refusal?.message).toContain(key);
+      expect(refusal?.fix).toContain(key);
+    }
+    expect(refusal?.fix).toContain("remove");
+    expect(refusal?.fix).toContain("omit");
+    for (const reason of [
+      "facts-in-context",
+      "separate-context",
+      "parallel-work",
+      "fresh-inspection",
+      "narrower-permissions",
+      "independent-control",
+    ]) {
+      expect(refusal?.fix).toContain(reason);
+    }
+
+    const omitted = await validate({
+      delegation_reasons: undefined,
+      delegation_reason: undefined,
+      delegation_isolated: undefined,
+      delegation_unit: undefined,
+    });
+    expect(omitted.status).toBe("ok");
+    if (omitted.status === "ok") expect(omitted.data).not.toHaveProperty("delegation");
+
+    const valid = await validate({
+      delegation_reasons: ["parallel-work"],
+      delegation_reason: "two tracks write one package",
+      delegation_isolated: "true",
+      delegation_unit: "Task 4",
+    });
+    expect(valid.status).toBe("ok");
+    if (valid.status === "ok") {
+      expect(valid.data).toMatchObject({
+        delegation: {
+          unit: "Task 4",
+          execution: "child",
+          reasons: ["parallel-work"],
+          reason: "two tracks write one package",
+        },
+      });
+    }
+  });
+
   test("D13 review seats falls back to the Assignment's review_risks/review_handoffs and explicit flags win", async () => {
     const { cwd, file } = writeAssignment(assignmentText({
       execution_mode: "sdd",

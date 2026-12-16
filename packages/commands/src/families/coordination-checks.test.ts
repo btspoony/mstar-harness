@@ -137,6 +137,47 @@ describe("iteration.push-check --pr inspector scan", () => {
     });
   });
 
+  test("accepts wrapped check_runs clear pages", async () => {
+    const spawn = pushCheckGh({
+      view,
+      commits: () => commits,
+      checkRuns: (sha) => ({
+        total_count: 1,
+        check_runs: [{ name: sha === "aaaaaaa" ? "mstar-inspector review" : "MSTAR-INSPECTOR review", status: "completed" }],
+      }),
+    });
+    const result = await executeCommand("iteration.push-check", { iteration: "i1", pr: 7 }, context(process.cwd(), spawn));
+    expect(result).toMatchObject({
+      status: "ok",
+      data: { iteration: "i1", allowed: true, blockers: [], pr: 7, scannedCommits: 2 },
+    });
+  });
+
+  test("refuses wrapped check_runs active inspector pages with the named cause", async () => {
+    const spawn = pushCheckGh({
+      view,
+      commits: () => commits,
+      checkRuns: (sha) => ({
+        total_count: sha === "bbbbbbb" ? 1 : 0,
+        check_runs: sha === "bbbbbbb"
+          ? [{ name: "mstar-inspector review", status: "in_progress" }]
+          : [],
+      }),
+    });
+    const result = await executeCommand("iteration.push-check", { iteration: "i1", pr: 7 }, context(process.cwd(), spawn));
+    expect(result).toMatchObject({
+      status: "refused",
+      code: "iteration.push-check.inspector-active",
+      exitCode: 1,
+      message: expect.stringContaining("push blocked by active mstar-inspector check-runs on PR #7"),
+      details: {
+        iteration: "i1",
+        pr: 7,
+        blockers: [{ sha: "bbbbbbb", name: "mstar-inspector review", status: "in_progress" }],
+      },
+    });
+  });
+
   test("scans every commits page and every check-runs page before deciding", async () => {
     const firstPage = Array.from({ length: 100 }, (_, index) => ({ sha: `c${String(index).padStart(6, "0")}` }));
     const checked: string[] = [];
