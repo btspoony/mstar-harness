@@ -19,7 +19,6 @@ import {
   isStandaloneReportOnlyWorkflow,
   type WorkflowSnapshot,
 } from "./workflow.js";
-import { _DEFAULT_PROJECT } from "../../kernel/contracts.js";
 import { assertSafePathComponent } from "../../kernel/path.js";
 
 export type CoordinationRole = "coordinator";
@@ -31,7 +30,7 @@ export function summarize(violations: readonly { message: string }[]): string {
 
 export function projectBucketOf(row: PlanRow): string {
   const metadata = isPlainObject(row.metadata) ? row.metadata : {};
-  if (!isNonEmptyString(metadata.project_id)) return _DEFAULT_PROJECT;
+  if (!isNonEmptyString(metadata.project_id)) return "repository";
   try {
     assertSafePathComponent(metadata.project_id, "metadata.project_id");
   } catch (error) {

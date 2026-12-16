@@ -153,7 +153,7 @@ import {
   type CompositeKey,
 } from "./collaboration-operations.js";
 import { parseWorkingBranchValue } from "../domains/workflow/dispatch.js";
-import { assertPlanFindingsCurrent, findingsCleanupGate, type FindingsObservation } from "../domains/collaboration/project.js";
+import { assertPlanFindingsCurrent, findingsCleanupGate, type FindingsObservation } from "../domains/collaboration/collaboration-findings.js";
 import { resumeExecutionSession } from "../domains/workflow/execution-session.js";
 import { resolveCurrentAuthority } from "../kernel/uow.js";
 import {

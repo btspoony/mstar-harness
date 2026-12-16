@@ -2458,11 +2458,11 @@ type CarriedOutboxLedger = Readonly<{
 }>;
 
 const CARRIED_BINDING_COLUMNS =
-  "generation, project_key, selector_commit, provider, workspace_id, team_id, provider_project_id, " +
-  "journal_issue_id, writer_id, verified_at, verification_json";
+  "generation, selector_commit, provider, workspace_id, team_id, provider_project_id, journal_issue_id, writer_id, " +
+  "verified_at, verification_json";
 const CARRIED_INTENT_COLUMNS =
-  "operation_id, generation, project_key, request_hash, request_json, execution_key_json, state, attempt_id, " +
-  "created_at, updated_at, abandon_reason, resolves, resolved_by";
+  "operation_id, generation, request_hash, request_json, execution_key_json, state, attempt_id, created_at, " +
+  "updated_at, abandon_reason, resolves, resolved_by";
 const CARRIED_RECEIPT_COLUMNS = "operation_id, receipt_hash, source, outcome, evidence_json, recorded_at";
 
 async function readSettledOutboxLedger(dbPath: string, timeout: number): Promise<CarriedOutboxLedger> {
@@ -2474,7 +2474,7 @@ async function readSettledOutboxLedger(dbPath: string, timeout: number): Promise
     const moveColumns = tables.has("issue_moves")
       ? (db.prepare("pragma table_info(issue_moves)").all() as Array<{ name?: unknown }>)
           .map((column) => (typeof column?.name === "string" ? column.name : ""))
-          .filter((name) => name.length > 0)
+          .filter((name) => name.length > 0 && name !== "destination_project")
       : [];
     const moves =
       moveColumns.length > 0
@@ -2490,8 +2490,7 @@ async function readSettledOutboxLedger(dbPath: string, timeout: number): Promise
       predecessorMode,
       bindings: rows(
         `select ${CARRIED_BINDING_COLUMNS} from remote_bindings b where exists ` +
-          `(select 1 from remote_outbox o where o.generation = b.generation and o.project_key = b.project_key) ` +
-          `order by generation, project_key`,
+          `(select 1 from remote_outbox o where o.generation = b.generation) order by generation`,
       ),
       intents: rows(`select ${CARRIED_INTENT_COLUMNS} from remote_outbox order by operation_id`),
       receipts: tables.has("remote_outbox_receipts")
@@ -2523,11 +2522,11 @@ function carrySettledOutbox(db: StoreDb, carried: CarriedOutboxLedger): void {
     for (const row of rows) insert.run(...row);
   };
   copy(
-    "insert into remote_bindings(" + CARRIED_BINDING_COLUMNS + ") values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "insert into remote_bindings(" + CARRIED_BINDING_COLUMNS + ") values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     carried.bindings,
   );
   copy(
-    "insert into remote_outbox(" + CARRIED_INTENT_COLUMNS + ") values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "insert into remote_outbox(" + CARRIED_INTENT_COLUMNS + ") values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     carried.intents,
   );
   copy(
@@ -2569,19 +2568,19 @@ type ConflictRepairHop =
 
 function conflictRepairHop(
   db: StoreDb,
-  conflict: { generation: unknown; project_key: unknown },
+  conflict: { generation: unknown },
   parentId: string,
   cursor: string | null,
   receiptsPresent: boolean,
 ): ConflictRepairHop {
   if (cursor === null) return { kind: "absent" };
   const linked = db
-    .prepare("select generation, project_key, state, resolved_by, resolves from remote_outbox where operation_id = ?")
+    .prepare("select generation, state, resolved_by, resolves from remote_outbox where operation_id = ?")
     .get(cursor) as
-    | { generation?: unknown; project_key?: unknown; state?: unknown; resolved_by?: unknown; resolves?: unknown }
+    | { generation?: unknown; state?: unknown; resolved_by?: unknown; resolves?: unknown }
     | undefined;
   if (linked === undefined || typeof linked.state !== "string") return { kind: "damaged" };
-  if (linked.generation !== conflict.generation || linked.project_key !== conflict.project_key || linked.resolves !== parentId) {
+  if (linked.generation !== conflict.generation || linked.resolves !== parentId) {
     return { kind: "damaged" };
   }
   const resolvedBy = typeof linked.resolved_by === "string" ? linked.resolved_by : null;
@@ -2637,7 +2636,7 @@ export function hasReceiptLedger(db: StoreDb): boolean {
  */
 export function conflictRepairSettled(
   db: StoreDb,
-  row: { operation_id: string; generation: unknown; project_key: unknown; state: string; resolved_by: unknown },
+  row: { operation_id: string; generation: unknown; state: string; resolved_by: unknown },
   receiptsPresent: boolean,
 ): boolean {
   if (row.state !== "conflict") return false;
@@ -2677,7 +2676,6 @@ async function replaceDerivedLaneBelow(
   type OutboxRow = {
     operation_id: string;
     generation: unknown;
-    project_key: unknown;
     state: string;
     created_at: string;
     resolved_by: unknown;
@@ -2696,7 +2694,7 @@ async function replaceDerivedLaneBelow(
         ? []
         : (db
             .prepare(
-              "select operation_id, generation, project_key, state, created_at, resolved_by " +
+              "select operation_id, generation, state, created_at, resolved_by " +
                 "from remote_outbox where state not in ('confirmed','abandoned') order by created_at, operation_id",
             )
             .all() as OutboxRow[])
@@ -2789,7 +2787,7 @@ async function replaceDerivedLaneBelow(
     };
     const firstStep = (row: UnsettledRow): string =>
       row.state === "enqueued"
-        ? "list it with `" + cli("outbox-pending") + " --harness <abs> --project <local-project-id>`, then dispatch an " +
+        ? "list it with `" + cli("outbox-pending") + " --harness <abs>`, then dispatch an " +
           "ordinary intent with `" + cli("outbox-dispatch") + " --harness <abs> --operation <uuid>`; a reviewed resolution " +
           "needs its host fork observation through --input, so dispatch it as `" + cli("outbox-dispatch") +
           " --harness <abs> --operation <uuid> --input <file|->`. A dispatch issues only a send permit: record what the " +
@@ -2813,7 +2811,7 @@ async function replaceDerivedLaneBelow(
       `The remote cache at ${dbPath} holds ${String(recorded.unsettled.length)} unsettled outbox intent(s); such an
         intent may already have taken effect at the provider, so the cache is not replaced. Settle every state
         listed below, then rerun the same bind. The lines are in row-age order, which is not a dispatch order:
-        dispatch blocking is scoped to the same generation and project, and a reviewed repair is exempt from its own
+        dispatch blocking is scoped to the same generation, and a reviewed repair is exempt from its own
         CONFLICT ancestor only (an unconfirmed ancestor still blocks), so a newer intent does not always block an
         older dispatch; a blocked dispatch names the intent that blocks it:
         ${lines.join("\n        ")}
