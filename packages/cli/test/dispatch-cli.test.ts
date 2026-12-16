@@ -818,6 +818,16 @@ describe("mstar dispatch validate — delegation decision and review selection (
     });
   });
 
+  test("F1-4 read-only Assignment with a branch form and no delegation key keeps the baseline verdict", () => {
+    withAssignment(assignment({ execute_as: "verifier", working_branch: "create feature/x" }), (file) => {
+      const result = runCli(["dispatch", "validate", file]);
+      expect(result.exitCode).toBe(0);
+      const envelope = expectEnvelope(result, "ok", "dispatch.validate.ok");
+      expect(envelope.data).not.toHaveProperty("delegation");
+      expect(envelope.data).not.toHaveProperty("review");
+    });
+  });
+
   test("F1-5 delegation key refusals and review-selection refusals are visible, exit 1", () => {
     const cases: Array<[Record<string, FixtureValue>, string]> = [
       [{ delegation_reasons: ["facts-in-context", "parallel-work"], delegation_reason: "contradictory" }, "assignment.field.delegation-reasons-conflict"],

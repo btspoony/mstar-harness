@@ -111,6 +111,13 @@ export type ValidateAssignmentFieldsOptions = {
  * branch fields per mstar-branch-worktree ("每个可写 Assignment…").
  */
   writable?: boolean;
+  /**
+   * Opt into the D13 review selection over `review_risks` / `review_handoffs`;
+   * `mstar dispatch validate` enables it while runtime dispatch gates keep the
+   * baseline (no selection refusals).
+   * see packages/engine/src/domains/workflow/review-selection.ts `selectReview`
+   */
+  reviewSelection?: boolean;
 
   /**
    * True when the text came from a RESOLVED assignment file carrier (compass
@@ -989,7 +996,7 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
   let review: AssignmentReviewSelection | undefined;
   const modeToken = (fields.executionMode ?? "").trim().toLowerCase().split(/\s+/)[0] ?? "";
   const selectionDeclared = fields.reviewRisks !== undefined || fields.reviewHandoffs !== undefined;
-  if (modeToken === "sdd" || (modeToken === "inline" && selectionDeclared)) {
+  if (opts.reviewSelection === true && (modeToken === "sdd" || (modeToken === "inline" && selectionDeclared))) {
     const result = executionModeToN(modeToken, {
       risks: normalizeSelectionNames(fields.reviewRisks),
       handoffs: normalizeSelectionNames(fields.reviewHandoffs),

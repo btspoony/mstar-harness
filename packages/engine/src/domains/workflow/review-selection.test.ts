@@ -469,12 +469,24 @@ describe("assignment delegation validation", () => {
 });
 
 describe("assignment review selection validation", () => {
-  test("F1-5 sdd requires declared risks and known names", () => {
+  test("selection is opt-in: runtime gates keep the baseline without review_risks", () => {
     const missing = validateAssignmentFields(assignmentDocument({ execution_mode: "sdd" }));
+    expect(missing.ok).toBe(true);
+    expect(missing.violations.some((v) => v.code.startsWith("review-selection."))).toBe(false);
+    expect(missing.review).toBeUndefined();
+    const inline = validateAssignmentFields(assignmentDocument({ execution_mode: "inline", review_risks: ["security"] }));
+    expect(inline.ok).toBe(true);
+    expect(inline.violations.some((v) => v.code.startsWith("review-selection."))).toBe(false);
+    expect(inline.review).toBeUndefined();
+  });
+
+  test("F1-5 sdd requires declared risks and known names", () => {
+    const missing = validateAssignmentFields(assignmentDocument({ execution_mode: "sdd" }), { reviewSelection: true });
     expect(codes(missing)).toEqual(["review-selection.risks.missing"]);
     expect(missing.review).toBeUndefined();
     const unknownRisk = validateAssignmentFields(
       assignmentDocument({ execution_mode: "sdd", review_risks: ["nonexistent"] }),
+      { reviewSelection: true },
     );
     expect(codes(unknownRisk)).toEqual(["review-selection.risk.unknown"]);
     const unknownHandoff = validateAssignmentFields(
@@ -483,6 +495,7 @@ describe("assignment review selection validation", () => {
         review_risks: ["security"],
         review_handoffs: ["made-up"],
       }),
+      { reviewSelection: true },
     );
     expect(codes(unknownHandoff)).toEqual(["review-selection.handoff.unknown"]);
   });
@@ -494,12 +507,15 @@ describe("assignment review selection validation", () => {
         review_risks: ["security"],
         review_handoffs: ["interface-handoff"],
       }),
+      { reviewSelection: true },
     );
     expect(selected.ok).toBe(true);
     expect(selected.review?.taskReview).toBe("selected");
     expect(selected.review?.taskReviewReasons).toContain("interface-handoff");
     expect(selected.review?.seats).toEqual(["qc-specialist", "qc-specialist-2"]);
-    const none = validateAssignmentFields(assignmentDocument({ execution_mode: "sdd", review_risks: ["none"] }));
+    const none = validateAssignmentFields(assignmentDocument({ execution_mode: "sdd", review_risks: ["none"] }), {
+      reviewSelection: true,
+    });
     expect(none.ok).toBe(true);
     expect(none.review?.taskReview).toBe("none");
     expect(none.review?.seats).toEqual(["qc-specialist"]);
@@ -508,12 +524,13 @@ describe("assignment review selection validation", () => {
   test("F1-5 inline refuses selection keys and other modes run no selection", () => {
     const inline = validateAssignmentFields(
       assignmentDocument({ execution_mode: "inline", review_risks: ["security"] }),
+      { reviewSelection: true },
     );
     expect(codes(inline)).toEqual(["review-selection.mode.not-sdd"]);
-    const targeted = validateAssignmentFields(assignmentDocument({ execution_mode: "targeted" }));
+    const targeted = validateAssignmentFields(assignmentDocument({ execution_mode: "targeted" }), { reviewSelection: true });
     expect(targeted.ok).toBe(true);
     expect(targeted.review).toBeUndefined();
-    const na = validateAssignmentFields(assignmentDocument({ execution_mode: "N/A" }));
+    const na = validateAssignmentFields(assignmentDocument({ execution_mode: "N/A" }), { reviewSelection: true });
     expect(na.ok).toBe(true);
     expect(na.review).toBeUndefined();
   });

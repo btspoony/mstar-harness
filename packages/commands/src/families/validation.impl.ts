@@ -1180,8 +1180,14 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           (fields.workingBranches?.some((branch) => branch.trim() !== "") ?? false) ||
           (fields.branchPolicy !== undefined && fields.branchPolicy.trim() !== "") ||
           (fields.controlWritePaths?.length ?? 0) > 0;
+        const declaredDelegation =
+          fields.delegationReasons !== undefined ||
+          fields.delegationReason !== undefined ||
+          fields.delegationIsolated !== undefined ||
+          fields.delegationUnit !== undefined;
         const validated = validateAssignmentFields(text, {
-          writable: readOnly && !declaresWriteIntent ? false : undefined,
+          writable: readOnly && !(declaredDelegation && declaresWriteIntent) ? false : undefined,
+          reviewSelection: true,
           unit: path.basename(source.path ?? file),
         });
         violations.push(...validated.violations.filter(

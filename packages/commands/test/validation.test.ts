@@ -756,7 +756,7 @@ describe("validation command family", () => {
     expect(readOnly.status).toBe("ok");
     if (readOnly.status !== "ok") return;
     const readOnlyData = readOnly.data as { triggers: string[]; closure: Array<{ target: string }> };
-      expect(readOnlyData.triggers).not.toContain("repo-write");
+    expect(readOnlyData.triggers).not.toContain("repo-write");
     expect(readOnlyData.closure.map((row) => row.target)).not.toContain("mstar-branch-worktree");
   });
 });
@@ -815,6 +815,15 @@ describe("dispatch validate — delegation decision and review selection (D12/D1
     expect(result).toMatchObject({ status: "refused", code: "delegation.direct.not-allowed" });
   });
 
+  test("F1-2 read-only role declaring a delegation decision over a branch form is refused", async () => {
+    const result = await validate({
+      execute_as: "verifier",
+      delegation_reasons: ["facts-in-context"],
+      delegation_reason: "facts already in context",
+    });
+    expect(result).toMatchObject({ status: "refused", code: "delegation.direct.not-allowed" });
+  });
+
   test("F1-3 parallel writable unit requires verified isolation and returns the checked decision", async () => {
     const base = {
       write_domain: "work",
@@ -838,6 +847,15 @@ describe("dispatch validate — delegation decision and review selection (D12/D1
 
   test("F1-4 declaration-free Assignment leaves the envelope key set unchanged", async () => {
     const result = await validate();
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") return;
+    expect(result.data).toMatchObject({ ok: true, violations: [] });
+    expect(result.data).not.toHaveProperty("delegation");
+    expect(result.data).not.toHaveProperty("review");
+  });
+
+  test("F1-4 read-only Assignment with a branch form and no delegation key keeps the baseline verdict", async () => {
+    const result = await validate({ execute_as: "verifier", working_branch: "create feature/x" });
     expect(result.status).toBe("ok");
     if (result.status !== "ok") return;
     expect(result.data).toMatchObject({ ok: true, violations: [] });

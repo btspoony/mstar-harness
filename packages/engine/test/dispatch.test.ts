@@ -89,7 +89,6 @@ delegation: forbidden
 task_category: logic
 working_branch: feature/foo
 execution_mode: sdd
-review_risks: []
 task_budget: S — one implementer round closing the declared Files and gates
 ---
 
@@ -1711,6 +1710,12 @@ task_budget: S — one focused implementer round
     expect(result.violations).toEqual([]);
     expect(result.hardBlocked).toBe(false);
     expect(result.enforcement).toEqual({ hard: false, source: "none" });
+  });
+
+  test("runtime dispatch gates keep the baseline review behavior: sdd without review_risks emits no review-selection refusal", () => {
+    const result = composeDispatchGate(assignment({ execution_mode: "sdd", task_budget: "one focused round" }), { cwd });
+    expect(result.ok).toBe(true);
+    expect(result.violations.some((v) => v.code.startsWith("review-selection."))).toBe(false);
   });
 
   test("issue #156: no caller + no callerRequired → anti-recursion leg SKIPPED (omp/opencode compliant dispatch never self-flags)", () => {
