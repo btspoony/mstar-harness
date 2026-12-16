@@ -1371,11 +1371,11 @@ export function prReviewReportPath(opts: {
  * absent = valid, legacy reports without `tier` still pass). */
 const PR_TIERS = ["quick", "default", "deep"] as const;
 
-/** see skills/mstar-audit/references/pr-review.md - A GitHub-review posting state machine-clean: `posted` | `n/a-no-pr` |
- * `failed` (§ Comment posting); `yes` is tolerated as the posted alias of
- * the SSOT's `posted: yes` wording. The three states stay DISTINCT — a
- * failed POST is `failed`, never collapsed into `n/a-no-pr`. */
-type PrCommentsState = "posted" | "n/a-no-pr" | "failed";
+/** see skills/mstar-audit/references/pr-review.md - A GitHub-review posting state: `posted` | `n/a-no-pr` |
+ * `n/a-not-authorized` | `failed` (§ Comment posting); `yes` is tolerated as the posted alias of
+ * the SSOT's `posted: yes` wording. The states stay DISTINCT — a
+ * failed POST is `failed`, never collapsed into `n/a-no-pr` or `n/a-not-authorized`. */
+type PrCommentsState = "posted" | "n/a-no-pr" | "n/a-not-authorized" | "failed";
 
 function violation(severity: Severity, code: string, message: string, fix?: string): ValidationResult {
   return { ok: false, severity, code, message, fix };
@@ -1471,7 +1471,7 @@ function recomputeFromTally(counts: Record<"mustFix" | "shouldFix" | "mayFix" | 
 
 function parseCommentsState(raw: string | undefined): PrCommentsState | null {
   if (raw === "yes" || raw === "posted") return "posted";
-  if (raw === "n/a-no-pr" || raw === "failed") return raw;
+  if (raw === "n/a-no-pr" || raw === "n/a-not-authorized" || raw === "failed") return raw;
   return null;
 }
 
@@ -1496,10 +1496,10 @@ function parseCommentsState(raw: string | undefined): PrCommentsState | null {
  * gate exists to catch).
  * - `tally` flow map with the class counts (`may-fix` optional, absent = 0);
  *   any key outside that class set is refused rather than ignored.
- * - `comments` tri-state: `posted` (alias `yes`) | `n/a-no-pr` | `failed`.
+ * - `comments` posting state: `posted` (alias `yes`) | `n/a-no-pr` | `n/a-not-authorized` | `failed`.
  * The states are distinct: a FAILED POST IS `FAILED`, never
- * `n/a-no-pr`; `review_url` must pair accordingly (`http(s)://` for
- * posted, `n/a` for n/a-no-pr, a `failed: <gh error summary>` for failed).
+ * `n/a-no-pr` or `n/a-not-authorized`; `review_url` must pair accordingly (`http(s)://` for
+ * posted, `n/a` for either n/a state, a `failed: <gh error summary>` for failed).
  * - `generated_at` must be `YYYY-MM-DD` (DATE_RE).
  * - `tier` optional: `quick | default | deep`; absent is valid (legacy
  * reports without tier still pass — SP-A amendment).
@@ -1632,8 +1632,8 @@ export function validatePrReviewReport(text: string): GateResult {
     violations.push(violation(
       "medium",
       "prreview.report.invalid-comments",
-      `comments "${doc.comments}" is not a posting tri-state`,
-      "use posted | n/a-no-pr | failed (\"yes\" is tolerated as the posted alias)",
+      `comments "${doc.comments}" is not a posted posting state`,
+      "use posted | n/a-no-pr | n/a-not-authorized | failed (\"yes\" is tolerated as the posted alias)",
     ));
   }
   const reviewUrl = doc.review_url;
@@ -1641,9 +1641,9 @@ export function validatePrReviewReport(text: string): GateResult {
     if (comments === "posted" && !/^https?:\/\//.test(reviewUrl)) {
       violations.push(violation("medium", "prreview.report.review-url-for-posted", `comments is posted but review_url "${reviewUrl}" is not the posted review html_url`, "record the GitHub Review html_url"));
     }
-    const naMarker = reviewUrl === "n/a" || reviewUrl === "n/a-no-pr";
-    if (comments === "n/a-no-pr" && !naMarker) {
-      violations.push(violation("medium", "prreview.report.review-url-for-na", `comments is n/a-no-pr but review_url "${reviewUrl}" records neither n/a nor n/a-no-pr`, 'bare branch / diff reviews carry review_url: n/a'));
+    const naMarker = reviewUrl === "n/a" || reviewUrl === "n/a-no-pr" || reviewUrl === "n/a-not-authorized";
+    if ((comments === "n/a-no-pr" || comments === "n/a-not-authorized") && !naMarker) {
+      violations.push(violation("medium", "prreview.report.review-url-for-na", `comments is ${comments} but review_url "${reviewUrl}" records neither n/a nor the matching n/a state`, "bare branch / diff or unauthorized rounds carry review_url: n/a"));
     }
     if (comments === "failed" && !reviewUrl.startsWith("failed:")) {
       violations.push(violation(
@@ -1657,8 +1657,8 @@ export function validatePrReviewReport(text: string): GateResult {
       violations.push(violation(
         "high",
         "prreview.report.failed-comments-collapsed",
-        `review_url records a failed POST ("${reviewUrl}") but comments is "${doc.comments}" - a failed POST is failed, never n/a-no-pr (\u00a7 Comment posting)`,
-        "set comments: failed (the three posting states are distinct)",
+        `review_url records a failed POST ("${reviewUrl}") but comments is "${doc.comments}" - a failed POST is failed, never an n/a state (\u00a7 Comment posting)`,
+        "set comments: failed (posting states are distinct)",
       ));
     }
   }

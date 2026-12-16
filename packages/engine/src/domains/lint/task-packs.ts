@@ -327,7 +327,7 @@ const MODE_CONSTRAINTS: Record<string, string[]> = {
   "direct \u00b7 read-only": ["read-only"],
   "direct \u00b7 writable": ["dry-run", "before the first edit"],
   "direct \u00b7 verification": ["authorized"],
-  "direct \u00b7 coordination": ["Communication only"],
+  "direct \u00b7 coordination": ["Cross-session orchestration only"],
 };
 
 const PROCEDURE_HEADING_RE = /^##\s+[^\r\n]*(?:workflow|procedure|method|steps|protocol)[^\r\n]*$/im;

@@ -19,7 +19,7 @@ Before this decision, a producer found browser capture advice inside a phase gat
 | Work | Accountable actor | Limit |
 |---|---|---|
 | Local implementation evidence | The assigned `frontend-dev` for UI, or `fullstack-dev` / `fullstack-dev-2` for assigned behavior | Use the checks the task owes. PM names one producer per scenario. |
-| Final local `visual-e2e` task | The existing implementation seat named by PM, normally `frontend-dev` | Only confirmed scenarios on the accepted source head. `unit-lint` and `N/A` add no capture; publication remains a delivery step. |
+| Final local visual capture task (`visual` + `final`) | The existing implementation seat named by PM, normally `frontend-dev` | Only confirmed scenarios on the accepted source head. `behavioral` and `none` add no capture; non-final visual cadences use their own checkpoint or sidecar evidence contract; publication remains a delivery step. |
 | Separately requested browser, device, provider, account, installed artifact or deployed environment | `ops-engineer` through `mstar-e2e` | Only the authorized target, scenarios and side effects. A missing local observation never authorizes this route. |
 | Product judgment | `verifier` | Read supplied observations only; no product execution, captures, edits, delegation, QC or sign-off. |
 | Acceptance and recovery | `project-manager` | Check each criterion and route evidence gaps, failures and design conflicts to their owners. |
@@ -46,13 +46,13 @@ When scoring is requested, the five existing dimensions use observable 0–4 anc
 
 ### Ownership and routing cutover
 
-- `mstar-phase-gates/references/ui-verification-mode.md` keeps mode confirmation, capture obligations, retention, head reconciliation, publication and recovery gates; tool selection moved to `mstar-verification`.
+- `mstar-phase-gates/references/verification.md` keeps the orthogonal verification declaration, capture obligations, retention, head reconciliation, publication and recovery gates; tool selection moved to `mstar-verification`.
 - `mstar-design-system` keeps prototype handoff, baseline convergence, parity and triage; its former visual-judgment reference is deleted, and `mstar-design-md` points judgment to the new skill.
 - `verifier.md` keeps mission, independence, prohibitions and return duties. Its identity-owned `references/verifier-methods.md` carries the complete functional, claim-row and blind-packet procedure under every preset; `mstar-verification` supplies visual and scoring detail without a `mstar-design-system` dependency.
 - Producers select `mstar-verification` § Execution and the role-owned `references/evidence-collection.md` only on the `evidence-collection` fact. A dispatched collection round, including E2E, declares `task_category: evidence-collection`; the `e2e` fact also implies collection. PM Acceptance loads the same role-owned blind-packet chapter.
 - The engine capability inventory, generated declaration asset, role presets, `drt`, core index, routing evaluations and skill budgets describe the same cutover.
 
-This decision supplies methods for the [goal-driven delivery proposal](../../proposed/process/2026-12-11-goal-driven-delivery.md), especially §§4–5, without enacting that proposal's review cadence. The [owner-confirmed frontend mode](2026-12-06-frontend-verification-mode.md) and [PM Acceptance](2026-11-08-pm-acceptance.md) retain their authority.
+This decision supplies methods for the [goal-driven delivery proposal](../../proposed/process/2026-12-11-goal-driven-delivery.md), especially §§4–5, without enacting that proposal's review cadence. The [owner-confirmed frontend mode](../../archived/process/2026-12-06-frontend-verification-mode.md) is historical after the unified verification model; [PM Acceptance](2026-11-08-pm-acceptance.md) retains its authority.
 
 ## Alternatives considered
 

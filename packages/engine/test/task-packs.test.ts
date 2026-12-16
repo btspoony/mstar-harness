@@ -79,7 +79,7 @@ function codes(overrides: Partial<TaskPackInput> = {}): string[] {
 const ORCH_CARD =
   "---\nname: orche\n---\n# Orche\n\n## Entry\n\n" +
   "- Mode: `direct · coordination`; View: none.\n" +
-  "- Authority: **Communication only.** Relays one bounded message.\n" +
+  "- Authority: **Cross-session orchestration only.** Relays one bounded message.\n" +
   "- Escalation: routes to `pm`.\n" +
   "- Closure: `skill=orche; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host; memory=relevant-only`\n\n" +
   "## Workflow\n\n1. Send one message.\n";
@@ -267,13 +267,13 @@ describe("registration gates", () => {
     const card =
       "---\nname: orche\n---\n# Orche\n\n## Entry\n\n" +
       "- Mode: `direct · coordination`; View: none.\n" +
-      "- Authority: **Communication only.** Relays one bounded message.\n" +
+      "- Authority: **Cross-session orchestration only.** Relays one bounded message.\n" +
       "- Escalation: routes to `pm`.\n\n" +
       "## Workflow\n\n1. Send one message.\n";
     const router =
       "---\nname: orche-direct\n---\n# Orche Direct\n\n## Entry\n\n" +
       "- Mode: `direct · coordination`; View: none.\n" +
-      "- Authority: **Communication only.** Relays one bounded message.\n" +
+      "- Authority: **Cross-session orchestration only.** Relays one bounded message.\n" +
       "- Escalation: routes to `pm`.\n" +
       "- Closure: `skill=orche; unconditional=references/command-entries/orche-direct.md; excluded=mstar-harness-core+mstar-roles+mstar-host; memory=relevant-only`\n";
     const inventory = `${INVENTORY}| \`/orche-direct\` | \`direct · coordination\` | \`none\` | \`pack\` |\n`;

@@ -1,6 +1,8 @@
 # ADR: Add async shadow-worktree verification sidecar and Orchestrator steering loop
 
 Status: implemented — Base-vs-checkpoint capture and independent blind verification move to an independently owned async sidecar using existing workflow guidance, worktree and evidence primitives.
+Archived: 2026-12-17 — superseded by docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md
+Superseded-by: docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md
 Date: 2026-12-16
 Scope: `mstar-verification` (`references/shared/async-sidecar.md`, `SKILL.md`, evidence contract), `orche` (`SKILL.md` and `references/async-shadow-orchestrator.md`), `mstar-dispatch-gates` (`SKILL.md` bounded Orchestrator dispatch exception), `mstar-prepare`, `mstar-phase-gates`, `mstar-artifacts` (plan template and quality bar), `mstar-roles` (`project-manager` routing and acceptance, `verifier`, `verifier-methods`) and `mstar-branch-worktree` (`worktree-cleanup`).
 

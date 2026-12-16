@@ -207,7 +207,7 @@ Install the plugin in Kimi TUI (user-scoped — all projects):
 **Notes:**
 
 - Kimi plugins are **user-scoped** today (no project-level plugin install). Managed copy lives under `$KIMI_CODE_HOME/plugins/managed/`.
-- Plugin commands: the eight direct `commands/` entries — `/amazing-*` and `/codebase-*` for direct work. `pm`, `pm-iteration`, `drt`, `orche` and `orche-with-wish` are skill entries, not commands; the retired `/iteration-*` commands have no alias. Full set → [`docs/commands.md`](docs/commands.md).
+- Plugin commands: the eight direct `commands/` entries — `/amazing-*` and `/codebase-*` for direct work. `pm`, `pm-iteration`, `mgr`, `drt` and `orche` are skill entries, not commands; the retired `/iteration-*` and `orche-with-wish` entries have no alias. Full set → [`docs/commands.md`](docs/commands.md).
 - New sessions auto-load **`pm`** via `sessionStart.skill`; use `/skill:pm` anytime, and `/skill:pm-iteration` for an iteration.
 - Project `.agents/skills/` symlinks are **not** required — skills and commands come from the plugin.
 
@@ -608,7 +608,7 @@ npx @mstar-harness/cli plugin validate --root ~/.mstar/harness
    - omp: use `/skill:pm` (no session auto-load).
    - Antigravity CLI (`agy`): use `/pm`.
 
-2. **Run an iteration** (see [README — Lead entries](README.md#lead-entries)) with the `pm-iteration` skill (`/skill:pm-iteration` where skills are slash-invoked)
+2. **Run an iteration** (see [README — Lead entries](README.md#delivery-lead-entries)) with the `pm-iteration` skill (`/skill:pm-iteration` where skills are slash-invoked)
    - **Deep / first iteration (default):** interactive Phase 1 direction lock (grill-me) → continues through execute, close and the delivery chain to Workflow Close Out; stop after Phase 1 when you choose and resume later through the same entry.
    - **Resume interrupted iteration:** invoke `pm-iteration` again; an active locked iteration resumes execute, close and the delivery chain.
    - **Fast autonomous loop:** invoke `pm-iteration` with an explicit autonomous opt-in or a `scale` (`S` / `M` / `L` / `XL`).

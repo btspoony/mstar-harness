@@ -41,7 +41,7 @@ Morning Star's SDD loop defines a per-task reviewer (L2) and the `audit` task ca
 
 - `edit`: deny all; allow only the role's own write scope — `{SDD_DIR}` review reports (`<harness-root>/sdd/*.md`, `sdd/**/*.md`) and audit plan outputs (`<harness-root>/plans/*.md`, `plans/**/*.md`) — **for every harness-root variant in use** (`{HARNESS_DIR}/`, `.agents/`, `{HARNESS_DIR}/` + `.worktrees/**/` equivalents).
 - `bash`: deny all; allow read-only git (`diff/log/show/blame/shortlog/stash list/branch <read-only forms>/status/rev-parse`) + lightweight analysis (`wc/rg/cloc/scc/tokei`) + audit read-only checks (`tsc --noEmit`, `npm audit`, `pnpm audit`).
-- `task`: deny all; allow only `explore` + `scout` (read-only built-ins; audit-mode fan-out additionally gated by Assignment `Delegation: allowed (scout/explore only, read-only)`).
+- `task`: deny all; a leaf executor never dispatches `explore` / `scout` or any subagent; parallel audit seats are dispatched by the owning `mgr` / `pm`.
 
 ### 3. Wiring checklist (every surface, or the role is only half-wired)
 
@@ -66,7 +66,7 @@ Morning Star's SDD loop defines a per-task reviewer (L2) and the `audit` task ca
 
 ### 5. Audit-mode delegation discipline
 
-- Fan-out of read-only `scout`/`explore` subagents belongs to the audit **executor** under Assignment `Delegation: allowed (scout/explore only, read-only)`; PM orchestrates only. Tool availability (task allow) ≠ delegation grant — the reference must say so, and leaf anti-recursion red lines still apply (no delegation → `Blocked`).
+- Fan-out of read-only audit seats belongs to the owning orchestration identity (`mgr` for persistent non-delivery audit, `pm` for delivery preparation); the audit leaf executor is single-seat and returns `Blocked` when parallel seats are needed. Tool availability (task allow) ≠ delegation grant — the reference must say so, and leaf anti-recursion red lines still apply.
 
 ## Retired role: `qa-engineer` (PR #681)
 

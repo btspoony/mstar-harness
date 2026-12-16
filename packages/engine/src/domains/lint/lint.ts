@@ -1114,15 +1114,27 @@ function maskHtmlComments(lines: readonly string[]): string[] {
  * Prototype revision, Contract result and Prototype result per block, the two results from the exact enum,
  * and an absent artifact stated as two `missing` results rather than a stale match.
  * With the plan's `baselines`, a named revision other than the declared one is stale evidence, and a declared
- * prototype baseline the owner has not confirmed refuses the record instead of certifying it. Only a `visual-e2e`
- * plan owes these records: a nonvisual plan may carry a prototype design baseline without ever capturing, so its
- * report's incidental Scenario prose is not a record. An absent or unrecognized mode keeps the structural check.
- * see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md
+ * prototype baseline the owner has not confirmed refuses the record instead of certifying it. Only a `visual` + `final`
+ * plan owes these final capture records: a nonvisual or nonfinal plan uses its own cadence evidence contract, so its
+ * report's incidental Scenario prose is not a record. An absent or unrecognized surface/cadence keeps the structural check.
+ * see docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md
  */
 function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidenceBaselines): ValidationResult[] {
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Only the two declared nonvisual modes skip the
-  // record check; an absent mode keeps it, so a plan naming none or an invalid mode cannot drop scenario validation.
-  if (baselines?.uiVerificationMode === "unit-lint" || baselines?.uiVerificationMode === "N/A") return [];
+  // see docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md - Only an explicit valid nonvisual surface or
+  // valid nonfinal cadence skips the final-record check; an absent or unknown value keeps the structural check, so a
+  // misspelled declaration cannot drop validation.
+  if (baselines !== undefined) {
+    const surface = baselines.verificationSurface ?? "";
+    const cadence = baselines.verificationCadence ?? "";
+    const knownSurface = surface === "" || surface === "visual" || surface === "behavioral" || surface === "none";
+    const knownCadence = cadence === "" || cadence === "final" || cadence === "sync-checkpoint" || cadence === "async-sidecar" || cadence === "external-e2e";
+    // see docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md - a skip needs BOTH axes known valid; one
+    // misspelled axis may not borrow exemption from the other.
+    if (knownSurface && knownCadence) {
+      if (surface !== "" && surface !== "visual") return [];
+      if (cadence !== "" && cadence !== "final") return [];
+    }
+  }
   const violations: ValidationResult[] = [];
   type Block = { name: string; fields: Map<string, string[]> };
   const blocks: Block[] = [];
@@ -1303,7 +1315,7 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
  * - A `Scenario:` block carries its five dual-baseline fields
  *   (`scenarioEvidenceViolations`); given the plan's `baselines`, a field
  *   naming another revision is stale evidence, while `baselines` from a
- *   declared nonvisual plan (unit-lint, N/A) scope that check away.
+ *   declared nonvisual plan (behavioral, none) scope that check away.
  * - A report that declares no mode and makes no bare-N/A claim is accepted.
  *
  * This checks declared structure only: it does not establish that a command

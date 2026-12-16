@@ -1,19 +1,29 @@
 ---
 name: mstar-dispatch-gates
-description: "Dispatch gates: PM-only leaf dispatch, executor/delegation identity, anti-recursion, parallel readiness, SDD review selection, inline single-seat exceptions. Read before dispatch or leaf execution."
+description: "Dispatch gates: four-identity permission matrix (`orche` / `mgr` / `pm` / `drt`), delegation boundaries, anti-recursion, parallel readiness, SDD review selection, leaf execution limits. Read before dispatch or leaf execution."
 ---
 
 ## Load order（必读顺序）
 
-Read `mstar-harness-core` first. Same-repo worktree and QC/PM Acceptance checkout → `mstar-branch-worktree`.
+Read `mstar-harness-core` first. Same-repo worktree and QC/PM Acceptance checkout → `mstar-branch-worktree`; cross-session launch/send/read → `orche/references/channel.md`.
 
+## Layer 0 identity × permission matrix（唯一权限裁决）
+
+| Identity | May launch / dispatch | Product feature branch | Store plan / execution row | Issue capture | PR COMMENT review | Done / merge |
+|---|---|---|---|---|---|---|
+| `orche` | A lead (`pm` / `mgr`) or one standalone `drt` over a channel; a lightweight read-only `drt` fan-out of at most 3 seats | no | no | no | no | no |
+| `mgr` | Bounded `drt` seats for persistent multi-`drt` non-delivery work (async sidecar Collector/Verifier, audit/PR seats, E2E, research) | no | no | yes (confirmed findings) | yes as the owning synthesis seat; never `APPROVE` / `REQUEST_CHANGES` | no |
+| `pm` / `pm-iteration` | Bounded `drt` delivery seats for one plan or iteration | yes (delivery lifecycle) | yes (sole writer of plan/execution rows and Done) | yes (confirmed findings, plan-scoped or unscoped) | yes as the owning synthesis seat; never `APPROVE` / `REQUEST_CHANGES` | Done yes; merge only per recorded policy |
+| `drt` | none (zero delegation) | scoped unit only | no | no | no | no |
+
+Methods (`mstar-audit`, `mstar-e2e`, `mstar-verification`, …) state *how*; this matrix decides *who* may fan out seats, post a PR review, capture an issue or write lifecycle rows. `project-manager` is never a dispatch target; a `drt` seat needing a second seat returns `Blocked` to its dispatcher.
 ## 🚨 承接方：如果你是 leaf executor，先读本节！（身份锁 + 反递归红线）
 
-- **`delegation: forbidden`（或未写 `delegation: allowed`）→ 你是 leaf executor**：`execute_as` 是身份锁，不是编排许可，工作由你在本会话内亲自完成（Read / Write / Edit / Shell / Grep / Glob）。
-- **`delegation: allowed (...)`** 是唯一授权来源：工具可用 ≠ 授权，`Task` / subagent 出现在工具列表里不构成派发权；超出能力范围 → 写 `## Blocked` 回报 PM。
+- **`delegation: forbidden`（或未写）→ 你是 leaf executor**：`execute_as` 是身份锁，不是编排许可，工作由你在本会话内亲自完成（Read / Write / Edit / Shell / Grep / Glob）。
+- **Layer 0 下叶执行者零二次派发**：即使 Assignment 带 `delegation: allowed (...)`，leaf executor（含 `drt`、`code-reviewer`、`ops-engineer` 等）也不得派发或调用 `Task` / subagent；工具可用 ≠ 授权；需要第二席位时写 `## Blocked` 回报派发方。
 - 收到 Assignment 先读其顶部 **`**You are a leaf executor. You MUST NOT:**`** 块（IDENTITY + CAPABILITY BOUNDARY + prohibitions，见 **`mstar-roles/references/project-manager/dispatch-and-assignment.md`**）；命中任一条 → 停止并亲自完成或 `## Blocked`。
-- **Direct invocation**（`code-reviewer` / `ops-engineer` 无 PM Assignment 时）：调用方请求即 Assignment，`execute_as` 为该角色，未写 `delegation: allowed` 即 forbidden，本节「回报 PM」改为回报调用方 → **`mstar-roles/references/_shared/leaf-executor-core.md`** § Direct invocation。
-- 完整红线清单（doc-level 并行拆分 ≠ N 个 subagent、Handoff / 路由措辞 ≠ invoke、同角色 / 兄弟角色、仅 PM 可分派）→ **`mstar-roles/references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER + § Non-Recursive Dispatch Rule (shared shape)。
+- **Direct invocation**（`code-reviewer` / `ops-engineer` 无派发 Assignment 时）：调用方请求即 Assignment，`execute_as` 为该角色，`Delegation: forbidden`；本节「回报派发方」改为回报调用方 → **`mstar-roles/references/_shared/leaf-executor-core.md`** § Direct invocation。
+- 完整红线清单（doc-level 并行拆分 ≠ N 个 subagent、Handoff / 路由措辞 ≠ invoke、同角色 / 兄弟角色、零二次分派）→ **`mstar-roles/references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER + § Non-Recursive Dispatch Rule (shared shape)。
 
 ## Leaf 可执行命令契约（leaf 无 coordinator 席位）
 
@@ -27,7 +37,7 @@ Read `mstar-harness-core` first. Same-repo worktree and QC/PM Acceptance checkou
 
 ## Direct owner boundary
 
-A `direct` entry owns its unit: its View session completes the work and ends under **`mstar-harness-core/references/entry-contract.md`**, and it dispatches no second role seat. A leaf receiving a command that declares a `direct` View executes under that View only when the entry's `## Entry` block names it; otherwise the leaf refuses and reports the mismatch instead of adopting the role.
+A `direct` leaf entry (`read-only` / `writable` / `verification`) owns its unit: its View session completes the work and ends under **`mstar-harness-core/references/entry-contract.md`**, and it dispatches no second role seat. A leaf receiving a command that declares a `direct` View executes under that View only when the entry's `## Entry` block names it; otherwise the leaf refuses and reports the mismatch instead of adopting the role. `orche` is `direct · coordination`: it launches external sessions over the channel only as its matrix row allows (a lead, or a lightweight read-only fan-out of at most three `drt` seats); it is not a leaf executor and never nested-orchestrates.
 
 > **Engine 执行范围（caller-scoped，#156）**：engine `antiRecursionPrecheck` 比较的是**派发方自身角色**（caller）与新 Assignment 的 `execute_as`（target）。能否在 engine 层做这个判定取决于宿主是否向 engine 提供派发方身份（dispatcher binding）：**提供方**在 hard enforcement 下真正硬执行（含 caller 空绑定 fail-closed）；**不提供方**的角色绑定字段携带的是**派发目标**——目标 == `execute_as` 正是 C5 合规派发模式——这些宿主上红线保持 prompt 级约束（本节），engine 不做判定。当前宿主属于哪一类、字段名与 fail-closed 细节 → 当前宿主的 **`mstar-host` reference**（角色绑定字段 / engine 判定范围两行）。
 
@@ -40,14 +50,12 @@ A `direct` entry owns its unit: its View session completes the work and ends und
 - **`project-manager` is never a dispatch target:** PM is the primary-session coordinator, not a subagent or a second per-row primary. Any invoke targeting project-manager is a dispatch defect (`mstar-roles/references/project-manager.md` § Primary coordinator authority).
 
 
-## 调度防串扰（强制；leaf executor 已在上方读过反递归红线，此处为完整规则供 PM/对照用）
-
-- 只有 **`project-manager`** 可以决定增加/并行 subagent；承接方**默认不得二次分派**。**唯一受限例外：** 独立 async shadow-verification Orchestrator 席位可为其自有 shadow 捕获直接派发 product-read-only Collector 与 fresh read-only Verifier（范围与边界见下条）；其他所有角色仍受本 PM-only 规则约束。
-- **Async shadow-verification Orchestrator 受限例外：** 该独立席位（经 `orche/references/async-shadow-orchestrator.md` 加载，不是 `project-manager` relay）仅可直接派发其自身 shadow 捕获所需的 product-read-only Collector 与 fresh read-only Verifier；不得据此一般性分派、进行叶节点递归、由 Primary PM 代发/relay，或取得 implementation / QC / PM Acceptance / branch / merge / lifecycle 权限，且不改变 `orche` 纯通信权威；契约 → `mstar-verification/references/shared/async-sidecar.md` § Roles and authority。
+## 调度防串扰（强制；权限以 § Layer 0 identity × permission matrix 为准）
+- 只有矩阵授权身份可以增加/并行 subagent：`orche`（拉起 lead 或轻量单次只读 fan-out）、`mgr`（持久多 `drt` 非交付编排）、`pm` / `pm-iteration`（单 plan/迭代交付席位）。承接方**默认不得二次分派**；`drt` 叶节点零二次派发。
 - **`execute_as: <role-id>`** = 承接方**亲自**完成本单，**不是**再起同名 subagent 或嵌套同角色绑定字段的 Task（禁止**递归误派**）。
-- 额外代理仅以 **`delegation: allowed (...)`** 为准；未显式写时视为 **`delegation: forbidden`**。
+- 额外代理只由 Layer 0 授权身份（`orche` / `mgr` / `pm`）派发；承接方不得二次派发，`drt` 叶节点零二次派发。
 - Assignment 正文中的 role 引用：默认 **plain id**（`architect`）。个别宿主会把堆叠的角色提及扩写成系统行——该宿主的 mention hygiene 规则见其 **`mstar-host` reference**。
-- 承接方若判断必须增加 subagent，应先回报 **`Blocked`** 请 PM 重分派。
+- 承接方若判断必须增加 subagent，应先回报 **`Blocked`** 请派发方重分派。
 - Per-task informal review, when PM explicitly allows it, must not use `qc-specialist*`; use `code-reviewer` (generic fallback only when that role agent is absent on the host). Formal QC remains `mstar-review-qc`; acceptance remains PM-owned.
 
 ## 并发分派完整性门禁（PM 强制 · Evidence）
@@ -60,7 +68,7 @@ A `direct` entry owns its unit: its View session completes the work and ends und
 
 在支持具名角色 / Task 的宿主上，`## Assignment` **正文不会**拉起子会话；派发回合的条数、顺序、角色绑定字段与「未齐不发」规则 → **`mstar-host`** § `1. Delegation & Role Binding`。
 
-> **On dsh:** the mounted layer decides the channel, not the shape of one task — **Agent Teams** is the default on dsh for a root session with Team mode on (the `team_task_*` tools exist only then; one teammate per writable track, each handed its own absolute checkout path in the prompt — which scope the board may carry → `mstar-host/references/host-quirks.md` § `dsh`), **`subagent`** is the fallback when they are absent, and **`workflow`** carries read-only fan-out only. A board-task dispatch counts as a delegation, so the invariant stays **1 Assignment ⇒ 1 delegation** on every channel; board protocol, seat budget and wake discipline are not restated here → **`mstar-host`** → `mstar-host/references/host-quirks.md` § `dsh`.
+> **Dispatcher channel:** the mounted host layer decides the dispatch channel, not the shape of one task; channel choice, seat budget and wake discipline live in **`mstar-host/references/host-quirks.md`** and the active host reference. One Assignment is one delegation on every channel.
 
 > **Engine check:** run `mstar dispatch validate <assignment-file> [--branch <branch>]` (engine `validateAssignmentFields` over the declared `delegation_*`, `review_risks`, `review_handoffs` keys through `decideDelegation` and `selectReview`, plus `assertDefaultBranchProtected`) to validate the Assignment **front matter** — the only field contract; its keys and required sets → `mstar-roles/references/project-manager/dispatch-and-assignment.md` § Assignment Template (Canonical) — including the **`task_budget`** key on non-review / non-audit rounds: presence-only, absent / empty / `N/A` → validation fail — and the default-branch gate (normative default-branch prose: **`mstar-branch-worktree`** SKILL.md § "Git 功能分支门禁（业务仓库）" — this skill covers dispatch mechanics only). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
@@ -110,7 +118,7 @@ When **`execution_mode: sdd`** (`mstar-sdd`):
 当 PM 派发**文档编辑类**专业角色（如 architect、writing-specialist）直接修订 harness 产物时：
 
 - PM 写初稿；各角色通过宿主 invoke **直接编辑**目标文件（**不**另写仅评论式 `reports/` 替代修订）。
-- **Development preparation** → `mstar-prepare` and the PM's Goal checkpoints for standalone and iteration trials. Contributions inform formal iteration review selection (`mstar-iteration/references/phase-1-prepare.md` §1.2.5); they are not review receipts or permission to bypass host Plan restrictions. The §1.6 editing chain below is iteration-only.
+- **Development preparation** → `mstar-prepare` and the PM's Verification framing for standalone and iteration trials. Contributions inform formal iteration review selection (`mstar-iteration/references/phase-1-prepare.md` §1.2.5); they are not review receipts or permission to bypass host Plan restrictions. The §1.6 editing chain below is iteration-only.
 - **Phase 1 role selection** (§1.6): PM owns product editing directly and selects `architect` by technical complexity and remaining gaps, recording include/skip reasons and reusing prototype contributions. An included `architect` round runs before the **mandatory writing-specialist last** round. Each selected role must actually be invoked; a skipped role gets no completion receipt and leaves no role-owned markers or unresolved blocking questions. Reassess selection if drafting reveals new gaps; material design changes return to prototype review.
 - **`Inputs` (Phase 1 review-and-edit Assignment)**: include approved/current prototype path and disposition, reusable prototype-stage contributions, draft and compass paths, direction decisions (or exact compass `## Decisions` pointer), owned open questions (or exact `## Open Questions` pointer), non-goal reasons and that role's owned marker list (`TODO(owner: …)`). Draft depth and marker vocabulary → **`mstar-iteration/references/phase-1-prepare.md`** §1.3; removal/reassignment counts belong in the role's Completion Report per §1.6. Do not make the recipient reconstruct PM-only context.
 - **1 Assignment ⇒ 1 invoke**。

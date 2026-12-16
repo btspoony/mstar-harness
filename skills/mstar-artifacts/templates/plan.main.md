@@ -5,9 +5,10 @@ execution: sdd
 working_branch: <branch that carries this plan's work>
 main_worktree_branch: <recorded residency of the primary checkout (main worktree) — PM observes and records before the lifecycle writes, then passes it unchanged in writable Assignments; never invented at check time, and never `branch.base` (that is a creation/merge anchor, not a residency fact)>
 delivery_kind: development
-ui_verification_mode: <visual-e2e | unit-lint | N/A — owner-confirmed in Prepare; visual-e2e or unit-lint for a frontend deliverable, N/A otherwise>
-ui_verification_confirmation: <owner-confirmed — required for visual-e2e and unit-lint; omit for N/A>
-prototype_revision: <confirmed prototype baseline revision — required for visual-e2e and unit-lint and for any plan whose criteria judge a screenshot/video; omit otherwise>
+verification_surface: <visual | behavioral | none — owner-confirmed in Prepare; choose by evidence obligation: visual for user-visible capture, behavioral for deterministic command/state probes or tests, none only when neither is owed>
+verification_cadence: <final | sync-checkpoint | async-sidecar — final for normal delivery; sync-checkpoint or async-sidecar only with its declared cadence section; external-e2e only in a separately authorized mstar-e2e workflow, never a development plan>
+verification_confirmation: <owner-confirmed — required for visual and behavioral; omit for none>
+prototype_revision: <confirmed prototype baseline revision — required for visual and whenever criteria judge a screenshot/video; optional for behavioral/none unless declared; any declared revision requires prototype_confirmation>
 prototype_confirmation: <owner-confirmed — the owner confirmed prototype_revision; declared exactly when prototype_revision is>
 goal_contract_revision: <revision id of this plan's Goal Contract — advances only when a confirmed part changes>
 goal_contract_confirmed_revision: <revision id the owner confirmed — must equal goal_contract_revision to lock>
@@ -15,7 +16,6 @@ goal_contract_confirmation: <owner-confirmed — the owner confirmed goal_contra
 goal_contract_confirmed_at: <YYYY-MM-DD the owner confirmed that revision>
 status: Todo
 ---
-
 # [Feature Name] Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `mstar-sdd` (recommended) or inline execution. Steps use checkbox (`- [ ]`) syntax.
@@ -46,17 +46,17 @@ status: Todo
 
 **Tech Stack:** [Key technologies]
 
-## Goal Checkpoints
+## Verification Checkpoints
 
-[Omit this whole section unless the plan opts in at a high-risk pivot boundary: first exercise of a load-bearing Assumption, cross-plan contract handoff, or irreversible/expensive-to-unwind integration point. Each CP names its slice boundary (`delivery.head_ref` for inter-plan), first-tested `G<N>` items and Assumptions, one discriminating development-layer Checkpoint Probe with expected and disproving observation, gated dependent tasks/plans, In-slice claims and Deferred-to-later-CP exclusions. Absence leaves the continuous flow unchanged; 1–2 task plans, hotfixes and pure low-level refactors omit it. Contract → `mstar-verification/references/shared/evidence-contract.md` § Goal checkpoints.]
+<!-- Omit unless `verification_cadence: sync-checkpoint`. Replace this comment with one `- CP<N>: goals=G<N>; probe=<discriminating probe and expected vs disproving observation>` list item per Verification Checkpoint (use a concrete non-placeholder probe value) naming its slice boundary (`delivery.head_ref` for inter-plan), first-tested `G<N>` items and Assumptions, gated dependents, In-slice claims and Deferred-to-later-CP exclusions. Contract → `mstar-verification/references/shared/evidence-contract.md` § Verification checkpoints. -->
 
-## Evidence Surface
+## Async Verification
 
-[Declare before `plan(locked)`: `evidence_surface` (`visual-server` | `behavioral-cli` | `N/A`), `base_sha` (immutable anchor `branch.base` / `delivery.base_sha`), `bootstrap`, `probe`, `scenarios`, `redaction`, and `reason` when `N/A`; `visual-server` requires an ephemeral port, isolated temp state dir and real local visuals, `behavioral-cli` a deterministic command/state probe, and `N/A` names its reason and skips shadow worktrees. Contract → `mstar-verification/references/shared/async-sidecar.md` § Evidence Surface.]
+<!-- Omit unless `verification_cadence: async-sidecar`. Replace this comment with one `key: value` line per required field (concrete non-blank value): `base_sha` (immutable anchor `branch.base` / `delivery.base_sha`), `bootstrap`, `probe`, `scenarios`, `redaction`; `visual` requires an ephemeral port, isolated temp state dir and real local visuals, `behavioral` a deterministic command/state probe. Contract → `mstar-verification/references/shared/async-sidecar.md` § Async Verification. -->
 
 ## Global Constraints
 
-[Project requirements — version floors, naming, exact values — copied verbatim from spec. Every task includes them. Verification scope follows `mstar-harness-core` § 定向执行与验证边界: only changed behavior and direct contracts; no local full suites without explicit user permission. A development plan never assigns device, deployed-environment, live-provider, authenticated-account or installed-artifact E2E as a task or a gate; each layer proves itself with its own unit/integration tests, and that real-environment verification lives only in a separately requested `mstar-e2e` workflow, whose named scenarios are that workflow's own plan rows. A frontend deliverable's owner-confirmed `ui_verification_mode` adds its declared local capture (`mstar-phase-gates/references/ui-verification-mode.md`).]
+[Project requirements — version floors, naming, exact values — copied verbatim from spec. Every task includes them. Verification scope follows `mstar-harness-core` § 定向执行与验证边界: only changed behavior and direct contracts; no local full suites without explicit user permission. A development plan never assigns device, deployed-environment, live-provider, authenticated-account or installed-artifact E2E as a task or a gate; each layer proves itself with its own unit/integration tests, and that real-environment verification lives only in a separately requested `mstar-e2e` workflow (`verification_cadence: external-e2e`), whose named scenarios are that workflow's own plan rows. A frontend deliverable's owner-confirmed `verification_surface: visual` with `verification_cadence: final` adds its declared local capture (`mstar-phase-gates/references/verification.md`).]
 
 Development AC boundary: [For every task, replace any requirement for live API/provider receipts, a named/authenticated host/account, installed plugin/artifact, a device, or deployed-environment proof with isolated fixtures, unit/component/integration checks, locally built CLI/MCP evidence, or the plan's declared local capture. Record real-environment behavior as unverified when applicable; only a separately authorized operational/E2E workflow owns real scenarios.]
 
@@ -136,16 +136,16 @@ Reuse unaffected evidence with its original range and applicability; do not repe
 - [ ] Record `Verification mode: scoped-check` with the complete fields from `mstar-sdd/references/file-handoffs.md` § Verification evidence; no fabricated test files or outputs.
 - [ ] Commit only the assigned files. Stop when these criteria are evidenced.
 
-### Visual-evidence alternative (frontend plan, `ui_verification_mode: visual-e2e`)
+### Visual-evidence alternative (frontend plan, `verification_surface: visual`, `verification_cadence: final`)
 
-The plan's final task captures on the accepted source head and owes local records plus retained local artifacts; the publisher's head reconciliation, publication on the PR, link read-back and cleanup follow `mstar-phase-gates/references/ui-verification-mode.md`:
+The plan's final task captures on the accepted source head and owes local records plus retained local artifacts; the publisher's head reconciliation, publication on the PR, link read-back and cleanup follow `mstar-phase-gates/references/verification.md`:
 
 - [ ] Build and serve the changed surface locally and deterministically.
 - [ ] Run each named scenario; capture a still for a static display or interactive form and a concise video for a meaningful interactive flow, excluding secrets, credentials and personal data.
 - [ ] Record per scenario its `Criterion`, `Contract revision`, `Prototype revision`, `Contract result` and `Prototype result` (`match | mismatch | missing`), the capture head, command, tool and environment, viewport/theme, steps, expected result, actual result, outcome (`passed | failed | blocked`) and artifact path.
 - [ ] Carry the before state (a before/after pair, or why it is unavailable) and state what the capture proves and what it leaves unverified.
 - [ ] Retain the artifacts at their recorded paths until publication is verified; this plus the records above completes the task — no PR, issue or published URL is required.
-- [ ] A failing or indeterminate scenario is a finding or `Blocked`, never a silent downgrade to `unit-lint`.
+- [ ] A failing or indeterminate scenario is a finding or `Blocked`, never a silent downgrade to `behavioral`.
 
 ## Plan self-review (PM before locked)
 
@@ -154,7 +154,7 @@ The plan's final task captures on the accepted source head and owes local record
 3. **Type consistency:** names match across tasks
 4. **Capacity (task shape / session fit):** every task closes its declared Files and verification gates in one implementer round — effort band declared, split point named, budget pressure never shortens verification (`mstar-artifacts/references/plan-quality-bar.md` item 7)
 5. **Compile clusters:** tasks sharing a compile cluster are not split into different publication layers, and an undeclared cluster leaves layer shape to the build probe (`mstar-iteration/references/pr-stack.md`「Sizing」)
-6. **UI verification mode:** a frontend plan carries the owner-confirmed `ui_verification_mode` and, for `visual-e2e`, its final capture task; other plans declare `N/A` (`mstar-phase-gates/references/ui-verification-mode.md`)
+6. **Verification declaration:** every plan carries `verification_surface` and `verification_cadence` selected by evidence obligation; `visual` carries owner-confirmed surface and, for `visual` + `final`, its final capture task and confirmed prototype; `behavioral` needs no prototype baseline; a plan with no visual/behavioral obligation declares `none` with `final` (`mstar-phase-gates/references/verification.md`)
 
 ## SDD runtime (ephemeral)
 

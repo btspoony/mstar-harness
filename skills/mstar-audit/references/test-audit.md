@@ -65,14 +65,14 @@ Static or slow is not a deletion reason. A test that resembles implementation ma
 
 ## 6. Discovery lanes (read-only)
 
-Sweep in parallel lanes along **production owner boundaries**, not file prefixes:
+Sweep along **production owner boundaries**, not file prefixes. The owning orchestration identity (`mgr` for persistent non-delivery audit, or `pm` during delivery preparation) may fan out one bounded read-only audit seat per lane; a leaf executor runs only its assigned lane personally and returns `Blocked` if more seats are needed:
 
 - core and packages (`src/`, `packages/`);
 - plugins / extensions;
 - UI, apps, scripts, and tooling;
 - one cross-cutting pattern sweep (e.g. all mocks implementing one API shape, all snapshot suites).
 
-Each lane reads every assigned test in full — including parameter tables — plus the production owners and their entry points, callers, history, and CI routing. Fan-out follows the standard audit delegation rules (read-only `scout`/`explore` under `Delegation: allowed (scout/explore only, read-only)`; effort table in `references/codebase-audit.md` — `quick` sweeps hotspots only, `deep` covers every package).
+Each lane reads every assigned test in full — including parameter tables — plus the production owners and their entry points, callers, history, and CI routing. Fan-out belongs to the owning orchestration identity (read-only audit seats under the Layer 0 matrix; effort table in `references/codebase-audit.md` — `quick` sweeps hotspots only, `deep` covers every package); the audit seat itself never dispatches `scout` / `explore`.
 
 ## 7. Candidate evidence (every deletion candidate, all fields)
 

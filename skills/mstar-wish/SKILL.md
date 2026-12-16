@@ -1,6 +1,6 @@
 ---
 name: mstar-wish
-description: "Use when a product, feature or goal needs a deliberately delusional 10x/100x reimagining — `/amazing-wish`, 'make this 10x', 'rethink from first principles'. Returns a falsifiable wish, three approaches and a killing experiment. Read-only: never implements."
+description: "Use when a product, feature or goal needs a deliberately delusional 10x/100x reimagining or `/amazing-wish`: a falsifiable wish, three approaches and a killing experiment. Read-only."
 ---
 
 # Morning Star Wish
@@ -11,7 +11,7 @@ description: "Use when a product, feature or goal needs a deliberately delusiona
 
 ## Load Order
 
-- Standalone task pack: read-only; core excluded, not a precondition. Lifecycle, authorization, role or host needs are an escalation — stop and hand off to the lead entry.
+- Lifecycle-independent (Layer 3 pure domain method); registered standalone task pack: read-only; core excluded, not a precondition. Lifecycle, authorization, role or host needs are an escalation — stop and hand off to the lead entry.
 - Closure: `skill=mstar-wish; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host; references/command-entries/amazing-wish.md=empty+constrained+past-read-only; references/wish-prompt.md=user-requested-reusable-prompt+cross-product-comparison`
 
 ## Workflow

@@ -1,13 +1,13 @@
 ---
 name: mstar-solution-options
-description: "Use when an agent is preparing or presenting owner-facing implementation advice — a single implementation recommendation, or the meaningful one/two/three option tiers with a separate recommendation line and, where alternatives exist, a separate owner choice — or is reopening a settled direction because a material tradeoff changed. Not for audit findings, read-only exploration arms, execution inside an approved scope or iteration roadmap shortlisting."
+description: "Use when preparing owner-facing implementation advice or reopening a settled direction after a material tradeoff change. Not for audit findings, read-only exploration, approved-scope execution or roadmap shortlisting."
 ---
 
 # 方案选项（owner-facing 一至三档方案）
 
 ## Load Order
 
-Standalone and task-selected: preparing or presenting owner-facing implementation advice loads this contract, including a single recommendation where no choice is asked. Asking the owner to choose depends on whether meaningful alternatives exist; it is not a prerequisite for loading. It requires no lifecycle topic, no phase-gate skill, no plan row and no store, and it is never an unconditional role preset.
+Lifecycle-independent (Layer 3 pure domain method). Standalone and task-selected: preparing or presenting owner-facing implementation advice loads this contract, including a single recommendation where no choice is asked. Asking the owner to choose depends on whether meaningful alternatives exist; it is not a prerequisite for loading. It requires no lifecycle topic, no phase-gate skill, no plan row and no store, and it is never an unconditional role preset.
 
 ## Workflow
 

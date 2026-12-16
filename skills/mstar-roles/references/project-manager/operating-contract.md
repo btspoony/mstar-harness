@@ -20,9 +20,9 @@ When the task board has **>=2 independent** backend/fullstack units, prefer **`f
 
 In invoke-based hosts (any host whose active reference exposes a callable invoke / delegation tool), an Assignment Markdown block alone is not dispatch and a dispatch turn is not complete without its matching invokes: the counting rule, dispatch-turn ordering, batch-readiness and the paste-only failure → **`mstar-host`** § `1. Delegation & Role Binding`.
 
-> **On dsh:** the mounted layer decides the channel, not the shape of one task — **Agent Teams** is the default on dsh for a root session with Team mode on (the `team_task_*` tools exist only then; one teammate per writable track, each handed its own absolute checkout path in the prompt — which scope the board may carry → `mstar-host/references/host-quirks.md` § `dsh`), **`subagent`** is the fallback when they are absent, and **`workflow`** carries read-only fan-out only. Board protocol, seat budget and wake discipline are not restated here → **`mstar-host`** → `mstar-host/references/host-quirks.md` § `dsh`.
+> **Dispatch channel:** the active host's mounted layer decides the channel, not the shape of one task; channel choice, seat budget and wake discipline → **`mstar-host`** → `mstar-host/references/host-quirks.md` § `<host>`.
 
-**Native-workflow hosts:** when the active host reference declares a native workflow driver instead of a goal loop, iteration progress is that workflow (workflow snapshot phases + dispatch gates + child **settle notifications**), never a goal-round loop. Phase 2 progression is then the **`Rescheduling checkpoint`** (a child settle is a `result-settled` one): dispatch the ready independent work before any wait; waiting is right when a dispatched child already owns that work — **never** a duplicate unit of work against the same worktree. Procedure → `mstar-iteration` `mstar-iteration/references/phase-2-worktree-lease.md` §2.4; host declaration and its per-step rules → the active `mstar-host` reference. Dispatch mechanics and templates → `references/project-manager/dispatch-and-assignment.md`.
+**Native-workflow hosts:** when the active host reference declares a native workflow driver instead of a goal loop, iteration progress is that workflow (workflow snapshot phases + dispatch gates + child **settle notifications**), never a goal-round loop. Phase 2 progression is then the **`Rescheduling trigger`** (a child settle is a `result-settled` one): dispatch the ready independent work before any wait; waiting is right when a dispatched child already owns that work — **never** a duplicate unit of work against the same worktree. Procedure → `mstar-iteration` `mstar-iteration/references/phase-2-worktree-lease.md` §2.4; host declaration and its per-step rules → the active `mstar-host` reference. Dispatch mechanics and templates → `references/project-manager/dispatch-and-assignment.md`.
 
 ## PM-Specific NEVER Rules
 
@@ -69,7 +69,7 @@ Entry spellings differ per host — the active `mstar-host` reference owns them 
 | Host iteration `commands/` (where shipped) | Command Boot + **`project-manager.md`** — iteration lifecycle only; **not** required for ordinary per-plan PM |
 | Host with no command entry | `project-manager` + `mstar-host` → the active host reference |
 
-**Dispatch-first**, iteration branch policy（`iteration_base_branch` / `target_branch`）, Autonomous Execute → **`mstar-iteration/references/phase-2-worktree-lease.md`**；Phase 2 的 **`Rescheduling checkpoint`**（何时重新评估可派发 work、五个冻结 reason、wait reason）→ 该文件 §2.4。Routing, gates, Task Board, QC, templates → this file + topic `mstar-*` skills.
+**Dispatch-first**, iteration branch policy（`iteration_base_branch` / `target_branch`）, Autonomous Execute → **`mstar-iteration/references/phase-2-worktree-lease.md`**；Phase 2 的 **`Rescheduling trigger`**（何时重新评估可派发 work、五个冻结 reason、wait reason）→ 该文件 §2.4。Routing, gates, Task Board, QC, templates → this file + topic `mstar-*` skills.
 
 ## Phase Routing Pre-Flight (Mandatory)
 

@@ -16,8 +16,8 @@ describe('planFrontMatter fixture', () => {
 
   test('a visual fixture emits the confirmed prototype baseline it owes', () => {
     const plan = planFrontMatter('visual-plan', '# Plan\n', {
-      ui_verification_mode: 'unit-lint',
-      ui_verification_confirmation: 'owner-confirmed',
+      verification_surface: 'visual',
+      verification_confirmation: 'owner-confirmed',
     })
     expect(plan).toContain('prototype_revision: p1')
     expect(plan).toContain('prototype_confirmation: owner-confirmed')
@@ -25,10 +25,10 @@ describe('planFrontMatter fixture', () => {
   })
 
   test('an explicit empty or invalid prototype declaration stays declared and is refused', () => {
-    for (const mode of ['visual-e2e', 'unit-lint']) {
+    for (const surface of ['visual', 'behavioral']) {
       const emptyRevision = planFrontMatter('empty-revision-plan', '# Plan\n', {
-        ui_verification_mode: mode,
-        ui_verification_confirmation: 'owner-confirmed',
+        verification_surface: surface,
+        verification_confirmation: 'owner-confirmed',
         prototype_revision: '',
         prototype_confirmation: 'owner-confirmed',
       })
@@ -38,8 +38,8 @@ describe('planFrontMatter fixture', () => {
       )
 
       const invalidConfirmation = planFrontMatter('invalid-confirmation-plan', '# Plan\n', {
-        ui_verification_mode: mode,
-        ui_verification_confirmation: 'owner-confirmed',
+        verification_surface: surface,
+        verification_confirmation: 'owner-confirmed',
         prototype_revision: 'p2',
         prototype_confirmation: 'draft',
       })
@@ -49,8 +49,8 @@ describe('planFrontMatter fixture', () => {
       )
 
       const emptyConfirmation = planFrontMatter('empty-confirmation-plan', '# Plan\n', {
-        ui_verification_mode: mode,
-        ui_verification_confirmation: 'owner-confirmed',
+        verification_surface: surface,
+        verification_confirmation: 'owner-confirmed',
         prototype_revision: 'p2',
         prototype_confirmation: '',
       })
@@ -63,7 +63,7 @@ describe('planFrontMatter fixture', () => {
 
   test('a nonvisual fixture emits the prototype overrides it is given and the gate judges them', () => {
     const declared = planFrontMatter('nonvisual-override-plan', '# Plan\n', {
-      ui_verification_mode: 'N/A',
+      verification_surface: 'none',
       prototype_revision: 'p7',
       prototype_confirmation: 'owner-confirmed',
     })
@@ -72,7 +72,7 @@ describe('planFrontMatter fixture', () => {
     expect(planQualityBar(declared).violations).toEqual([])
 
     const emptyRevision = planFrontMatter('nonvisual-empty-plan', '# Plan\n', {
-      ui_verification_mode: 'N/A',
+      verification_surface: 'none',
       prototype_revision: '',
       prototype_confirmation: 'owner-confirmed',
     })

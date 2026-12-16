@@ -68,20 +68,20 @@ describe("mstar lint — content-type lints", () => {
   test("invalid prototype overrides stay declared and the lint refuses them", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       const emptyRevision = planFrontMatter("20260808-empty-prototype-plan", "# Plan\n\n## Goal\nShip the module.\n", {
-        ui_verification_mode: "visual-e2e",
-        ui_verification_confirmation: "owner-confirmed",
+        verification_surface: "visual",
+        verification_confirmation: "owner-confirmed",
         prototype_revision: "",
         prototype_confirmation: "owner-confirmed",
       });
       const invalidConfirmation = planFrontMatter("20260808-invalid-prototype-plan", "# Plan\n\n## Goal\nShip the module.\n", {
-        ui_verification_mode: "unit-lint",
-        ui_verification_confirmation: "owner-confirmed",
+        verification_surface: "behavioral",
+        verification_confirmation: "owner-confirmed",
         prototype_revision: "p2",
         prototype_confirmation: "draft",
       });
       const emptyConfirmation = planFrontMatter("20260808-empty-confirmation-plan", "# Plan\n\n## Goal\nShip the module.\n", {
-        ui_verification_mode: "visual-e2e",
-        ui_verification_confirmation: "owner-confirmed",
+        verification_surface: "visual",
+        verification_confirmation: "owner-confirmed",
         prototype_revision: "p2",
         prototype_confirmation: "",
       });
@@ -104,7 +104,7 @@ describe("mstar lint — content-type lints", () => {
   test("an N/A plan declaring a prototype revision without its confirmation → lint.plan.frontmatter.missing, exit 1", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       const plan = planFrontMatter("20260808-unconfirmed-prototype-plan", "# Plan\n\n## Goal\nShip the module.\n", {
-        ui_verification_mode: "N/A",
+        verification_surface: "none",
         prototype_revision: "p2",
       });
       expect(plan).not.toContain("prototype_confirmation");

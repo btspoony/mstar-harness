@@ -1,6 +1,6 @@
 ---
 name: mstar-prose
-description: "Use when prose may leak an authoring session — PR/session vantage, change narration, hedges, planning residue — and needs a HEAD-resolvability check. Not for skill structure/triggers (`mstar-skill-authoring`) or coding behavior."
+description: "Use for a HEAD-resolvability check on prose that may leak an authoring session (PR/session vantage, narration, hedges, residue). Not for skill structure or coding behavior."
 ---
 
 # Prose Resolvability
@@ -9,7 +9,7 @@ Write enough to preserve the contract, then remove the reasoning transcript arou
 
 ## Load Order
 
-`lead`/`standard` startup: read `mstar-harness-core` first. `direct`: take Mode/Authority/Evidence from `drt` § Direct protocol. Scope and neighbouring ownership → § Scope / § References.
+Lifecycle-independent (Layer 3 pure domain method). Load on demand from the calling identity; read `mstar-harness-core` only on demand for a lifecycle or authorization conflict. Scope and neighbouring ownership → § Scope / § References.
 
 ## Scope
 

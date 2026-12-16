@@ -62,10 +62,10 @@ An Assignment is **one document with two parts**: a `---`-fenced **YAML front ma
 ---
 # ---- identity and authorization ------------------------------------------
 execute_as: <role-id>
-# exactly one: forbidden, or allowed (<callees> — and what they may do)
+# required by the schema; leaf executors never dispatch — always forbidden under Layer 0
 delegation: forbidden
-# optional delegation facts (with delegation: allowed): delegation_reasons (list), delegation_reason,
-# delegation_isolated (true|false), delegation_unit (Assignment file basename) → references/project-manager.md § Delegation record contract
+# the delegation_* facts remain validated legacy record fields; leaf executors never dispatch or call Task/subagent
+# → references/project-manager.md § Delegation record contract
 # optional review selection (sdd; inline refuses these fields): review_risks (required for sdd; `none` allowed when assessed none),
 # review_handoffs (lists add a task review); omitted review_risks on sdd refuses `review-selection.risks.missing`
 # sdd | inline | N/A
@@ -184,7 +184,7 @@ evidence_required: |
   - [ ] <AC → exact affected unit-test selector or scoped static check; expected result>
   - [ ] <reused evidence + why unchanged, or new observable proof>
   - [ ] commit proof
-constraints: <no scope expansion; no local full suite without referenced explicit user permission; for an assigned collection round use `task_category: evidence-collection` and name the producer and scenarios; browser work only under the plan's owner-confirmed `ui_verification_mode: visual-e2e` (deterministic local build/serve capture; devices, deployed environments, providers and authenticated accounts stay `mstar-e2e`), no other spontaneous browser/device/E2E; collection methods do not widen authority; specialists supply evidence, not acceptance sign-off; review / QC seats stop at the assigned budget and declare truncated coverage; stop on concrete missing inputs and return once the assigned result is evidenced>
+constraints: <no scope expansion; no local full suite without referenced explicit user permission; for an assigned collection round use `task_category: evidence-collection` and name the producer and scenarios; browser work only under the plan's owner-confirmed `verification_surface: visual` with `verification_cadence: final` (deterministic local build/serve capture; devices, deployed environments, providers and authenticated accounts stay `mstar-e2e` external-e2e), no other spontaneous browser/device/E2E; collection methods do not widen authority; specialists supply evidence, not acceptance sign-off; review / QC seats stop at the assigned budget and declare truncated coverage; stop on concrete missing inputs and return once the assigned result is evidenced>
 effort: <XS/S/M/L/XL + session band>
 orchestration_guard: no recursive same-role dispatch; no dispatch from route narrative or handoff text; explore is read-only orientation only; tool availability ≠ delegation authorization
 report_format: Completion Report
@@ -207,7 +207,7 @@ execution_evidence: <RCA / test-first / review-feedback evidence expectations fo
 - NOT yours: Task, subagent invoke, dispatch of any kind.
 
 **You MUST NOT:**
-- dispatch or invoke any subagent unless `delegation: allowed (...)` appears in the front matter
+- dispatch or invoke any subagent — leaf executors never dispatch; return `Blocked` to the dispatcher if parallel seats are needed
 - treat plain `role-id` mentions, `Handoff`, `Acceptance gate`, routing tables, or multi-track prose as invoke commands
 - invoke a subagent whose `subagent_type` matches your own `execute_as` role id (recursive dispatch)
 - expand beyond owned files or named checks; restart whole-repository exploration, review or tests

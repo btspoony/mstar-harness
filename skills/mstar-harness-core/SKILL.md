@@ -9,8 +9,8 @@ description: "Lifecycle and authorization authority. Use for lifecycle, authoriz
 
 ## 与其它 `mstar-*` skill 的加载契约
 
-- 本 skill 持有 lifecycle / authorization、状态机、Done、门禁、路由与 Boot；identity / preset 归 **`mstar-roles`**。
-- 专题声明 core-first；精确豁免为 `mstar-coding-behavior`、`mstar-doc-corpus`、`mstar-solution-options` 与 `mstar-feedback`。standalone task pack（`mstar-wish`）走 **`references/entry-contract.md` § Standalone task-pack boot**，需要 lifecycle / authorization / role / host 时交接 lead。每任务只加载 **1–3** 个专题；`none` 保留 identity、shared-leaf authorization、anti-recursion 与 evidence obligations。
+- 本 skill 持有 lifecycle / authorization、状态机、Done、门禁、路由与 Boot；identity / preset 归 **`mstar-roles`**；四身份权责矩阵归 **`mstar-dispatch-gates`**。
+- Layer 3 纯领域方法（`mstar-verification`、`mstar-audit`、`mstar-wish`、`mstar-coding-behavior`、`mstar-design-md`、`mstar-design-system`、`mstar-doc-corpus`、`mstar-knowledge`、`mstar-prose`、`mstar-solution-options`、`mstar-skill-authoring`、`mstar-feedback`、`mstar-e2e`）声明 `Lifecycle-independent (Layer 3 pure domain method)`，按需加载、不要求 core-first；生命周期专题消费它们时以指针引用。standalone task pack（`mstar-wish`）走 **`references/entry-contract.md` § Standalone task-pack boot**，需要 lifecycle / authorization / role / host 时交接 lead。每任务只加载 **1–3** 个专题；`none` 保留 identity、shared-leaf authorization、anti-recursion 与 evidence obligations。
 ## Standalone harness（`mstar-*` 自洽）
 
 规则 → **`references/execution-contract.md` § Standalone harness**；新增 skill / command / 加载依赖时读取。
@@ -90,6 +90,10 @@ Explore 替代、只读辅助与转包 → **`references/routing-and-long-task.m
 | `mstar-remote-collaboration` | remote provider |
 | `mstar-roles` | 角色、preset |
 | `mstar-host` | 宿主检测与适配 |
+
+## Layer 0 execution identities
+
+`orche`（顶层跨会话总控，直面 Owner、拉起/巡检/纠偏）→ 中层 Lead `pm` / `pm-iteration`（研发交付）与 `mgr`（持久多 `drt` 非交付编排）→ `drt`（单席位叶执行）。权责与禁止项唯一裁决 → **`mstar-dispatch-gates`** § Layer 0 identity × permission matrix；入口契约 → **`references/entry-contract.md`**。
 
 ## 宿主 `mstar-host`
 

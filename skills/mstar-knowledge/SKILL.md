@@ -1,13 +1,13 @@
 ---
 name: mstar-knowledge
-description: "Load for `{KNOWLEDGE_DIR}` capture at each development plan's `Done` or on reusable human-owner feedback on a submitted PR, or maintain/refresh/bootstrap（每 development plan 结晶/清理/bootstrap）；skip with reasoned skipped when nothing to crystallize. Not for ordinary feature coding."
+description: "Use for `{KNOWLEDGE_DIR}` capture at a development plan's `Done` or on reusable Owner feedback, and for knowledge maintenance or bootstrap. Not for ordinary feature coding."
 ---
 
 # mstar-knowledge（知识结晶与维护）
 
 ## Load order
 
-Standalone: this skill + `mstar-doc-corpus`. Harness running: `mstar-harness-core` first; paths → `mstar-conventions`.
+Lifecycle-independent (Layer 3 pure domain method). Load on demand from the calling identity with `mstar-doc-corpus`; read `mstar-harness-core` only on demand for a lifecycle or authorization conflict; paths → `mstar-conventions`.
 
 ## Purpose
 
@@ -100,61 +100,10 @@ Full mode dispatches research subagents through the host's task tool. PM selects
 
 > **Engine check (optional validator):** run `mstar compound validate <doc-path> [--knowledge-dir <dir>]` (engine `validateSchemaYaml`, `assertKnowledgeDocumentCompleteness`) to validate the frontmatter against `mstar-doc-corpus` `mstar-doc-corpus/references/schema.yaml` (Capture Phase 3 Write); the `--knowledge-dir` branch additionally discovers every knowledge document under the configured `{KNOWLEDGE_DIR}` (`listDocuments` / `getDocument`) and holds each to the schema — it needs a resolved harness root, but no store and no registration step (Capture Phase 6 Placement). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
+
 ## Workflow — Maintain
 
-**Stock workflow**: existing `{KNOWLEDGE_DIR}` documents show staleness signals, and the document set is audited against the current codebase until it is trustworthy again.
-
-### 产物与操作路径
-
-**操作面**: 本 skill 仅操作 `{KNOWLEDGE_DIR}/**/*.md` + `{KNOWLEDGE_DIR}/README.md`（**散文**，见 Phase 4）+ `<repo-root>/CONCEPTS.md`；知识关联用正文来源引用与指针，不写 status/snapshot metadata。**禁止**操作 `docs/`，以及 harness 运行时才存在的 plan / iteration / spec 树（`{PLAN_DIR}/`、`{ITERATION_DIR}/`、`{SPECS_DIR}/`）。完整解析链 → **`mstar-conventions`** `mstar-conventions/references/artifact-storage-paths.md`（仅当 harness 运行时）。
-
-> **Engine check (optional validator):** run `mstar compound validate <doc-path> --knowledge-dir <dir>` (engine `scopeGuard`, `compoundRefreshScope`) to resolve the allowed scope above (`{KNOWLEDGE_DIR}/**`, `{KNOWLEDGE_DIR}/README.md`, `<repo-root>/CONCEPTS.md`) and guard every write against it; this scope never authorizes ACTIVE status/snapshot writes. The same command's `--knowledge-dir` branch validates the discovered corpus against the configured knowledge root; it needs a resolved harness root, but no store. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
-
-### Bootstrap vs refresh
-
-| Mode | When | Procedure |
-|------|------|-----------|
-| **Refresh** | `{KNOWLEDGE_DIR}` exists; audit accuracy, merge overlaps, delete stale docs | This skill `## Workflow — Maintain` (Phases 1–6) |
-| **Bootstrap** | No knowledge scaffolding, or artifacts are absent/stale enough to warrant full distillation from codebase | **`references/project-knowledge-bootstrap.md`** (7-phase: survey → STRATEGY.md → CONCEPTS.md → baseline knowledge → indexing → opt-in harness init → commit) |
-
-Read the bootstrap reference on demand; do not paste its body into this SKILL.md.
-
-### Maintenance outcomes
-
-For each candidate document, classify into one of five outcomes:
-
-| Outcome | Meaning | Default action |
-|---------|---------|----------------|
-| **Keep** | Still accurate and useful | No edit; report reviewed |
-| **Update** | Core solution correct, references drifted | In-place edits (paths, module names, code snippets) |
-| **Consolidate** | Two+ docs overlap heavily, both correct | Merge unique content into canonical doc, delete subsumed |
-| **Replace** | Old doc is misleading; known better replacement exists | Create trustworthy successor, then delete old |
-| **Delete** | No longer useful, applicable, or distinct | Delete — git history preserves it |
-
-**Future-decision-value criterion** — judge a document by the decision it still constrains, never by length or age: **delete** when that decision is closed and nothing in the body would guide a future change (git history preserves it, Core rule 6); **keep** when its rationale, negative guarantee or ownership boundary still constrains work, however long it is; **archive** only when the historical rationale warrants preservation, and only through the Phase 1 §1.6 gate's existing archive tree. **Never archive a live proposal**; keep a rejected approach only while the losing idea remains a tempting mistake.
-
-**Calibration:** 9 size-divergent docs (36–78 lines) under `{KNOWLEDGE_DIR}/architecture-patterns/` were all kept by future value; length proved not to be a criterion.
-
-### Scope selection
-
-**Default: user-guided**
-
-1. Ask PM for scope: "All knowledge docs, a specific category, or a keyword?"
-2. If category: narrow to `{KNOWLEDGE_DIR}/<category>/`.
-3. If keyword: search frontmatter (`module:`, `tags:`, `problem_type:`) and filenames.
-
-**PM-directed: specific scope**
-
-PM provides a scope hint (directory name, filename, module name, or keyword). Match in this order:
-1. Directory match under `{KNOWLEDGE_DIR}/`
-2. Frontmatter field match
-3. Filename match
-4. Content search
-
-### Process
-
-Inventory → assess → classify/act → document-placement check（无登记步骤）→ report → CONCEPTS.md reconciliation. Full Phase 1–6 procedure → **`references/maintain-workflow.md`**. CONCEPTS admission rules for Phase 6 → `references/concepts-vocabulary.md`.
-
+Existing `{KNOWLEDGE_DIR}` documents are audited against the current codebase until trustworthy. Maintain outcomes (`Keep` / `Update` / `Consolidate` / `Replace` / `Delete`), the future-decision-value criterion, scope selection and the Phase 1–6 procedure live in **`references/maintain-classification.md`** and **`references/maintain-workflow.md`**; bootstrap mode → **`references/project-knowledge-bootstrap.md`**. CONCEPTS admission rules → `references/concepts-vocabulary.md`.
 
 ## Decision Rules
 
@@ -197,6 +146,7 @@ Inventory → assess → classify/act → document-placement check（无登记�
 | 知识文档形状（唯一 SSOT：frontmatter 字段、两轨骨架、`problem_type` → `<category>`） | **`mstar-doc-corpus`** → `mstar-doc-corpus/references/knowledge-format.md`（索引）、`mstar-doc-corpus/references/schema.yaml`（字段）、`mstar-doc-corpus/assets/knowledge-skeleton.md`（正文骨架）、`mstar-doc-corpus/references/category-mapping.md`（目录映射） |
 | CONCEPTS.md 准入规则（Capture Phase 5、Maintain Phase 6） | `references/concepts-vocabulary.md` |
 | Maintain Phase 1–6 详细步骤 | `references/maintain-workflow.md` |
+| When maintaining or refreshing `{KNOWLEDGE_DIR}`: outcomes, scope selection and the future-decision-value criterion | `references/maintain-classification.md` |
 | 项目知识 bootstrap（absent/stale `STRATEGY.md` / `CONCEPTS.md` / `{KNOWLEDGE_DIR}`），on demand | `references/project-knowledge-bootstrap.md` |
 
 - Only when the harness runs: **`mstar-conventions`** — 完整路径发现链与其余路径符号（`mstar-conventions/references/path-resolution.md` / `mstar-conventions/references/artifact-storage-paths.md`）
