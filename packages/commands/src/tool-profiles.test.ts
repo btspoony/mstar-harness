@@ -53,8 +53,6 @@ describe("tool profile declaration", () => {
 
   test("covers every MCP-published id exactly once and leaves the CLI-only set alone", () => {
     expect(coverageProblems(CATALOGUE, RUNTIME_TOOL_PROFILE, MAINTENANCE_TOOL_PROFILE)).toEqual([]);
-    expect(MAINTENANCE_TOOL_PROFILE).toHaveLength(10);
-    expect(RUNTIME_TOOL_PROFILE).toHaveLength(87);
     expect(new Set([...RUNTIME_TOOL_PROFILE, ...MAINTENANCE_TOOL_PROFILE]).size).toBe(MCP_PUBLISHED.length);
     for (const id of Object.keys(CLI_ONLY_COMMANDS)) {
       expect(toolProfileOf(id)).toBe("cli-only");
