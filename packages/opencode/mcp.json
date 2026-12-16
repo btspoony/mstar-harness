@@ -2,7 +2,7 @@
   "mcp": {
     "morning-star": {
       "type": "local",
-      "command": ["npx", "-y", "@mstar-harness/cli@6.0.0-alpha.4", "mcp"],
+      "command": ["npx", "-y", "@mstar-harness/cli@6.0.0-alpha.5", "mcp"],
       "enabled": true
     }
   }

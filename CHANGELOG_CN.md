@@ -6,6 +6,40 @@
 
 ## [Unreleased]
 
+## [6.0.0-alpha.5] - 2026-12-16
+
+### Added
+
+- 新增可选启用的高风险**飞行中目标检查点**：plan 或迭代可在高风险转折边界声明 `## Goal Checkpoints`，由生产方运行探针并记录事实观察，PM 将干净盲包交只读 `verifier` Checkpoint Pulse 判定，按 `on-track` / `impl-drift` / `goal-or-assumption-break` / `evidence-missing` 路由恢复；未声明该节则保持原连续流程不变。
+- 在 `mstar-verification` § Goal checkpoints 写入唯一权威契约，并通过精简指针接入 prepare、phase-gate、plan-quality、plan-template、routing、verifier、acceptance、SDD 与 iteration 指引；`Rescheduling checkpoint` 保持纯调度用途，并以已实施 ADR 记录采用可选启用「Pivot to Ambitious」政策的决策。
+- **@mstar-harness/omp** 新增可选的 `goal-verification` 扩展：为 `verifier` agent 的 `before_subagent_spawn` 返回 `note`，说明已配置候选模型的模型族状态（不同模型族或 `cross-family unavailable`），并原样回显已配置的 `event.patterns` 作为 `model`（omp 19.6 在同时返回 `model` 时保留 `note`）；它不会选择不同模型、返回 `block`/`reason` 或覆盖原生 verifier 配置。
+- 开启原生插件设置 `prepareSlow`（默认 `false`）后，顶层会话加载 `mstar-prepare` 时切换到 `@slow` 一次，并在计划 Goal Contract 被 owner 确认后恢复原模型一次；手动切换模型会取消待恢复状态，失败场景静默处理，不发送 notice、advisory 或自动续轮。
+- 同步更新 omp README、host quirks 与 bundle-smoke 覆盖，匹配三扩展面。
+- **重写交付快照恢复：** `mstar workflow delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --accept-rewritten --reason <text>`（按需附带 `--expect <revision>` 与 `--operation <id>`）可恢复其已接受交付快照被验收后重写工作替换的运行中迭代，记录经证明已落地的层及 `delivery.snapshot_rewrite` 溯源信息，并让 `workflow close --outcome completed` 随后成功完成。默认的 `delivery-snapshot` 路径仍保持严格后继约束；关闭拒绝、`next[]` 与恢复提示仅在引擎证明可适用时才给出该恢复方式，而 CLI 帮助与 schema 始终公开无值的 `--accept-rewritten` 选项。
+
+### Changed
+
+- **Bounded lead execution 与 context-partitioned delegation 策略（#1090）：** `project-manager.md` § PM Execution Boundary 现为 stay-in-lead / must-dispatch 决策及 `DelegationDecision` 记录契约（`project-manager/dispatch-and-assignment.md`）、protected controls、PM Acceptance 的单一规则表；受影响 skill 参考文件（`mstar-dispatch-gates`、`mstar-iteration`、`mstar-sdd`、`mstar-pr-loop` 与 `project-manager/operating-contract.md`）中一刀切禁止 lead 实现的表述改为限定语境的单句交叉引用，同时保留 PM-only dispatch、anti-recursion、worktree isolation、protected controls 与 PM Acceptance。
+- **@mstar-harness/omp** 在本次变更中收敛为最小双扩展面：`coordinator.js`（`mstar_coordinator` 工具及宿主会话 id / leaf 席位 shell 注入）与 `mcp-identity.js`。删除旧的 Phase-2 编排扩展（含后台 advisory / 额外轮次消息）和旧 iteration 模型 handoff 状态机（其工具、自身插件设置、notice 与 readiness 模块）；`mstar-gates.js` 与 `mcp-identity.js` 行为保持不变。
+- 同步更新工具准入 manifest 与规范、gate-registry selector、插件 README、host quirks 与知识文档引用，匹配该次双扩展收敛面。
+- **PR 交付 churn 防护（#1210）：** `pr-delivery.md` 现禁止未经人类 owner 明确批准关闭并重开 / 另开替代 PR，要求跨 commit 的 check-runs Push gate，定义 bot 原地恢复 3-step 协议与超过 20 分钟 STOP/Blocked 升级界限，并在首次 `gh pr create` 前加入 pre-PR local gate。
+- **skill-eval review/sub-agent 调用观测（schema 4）：** `runner.ts` 导出 `AGENT_CALL_SHAPES`（在宿主 sub-agent item 形态经真实事件流验证前保持为空），按声明的宿主形态逐报告单元统计 `delegation.reviewCalls` / `subagentCalls`；未声明宿主保持 `null` 并给出原因，共享同一 item 身份的 started/completed 只计一次，usage 子成本仍为 `null`，`RUNNER_SCHEMA_VERSION` 4 拒绝旧状态与报告而非迁移或伪造零值。`compare` 增加 `reviewCalls` / `subagentCalls` 差值并汇总 delegation 计数；README 与工具规格同步记录该计量契约。
+- **QC tri re-review 仅在显式 `--tri` override 下启用：** `mstar-review-qc` 与 `plan-files-and-reports` 现明确 plan QC 默认单席 `qc-specialist`（或声明的 risk lens 席位），完整三席波次仅在显式 `--tri "<owner>: <reason>"` override 时使用；targeted re-review 在当前波次报告原位更新，完整 tri 波次使用新的 `-rev2` bundle 名称。
+- **可见运行限制与恢复披露（#1091）：** `mstar-harness-core/references/run-outcome.md` 现提供五 limit 事实表（owner、purpose、measurement source、observable outcome 映射与 recovery，引用 owning 符号而不复述数字阈值）及 `mstar sdd resume` unsupported/拒绝条件摘要；`mstar-host` 记录 per-host 的 run-origin/elapsed/remaining 能力与 host-session resume 状态，不宣称未验证的 runtime 接线；`mstar-sdd`、`mstar-iteration`、PM dispatch 参考与 `mstar-review-qc` 交叉指向 `capped`/`timed_out`、checkpoint/resume、继承 origin 与 unsupported 披露。为披露表上调 `host-quirks.md` 行数上限。
+- **逐动作严格输入契约：** 每个 `issue.*` 动作在 CLI 帮助、`schema` 与 MCP `acceptedFields` 中只发布并接纳自身消费的字段；`plan issue-add` 与 `plan issue-close` 同样只发布消费字段。直接调用 `executeCommand` 现在会在处理函数执行前以 `unrecognized_keys` 用法诊断拒绝未声明的顶层字段。
+- **已有绑定的 plan 动作叶子席位一致性：** 持有既有协调者绑定的 CLI 叶子 shell 可正常执行 `plan prepare`、`plan progress`、`plan issue-add` 与 `plan issue-close`。仅协调者可用入口（`plan run`、`plan done`、`workflow` 写入、`iteration run`、`session run`、`worktree register`）仍在任何存储写入前拒绝叶子，MCP/dsh 席位一致性保持不变。
+- **工作流入口与 L1 按记录的主工作树驻留分支校验：** CLI `mstar worktree verify --entry` 与 L1 解析器通过共享的 plan frontmatter 读取器解析已记录的 plan `main_worktree_branch` 声明。`branch.base` 为 `origin/main` 且主工作树位于记录分支时可正常通过；主工作树被切换或分离时以 `worktree.main.residency-switched` 拒绝；在该解析器中声明缺失、不可读、格式错误或相互冲突时分别以 `worktree.main.declaration-{missing,unreadable,malformed,conflicting}` 拒绝。独立 plan 在该解析器中也必须声明该字段，`--main-branch` 仍仅覆盖 L1，交付工作树检查保持不变。SDD（`packages/engine/src/domains/workflow/sdd.ts:1168`）与 dsh gate（`packages/dsh/src/gates/dispatch-worktree.ts:202-205`）在此变更之外仍保留现有的 `branch.base` 回退。同时覆盖重复项 I-001509。
+
+### Fixed
+
+- **`pr.review.post` 在提交前拒绝已移动的 PR head：** 发布计划形成后、任何 receipt 写入前，命令会第二次解析 PR head。若 head 已越过计划中的 commit，则以 `pr.review.post.head-advanced`（details 为 `pr`、`inspHead`、`currentHead`）拒绝并给出指向当前 head 的恢复命令；不发送 POST、不留下 pending receipt，因此按当前 head 重跑可干净发布。422 折叠重试仍重新发布已校验的 head，不做二次解析；replay-head、未知结果与防重复行为保持不变（I-001471）。
+- **审计出的失败边界补充并发证明：** 新增确定性测试覆盖双协调者 + leaf 的绑定竞争（仅一个 owner，败者 `execution.stale-token`，leaf `coordination.leaf-seat`，仅一条 session 行与一条 operation receipt）、两个并发终态 discard（仅一次删除与一条 receipt，败者 `workflow.discard-unknown`）以及两个并发 `review prepare` 命中同一目标路径（仅一个 worktree，败者 `prreview.setup.worktree-add-failed`，无孤儿 worktree）。
+- **移除 workflow 命令构建器中不可达的 `workflow.cleanup.discard` 需求元数据；** 已发布的 `workflow cleanup` 定义、输入 schema、帮助与 `workflow.cleanup-*` 拒绝码保持不变（I-001465）。
+
+### 版本对齐
+
+- 提升 monorepo 根、`@mstar-harness/opencode`、`@mstar-harness/opencode-v2`、`@mstar-harness/cli`、`@mstar-harness/engine`、`@mstar-harness/dsh`、Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode 插件清单、便携式 Agent Plugins 清单及三份 marketplace 清单：**→ 6.0.0-alpha.5**。
+
 ## [6.0.0-alpha.4] - 2026-12-15
 
 ### Added

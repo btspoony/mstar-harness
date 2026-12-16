@@ -6,6 +6,22 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-alpha.5] - 2026-12-16
+
+### Added
+
+- **Rewritten delivery snapshot recovery:** `mstar workflow delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --accept-rewritten --reason <text>` (with `--expect <revision>` and `--operation <id>` as applicable) recovers a running iteration whose accepted delivery snapshot was replaced by rewritten post-acceptance work, records the proven landed layer with `delivery.snapshot_rewrite` provenance, and lets `workflow close --outcome completed` succeed. The default `delivery-snapshot` path stays strictly descendant-only; close refusals, `next[]` and recovery text name the recovery only when the engine proves it admissible, while CLI help and schema always publish the valueless `--accept-rewritten` option.
+
+### Changed
+
+- **Strict per-action input contracts:** Every `issue.*` action publishes and admits only the fields it consumes across CLI help, `schema` and MCP `acceptedFields`; `plan issue-add` and `plan issue-close` publish their consumed fields only. Direct `executeCommand` admission now rejects undeclared top-level keys with an `unrecognized_keys` usage diagnostic before any handler write.
+- **Leaf-seat consistency for existing-binding plan actions:** A CLI leaf shell with an existing coordinator binding succeeds on `plan prepare`, `plan progress`, `plan issue-add` and `plan issue-close`. Coordinator-only entries (`plan run`, `plan done`, `workflow` writes, `iteration run`, `session run` and `worktree register`) still refuse a leaf before store work, and MCP/dsh seat parity is unchanged.
+- **Recorded main-worktree residency for workflow entry and L1:** The CLI `mstar worktree verify --entry` and L1 resolver resolve the recorded plan `main_worktree_branch` declaration through the shared plan frontmatter reader. An `origin/main` branch base with main resident on the recorded branch now passes; switched or detached main refuses `worktree.main.residency-switched`; in this resolver missing, unreadable, malformed and conflicting declarations refuse `worktree.main.declaration-{missing,unreadable,malformed,conflicting}`. Standalone plans require the header declaration there, `--main-branch` still overrides L1 only, and delivery-checkout checks remain enforced. SDD (`packages/engine/src/domains/workflow/sdd.ts:1168`) and the dsh gate (`packages/dsh/src/gates/dispatch-worktree.ts:202-205`) still use existing `branch.base` fallbacks outside this change. Covers duplicate I-001509.
+
+- Version alignment with harness **6.0.0-alpha.5**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-alpha.5**.
+
 ## [6.0.0-alpha.4] - 2026-12-15
 
 ### Changed

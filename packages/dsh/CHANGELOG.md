@@ -6,6 +6,16 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-alpha.5] - 2026-12-16
+
+### Changed
+
+- **Bounded dsh native tool contracts (#1092):** `mstar_audit_validate` now returns bounded pages (`AUDIT_VALIDATE_PAGE_SIZE = 25` rows per list per call) with full `counts`, `list` / `offset` parameters, and `page.nextOffset` as the retrieval handle; `secrets` rows stay `{line, type}` only and secret values are never reproduced; missing and unreadable report paths return structured `refused.code` envelopes (`audit.validate.report-missing` / `audit.validate.report-unreadable`) instead of throwing. The three native tool descriptions now state seat, host-derived identity, result, refusal, write, and bounded-result contracts; `mstar_plan_bind` registers under the literal name, and the module header names the `mstar_audit` family's actual `report` / `scan` actions.
+
+- Version alignment with harness **6.0.0-alpha.5**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-alpha.5**.
+
 ## [6.0.0-alpha.4] - 2026-12-15
 
 ### Changed
