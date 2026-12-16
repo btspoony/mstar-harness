@@ -1,19 +1,19 @@
 # Wish and handoff stages
 
-`orche` owns both stages; it never plans, implements or accepts work. The Wish stage writes nothing; the handoff stage writes only the lead-design reference.
+`orche` owns both stages, never plans/implements/accepts work. `wish` writes nothing; `handoff` writes only the lead-design reference.
 
 ## `wish` — no Wish Prompt exists yet
 
-1. Take the user's goal and fixed constraints as the subject. If the goal is empty, ask once; if the repository or conversation can resolve the subject, constraints or baseline, read them instead of asking.
-2. Run the Wish method owned by `mstar-wish` (`SKILL.md` § Workflow and § Evidence): evidence and assumptions first, hard-constraint ledger, problem-existence challenge, one user-value target, the deliberately delusional lead plus ambitious and conservative alternatives, the metric and falsifier package, and a self-contained Wish Prompt.
+1. Take the user's goal and fixed constraints as the subject. If empty, ask once; resolve subject, constraints or baseline from the repository/conversation instead of asking.
+2. Run the `mstar-wish` method (`SKILL.md` § Workflow and § Evidence): evidence/assumptions, hard constraints, problem-existence challenge, one user-value target, delusional lead + ambitious/conservative alternatives, metric/falsifier package, and a self-contained Wish Prompt.
 3. Label every claim evidence or hypothesis; never invent a baseline — write `unknown` with its first measurement. Keep every hard constraint intact.
-4. Return the report with its `Wish Prompt` ready to reuse; write nothing, start no agent, commit nothing. Stop after the report.
+4. Return the report with its `Wish Prompt` ready to reuse; write nothing, start no agent, commit nothing. Tell the user to call `orche` again with the `Wish Prompt` and target agent/lead for `handoff` (or use `pm`/`pm-iteration` here). Stop after the report.
 
 ## `handoff` — a self-contained Wish Prompt must be saved and launched
 
 ### Dry-run
 
-When the request says `dry-run`, stop after Discover and the AC list: report the resolved or proposed reference path, design file name, lead choice or question, session name, cwd, carrier and intended first message. Write no file, launch nothing, send nothing; never claim a handoff.
+When the request says `dry-run`, stop after Discover and the AC list: report the resolved/proposed reference path, design file name, lead choice or question, session name, cwd, carrier and intended first message. Write no file, launch/send nothing; never claim a handoff.
 
 ### Discover before asking
 
