@@ -13,12 +13,12 @@
  * verification evidence says it passed, and a timeout, cap or quality failure
  * is never a verified pass even when completion was observed too.
  *
- * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
+ * see docs/adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
  */
 import { randomUUID } from "node:crypto";
 
 /** Units a declared remaining capacity may be measured in; no fabricated counter.
- * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4 */
+ * see docs/adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4 */
 export type RunLimitUnit = "milliseconds" | "minutes" | "file-opens" | "turns" | "bytes" | "tokens";
 
 /**
@@ -36,7 +36,7 @@ export type RunLimitDeclaration = {
  * measurement source, recovery) plus the declaration that supplies it.
  * `declaration` is omitted for a limit the host enforces without any
  * Assignment declaration.
- * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
+ * see docs/adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
  */
 export type RunLimit = {
   id: string;
@@ -141,7 +141,7 @@ export const REVIEW_SEAT_BUDGET = { fileOpens: 12, minutes: 10 } as const;
  * Remaining capacity for the current run: a host measurement with its limit
  * and unit, or an explicit disclosure that no measurement exists. `remaining`
  * is finite and may be negative once the run is already over its cap.
- * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
+ * see docs/adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
  */
 export type RunCapacity =
   | { supported: true; limitId: RunLimitId; remaining: number; unit: RunLimitUnit; measurementSource: string }
@@ -149,7 +149,7 @@ export type RunCapacity =
 
 /**
  * The run's resume handle, or the disclosure that this host exposes none.
- * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
+ * see docs/adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
  */
 export type RunResumeHandle =
   | { supported: true; handle: string }
@@ -160,7 +160,7 @@ export type RunResumeHandle =
  * origin, elapsed time from that ONE origin, optional remaining capacity, and
  * the resume handle (or its absence). `startedAt` is the ISO-8601 origin the
  * lead and every child share.
- * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
+ * see docs/adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
  */
 export type RunResourceContext = {
   runId: string;
@@ -176,7 +176,7 @@ export type RunResourceContext = {
  * read inside the module. `startedAt` is the host-reported origin (epoch
  * milliseconds or ISO-8601) and `now` its current clock reading, injected so
  * no caller or test sleeps for time.
- * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
+ * see docs/adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
  */
 export type RunResourceContextInput = {
   runId: string;
@@ -186,7 +186,7 @@ export type RunResourceContextInput = {
   resume?: RunResumeHandle;
 };
 
-// see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4 \u2014 a context keeps the origin the host reported, so every child computes elapsed from the same instant.
+// see docs/adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4 \u2014 a context keeps the origin the host reported, so every child computes elapsed from the same instant.
 function originMilliseconds(startedAt: number | string): number {
   const origin = typeof startedAt === "number" ? startedAt : Date.parse(startedAt);
   if (!Number.isFinite(origin) || !Number.isFinite(new Date(origin).getTime())) {
@@ -195,7 +195,7 @@ function originMilliseconds(startedAt: number | string): number {
   return origin;
 }
 
-// see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4 \u2014 absent capacity is disclosed, never defaulted to a number.
+// see docs/adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4 \u2014 absent capacity is disclosed, never defaulted to a number.
 function checkedCapacity(capacity: RunCapacity | undefined): RunCapacity {
   if (capacity === undefined) return { supported: false, reason: "this host exposes no remaining-capacity measurement for the run" };
   if (capacity.supported) {
@@ -213,7 +213,7 @@ function checkedCapacity(capacity: RunCapacity | undefined): RunCapacity {
   return capacity;
 }
 
-// see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4 \u2014 an undisclosed or empty resume handle would claim a resume route that does not exist.
+// see docs/adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4 \u2014 an undisclosed or empty resume handle would claim a resume route that does not exist.
 function checkedResume(resume: RunResumeHandle | undefined): RunResumeHandle {
   if (resume === undefined) return { supported: false, reason: "this host exposes no run resume handle" };
   if (resume.supported) {
@@ -232,7 +232,7 @@ function checkedResume(resume: RunResumeHandle | undefined): RunResumeHandle {
  * Build the run's resource context from the host's shared origin and clock
  * reading. Elapsed time is the single origin delta; a clock reading before the
  * origin is refused rather than reported as a negative or zero duration.
- * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
+ * see docs/adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
  */
 export function createRunResourceContext(input: RunResourceContextInput): RunResourceContext {
   const origin = originMilliseconds(input.startedAt);
@@ -354,7 +354,7 @@ export type RunOutcomeStatus = "timed_out" | "capped" | "quality_failure" | "int
  * says only that the process ended; `interrupted` is the signal or
  * cancellation that ended it, never a timeout the supervisor did not report;
  * `verified` carries the evidence that says the run passed.
- * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md § 4
+ * see docs/adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md § 4
  */
 export type RunObservation =
   | { kind: "completed" }
@@ -392,7 +392,7 @@ export type RunSupervision =
  */
 export type DeclaredRunLimit = RunLimit & { declared: boolean };
 
-// see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4 \u2014 a stop recorded without its limit's facts or the observed value would be a fabricated measurement.
+// see docs/adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4 \u2014 a stop recorded without its limit's facts or the observed value would be a fabricated measurement.
 function limitRecord(limitId: RunLimitId, observed: string): RunLimitRecord {
   const limit = RUN_LIMITS[limitId];
   if (limit === undefined) {
@@ -407,7 +407,7 @@ function limitRecord(limitId: RunLimitId, observed: string): RunLimitRecord {
   return { ...limit, observed };
 }
 
-// see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4 \u2014 the status competing observations resolve to: a stop outranks a pass, and only evidence outranks bare completion.
+// see docs/adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4 \u2014 the status competing observations resolve to: a stop outranks a pass, and only evidence outranks bare completion.
 const PRECEDENCE = ["timed_out", "capped", "quality_failure", "interrupted", "verified", "completed"] as const satisfies readonly RunOutcomeStatus[];
 const STATUS_BY_KIND: Record<RunObservation["kind"], RunOutcomeStatus> = {
   timeout: "timed_out",
@@ -423,7 +423,7 @@ const STATUS_BY_KIND: Record<RunObservation["kind"], RunOutcomeStatus> = {
  * remaining capacity at or below zero is the cap, the supervisor's report is
  * the timeout, and a child that ended with neither completed. A measurement
  * the host did not take emits nothing; nothing is inferred from elapsed time.
- * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
+ * see docs/adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
  */
 export function observeRunBoundary(input: {
   context: RunResourceContext;
@@ -449,7 +449,7 @@ export function observeRunBoundary(input: {
  * status is the highest-precedence one, so completion never hides a cap, a
  * timeout or a failed check. A timeout keeps the limit it names, or the host
  * supervisor's own limit facts when the run declared none.
- * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
+ * see docs/adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
  */
 export function classifyRunOutcome(observations: readonly RunObservation[]): RunOutcome {
   if (observations.length === 0) {
@@ -476,7 +476,7 @@ export function classifyRunOutcome(observations: readonly RunObservation[]): Run
  * Only a run whose verification evidence says it passed is a verified pass:
  * a process that merely ended is not one, and neither is a capped, timed-out,
  * interrupted or quality-failed run that also completed.
- * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md § 4
+ * see docs/adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md § 4
  */
 export function isVerifiedPass(outcome: RunOutcome): boolean {
   return outcome.status === "verified";

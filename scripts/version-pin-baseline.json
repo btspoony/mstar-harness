@@ -14,7 +14,7 @@
   {"file":"docs/adr/implemented/architecture/2026-12-14-engine-required-legacy-retirement.md","line":3,"claim":"6.0.0","category":"resolved-patch"},
   {"file":"docs/adr/implemented/process/2026-11-10-skill-corpus-optimization-errata.md","line":9,"claim":"v4.4.0","category":"resolved-patch"},
   {"file":"docs/adr/implemented/process/2026-11-22-machine-resolvable-comment-anchors.md","line":43,"claim":"4.7.2","category":"resolved-patch"},
-  {"file":"docs/adr/proposed/testing/2026-12-10-model-calibrated-harness-maintenance.md","line":80,"claim":"0.172.0","category":"resolved-patch"},
+  {"file":"docs/adr/implemented/testing/2026-12-10-model-calibrated-harness-maintenance.md","line":99,"claim":"0.172.0","category":"resolved-patch"},
   {"file":"docs/commands.md","line":34,"claim":"5.0.0","category":"resolved-patch"},
   {"file":"docs/commands.md","line":34,"claim":"5.0.1","category":"resolved-patch"},
   {"file":"docs/commands.md","line":34,"claim":"5.1.0","category":"resolved-patch"},
