@@ -12,7 +12,7 @@ A matching prototype can still defeat the goal; a better outcome can still viola
 
 ## Blind packet
 
-Build exactly three inputs: the confirmed Goal Contract and revision including corrections; the applicable confirmed prototype revision or `N/A`; and each locked criterion once with its goal item, definition, declared evidence type, revision and redacted user-visible evidence or explicit `missing`. Preserve inputs, before/after states and transitions needed to reproduce the judgment.
+Build exactly three inputs: the confirmed Goal Contract and revision including corrections; the applicable confirmed prototype revision or `N/A`; and each locked criterion once with its goal item, definition, declared evidence type, revision and redacted user-visible evidence or explicit `missing`. Preserve inputs, before/after states and transitions needed to reproduce the judgment. For a Checkpoint Pulse, the third input is the producer probe observation together with the checkpoint's In-slice claims and Deferred-to-later-CP exclusions instead of per-criterion rows, while the Goal Contract revision, applicable prototype slice or `N/A` and all exclusions stay unchanged.
 
 Exclude source, diffs, identities, plan narrative, task reports, self-assessments, QC opinions, producer verdicts, prior scores, human labels and `mstar-feedback` exports. Keep original producer records intact. Record fresh-session independence, model-family eligibility and truncation separately from the packet.
 
@@ -25,3 +25,5 @@ Exclude source, diffs, identities, plan narrative, task reports, self-assessment
 | `mismatch` | Reached observation contradicts a baseline | Implementer or design owner, routed by PM |
 
 A missing artifact stays missing regardless of a score or human rating. A human rating on exactly the same evidence may cover an abstained dimension only; it never proves the criterion or becomes a blind conclusion. Contamination or unverifiable independence yields a named gap and clean reassignment, never a blind conclusion.
+
+For a Checkpoint Pulse, form the packet and judge only the packet's In-slice claims per § Blind packet above; Deferred-to-later-CP exclusions are not drift, and a missing probe observation is `missing`. Return claim rows with any counterexample or the smallest missing gap (`mstar-verification/references/shared/evidence-contract.md` § Goal checkpoints).

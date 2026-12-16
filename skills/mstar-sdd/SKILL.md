@@ -27,7 +27,7 @@ If you were dispatched as an SDD implementer or task reviewer, skip PM orchestra
 
 **Narration:** at most one short line between tool calls — ledger and file paths carry the record.
 
-**Continuous execution:** do not check in with the human between tasks. Stop only for BLOCKED, genuine ambiguity, or all tasks complete.
+**Continuous execution:** do not check in with the human between tasks. Stop only for BLOCKED, genuine ambiguity, or all tasks complete. When a plan declares `## Goal Checkpoints`, a planned CP pulse gates only its dependent downstream tasks; unrelated ready work continues in parallel, and `on-track` proceeds with zero human interruption (contract and recovery → `mstar-verification/references/shared/evidence-contract.md` § Goal checkpoints).
 
 ## Pre-flight plan scan
 

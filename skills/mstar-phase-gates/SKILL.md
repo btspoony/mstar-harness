@@ -40,7 +40,7 @@ Read `mstar-harness-core` first on `lead`/`standard` startup. `{PLAN_DIR}` and p
 
 ### B. Execute：`plan(locked) → tasks → implement`
 
-- **`plan(locked)`** — 冻结基线；实现中出现新约束时**先回写 plan 再继续**。若开发目标、设计或判据失效，暂停受影响的工作，按 `mstar-prepare` § Decision Rules 补齐变化部分并重新过门；正常恢复不重跑准备。
+- **`plan(locked)`** — 冻结基线；实现中出现新约束时**先回写 plan 再继续**。若开发目标、设计或判据失效，暂停受影响的工作，按 `mstar-prepare` § Decision Rules 补齐变化部分并重新过门；正常恢复不重跑准备。声明了 `## Goal Checkpoints` 的 plan：切片集成或被门控 plan 落到 `delivery.head_ref` 时，生产方运行 Checkpoint Probe 并在既有报告记录事实观察，PM 将干净盲包交只读 `verifier` 脉冲并按 `mstar-verification/references/shared/evidence-contract.md` § Goal checkpoints 路由——`on-track` 自动继续且零人工中断、观察按 CP 范围作可复用 L4 证据（仅当后续提交触及该范围时失效）；`impl-drift` 仅停门控依赖方、派所属 implementer 手术式修复并只重跑受影响探针；`goal-or-assumption-break` 暂停受影响下游并按上述重开路径与 `mstar-prepare` 带反例重开（仅五个 owner 确认字段实质变更或 `Blocked` 才升级人工）；`evidence-missing` 停依赖范围并由生产方重跑或修复探针；无关就绪工作保持并行，PM Acceptance 仍是唯一 L4 权威，`verifier` 保持只读。
 - **`tasks`** — 含依赖顺序、并行标记、完成判据；每任务可追踪到 plan、批次与验收标准。每任务还须满足单轮容量判据（声明 Effort band、单轮闭合其 Files 与验证门、写明 split point）→ **`mstar-artifacts/references/plan-quality-bar.md`** item 7（Task shape / session fit）。
   - **并行标签**：≥2 条实现轨同时分派 → Assignment front matter 的 `worktree_path` / `working_branch` 写 flat string list（每轨一项；`working_branch` 也可单值共用于所有轨）——≥2 条 `worktree_path` 就是 gate 读取的并行声明，没有 marker key。同仓可写并发在此声明之上还须 worktree 隔离，清单与 L2 自检 → **`mstar-branch-worktree/references/parallel-writable-pre-dispatch.md`**。
 - **`implement`** — 按 tasks 顺序执行；多 task plan **默认** `Execution mode: sdd`（`mstar-sdd`）；hotfix 可 `inline`。完成进入 `InReview`；实现方（`fullstack-dev*` / `frontend-dev` / `ops-engineer`）遵循 **`mstar-coding-behavior`**。
@@ -102,7 +102,7 @@ per-plan Done 是 per-plan 的闭环终点；compound 是每个 **development pl
 12. 含 frontend 交付面的 plan 是否带 owner 确认的 `ui_verification_mode`（非前端写 `N/A`）？
 13. plan 是否带完整、owner 已确认且两个 revision 一致的 `## Goal Contract`？
 14. 每条 criterion 是否带 contract revision、至少一个 goal item 与单一 evidence type，且每个 task 都写 `Satisfies`？
-15. 正式开发（压缩热修除外）是否能从本 plan 找到适用的原型或行为示例、决策依据，并说明每个目标的判据能排除哪种错误结果？若不能，PM 按 `mstar-prepare` 回到缺口处，修订示例或判据再锁定。此项是语义判断，不以字段齐全替代。
+15. 正式开发（压缩热修除外）是否能从本 plan 找到适用的原型或行为示例、决策依据，并说明每个目标的判据能排除哪种错误结果？若不能，PM 按 `mstar-prepare` 回到缺口处，修订示例或判据再锁定。此项是语义判断，不以字段齐全替代。若 plan 含可选的 `## Goal Checkpoints`，确认它只声明高风险转折边界（首次检验承重 Assumption、跨 plan 契约交接、不可逆或高代价回退的集成点），且每个 CP 写明切片边界、首次检验的 `G<N>` 与 Assumptions、一个判别性开发层探针与反证观察、门控依赖、In-slice 声明和 Deferred-to-later-CP 排除（缺失或无该节 = 原连续流程不变，1–2 task plan、热修与纯底层原子重构不欠此节）；契约 → `mstar-verification/references/shared/evidence-contract.md` § Goal checkpoints。
 
 **任一项为「否」时，`Gate decision` 必须是 `blocked`**。
 
