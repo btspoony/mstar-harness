@@ -1010,9 +1010,11 @@ describe("runtime read model", () => {
     expect(envelope.projection.observed).toBe(false);
     expect(envelope.projection.generation).toBeNull();
     expect(envelope.execution).not.toBeNull();
-    const observation = envelope.execution as { asOf: string; revision: number };
+    const observation = envelope.execution as { asOf: string };
     expect(typeof observation.asOf).toBe("string");
-    expect(typeof observation.revision).toBe("number");
+    for (const component of ["storeId", "epoch", "revision"]) {
+      expect(observation).not.toHaveProperty(component);
+    }
     // see docs/specs/architecture/store-authority.md - Graph CAS tokens and session references never reach the DTO.
     expect(JSON.stringify(envelope.data)).not.toMatch(/token|session|coordinator|lease|frozenInput|deliveryRoute/i);
   });

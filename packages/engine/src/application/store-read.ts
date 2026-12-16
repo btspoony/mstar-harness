@@ -119,9 +119,7 @@ export type ReadProjection = {
 };
 
 /** One read of the execution domain, or its named unavailability. */
-export type ExecutionObservation =
-  | { asOf: string; storeId: string; epoch: number; revision: number }
-  | { asOf: null; code: string };
+export type ExecutionObservation = { asOf: string } | { asOf: null; code: string };
 
 /**
  * Read completeness (collaboration-authority.md): the view DTO plus the source evidence it was
@@ -734,7 +732,7 @@ function readExecutionObservation(handle: StoreHandle): ExecutionObservation {
   if (revision === null) {
     throw new StoreReadError("store.not-active", "store_meta is missing; the store cannot serve reads");
   }
-  return { asOf, storeId: handle.storeId, epoch: handle.epoch, revision };
+  return { asOf };
 }
 
 /** see docs/specs/architecture/store-authority.md - Last-refresh diagnostics: `projection_meta.last_error_json.sources` (P5's shape). */

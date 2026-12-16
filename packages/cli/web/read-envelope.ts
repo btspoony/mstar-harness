@@ -133,12 +133,8 @@ function sourceStamp(envelope: ReadEnvelope<unknown>, offset: number): string {
               revision: collaboration.revision,
               code: collaboration.completeness === "partial" ? collaboration.code : null,
             },
-    execution:
-      execution === null
-        ? null
-        : execution.asOf === null
-          ? { asOf: null, code: execution.code }
-          : { storeId: execution.storeId, epoch: execution.epoch, revision: execution.revision },
+    // Execution identity and revision belong to root tokens, not the display observation.
+    execution: execution === null ? null : execution.asOf === null ? { asOf: null, code: execution.code } : { asOf: execution.asOf },
     projection: { observed: projection.observed, generation: projection.generation, freshness: projection.freshness },
   });
 }

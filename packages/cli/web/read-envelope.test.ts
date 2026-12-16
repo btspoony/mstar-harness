@@ -282,4 +282,52 @@ describe("pagination source stamp", () => {
     expect(result.envelope.projection.freshness).toBe("stale");
     expect(requests()).toBe(5);
   });
+
+  for (const component of ["storeId", "epoch", "revision"] as const) {
+    test(`execution observation \`${component}\` is not a pagination state input`, async () => {
+      let requests = 0;
+      const fetchImpl = (async (url: string) => {
+        requests += 1;
+        const offset = Number(new URL(url, "http://dashboard.local").searchParams.get("offset"));
+        const items = Array.from({ length: COUNT }, (_, index) => ({ id: `I-${index}` })).slice(offset, offset + PAGE);
+        const envelope = {
+          data: { items, total: COUNT },
+          storeRevision: 3,
+          projection: { observed: false, generation: null, freshness: "current" },
+          collaboration: null,
+          execution: {
+            asOf: "2026-11-21T00:00:00.000Z",
+            ...{ [component]: requests === 1 ? "store-a" : "store-b" },
+          },
+        };
+        return new Response(JSON.stringify(envelope), { status: 200, headers: { "content-type": "application/json" } });
+      }) as unknown as typeof fetch;
+      const result = await readAllListPages(fetchImpl, path);
+      if (result.status !== "ready") throw new Error(`expected ready, got ${result.message}`);
+      expect(result.envelope.data.items).toHaveLength(COUNT);
+      expect(result.envelope.execution).toEqual({ asOf: "2026-11-21T00:00:00.000Z", [component]: "store-a" });
+      expect(requests).toBe(3);
+    });
+  }
+
+  test("an unavailable execution code remains a pagination state input", async () => {
+    let requests = 0;
+    const fetchImpl = (async (url: string) => {
+      requests += 1;
+      const offset = Number(new URL(url, "http://dashboard.local").searchParams.get("offset"));
+      const items = Array.from({ length: COUNT }, (_, index) => ({ id: `I-${index}` })).slice(offset, offset + PAGE);
+      const envelope = {
+        data: { items, total: COUNT },
+        storeRevision: 3,
+        projection: { observed: false, generation: null, freshness: "current" },
+        collaboration: null,
+        execution: { asOf: null, code: requests === 1 ? "store.unreadable" : "store.not-initialized" },
+      };
+      return new Response(JSON.stringify(envelope), { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    const result = await readAllListPages(fetchImpl, path);
+    if (result.status !== "ready") throw new Error(`expected ready, got ${result.message}`);
+    expect(result.envelope.execution).toEqual({ asOf: null, code: "store.not-initialized" });
+    expect(requests).toBe(5);
+  });
 });

@@ -646,11 +646,14 @@ describe("milestone views", () => {
 // ---------------------------------------------------------------------------
 
 describe("read envelope and transaction", () => {
-  test("one request discloses the store, execution and projection revisions it read at", async () => {
+  test("an execution observation publishes only its timestamp", async () => {
     const { context } = await projectedWorkspace("envelope-");
     const envelope = await withStoreRead(context, queryDashboard("workflows"));
     expect(envelope.storeRevision).toBeNull();
-    expect(envelope.execution).toMatchObject({ revision: expect.any(Number) });
+    expect(envelope.execution).toEqual({ asOf: expect.any(String) });
+    for (const component of ["storeId", "epoch", "revision"]) {
+      expect(envelope.execution).not.toHaveProperty(component);
+    }
     // A projection view refreshes before it reads, so this request publishes
     // the current generation itself. The disclosure must name exactly the
     // generation the store holds now, not the fixture's earlier count.
@@ -667,6 +670,23 @@ describe("read envelope and transaction", () => {
     expect(envelope.projection.builtAt).not.toBeNull();
     expect(envelope.projection.diagnostics).toEqual([]);
     expect(envelope.data.items.map((item) => item.id)).toEqual(["wf-read"]);
+  });
+
+  test("an unavailable execution observation publishes only a null timestamp and code", async () => {
+    const { context } = await workspace("envelope-unavailable-");
+    rmSync(storeDbPath(context), { force: true });
+    const envelope = await withStoreRead(context, {
+      view: "unavailable-execution",
+      needsProjection: false,
+      documents: "not-requested",
+      collaboration: null,
+      execution: "optional",
+      run: () => ({ data: 0 }),
+    });
+    expect(envelope.execution).toEqual({ asOf: null, code: "store.not-initialized" });
+    for (const component of ["storeId", "epoch", "revision"]) {
+      expect(envelope.execution).not.toHaveProperty(component);
+    }
   });
 
   test("a concurrent writer cannot change what the open read transaction reports", async () => {

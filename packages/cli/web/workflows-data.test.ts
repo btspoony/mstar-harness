@@ -257,7 +257,7 @@ describe("the detail read", () => {
             authority: null,
             code: "collaboration.not-initialized",
           },
-          execution: { asOf: "2026-11-21T00:00:00.000Z", storeId: "store-a", epoch: 1, revision: 4 },
+          execution: { asOf: "2026-11-21T00:00:00.000Z" },
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       )) as unknown as typeof fetch;

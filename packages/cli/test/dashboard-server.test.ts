@@ -541,7 +541,7 @@ describe("dashboard runtime view", () => {
       };
       storeRevision: number | null;
       collaboration: unknown;
-      execution: { asOf: string; revision: number };
+      execution: { asOf: string };
       projection: { observed: boolean; generation: number | null };
     };
     // see packages/engine/src/domains/workflow/execution-store.ts - The registry order is creation order, so the first page is
@@ -553,8 +553,7 @@ describe("dashboard runtime view", () => {
     expect(firstEnvelope.data.terminalAdoptions).toEqual([]);
     // see docs/specs/architecture/store-authority.md - Execution-only: the read names its own observation and observes neither
     // the projection nor the collaboration lane.
-    expect(typeof firstEnvelope.execution.asOf).toBe("string");
-    expect(typeof firstEnvelope.execution.revision).toBe("number");
+    expect(firstEnvelope.execution).toEqual({ asOf: expect.any(String) });
     expect(firstEnvelope.projection).toMatchObject({ observed: false, generation: null });
     expect(firstEnvelope.collaboration).toBeNull();
     expect(firstEnvelope.storeRevision).toBeNull();
