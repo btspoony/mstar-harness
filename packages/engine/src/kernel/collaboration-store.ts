@@ -38,6 +38,14 @@ import {
   type IssueRef,
 } from "./contracts.js";
 import {
+  COLLABORATION_REPOSITORY_SCOPE_NAME,
+  COLLABORATION_REPOSITORY_SCOPE_SQL,
+  COLLABORATION_REPOSITORY_SCOPE_VERSION,
+  REMOTE_CACHE_REBUILD_ROUTE,
+  applyCollaborationRepositoryScope,
+  type CollaborationRepositoryScopeReceipt,
+} from "./collaboration-repository-scope.js";
+import {
   READ_OPEN_ATTEMPTS,
   READ_OPEN_BACKOFF_MS,
   SCHEMA_VERSION_TABLE_SQL,
@@ -66,6 +74,8 @@ import {
   type StoreContext,
   type StoreDb,
 } from "./store-db.js";
+
+export { REMOTE_CACHE_REBUILD_ROUTE };
 
 const COLLABORATION_SCHEMA_SQL = `
 create table collaboration_meta(
@@ -1000,7 +1010,13 @@ const COLLABORATION_CATALOG_FREE_SCHEMA: Migration = {
   sql: COLLABORATION_CATALOG_FREE_V11_SQL,
 };
 
-/** note: The lane's ordered migrations: v1 is immutable; v2, the v3 outbox, the v4 move ledger, the v5 route, v6, v7, the v8 catalog home, the v9 remote batch, the v10 batch state and the v11 catalog-free ledgers are appended. */
+const COLLABORATION_REPOSITORY_SCOPE_SCHEMA: Migration = {
+  version: COLLABORATION_REPOSITORY_SCOPE_VERSION,
+  name: COLLABORATION_REPOSITORY_SCOPE_NAME,
+  sql: COLLABORATION_REPOSITORY_SCOPE_SQL,
+};
+
+/** note: The lane's ordered migrations: v1 is immutable; v2, the v3 outbox, the v4 move ledger, the v5 route, v6, v7, the v8 catalog home, the v9 remote batch, the v10 batch state, the v11 catalog-free ledgers and the v12 repository-scope cut are appended. */
 export const COLLABORATION_MIGRATIONS: readonly Migration[] = [
   COLLABORATION_SCHEMA,
   COLLABORATION_REMOTE_SCHEMA,
@@ -1013,6 +1029,7 @@ export const COLLABORATION_MIGRATIONS: readonly Migration[] = [
   COLLABORATION_REMOTE_BATCH_SCHEMA,
   COLLABORATION_BATCH_STATE_SCHEMA,
   COLLABORATION_CATALOG_FREE_SCHEMA,
+  COLLABORATION_REPOSITORY_SCOPE_SCHEMA,
 ];
 
 const COLLABORATION_REMOTE_TABLES: readonly string[] = [
@@ -1075,7 +1092,20 @@ const COLLABORATION_V8_TABLES: readonly string[] = [
   "projects",
 ];
 
-const COLLABORATION_TABLES: readonly string[] = [...COLLABORATION_V8_TABLES, "remote_outbox_batches"];
+const COLLABORATION_V11_TABLES: readonly string[] = [...COLLABORATION_V8_TABLES, "remote_outbox_batches"];
+
+const COLLABORATION_DROPPED_TABLES: readonly string[] = [
+  "projects",
+  "project_bindings",
+  "project_milestones",
+  "issue_project_moves",
+];
+
+const COLLABORATION_TABLES: readonly string[] = [
+  ...COLLABORATION_V11_TABLES.filter((table) => !COLLABORATION_DROPPED_TABLES.includes(table)),
+  "repository_binding",
+  "milestones",
+];
 
 /**
  * The exact v1 inventory, unchanged: the shape a v1 upgrade proves, a v1 lane
@@ -1250,8 +1280,8 @@ const COLLABORATION_V10_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   remote_outbox_batches: [...COLLABORATION_V9_COLUMNS.remote_outbox_batches!, "state"],
 };
 
-/** The current v11 inventory: v10 with the two catalog revisions gone from the effect and publication ledgers. */
-export const COLLABORATION_CURRENT_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+/** The v11 inventory: v10 with the two catalog revisions gone from the effect and publication ledgers. */
+export const COLLABORATION_V11_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   ...COLLABORATION_V10_COLUMNS,
   collaboration_operations: COLLABORATION_V1_COLUMNS.collaboration_operations!.filter(
     (column) => column !== "catalog_revision",
@@ -1259,6 +1289,24 @@ export const COLLABORATION_CURRENT_COLUMNS: Readonly<Record<string, readonly str
   cutover_publications: COLLABORATION_V1_COLUMNS.cutover_publications!.filter(
     (column) => column !== "source_catalog_revision",
   ),
+};
+
+/** The current v12 inventory: v11 without project tiers, with repository milestones and singleton remote tables. */
+export const COLLABORATION_CURRENT_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+  ...Object.fromEntries(
+    Object.entries(COLLABORATION_V11_COLUMNS).filter(([table]) => !COLLABORATION_DROPPED_TABLES.includes(table)),
+  ),
+  issues: COLLABORATION_V11_COLUMNS.issues!.filter((column) => column !== "project_id"),
+  milestones: [
+    "milestone_id", "name", "effort_sessions", "status", "ordinal", "revision", "created_at", "updated_at",
+  ],
+  repository_binding: ["id", "provider", "workspace", "team", "remote_project", "revision", "updated_at"],
+  remote_bindings: COLLABORATION_V11_COLUMNS.remote_bindings!.filter((column) => column !== "project_key"),
+  remote_observations: COLLABORATION_V11_COLUMNS.remote_observations!.filter((column) => column !== "project_key"),
+  remote_issue_identities: COLLABORATION_V11_COLUMNS.remote_issue_identities!.filter((column) => column !== "project_key"),
+  remote_outbox: COLLABORATION_V11_COLUMNS.remote_outbox!.filter((column) => column !== "project_key"),
+  remote_outbox_batches: COLLABORATION_V11_COLUMNS.remote_outbox_batches!.filter((column) => column !== "project_key"),
+  issue_moves: COLLABORATION_V11_COLUMNS.issue_moves!.filter((column) => column !== "destination_project"),
 };
 
 type ForeignKeyLayout = readonly (readonly [column: string, table: string, target: string])[];
@@ -1449,6 +1497,117 @@ const COLLABORATION_KEY_LAYOUT_CATALOG_HOME: readonly KeyLayout[] = [
   ...COLLABORATION_KEY_LAYOUT_CURRENT,
   COLLABORATION_KEY_LAYOUT_PROJECTS,
   COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS,
+];
+
+const COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE: readonly KeyLayout[] = [
+  COLLABORATION_KEY_LAYOUT_V2[0]!,
+  {
+    table: "issues",
+    notNull: ["issue_ref"],
+    foreignKeys: [[["milestone_id", "milestones", "milestone_id"]]],
+    uniqueIndexes: [{ columns: ["issue_ref"], where: null }],
+    checks: [],
+  },
+  {
+    table: "milestones",
+    notNull: ["milestone_id", "name", "status", "ordinal", "revision", "created_at", "updated_at"],
+    primaryKey: ["milestone_id"],
+    foreignKeys: [],
+    uniqueIndexes: [{ columns: ["ordinal"], where: null }, { columns: ["name"], where: null }],
+    checks: [
+      "check (length(trim(name)) > 0)",
+      "check (status in ('planned','active','delivered','dropped'))",
+      "check (typeof(ordinal) = 'integer' and ordinal >= 0)",
+    ],
+  },
+  {
+    table: "repository_binding",
+    notNull: ["provider", "workspace", "team", "remote_project", "revision", "updated_at"],
+    primaryKey: ["id"],
+    foreignKeys: [],
+    uniqueIndexes: [{ columns: ["provider", "workspace", "remote_project"], where: null }],
+    checks: ["check (id = 1)", "check (provider = 'linear')", "check (revision > 0)"],
+  },
+  {
+    table: "remote_bindings",
+    notNull: [
+      "generation", "selector_commit", "provider", "workspace_id", "team_id", "provider_project_id", "journal_issue_id",
+      "verified_at", "verification_json",
+    ],
+    primaryKey: ["generation"],
+    foreignKeys: [],
+    uniqueIndexes: [{ columns: ["generation", "provider", "workspace_id", "provider_project_id"], where: null }],
+    checks: ["check (typeof(generation) = 'integer' and generation > 0)", "check (provider = 'linear')"],
+  },
+  {
+    table: "remote_observations",
+    notNull: ["generation", "revision", "completeness", "received_at"],
+    primaryKey: ["generation"],
+    foreignKeys: [[["generation", "remote_bindings", "generation"]]],
+    uniqueIndexes: [],
+    checks: [
+      "check (revision >= 0)",
+      "check (completeness in ('complete','partial','unavailable'))",
+      "check ( (completeness = 'unavailable' and snapshot_json is null and as_of is null) or " +
+        "(completeness in ('complete','partial') and snapshot_json is not null and as_of is not null) )",
+    ],
+  },
+  {
+    table: "remote_issue_identities",
+    notNull: ["generation", "provider_issue_id"],
+    primaryKey: ["generation", "provider_issue_id"],
+    foreignKeys: [[["generation", "remote_observations", "generation"]]],
+    uniqueIndexes: [
+      { columns: ["generation", "issue_ref"], where: "where issue_ref is not null" },
+      { columns: ["generation", "provider_issue_id"], where: null },
+    ],
+    checks: [],
+  },
+  {
+    table: "remote_outbox",
+    notNull: ["operation_id", "generation", "request_hash", "request_json", "state", "created_at", "updated_at"],
+    primaryKey: ["operation_id"],
+    foreignKeys: [
+      [["generation", "remote_bindings", "generation"]],
+      [["resolved_by", "remote_outbox", "operation_id"]],
+      [["resolves", "remote_outbox", "operation_id"]],
+      [["batch_id", "remote_outbox_batches", "batch_id"]],
+    ],
+    uniqueIndexes: [{ columns: ["attempt_id"], where: null }],
+    checks: [
+      "check (typeof(generation) = 'integer' and generation > 0)",
+      "check (state in ('enqueued','unconfirmed','confirmed','conflict','abandoned'))",
+    ],
+  },
+  COLLABORATION_KEY_LAYOUT_OUTBOX[1]!,
+  COLLABORATION_KEY_LAYOUT_MOVE[0]!,
+  {
+    ...COLLABORATION_KEY_LAYOUT_MOVE[1]!,
+    notNull: [
+      ...COLLABORATION_KEY_LAYOUT_MOVE[1]!.notNull.filter((column) => column !== "destination_project"),
+      "route",
+    ],
+    checks: [
+      ...COLLABORATION_KEY_LAYOUT_MOVE[1]!.checks,
+      "check (route in ('local-remote','remote-local','remote-unknown'))",
+    ],
+  },
+  {
+    table: "remote_outbox_batches",
+    notNull: [
+      "batch_id", "attempt_id", "kind", "generation", "origin_json", "observation_revision", "as_of", "item_count",
+      "from_index", "admitted_at",
+    ],
+    primaryKey: ["batch_id"],
+    foreignKeys: [[["generation", "remote_bindings", "generation"]]],
+    uniqueIndexes: [{ columns: ["attempt_id"], where: null }],
+    checks: [
+      "check (kind in ('migration'))",
+      "check (item_count > 0)",
+      "check (from_index >= 0)",
+      "check (state in ('admitted','superseded'))",
+    ],
+  },
 ];
 
 const COLLABORATION_KEY_LAYOUT_REMOTE_BATCH: readonly KeyLayout[] = [
@@ -1803,17 +1962,23 @@ function assertAdmittedTarget(dbPath: string): void {
 
 function assertCurrentSchema(db: StoreDb, dbPath: string): void {
   assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_CURRENT_COLUMNS, true);
-  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
+  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE);
 }
 
 /** see packages/engine/src/kernel/collaboration-store.ts - The exact v9 shape an upgrade from v9 proves before v10 adds the batch state column: a lane that already dropped or gained a batch column refuses. */
 function assertRemoteBatchSchema(db: StoreDb, dbPath: string): void {
-  assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_V9_COLUMNS, true);
+  assertInventory(db, dbPath, COLLABORATION_V11_TABLES, COLLABORATION_V9_COLUMNS, true);
   assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
 }
 
 function assertBatchStateSchema(db: StoreDb, dbPath: string): void {
-  assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_V10_COLUMNS, true);
+  assertInventory(db, dbPath, COLLABORATION_V11_TABLES, COLLABORATION_V10_COLUMNS, true);
+  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
+}
+
+/** see packages/engine/src/kernel/collaboration-store.ts - The exact v11 shape an upgrade from v11 proves before the repository-scope transform: a partial v12 refuses instead of being re-transformed. */
+function assertCatalogFreeSchema(db: StoreDb, dbPath: string): void {
+  assertInventory(db, dbPath, COLLABORATION_V11_TABLES, COLLABORATION_V11_COLUMNS, true);
   assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
 }
 
@@ -1861,6 +2026,7 @@ function assertCatalogHomeSchema(db: StoreDb, dbPath: string): void {
 function assertVersionInventory(db: StoreDb, dbPath: string, version: number): void {
   const inventory = collaborationInventoryOf(version);
   if (inventory === COLLABORATION_CURRENT_COLUMNS) assertCurrentSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V11_COLUMNS) assertCatalogFreeSchema(db, dbPath);
   else if (inventory === COLLABORATION_V10_COLUMNS) assertBatchStateSchema(db, dbPath);
   else if (inventory === COLLABORATION_V9_COLUMNS) assertRemoteBatchSchema(db, dbPath);
   else if (inventory === COLLABORATION_V8_COLUMNS) assertCatalogHomeSchema(db, dbPath);
@@ -2499,20 +2665,6 @@ export function conflictRepairSettled(
  * and the bytes recording them are retained: a fresh bind never restores an attempt id, a frozen
  * request or a receipt.
  */
-export const REMOTE_CACHE_REBUILD_ROUTE =
-  "rebuild the derived cache through the ordinary bootstrap - stop every checkout of this repository that has " +
-  "the cache bound (the cache is user-level, not per checkout); settle every other unsettled intent that cache " +
-  "holds through the outbox verbs its own state line names, before anything is removed, because stopping a " +
-  "checkout proves nothing about a permitted send whose outcome is unknown at the provider, and the file holds " +
-  "the only attempt ids, frozen requests and receipts that settling such an intent needs; for anything still " +
-  "unsettled or unreadable, keep the cache file as evidence - move it aside under a retained name instead of " +
-  "deleting it, since it is the only record of an effect that may already have happened at the provider and a " +
-  "fresh bind never restores it; then confirm the checked selector and this checkout's binding satisfy a fresh " +
-  "reviewed bind, and if they do not, correct the selector and keep the retained copy until they do, deleting " +
-  "nothing; only then remove the name the checkout " +
-  "reads (or confirm it is gone), run `mstar store collaboration remote status`, and perform a fresh reviewed " +
-  "remote bind - and the pending intent's record is not preserved by the rebuild itself: the retained copy " +
-  "preserves it, and an operator can inspect it later.";
 
 async function replaceDerivedLaneBelow(
   location: CollaborationLocation,
@@ -2533,6 +2685,8 @@ async function replaceDerivedLaneBelow(
   type UnsettledRow = OutboxRow & Readonly<{ repair: ConflictRepairHop }>;
   let recorded: { version: number; meta: CollaborationMeta; unsettled: UnsettledRow[] };
   try {
+    const version = validateCollaborationMigrations(readAppliedMigrations(db, false));
+    if (version >= below) return undefined;
     const outboxPresent = db
       .prepare("select count(*) as n from sqlite_master where type = 'table' and name = 'remote_outbox'")
       .get() as { n?: unknown };
@@ -2555,7 +2709,7 @@ async function replaceDerivedLaneBelow(
                   : ({ kind: "absent" } as const),
             }));
     recorded = {
-      version: validateCollaborationMigrations(readAppliedMigrations(db, false)),
+      version,
       meta: readMeta(db),
       unsettled,
     };
@@ -2825,6 +2979,8 @@ async function stageCompleteStore(
       for (const migration of COLLABORATION_MIGRATIONS) {
         if (migration.version === COLLABORATION_REMOTE_SCHEMA.version) {
           applyRemoteCacheSchema(db);
+        } else if (migration.version === COLLABORATION_REPOSITORY_SCOPE_VERSION) {
+          applyCollaborationRepositoryScope(db, dbPath);
         } else {
           db.exec(migration.sql);
         }
@@ -2987,6 +3143,7 @@ export type CollaborationUpgradeReceipt = Readonly<{
   storeId: string;
   epoch: number;
   issuesBackfilled: number;
+  repositoryScope: CollaborationRepositoryScopeReceipt | null;
 }>;
 
 /**
@@ -3005,6 +3162,7 @@ export function collaborationInventoryOf(version: number): Readonly<Record<strin
   if (version < COLLABORATION_REMOTE_BATCH_SCHEMA.version) return COLLABORATION_V8_COLUMNS;
   if (version < COLLABORATION_BATCH_STATE_SCHEMA.version) return COLLABORATION_V9_COLUMNS;
   if (version < COLLABORATION_CATALOG_FREE_SCHEMA.version) return COLLABORATION_V10_COLUMNS;
+  if (version < COLLABORATION_REPOSITORY_SCOPE_VERSION) return COLLABORATION_V11_COLUMNS;
   return COLLABORATION_CURRENT_COLUMNS;
 }
 
@@ -3086,14 +3244,19 @@ function backfillMoveRoutes(db: StoreDb): void {
 export function applyCollaborationLadder(
   db: StoreDb,
   dbPath: string,
-): Readonly<{ fromVersion: number; issuesBackfilled: number }> {
+): Readonly<{
+  fromVersion: number;
+  issuesBackfilled: number;
+  repositoryScope: CollaborationRepositoryScopeReceipt | null;
+}> {
   const appliedMax = validateCollaborationMigrations(readAppliedMigrations(db, false));
   const current = COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version;
   if (appliedMax === current) {
     assertCurrentSchema(db, dbPath);
-    return { fromVersion: current, issuesBackfilled: 0 };
+    return { fromVersion: current, issuesBackfilled: 0, repositoryScope: null };
   }
   let issuesBackfilled = 0;
+  let repositoryScope: CollaborationRepositoryScopeReceipt | null = null;
   if (appliedMax < COLLABORATION_REMOTE_SCHEMA.version) {
     assertLegacySchema(db, dbPath);
     const present = db
@@ -3217,8 +3380,18 @@ export function applyCollaborationLadder(
       nowRfc3339(),
     );
   }
+  if (appliedMax < COLLABORATION_REPOSITORY_SCOPE_SCHEMA.version) {
+    assertCatalogFreeSchema(db, dbPath);
+    repositoryScope = applyCollaborationRepositoryScope(db, dbPath);
+    db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
+      COLLABORATION_REPOSITORY_SCOPE_SCHEMA.version,
+      COLLABORATION_REPOSITORY_SCOPE_SCHEMA.name,
+      migrationChecksum(COLLABORATION_REPOSITORY_SCOPE_SCHEMA),
+      nowRfc3339(),
+    );
+  }
   assertCurrentSchema(db, dbPath);
-  return { fromVersion: appliedMax, issuesBackfilled };
+  return { fromVersion: appliedMax, issuesBackfilled, repositoryScope };
 }
 
 /**
@@ -3284,18 +3457,23 @@ export async function upgradeCollaborationStore(
             : `${binding.repoKey} (${binding.mode}) store ${binding.storeId} epoch ${String(binding.epoch)}`,
         );
       }
-      const receipt = (fromVersion: number, issuesBackfilled: number): CollaborationUpgradeReceipt => ({
+      const receipt = (
+        fromVersion: number,
+        issuesBackfilled: number,
+        repositoryScope: CollaborationRepositoryScopeReceipt | null,
+      ): CollaborationUpgradeReceipt => ({
         version: 1,
         fromVersion,
         toVersion: current,
         storeId: meta.storeId,
         epoch: meta.epoch,
         issuesBackfilled,
+        repositoryScope,
       });
       const ladder = applyCollaborationLadder(db, dbPath);
       if (ladder.fromVersion === current) {
         db.exec("commit");
-        return receipt(current, 0);
+        return receipt(current, 0, null);
       }
       db.prepare(
         "insert into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at) " +
@@ -3311,12 +3489,13 @@ export async function upgradeCollaborationStore(
           storeId: meta.storeId,
           epoch: meta.epoch,
           issuesBackfilled: ladder.issuesBackfilled,
+          repositoryScope: ladder.repositoryScope,
         }),
         nowRfc3339(),
       );
       assertSelectionUnchanged(context, location);
       db.exec("commit");
-      return receipt(ladder.fromVersion, ladder.issuesBackfilled);
+      return receipt(ladder.fromVersion, ladder.issuesBackfilled, ladder.repositoryScope);
     } catch (error) {
       try {
         db.exec("rollback");

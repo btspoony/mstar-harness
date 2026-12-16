@@ -2003,15 +2003,32 @@ export function lengthDelimited(parts: readonly string[]): string {
   return parts.map((part) => `${Buffer.byteLength(part, "utf8")}:${part}`).join("\n");
 }
 
-/** Compute canonical SHA-256 identity key for an issue occurrence triple. */
+/** Compute canonical SHA-256 repo-scoped identity key for an issue occurrence triple. */
 export function computeIdentityKey(
-  projectId: string,
   sourceIdentity: string,
   rootCauseKey: string,
   acceptanceKey: string,
 ): string {
   const normalized = sourceIdentity.normalize("NFC").trim();
-  return createHash("sha256").update(lengthDelimited([projectId, normalized, rootCauseKey, acceptanceKey]), "utf8").digest("hex");
+  return createHash("sha256")
+    .update(lengthDelimited(["mstar:issue:v1", normalized, rootCauseKey, acceptanceKey]), "utf8")
+    .digest("hex");
+}
+
+/** Compute the collision-disambiguated identity key for an issue whose canonical key repeats. */
+export function collisionIdentityKey(
+  issueRef: string,
+  sourceIdentity: string,
+  rootCauseKey: string,
+  acceptanceKey: string,
+): string {
+  const normalized = sourceIdentity.normalize("NFC").trim();
+  return createHash("sha256")
+    .update(
+      lengthDelimited(["mstar:issue:v1:collision", issueRef, normalized, rootCauseKey, acceptanceKey]),
+      "utf8",
+    )
+    .digest("hex");
 }
 
 /** Normalized occurrence identity columns. */
@@ -2070,11 +2087,10 @@ export function terminalReopenRoute(showId: string): string {
 
 export type IssueMoveRole = "source" | "destination";
 export type IssueMovePhase = "staged" | "verified" | "switched" | "published" | "discarded";
-export type IssueMoveRoute = "local-local" | "local-remote" | "remote-local" | "remote-unknown";
+export type IssueMoveRoute = "local-remote" | "remote-local" | "remote-unknown";
 
 /** Closed route vocabulary shared by the ledger CHECK and published schema. */
 export const ISSUE_MOVE_ROUTES: readonly IssueMoveRoute[] = [
-  "local-local",
   "local-remote",
   "remote-local",
   "remote-unknown",
@@ -2098,7 +2114,6 @@ export type IssueMoveRecord = Readonly<{
   destinationIssueId: string | null;
   sourceAuthority: string;
   destinationAuthority: string;
-  destinationProject: string;
   actor: string;
   reason: string;
   phase: IssueMovePhase;
@@ -2211,7 +2226,7 @@ export function moveRouteOf(value: unknown): IssueMoveRoute {
 
 export const MOVE_COLUMNS =
   "operation_id, role, route, request_hash, issue_ref, source_issue_id, destination_issue_id, source_authority, " +
-  "destination_authority, destination_project, actor, reason, phase, payload_json, payload_digest, staged_counts, " +
+  "destination_authority, actor, reason, phase, payload_json, payload_digest, staged_counts, " +
   "source_store_id, source_epoch, removed_sync_rows, created_at, updated_at";
 
 function moveRowToRecord(row: Record<string, unknown>): IssueMoveRecord {
@@ -2225,7 +2240,6 @@ function moveRowToRecord(row: Record<string, unknown>): IssueMoveRecord {
     destinationIssueId: moveNullableText(row.destination_issue_id, "destination_issue_id"),
     sourceAuthority: moveText(row.source_authority, "source_authority"),
     destinationAuthority: moveText(row.destination_authority, "destination_authority"),
-    destinationProject: moveText(row.destination_project, "destination_project"),
     actor: moveText(row.actor, "actor"),
     reason: moveText(row.reason, "reason"),
     phase: movePhaseOf(row.phase),
@@ -2327,7 +2341,6 @@ export function recordIssueMove(db: StoreDb, record: Omit<IssueMoveRecord, "crea
     record.destinationIssueId,
     record.sourceAuthority,
     record.destinationAuthority,
-    record.destinationProject,
     record.actor,
     record.reason,
     record.phase,
@@ -2407,7 +2420,7 @@ function moveResumeCommand(db: StoreDb, row: IssueMoveRecord): string {
 function moveDiscardCommand(db: StoreDb, row: IssueMoveRecord): string {
   const issue = db.prepare("select revision from issues where id = ?").get(row.sourceIssueId) as { revision?: unknown } | undefined;
   const issueRevision = typeof issue?.revision === "number" ? issue.revision : 0;
-  const payload = JSON.stringify({ projectId: row.destinationProject, reason: row.reason });
+  const payload = JSON.stringify({ reason: row.reason });
   return [
     "mstar issue move",
     "--id",

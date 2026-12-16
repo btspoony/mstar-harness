@@ -149,14 +149,11 @@ const COLLABORATION_TABLES = [
   "cutover_publications",
   "issue_counter",
   "issue_moves",
-  "issue_project_moves",
   "issue_sync_state",
   "issue_transitions",
   "issues",
+  "milestones",
   "occurrences",
-  "project_bindings",
-  "project_milestones",
-  "projects",
   "provenance",
   "relations",
   "remote_bindings",
@@ -165,6 +162,7 @@ const COLLABORATION_TABLES = [
   "remote_outbox",
   "remote_outbox_batches",
   "remote_outbox_receipts",
+  "repository_binding",
   "schema_version",
   "sync_cursor",
   "sync_runs",
@@ -407,7 +405,7 @@ describe("collaboration store", () => {
     const db = new DatabaseSync(location.dbPath);
     try {
       expect((db.prepare("select count(*) as n from issues").get() as { n: number }).n).toBe(0);
-      expect((db.prepare("select count(*) as n from project_bindings").get() as { n: number }).n).toBe(0);
+      expect((db.prepare("select count(*) as n from repository_binding").get() as { n: number }).n).toBe(0);
     } finally {
       db.close();
     }
@@ -1572,6 +1570,11 @@ function seedV1History(db: DatabaseSync): void {
       "'loc', 'obs', '[]', '2026-11-01T00:00:00.000Z')",
   ).run();
   db.prepare(
+    "insert into occurrences(issue_id, occurrence_key, source_kind, source_identity, root_cause_key, acceptance_key, " +
+      "location, observed_behavior, evidence_json, recorded_at) values ('I-000002', 'occ-2', 'review', 'src-two', 'rc', " +
+      "'ac', 'loc', 'obs', '[]', '2026-11-03T00:00:00.000Z')",
+  ).run();
+  db.prepare(
     "insert into relations(from_issue, relation, to_issue) values ('I-000001', 'related', 'I-000002')",
   ).run();
 }
@@ -1669,7 +1672,7 @@ describe("collaboration remote schema ladder", () => {
 
     const history = new DatabaseSync(location.dbPath);
     try {
-      expect((history.prepare("select count(*) as n from occurrences").get() as { n: number }).n).toBe(1);
+      expect((history.prepare("select count(*) as n from occurrences").get() as { n: number }).n).toBe(2);
       expect((history.prepare("select count(*) as n from relations").get() as { n: number }).n).toBe(1);
       expect((history.prepare("select revision from collaboration_meta where id = 1").get() as { revision: number }).revision).toBe(2);
     } finally {
@@ -1944,7 +1947,7 @@ describe("collaboration remote schema ladder", () => {
     try {
       expect(lane.authority.schemaVersion).toBe(LANE_CURRENT_VERSION);
       expect(
-        lane.db.prepare("select name, status from project_milestones where milestone_id = 'm-adopt'").get(),
+        lane.db.prepare("select name, status from milestones where milestone_id = 'm-adopt'").get(),
       ).toEqual({ name: "Adopt Milestone", status: "active" });
     } finally {
       lane.close();
@@ -2000,7 +2003,7 @@ describe("collaboration remote schema ladder", () => {
     expect(readback.transitions.map((row) => row.reason)).toEqual(["Adopted fix verified"]);
     const milestones = await openCollaborationStore(context, "read");
     try {
-      expect(milestones.db.prepare("select name from project_milestones where milestone_id = 'm-adopt'").get()).toEqual({
+      expect(milestones.db.prepare("select name from milestones where milestone_id = 'm-adopt'").get()).toEqual({
         name: "Adopt Milestone",
       });
     } finally {
@@ -2151,7 +2154,10 @@ describe("collaboration remote schema ladder", () => {
           "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, " +
           "updated_at, identity_key, issue_ref, milestone_id) values ('I-000001', 'p-one', 'Linked', 'bug', 'high', " +
           "'open', 'i', 'a', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'effort-key', " +
-          "'mstar:issue:00000000-0000-4000-8000-000000000eff1', 'm-one');",
+          "'mstar:issue:00000000-0000-4000-8000-000000000eff1', 'm-one');" +
+          "insert into occurrences(issue_id, occurrence_key, source_kind, source_identity, root_cause_key, " +
+          "acceptance_key, location, observed_behavior, evidence_json, recorded_at) values ('I-000001', 'occ-effort', " +
+          "'review', 'src-effort', 'rc', 'ac', 'loc', 'obs', '[]', '2026-11-21T00:00:00.000Z');",
       );
     });
     activate(location.dbPath);
@@ -2165,14 +2171,15 @@ describe("collaboration remote schema ladder", () => {
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
     const db = new DatabaseSync(location.dbPath);
     try {
-      expect(db.prepare("select effort_sessions, status from project_milestones where milestone_id = 'm-one'").get())
+      expect(db.prepare("select effort_sessions, status from milestones where milestone_id = 'm-one'").get())
         .toEqual({ effort_sessions: null, status: "planned" });
       expect(db.prepare("select milestone_id from issues where id = 'I-000001'").get()).toEqual({ milestone_id: "m-one" });
     } finally {
       db.close();
     }
-    expect(hasColumn(location.dbPath, "project_milestones", "effort_sessions")).toBe(true);
-    expect(hasColumn(location.dbPath, "project_milestones", "target")).toBe(false);
+    expect(hasColumn(location.dbPath, "milestones", "effort_sessions")).toBe(true);
+    expect(hasColumn(location.dbPath, "milestones", "target")).toBe(false);
+    expect(tableNames(location.dbPath)).not.toContain("project_milestones");
     expect((await readCollaborationAuthority(context)).schemaVersion).toBe(LANE_CURRENT_VERSION);
   });
 
@@ -2189,8 +2196,8 @@ describe("collaboration remote schema ladder", () => {
     const receipt = await upgradeCollaborationStore(context, "ops-engineer");
     expect(receipt).toMatchObject({ toVersion: LANE_CURRENT_VERSION });
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
-    expect(hasColumn(location.dbPath, "project_milestones", "effort_sessions")).toBe(true);
-    expect(hasColumn(location.dbPath, "project_milestones", "target")).toBe(false);
+    expect(hasColumn(location.dbPath, "milestones", "effort_sessions")).toBe(true);
+    expect(hasColumn(location.dbPath, "milestones", "target")).toBe(false);
   });
 
   test("a lane stopped between the effort DDL and its ledger row refuses without mutation", async () => {
@@ -2247,7 +2254,10 @@ describe("collaboration remote schema ladder", () => {
           "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, " +
           "updated_at, identity_key, issue_ref, milestone_id) values ('I-000001', 'p-one', 'Linked finding', 'bug', " +
           "'high', 'open', 'It broke', 'It stays fixed', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', " +
-          "'reclassify-key', 'mstar:issue:00000000-0000-4000-8000-000000000r01', 'm-one');",
+          "'reclassify-key', 'mstar:issue:00000000-0000-4000-8000-000000000r01', 'm-one');" +
+          "insert into occurrences(issue_id, occurrence_key, source_kind, source_identity, root_cause_key, " +
+          "acceptance_key, location, observed_behavior, evidence_json, recorded_at) values ('I-000001', 'occ-reclassify', " +
+          "'review', 'src-reclassify', 'rc', 'ac', 'loc', 'obs', '[]', '2026-11-21T00:00:00.000Z');",
       );
     });
     activate(location.dbPath);
@@ -2261,27 +2271,27 @@ describe("collaboration remote schema ladder", () => {
     expect(tableNames(location.dbPath)).not.toContain("project_roadmaps");
     const db = new DatabaseSync(location.dbPath);
     try {
-      // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: Project identity keeps its id, revision and registration; document rows leave the lane
-      // (the execution-side relocation stages them before this migration runs in production).
+      // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: The project tier flattens; its raw rows stay archived in the upgrade receipt.
       expect(
-        db.prepare("select title, revision, registered_at from projects where project_id = 'p-one'").get(),
-      ).toEqual({ title: "Project One", revision: 3, registered_at: "2026-09-01T00:00:00.000Z" });
+        receipt.repositoryScope?.archived.projects.find((row) => row.project_id === "p-one"),
+      ).toMatchObject({ title: "Project One", revision: 3, registered_at: "2026-09-01T00:00:00.000Z" });
       expect(tableNames(location.dbPath)).not.toContain("catalog_entities");
-      // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: The binding is preserved and now proves the project exists.
+      expect(tableNames(location.dbPath)).not.toContain("projects");
+      // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: The one effective binding becomes the singleton repository binding.
       expect(
-        db.prepare("select provider, remote_project, revision from project_bindings where project_id = 'p-one'").get(),
+        db.prepare("select provider, remote_project, revision from repository_binding").get(),
       ).toEqual({ provider: "linear", remote_project: "remote-one", revision: 2 });
       expect(() =>
         db
           .prepare(
-            "insert into project_bindings(project_id, provider, workspace, team, remote_project, revision, updated_at) " +
-              "values ('missing-project', 'linear', 'w', 't', 'r', 1, 'now')",
+            "insert into repository_binding(id, provider, workspace, team, remote_project, revision, updated_at) " +
+              "values (2, 'linear', 'w', 't', 'r', 1, 'now')",
           )
           .run(),
       ).toThrow();
       // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: The populated milestone and the issue referencing it cross the rebuild unchanged.
       expect(
-        db.prepare("select name, effort_sessions, status, revision from project_milestones where milestone_id = 'm-one'").get(),
+        db.prepare("select name, effort_sessions, status, revision from milestones where milestone_id = 'm-one'").get(),
       ).toEqual({ name: "Milestone One", effort_sessions: 3, status: "active", revision: 2 });
       expect(db.prepare("select milestone_id, issue_ref from issues where id = 'I-000001'").get()).toEqual({
         milestone_id: "m-one",
@@ -2298,7 +2308,7 @@ describe("collaboration remote schema ladder", () => {
     expect((await readCollaborationAuthority(context)).schemaVersion).toBe(LANE_CURRENT_VERSION);
   });
 
-  test("a v7 lane upgrades straight into projects and the remote batch tables", async () => {
+  test("a v7 lane upgrades straight into the repository binding and the remote batch tables", async () => {
     const repo = makeRepo("https://github.com/v4-upgrade/catalog-home-v7.git");
     const context = contextAt(repo);
     const location = locationAt(repo);
@@ -2329,13 +2339,15 @@ describe("collaboration remote schema ladder", () => {
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
     const db = new DatabaseSync(location.dbPath);
     try {
-      expect(db.prepare("select title, revision from projects where project_id = 'p-v7'").get()).toEqual({
+      expect(receipt.repositoryScope?.archived.projects.find((row) => row.project_id === "p-v7")).toMatchObject({
         title: "V7 Project",
         revision: 4,
       });
-      expect(db.prepare("select remote_project from project_bindings where project_id = 'p-v7'").get()).toEqual({
+      expect(db.prepare("select provider, remote_project from repository_binding").get()).toEqual({
+        provider: "linear",
         remote_project: "remote-v7",
       });
+      expect(tableNames(location.dbPath)).not.toContain("projects");
       expect(db.prepare("pragma foreign_key_check").all()).toEqual([]);
       const tables = tableNames(location.dbPath);
       expect(tables).toEqual(COLLABORATION_TABLES);
@@ -2418,7 +2430,7 @@ describe("collaboration remote schema ladder", () => {
     try {
       expect(
         db.prepare("select revision, completeness, code, as_of, snapshot_json from remote_observations").get(),
-      ).toEqual({ revision: 2, completeness: "unavailable", code: "remote.reobserve-required", as_of: null, snapshot_json: null });
+      ).toEqual({ revision: 3, completeness: "unavailable", code: "remote.reobserve-required", as_of: null, snapshot_json: null });
       expect(db.prepare("select selector_commit, provider_project_id from remote_bindings").get()).toEqual({
         selector_commit: commit,
         provider_project_id: SELECTED_PROJECT.projectId,
@@ -2439,7 +2451,7 @@ describe("collaboration remote schema ladder", () => {
 
     await ingestRemoteObservation(
       context,
-      observation(positiveCheck(), { selectorCommit: commit, generation, expectRevision: 2 }),
+      observation(positiveCheck(), { selectorCommit: commit, generation, expectRevision: 3 }),
     );
     const view = await openRemoteReadView(context);
     expect(remoteProjectListItem(view, SELECTED_PROJECT.localProjectId)).toEqual({
@@ -2588,7 +2600,8 @@ describe("collaboration remote schema ladder", () => {
       // see packages/engine/src/kernel/collaboration-store.test.ts - // note: The replay runs the v7 rebuild and then v8: the document row leaves with the catalog
       // tables, and a fixture with no project rows promotes none.
       expect(tableNames(replayLocation.dbPath)).not.toContain("catalog_entities");
-      expect(db.prepare("select count(*) as n from projects").get()).toEqual({ n: 0 });
+      expect(tableNames(replayLocation.dbPath)).not.toContain("projects");
+      expect(db.prepare("select count(*) as n from repository_binding").get()).toEqual({ n: 0 });
     } finally {
       db.close();
     }
@@ -4406,8 +4419,8 @@ async function publishedLocalLane(repo: string): Promise<{ context: StoreContext
   const db = new DatabaseSync(location.dbPath);
   try {
     db.prepare(
-      "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, " +
-        "identity_key, issue_ref) values ('I-000001', 'fixture-project', 'Local history', 'bug', 'high', 'open', 'i', 'a', " +
+      "insert into issues(id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, " +
+        "identity_key, issue_ref) values ('I-000001', 'Local history', 'bug', 'high', 'open', 'i', 'a', " +
         "'2026-11-20T00:00:00.000Z', '2026-11-20T00:00:00.000Z', 'key-one', 'mstar:issue:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')",
     ).run();
   } finally {

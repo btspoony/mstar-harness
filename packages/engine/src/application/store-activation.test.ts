@@ -404,12 +404,12 @@ async function pairFixture(name: string): Promise<{ context: StoreContext; locat
   const location = resolveCollaborationLocation(context);
   await withCollaborationWrite(context, ({ db }) => {
     db.prepare(
-      "insert into projects(project_id, title, description, relative_path, lifecycle, revision, registered_at, updated_at, source_hash) " +
-        "values ('pair-project', 'Pair project', null, 'pair-project', 'active', 1, 'now', 'now', null)",
+      "insert into milestones(milestone_id, name, status, ordinal, revision, created_at, updated_at) " +
+        "values ('pair-milestone', 'Pair milestone', 'active', 0, 1, 'now', 'now')",
     ).run();
     db.prepare(
-      "insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key, issue_ref) " +
-        "values ('I-000001', 'pair-project', 'Pair issue', 'bug', 'high', 'i', 'a', 'now', 'now', 'pair-issue', ?)",
+      "insert into issues(id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key, issue_ref, milestone_id) " +
+        "values ('I-000001', 'Pair issue', 'bug', 'high', 'i', 'a', 'now', 'now', 'pair-issue', ?, 'pair-milestone')",
     ).run(mintIssueRef());
   });
   return { context, location };
@@ -419,22 +419,22 @@ async function laneSnapshot(location: ReturnType<typeof resolveCollaborationLoca
   return readCollaborationStage(location, ({ db, authority }) => ({
     state: authority.state,
     epoch: authority.epoch,
-    projects: db.prepare("select project_id from projects order by project_id").all(),
-    issues: db.prepare("select title from issues order by id").all(),
+    milestones: db.prepare("select milestone_id, name, status from milestones order by ordinal").all(),
+    issues: db.prepare("select title, milestone_id from issues order by id").all(),
     foreignKeys: db.prepare("pragma foreign_key_check").all(),
   }));
 }
 
 describe("pair backup and collaboration restore", () => {
-  test("a verified pair restores the collaboration project and issue", async () => {
+  test("a verified pair restores the collaboration milestone and issue", async () => {
     const { context, location } = await pairFixture("pair-restore-");
     const out = join(context.harnessDir, "archived", "pair.json");
     const receipt: RepositoryBackupReceipt = await backupRepositoryStores(context, { out });
     expect(receipt.collaboration.authority.state).toBe("active");
     expect(existsSync(`${out}.execution.db`)).toBe(false);
     const before = await laneSnapshot(location);
-    expect(before.projects).toEqual([{ project_id: "pair-project" }]);
-    expect(before.issues).toEqual([{ title: "Pair issue" }]);
+    expect(before.milestones).toEqual([{ milestone_id: "pair-milestone", name: "Pair milestone", status: "active" }]);
+    expect(before.issues).toEqual([{ title: "Pair issue", milestone_id: "pair-milestone" }]);
 
     rmSync(location.dbPath);
     rmSync(`${location.dbPath}-wal`, { force: true });
@@ -448,8 +448,8 @@ describe("pair backup and collaboration restore", () => {
     expect(restored.state).toBe("active");
     expect(restored.epoch).toBeGreaterThan(before.epoch);
     const after = await laneSnapshot(location);
-    expect(after.projects).toEqual([{ project_id: "pair-project" }]);
-    expect(after.issues).toEqual([{ title: "Pair issue" }]);
+    expect(after.milestones).toEqual([{ milestone_id: "pair-milestone", name: "Pair milestone", status: "active" }]);
+    expect(after.issues).toEqual([{ title: "Pair issue", milestone_id: "pair-milestone" }]);
     expect(after.foreignKeys).toEqual([]);
   }, 60_000);
 
