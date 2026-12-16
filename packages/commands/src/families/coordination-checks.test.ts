@@ -116,7 +116,7 @@ describe("iteration.push-check --pr inspector scan", () => {
     });
     if (result.status === "ok") throw new Error("expected inspector-active refusal");
     expect(result.details?.recovery).toBe(
-      "Wait for every listed mstar-inspector run to complete (gh pr checks <n> --watch), then rerun mstar iteration push-check --iteration <id> --pr <n>. The command never waits or retries by itself.",
+      "Wait for every listed mstar-inspector check to complete (gh pr checks <n> --watch), then rerun mstar iteration push-check --iteration <id> --pr <n>. The command never waits or retries by itself.",
     );
     expect(calls.filter((call) => call.argv[1] === "api")).toHaveLength(3);
     expect(calls.filter((call) => call.argv[1] === "api").every((call) => call.env.GH_HOST === "github.com")).toBe(true);

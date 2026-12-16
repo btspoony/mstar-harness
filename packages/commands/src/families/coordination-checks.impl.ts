@@ -77,7 +77,7 @@ export async function executeCoordinationCheck(
         command: id, status: "refused", code: `${id}.inspector-active`, exitCode: 1,
         message: `push blocked by active mstar-inspector check-runs on PR #${parsed.pr}`,
         details: { iteration: parsed.iteration, pr: parsed.pr, blockers },
-        recovery: "Wait for every listed mstar-inspector run to complete (gh pr checks <n> --watch), then rerun mstar iteration push-check --iteration <id> --pr <n>. The command never waits or retries by itself.",
+        recovery: "Wait for every listed mstar-inspector check to complete (gh pr checks <n> --watch), then rerun mstar iteration push-check --iteration <id> --pr <n>. The command never waits or retries by itself.",
       });
     }
     return ok(id, { iteration: parsed.iteration, allowed: true, blockers: [], pr: parsed.pr, scannedCommits: scanned.commits.length });
