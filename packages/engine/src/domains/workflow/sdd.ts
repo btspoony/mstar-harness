@@ -722,7 +722,7 @@ export function readProgressCompletions(sddDir: string, options: { taskReview?: 
       }
       else unknownClause = true;
     }
-    if (unknownClause || (reviewed && noReview)) continue;
+    if (unknownClause || (reviewed && noReview) || (noReview && review !== null)) continue;
     if (reviewed && review === null) continue;
     if (reviewed && options.taskReview === "none") continue;
     if (noReview && options.taskReview === "selected") continue;

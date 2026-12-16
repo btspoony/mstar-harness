@@ -203,6 +203,24 @@ describe("deriveResumeState \u2014 the ledger entry is the verification marker",
     expect(readProgressCompletions(f.sddDir, { taskReview: "none" })).toEqual([bothRows[1]]);
   });
 
+  test("keeps a no-review row with a review pointer unfinished under every policy", () => {
+    const f = fixture(1);
+    progress(f.sddDir, "Task 1: complete (aaaaaaa..bbbbbbb, review mode: none, review: task-1-review.md)");
+    review(f.sddDir, 1);
+    for (const taskReview of [undefined, "selected", "none"] as const) {
+      expect({ policy: taskReview, completions: readProgressCompletions(f.sddDir, { taskReview }) }).toEqual({
+        policy: taskReview,
+        completions: [],
+      });
+      const derived = deriveResumeState({ ...f, taskReview });
+      expect({ policy: taskReview, units: derived.units, gaps: derived.gaps.map((gap) => gap.task) }).toEqual({
+        policy: taskReview,
+        units: [],
+        gaps: [1],
+      });
+    }
+  });
+
   test("keeps a partially finished unit unfinished when only its implementer report exists", () => {
     const f = fixture();
     writeFileSync(join(f.sddDir, "task-1-report.md"), "# Task 1 report\n\nDONE\n");
