@@ -68,7 +68,7 @@ export async function executeCoordinationCheck(
         command: id, status: "refused", code: `${id}.pr-unreadable`, exitCode: 1,
         message: `push-check cannot read PR #${parsed.pr}: ${scanned.cause}`,
         details: { iteration: parsed.iteration, pr: parsed.pr, cause: scanned.cause },
-        recovery: `Confirm gh is installed and authenticated (gh auth status) and that --pr ${parsed.pr} names a readable pull request of the current repository, then rerun mstar iteration push-check --iteration ${parsed.iteration} --pr ${parsed.pr}. Without --pr the command keeps its caller-supplied boolean verdict.`,
+        recovery: "Confirm gh is installed and authenticated (gh auth status) and that --pr <n> names a readable pull request of the current repository, then rerun mstar iteration push-check --iteration <id> --pr <n>. Without --pr the command keeps its caller-supplied boolean verdict.",
       });
     }
     const blockers = pushCheckInspectorBlockers(scanned.commits);
@@ -77,7 +77,7 @@ export async function executeCoordinationCheck(
         command: id, status: "refused", code: `${id}.inspector-active`, exitCode: 1,
         message: `push blocked by active mstar-inspector check-runs on PR #${parsed.pr}`,
         details: { iteration: parsed.iteration, pr: parsed.pr, blockers },
-        recovery: `Wait for every listed mstar-inspector run to complete (gh pr checks ${parsed.pr} --watch), then rerun mstar iteration push-check --iteration ${parsed.iteration} --pr ${parsed.pr}. The command never waits or retries by itself.`,
+        recovery: "Wait for every listed mstar-inspector run to complete (gh pr checks <n> --watch), then rerun mstar iteration push-check --iteration <id> --pr <n>. The command never waits or retries by itself.",
       });
     }
     return ok(id, { iteration: parsed.iteration, allowed: true, blockers: [], pr: parsed.pr, scannedCommits: scanned.commits.length });
