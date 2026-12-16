@@ -19,7 +19,7 @@ import { randomUUID } from "node:crypto";
 
 /** Units a declared remaining capacity may be measured in; no fabricated counter.
  * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4 */
-export type RunLimitUnit = "milliseconds" | "minutes" | "file-opens" | "turns" | "bytes";
+export type RunLimitUnit = "milliseconds" | "minutes" | "file-opens" | "turns" | "bytes" | "tokens";
 
 /**
  * The Assignment front-matter declaration a limit requires: the field that
@@ -44,6 +44,9 @@ export type RunLimit = {
   purpose: string;
   measurementSource: string;
   recovery: string;
+  observableOutcome: string;
+  enforcement: "engine" | "external";
+  unit?: RunLimitUnit;
   declaration?: RunLimitDeclaration;
 };
 
@@ -59,6 +62,8 @@ export const RUN_LIMITS = {
     owner: "project-manager \u2014 tightens the Assignment budget, never widens the core default",
     purpose: "bound read-only review, QC and L2 scope so unchanged scope cannot expand under a seat",
     measurementSource: "the seat's own report: file opens (pinned diff snapshot read excluded) and ONE shared wall clock started at dispatch",
+    observableOutcome: "`capped`: the seat returns its earned verdict with `Truncated coverage:` for the unchecked scope; never a verified pass",
+    enforcement: "engine",
     recovery: "stop expanding and return the earned verdict with `Truncated coverage:` for the unchecked scope, then route the remainder through a fresh or tightened reviewer assignment as the task-review contract allows \u2014 a capped run is never a verified pass",
     declaration: {
       field: "budget",
@@ -70,6 +75,8 @@ export const RUN_LIMITS = {
     owner: "project-manager \u2014 declares one round's capacity in task_budget",
     purpose: "close one implementer round's declared Files list and verification gates without silent scope growth",
     measurementSource: "none \u2014 the declaration is prose capacity, never a measured token, turn, or spend counter",
+    observableOutcome: "not observable as a number; the round closes as `completed` / `capped` / `quality_failure`, never conflated",
+    enforcement: "engine",
     recovery: "report the unfinished scope and sequence the remainder as a new round with its own task_budget declaration \u2014 an exhausted round is never a verified pass",
     declaration: {
       field: "task_budget",
@@ -81,7 +88,40 @@ export const RUN_LIMITS = {
     owner: "the host process supervisor \u2014 terminates the child when the run's wall clock ends",
     purpose: "return control to the lead when a child stops progressing instead of waiting on it indefinitely",
     measurementSource: "the supervisor's own termination report: the signal or exit status it observed",
+    observableOutcome: "`timed_out` only when the supervisor reports it; a signal or cancellation resolves to `interrupted`; an unsupervised host reports `unsupported`",
+    enforcement: "engine",
+    unit: "milliseconds",
     recovery: "report the observed termination and the scope it left unfinished, then relaunch the remainder as a fresh child with its own run origin \u2014 a timed-out run is never a verified pass",
+  },
+  "host-context-window": {
+    id: "host-context-window",
+    owner: "the host runtime publishes the measurement in MSTAR_RUN_CAPACITY; the model's context window is the cap",
+    purpose: "let a long-running lead or child see how much model context remains before the host compacts or refuses",
+    measurementSource: "the host runtime's context-usage reading published before the child spawned (omp: `ExtensionContext.getContextUsage()`, `contextWindow - tokens`); absent \u2192 unsupported",
+    recovery: "report the remaining scope and hand the remainder to a fresh child with its own run origin before the window fills \u2014 a capped run is never a verified pass",
+    observableOutcome: "`capped` under this limit when the boundary reading is at or below zero; otherwise the remaining context is reported and the run proceeds",
+    enforcement: "engine",
+    unit: "tokens",
+  },
+  "pr-review-tier-caps": {
+    id: "pr-review-tier-caps",
+    owner: "`mstar-audit` PR review, `PR_REVIEW_TIER_BUDGETS` at `packages/engine/src/domains/review-qc/prreview.ts:1994-2017` + `--remaining-minutes`",
+    purpose: "one shared wall clock for the whole review, never a fresh budget per seat",
+    measurementSource: "`PR_REVIEW_TIER_BUDGETS[tier].wallClockMinutes` (`packages/engine/src/domains/review-qc/prreview.ts`) + `--remaining-minutes` (`packages/commands/src/families/pr-review.ts`); prompt-discipline target + report self-report overrun, not a host-level kill",
+    recovery: "degrade stepwise per `mstar-audit` \u00a7 Time budget & degradation ladder / nudge convergence / declare truncated coverage",
+    observableOutcome: "the seat's report states its overrun / truncated coverage under `- notes:`; never `timed_out` \u2014 no supervisor kills the seat \u2014 and the verdict contract is unchanged",
+    enforcement: "external",
+    unit: "minutes",
+  },
+  "skill-eval-unit-timeout": {
+    id: "skill-eval-unit-timeout",
+    owner: "the `scripts/skill-eval` runner scheduler, `EvalManifest.timeoutMs` at `scripts/skill-eval/manifest.ts:267,323`",
+    purpose: "protect a single eval unit from hanging indefinitely",
+    measurementSource: "`EvalManifest.timeoutMs` (report projection `manifest.timeoutMs`, `scripts/skill-eval/report.ts`) + the runner's own spawn timeout",
+    recovery: "rerun the unit in a fresh / resumed run dir after fixing the environment; no automatic cap-resume today",
+    observableOutcome: "`timed_out` with `timedOut=true` and `infrastructureReason=\"timeout\"`, unit grade `infrastructure_error`; never `capped` and never pass/fail",
+    enforcement: "external",
+    unit: "milliseconds",
   },
 } as const satisfies Record<string, RunLimit>;
 
@@ -313,6 +353,9 @@ function limitRecord(limitId: RunLimitId, observed: string): RunLimitRecord {
   const limit = RUN_LIMITS[limitId];
   if (limit === undefined) {
     throw new TypeError(`run outcome: unknown limit ${JSON.stringify(limitId)} \u2014 record a stop against one of ${Object.keys(RUN_LIMITS).join(", ")}`);
+  }
+  if (limit.enforcement === "external") {
+    throw new TypeError(`run outcome: limit ${JSON.stringify(limitId)} is externally enforced \u2014 the owning module reports its outcome, never an engine stop`);
   }
   if (observed.trim() === "") {
     throw new TypeError(`run outcome: limit ${JSON.stringify(limitId)} needs the observed stop (for example "12 file opens") \u2014 report what the host or seat measured`);

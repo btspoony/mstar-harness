@@ -196,7 +196,8 @@ describe("classifyRunOutcome", () => {
 
   test("every enforced limit states its owner, purpose, measurement source, observable outcome and recovery", () => {
     for (const limit of Object.values(RUN_LIMITS)) {
-      expect([limit.owner, limit.purpose, limit.measurementSource, limit.recovery].every((fact) => fact.trim() !== "")).toBe(true);
+      expect([limit.owner, limit.purpose, limit.measurementSource, limit.observableOutcome, limit.recovery].every((fact) => fact.trim() !== "")).toBe(true);
+      expect(["engine", "external"]).toContain(limit.enforcement);
     }
   });
 
@@ -205,7 +206,22 @@ describe("classifyRunOutcome", () => {
       "review-seat-expansion": "budget",
       "implement-round-capacity": "task_budget",
       "host-process-timeout": null,
+      "host-context-window": null,
+      "pr-review-tier-caps": null,
+      "skill-eval-unit-timeout": null,
     });
+  });
+
+  test("F2-6 catalog: units are declared where one unit applies and externally enforced limits refuse an engine stop", () => {
+    expect(RUN_LIMITS["host-context-window"].unit).toBe("tokens");
+    expect(RUN_LIMITS["pr-review-tier-caps"].unit).toBe("minutes");
+    expect(RUN_LIMITS["skill-eval-unit-timeout"].unit).toBe("milliseconds");
+    expect(RUN_LIMITS["host-process-timeout"].unit).toBe("milliseconds");
+    expect("unit" in RUN_LIMITS["review-seat-expansion"]).toBe(false);
+    expect("unit" in RUN_LIMITS["implement-round-capacity"]).toBe(false);
+    expect(RUN_LIMITS["pr-review-tier-caps"].owner).toContain("PR_REVIEW_TIER_BUDGETS");
+    expect(RUN_LIMITS["skill-eval-unit-timeout"].owner).toContain("EvalManifest.timeoutMs");
+    expect(() => classifyRunOutcome([{ kind: "cap", limitId: "pr-review-tier-caps", observed: "overrun" }])).toThrow(/externally enforced/);
   });
 });
 
