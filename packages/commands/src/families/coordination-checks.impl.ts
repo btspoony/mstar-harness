@@ -8,6 +8,7 @@ import type { PhaseGateResult, PushCheckCheckRun, PushCheckCommit, WorkflowSnaps
 import { z } from "zod";
 import { refusalEnvelope } from "../envelope.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
+import { launchDirectoryRefusal } from "./launch-workspace.js";
 import { spawn } from "./pr-providers.js";
 
 /**
@@ -53,6 +54,10 @@ export async function executeCoordinationCheck(
   if (verb === "iteration.push-check") {
     const id = "iteration.push-check";
     const parsed = input as { iteration: string; ciRunning?: boolean; reviewWave?: boolean; pr?: number };
+    if (parsed.pr !== undefined) {
+      const unnamedRepository = launchDirectoryRefusal(id, context, { subject: "the repository that resolves the pull request (via gh)" });
+      if (unnamedRepository !== undefined) return unnamedRepository;
+    }
     const gate = pushCadenceProbe(parsed.ciRunning === true, parsed.reviewWave === true);
     if (!gate.ok) {
       return refusalEnvelope({
