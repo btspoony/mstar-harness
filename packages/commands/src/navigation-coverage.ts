@@ -123,6 +123,7 @@ export const OUTCOME_CLASSIFICATION: OutcomeClassification = {
   "sdd.resume": { ok: "caller-decides", refused: "caller-decides" },
   "audit.report": { ok: "caller-decides", refused: "caller-decides" },
   "audit.scan": { ok: "caller-decides", refused: "caller-decides" },
+  "audit.validate": { ok: "caller-decides", refused: "caller-decides" },
   "dispatch.validate": { ok: "caller-decides", refused: "caller-decides" },
   "worktree.verify": { ok: "caller-decides", refused: "caller-decides" },
   "worktree.qc-alignment": { ok: "caller-decides", refused: "caller-decides" },

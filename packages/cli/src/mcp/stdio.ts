@@ -79,6 +79,7 @@ const ROOT_FREE_COMMANDS: ReadonlySet<string> = new Set([
   "worktree.qc-alignment",
   "iteration.push-check",
   "audit.scan",
+  "audit.validate",
   "pr.review.post",
   "review.run",
   "review.prepare",

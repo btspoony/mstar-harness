@@ -55,7 +55,7 @@ dsh plugin --profile web add dsh-llm-fallbacks
 dsh plugin --profile headless add @mstar-harness/dsh
 ```
 
-出厂 headless 模板在首次使用时自动初始化（`@deepseek-ai/dsh-base` + `@deepseek-ai/dsh-headless`），reconcile 步骤把 mstar 行追加进 bundle 层栈（`dsh-base → dsh-headless → @mstar-harness/dsh`）。插件的所有能力都落在 headless 继承的 `dsh-base` seam 上——status/dispatch/lease/worktree 闸门、技能挂载、engine-status catalog、harness-rules system-prompt 注入、三个原生工具——因此在一次性运行中 harness 完整生效。**必须从仓库工作目录启动**（runner 写入 `meta.cwd = process.cwd()`，按工作区的 harness 目录探测从这里开始）。浏览器客户端半体仅属于 web profile，headless 下自然不加载。
+出厂 headless 模板在首次使用时自动初始化（`@deepseek-ai/dsh-base` + `@deepseek-ai/dsh-headless`），reconcile 步骤把 mstar 行追加进 bundle 层栈（`dsh-base → dsh-headless → @mstar-harness/dsh`）。插件的所有能力都落在 headless 继承的 `dsh-base` seam 上——status/dispatch/lease/worktree 闸门、技能挂载、engine-status catalog、harness-rules system-prompt 注入、两个原生工具——因此在一次性运行中 harness 完整生效。**必须从仓库工作目录启动**（runner 写入 `meta.cwd = process.cwd()`，按工作区的 harness 目录探测从这里开始）。浏览器客户端半体仅属于 web profile，headless 下自然不加载。
 
 **Headless 使用注意事项**（已在 dsh 0.1.0-rc.6 上验证）：
 
@@ -103,7 +103,7 @@ profile bundle 组合出以下行——注册表行来自 `@deepseek-ai/dsh-base
 - **派发闸门**——`tools/pre-execute` 监听器作用于委派工具，通过 engine 的单一 `composeDispatchGate` 组合（字段闸门、反递归预检、默认分支闸门——与 opencode/omp/CLI 对齐，违规码按构造即相同）校验 subagent Assignment 文本，外加 dsh 租约闸门与 worktree L1/L2 检查。
 - **技能撰写 lint**——已配置技能根下的 `SKILL.md` 写入运行 engine 技能撰写 lint（`lintFrontmatter` + `lintFiveQuestion`）。
 - **seam lint**——harness 下 `DESIGN.md` / 评审报告（`{REVIEW_DIR}` = `{HARNESS_DIR}/reviews/`）/ 知识文档 / roles 目录的写入运行各自的 artifact 级 engine lint。
-- **模型可见工具**——`ctx.tools` 上恰好注册**三个**工具，且只覆盖 MCP 面做不到的事：**`mstar_plan_bind`**（持久槽生产者——dsh 本地 `executionBinding` 槽及其采纳收据的唯一写入者）、**`mstar_audit_validate`**（评审报告凭据扫描，`mstar_audit` 家族没有任何 action 提供）与 **`mstar_execution_clear`**（不存在共享的 `execution.clear` 命令）。其余所有运行时能力都走 MCP 家族：每个家族一个工具 + `action` 参数。store 级命令（`store.*`）是刻意的例外：它们搬运整个 store，因此只在 CLI：家族成员以 `transport: "cli"` 发布，每个 action 都列在家族工具上，并以命令自身的 shell 调用具名拒绝。成员规则与各工具的独有贡献见 § Native command surface。
+- **模型可见工具**——`ctx.tools` 上恰好注册**两个**工具，且只覆盖 MCP 面做不到的事：**`mstar_plan_bind`**（持久槽生产者——dsh 本地 `executionBinding` 槽及其采纳收据的唯一写入者）与 **`mstar_execution_clear`**（不存在共享的 `execution.clear` 命令）。其余所有运行时能力都走 MCP 家族：每个家族一个工具 + `action` 参数。store 级命令（`store.*`）是刻意的例外：它们搬运整个 store，因此只在 CLI：家族成员以 `transport: "cli"` 发布，每个 action 都列在家族工具上，并以命令自身的 shell 调用具名拒绝。成员规则与各工具的独有贡献见 § Native command surface。
 - **bundled 命令**——向 `ctx.commands` 注册出厂 mstar 命令，例如 `/amazing-audit`、`/amazing-wish`、`/codebase-comment-cleanup`、`/codebase-skills-improve`（完整列表见 [`docs/commands.md`](../../docs/commands.md)；来自打包的 `harness-commands/` 镜像；每条声明 frontmatter `input` hint，使 web 客户端 claim `/name ` 并等待用户后续输入而非立即执行；handler 把命令正文 + 用户输入 steer 进接收 agent）。
 - **原生执行绑定路径**——持久执行绑定由成功的原生 `mstar_plan_bind`（两个 bind 臂，均在引擎只读 C1 session resume 成功之后）自动采纳，并按需用 `mstar_execution_clear` 工具清除：身份来自 `exec.agent.id`（无参数、无模型可选面），清除会保留本会话自己的用户选择与排除下限，未绑定会话或不可读的 binding 记录会得到命名拒绝及其恢复路径，而不是静默写入。这条路径上没有任何斜杠命令——操作者绑定或清除执行会话，用的就是这两个原生工具。
 - **pre-step catalog 行**——一个咨询式 `agent/pre-step` 监听器追加**一条**统一的 `mstar-engine` catalog 消息，只携带**一条 delta 行**（`workflow` / 非 Done `plans` / `branch` 锚点 / 解析到 steering compass 时的相位 `gate` 判定），选中项带警告时再附 `workflow warning` 披露行。residuals 汇总、branch policy、spec 集成锚点、row scope、知识摘要、compass 方向与 agent-flow ledger 均为 payload-only（面板 + engine 权威）——见 § Engine-status catalog。发射按会话+工作区变更驱动——首次发射之后，仅当渲染出的行或面板相关 payload 变化时才追加；turn 开始本身从不触发，未解析到 `{HARNESS_DIR}` 的工作区不会组合该行。其背后的构建共享同一份内存 TTL 缓存（`catalogTtlMs`，默认 60 秒）；每会话最新发射持久化到 control 根的 `store.db`（`dsh_status_emissions`），而非文件缓存。
@@ -265,17 +265,16 @@ mstar 技能通过 dsh skill-filesystem 提供者以**单一规范挂载**接入
 
 ## Native command surface
 
-本宿主的可写 mstar 命令面是 **MCP 路线**：整个宿主**共享一条** `mstar-mcp` 连接（即 bundle 行——见 § Shared MCP connection），每个命令家族一个工具（`mcp__mstar__mstar_<family>` + `action` 参数）。该连接**自身不携带任何身份**，但随发行的行以 `--trust-caller-session-id` opt-in，因此需要会话身份的操作在这条连接上传 `sessionId`（未 opt-in 的连接不发布选择器并拒绝传入的 id）。下列三个 dsh 原生工具只留给本 MCP 面做不到的事——写不了的插件本地状态，或没有发布的能力；那里身份来自 `exec.agent.id`。
+本宿主的可写 mstar 命令面是 **MCP 路线**：整个宿主**共享一条** `mstar-mcp` 连接（即 bundle 行——见 § Shared MCP connection），每个命令家族一个工具（`mcp__mstar__mstar_<family>` + `action` 参数）。该连接**自身不携带任何身份**，但随发行的行以 `--trust-caller-session-id` opt-in，因此需要会话身份的操作在这条连接上传 `sessionId`（未 opt-in 的连接不发布选择器并拒绝传入的 id）。下列两个 dsh 原生工具只留给本 MCP 面做不到的事——写不了的插件本地状态，或没有发布的能力；那里身份来自 `exec.agent.id`。
 
 **成员规则**——记住它而不是记清单：一个命令只有在满足下列之一时才是 dsh 原生工具
 
 1. **产出 MCP 路线写不了的 dsh 本地持久记录**，或
 2. **提供 MCP 面根本没有发布的能力**。
 
-目前恰好有**三个**工具满足该规则：
+目前恰好有**两个**工具满足该规则：
 
 - **`mstar_plan_bind`** —— 规则 1。它既绑定引擎 coordinator 行，*也*持久化本插件自己的持久状态：control 根 `store.db` 中本会话的 `executionBinding` 槽，以及 workflow ledger 归因解析器与 `mstar_execution_clear` 读取的进程内采纳收据。形态：共享 `plan.bind` 参数按已发布 schema 机械镜像（身份来自 `exec.agent.id`），引擎拒绝原样返回，已知叶席位在准入前 fail-closed 拒绝；成功要求引擎行与 dsh 本地槽加收据同时就位（准入前被拒的 bind 不改写任一方；提交后采纳被拒时，已提交的引擎 coordinator 行保持绑定，且拒绝信封点名已绑定的持有者），绝不写入其他持久状态，并返回单个有界命令信封，以 `mstar plan status --workflow <id> --plan <plan-id>` 作为状态句柄。MCP `action: "bind"` 路线只绑定引擎行、到此为止——两条路线**并不**等价。
-- **`mstar_audit_validate`** —— 规则 2。评审报告凭据扫描（`mstar-audit` Hard Rule 4，即 `mstar audit report` 背后的校验器）；`mstar_audit` 家族只发布 `report` / `scan`，都不校验已存在的报告文件。它只读（绝不写文件、store 或 control 根状态），任何没有会话身份的调用席位都可用，且不强制 `{REVIEW_DIR}` 路径包含。结果有界：`counts` 携带截断前的完整总数，每个列表页最多 25 行，`page.nextOffset` 是获取句柄（同一 `report_path` + `list` + `offset` 直到 `nextOffset` 为 null）；省略 `list` 返回两个列表的第一页，并在任一列表被截断时同样返回非空 `nextOffset`（以 `list=violations` 或 `list=secrets` 继续），仅当两个列表都完整时为 null。`secrets` 行只携带 `line` 与 `type` —— 绝不复现密钥值。报告缺失返回 `ok: false` 且 `refused.code: audit.validate.report-missing`；路径不可读返回 `audit.validate.report-unreadable`（各自带 `message` 与 `recovery`），绝不抛出错误。
 - **`mstar_execution_clear`** —— 规则 2。它清除同一个 dsh 本地 `executionBinding` 槽，而 MCP 路线没有可承载的共享 `execution.clear` 命令。它完全不带参数：身份来自 `exec.agent.id`，因此只能触达调用者自己的绑定，并保留用户的工作流选择与排除下限；已知叶席位在读取 store 之前 fail-closed 拒绝。成功是单个 `execution.clear.ok` 信封（`data: null`）；拒绝为 `execution.clear.no-harness` / `no-binding` / `store-refused`（工作区不匹配时带 `data.recordedCwd`），点名原因与恢复路径。它只写该槽（并清除其采纳收据），返回单个无分页句柄的有界信封。
 
 其余运行时命令全部走 MCP——`store.*` 命令只在 CLI，其 action 只以自身的 shell 命令具名拒绝，不会执行；旧的 `mstar_<family>_<action>` 工具名不会以别名复活：用家族 + `action` 调用，并用 `mcp__mstar__mstar_schema`（`family: <name>`，或单个叶子契约的 `command: <command-id>`）读取家族真实的 action 与字段。未知或缺失的 `action` 会以该家族真实的 action 列表拒绝，缺失必填字段则以上下文共享的聚合消息点名每个缺失字段——校验、拒绝聚合与 payload 组合仍归共享命令层，未变。这个表面上的身份、准入与 fail-closed 叶席位拒绝遵循 ADR `docs/adr/implemented/architecture/2026-10-19-dsh-native-identity-channels.md`。
@@ -314,7 +313,7 @@ bundle 补丁只插入**一行** `mstar-mcp`，而这一行就是整个宿主的
 | sdd（sddWorkspace、taskBrief） | MCP 家族 `mstar_sdd`（`workspace` / `task-brief`）——无 dsh 原生包装 | 已交付（P3） |
 | iteration（evaluatePhaseGate、parseCompassFrontmatter） | `agent/pre-step` + iteration 闸门 | 已交付（P3） |
 | worktree（l1PreDispatchCheck、l2PreDispatchCheck） | `tools/pre-execute` L1/L2（派发闸门内） | 已交付（P3） |
-| design-md / audit / compound / roles | `fs/write-intent` seam + 唯一的原生 `mstar_audit_validate`；其余为 MCP 家族 | 已交付（P3） |
+| design-md / audit / compound / roles | `fs/write-intent` seam（audit 使用共享 `mstar audit validate` 凭据扫描）；其余为 MCP 家族 | 已交付（P3） |
 
 ## Engine-status catalog
 

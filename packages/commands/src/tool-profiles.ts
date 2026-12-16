@@ -106,6 +106,7 @@ export const RUNTIME_TOOL_PROFILE: readonly string[] = [
   "sdd.resume",
   "audit.report",
   "audit.scan",
+  "audit.validate",
   "lint",
   "dispatch.validate",
   "worktree.verify",
