@@ -19,7 +19,7 @@ import {
   isStandaloneReportOnlyWorkflow,
   type WorkflowSnapshot,
 } from "./workflow.js";
-import { assertSafePathComponent } from "../../kernel/path.js";
+
 
 export type CoordinationRole = "coordinator";
 export type CoordinationSeat = { role: CoordinationRole; sessionId: string };
@@ -28,20 +28,6 @@ export function summarize(violations: readonly { message: string }[]): string {
   return violations.map((violation) => violation.message).join("; ");
 }
 
-export function projectBucketOf(row: PlanRow): string {
-  const metadata = isPlainObject(row.metadata) ? row.metadata : {};
-  if (!isNonEmptyString(metadata.project_id)) return "repository";
-  try {
-    assertSafePathComponent(metadata.project_id, "metadata.project_id");
-  } catch (error) {
-    throw new CoordinationError(
-      "coordination.invalid-input",
-      "Invalid metadata.project_id: it must be a single safe path component. Correct the plan row's project_id, then retry. Inspect workflow state with mstar status validate.",
-      { field: "metadata.project_id", cause: error instanceof Error ? error.message : String(error) },
-    );
-  }
-  return metadata.project_id;
-}
 
 export function rowStatusOf(row: PlanRow): string {
   return typeof row.status === "string" ? row.status : "";

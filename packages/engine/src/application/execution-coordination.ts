@@ -66,7 +66,6 @@ import {
   deliveryDiverged,
   deliveryLineTarget,
   deliveryUnresolved,
-  projectBucketOf,
   readCompletionEvidence,
   requireProgressStatus,
   rowStatusOf,
@@ -1315,7 +1314,7 @@ function residualCloseOperationId(sessionId: string, planId: string, issueId: st
 }
 
 /** Derive plan-owned fields and report every independently invalid entry before writing. */
-export function deriveResidualEntries(entries: readonly unknown[], projectId: string): CaptureInput[] {
+export function deriveResidualEntries(entries: readonly unknown[]): CaptureInput[] {
   const derived: CaptureInput[] = [];
   const problems: Array<{ path: string; code: string; message: string; causes?: unknown[] }> = [];
   for (let index = 0; index < entries.length; index++) {
@@ -1324,7 +1323,7 @@ export function deriveResidualEntries(entries: readonly unknown[], projectId: st
       problems.push({ path: `entries[${index}]`, code: "coordination.invalid-input", message: "expected an issue observation object" });
       continue;
     }
-    const input = { ...entry, projectId } as CaptureInput;
+    const input = { ...entry } as CaptureInput;
     try {
       parseIssuePayload("CaptureInput", input);
       derived.push(input);
@@ -1573,10 +1572,9 @@ export async function residualAddExecutionPlan(
     kind: "residual-add",
     actor,
     freeze(witness) {
-      const projectId = projectBucketOf(witness.view.plan as unknown as PlanRow);
-      derived = deriveResidualEntries(entries, projectId);
+      derived = deriveResidualEntries(entries);
       address = { sessionId: witness.session.sessionId, planId: witness.planId };
-      return serializeExecutionValue({ projectId, entries: derived });
+      return serializeExecutionValue({ entries: derived });
     },
     apply(handle) {
       assertIssueStoreActive(handle.db);

@@ -45,7 +45,7 @@ import {
   rowPlanIds,
   type CoordinationRole,
   type PlanCoordinationOperation,
-  type ResidualInput,
+  type CaptureInput,
   type WorkflowSnapshot,
 } from "../../kernel/contracts.js";
 
@@ -83,7 +83,7 @@ export {
   resolveProcessHarnessDir,
   type CoordinationRole,
   type PlanCoordinationOperation,
-  type ResidualInput,
+  type CaptureInput,
 };
 
 

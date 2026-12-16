@@ -7,7 +7,7 @@ import { basename, dirname, join, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { withProtectedWrite } from "../kernel/coordination-primitives.js";
 import { captureIssue, getIssue, listIssues, linkIssue, linkIssueScoped, type CaptureInput } from "./issue-use-cases.js";
-import { assertPlanFindingsCurrent, findingsCleanupGate, observePlanFindings } from "../domains/collaboration/project.js";
+import { assertPlanFindingsCurrent, findingsCleanupGate, observePlanFindings } from "../domains/collaboration/collaboration-findings.js";
 import { createFsStore, resolveArtifactPath, type ArtifactStore } from "../domains/workflow/store.js";
 import { type StoreContext } from "../kernel/store-db.js";
 import { resolveCollaborationLocation } from "../kernel/collaboration-identity.js";

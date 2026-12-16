@@ -550,8 +550,6 @@ export type WorkflowSnapshot = {
   compass_ref?: string;
   coordination?: SnapshotCoordination;
   delivery_kind?: WorkflowDeliveryKind;
-  project?: string;
-  projects?: string[];
   completion_policy?: string;
   delivery?: WorkflowDeliveryEvidence;
 };
@@ -1164,7 +1162,6 @@ export type ClosureEvidence = {
 export type IssueReopen = { reason: string };
 
 export type IssueMove = {
-  projectId: string;
   reason: string;
   toAuthority?: string;
   stage?: string;
@@ -1410,12 +1407,6 @@ export const ISSUE_PAYLOAD_SCHEMAS = {
     reason: { required: true, type: "string", description: "Reason for reopening; nonblank", nonblankWhenPresent: true },
   },
   IssueMove: {
-    projectId: {
-      required: true,
-      type: "string",
-      description: "Target project; must be a registered collaboration project",
-      nonblankWhenPresent: true,
-    },
     reason: { required: true, type: "string", description: "Reason for moving the issue; nonblank", nonblankWhenPresent: true },
   },
   MilestoneAssignment: {
@@ -2100,7 +2091,6 @@ export type MoveRequest = Readonly<{
   actor: string;
   sourceIssueId: string;
   destinationAuthority: string;
-  destinationProject: string;
   reason: string;
   expectedRevision?: number;
   expectedStoreRevision?: number;
@@ -2122,7 +2112,6 @@ export type MoveReceipt = Readonly<{
   sourceIssueId: string;
   destinationIssueId: string | null;
   destinationAuthority: string;
-  destinationProject: string;
   resumedFrom: IssueMovePhase | null;
 }>;
 
@@ -2365,7 +2354,7 @@ function moveResumeCommand(db: StoreDb, row: IssueMoveRecord): string {
   const store = db.prepare("select revision from collaboration_meta where id = 1").get() as { revision?: unknown } | undefined;
   const issueRevision = typeof issue?.revision === "number" ? issue.revision : 0;
   const storeRevision = typeof store?.revision === "number" ? store.revision : 0;
-  const payload = JSON.stringify({ projectId: row.destinationProject, reason: row.reason });
+  const payload = JSON.stringify({ reason: row.reason });
   return [
     "mstar issue move",
     "--id",

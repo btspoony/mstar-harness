@@ -616,7 +616,6 @@ export async function moveIssue(
     actor: mutation.actor,
     sourceIssueId: issueId,
     destinationAuthority: input.toAuthority.trim(),
-    destinationProject: input.projectId.trim(),
     reason: input.reason.trim(),
     expectedRevision: mutation.expectedRevision,
     expectedStoreRevision: mutation.expectedStoreRevision,

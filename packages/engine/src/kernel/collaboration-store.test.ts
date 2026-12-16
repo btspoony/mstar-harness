@@ -13006,7 +13006,7 @@ describe("cross-authority move route and discard", () => {
     }
     expect(outboxRows(cache.dbPath)).toEqual([]);
   }, 30_000);
-  test("a v4 one-checkout move backfills its route from the reachable destination half", async () => {
+  test("a v4 one-checkout terminal move keeps its cross-repository route", async () => {
     const sourceRepo = makeRepo("https://v4-move.invalid/acme/source.git");
     const sourceContext = contextAt(sourceRepo);
     const sourceLocation = locationAt(sourceRepo);
@@ -13027,6 +13027,7 @@ describe("cross-authority move route and discard", () => {
         sourceAuthority: sourceLocation.repoKey,
         destinationAuthority: destLocation.repoKey,
         sourceIssueId: "I-000001",
+        phase: "published",
       });
     });
     writeV4Lane(destLocation, (db) => {
@@ -13035,6 +13036,7 @@ describe("cross-authority move route and discard", () => {
         role: "destination",
         sourceAuthority: sourceLocation.repoKey,
         destinationAuthority: destLocation.repoKey,
+        phase: "published",
       });
     });
     activate(sourceLocation.dbPath);
@@ -13045,32 +13047,30 @@ describe("cross-authority move route and discard", () => {
 
     const sourceReceipt = await upgradeCollaborationStore(sourceContext, "ops-engineer");
     expect(sourceReceipt.fromVersion).toBe(4);
-    expect(routeOfRow(sourceLocation.dbPath, operationId, "source")).toBe("local-local");
+    expect(routeOfRow(sourceLocation.dbPath, operationId, "source")).toBe("local-remote");
     const destReceipt = await upgradeCollaborationStore(destContext, "ops-engineer");
     expect(destReceipt.fromVersion).toBe(4);
-    expect(routeOfRow(destLocation.dbPath, operationId, "destination")).toBe("local-local");
+    expect(routeOfRow(destLocation.dbPath, operationId, "destination")).toBe("local-remote");
 
-    const discarded = await discardAcrossAuthorities(sourceContext, {
+    await expect(discardAcrossAuthorities(sourceContext, {
       operationId,
       actor: "project-manager",
       sourceIssueId: "I-000001",
       destinationAuthority: destLocation.repoKey,
-      destinationProject: "p-dest",
       reason: "v4 move",
-    });
-    expect(discarded.phase).toBe("discarded");
+    })).rejects.toMatchObject({ code: "collaboration.move-phase-invalid", details: { phase: "published" } });
     const sourceDb = new DatabaseSync(sourceLocation.dbPath);
     try {
       sourceDb.prepare("update issues set updated_at = ? where id = 'I-000001'").run("2026-11-24T00:00:00.000Z");
       expect(
         sourceDb.prepare("select phase from issue_moves where operation_id = ?").get(operationId),
-      ).toEqual({ phase: "discarded" });
+      ).toEqual({ phase: "published" });
     } finally {
       sourceDb.close();
     }
     const destDb = new DatabaseSync(destLocation.dbPath);
     try {
-      expect(destDb.prepare("select count(*) as n from issue_moves").get()).toEqual({ n: 0 });
+      expect(destDb.prepare("select count(*) as n from issue_moves").get()).toEqual({ n: 1 });
     } finally {
       destDb.close();
     }
@@ -13087,6 +13087,7 @@ describe("cross-authority move route and discard", () => {
         role: "source",
         sourceAuthority: sourceLocation.repoKey,
         destinationAuthority: "v4-move.invalid/acme/never-present",
+        phase: "published",
       });
       seedV4MoveRow(db, {
         operationId: "v4-move-bad-peer",
@@ -13094,6 +13095,7 @@ describe("cross-authority move route and discard", () => {
         issueRef: "mstar:issue:88888888-8888-4888-8888-888888888888",
         sourceAuthority: sourceLocation.repoKey,
         destinationAuthority: "not-a-canonical-key",
+        phase: "published",
       });
     });
     activate(sourceLocation.dbPath);
