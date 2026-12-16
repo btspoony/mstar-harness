@@ -17,9 +17,9 @@ export type OverviewOutcome =
 /** The path the aggregated read answers on. One read, not five. */
 export const OVERVIEW_PATH = "/api/overview";
 
-/** The path for one scope: a project's own aggregate, or every project's. */
-export function overviewPath(projectId: string | null): string {
-  return projectId === null ? OVERVIEW_PATH : `${OVERVIEW_PATH}?project=${encodeURIComponent(projectId)}`;
+/** The path the repository overview read answers on. */
+export function overviewPath(): string {
+  return OVERVIEW_PATH;
 }
 
 /**
@@ -69,7 +69,6 @@ function undisclosedCollaborationMembers(data: OverviewDTO, reason: string): Ove
     member.state === "read" ? { state: "unavailable", reason } : member;
   return {
     ...data,
-    projects: undisclosed(data.projects),
     residuals: undisclosed(data.residuals),
     milestones: undisclosed(data.milestones),
     issueFlow: undisclosed(data.issueFlow),
@@ -98,25 +97,20 @@ export function overviewOutcome(
 }
 
 /**
- * Read the aggregated page for one scope.
- *
- * `null` is the all-project read: `projects` states each project's own count, and the
- * members that need one project answer `not-applicable` rather than borrowing the first
- * row. A resolved id scopes the members that take a project to that project.
+ * Read the aggregated repository page.
  *
  * `fetchImpl` is a parameter so the three outcomes are testable without a server
  * and without a DOM; the entry passes the global `fetch`.
  */
 export async function readOverview(
   fetchImpl: typeof fetch,
-  projectId: string | null,
   signal?: AbortSignal,
 ): Promise<
   | { status: "ready"; envelope: ReadEnvelope<OverviewDTO> }
   | { status: "error"; message: string }
 > {
   try {
-    const response = await fetchImpl(overviewPath(projectId), {
+    const response = await fetchImpl(overviewPath(), {
       headers: { accept: "application/json" },
       ...(signal === undefined ? {} : { signal }),
     });

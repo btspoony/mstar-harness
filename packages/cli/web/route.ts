@@ -1,17 +1,7 @@
-import {
-  DEFAULT_PROJECT_FEATURE,
-  PROJECT_FEATURES,
-  parseIssueQuery,
-  type IssueQuery,
-  type ProjectFeature,
-} from "@mstar-harness/ui";
-
-// The feature vocabulary is the shared package's (IA §4): one list, re-exported so a
-// caller of the route model does not have to reach into the screen layer for it.
-export { DEFAULT_PROJECT_FEATURE, PROJECT_FEATURES, type ProjectFeature };
+import { parseIssueQuery, type IssueQuery } from "@mstar-harness/ui";
 
 /** The four primary destinations, in navigation order. */
-export const PRIMARY_DESTINATIONS = ["overview", "issues", "projects", "runtime"] as const;
+export const PRIMARY_DESTINATIONS = ["overview", "issues", "milestones", "runtime"] as const;
 export type PrimaryDestination = (typeof PRIMARY_DESTINATIONS)[number];
 
 /**
@@ -31,12 +21,11 @@ export type Address = { readonly route: Route; readonly query: string };
 export type Route =
   | { name: "overview" }
   | { name: "issues" }
-  | { name: "projects" }
+  | { name: "milestones" }
   | { name: "runtime"; browser: RuntimeBrowser | null }
   | { name: "issue"; id: string }
   | { name: "workflow"; id: string }
-  | { name: "iteration"; id: string }
-  | { name: "project"; id: string; feature: ProjectFeature };
+  | { name: "iteration"; id: string };
 
 /** The landing route: `#`, `#/` and anything unrecognised. */
 export const OVERVIEW: Route = { name: "overview" };
@@ -68,10 +57,6 @@ export function isDetailRoute(route: Route): boolean {
 
 function isRuntimeBrowser(value: string): value is RuntimeBrowser {
   return (RUNTIME_BROWSERS as readonly string[]).includes(value);
-}
-
-function isProjectFeature(value: string): value is ProjectFeature {
-  return (PROJECT_FEATURES as readonly string[]).includes(value);
 }
 
 /**
@@ -112,10 +97,7 @@ function decodeSegment(segment: string): string | null {
 export function parseRoute(hash: string): Address {
   if (!isHash(hash)) return { route: OVERVIEW, query: "" };
   const { segments, query } = splitHash(hash);
-  const route = parseSegments(segments);
-  // A project feature page has its own scoping authority, so a `project` key in
-  // the address bar would scope it twice.
-  return { route, query: queryFor(route, query) };
+  return { route: parseSegments(segments), query };
 }
 
 function parseSegments(segments: readonly string[]): Route {
@@ -123,21 +105,11 @@ function parseSegments(segments: readonly string[]): Route {
   if (first === undefined) return OVERVIEW;
 
   if (first === "overview") return OVERVIEW;
-  if (first === "issues" || first === "projects") return { name: first };
+  if (first === "issues" || first === "milestones") return { name: first };
 
   if (first === "runtime") {
     const second = segments[1];
     return second !== undefined && isRuntimeBrowser(second) ? { name: "runtime", browser: second } : RUNTIME;
-  }
-
-  if (first === "project") {
-    const rawId = segments[1];
-    if (rawId === undefined) return OVERVIEW;
-    const id = decodeSegment(rawId);
-    if (id === null || id === "") return OVERVIEW;
-    const rawFeature = segments[2];
-    const feature = rawFeature !== undefined && isProjectFeature(rawFeature) ? rawFeature : DEFAULT_PROJECT_FEATURE;
-    return { name: "project", id, feature };
   }
 
   if (isDetailSegment(first)) {
@@ -156,7 +128,7 @@ function parseSegments(segments: readonly string[]): Route {
  *
  * The query string is passed in rather than carried on the route, because a route
  * is a destination and a query is a filter state: keeping them separate is what
- * lets a project page drop a stale `project` key without inventing a second route.
+ * lets a list carry filters without inventing a second route.
  */
 export function routeHash(route: Route, query = ""): string {
   const base = (() => {
@@ -169,8 +141,6 @@ export function routeHash(route: Route, query = ""): string {
       case "workflow":
       case "iteration":
         return `#${route.name}/${encodeURIComponent(route.id)}`;
-      case "project":
-        return `#project/${encodeURIComponent(route.id)}/${route.feature}`;
       default:
         return `#${route.name}`;
     }
@@ -178,86 +148,9 @@ export function routeHash(route: Route, query = ""): string {
   return query === "" ? base : `${base}?${query}`;
 }
 
-/**
- * The query string for a destination, with the keys that would scope the page
- * twice removed.
- *
- * Only a project feature page has a second scoping authority, so only there does
- * `project` disappear; every other route keeps the filters the reader arrived with.
- */
-export function queryFor(route: Route, query: string): string {
-  if (query === "" || route.name !== "project") return query;
-  const params = new URLSearchParams(query);
-  if (!params.has("project")) return query;
-  // Removed, not normalised: round-tripping through the filter model would also
-  // write the keys the reader never wrote (`disposition=open`, `limit=50`), which
-  // changes the address they are looking at.
-  params.delete("project");
-  return params.toString();
-}
-
-/**
- * The address the page opens at.
- *
- * `mstar dashboard --project <id>` seeds the served URL with `?project=<id>`; the hash
- * carries routing only, so reading the hash alone dropped the launch scope and the
- * dashboard opened store-wide. The selector applies to the first address and to
- * nothing else — it is a starting filter, not a sticky one, and a route that scopes
- * itself (`#project/<id>/...`) already knows better.
- */
-export function initialAddress(hash: string, search: string): Address {
-  const address = parseRoute(hash);
-  const project = new URLSearchParams(search).get("project");
-  if (project === null || project === "") return address;
-  if (address.route.name === "project") return address;
-  if (parseIssueQuery(address.query).filters.project !== "") return address;
-  const params = new URLSearchParams(address.query);
-  params.set("project", project);
-  return { route: address.route, query: params.toString() };
-}
-
-const PROJECT_SCOPED: ReadonlySet<Route["name"]> = new Set<Route["name"]>(["overview", "issues"]);
-
-/**
- * The project one address scopes its destination to, or `null` for the all-project read.
- *
- * `null` is the whole store, never "the first project": the Overview is the page that
- * answers before a project is chosen, and promoting one would make its counts a claim
- * about a project the reader never picked.
- *
- * Only a destination that renders a project-scoped page takes a key at all — `overview`
- * and `issues`. `#issue/<id>` carries one too, but as the trace of the page the record was
- * opened from rather than as a page the reader is looking at, so it answers `null` here.
- */
-export function addressProject(address: Address): string | null {
-  if (!PROJECT_SCOPED.has(address.route.name)) return null;
-  const project = parseIssueQuery(address.query).filters.project;
-  return project === "" ? null : project;
-}
-
-/**
- * Where the header's project selector sends the reader from one address.
- *
- * A scope-carrying destination stays where the reader is and takes the new scope, so the
- * Overview can answer for one project as well as for all of them; every other page hands
- * the scope to the issue list, the destination that filters by it. Clearing the selection
- * removes the key rather than writing an empty one, so the address keeps only what the
- * reader chose.
- */
-export function selectProject(address: Address, projectId: string | null): Address {
-  if (!PROJECT_SCOPED.has(address.route.name)) {
-    return {
-      route: { name: "issues" },
-      query: projectId === null ? "" : `project=${encodeURIComponent(projectId)}`,
-    };
-  }
-  const params = new URLSearchParams(address.query);
-  if (projectId === null) params.delete("project");
-  else params.set("project", projectId);
-  // see docs/specs/architecture/store-authority.md - a page index counted the leaving scope's rows, so a fresh
-  // scope drops it; every other filter describes the reader's question and survives.
-  if (parseIssueQuery(address.query).filters.project !== (projectId ?? "")) params.delete("offset");
-  return { route: address.route, query: params.toString() };
+/** The address the page opens at. The hash is the only routing channel. */
+export function initialAddress(hash: string): Address {
+  return parseRoute(hash);
 }
 
 /**
@@ -281,29 +174,16 @@ export function parentAddress(address: Address): Address | null {
  * route alone cannot say which page the reader came from; the caller passes the route
  * of the entry it navigated away from (`origin`), and that is where Back goes.
  *
- * Three cases, in order:
+ * Two cases, in order:
  *
- *  1. a `project` filter in the query — a record opened inside a project returns to that
- *     project's Issues feature, which is the only surviving trace of the page it was
- *     opened from (`#issue/<id>` drops the project from the route);
- *  2. a recorded browser origin — the page that linked the record. Only a route that is
+ *  1. a recorded browser origin — the page that linked the record. Only a route that is
  *     not itself a record qualifies (`isDetailRoute`), so a record never becomes another
  *     record's, or its own, return target; an accepted origin can never equal this record,
  *     which rules out a bounce between two linked records;
- *  3. the static parent — the browser that owns the record — for a reload, a hand-typed
+ *  2. the static parent — the browser that owns the record — for a reload, a hand-typed
  *     hash, a record opened from another record, or a link from outside the product.
  */
 export function detailReturnTarget(address: Address, origin?: Route | null): Address | null {
-  const project = parseIssueQuery(address.query).filters.project;
-  if (project !== "") {
-    const params = new URLSearchParams(address.query);
-    params.delete("project");
-    const query = params.toString();
-    return {
-      route: { name: "project", id: project, feature: "issues" },
-      query,
-    };
-  }
   if (
     origin !== undefined &&
     origin !== null &&
@@ -332,9 +212,9 @@ export function recordedOrigin(next: Route, current: Route): Route | null {
  * What Escape does at one address.
  *
  * It means "one step out", which exists only on a detail — the routes that name a single
- * record or a project's feature. On a destination, a browser or the landing page there is
- * nothing to step out of, and the key must do nothing: in a search box the reader's intent
- * is to clear the input, and navigating away discarded the filters they were typing.
+ * record. On a destination, a browser or the landing page there is nothing to step out
+ * of, and the key must do nothing: in a search box the reader's intent is to clear the
+ * input, and navigating away discarded the filters they were typing.
  *
  * On a detail it is the same move the breadcrumb makes, through the same function: two
  * controls that answer "one step out" from the same page must not disagree about where
@@ -346,8 +226,6 @@ export function escapeTarget(address: Address, origin?: Route | null): Address |
     case "workflow":
     case "iteration":
       return detailReturnTarget(address, origin);
-    case "project":
-      return parentAddress(address);
     default:
       return null;
   }
@@ -364,9 +242,7 @@ export function routeFilters(address: Address): IssueQuery {
  *
  * The static fallback of `detailReturnTarget`: a workflow and an iteration are owned by
  * the browser nested under Runtime, so that is where a record with no recorded origin
- * returns. The Runtime graph itself returns to the landing destination. A project
- * feature goes back to the project's default feature before leaving the project, so
- * leaving is always one step further out rather than one step sideways.
+ * returns. The Runtime graph itself returns to the landing destination.
  */
 export function parentOf(route: Route): Route | null {
   switch (route.name) {
@@ -378,10 +254,6 @@ export function parentOf(route: Route): Route | null {
       return DETAIL_PARENT[route.name];
     case "runtime":
       return route.browser === null ? OVERVIEW : RUNTIME;
-    case "project":
-      return route.feature === DEFAULT_PROJECT_FEATURE
-        ? { name: "projects" }
-        : { name: "project", id: route.id, feature: DEFAULT_PROJECT_FEATURE };
     default:
       return OVERVIEW;
   }
