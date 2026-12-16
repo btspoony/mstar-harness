@@ -21,7 +21,7 @@
  * CAS/suspension checks and transaction boundaries stay the enforcement
  * authority and keep their codes.
  *
- * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md
+ * see docs/adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md
  */
 
 /** The three tiers a canonical command can be admitted under. */

@@ -32,7 +32,7 @@ The active coordinator bind is `mstar workflow resume --workflow <id>`. The sing
 
 ### Decision boundary
 
-The four self-navigation rules and the rejection of prose-derived recovery are recorded in [the navigation ADR](../../adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md). The refusal recovery registry, producing contexts, typed actions and generated matrix are specified in [refusal-recovery.md](refusal-recovery.md). Operational risk tiers, gate metadata and the gate-registry checker are specified in [command-risk-tiers.md](command-risk-tiers.md). The broader zero-ceremony direction remains [proposed](../../adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md); this spec describes only the delivered contract.
+The four self-navigation rules and the rejection of prose-derived recovery are recorded in [the navigation ADR](../../adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md). The refusal recovery registry, producing contexts, typed actions and generated matrix are specified in [refusal-recovery.md](refusal-recovery.md). Operational risk tiers, gate metadata and the gate-registry checker are specified in [command-risk-tiers.md](command-risk-tiers.md). The broader zero-ceremony direction remains [proposed](../../adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md); this spec describes only the delivered contract.
 
 ## Invariants
 

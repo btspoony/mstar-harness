@@ -6,7 +6,7 @@
 
 This page records the completed same-configuration cohort comparisons for two harness findings, `core-entry-thinning` and `completion-scoped-review`, and the adoption outcome each comparison supports as of 2026-12-11. It covers the fixed execution profile, the pinned refs, the cohort membership, the measured grades, tokens, latency, protected-risk units, attribution coverage, static surface bytes and the exact failing assertions.
 
-It does not re-run a model, prove that the frozen corpus is representative, or produce a child or retry cost total or a review/sub-agent call count for these records. The measurement contract these runs follow is [`skill-eval-measurement.md`](skill-eval-measurement.md); the adoption rule is the [model-calibrated maintenance ADR](../../adr/proposed/testing/2026-12-10-model-calibrated-harness-maintenance.md).
+It does not re-run a model, prove that the frozen corpus is representative, or produce a child or retry cost total or a review/sub-agent call count for these records. The measurement contract these runs follow is [`skill-eval-measurement.md`](skill-eval-measurement.md); the adoption rule is the [model-calibrated maintenance ADR](../../adr/implemented/testing/2026-12-10-model-calibrated-harness-maintenance.md).
 
 The page also records one limited observed telemetry sample from the Alpha 4 checkout on 2026-12-15. That sample carries no observed model identity, one repeat and no held-out boundary, so it is evidence for observed usage and run limits only: it is never a cohort row, a token delta or an adoption input.
 
@@ -199,7 +199,7 @@ The one failure is `pm-dev-4-smoke-explicit-resume`, which failed `a2(tool_read_
 - Alpha 4 limited telemetry source: the read-only telemetry report recorded in the local (untracked) harness report directory, with its raw run bundles under `.tmp/skill-eval/alpha4-live-20261215/` and `.tmp/skill-eval/alpha4-cap-probe-20261215/` (untracked and read-only; their v3 reports and scheduler state are documentation source, never compare input, and no tracked text cites the local report path).
 - Frozen corpus and fixtures: `scripts/skill-eval/cases.json`.
 - Authored finding documents (finding, removed checks, source failure, completion criteria, rollback, held-out ids): no tracked path holds them. They are reconstructed from `manifest.evaluation` in the untracked run bundle and published by the report; this record does not ship them as corpus entries.
-- Adoption policy and re-evaluation triggers: [`docs/adr/proposed/testing/2026-12-10-model-calibrated-harness-maintenance.md`](../../adr/proposed/testing/2026-12-10-model-calibrated-harness-maintenance.md).
+- Adoption policy and re-evaluation triggers: [`docs/adr/implemented/testing/2026-12-10-model-calibrated-harness-maintenance.md`](../../adr/implemented/testing/2026-12-10-model-calibrated-harness-maintenance.md).
 
 A comparison is reproduced by invoking the public stages in order — `prepareManifest` with a finding document reconstructed from the run's `manifest.evaluation`, plus the profile, split and case ids; `executeManifest` with three interleaved repeats; `buildReport`; `compareRunDirectories` — exactly as the operator README documents. The repository ships no cohort CLI, so this page fixes the inputs (corpus, profile, case ids and refs) rather than a single command line, and the frozen fixtures keep each arm's model-visible input identical.
 

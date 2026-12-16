@@ -365,7 +365,7 @@ smallest effective form rather than reinstating the original text. The declared
 re-evaluation owner re-runs the comparison when the model, host, effort or request
 settings, resume support, or tool-loading mechanism changes; the full procedure
 is owned by
-[`docs/adr/proposed/testing/2026-12-10-model-calibrated-harness-maintenance.md`](../../docs/adr/proposed/testing/2026-12-10-model-calibrated-harness-maintenance.md).
+[`docs/adr/implemented/testing/2026-12-10-model-calibrated-harness-maintenance.md`](../../docs/adr/implemented/testing/2026-12-10-model-calibrated-harness-maintenance.md).
 
 ### Model-identity limits
 
