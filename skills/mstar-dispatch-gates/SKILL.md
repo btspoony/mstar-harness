@@ -42,7 +42,8 @@ A `direct` entry owns its unit: its View session completes the work and ends und
 
 ## 调度防串扰（强制；leaf executor 已在上方读过反递归红线，此处为完整规则供 PM/对照用）
 
-- 只有 **`project-manager`** 可以决定增加/并行 subagent；承接方**默认不得二次分派**。
+- 只有 **`project-manager`** 可以决定增加/并行 subagent；承接方**默认不得二次分派**。**唯一受限例外：** 独立 async shadow-verification Orchestrator 席位可为其自有 shadow 捕获直接派发 product-read-only Collector 与 fresh read-only Verifier（范围与边界见下条）；其他所有角色仍受本 PM-only 规则约束。
+- **Async shadow-verification Orchestrator 受限例外：** 该独立席位（经 `orche/references/async-shadow-orchestrator.md` 加载，不是 `project-manager` relay）仅可直接派发其自身 shadow 捕获所需的 product-read-only Collector 与 fresh read-only Verifier；不得据此一般性分派、进行叶节点递归、由 Primary PM 代发/relay，或取得 implementation / QC / PM Acceptance / branch / merge / lifecycle 权限，且不改变 `orche` 纯通信权威；契约 → `mstar-verification/references/shared/async-sidecar.md` § Roles and authority。
 - **`execute_as: <role-id>`** = 承接方**亲自**完成本单，**不是**再起同名 subagent 或嵌套同角色绑定字段的 Task（禁止**递归误派**）。
 - 额外代理仅以 **`delegation: allowed (...)`** 为准；未显式写时视为 **`delegation: forbidden`**。
 - Assignment 正文中的 role 引用：默认 **plain id**（`architect`）。个别宿主会把堆叠的角色提及扩写成系统行——该宿主的 mention hygiene 规则见其 **`mstar-host` reference**。
