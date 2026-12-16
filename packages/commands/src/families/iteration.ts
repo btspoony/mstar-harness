@@ -112,17 +112,29 @@ export function getIterationCommandDefinitions(): readonly CommandDefinition[] {
           { key: "iteration", flags: "--iteration <id>", required: true },
           { key: "ciRunning", flags: "--ci-running", required: false },
           { key: "reviewWave", flags: "--review-wave", required: false },
+          { key: "pr", flags: "--pr <n>", required: false },
         ],
       },
-      input: z.object({ iteration: z.string().min(1), ciRunning: z.boolean().optional(), reviewWave: z.boolean().optional() }).strict(),
+      input: z.object({
+        iteration: z.string().min(1),
+        ciRunning: z.boolean().optional(),
+        reviewWave: z.boolean().optional(),
+        pr: z.number().int().positive().optional(),
+      }).strict(),
       output,
-      effects: ["validate"],
-      requirements: (["cli", "mcp"] as const).map((route): CommandRequirement => ({
-        name: "iteration", ownership: "caller", route, required: true,
-        constraint: "the iteration this verdict is reported against; the verdict reads only the supplied CI and review-wave facts",
-      })),
+      effects: ["read", "validate", "process"],
+      requirements: (["cli", "mcp"] as const).flatMap((route): CommandRequirement[] => [
+        {
+          name: "iteration", ownership: "caller", route, required: true,
+          constraint: "the iteration this verdict is reported against; the verdict reads the supplied CI and review-wave facts and, with --pr, the PR's own mstar-inspector check-runs",
+        },
+        {
+          name: "pr", ownership: "caller", route, required: false,
+          constraint: "the pull request whose commits are scanned for active mstar-inspector check-runs; omitted keeps the caller-supplied boolean verdict",
+        },
+      ]),
       description:
-        "Report whether the supplied CI and review-wave facts permit a push for this iteration. Read-only: it reads no execution state, writes nothing and does not push.",
+        "Report whether the supplied CI and review-wave facts — and, with --pr, the PR's own mstar-inspector check-runs across its commits — permit a push for this iteration. Read-only: it writes nothing and does not push; without --pr it reads no execution state and no remote.",
       execute: (input, context) =>
         import("./coordination-checks.impl.js").then((module) => module.executeCoordinationCheck("iteration.push-check", input, context)),
     },
