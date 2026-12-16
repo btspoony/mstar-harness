@@ -772,6 +772,22 @@ export function pushCadenceProbe(ciRunning: boolean, reviewWaveActive: boolean):
   return { ok: violations.length === 0, violations };
 }
 
+export type PushCheckCheckRun = Readonly<{ name: string; status: string }>;
+export type PushCheckCommit = Readonly<{ sha: string; checkRuns: readonly PushCheckCheckRun[] }>;
+export type PushCheckInspectorBlocker = Readonly<{ sha: string; name: string; status: string }>;
+
+/**
+ * see skills/mstar-roles/references/project-manager/pr-delivery.md (Push cadence)
+ * Return every `mstar-inspector*` check-run that has not reached `completed`.
+ */
+export function pushCheckInspectorBlockers(commits: readonly PushCheckCommit[]): PushCheckInspectorBlocker[] {
+  return commits.flatMap(({ sha, checkRuns }) =>
+    checkRuns
+      .filter(({ name, status }) => name.toLowerCase().startsWith("mstar-inspector") && status.toLowerCase() !== "completed")
+      .map(({ name, status }) => ({ sha, name, status })),
+  );
+}
+
 /**
  * Parse the YAML frontmatter of a delivery-compass.md into a flat doc.
  *

@@ -133,7 +133,7 @@ describe("discardRefusal: terminal status", () => {
   // see packages/engine/src/application/execution-workflow.ts (residueRepair)
   test("a non-terminal header keeps the lifecycle-close repair", () => {
     const message = notTerminalMessage(discardRefusal(facts({ header: header({ status: "running" }) })));
-    expect(message).toContain(`mstar workflow close --workflow ${WORKFLOW}`);
+    expect(message).toContain(`mstar workflow close --workflow ${WORKFLOW} --reason <text>`);
     expect(message).not.toContain("--outcome");
   });
 
@@ -143,6 +143,7 @@ describe("discardRefusal: terminal status", () => {
     );
     expect(message).toContain(`mstar workflow close --workflow ${WORKFLOW}\``);
     expect(message).not.toContain("--outcome");
+    expect(message).not.toContain("--reason");
   });
 
   test("a failed or stopped header holding a registry row replays its own terminal outcome", () => {
