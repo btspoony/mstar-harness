@@ -1082,7 +1082,9 @@ describe("validateDocumentFrontmatter — scalar none for review list fields", (
       expect(gate.ok).toBe(false);
       const invalid = gate.violations.find((v) => v.code === "document.frontmatter.invalid");
       expect(invalid?.message).toContain(field);
-      expect(invalid?.fix).toContain("as a");
+      expect(invalid?.message).toContain("a list of items");
+      expect(invalid?.fix).toContain(field);
+      expect(invalid?.fix).toMatch(/"- item"|\[a, b\]/);
     }
   });
 });

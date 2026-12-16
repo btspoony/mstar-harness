@@ -881,24 +881,69 @@ describe("mstar dispatch validate — delegation decision and review selection (
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toContain("document.frontmatter.invalid");
     });
-    withAssignment(assignment({ delegation_reasons: [], delegation_reason: "child owns this unit" }), (file) => {
-      const result = runCli(["dispatch", "validate", file]);
-      expect(result.exitCode).toBe(1);
-      const envelope = JSON.parse(result.stdout) as { details?: { violations?: { code: string; message: string; fix?: string }[] } };
-      const refusal = envelope.details?.violations?.find((entry) => entry.code === "assignment.field.delegation-reasons-empty");
-      expect(refusal?.message).toContain("delegation_reasons");
-      expect(refusal?.fix).toContain("remove the delegation_reasons key");
-      expect(refusal?.fix).toContain("omit the delegation decision");
-      for (const reason of [
-        "facts-in-context",
-        "separate-context",
-        "parallel-work",
-        "fresh-inspection",
-        "narrower-permissions",
-        "independent-control",
-      ]) {
-        expect(refusal?.fix).toContain(reason);
-      }
-    });
+    withAssignment(
+      assignment({
+        delegation_reasons: [],
+        delegation_reason: "child owns this unit",
+        delegation_isolated: "true",
+        delegation_unit: "Task 4",
+      }),
+      (file) => {
+        const result = runCli(["dispatch", "validate", file]);
+        expect(result.exitCode).toBe(1);
+        const envelope = JSON.parse(result.stdout) as { details?: { violations?: { code: string; message: string; fix?: string }[] } };
+        const refusal = envelope.details?.violations?.find((entry) => entry.code === "assignment.field.delegation-reasons-empty");
+        for (const key of ["delegation_reasons", "delegation_reason", "delegation_isolated", "delegation_unit"]) {
+          expect(refusal?.message).toContain(key);
+          expect(refusal?.fix).toContain(key);
+        }
+        expect(refusal?.fix).toContain("remove");
+        expect(refusal?.fix).toContain("omit");
+        for (const reason of [
+          "facts-in-context",
+          "separate-context",
+          "parallel-work",
+          "fresh-inspection",
+          "narrower-permissions",
+          "independent-control",
+        ]) {
+          expect(refusal?.fix).toContain(reason);
+        }
+      },
+    );
+    withAssignment(
+      assignment({
+        delegation_reason: undefined,
+        delegation_isolated: undefined,
+        delegation_unit: undefined,
+      }),
+      (file) => {
+        const result = runCli(["dispatch", "validate", file]);
+        expect(result.exitCode).toBe(0);
+        const envelope = expectEnvelope(result, "ok", "dispatch.validate.ok");
+        expect(envelope.data).not.toHaveProperty("delegation");
+      },
+    );
+    withAssignment(
+      assignment({
+        delegation_reasons: ["parallel-work"],
+        delegation_reason: "two tracks write one package",
+        delegation_isolated: "true",
+        delegation_unit: "Task 4",
+      }),
+      (file) => {
+        const result = runCli(["dispatch", "validate", file]);
+        expect(result.exitCode).toBe(0);
+        const envelope = expectEnvelope(result, "ok", "dispatch.validate.ok");
+        expect(envelope.data).toMatchObject({
+          delegation: {
+            unit: "Task 4",
+            execution: "child",
+            reasons: ["parallel-work"],
+            reason: "two tracks write one package",
+          },
+        });
+      },
+    );
   });
 });

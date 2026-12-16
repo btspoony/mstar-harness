@@ -922,8 +922,8 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
           violation(
             "high",
             "assignment.field.delegation-reasons-empty",
-            "delegation_reasons is declared but lists no reasons; remove the delegation_reasons key to omit the delegation decision",
-            `declare each delegation_reasons entry as one of: ${DELEGATION_REASON_VALUES.join(", ")}, or remove the delegation_reasons key to omit the delegation decision`,
+            "delegation_reasons is declared but lists no reasons; declare valid non-empty delegation_reasons plus delegation_reason to keep the decision, or remove every declared key among delegation_reasons, delegation_reason, delegation_isolated and delegation_unit while retaining the required delegation key to omit the optional delegation decision",
+            `declare at least one delegation_reasons entry as one of: ${DELEGATION_REASON_VALUES.join(", ")}, plus delegation_reason: <reason>, or remove every declared key among delegation_reasons, delegation_reason, delegation_isolated and delegation_unit while retaining the required delegation key to omit the optional delegation decision`,
           ),
         );
       } else {
