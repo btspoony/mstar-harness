@@ -48,3 +48,7 @@ PM records one state and its recovery:
 - `evidence-missing`: halt dependent scope and have the producer re-run or repair the probe.
 
 Unrelated ready work stays parallel. Inter-plan checkpoints evaluate cumulative `delivery.head_ref` goal and prototype alignment on gated plan landing and stay separate from `mstar-iteration` § Phase 2's scheduling-only `Rescheduling checkpoint`. PM Acceptance remains the sole L4 authority, `verifier` stays strictly read-only, and review-seat selection, budgets and truncation are untouched.
+
+## Async shadow sidecar
+
+The async shadow-worktree verification sidecar contract lives once in `mstar-verification/references/shared/async-sidecar.md`: an independent Orchestrator owns shadow-verification orchestration and dispatch, keeps paired sanitized Base vs CP-k observations in `.mstar/evidence/<workflow-id>/`, and dispatches a fresh read-only verifier with the four-input packet. It is the async counterpart to § Goal checkpoints: Goal checkpoints pulse synchronously inside the plan flow at declared high-risk pivots, while the sidecar captures paired Base vs CP-k evidence asynchronously off the Primary PM's critical path and uses this contract's § Producer observation and § Blind packet rules; packet rules grow in `mstar-roles/references/verifier-methods.md` § Blind packet.

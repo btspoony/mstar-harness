@@ -50,6 +50,10 @@ status: Todo
 
 [Omit this whole section unless the plan opts in at a high-risk pivot boundary: first exercise of a load-bearing Assumption, cross-plan contract handoff, or irreversible/expensive-to-unwind integration point. Each CP names its slice boundary (`delivery.head_ref` for inter-plan), first-tested `G<N>` items and Assumptions, one discriminating development-layer Checkpoint Probe with expected and disproving observation, gated dependent tasks/plans, In-slice claims and Deferred-to-later-CP exclusions. Absence leaves the continuous flow unchanged; 1–2 task plans, hotfixes and pure low-level refactors omit it. Contract → `mstar-verification/references/shared/evidence-contract.md` § Goal checkpoints.]
 
+## Evidence Surface
+
+[Declare before `plan(locked)`: `evidence_surface` (`visual-server` | `behavioral-cli` | `N/A`), `base_sha` (immutable anchor `branch.base` / `delivery.base_sha`), `bootstrap`, `probe`, `scenarios`, `redaction`, and `reason` when `N/A`; `visual-server` requires an ephemeral port, isolated temp state dir and real local visuals, `behavioral-cli` a deterministic command/state probe, and `N/A` names its reason and skips shadow worktrees. Contract → `mstar-verification/references/shared/async-sidecar.md` § Evidence Surface.]
+
 ## Global Constraints
 
 [Project requirements — version floors, naming, exact values — copied verbatim from spec. Every task includes them. Verification scope follows `mstar-harness-core` § 定向执行与验证边界: only changed behavior and direct contracts; no local full suites without explicit user permission. A development plan never assigns device, deployed-environment, live-provider, authenticated-account or installed-artifact E2E as a task or a gate; each layer proves itself with its own unit/integration tests, and that real-environment verification lives only in a separately requested `mstar-e2e` workflow, whose named scenarios are that workflow's own plan rows. A frontend deliverable's owner-confirmed `ui_verification_mode` adds its declared local capture (`mstar-phase-gates/references/ui-verification-mode.md`).]
