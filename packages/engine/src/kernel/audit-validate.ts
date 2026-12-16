@@ -4,7 +4,7 @@ import { redactSecrets, type SecretFinding } from "./redaction.js";
 /** Max rows per list per call; `page.nextOffset` is the retrieval handle. see docs/specs/tooling/tool-admission.md */
 export const AUDIT_VALIDATE_PAGE_SIZE = 25;
 
-/** One audit secret finding mapped to a gate violation (mstar-audit Hard Rule 4: never reproduce secret values). */
+/** see docs/specs/tooling/tool-admission.md — mstar-audit Hard Rule 4: never reproduce secret values. */
 function auditSecretsViolations(findings: readonly SecretFinding[], file: string): ValidationResult[] {
   return findings.map((finding) => ({
     ok: false,
