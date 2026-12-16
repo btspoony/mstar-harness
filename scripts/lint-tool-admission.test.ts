@@ -591,7 +591,13 @@ describe("canonical inventory", () => {
     const discovered = discoverToolRegistrations(resolve(root, "packages/dsh/src"), root);
 
     expect(discovered.findings).toEqual([]);
-    expect(discovered.ids).toEqual(["mstar_plan_bind", "mstar_execution_clear", "mstar_audit_validate"]);
+    expect(discovered.ids).toEqual(["mstar_plan_bind", "mstar_execution_clear"]);
+  });
+
+  test("the shipped manifest leaves no pending-retirement notice", () => {
+    const manifest = readAdmissionManifest(resolve(import.meta.dir, "tool-admission.manifest.json"));
+    expect(manifest.findings).toEqual([]);
+    expect(pendingRetirementNotices(manifest.records)).toEqual([]);
   });
 
   test("resolves dsh owner and evidence realpaths inside the repository", () => {
@@ -599,9 +605,9 @@ describe("canonical inventory", () => {
     const pathExists = createPathExists(root);
     const record: ToolAdmissionRecord = {
       ...BASE,
-      id: "mstar_audit_validate",
+      id: "mstar_plan_bind",
       owner: "packages/dsh/src/gates/native-commands.ts",
-      evidence: ["packages/dsh/tests/misc-seams.spec.ts"],
+      evidence: ["packages/dsh/tests/native-commands.spec.ts"],
     };
     expect(validateAdmission([record], [record.id], pathExists)).toEqual([]);
 
