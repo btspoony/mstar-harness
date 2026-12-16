@@ -77,9 +77,9 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 
 **Args** — `quick` / `deep` set the effort level; an optional scope keyword narrows the pass (a category focus such as `bug`, `security`, `perf`, `tech-debt`, or the `branch` / `next` / `roadmap` scopes); the `simplify` variant runs a debt-focused deep pass over dead, duplicated, speculative and over-built surfaces. The `prompt` and `harness` scopes audit agent-visible text and runtime structure for target-model fit: assumptions, provenance, dated patterns, keep/measure decisions and a proposed change list, with no source edits or model calls.
 
-**Hosts** — on dsh, the large-repo fan-out runs through the native `workflow` tool rather than `subagent`; other hosts keep their own invoke tool.
+**Hosts** — the direct entry is single-seat and dispatches no `scout` / `explore` or other seat; parallel audit lanes belong to an `mgr` / `pm` dispatch.
 
-**Defined in** — [`commands/amazing-audit.md`](../commands/amazing-audit.md); direct card → `mstar-audit/references/command-entries/amazing-audit.md`; triggered direct pages → `references/direct/codebase-audit.md` (`scope`), `references/direct/finding-format.md` (`report`), `references/direct/model-fit-audit.md` (`target-model`); lead-only detail, never the startup path → the `mstar-audit` skill body; dsh fan-out script → `mstar-host` (`skills/mstar-host/references/host-quirks.md` § `dsh`, `packages/dsh/workflows/`).
+**Defined in** — [`commands/amazing-audit.md`](../commands/amazing-audit.md); direct card → `mstar-audit/references/command-entries/amazing-audit.md`; triggered direct pages → `references/direct/codebase-audit.md` (`scope`), `references/direct/finding-format.md` (`report`), `references/direct/model-fit-audit.md` (`target-model`); lead-only detail, never the startup path → the `mstar-audit` skill body; parallel audit lanes belong to an `mgr` / `pm` dispatch.
 
 ## /amazing-wish
 

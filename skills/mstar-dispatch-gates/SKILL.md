@@ -9,12 +9,12 @@ Read `mstar-harness-core` first. Same-repo worktree and QC/PM Acceptance checkou
 
 ## Layer 0 identity × permission matrix（唯一权限裁决）
 
-| Identity | May launch / dispatch | Product feature branch | Store plan / execution row | PR COMMENT review | Done / merge |
-|---|---|---|---|---|---|
-| `orche` | A lead (`pm` / `mgr`) or one standalone `drt` over a channel; a lightweight read-only `drt` fan-out of at most 3 seats | no | no | no | no |
-| `mgr` | Bounded `drt` seats for persistent multi-`drt` non-delivery work (async sidecar Collector/Verifier, audit/PR seats, E2E, research) | no | no (confirmed findings may be captured as issues) | yes as the owning synthesis seat; never `APPROVE` / `REQUEST_CHANGES` | no |
-| `pm` / `pm-iteration` | Bounded `drt` delivery seats for one plan or iteration | yes (delivery lifecycle) | yes (sole writer of plan/execution rows and Done) | yes as the owning synthesis seat; never `APPROVE` / `REQUEST_CHANGES` | Done yes; merge only per recorded policy |
-| `drt` | none (zero delegation) | scoped unit only | no | no | no |
+| Identity | May launch / dispatch | Product feature branch | Store plan / execution row | Issue capture | PR COMMENT review | Done / merge |
+|---|---|---|---|---|---|---|
+| `orche` | A lead (`pm` / `mgr`) or one standalone `drt` over a channel; a lightweight read-only `drt` fan-out of at most 3 seats | no | no | no | no | no |
+| `mgr` | Bounded `drt` seats for persistent multi-`drt` non-delivery work (async sidecar Collector/Verifier, audit/PR seats, E2E, research) | no | no | yes (confirmed findings) | yes as the owning synthesis seat; never `APPROVE` / `REQUEST_CHANGES` | no |
+| `pm` / `pm-iteration` | Bounded `drt` delivery seats for one plan or iteration | yes (delivery lifecycle) | yes (sole writer of plan/execution rows and Done) | yes (confirmed findings, plan-scoped or unscoped) | yes as the owning synthesis seat; never `APPROVE` / `REQUEST_CHANGES` | Done yes; merge only per recorded policy |
+| `drt` | none (zero delegation) | scoped unit only | no | no | no | no |
 
 Methods (`mstar-audit`, `mstar-e2e`, `mstar-verification`, …) state *how*; this matrix decides *who* may fan out seats, post a PR review, capture an issue or write lifecycle rows. `project-manager` is never a dispatch target; a `drt` seat needing a second seat returns `Blocked` to its dispatcher.
 ## 🚨 承接方：如果你是 leaf executor，先读本节！（身份锁 + 反递归红线）

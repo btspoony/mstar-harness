@@ -100,7 +100,25 @@ export function qoderSkillDocument(file: string, source: string): string {
     result = replaceRequired(
       result,
       /## Carriers\n[\s\S]*$/,
-      "## Qoder channel\n\nQoder has no mapped external cross-session channel; report that and use the in-session path. Never guess a target. When the current Qoder session exposes an in-session agent interface, launch a lead session only as the Layer 0 permission matrix allows and follow the contract steps above; otherwise hand the work to the owning lead or Owner.\n",
+      [
+        "## Qoder channel",
+        "",
+        "Qoder has no mapped external cross-session channel; report that and use the in-session path. Never guess a target. When the current Qoder session exposes an in-session agent interface, launch a lead session only as the Layer 0 permission matrix allows and follow the contract steps above; otherwise hand the work to the owning lead or Owner.",
+        "",
+        "## Recovery",
+        "",
+        "- **Skill absent / environment check fails:** name the leg; follow the carrier's instruction; otherwise use the in-session path.",
+        "- **No mapped target:** report it; never substitute one.",
+        "- **Start fails / not-ready:** read the session, repair collision/prompt, retry once; if unrepaired, report cause and repair.",
+        "- **Agent lost:** verify this run's artifact matches the round's head/baseline; if not, open a fresh session and re-dispatch.",
+        "- **Approval/question dialog:** read the UI, stop for the Owner's decision, resume after it is answered; never force past a permission decision.",
+        "",
+        "## Limits",
+        "",
+        "- Another machine's session uses the carrier's transport; never substitute another carrier.",
+        "- An unshown state is unconfirmed, never inferred.",
+        "",
+      ].join("\n"),
     );
   } else if (file === "skills/mstar-audit/references/pr-review.md") {
     result = result.replace(" (omp: the seat's card / `read agent://<id>`; a result that already reached the main agent is a completion whatever the card says)", " (a result that reached the main agent is complete)");

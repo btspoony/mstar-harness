@@ -126,6 +126,8 @@ describe("Qoder release package", () => {
       expect(qoderPrLoop).toContain("orche/references/channel.md");
       const qoderChannel = readFileSync(join(unpacked, "skills/orche/references/channel.md"), "utf8");
       expect(qoderChannel).toContain("Qoder has no mapped external cross-session channel");
+      expect(qoderChannel).toContain("An unshown state is unconfirmed, never inferred.");
+      expect(qoderChannel).toContain("never substitute another carrier");
       expect(qoderChannel).not.toMatch(/\b(?:herdr|hc|omp|dsh)\b/i);
       for (const entry of entries.filter((name) => name.startsWith("skills/") && name.endsWith(".md"))) {
         const body = readFileSync(join(unpacked, entry), "utf8");

@@ -62,10 +62,10 @@ An Assignment is **one document with two parts**: a `---`-fenced **YAML front ma
 ---
 # ---- identity and authorization ------------------------------------------
 execute_as: <role-id>
-# exactly one: forbidden, or allowed (<callees> — and what they may do)
+# required by the schema; leaf executors never dispatch — always forbidden under Layer 0
 delegation: forbidden
-# optional delegation facts (with delegation: allowed): delegation_reasons (list), delegation_reason,
-# delegation_isolated (true|false), delegation_unit (Assignment file basename) → references/project-manager.md § Delegation record contract
+# the delegation_* facts remain validated legacy record fields; leaf executors never dispatch or call Task/subagent
+# → references/project-manager.md § Delegation record contract
 # optional review selection (sdd; inline refuses these fields): review_risks (required for sdd; `none` allowed when assessed none),
 # review_handoffs (lists add a task review); omitted review_risks on sdd refuses `review-selection.risks.missing`
 # sdd | inline | N/A
