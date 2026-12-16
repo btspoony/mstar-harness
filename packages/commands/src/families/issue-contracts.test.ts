@@ -5,7 +5,6 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import * as nodeOs from "node:os";
 import path from "node:path";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
-import { registerProject } from "@mstar-harness/engine/collaboration";
 import { initializeStore, ISSUE_ACTION_NAMES } from "@mstar-harness/engine/kernel";
 import { executeCommand, getCommandDefinitions } from "../definitions.js";
 import type { CommandDefinition, CommandEffects, CommandEnvelope, InvocationContext } from "../types.js";
@@ -24,9 +23,9 @@ const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 const CONSUMED: Record<string, readonly string[]> = {
-  "issue.list": ["disposition", "harness", "kind", "limit", "offset", "project", "query", "severity"],
-  "issue.export": ["disposition", "harness", "id", "kind", "limit", "offset", "project", "query", "severity"],
-  "issue.show": ["harness", "id", "project"],
+  "issue.list": ["disposition", "harness", "kind", "limit", "offset", "query", "severity"],
+  "issue.export": ["disposition", "harness", "id", "kind", "limit", "offset", "query", "severity"],
+  "issue.show": ["harness", "id"],
   "issue.batch": ["actor", "file", "harness", "operationId"],
   "issue.add": ["actor", "file", "harness", "operationId", "payload"],
   "issue.occurrence": ["actor", "file", "harness", "id", "operationId", "payload"],
@@ -107,7 +106,7 @@ async function testContext(): Promise<InvocationContext> {
 
 function capture(overrides: Record<string, unknown> = {}) {
   return {
-    projectId: "proj-a", title: "Finding", kind: "bug", severity: "high", impact: "impact", acceptance: "acceptance",
+    title: "Finding", kind: "bug", severity: "high", impact: "impact", acceptance: "acceptance",
     sourceIdentity: "review/1", rootCauseKey: "root-1", acceptanceKey: "accept-1", occurrenceKey: "occ-1",
     sourceKind: "qc", location: "src/example.ts", observedBehavior: "fails", evidence: ["repro"], discoveredAt: "2026-09-26T10:00:00Z",
     ...overrides,
@@ -202,9 +201,6 @@ describe("issue per-verb input contracts", () => {
       || !("revision" in triagedData) || typeof triagedData.revision !== "number") throw new Error("issue.triage returned no revision");
     const triageRevision = triagedData.revision;
 
-    const harnessDir = context.controlRoot;
-    if (harnessDir === null) throw new Error("test context must provide a harness");
-    await registerProject({ harnessDir }, { projectId: "proj-b", title: "Project B", relativePath: "proj-b" }, { operationId: "contract-project-b" });
     const page = await executeCommand("issue.list", base, context);
     if (page.status !== "ok") throw new Error("expected issue page");
     const pageData = page.data;
@@ -213,14 +209,16 @@ describe("issue per-verb input contracts", () => {
     const storeRevision = pageData.storeRevision;
     const moved = await executeCommand("issue.move", {
       ...base, id: seed.issueId, actor: "project-manager", expect: triageRevision, expectStore: storeRevision,
-      payload: { projectId: "proj-b", reason: "belongs to b" },
+      toAuthority: "github.com/acme/never-created-authority",
+      payload: { reason: "cross-authority move" },
     }, context);
-    expect(moved).toMatchObject({ status: "ok", code: "issue.move.ok" });
+    expect(moved.status).not.toBe("usage");
+    expect(moved.code).not.toBe("command.invalid-input");
 
     const discard = await executeCommand("issue.move", {
       ...base, id: seed.issueId, actor: "project-manager", expect: triageRevision + 1, discard: true,
       toAuthority: "github.com/acme/never-created-authority",
-      payload: { projectId: "proj-b", reason: "abandon a staged move" },
+      payload: { reason: "abandon a staged move" },
     }, context);
     expect(discard.status).not.toBe("usage");
     expect(discard.code).not.toBe("command.invalid-input");

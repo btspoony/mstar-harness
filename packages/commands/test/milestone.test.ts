@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import * as nodeOs from "node:os";
 import { join } from "node:path";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
-import { registerProject } from "@mstar-harness/engine/collaboration";
 import { initializeStore, openCollaborationStore, withCollaborationWrite } from "@mstar-harness/engine/kernel";
 import { executeCommand } from "../src/index.js";
 import { getMilestoneCommandDefinitions } from "../src/families/milestone.js";
@@ -34,43 +33,39 @@ async function laneFixture(cwd: string, harness: string): Promise<void> {
 test("milestone commands use store revision CAS with replay", async () => {
  const cwd=join(root,"fixture"), harness=join(cwd,".mstar");
  mkdirSync(cwd,{recursive:true}); await laneFixture(cwd,harness);
- await registerProject({harnessDir:harness},{projectId:"proj",title:"Project",relativePath:"proj"},{operationId:"project"});
  const call=(id:string,input:unknown)=>executeCommand(id,input,invocation(cwd));
- const base={project:"proj",name:"First",ordinal:0,expectStore:1,operation:"add-1"};
+ const base={name:"First",ordinal:0,expectStore:0,operation:"add-1"};
  const added=await call("milestone.add",base); expect(added.status,JSON.stringify(added)).toBe("ok");
- const receipt=added.data as {milestoneId:string;storeRevision:number}; expect(receipt.storeRevision).toBe(2);
+ const receipt=added.data as {milestoneId:string;storeRevision:number}; expect(receipt.storeRevision).toBe(1);
  const replay=await call("milestone.add",base); expect(replay.data).toEqual(added.data);
  const stale=await call("milestone.add",{...base,name:"Second",operation:"add-2"}); expect(stale.status).toBe("refused"); expect(stale.code).toBe("milestone.revision-conflict");
- const list=await call("milestone.list",{project:"proj"}); expect(list.status).toBe("ok"); expect((list.data as {data:{milestones:Array<{name:string}>}}).data.milestones.map(row=>row.name)).toEqual(["First"]);
- const bad=await call("milestone.update",{project:"proj",id:receipt.milestoneId,expectStore:2,operation:"bad"}); expect(bad.exitCode).toBe(2);
+ const list=await call("milestone.list",{}); expect(list.status).toBe("ok"); expect((list.data as {data:{milestones:Array<{name:string}>}}).data.milestones.map(row=>row.name)).toEqual(["First"]);
+ const bad=await call("milestone.update",{id:receipt.milestoneId,expectStore:1,operation:"bad"}); expect(bad.exitCode).toBe(2);
+ for (const definition of getMilestoneCommandDefinitions()) {
+  expect(definition.cli.options.map((option)=>option.key)).not.toContain("project");
+  expect(definition.input.safeParse({project:"proj",name:"X",ordinal:0}).success).toBe(false);
+ }
 });
 test("name-only update leaves effortSessions optional and false clearEffortSessions does not select a patch", async () => {
  const cwd = join(root, "update-patch");
  const harness = join(cwd, ".mstar");
  mkdirSync(cwd, { recursive: true });
  await laneFixture(cwd, harness);
- await registerProject(
-  { harnessDir: harness },
-  { projectId: "proj-update", title: "Project", relativePath: "proj" },
-  { operationId: "project-update" },
- );
  const added = await executeCommand("milestone.add", {
-  project: "proj-update", name: "Before", ordinal: 0, expectStore: 1, operation: "add-update",
+  name: "Before", ordinal: 0, expectStore: 0, operation: "add-update",
  }, invocation(cwd));
  expect(added.status).toBe("ok");
  if (added.status !== "ok") return;
  const receipt = added.data as { milestoneId: string; storeRevision: number };
  const renamed = await executeCommand("milestone.update", {
-  project: "proj-update", id: receipt.milestoneId, name: "After", expectStore: receipt.storeRevision, operation: "name-only",
+  id: receipt.milestoneId, name: "After", expectStore: receipt.storeRevision, operation: "name-only",
  }, invocation(cwd));
  expect(renamed.status).toBe("ok");
  const noPatch = await executeCommand("milestone.update", {
-  project: "proj-update", id: receipt.milestoneId, clearEffortSessions: false, expectStore: receipt.storeRevision + 1, operation: "false-clear",
+  id: receipt.milestoneId, clearEffortSessions: false, expectStore: receipt.storeRevision + 1, operation: "false-clear",
  }, invocation(cwd));
  expect(noPatch.status).toBe("usage");
- const current = await executeCommand("milestone.list", {
-  project: "proj-update",
- }, invocation(cwd));
+ const current = await executeCommand("milestone.list", {}, invocation(cwd));
  expect(current.status).toBe("ok");
  if (current.status === "ok") {
   expect(current.data).toMatchObject({
@@ -81,19 +76,14 @@ test("name-only update leaves effortSessions optional and false clearEffortSessi
 test("shared admission distinguishes zero, false, and true selectors at real milestone consumers", async () => {
  const cwd=join(root,"shared-admission"), harness=join(cwd,".mstar"); mkdirSync(cwd,{recursive:true});
  await laneFixture(cwd,harness);
- await registerProject(
-  {harnessDir:harness},
-  {projectId:"proj-admission",title:"Project",relativePath:"proj"},
-  {operationId:"project-admission"},
- );
  const added=await executeCommand("milestone.add",{
-  project:"proj-admission",name:"Admission",ordinal:0,expectStore:1,operation:"add-admission",harness,
+  name:"Admission",ordinal:0,expectStore:0,operation:"add-admission",harness,
  },invocation(cwd));
  expect(added.status).toBe("ok");
  if (added.status!=="ok") return;
  const {milestoneId,storeRevision}=added.data as {milestoneId:string;storeRevision:number};
  const update=(overrides:Record<string,unknown>)=>executeCommand("milestone.update",{
-  project:"proj-admission",id:milestoneId,expectStore:storeRevision,operation:"update-admission",harness,...overrides,
+  id:milestoneId,expectStore:storeRevision,operation:"update-admission",harness,...overrides,
  },invocation(cwd));
  const noPatch=await update({clearEffortSessions:false});
  expect(noPatch.details?.diagnostics).toContainEqual(expect.objectContaining({
@@ -116,7 +106,7 @@ const usageDiagnostics=(envelope:{status:string;details?:Record<string,unknown>}
  return diagnostics as Array<Record<string,unknown>>;
 };
 const assignment=(clear:boolean)=>executeCommand("milestone.assign",{
- project:"proj-admission",issue:"I-999999",clear,reason:"test",expectIssue:0,expectStore:storeRevision,
+ issue:"I-999999",clear,reason:"test",expectIssue:0,expectStore:storeRevision,
  operation:`assign-${clear}`,actor:"project-manager",harness,
 },invocation(cwd));
 // `clear=false` selects neither alternative: the selector admission refuses
@@ -139,16 +129,15 @@ test("milestone assignment authorizes by the actor seat and the revision CAS wit
  expect(definition.requirements.filter((row)=>row.name==="sessionRef")).toEqual([]);
  const cwd=join(root,"active-assignment"), harness=join(cwd,".mstar"); mkdirSync(cwd,{recursive:true});
  await laneFixture(cwd,harness);
- await registerProject({harnessDir:harness},{projectId:"proj-active",title:"Project",relativePath:"proj-active"},{operationId:"project-active"});
  await withCollaborationWrite({harnessDir:harness},(handle)=>{
-  handle.db.prepare("insert into issues(id,project_id,title,kind,severity,impact,acceptance,created_at,updated_at,identity_key,issue_ref) values('I-000506','proj-active','Smoke issue','bug','high','impact','acceptance','now','now','I-000506','mstar:issue:00000000-0000-4000-8000-000000000506')").run();
+  handle.db.prepare("insert into issues(id,title,kind,severity,impact,acceptance,created_at,updated_at,identity_key,issue_ref) values('I-000506','Smoke issue','bug','high','impact','acceptance','now','now','I-000506','mstar:issue:00000000-0000-4000-8000-000000000506')").run();
  });
- const added=await executeCommand("milestone.add",{project:"proj-active",name:"Active milestone",ordinal:0,expectStore:1,operation:"add-active",harness},invocation(cwd));
+ const added=await executeCommand("milestone.add",{name:"Active milestone",ordinal:0,expectStore:0,operation:"add-active",harness},invocation(cwd));
  expect(added.status,JSON.stringify(added)).toBe("ok");
  if(added.status!=="ok") return;
  const milestone=added.data as {milestoneId:string;storeRevision:number};
  // One frozen request: the replay below must re-present the revisions the first attempt was judged against.
- const request={project:"proj-active",issue:"I-000506",id:milestone.milestoneId,reason:"I-000506 acceptance",expectIssue:1,expectStore:milestone.storeRevision,operation:"assign-active",actor:"project-manager",harness};
+ const request={issue:"I-000506",id:milestone.milestoneId,reason:"I-000506 acceptance",expectIssue:1,expectStore:milestone.storeRevision,operation:"assign-active",actor:"project-manager",harness};
  const assign=(overrides:Record<string,unknown>)=>executeCommand("milestone.assign",{...request,...overrides},invocation(cwd));
  const wrongActor=await assign({operation:"assign-wrong-actor",actor:"fullstack-dev"});
  expect(wrongActor).toMatchObject({status:"refused",code:"issue.scope-refused",exitCode:1});
@@ -166,15 +155,13 @@ test("milestone assignment authorizes by the actor seat and the revision CAS wit
  }finally{ lane.close(); }
  expect(await assign({})).toEqual(first);
 });
-test("collaboration command evidence: milestone list carries its project's lane observation", async () => {
+test("collaboration command evidence: milestone list carries the repository lane observation", async () => {
  const cwd=join(root,"evidence"), harness=join(cwd,".mstar");
  mkdirSync(cwd,{recursive:true}); await laneFixture(cwd,harness);
- await registerProject({harnessDir:harness},{projectId:"proj-evidence",title:"Project",relativePath:"proj-evidence"},{operationId:"project-evidence"});
- const listed=await executeCommand("milestone.list",{project:"proj-evidence",harness},invocation(cwd));
+ const listed=await executeCommand("milestone.list",{harness},invocation(cwd));
  expect(listed.status).toBe("ok");
  if(listed.status!=="ok") return;
- const read=listed.data as { milestones: unknown[]; collaboration: { scope:{kind:string;key:string};completeness:string;asOf:string } };
- expect(read.collaboration).toMatchObject({ scope:{kind:"milestone",key:"proj-evidence"}, completeness:"complete" });
+ const read=listed.data as { data: { milestones: unknown[] }; collaboration: { scope:{kind:string;key:string};completeness:string;asOf:string } };
+ expect(read.collaboration).toMatchObject({ scope:{kind:"milestone",key:"milestones:repository"}, completeness:"complete" });
  expect(Number.isNaN(Date.parse(read.collaboration.asOf))).toBe(false);
 });
-

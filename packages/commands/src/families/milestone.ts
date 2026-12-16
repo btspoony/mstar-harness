@@ -8,12 +8,12 @@ import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
-const schema = z.object({ project: z.string().optional(), id: z.string().optional(), name: z.string().optional(), ordinal: z.number().int().nonnegative().optional(), effortSessions: z.number().int().min(1).optional(), clearEffortSessions: z.boolean().optional(), status: z.enum(["planned", "active", "delivered", "dropped"]).optional(), issue: z.string().optional(), reason: z.string().optional(), expectIssue: z.number().int().nonnegative().optional(), expectStore: z.number().int().nonnegative().optional(), operation: z.string().optional(), actor: z.string().optional(), harness: z.string().optional(), clear: z.boolean().optional() });
+const schema = z.object({ id: z.string().optional(), name: z.string().optional(), ordinal: z.number().int().nonnegative().optional(), effortSessions: z.number().int().min(1).optional(), clearEffortSessions: z.boolean().optional(), status: z.enum(["planned", "active", "delivered", "dropped"]).optional(), issue: z.string().optional(), reason: z.string().optional(), expectIssue: z.number().int().nonnegative().optional(), expectStore: z.number().int().nonnegative().optional(), operation: z.string().optional(), actor: z.string().optional(), harness: z.string().optional(), clear: z.boolean().optional() });
 type Input = z.infer<typeof schema>;
 const verbs = ["add", "update", "assign", "list", "status"] as const;
-const flags: Record<keyof Input, string> = { project:"--project <id>",id:"--id <id>",name:"--name <name>",ordinal:"--ordinal <n>",effortSessions:"--effort-sessions <n>",clearEffortSessions:"--clear-effort-sessions",status:"--status <status>",issue:"--issue <id>",reason:"--reason <text>",expectIssue:"--expect-issue <n>",expectStore:"--expect-store <n>",operation:"--operation <id>",actor:"--actor <role>",harness:"--harness <root>",clear:"--clear" };
-const options: Record<(typeof verbs)[number], (keyof Input)[]> = { add:["project","name","ordinal","effortSessions","expectStore","operation","harness"], update:["project","id","name","ordinal","effortSessions","clearEffortSessions","status","expectStore","operation","harness"], assign:["project","issue","id","clear","reason","expectIssue","expectStore","operation","actor","harness"], list:["project","harness"], status:["project","id","harness"] };
-const required: Record<(typeof verbs)[number], (keyof Input)[]> = { add:["project","name","ordinal","expectStore","operation"], update:["project","id","expectStore","operation"], assign:["project","issue","reason","expectIssue","expectStore","operation","actor"], list:["project"], status:["project","id"] };
+const flags: Record<keyof Input, string> = { id:"--id <id>",name:"--name <name>",ordinal:"--ordinal <n>",effortSessions:"--effort-sessions <n>",clearEffortSessions:"--clear-effort-sessions",status:"--status <status>",issue:"--issue <id>",reason:"--reason <text>",expectIssue:"--expect-issue <n>",expectStore:"--expect-store <n>",operation:"--operation <id>",actor:"--actor <role>",harness:"--harness <root>",clear:"--clear" };
+const options: Record<(typeof verbs)[number], (keyof Input)[]> = { add:["name","ordinal","effortSessions","expectStore","operation","harness"], update:["id","name","ordinal","effortSessions","clearEffortSessions","status","expectStore","operation","harness"], assign:["issue","id","clear","reason","expectIssue","expectStore","operation","actor","harness"], list:["harness"], status:["id","harness"] };
+const required: Record<(typeof verbs)[number], (keyof Input)[]> = { add:["name","ordinal","expectStore","operation"], update:["id","expectStore","operation"], assign:["issue","reason","expectIssue","expectStore","operation","actor"], list:[], status:["id"] };
 class UsageError extends Error {}
 function requireValue(value: string | undefined, flag: string): string { if (value === undefined || !value.trim()) throw new UsageError(`${flag} is required`); return value.trim(); }
 function context(input: Input, invocation: InvocationContext): StoreContext { const root = resolveProcessHarnessDir(invocation.cwd, input.harness); return { harnessDir: root ?? input.harness ?? invocation.controlRoot ?? invocation.cwd }; }
@@ -23,12 +23,12 @@ export function failure(id: string, error: unknown): CommandEnvelope<never> {
   const { code, details, recovery } = engineErrorFacts(error);
   const invalidInputRecovery = "Pass --effort-sessions <n>, a count of standard sessions of at least 1, or --clear-effort-sessions to mark the milestone unestimated.";
   const fallbackRecovery = id === "milestone.add"
-    ? "Set a unique milestone name and project ordinal. Run mstar milestone add --project project-id --name milestone-name --ordinal 1 --expect-store 0 --operation retry-id."
+    ? "Set a unique milestone name and repository ordinal. Run mstar milestone add --name milestone-name --ordinal 1 --expect-store 0 --operation retry-id."
     : id === "milestone.update"
-      ? "Read the current milestone and store revision, then retain only the intended patch. Run mstar milestone update --project project-id --id milestone-id --expect-store 0 --operation retry-id."
+      ? "Read the current milestone and store revision, then retain only the intended patch. Run mstar milestone update --id milestone-id --expect-store 0 --operation retry-id."
       : id === "milestone.assign"
-      ? "Verify the issue and milestone ids and the issue/store revisions the request was planned against, then retry as the project-manager seat. Run mstar milestone assign --project project-id --issue issue-id --id milestone-id --reason reason --expect-issue 0 --expect-store 0 --operation retry-id --actor project-manager, or pass --clear instead of --id to unassign."
-        : "Select the existing milestone project and retry the requested read.";
+      ? "Verify the issue and milestone ids and the issue/store revisions the request was planned against, then retry as the project-manager seat. Run mstar milestone assign --issue issue-id --id milestone-id --reason reason --expect-issue 0 --expect-store 0 --operation retry-id --actor project-manager, or pass --clear instead of --id to unassign."
+        : "List the repository milestones with mstar milestone list, then retry the requested read.";
   if (error instanceof UsageError) return refusalEnvelope({ command: id, status: "usage", code: "usage", exitCode: 2, message, details: { operation: id }, recovery: fallbackRecovery });
   if (code === undefined) {
     return {
@@ -42,29 +42,29 @@ export function failure(id: string, error: unknown): CommandEnvelope<never> {
 }
 async function run(id: string, input: Input, invocation: InvocationContext): Promise<CommandEnvelope> {
  try {
-  const verb = id.slice("milestone.".length) as typeof verbs[number]; const projectId = requireValue(input.project,"--project"); const store = context(input,invocation);
-  if (verb === "list" || verb === "status") return envelope(id,await withStoreRead(store,queryMilestones(projectId,verb === "status" ? requireValue(input.id,"--id") : undefined)));
+  const verb = id.slice("milestone.".length) as typeof verbs[number]; const store = context(input,invocation);
+  if (verb === "list" || verb === "status") return envelope(id,await withStoreRead(store,queryMilestones(verb === "status" ? requireValue(input.id,"--id") : undefined)));
   if (input.expectStore === undefined) throw new UsageError("--expect-store is required");
   const operationId = requireValue(input.operation,"--operation");
-  if (verb === "add") { if (input.name === undefined || input.ordinal === undefined) throw new UsageError("--name and --ordinal are required"); return envelope(id,await addMilestone(store,{projectId,name:input.name,ordinal:input.ordinal,effortSessions:input.effortSessions ?? null},{operationId,expectedStoreRevision:input.expectStore})); }
+  if (verb === "add") { if (input.name === undefined || input.ordinal === undefined) throw new UsageError("--name and --ordinal are required"); return envelope(id,await addMilestone(store,{name:input.name,ordinal:input.ordinal,effortSessions:input.effortSessions ?? null},{operationId,expectedStoreRevision:input.expectStore})); }
   if (verb === "update") {
    if (input.effortSessions !== undefined && input.clearEffortSessions) throw new UsageError("--effort-sessions and --clear-effort-sessions are exclusive");
    const patch: MilestonePatch = { ...(input.name === undefined ? {} : {name:input.name}), ...(input.ordinal === undefined ? {} : {ordinal:input.ordinal}), ...(input.status === undefined ? {} : {status:input.status}), ...(input.effortSessions === undefined && !input.clearEffortSessions ? {} : {effortSessions:input.clearEffortSessions ? null : input.effortSessions!}) };
    if (!Object.keys(patch).length) throw new UsageError("update requires at least one patch field");
-   return envelope(id,await updateMilestone(store,projectId,requireValue(input.id,"--id"),patch,{operationId,expectedStoreRevision:input.expectStore}));
+   return envelope(id,await updateMilestone(store,requireValue(input.id,"--id"),patch,{operationId,expectedStoreRevision:input.expectStore}));
   }
   if ((input.id !== undefined) === (input.clear === true)) throw new UsageError("exactly one of --id or --clear is required");
   if (input.expectIssue === undefined) throw new UsageError("--expect-issue is required");
   const mutation: MutationContext & {expectedStoreRevision:number} = {operationId,actor:requireValue(input.actor,"--actor"),expectedRevision:input.expectIssue,expectedStoreRevision:input.expectStore};
-  return envelope(id,await assignIssueMilestone(store,requireValue(input.issue,"--issue"),{projectId,milestoneId:input.clear ? null : requireValue(input.id,"--id"),reason:requireValue(input.reason,"--reason")},mutation));
+  return envelope(id,await assignIssueMilestone(store,requireValue(input.issue,"--issue"),{milestoneId:input.clear ? null : requireValue(input.id,"--id"),reason:requireValue(input.reason,"--reason")},mutation));
  } catch(error) { return failure(id, error); }
 }
 export function getMilestoneCommandDefinitions(): readonly CommandDefinition[] {
   const descriptions: Record<(typeof verbs)[number], string> = {
-    add: "Add a milestone record to the project store; its name, effort sessions and ordinal are authoritative.",
+    add: "Add a milestone record to the repository store; its name, effort sessions and ordinal are authoritative.",
     update: "Update stored milestone fields using the observed store revision.",
     assign: "Assign or unassign an issue from a stored milestone with expected issue revision and a reason.",
-    list: "List the project's stored milestones and linked-issue rollups.",
+    list: "List the repository's stored milestones and linked-issue rollups.",
     status: "Show one milestone and linked issue rollup.",
   };
   return verbs.map((verb) => {
@@ -102,7 +102,7 @@ export function getMilestoneCommandDefinitions(): readonly CommandDefinition[] {
           })),
         ],
       },
-      input: schema.pick(Object.fromEntries(opts.map((key) => [key, true])) as never),
+      input: schema.pick(Object.fromEntries(opts.map((key) => [key, true])) as never).strict(),
       output: commandEnvelopeSchema,
       effects: verb === "list" || verb === "status" ? ["read"] : ["write"],
       description: descriptions[verb],

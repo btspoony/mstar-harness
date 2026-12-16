@@ -15,7 +15,6 @@ import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 
 const inputSchema = z.object({
   id: z.string().optional(),
-  project: z.string().optional(),
   disposition: z.enum(ISSUE_DISPOSITIONS).optional(),
   kind: z.enum(["bug", "risk", "improvement", "request", "decision", "review-obligation"]).optional(),
   severity: z.enum(["critical", "high", "medium", "low", "nit"]).optional(),
@@ -52,9 +51,9 @@ type IssueInputField = keyof typeof inputSchema.shape;
 
 // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md §1 — each issue action publishes only the fields it consumes; CLI options, schema keys, MCP accepted fields and admission all derive from the per-verb schema picked below.
 const consumedFields: Record<IssueAction | "batch", readonly IssueInputField[]> = {
-  list: ["project", "disposition", "kind", "severity", "query", "limit", "offset", "harness"],
-  export: ["project", "disposition", "kind", "severity", "query", "limit", "offset", "id", "harness"],
-  show: ["id", "project", "harness"],
+  list: ["disposition", "kind", "severity", "query", "limit", "offset", "harness"],
+  export: ["disposition", "kind", "severity", "query", "limit", "offset", "id", "harness"],
+  show: ["id", "harness"],
   batch: ["file", "actor", "operationId", "harness"],
   add: ["actor", "operationId", "payload", "file", "harness"],
   occurrence: ["id", "actor", "operationId", "payload", "file", "harness"],
@@ -180,7 +179,6 @@ function mutation(input: IssueInput): MutationContext {
 }
 function issueFilter(input: IssueInput): IssueFilter {
   return {
-    ...(input.project !== undefined ? { projectId: input.project } : {}),
     ...(input.disposition !== undefined ? { disposition: input.disposition } : {}),
     ...(input.kind !== undefined ? { kind: input.kind } : {}),
     ...(input.severity !== undefined ? { severity: input.severity } : {}),
@@ -255,8 +253,8 @@ function publishMoveDocument(
 
 function unsupportedMove(flag: string, route: string): Error & { code: string; paths: string[]; details: Record<string, unknown> } {
   const recovery =
-    `${flag} needs the staged cross-authority route: ${route}. A project reassignment inside one authority takes ` +
-    `--payload '{"projectId":"<target>","reason":"<text>"}' with --expect and --expect-store, and no authority flag.`;
+    `${flag} needs the staged cross-authority route: ${route}. Intra-repository project moves are removed; ` +
+    `retry with --to-authority <repo-key> and --payload '{"reason":"<text>"}'.`;
   const error = new Error(recovery) as Error & { code: string; paths: string[]; details: Record<string, unknown> };
   error.code = "issue.scope-refused";
   error.paths = [flag.replace(/^--/, "")];
@@ -290,7 +288,7 @@ async function execute(id: string, input: IssueInput, invocation: InvocationCont
       });
       return ok(id, { ...receipt, operationId: write.operationId });
     }
-    if (id === "issue.show") return ok(id, await showIssue(context, requiredId(input), input.project));
+    if (id === "issue.show") return ok(id, await showIssue(context, requiredId(input)));
     const runMutation = async (action: (write: MutationContext) => Promise<unknown>): Promise<CommandEnvelope<unknown>> => {
       const write = mutation(input);
       const receipt = await action(write);
@@ -323,7 +321,14 @@ async function execute(id: string, input: IssueInput, invocation: InvocationCont
         throw error;
       }
       const addressed = requiredId(input);
-      const payload = validatePayload(input, "IssueMove", "move") as IssueMove;
+      const rawMovePayload = payload(input) as Record<string, unknown>;
+      if (Object.hasOwn(rawMovePayload, "projectId")) {
+        const error = new Error("invalid payload: payload.projectId") as Error & { code: string; paths: string[] };
+        error.code = "issue.invalid-payload";
+        error.paths = ["payload.projectId"];
+        throw error;
+      }
+      const movePayload = validatePayload(input, "IssueMove", "move") as IssueMove;
       const toAuthority = input.toAuthority?.trim();
       if (toAuthority === "") throw unsupportedMove("--to-authority", `mstar issue move --id ${addressed} --to-authority <repo-key>`);
       if (input.discard === true) {
@@ -357,14 +362,13 @@ async function execute(id: string, input: IssueInput, invocation: InvocationCont
           actor: write.actor,
           sourceIssueId: addressed,
           destinationAuthority: toAuthority,
-          destinationProject: payload.projectId,
-          reason: payload.reason,
+          reason: movePayload.reason,
           ...(input.expect !== undefined ? { expectedRevision: input.expect } : {}),
         });
         return ok(id, { ...receipt, operationId: write.operationId });
       }
       if (expectStore === undefined) {
-        const error = new Error("expectStore is required for a project move") as Error & { code: string; paths: string[] };
+        const error = new Error("expectStore is required for a cross-authority move") as Error & { code: string; paths: string[] };
         error.code = "issue.invalid-payload";
         error.paths = ["expectStore"];
         throw error;
@@ -376,7 +380,17 @@ async function execute(id: string, input: IssueInput, invocation: InvocationCont
         if (input.out !== undefined) {
           throw unsupportedMove("--out", `mstar issue move --id ${addressed} --to-authority <repo-key> --out <path>`);
         }
-        return await runMutation((write) => moveIssue(context, addressed, payload, { ...write, expectedStoreRevision: expectStore }));
+        const error = new Error(
+          "issue move requires --to-authority <repo-key>; intra-repository project moves are removed. Nothing was changed.",
+        ) as Error & { code: string; paths: string[]; details: Record<string, unknown> };
+        error.code = "issue.scope-refused";
+        error.paths = ["toAuthority"];
+        error.details = {
+          recovery:
+            `Run \`mstar issue move --id ${addressed} --to-authority <repo-key> --payload '{"reason":"<text>"}' ` +
+            `--expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor project-manager\`.`,
+        };
+        throw error;
       }
       if (input.input !== undefined || input.out !== undefined) {
         const write = mutation(input);
@@ -387,8 +401,7 @@ async function execute(id: string, input: IssueInput, invocation: InvocationCont
           actor: write.actor,
           sourceIssueId: addressed,
           destinationAuthority: toAuthority,
-          destinationProject: payload.projectId,
-          reason: payload.reason,
+          reason: movePayload.reason,
           ...(input.expect !== undefined ? { expectedRevision: input.expect } : {}),
           expectedStoreRevision: expectStore,
         }, handoff);
@@ -402,7 +415,7 @@ async function execute(id: string, input: IssueInput, invocation: InvocationCont
           operationId: write.operationId,
         });
       }
-      return await runMutation((write) => moveIssue(context, addressed, { ...payload, toAuthority }, { ...write, expectedStoreRevision: expectStore }));
+      return await runMutation((write) => moveIssue(context, addressed, { ...movePayload, toAuthority }, { ...write, expectedStoreRevision: expectStore }));
     }
     const defaultDisposition = terminalDisposition[id.slice("issue.".length)];
     if (defaultDisposition !== undefined) {
@@ -469,7 +482,7 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
   const fields = consumedFields[verb as IssueAction | "batch"];
   if (fields === undefined) throw new Error(`unsupported issue command ${id}`);
   const optionFlags: Record<string, string> = {
-    id: "--id <id>", project: "--project <id>", disposition: "--disposition <disposition>", kind: "--kind <kind>",
+    id: "--id <id>", disposition: "--disposition <disposition>", kind: "--kind <kind>",
     severity: "--severity <severity>", query: "--query <text>", limit: "--limit <n>", offset: "--offset <n>",
     harness: "--harness <path>", file: isBatch ? "--file <path|->" : "--file <path>", operationId: "--operation-id <id>", actor: "--actor <role>",
     expect: "--expect <n>", expectStore: "--expect-store <n>", payload: "--payload <json>",
@@ -514,7 +527,7 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
       ? { help: "Exact current store revision of the lane this run stages in: `storeRevision` from `mstar issue list` there. Compared by the run that stages a move (its own lane's revision); a --input run continues the recorded operation. Not an input of `--discard`." }
       : {}),
     ...(verb === "move" && key === "toAuthority"
-      ? { help: "Destination authority `repoKey` (`host/owner/repo`) of a staged cross-authority move; `--payload.projectId` names the destination project." }
+      ? { help: "Destination authority `repoKey` (`host/owner/repo`) of a staged cross-authority move." }
       : {}),
     ...(verb === "move" && key === "discard"
       ? { help: "Abandon a staged cross-authority move before its destination admission: the source record is untouched. A one-checkout move releases both lanes in one run; a two-checkout exchange releases the half this checkout holds, so each side runs it once." }

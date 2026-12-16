@@ -32,7 +32,7 @@ describe("issue family navigation", () => {
   test("issue.list refusal on an uninitialized store carries navigation", async () => {
     const root = mkdtempSync(join(tmpdir(), "nav-issue-"));
     roots.push(root);
-    const result = await executeCommand("issue.list", { project: "p1", harness: root }, context(root));
+    const result = await executeCommand("issue.list", { harness: root }, context(root));
     expect(["ok", "refused"]).toContain(result.status);
     assertClassifiedEnvelope(result);
   });

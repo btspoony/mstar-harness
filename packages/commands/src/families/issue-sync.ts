@@ -5,8 +5,9 @@ import { refusalEnvelope } from "../envelope.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { acquireRun, adoptItem, assertReleaseTargets, externalIdOf, identityConflict, ingestRecords, isOlderInstant, PUSH_DIRECTION, planPushItem, readItem, readRepoIdentity, readRun, reconcileWith, recordResults, releaseRun, selectPushCandidates, SyncError, withSyncWrite } from "@mstar-harness/engine/issue";
 import type { IngestReport, PlanOutcome, PushContext, PushPlan, PushResult, RunLease } from "@mstar-harness/engine/issue";
-import { classifyUnexpectedCommandError, openCollaborationStore, readRepoLinearBinding, resolveProcessHarnessDir, resolveRepoRoot } from "@mstar-harness/engine/kernel";
-import type { CollaborationAuthority, LinearBinding, StoreDb, ProjectBinding } from "@mstar-harness/engine/kernel";
+import { readRepositoryBinding } from "@mstar-harness/engine/collaboration";
+import { classifyUnexpectedCommandError, REPOSITORY_BINDING_ID, readRepoLinearBinding, resolveProcessHarnessDir, resolveRepoRoot } from "@mstar-harness/engine/kernel";
+import type { CollaborationAuthority, LinearBinding, RepositoryBinding, StoreDb } from "@mstar-harness/engine/kernel";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, CommandRequirement, InvocationContext } from "../types.js";
@@ -17,11 +18,9 @@ import type { CommandDefinition, CommandEnvelope, CommandRequirement, Invocation
  * why: one schema per verb keeps the CLI syntax and the admitted input from drifting apart.
  */
 const pendingSchema = z.object({
-  project: z.string().optional(),
   harness: z.string().optional(),
-});
+}).strict();
 const applySchema = z.object({
-  project: z.string().optional(),
   results: z.string().optional(),
   adopt: z.array(z.string()).optional(),
   forceAdopt: z.array(z.string()).optional(),
@@ -29,12 +28,11 @@ const applySchema = z.object({
   takeRun: z.boolean().optional(),
   run: z.string().optional(),
   harness: z.string().optional(),
-});
+}).strict();
 const ingestSchema = z.object({
-  project: z.string().optional(),
   records: z.string().optional(),
   harness: z.string().optional(),
-});
+}).strict();
 const schemas = { pending: pendingSchema, apply: applySchema, ingest: ingestSchema } as const;
 type Input = z.infer<typeof applySchema> & z.infer<typeof ingestSchema> & z.infer<typeof pendingSchema>;
 
@@ -42,7 +40,6 @@ const verbs = ["pending", "apply", "ingest"] as const;
 type Verb = (typeof verbs)[number];
 
 const flags: Record<keyof Input, string> = {
-  project: "--project <id>",
   harness: "--harness <root>",
   results: "--results <file|->",
   records: "--records <file|->",
@@ -54,14 +51,14 @@ const flags: Record<keyof Input, string> = {
 };
 
 const options: Record<Verb, (keyof Input)[]> = {
-  pending: ["project", "harness"],
-  apply: ["project", "results", "adopt", "forceAdopt", "release", "takeRun", "run", "harness"],
-  ingest: ["project", "records", "harness"],
+  pending: ["harness"],
+  apply: ["results", "adopt", "forceAdopt", "release", "takeRun", "run", "harness"],
+  ingest: ["records", "harness"],
 };
 const required: Record<Verb, (keyof Input)[]> = {
-  pending: ["project"],
-  apply: ["project", "results"],
-  ingest: ["project", "records"],
+  pending: [],
+  apply: ["results"],
+  ingest: ["records"],
 };
 
 /**
@@ -97,9 +94,9 @@ function refused(code: string, message: string, recovery?: string, details?: Rec
  */
 const RECOVERY: Record<string, string> = {
   "linear.provider-disabled":
-    "The Linear mirror is not enabled for this repository. Set enabled=true in the .mstarc [linear] block (with workspace and team), then re-run `mstar issue-sync pending --project <project-id>`.",
+    "The Linear mirror is not enabled for this repository. Set enabled=true in the .mstarc [linear] block (with workspace and team), then re-run `mstar issue-sync pending`.",
   "linear.binding-absent":
-    "This store project mirrors no Linear project yet. Bind one first: `mstar project bind --project <project-id> --provider linear --remote-project <name-or-id> --operation <id>`, or declare the [linear] block in the repository's .mstarc, then re-run.",
+    "This repository mirrors no Linear project yet. Bind one first: `mstar store collaboration bind --provider linear --remote-project <name-or-id> --operation <id>`, or declare the [linear] block in the repository's .mstarc, then re-run.",
   "linear.binding-invalid":
     "A [linear] value in .mstarc cannot be read. Read the cause, fix that key in .mstarc, and re-run. Nothing was written.",
   "linear.binding-incomplete":
@@ -111,9 +108,9 @@ const RECOVERY: Record<string, string> = {
   "linear.author-unresolved":
     "The correlation marker needs this checkout's git author. Set it with `git config user.name \"Your Name\"` and `git config user.email \"you@example.com\"`, then re-run. Nothing was written.",
   "sync.run-held":
-    "Another issue-sync run holds this binding; its start time, pid and host are in the message. Wait for that agent to run `mstar issue-sync apply --project <project-id> --results <file|->`, which ends the run. If you confirmed that holder is dead, take the run over with `mstar issue-sync apply --project <project-id> --results <file|-> --take-run` (send `[]` when you have no results to record).",
+    "Another issue-sync run holds this binding; its start time, pid and host are in the message. Wait for that agent to run `mstar issue-sync apply --results <file|->`, which ends the run. If you confirmed that holder is dead, take the run over with `mstar issue-sync apply --results <file|-> --take-run` (send `[]` when you have no results to record).",
   "sync.run-taken":
-    "This run was taken over while it was working, so it wrote nothing further and stopped. Its earlier writes stand, and a create it had already sent may still land: re-run `mstar issue-sync ingest --project <project-id> --records <file|->` with a listing that shows the current remote issues, so an unconfirmed create is associated by its marker before anything creates again.",
+    "This run was taken over while it was working, so it wrote nothing further and stopped. Its earlier writes stand, and a create it had already sent may still land: re-run `mstar issue-sync ingest --records <file|->` with a listing that shows the current remote issues, so an unconfirmed create is associated by its marker before anything creates again.",
   "sync.identity-conflict":
     "This item already points at a remote issue and `--adopt` named a different one. Replacing an established identity is not an ordinary edit: re-run with `--force-adopt <localId>` beside that `--adopt <localId>=<issueUrl>` entry only if the new reference is the right one. Nothing was written.",
   "sync.operator-conflict":
@@ -121,15 +118,15 @@ const RECOVERY: Record<string, string> = {
   "sync.illegal-transition":
     "Read the cause, which names the row it refused. `--release` clears only a pending create with no remote id: when the ledger already records a remote issue for that item (an `ingest` associated it), its recovery is `--adopt <localId>=<issueUrl|externalId>` or a normal `pending`/`apply` update. Nothing was written.",
   "sync.not-found":
-    "This local id has no push ledger row, so this run never planned it. Run `mstar issue-sync pending --project <project-id>` first and apply the results that run produced.",
+    "This local id has no push ledger row, so this run never planned it. Run `mstar issue-sync pending` first and apply the results that run produced.",
   "sync.local-issue-missing":
-    "This local id is not an issue in this store. Capture it first, then re-run `mstar issue-sync pending --project <project-id>`.",
+    "This local id is not an issue in this store. Capture it first, then re-run `mstar issue-sync pending`.",
   "linear.write-refused":
-    "The remote refused this item; the cause is the tool's own words. Nothing was recorded as applied, so the item stays retryable: address the cause in Linear (a missing label, state or permission) and re-run `mstar issue-sync pending --project <project-id>`.",
+    "The remote refused this item; the cause is the tool's own words. Nothing was recorded as applied, so the item stays retryable: address the cause in Linear (a missing label, state or permission) and re-run `mstar issue-sync pending`.",
   "collaboration.mode-unavailable":
     "This verb delivers to Linear, and the repository holds local authority only. Set mode=mirror in the repository's .mstarc [collaboration] block, initialize/activate that collaboration store through the reviewed cutover, then re-run. Nothing was written.",
   "collaboration.stale-binding":
-    "The project binding or the repository's .mstarc changed after this command read it, or the run it names was opened under a different binding. Nothing was written. Re-run the same issue-sync verb: `pending` opens a run under the binding in force. A run a rebind superseded is retired with `mstar issue-sync apply --project <project-id> --results <file|-> --take-run` and an empty result list.",
+    "The repository binding or the repository's .mstarc changed after this command read it, or the run it names was opened under a different binding. Nothing was written. Re-run the same issue-sync verb: `pending` opens a run under the binding in force. A run a rebind superseded is retired with `mstar issue-sync apply --results <file|-> --take-run` and an empty result list.",
   "store.not-active":
     "Activate the store first: `mstar harness init` then `mstar store init` (add `--discard-legacy` to retire file-era inputs), then re-run.",
   "store.not-initialized":
@@ -148,7 +145,7 @@ function refusalFor(id: string, code: string, message: string, details?: Record<
     // why: A literal, not a composed verb: the help-reachability prover must be able to read
     // the command this refusal advertises (the per-code map above stays unprovable 
     // behind its element access, which is the refusal-quality exemption, not this one).
-    recovery: RECOVERY[code] ?? "Read the cause, resolve it, then re-run the same issue-sync verb: `mstar issue-sync pending --project <project-id>` plans the work, `apply` records results, and `ingest` associates a listing.",
+    recovery: RECOVERY[code] ?? "Read the cause, resolve it, then re-run the same issue-sync verb: `mstar issue-sync pending` plans the work, `apply` records results, and `ingest` associates a listing.",
   });
 }
 
@@ -189,17 +186,15 @@ function failure(id: string, error: unknown): CommandEnvelope<never> {
     exitCode: 1,
     message: error instanceof Error ? error.message : String(error),
     details: { operation: id, ...facts.details },
-    recovery: facts.recovery ?? RECOVERY[code] ?? "Read the cause, resolve it, then re-run the same issue-sync verb: `mstar issue-sync pending --project <project-id>` plans the work, `apply` records results, and `ingest` associates a listing.",
+    recovery: facts.recovery ?? RECOVERY[code] ?? "Read the cause, resolve it, then re-run the same issue-sync verb: `mstar issue-sync pending` plans the work, `apply` records results, and `ingest` associates a listing.",
   });
 }
 
 /** note: Everything a verb needs from the declarations, resolved once, before any write. */
 type Target = {
-  projectId: string;
-  bindingId: string;
   harnessDir: string;
   linear: LinearBinding;
-  project: ProjectBinding;
+  binding: RepositoryBinding;
   repoRoot: string;
   remoteProject: string;
   identity: { repo: string; author: string };
@@ -208,13 +203,12 @@ type Target = {
 /**
  * Read the two declarations this family runs on, in order, before any store or
  * ledger write: the repository's `.mstarc` `[linear]` block (is the mirror on,
- * and for which team) and the store's project binding (which remote project).
+ * and for which team) and the store's repository binding (which remote project).
  * The git identity comes last, because it is the fact the marker is stamped
  * with and its refusal names the config command that supplies it.
  * why: the order matters - the cheaper refusal answers first, before any store write.
  */
 async function resolveTarget(invocation: InvocationContext, input: Input): Promise<Target> {
-  const projectId = requireValue(input.project, "--project");
   const harnessDir =
     resolveProcessHarnessDir(invocation.cwd, input.harness) ?? input.harness ?? invocation.controlRoot ?? invocation.cwd;
   // why: The root is resolved ONCE and passed in: the harness's own checkout wins,
@@ -229,28 +223,15 @@ async function resolveTarget(invocation: InvocationContext, input: Input): Promi
       "a [linear] block exists in " + repo.file + " but enabled is not true, so this repository mirrors nothing",
     );
   }
-  const binding = await collaborationBinding(harnessDir, projectId);
-  if (binding === null) {
-    throw refused(
-      "linear.binding-absent",
-      "project " + projectId + " mirrors no external project in its collaboration store yet. Bind one with " +
-        "`mstar project bind --project " + projectId + " --provider linear --remote-project <name-or-id> --operation <id>`",
-    );
-  }
-  if (binding.provider !== "linear") {
-    throw refused(
-      "linear.provider-disabled",
-      "project " + projectId + " mirrors provider " + JSON.stringify(binding.provider) + "; this command drives a linear binding only",
-    );
-  }
+  const repository = await readRepositoryBinding({ harnessDir });
+  if (repository.kind === "absent") throw refused(repository.code, stripCode(repository.message));
+  const binding = repository.binding;
   const identity = readRepoIdentity(repoRoot, repo.binding.repo);
   if (!identity.ok) throw refused(identity.code, stripCode(identity.message));
   return {
-    projectId,
-    bindingId: "linear:" + projectId,
     harnessDir,
     linear: repo.binding,
-    project: binding,
+    binding,
     repoRoot,
     remoteProject: binding.remoteProject,
     identity: { repo: identity.repo, author: identity.author },
@@ -265,7 +246,6 @@ function stripCode(message: string): string {
 /** note: The push context one ledger write carries: identity, mapping and the run token. */
 function pushContextFor(target: Target, runId: string | undefined): PushContext {
   return {
-    bindingId: target.bindingId,
     identity: target.identity,
     mapping: target.linear.mapping,
     ...(runId === undefined ? {} : { runId }),
@@ -273,12 +253,11 @@ function pushContextFor(target: Target, runId: string | undefined): PushContext 
 }
 
 const BINDING_SQL =
-  "select project_id, provider, workspace, team, remote_project, revision, updated_at from project_bindings where project_id = ?";
+  "select provider, workspace, team, remote_project, revision, updated_at from repository_binding where id = 1";
 
-function bindingOf(row: Record<string, unknown>): ProjectBinding {
+function bindingOf(row: Record<string, unknown>): RepositoryBinding {
   return {
-    projectId: row.project_id as string,
-    provider: row.provider as string,
+    provider: row.provider as "linear",
     workspace: row.workspace as string,
     team: row.team as string,
     remoteProject: row.remote_project as string,
@@ -287,21 +266,12 @@ function bindingOf(row: Record<string, unknown>): ProjectBinding {
   };
 }
 
-function bindingOn(db: StoreDb, projectId: string): ProjectBinding | null {
-  const row = db.prepare(BINDING_SQL).get(projectId) as Record<string, unknown> | undefined;
+function bindingOn(db: StoreDb): RepositoryBinding | null {
+  const row = db.prepare(BINDING_SQL).get() as Record<string, unknown> | undefined;
   return row === undefined ? null : bindingOf(row);
 }
 
-async function collaborationBinding(harnessDir: string, projectId: string): Promise<ProjectBinding | null> {
-  const handle = await openCollaborationStore({ harnessDir }, "read");
-  try {
-    return bindingOn(handle.db, projectId);
-  } finally {
-    handle.close();
-  }
-}
-
-function projectStampOf(binding: ProjectBinding): string {
+function repositoryStampOf(binding: RepositoryBinding): string {
   return JSON.stringify([binding.provider, binding.workspace, binding.team, binding.remoteProject, binding.revision]);
 }
 
@@ -317,7 +287,7 @@ function runStampOf(target: Target, authority: CollaborationAuthority): string {
       epoch: authority.epoch,
       marker: { repo: target.identity.repo, author: target.identity.author },
       linear: linearStampOf(target.linear),
-      project: projectStampOf(target.project),
+      repository: repositoryStampOf(target.binding),
     })
   );
 }
@@ -333,20 +303,20 @@ async function syncWrite<T>(
 }
 
 function requireBindingUnderLock(db: StoreDb, target: Target): void {
-  const current = bindingOn(db, target.projectId);
+  const current = bindingOn(db);
   if (current === null) {
     throw refused(
       "linear.binding-absent",
-      "project " + target.projectId + " mirrors no external project in its collaboration store, so this ledger write has no " +
-        "destination. Bind one with `mstar project bind --project " + target.projectId + " --provider linear --remote-project <name-or-id> --operation <id>`",
+      "this repository mirrors no external project in its collaboration store, so this ledger write has no " +
+        "destination. Bind one with `mstar store collaboration bind --provider linear --remote-project <name-or-id> --operation <id>`",
     );
   }
   const repo = readRepoLinearBinding(target.repoRoot);
   const linear = repo.kind === "bound" ? linearStampOf(repo.binding) : null;
-  if (projectStampOf(current) !== projectStampOf(target.project) || linear !== linearStampOf(target.linear)) {
+  if (repositoryStampOf(current) !== repositoryStampOf(target.binding) || linear !== linearStampOf(target.linear)) {
     throw refused(
       "collaboration.stale-binding",
-      "project " + target.projectId + "'s binding changed after this command read it, so this ledger write would target a " +
+      "the repository's Linear binding changed after this command read it, so this ledger write would target a " +
         "different remote destination",
     );
   }
@@ -358,9 +328,9 @@ function requireRunBinding(run: RunLease, target: Target, authority: Collaborati
     throw refused(
       "collaboration.stale-binding",
       "run " + run.runId + " was opened under a different destination or collaboration generation than the one in force for " +
-        "project " + target.projectId + ", so its results cannot be recorded here. Retire that run with `mstar issue-sync apply " +
-        "--project " + target.projectId + " --results <file|-> --take-run` and an empty result list, then run `mstar issue-sync " +
-        "pending --project " + target.projectId + "` to open a run under the current one",
+        "this repository, so its results cannot be recorded here. Retire that run with `mstar issue-sync apply " +
+        "--results <file|-> --take-run` and an empty result list, then run `mstar issue-sync pending` to open a run under " +
+        "the current one",
     );
   }
 }
@@ -418,7 +388,6 @@ async function runPending(id: string, input: Input, invocation: InvocationContex
   return syncWrite(target, (db, authority) => {
     requireMirror(authority);
     const run = acquireRun(db, {
-      bindingId: target.bindingId,
       direction: PUSH_DIRECTION,
       holderPid: process.pid,
       holderHost: hostname(),
@@ -438,7 +407,7 @@ async function runPending(id: string, input: Input, invocation: InvocationContex
       skipped: [],
       unresolved: [],
     };
-    for (const candidate of selectPushCandidates(db, target.bindingId)) {
+    for (const candidate of selectPushCandidates(db)) {
       const outcome: PlanOutcome = planPushItem(db, push, candidate);
       if (outcome.outcome === "planned") report.items.push(outcome.plan);
       else if (outcome.outcome === "skipped") report.skipped.push({ localId: outcome.localId, reason: outcome.reason });
@@ -457,7 +426,6 @@ async function runPending(id: string, input: Input, invocation: InvocationContex
  */
 type ApplyItem = { localId: string; outcome: "confirmed" | "refused" | "ambiguous"; externalId: string | null; cause?: string };
 type ApplyReport = {
-  projectId: string;
   bindingId: string;
   runId: string;
   adopted: Array<{ localId: string; externalId: string | null }>;
@@ -615,7 +583,7 @@ function assertApplyOwnsHeldRun(
 ): void {
   if (takeRun || held === null) return;
   const unadopted = results.find((result) => {
-    const row = readItem(db, { bindingId: target.bindingId, direction: PUSH_DIRECTION, localId: result.localId });
+    const row = readItem(db, { direction: PUSH_DIRECTION, localId: result.localId });
     const stale =
       row !== null && row.itemState === "pending" && row.externalId === null && isOlderInstant(row.updatedAt, held.startedAt);
     if (!stale) return false;
@@ -639,12 +607,12 @@ function assertApplyOwnsHeldRun(
     throw refused(
       "sync.run-held",
       "these results belong to an earlier run: " + JSON.stringify(unadopted.localId) + " was claimed before the run now holding " +
-        target.bindingId + " started (" + held.startedAt + "), so this apply cannot continue it and the lease is untouched. Name the " +
-        "remote identity the result is about with `mstar issue-sync apply --project <project-id> --adopt <localId>=<issueUrl|externalId>`, " +
-        "or associate it by its marker with `mstar issue-sync ingest --project <project-id> --records <file|->`, then re-run this apply",
+        REPOSITORY_BINDING_ID + " started (" + held.startedAt + "), so this apply cannot continue it and the lease is untouched. Name the " +
+        "remote identity the result is about with `mstar issue-sync apply --adopt <localId>=<issueUrl|externalId>`, " +
+        "or associate it by its marker with `mstar issue-sync ingest --records <file|->`, then re-run this apply",
       "Record the identity this result is about, then re-run the apply. " +
-        "`mstar issue-sync apply --project <project-id> --results <file|-> --adopt <localId>=<issueUrl|externalId>` names it in the same " +
-        "invocation, and `mstar issue-sync ingest --project <project-id> --records <file|->` associates the issue by its marker first. " +
+        "`mstar issue-sync apply --results <file|-> --adopt <localId>=<issueUrl|externalId>` names it in the same " +
+        "invocation, and `mstar issue-sync ingest --records <file|->` associates the issue by its marker first. " +
         "`--take-run` is not the repair here: it would bypass the ownership check that refused this batch",
       // This cause's text is the precise one; the registry's take-run step is a
       // different cause of the same code, so the family's own text is authoritative.
@@ -701,8 +669,8 @@ async function runApply(id: string, input: Input, invocation: InvocationContext)
     throw refused(
       "sync.run-held",
       "these results are unattributed: pass \`--run <runId>\` with the id the \`pending\` report returned for them. A result " +
-        "from an earlier attempt is not attributable to any run — reconcile it with \`mstar issue-sync ingest --project " +
-        target.projectId + " --records <file|->\`, or name the remote issue it is about with \`--adopt <localId>=<issueUrl|externalId>\`",
+        "from an earlier attempt is not attributable to any run — reconcile it with \`mstar issue-sync ingest " +
+        "--records <file|->\`, or name the remote issue it is about with \`--adopt <localId>=<issueUrl|externalId>\`",
     );
   }
   return syncWrite(target, (db, authority) => {
@@ -712,14 +680,14 @@ async function runApply(id: string, input: Input, invocation: InvocationContext)
     const adoptedIdentities = new Map<string, string>();
     for (const { localId, reference } of adoptions) {
       const externalId = externalIdOf(reference);
-      const existing = readItem(db, { bindingId: target.bindingId, direction: PUSH_DIRECTION, localId });
+      const existing = readItem(db, { direction: PUSH_DIRECTION, localId });
       const conflict = identityConflict(existing, localId, externalId);
       if (conflict !== null && !forcedAdopt.has(localId)) throw conflict;
       adoptedIdentities.set(localId, externalId);
     }
-    assertReleaseTargets(db, target.bindingId, released);
+    assertReleaseTargets(db, released);
 
-    const held = readRun(db, { bindingId: target.bindingId, direction: PUSH_DIRECTION });
+    const held = readRun(db, { direction: PUSH_DIRECTION });
     if (recordsResults) {
       assertApplyOwnsHeldRun(db, target, held, takeRun, parsed.results, adoptedIdentities);
     }
@@ -728,14 +696,14 @@ async function runApply(id: string, input: Input, invocation: InvocationContext)
       if (held === null) {
         throw refused(
           "sync.run-held",
-          "no run holds " + target.bindingId + " now, so --run " + JSON.stringify(namedRun) +
-            " continues nothing. Run `mstar issue-sync pending --project " + target.projectId + "` and pass the runId it returns",
+          "no run holds " + REPOSITORY_BINDING_ID + " now, so --run " + JSON.stringify(namedRun) +
+            " continues nothing. Run `mstar issue-sync pending` and pass the runId it returns",
         );
       }
       if (held.runId !== namedRun) {
         throw refused(
           "sync.run-held",
-          "--run " + JSON.stringify(namedRun) + " does not name the run holding " + target.bindingId + " now (" +
+          "--run " + JSON.stringify(namedRun) + " does not name the run holding " + REPOSITORY_BINDING_ID + " now (" +
             JSON.stringify(held.runId) + ", started " + held.startedAt + "). These results belong to another run: apply the " +
             "runId the current `pending` returned, or end that run with `--take-run` and an empty result list once you " +
             "confirmed its holder is dead, then re-plan",
@@ -747,12 +715,10 @@ async function runApply(id: string, input: Input, invocation: InvocationContext)
       if (held === null) {
         throw refused(
           "sync.run-held",
-          "no run holds " + target.bindingId + ", so there is nothing to take over. Run `mstar issue-sync pending --project " +
-            target.projectId + "` to open one",
+          "no run holds " + REPOSITORY_BINDING_ID + ", so there is nothing to take over. Run `mstar issue-sync pending` to open one",
         );
       }
       active = acquireRun(db, {
-        bindingId: target.bindingId,
         direction: PUSH_DIRECTION,
         holderPid: process.pid,
         holderHost: hostname(),
@@ -761,7 +727,6 @@ async function runApply(id: string, input: Input, invocation: InvocationContext)
       });
     } else if (held === null) {
       active = acquireRun(db, {
-        bindingId: target.bindingId,
         direction: PUSH_DIRECTION,
         holderPid: process.pid,
         holderHost: hostname(),
@@ -774,8 +739,7 @@ async function runApply(id: string, input: Input, invocation: InvocationContext)
     const ownsRun = namedRun !== undefined || takeRun || held === null;
     const push = pushContextFor(target, active.runId);
     const report: ApplyReport = {
-      projectId: target.projectId,
-      bindingId: target.bindingId,
+      bindingId: REPOSITORY_BINDING_ID,
       runId: active.runId,
       adopted: [],
       released: [],
@@ -791,7 +755,7 @@ async function runApply(id: string, input: Input, invocation: InvocationContext)
     // converges this item's content onto the adopted issue instead of reporting
     // it unchanged.
     for (const { localId, reference } of adoptions) {
-      const adopted = adoptItem(db, target.bindingId, localId, reference, {
+      const adopted = adoptItem(db, localId, reference, {
         force: forcedAdopt.has(localId),
         runId: active.runId,
       });
@@ -821,7 +785,7 @@ async function runApply(id: string, input: Input, invocation: InvocationContext)
       else report.counts.refused += 1;
     }
     if (ownsRun) {
-      releaseRun(db, { bindingId: target.bindingId, direction: PUSH_DIRECTION, runId: active.runId });
+      releaseRun(db, { direction: PUSH_DIRECTION, runId: active.runId });
     }
     return envelope(id, report);
   });
@@ -885,7 +849,6 @@ function parseRecords(raw: unknown): Array<{
 
 /** note: `ingest`'s envelope: the five association buckets, counted and listed. */
 type IngestEnvelope = IngestReport & {
-  projectId: string;
   bindingId: string;
   identity: { repo: string; author: string };
   counts: { associated: number; drift: number; foreign: number; orphan: number; unmanaged: number };
@@ -896,16 +859,15 @@ async function runIngest(id: string, input: Input, invocation: InvocationContext
   const records = parseRecords(await readJsonArgument(invocation, input.records, "--records"));
   return syncWrite(target, (db, authority) => {
     requireMirror(authority);
-    const held = readRun(db, { bindingId: target.bindingId, direction: PUSH_DIRECTION });
+    const held = readRun(db, { direction: PUSH_DIRECTION });
     if (held !== null) requireRunBinding(held, target, authority);
     const report = ingestRecords(
       db,
-      { bindingId: target.bindingId, identity: target.identity, mapping: target.linear.mapping },
+      { identity: target.identity, mapping: target.linear.mapping },
       records,
     );
     const data: IngestEnvelope = {
-      projectId: target.projectId,
-      bindingId: target.bindingId,
+      bindingId: REPOSITORY_BINDING_ID,
       identity: target.identity,
       ...report,
       counts: {
@@ -923,7 +885,7 @@ async function runIngest(id: string, input: Input, invocation: InvocationContext
 export function getIssueSyncCommandDefinitions(): readonly CommandDefinition[] {
   const descriptions: Record<Verb, string> = {
     pending:
-      "Plan this project's local issues for the host's Linear tools. NOTHING IS SENT: mstar makes no Linear call, holds no Linear credential and opens no socket. Run this first, then write each item with your own Linear MCP tools (discover their names at runtime) and finish with `issue-sync apply`. Each item carries localId, operation (create when the ledger holds no remote identity yet, update when it does), externalId, the payload to write, and the marker that must stay the LAST line of the description verbatim - it is how a later listing is associated with this local issue. `requestHash` is the skip key: an item whose ledger hash equals it is under `skipped` because the remote already says this, so it costs no tool call; `unresolved` names an unconfirmed earlier create that reconciliation must associate before anything creates again.",
+      "Plan this repository's local issues for the host's Linear tools. NOTHING IS SENT: mstar makes no Linear call, holds no Linear credential and opens no socket. Run this first, then write each item with your own Linear MCP tools (discover their names at runtime) and finish with `issue-sync apply`. Each item carries localId, operation (create when the ledger holds no remote identity yet, update when it does), externalId, the payload to write, and the marker that must stay the LAST line of the description verbatim - it is how a later listing is associated with this local issue. `requestHash` is the skip key: an item whose ledger hash equals it is under `skipped` because the remote already says this, so it costs no tool call; `unresolved` names an unconfirmed earlier create that reconciliation must associate before anything creates again.",
     apply:
       "Record what your Linear tools reported for the items `issue-sync pending` planned, one entry per item: {localId, outcome, externalId?, remoteUpdatedAt?, cause?}. outcome `confirmed` proves delivery and names the remote issue (externalId) plus its revision when the tool returns one; `refused` means provably NOT delivered (a validation or permission error), so the item stays retryable; `ambiguous` means sent but unconfirmed - a create keeps its pending residue and the next ingest associates it by marker, never by guessing a second create. An unknown localId, an entry this run never planned, or a missing field is that entry's refusal in the report, not a failed run. The report echoes your word: `items[].outcome` is the `confirmed`/`refused`/`ambiguous` you sent, while `counts` groups the LEDGER states each produced (`applied`/`unconfirmed`/`refused`) - the two vocabularies are never mixed in one field. `--results` takes a file path or `-` for stdin, and [] records nothing. --adopt <localId>=<issueUrl|externalId> records an identity you confirmed yourself, BEFORE your results are recorded - so for an item named in both, the adopt wins and the entry's `confirmed` must repeat the adopted id or it is refused as a conflict; --force-adopt allows replacing one the row already records; --release <localId> clears a pending create with no remote id after ingest showed no issue carrying its marker (an associated issue records an id, which makes the flag refuse). ONE run per binding, continued from pending and ended here; --take-run replaces a holder you confirmed dead.",
     ingest:

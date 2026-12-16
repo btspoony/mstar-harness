@@ -813,7 +813,6 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
           ...(input.planId === undefined ? {} : { planId: input.planId }),
           ...(input.planFile === undefined ? {} : { planFile: input.planFile }),
           ...(input.deliveryKind === undefined ? {} : { deliveryKind: input.deliveryKind }),
-          ...(typeof input.project === "string" ? { project: input.project } : {}),
           ...(input.branchBase === undefined ? {} : { branchBase: input.branchBase }),
           ...((input.branchWork ?? input.branchSource) === undefined ? {} : { branchWork: input.branchWork ?? input.branchSource }),
           ...(input.branchTarget === undefined ? {} : { branchTarget: input.branchTarget }),
@@ -827,26 +826,13 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
         const required = [input.workflow, input.planId, input.planTitle, input.planFile, input.deliveryKind];
         if (required.some((value) => value === undefined || value.trim() === "")) return refusalEnvelope({ command: "plan.run", status: "usage", code: "command.invalid-input", exitCode: 2, message: "workflow, planId, planTitle, planFile and deliveryKind are required" });
         if (!(WORKFLOW_DELIVERY_KINDS as readonly string[]).includes(input.deliveryKind!)) return refusalEnvelope({ command: "plan.run", status: "usage", code: "command.invalid-input", exitCode: 2, message: `deliveryKind must be one of ${WORKFLOW_DELIVERY_KINDS.join(" | ")}` });
-        // see docs/specs/architecture/store-authority.md — The shared schema admits the repeatable form for `iteration.register`,
-        // so an array reaching this handler is a caller mistake that must be
-        // refused, never dropped: a plan workflow records ONE project id.
-        if (Array.isArray(input.project)) {
-          return refusalEnvelope({
-            command: "plan.run",
-            status: "usage",
-            code: "command.invalid-input",
-            exitCode: 2,
-            message: `project takes one value on this command; a plan workflow records one project register id (received ${JSON.stringify(input.project)})`,
-            recovery: "Pass the single project id once (--project <projectId>), then rerun mstar plan run --plan-file <absolute-plan.md>. Multi-project membership belongs to the iteration surface.",
-          });
-        }
         const harnessDir = resolveProcessHarnessDir(context.cwd, input.harness);
         if (harnessDir === null) return refusalEnvelope({ command: "plan.run", status: "usage", code: "command.invalid-input", exitCode: 2, message: "harness dir not found; supply harness" });
         // see docs/specs/architecture/store-authority.md — `--branch-source` is the deprecated alias of `--branch-work`: the two
         // flags write the one delivery branch, and the current name wins when
         // both are supplied.
         const branchWork = input.branchWork ?? input.branchSource;
-        const workflow: RegistrationWorkflow = { kind: "plan", workflowId: input.workflow!, options: { harnessDir, plan: { id: input.planId!, title: input.planTitle!, file: input.planFile! }, deliveryKind: input.deliveryKind as never, ...(input.project === undefined ? {} : { project: input.project }), ...(input.branchBase === undefined ? {} : { branchBase: input.branchBase }), ...(branchWork === undefined ? {} : { branchWork }), ...(input.branchTarget === undefined ? {} : { branchTarget: input.branchTarget }), ...(input.completionPolicy === undefined ? {} : { completionPolicy: input.completionPolicy }), ...(input.startedAt === undefined ? {} : { startedAt: input.startedAt }) } };
+        const workflow: RegistrationWorkflow = { kind: "plan", workflowId: input.workflow!, options: { harnessDir, plan: { id: input.planId!, title: input.planTitle!, file: input.planFile! }, deliveryKind: input.deliveryKind as never, ...(input.branchBase === undefined ? {} : { branchBase: input.branchBase }), ...(branchWork === undefined ? {} : { branchWork }), ...(input.branchTarget === undefined ? {} : { branchTarget: input.branchTarget }), ...(input.completionPolicy === undefined ? {} : { completionPolicy: input.completionPolicy }), ...(input.startedAt === undefined ? {} : { startedAt: input.startedAt }) } };
         const identity = withLeafSeat(
           (context.executionIdentity ?? {
             source: context.host === undefined ? "local" : "host",
@@ -1222,8 +1208,7 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
       }
       const harnessDir = resolveProcessHarnessDir(context.cwd, input.harness);
       if (harnessDir === null) return refusalEnvelope({ command: "iteration.run", status: "usage", code: "command.invalid-input", exitCode: 2, message: "harness dir not found; supply harness" });
-      const projects = input.project === undefined ? undefined : Array.isArray(input.project) ? input.project : [input.project];
-      const workflow: RegistrationWorkflow = { kind: "iteration", workflowId: input.workflow, options: { harnessDir, compassRef: input.compassRef, branch: { base: input.branchBase, target: input.branchTargetIteration }, rows: rows as never[], ...(projects === undefined ? {} : { projects }), ...(input.startedAt === undefined ? {} : { startedAt: input.startedAt }) } };
+      const workflow: RegistrationWorkflow = { kind: "iteration", workflowId: input.workflow, options: { harnessDir, compassRef: input.compassRef, branch: { base: input.branchBase, target: input.branchTargetIteration }, rows: rows as never[], ...(input.startedAt === undefined ? {} : { startedAt: input.startedAt }) } };
       const identity = withLeafSeat(
         (context.executionIdentity ?? {
           source: context.host === undefined ? "local" : "host",

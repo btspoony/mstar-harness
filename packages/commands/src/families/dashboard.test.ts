@@ -42,6 +42,8 @@ describe("dashboard command definition", () => {
     expect(definition.id).toBe("dashboard");
     expect(definition.effects).toEqual(["service"]);
     expect(definition.description).toContain("milestone write route");
+    expect(definition.cli.options.map((option) => option.key)).not.toContain("project");
+    expect(definition.input.safeParse({ project: "proj-a" }).success).toBe(false);
   });
 
   test("refuses dashboard.harness-unavailable when no harness root resolves", async () => {

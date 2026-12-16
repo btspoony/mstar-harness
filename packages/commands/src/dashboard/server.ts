@@ -22,7 +22,6 @@ import {
   readDashboardView,
   resolveDashboardRoute,
 } from "./store-read.js";
-import { readProjectRow } from "@mstar-harness/engine/application";
 import type { DashboardView } from "@mstar-harness/engine/application";
 import { addMilestone, assignIssueMilestone, removeMilestone, updateMilestone } from "@mstar-harness/engine/application/issue";
 import type { IssueReceipt, MilestonePatch, MilestoneReceipt, StoreContext } from "@mstar-harness/engine/kernel";
@@ -41,8 +40,6 @@ export type StartDashboardOptions = {
   harnessDir: string;
   /** TCP port; default 0 = OS-selected. */
   port?: number;
-  /** Optional project selector validated before the server starts. */
-  projectId?: string;
 };
 
 /** A running dashboard. `close()` is idempotent and bounded. */
@@ -105,11 +102,6 @@ function sendStatic(
   res.end(requestHead ? undefined : payload);
 }
 
-/**
- * Validate an optional project selector against the store before listening.
- * Uses the P6 read boundary so every store refusal class (missing, staged,
- * schema/runtime) refuses before the server starts. Unknown project refuses.
- */
 /** Enough escaping for a quoted attribute: the value is a filesystem path. */
 function escapeHtmlAttribute(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
@@ -174,7 +166,6 @@ async function writeMilestoneRequest(
     (value): value is "create" | "update" | "remove" | "assign" =>
       value === "create" || value === "update" || value === "remove" || value === "assign",
   );
-  const projectId = requireField(body, "projectId", isText);
   const operationId = requireField(body, "operationId", isText);
   const expectedStoreRevision = requireField(body, "expectedStoreRevision", isCount);
   const mutation = { operationId, expectedStoreRevision };
@@ -188,7 +179,6 @@ async function writeMilestoneRequest(
       }
       if (!isCount(input.ordinal)) throw new SddScriptError("the create verb requires an ordinal", 2);
       return addMilestone(context, {
-        projectId,
         name: input.name,
         effortSessions: typeof input.effortSessions === "number" ? input.effortSessions : null,
         ordinal: input.ordinal,
@@ -198,30 +188,20 @@ async function writeMilestoneRequest(
       const milestoneId = requireField(body, "milestoneId", isText);
       const patch = body.patch as { name?: unknown; effortSessions?: unknown; status?: unknown } | null;
       if (patch === null || typeof patch !== "object") throw new SddScriptError("the update verb requires a patch object", 2);
-      return updateMilestone(context, projectId, milestoneId, patch as MilestonePatch, mutation);
+      return updateMilestone(context, milestoneId, patch as MilestonePatch, mutation);
     }
     case "remove":
-      return removeMilestone(context, projectId, requireField(body, "milestoneId", isText), mutation);
+      return removeMilestone(context, requireField(body, "milestoneId", isText), mutation);
     case "assign": {
       const issueId = requireField(body, "issueId", isText);
       const issueRevision = requireField(body, "issueRevision", isCount);
       const milestoneId = body.milestoneId === null ? null : requireField(body, "milestoneId", isText);
-      return assignIssueMilestone(context, issueId, { projectId, milestoneId, reason: "assigned from the project page" }, {
+      return assignIssueMilestone(context, issueId, { milestoneId, reason: "assigned from the repository milestone page" }, {
         ...mutation,
         actor: "project-manager",
         expectedRevision: issueRevision,
       });
     }
-  }
-}
-
-/** see packages/engine/src/application/store-read.ts - the selector is proved against its own project row. */
-async function assertProjectExists(context: StoreContext, projectId: string): Promise<void> {
-  const found = await readProjectRow(context, projectId);
-  // see packages/engine/src/application/store-read.ts - only a row the collaboration domain holds satisfies `--project`;
-  // a counted project id without a row (a remote selection the cache never registered) is not a project.
-  if (found === null || found.project === null) {
-    throw new Error(`Unknown project ${JSON.stringify(projectId)}: no project row exists. ` + "Check the id with `mstar project list` and retry.");
   }
 }
 
@@ -236,7 +216,6 @@ export async function startDashboard(options: StartDashboardOptions): Promise<Ru
   }
   const context = { harnessDir: options.harnessDir };
   const token = randomUUID();
-  if (options.projectId !== undefined) await assertProjectExists(context, options.projectId);
 
   // Serialized request execution: at most one read transaction runs at a time
   // (plan D2 "serialized request transactions"); new work after close is
@@ -370,7 +349,7 @@ export async function startDashboard(options: StartDashboardOptions): Promise<Ru
     // before any store access, and its usage throws become structured 400s.
     try {
       // see docs/specs/architecture/overview.md - /api/milestones carries both halves: POST is
-      // the write route, GET the milestone read the project page's body renders.
+      // the write route, GET the milestone read the repository milestones body renders.
       if (pathname === "/api/milestones" && method === "POST") {
         if (body === null) {
           sendJson(res, 400, fail("usage", "the milestone route requires one JSON object body"), requestHead);
@@ -430,13 +409,7 @@ export async function startDashboard(options: StartDashboardOptions): Promise<Ru
     });
     server.listen(port, "127.0.0.1", () => {
       const actualPort = (server.address() as AddressInfo).port;
-      // The selector belongs in the served URL: the shell reads
-      // `location.search` as its initial Issues filter, and `--open` opens
-      // exactly this URL, so both the list and the flow panel are scoped.
-      const query = new URLSearchParams({
-        ...(options.projectId === undefined ? {} : { project: options.projectId }),
-        token,
-      });
+      const query = new URLSearchParams({ token });
       const url = `http://127.0.0.1:${actualPort}/?${query.toString()}`;
       let closePromise: Promise<void> | null = null;
       resolve({

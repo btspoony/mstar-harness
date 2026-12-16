@@ -4,7 +4,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import path from "node:path";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
-import { registerProject } from "@mstar-harness/engine/collaboration";
 import { initializeStore, ISSUE_ACTION_NAMES, openStore } from "@mstar-harness/engine/kernel";
 import { admitCommandInput, executeCommand, getCommandDefinitions, getCommandSchemas, getPayloadSchema } from "../src/index.js";
 import { failure as milestoneFailure } from "../src/families/milestone.js";
@@ -81,7 +80,7 @@ async function issueState(context: InvocationContext) {
 
 function capture(overrides: Record<string, unknown> = {}) {
   return {
-    projectId: "proj-a", title: "Finding", kind: "bug", severity: "high", impact: "impact", acceptance: "acceptance",
+    title: "Finding", kind: "bug", severity: "high", impact: "impact", acceptance: "acceptance",
     sourceIdentity: "review/1", rootCauseKey: "root-1", acceptanceKey: "accept-1", occurrenceKey: "occ-1",
     sourceKind: "qc", location: "src/example.ts", observedBehavior: "fails", evidence: ["repro"], discoveredAt: "2026-09-26T10:00:00Z",
     ...overrides,
@@ -348,6 +347,14 @@ describe("issue command family", () => {
     const scopedRecovery = scoped.status === "refused" ? scoped.details?.recovery : undefined;
     expect(String(scopedRecovery)).toContain("As an authorized actor");
     expect(String(scopedRecovery)).not.toContain("payload.reason");
+  });
+
+  test("issue read commands omit and reject the retired project selector", () => {
+    for (const verb of ["list", "export", "show"]) {
+      const command = definition(`issue.${verb}`);
+      expect(command.cli.options.map((option) => option.key)).not.toContain("project");
+      expect(command.input.safeParse({ project: "proj-a" }).success).toBe(false);
+    }
   });
 
   test("reads list, show and export data from the same store", async () => {
@@ -671,7 +678,7 @@ describe("issue command family", () => {
     if (page.status === "ok") expect((page.data as { items: unknown[] }).items).toHaveLength(1);
   });
 
-  test("published move action reassigns the project under issue and store revision CAS", async () => {
+  test("published move action is cross-authority only and refuses project-scoped payloads", async () => {
     const context = await testContext();
     const added = await executeCommand("issue.add", {
       payload: capture(), operationId: "move-seed", actor: "project-manager",
@@ -679,16 +686,14 @@ describe("issue command family", () => {
     expect(added.status).toBe("ok");
     if (added.status !== "ok") return;
     const seed = added.data as { issueId: string; revision: number };
-    const harnessDir = context.controlRoot;
-    if (harnessDir === null) throw new Error("test context must provide an isolated harness");
-    await registerProject({ harnessDir }, { projectId: "proj-b", title: "Project B", relativePath: "proj-b" }, { operationId: "move-project-b" });
 
     const command = definition("issue.move");
+    expect(command.cli.options.map((option) => option.key)).not.toContain("project");
     const contract = getCommandSchemas(getCommandDefinitions()).find((entry) => entry.id === command.id);
     if (contract === undefined) throw new Error("missing issue.move contract");
     expect(admitCommandInput(command, {
-      id: seed.issueId, actor: "project-manager", expect: seed.revision, payload: { projectId: "proj-b", reason: "belongs to b" },
-    }, contract).success).toBe(false);
+      id: seed.issueId, actor: "project-manager", expect: seed.revision, expectStore: 0, payload: { reason: "belongs elsewhere" }, toAuthority: "github.com/acme/elsewhere",
+    }, contract).success).toBe(true);
     expect(command.requirements).toContainEqual(expect.objectContaining({ name: "expect", route: "cli", required: true }));
     expect(command.requirements).toContainEqual(expect.objectContaining({
       name: "expectStore", route: "cli", required: true, condition: { field: "discard", present: false },
@@ -698,40 +703,24 @@ describe("issue command family", () => {
     const beforePage = await definition("issue.list").execute({}, context);
     if (beforePage.status !== "ok") throw new Error("the seeded store answered no issue page");
     const beforeRevision = (beforePage.data as { storeRevision: number }).storeRevision;
-    const stale = await command.execute({
-      id: seed.issueId, expect: seed.revision, expectStore: beforeRevision - 1,
-      actor: "project-manager", operationId: "move-stale-store",
-      payload: { projectId: "proj-b", reason: "stale store view" },
-    }, context);
-    expect(stale).toMatchObject({ status: "refused", code: "milestone.revision-conflict" });
-    expect(await issueState(context)).toEqual(beforeMove);
 
-    const moved = await command.execute({
+    const projectPayload = await command.execute({
       id: seed.issueId, expect: seed.revision, expectStore: beforeRevision,
-      actor: "project-manager", operationId: "move-public",
+      actor: "project-manager", operationId: "move-project-payload",
       payload: { projectId: "proj-b", reason: "belongs to b" },
     }, context);
-    expect(moved).toMatchObject({
-      status: "ok",
-      code: "issue.move.ok",
-      data: { issueId: seed.issueId, revision: seed.revision + 1, operationId: "move-public" },
-    });
-    const shown = await executeCommand("issue.show", { id: seed.issueId }, context);
-    expect(shown).toMatchObject({ status: "ok", data: { projectId: "proj-b", milestoneId: null } });
+    expect(projectPayload).toMatchObject({ status: "refused", code: "issue.invalid-payload" });
 
-    const afterPage = await definition("issue.list").execute({}, context);
-    if (afterPage.status !== "ok") throw new Error("the moved store answered no issue page");
-    const afterRevision = (afterPage.data as { storeRevision: number }).storeRevision;
-    const refused = await command.execute({
-      id: seed.issueId, expect: seed.revision + 1, expectStore: afterRevision,
-      actor: "project-manager", operationId: "move-absent",
-      payload: { projectId: "proj-absent", reason: "typo" },
+    const noAuthority = await command.execute({
+      id: seed.issueId, expect: seed.revision, expectStore: beforeRevision,
+      actor: "project-manager", operationId: "move-no-authority",
+      payload: { reason: "intra-repository move removed" },
     }, context);
-    expect(refused).toMatchObject({ status: "refused", code: "issue.not-found" });
-    if (refused.status === "refused") {
-      expect(refused.details?.projectId).toBe("proj-absent");
-      expect(refused.details?.recovery).toEqual(expect.stringContaining("mstar project register"));
+    expect(noAuthority).toMatchObject({ status: "refused", code: "issue.scope-refused", details: { paths: ["toAuthority"] } });
+    if (noAuthority.status === "refused") {
+      expect(noAuthority.details?.recovery).toEqual(expect.stringContaining("--to-authority"));
     }
+    expect(await issueState(context)).toEqual(beforeMove);
   });
 
   test("the move verb publishes --to-authority, --discard and the unsupported combinations", async () => {
@@ -740,11 +729,11 @@ describe("issue command family", () => {
     expect(command.cli.options).toContainEqual(expect.objectContaining({ key: "discard", flags: "--discard" }));
     expect(command.input.safeParse({
       id: "I-000001", actor: "project-manager", expect: 1, expectStore: 0,
-      payload: { projectId: "proj-b", reason: "belongs to b" }, toAuthority: "github.com/acme/elsewhere",
+      payload: { reason: "belongs elsewhere" }, toAuthority: "github.com/acme/elsewhere",
     }).success).toBe(true);
     expect(command.input.safeParse({
       id: "I-000001", actor: "project-manager", expect: 1, expectStore: 0,
-      payload: { projectId: "proj-b", reason: "belongs to b" }, discard: true,
+      payload: { reason: "belongs elsewhere" }, discard: true,
     }).success).toBe(true);
 
     const context = await testContext();
@@ -759,7 +748,7 @@ describe("issue command family", () => {
     const discardedLocally = await command.execute({
       id: seed.issueId, expect: seed.revision, expectStore: storeRevision,
       actor: "project-manager", operationId: "move-discard-local", discard: true,
-      payload: { projectId: "proj-b", reason: "nothing to abandon" },
+      payload: { reason: "nothing to abandon" },
     }, context);
     expect(discardedLocally).toMatchObject({ status: "refused", code: "issue.scope-refused", details: { paths: ["discard"] } });
     if (discardedLocally.status === "refused") {
@@ -769,27 +758,27 @@ describe("issue command family", () => {
     const blankAuthority = await command.execute({
       id: seed.issueId, expect: seed.revision, expectStore: storeRevision,
       actor: "project-manager", operationId: "move-blank-authority", toAuthority: "  ",
-      payload: { projectId: "proj-b", reason: "blank authority" },
+      payload: { reason: "blank authority" },
     }, context);
     expect(blankAuthority).toMatchObject({ status: "refused", code: "issue.scope-refused" });
     const unknownAuthority = await command.execute({
       id: seed.issueId, expect: seed.revision, expectStore: storeRevision,
       actor: "project-manager", operationId: "move-unknown-authority",
       toAuthority: "github.com/acme/never-created-authority",
-      payload: { projectId: "proj-b", reason: "typo" },
+      payload: { reason: "typo" },
     }, context);
     expect(unknownAuthority).toMatchObject({ status: "refused", code: "collaboration.not-initialized" });
     if (unknownAuthority.status === "refused") {
       expect(unknownAuthority.details?.recovery).toEqual(expect.stringContaining("mstar store init"));
     }
     const shown = await executeCommand("issue.show", { id: seed.issueId }, context);
-    expect(shown).toMatchObject({ status: "ok", data: { projectId: "proj-a", revision: seed.revision } });
+    expect(shown).toMatchObject({ status: "ok", data: { revision: seed.revision } });
 
     const discarded = await command.execute({
       id: seed.issueId, expect: seed.revision,
       actor: "project-manager", operationId: "move-discard-authority", discard: true,
       toAuthority: "github.com/acme/never-created-authority",
-      payload: { projectId: "proj-b", reason: "abandon a staged move" },
+      payload: { reason: "abandon a staged move" },
     }, context);
     expect(discarded).toMatchObject({
       status: "refused",
@@ -800,7 +789,7 @@ describe("issue command family", () => {
       id: seed.issueId, expect: seed.revision, expectStore: storeRevision,
       actor: "project-manager", operationId: "move-discard-store-base", discard: true,
       toAuthority: "github.com/acme/never-created-authority",
-      payload: { projectId: "proj-b", reason: "abandon with a lane base" },
+      payload: { reason: "abandon with a lane base" },
     }, context);
     expect(storeBase).toMatchObject({ status: "refused", code: "issue.invalid-payload", details: { paths: ["expectStore"] } });
     for (const flag of ["input", "out"] as const) {
@@ -808,7 +797,7 @@ describe("issue command family", () => {
         id: seed.issueId, expect: seed.revision, expectStore: storeRevision,
         actor: "project-manager", operationId: `move-handoff-no-authority-${flag}`,
         ...(flag === "input" ? { input: "/nonexistent/handoff.json" } : { out: "/nonexistent/handoff.json" }),
-        payload: { projectId: "proj-b", reason: "handoff without an authority" },
+        payload: { reason: "handoff without an authority" },
       }, context);
       expect(handoffOnly).toMatchObject({
         status: "refused",
@@ -820,21 +809,18 @@ describe("issue command family", () => {
       }
     }
     const after = await executeCommand("issue.show", { id: seed.issueId }, context);
-    expect(after).toMatchObject({ status: "ok", data: { projectId: "proj-a", revision: seed.revision } });
+    expect(after).toMatchObject({ status: "ok", data: { revision: seed.revision } });
   }, 60_000);
 
-  test("milestone project mismatch refusal names the cause and both alignment routes", () => {
+  test("milestone failure fallback recovery carries no project selector", () => {
     const envelope = milestoneFailure(
       "milestone.assign",
-      Object.assign(new Error("Issue does not belong to the requested project"), { code: "milestone.project-mismatch" }),
+      Object.assign(new Error("Milestone missing"), { code: "milestone.not-found" }),
     );
-    expect(envelope).toMatchObject({ status: "refused", code: "milestone.project-mismatch" });
-    expect(envelope.details?.recovery).toEqual(
-      expect.stringContaining("The issue and the milestone must belong to the same project"),
-    );
-    expect(envelope.details?.recovery).toEqual(expect.stringContaining("mstar issue move"));
-    expect(envelope.details?.recovery).toEqual(expect.stringContaining("--expect-store"));
-    expect(envelope.details?.recovery).toEqual(expect.stringContaining("mstar milestone add"));
+    expect(envelope).toMatchObject({ status: "refused", code: "milestone.not-found" });
+    const recovery = String(envelope.details?.recovery);
+    expect(recovery).toContain("mstar milestone");
+    expect(recovery).not.toContain("--project");
   });
 
   test("discard through the public verb requires the issue-write seat and refuses without mutating", async () => {
@@ -848,7 +834,7 @@ describe("issue command family", () => {
       id: seed.issueId, expect: seed.revision,
       actor: "leaf-observer", operationId: "discard-without-seat", discard: true,
       toAuthority: "github.com/acme/discard-seat-destination",
-      payload: { projectId: "proj-a", reason: "not my seat" },
+      payload: { reason: "not my seat" },
     }, context);
     expect(refused).toMatchObject({ status: "refused", code: "issue.scope-refused" });
     if (refused.status === "refused") expect(refused.message).toEqual(expect.stringContaining("project-manager"));
@@ -872,7 +858,7 @@ describe("issue command family", () => {
     const noExpect = await command.execute({
       id: seed.issueId, expectStore,
       actor: "project-manager", operationId: "move-expect-missing",
-      payload: { projectId: "proj-a", reason: "no revision" },
+      payload: { reason: "no revision" },
     }, context);
     expect(noExpect).toMatchObject({ status: "refused", code: "issue.invalid-payload" });
     if (noExpect.status === "refused") {
@@ -885,7 +871,7 @@ describe("issue command family", () => {
       id: seed.issueId, expectStore,
       actor: "project-manager", operationId: "move-expect-staged",
       toAuthority: "github.com/acme/never-created-authority",
-      payload: { projectId: "proj-b", reason: "staged without a CAS" },
+      payload: { reason: "staged without a CAS" },
     }, context);
     expect(stagedNoExpect).toMatchObject({ status: "refused", code: "issue.invalid-payload", details: { paths: ["expect"] } });
 
@@ -894,7 +880,7 @@ describe("issue command family", () => {
       actor: "project-manager", operationId: "move-expect-handoff",
       toAuthority: "github.com/acme/never-created-authority",
       input: "/nonexistent/handoff.json",
-      payload: { projectId: "proj-b", reason: "peer half" },
+      payload: { reason: "peer half" },
     }, context);
     expect(handoff).toMatchObject({ status: "refused", code: "issue.invalid-payload", details: { paths: ["input"] } });
   }, 60_000);
@@ -954,7 +940,7 @@ describe("issue command family", () => {
     if (published === undefined) throw new Error("issue.batch publishes no manifest JSON Schema");
     const operations = (published.properties as Record<string, any>).operations;
     const variants = operations.items.anyOf as Array<Record<string, any>>;
-    expect(variants).toHaveLength(12);
+    expect(variants).toHaveLength(11);
     const closeVariants = variants.filter((variant) => variant.properties?.op?.const === "close");
     expect(closeVariants).toHaveLength(5);
     for (const variant of closeVariants) {
@@ -995,7 +981,7 @@ describe("issue command family", () => {
           properties: {
             operations: {
               type: "array",
-              contains: { type: "object", required: ["op"], properties: { op: { enum: ["move", "assign-milestone"] } } },
+              contains: { type: "object", required: ["op"], properties: { op: { enum: ["assign-milestone"] } } },
             },
           },
         },
@@ -1034,16 +1020,15 @@ describe("issue command family", () => {
     expect(batch.payloads?.inputDocument?.schema.safeParse(manifest).success).toBe(true);
     expect(batch.requirements).toContainEqual(expect.objectContaining({ name: "file", route: "cli", required: true }));
 
-    const moveWithoutPin = {
+    const moveOperation = {
       version: 1,
-      operations: [{ op: "move", id: "I-000001", projectId: "proj-b", reason: "r", expect: 1 }],
+      operations: [{ op: "move", id: "I-000001", reason: "r", expect: 1 }],
     };
     const assignWithoutPin = {
       version: 1,
-      operations: [{ op: "assign-milestone", id: "I-000001", projectId: "proj-b", milestoneId: null, reason: "r", expect: 1 }],
+      operations: [{ op: "assign-milestone", id: "I-000001", milestoneId: null, reason: "r", expect: 1 }],
     };
-    expect(batch.payloads?.inputDocument?.schema.safeParse(moveWithoutPin).success).toBe(false);
-    expect(batch.payloads?.inputDocument?.schema.safeParse({ ...moveWithoutPin, expectStore: 3 }).success).toBe(true);
+    expect(batch.payloads?.inputDocument?.schema.safeParse(moveOperation).success).toBe(false);
     expect(batch.payloads?.inputDocument?.schema.safeParse(assignWithoutPin).success).toBe(false);
     expect(batch.payloads?.inputDocument?.schema.safeParse({ ...assignWithoutPin, expectStore: 3 }).success).toBe(true);
 
@@ -1060,7 +1045,7 @@ describe("issue command family", () => {
               contains: {
                 type: "object",
                 required: ["op"],
-                properties: { op: { enum: ["move", "assign-milestone"] } },
+                properties: { op: { enum: ["assign-milestone"] } },
               },
             },
           },
@@ -1068,15 +1053,13 @@ describe("issue command family", () => {
         then: { required: ["expectStore"] },
       },
     ]);
-    expect(publishedConditionHolds(publishedManifest, moveWithoutPin)).toBe(false);
-    expect(publishedConditionHolds(publishedManifest, { ...moveWithoutPin, expectStore: 3 })).toBe(true);
     expect(publishedConditionHolds(publishedManifest, assignWithoutPin)).toBe(false);
     expect(publishedConditionHolds(publishedManifest, { ...assignWithoutPin, expectStore: 3 })).toBe(true);
     expect(publishedConditionHolds(publishedManifest, { version: 1, operations: [{ op: "add" }] })).toBe(true);
     const publishedProperties = publishedManifest.properties as
       | Record<string, { description?: string }>
       | undefined;
-    expect(publishedProperties?.expectStore?.description).toContain("move or assign-milestone");
+    expect(publishedProperties?.expectStore?.description).toContain("assign-milestone");
 
     const first = await executeCommand("issue.batch", { file, actor: "project-manager", operationId: "cli-batch" }, context);
     expect(first).toMatchObject({ status: "ok", code: "issue.batch.ok" });
