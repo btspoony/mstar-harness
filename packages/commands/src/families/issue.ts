@@ -88,9 +88,9 @@ function schemaHintFor(id: string): string {
   return "mstar schema --command issue.tech-debt";
 }
 
-function issueRecoveryFor(id: string, code: string, message: string, issueRecoveryIssueId: string): string {
+function issueRecoveryFor(id: string, code: string, message: string, issueRecoveryIssueId: string, remoteEffectOperationId: string): string {
   return code === "remote.effect-pending"
-    ? "The write is durably pending in the remote outbox: inspect it with `mstar store collaboration remote outbox-show --harness <abs> --operation <id>`; nothing was applied yet."
+    ? `The write is durably pending in the remote outbox: inspect it with \`mstar store collaboration remote outbox-show --harness <abs> --operation ${remoteEffectOperationId}\`; when nothing was sent, abandon it with \`mstar store collaboration remote outbox-abandon --harness <abs> --operation ${remoteEffectOperationId} --reason <text>\`, otherwise settle it with \`mstar store collaboration remote outbox-dispatch --harness <abs> --operation ${remoteEffectOperationId}\` and \`mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->\`; reissue this move with the same --operation-id once it is settled.`
     : code === "issue.revision-conflict"
     ? `Run \`mstar issue show --id ${issueRecoveryIssueId}\` against the same harness selection if one was supplied, then rerun the original command with \`--expect <current-revision>\` added or replacing the stale value, keeping \`--operation-id\`, \`--actor\`, and the original payload unchanged.`
     : id === "issue.move" && code === "issue.scope-refused"
@@ -129,8 +129,9 @@ function refused(id: string, error: unknown, input?: IssueInput, context?: Invoc
     : [];
   const { details: engineDetails } = engineErrorFacts(error);
   const issueId = input?.id?.trim() || "<id>";
+  const remoteEffectOperationId = typeof engineDetails?.operationId === "string" && engineDetails.operationId !== "" ? engineDetails.operationId : "<id>";
   const hasPaths = paths.length > 0;
-  const recovery = issueRecoveryFor(id, code, message, issueId);
+  const recovery = issueRecoveryFor(id, code, message, issueId, remoteEffectOperationId);
   // Engine-authored details (e.g. `causes`) are never replaced by the family's
   // own diagnostic paths: whichever facts the thrown error carries are all
   // reported, so a structured capture failure keeps both its per-cause facts

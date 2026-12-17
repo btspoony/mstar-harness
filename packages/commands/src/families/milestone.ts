@@ -46,7 +46,7 @@ export function failure(id: string, error: unknown): CommandEnvelope<never> {
     };
   }
   const recovery = code === "remote.effect-pending"
-    ? "The write is durably pending in the remote outbox: inspect it with `mstar store collaboration remote outbox-show --harness <abs> --operation <id>`; nothing was applied yet."
+    ? "The write is durably pending in the remote outbox: inspect it with `mstar store collaboration remote outbox-show --harness <abs> --operation <id>`; when nothing was sent, abandon it with `mstar store collaboration remote outbox-abandon --harness <abs> --operation <id> --reason <text>`, otherwise settle it with `mstar store collaboration remote outbox-dispatch --harness <abs> --operation <id>` and `mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->`; reissue the same command with the same --operation-id once it is settled."
     : code === "milestone.invalid-input" ? invalidInputRecovery : fallbackRecovery;
   return refusalEnvelope({ command: id, status: "refused", code: code ?? `${id}.internal-error`, exitCode: 1, message, details: { operation: id, ...details }, recovery });
 }

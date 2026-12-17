@@ -57,9 +57,11 @@ export function expectUsageDiagnostic(result: RunResult, path: string): CliEnvel
 
 export function violationCodes(result: RunResult): string[] {
   const envelope = cliEnvelope(result, result.exitCode === 0 ? "ok" : "refused");
-  const perFile = (envelope.details?.results ?? envelope.data?.results)?.flatMap(({ violations }) => violations) ?? [];
-  const violations = envelope.details?.violations ?? (envelope.data?.violations as { code: string }[] | undefined) ?? (perFile.length > 0 ? perFile : undefined);
-  return violations?.map(({ code }) => code) ?? [envelope.code];
+  const violations = envelope.details?.violations ?? (envelope.data?.violations as { code: string }[] | undefined);
+  if (violations !== undefined) return violations.map(({ code }) => code);
+  const results = envelope.details?.results ?? envelope.data?.results;
+  if (results !== undefined) return results.flatMap(({ violations }) => violations.map(({ code }) => code));
+  return [envelope.code];
 }
 
 interface LintResult {
