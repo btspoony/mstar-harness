@@ -88,11 +88,19 @@ function schemaHintFor(id: string): string {
   return "mstar schema --command issue.tech-debt";
 }
 
-function issueRecoveryFor(id: string, code: string, message: string, issueRecoveryIssueId: string, remoteEffectOperationId: string): string {
+export function issueRecoveryFor(id: string, code: string, message: string, issueRecoveryIssueId: string, remoteEffectOperationId: string, remoteEffectState?: string): string {
   return code === "remote.effect-pending"
     ? id === "issue.move"
-      ? `The move is durably pending in the remote outbox: when nothing was sent, abandon it with \`mstar store collaboration remote outbox-abandon --harness <abs> --operation ${remoteEffectOperationId} --reason <text>\`, otherwise settle it with \`mstar store collaboration remote outbox-dispatch --harness <abs> --operation ${remoteEffectOperationId}\`, then record the provider answer with \`mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->\`; reissue this move with the same --operation-id once it is settled.`
-      : `The write is durably pending in the remote outbox: inspect it with \`mstar store collaboration remote outbox-show --harness <abs> --operation ${remoteEffectOperationId}\`, dispatch it with \`mstar store collaboration remote outbox-dispatch --harness <abs> --operation ${remoteEffectOperationId}\`, then record the provider answer with \`mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->\`; reissue this same command with the same --operation-id once it is settled.`
+      ? remoteEffectState === "conflict"
+        ? `The move is blocked by a conflicted remote outbox intent: record the reviewed resolution with \`mstar store collaboration remote outbox-resolve --harness <abs> --operation ${remoteEffectOperationId} --input <file>\`, then reissue this move with the same --operation-id once it is settled.`
+        : remoteEffectState === "unconfirmed"
+          ? `The move is durably pending in the remote outbox and its send is uncertain: reconcile the attempt with \`mstar store collaboration remote outbox-reconcile --harness <abs> --input <file|->\`, then reissue this move with the same --operation-id once it is settled.`
+          : `The move is durably pending in the remote outbox: when nothing was sent, abandon it with \`mstar store collaboration remote outbox-abandon --harness <abs> --operation ${remoteEffectOperationId} --reason <text>\`, otherwise settle it with \`mstar store collaboration remote outbox-dispatch --harness <abs> --operation ${remoteEffectOperationId}\`, then record the provider answer with \`mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->\`; reissue this move with the same --operation-id once it is settled.`
+      : remoteEffectState === "conflict"
+        ? `The write is blocked by a conflicted remote outbox intent: inspect it with \`mstar store collaboration remote outbox-show --harness <abs> --operation ${remoteEffectOperationId}\`, record a reviewed replacement with \`mstar store collaboration remote outbox-resolve --harness <abs> --operation ${remoteEffectOperationId} --input <file|->\`, then reissue this same command with the same --operation-id once the replacement confirms.`
+        : remoteEffectState === "unconfirmed"
+          ? `The write is durably pending in the remote outbox and its send is uncertain: reconcile the attempt with \`mstar store collaboration remote outbox-reconcile --harness <abs> --input <file|->\`, then reissue this same command with the same --operation-id once it confirms.`
+          : `The write is durably pending in the remote outbox: inspect it with \`mstar store collaboration remote outbox-show --harness <abs> --operation ${remoteEffectOperationId}\`, dispatch it with \`mstar store collaboration remote outbox-dispatch --harness <abs> --operation ${remoteEffectOperationId}\`, then record the provider answer with \`mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->\`; reissue this same command with the same --operation-id once it is settled.`
     : code === "issue.revision-conflict"
     ? `Run \`mstar issue show --id ${issueRecoveryIssueId}\` against the same harness selection if one was supplied, then rerun the original command with \`--expect <current-revision>\` added or replacing the stale value, keeping \`--operation-id\`, \`--actor\`, and the original payload unchanged.`
     : id === "issue.move" && code === "issue.scope-refused"
@@ -132,8 +140,9 @@ function refused(id: string, error: unknown, input?: IssueInput, context?: Invoc
   const { details: engineDetails } = engineErrorFacts(error);
   const issueId = input?.id?.trim() || "<id>";
   const remoteEffectOperationId = typeof engineDetails?.operationId === "string" && engineDetails.operationId !== "" ? engineDetails.operationId : "<id>";
+  const remoteEffectState = typeof engineDetails?.state === "string" && engineDetails.state !== "" ? engineDetails.state : undefined;
   const hasPaths = paths.length > 0;
-  const recovery = issueRecoveryFor(id, code, message, issueId, remoteEffectOperationId);
+  const recovery = issueRecoveryFor(id, code, message, issueId, remoteEffectOperationId, remoteEffectState);
   // Engine-authored details (e.g. `causes`) are never replaced by the family's
   // own diagnostic paths: whichever facts the thrown error carries are all
   // reported, so a structured capture failure keeps both its per-cause facts

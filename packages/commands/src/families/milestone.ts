@@ -45,8 +45,13 @@ export function failure(id: string, error: unknown): CommandEnvelope<never> {
       ...classifyUnexpectedCommandError({ command: id, error }),
     };
   }
+  const state = typeof details?.state === "string" && details.state !== "" ? details.state : undefined;
   const recovery = code === "remote.effect-pending"
-    ? "The write is durably pending in the remote outbox: inspect it with `mstar store collaboration remote outbox-show --harness <abs> --operation <id>`, dispatch it with `mstar store collaboration remote outbox-dispatch --harness <abs> --operation <id>`, then record the provider answer with `mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->`; reissue the same command with the same --operation once it is settled."
+    ? state === "conflict"
+      ? "The write is blocked by a conflicted remote outbox intent: inspect it with `mstar store collaboration remote outbox-show --harness <abs> --operation <id>`, record a reviewed replacement with `mstar store collaboration remote outbox-resolve --harness <abs> --operation <id> --input <file|->`, then reissue the same command with the same --operation once the replacement confirms."
+      : state === "unconfirmed"
+        ? "The write is durably pending in the remote outbox and its send is uncertain: reconcile the attempt with `mstar store collaboration remote outbox-reconcile --harness <abs> --input <file|->`, then reissue the same command with the same --operation once it confirms."
+        : "The write is durably pending in the remote outbox: inspect it with `mstar store collaboration remote outbox-show --harness <abs> --operation <id>`, dispatch it with `mstar store collaboration remote outbox-dispatch --harness <abs> --operation <id>`, then record the provider answer with `mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->`; reissue the same command with the same --operation once it is settled."
     : code === "milestone.invalid-input" ? invalidInputRecovery : fallbackRecovery;
   return refusalEnvelope({ command: id, status: "refused", code: code ?? `${id}.internal-error`, exitCode: 1, message, details: { operation: id, ...details }, recovery });
 }

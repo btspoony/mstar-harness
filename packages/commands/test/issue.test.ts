@@ -7,6 +7,7 @@ import { ensureCollaborationAuthority } from "@mstar-harness/engine/application"
 import { initializeStore, ISSUE_ACTION_NAMES, openStore } from "@mstar-harness/engine/kernel";
 import { admitCommandInput, executeCommand, getCommandDefinitions, getCommandSchemas, getPayloadSchema } from "../src/index.js";
 import { failure as milestoneFailure } from "../src/families/milestone.js";
+import { issueRecoveryFor } from "../src/families/issue.js";
 import type { CommandEffects, InvocationContext } from "../src/types.js";
 
 const HOME_ROOT = mkdtempSync(path.join(nodeOs.tmpdir(), "commands-issue-home-"));
@@ -347,6 +348,37 @@ describe("issue command family", () => {
     const scopedRecovery = scoped.status === "refused" ? scoped.details?.recovery : undefined;
     expect(String(scopedRecovery)).toContain("As an authorized actor");
     expect(String(scopedRecovery)).not.toContain("payload.reason");
+  });
+
+  test("remote effect-pending recovery routes by outbox state", () => {
+    const operation = "11111111-1111-4111-8111-111111111111";
+    const moveConflict = issueRecoveryFor("issue.move", "remote.effect-pending", "blocked", "issue-1", operation, "conflict");
+    expect(moveConflict).toContain(`outbox-resolve --harness <abs> --operation ${operation} --input <file>`);
+    expect(moveConflict).not.toContain("outbox-dispatch");
+    const moveUnconfirmed = issueRecoveryFor("issue.move", "remote.effect-pending", "blocked", "issue-1", operation, "unconfirmed");
+    expect(moveUnconfirmed).toContain("outbox-reconcile --harness <abs> --input <file|->");
+    expect(moveUnconfirmed).not.toContain("outbox-dispatch");
+    const moveEnqueued = issueRecoveryFor("issue.move", "remote.effect-pending", "blocked", "issue-1", operation, "enqueued");
+    expect(moveEnqueued).toContain("outbox-abandon");
+    expect(moveEnqueued).toContain("outbox-dispatch");
+    const addConflict = issueRecoveryFor("issue.add", "remote.effect-pending", "blocked", "issue-1", operation, "conflict");
+    expect(addConflict).toContain("outbox-resolve");
+    expect(addConflict).not.toContain("outbox-dispatch");
+    const addUnconfirmed = issueRecoveryFor("issue.add", "remote.effect-pending", "blocked", "issue-1", operation, "unconfirmed");
+    expect(addUnconfirmed).toContain("outbox-reconcile");
+    expect(addUnconfirmed).not.toContain("outbox-dispatch");
+    const addEnqueued = issueRecoveryFor("issue.add", "remote.effect-pending", "blocked", "issue-1", operation, "enqueued");
+    expect(addEnqueued).toContain("outbox-show");
+    const conflictError = Object.assign(new Error("blocked"), {
+      code: "remote.effect-pending",
+      details: { operationId: operation, state: "conflict" },
+    });
+    expect(String(milestoneFailure("milestone.add", conflictError).details?.recovery)).toContain("outbox-resolve");
+    const unconfirmedError = Object.assign(new Error("blocked"), {
+      code: "remote.effect-pending",
+      details: { operationId: operation, state: "unconfirmed" },
+    });
+    expect(String(milestoneFailure("milestone.add", unconfirmedError).details?.recovery)).toContain("outbox-reconcile");
   });
 
   test("issue read commands omit and reject the retired project selector", () => {
