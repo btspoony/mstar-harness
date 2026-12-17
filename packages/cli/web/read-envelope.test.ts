@@ -30,7 +30,9 @@ function server(move: Move) {
       data: { items, total: COUNT },
       storeRevision: versions.store,
       documentToken: `token-${versions.document}`,
-      projection: { generation: versions.projection, freshness: "fresh" },
+      projection: { observed: true, generation: versions.projection, freshness: "fresh" },
+      collaboration: null,
+      execution: null,
     };
     return new Response(JSON.stringify(envelope), { status: 200, headers: { "content-type": "application/json" } });
   }) as unknown as typeof fetch;
@@ -202,7 +204,9 @@ describe("a document edit between pages invalidates the paged snapshot", () => {
           data: { items, total: TOTAL },
           storeRevision: 7,
           documentToken: `doc-v${version}`,
-          projection: { generation: 4, freshness: "fresh" },
+          projection: { observed: true, generation: 4, freshness: "fresh" },
+          collaboration: null,
+          execution: null,
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       );

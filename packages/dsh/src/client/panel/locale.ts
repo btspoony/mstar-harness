@@ -1,4 +1,13 @@
-/** see packages/dsh/src/client/panel/locale.ts - `mstar-panel` locale namespace: the HOST-ONLY chrome this plugin still owns. After the unified-product migration (plan dsh-panel-unification Tasks 2–5) every product string comes from `@mstar-harness/ui`'s bilingual dictionary, keyed by the host's locale. What is left here is the seat chrome the shared layer cannot know: the panel's own name (tab type, guide capsule, nav landmark, sidebar row), the host affordance that opens the full page, and the seat's four transport states (which exist before any product screen does). The registry and the tab/zone/event-log/state/freshness families are DELETED with the surfaces that rendered them — dead copy in a shipped bundle is inventory, not a translation. */
+/**
+ * `mstar-panel` locale namespace: the HOST-ONLY chrome this plugin owns. Every
+ * product string comes from `@mstar-harness/ui`'s bilingual dictionary, keyed by
+ * the host's locale; what remains here is the seat chrome the shared layer cannot
+ * know — the panel's own name (tab type, guide capsule, nav landmark, sidebar
+ * row), the host affordance that opens the full page, and the seat's four
+ * transport states that exist before any product screen does.
+ *
+ * see packages/ui/src/locale/index.ts
+ */
 
 import type { LocaleDictOf } from '@deepseek-ai/dsh-client-ui-slots'
 

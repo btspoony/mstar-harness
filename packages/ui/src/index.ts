@@ -26,6 +26,7 @@ export * from "./view-model/milestones.ts";
 export * from "./view-model/overview.ts";
 export * from "./view-model/focus.ts";
 export * from "./view-model/runtime.ts";
+export * from "./view-model/collaboration.ts";
 
 /**
  * The primitives (Task 3). Each is exported by name, not by a namespace glob:
@@ -48,7 +49,6 @@ export { FieldGroup } from "./components/FieldGroup.tsx";
 export { Row } from "./components/Row.tsx";
 export { Collapsible } from "./components/Collapsible.tsx";
 export { Nav } from "./components/Nav.tsx";
-export { Tabs } from "./components/Tabs.tsx";
 export { FilterBar } from "./components/FilterBar.tsx";
 
 export type { StatusDotProps } from "./components/StatusDot.tsx";
@@ -65,7 +65,6 @@ export type { FieldGroupProps } from "./components/FieldGroup.tsx";
 export type { RowProps } from "./components/Row.tsx";
 export type { CollapsibleProps } from "./components/Collapsible.tsx";
 export type { NavItem, NavProps } from "./components/Nav.tsx";
-export type { TabItem, TabsProps } from "./components/Tabs.tsx";
 export type { AppliedFilter, FilterBarProps, FilterField, FilterOption } from "./components/FilterBar.tsx";
 
 /**
