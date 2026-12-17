@@ -12,11 +12,6 @@ import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, CommandRequirement, InvocationContext } from "../types.js";
 
-/**
- * One schema PER VERB: the CLI syntax keys must equal the schema keys, so a
- * shared schema would force `ingest` to accept `--adopt` and vice versa.
- * why: one schema per verb keeps the CLI syntax and the admitted input from drifting apart.
- */
 const pendingSchema = z.object({
   harness: z.string().optional(),
 }).strict();
@@ -61,12 +56,6 @@ const required: Record<Verb, (keyof Input)[]> = {
   ingest: ["records"],
 };
 
-/**
- * `--adopt` / `--force-adopt` / `--release` name one item each. Declared
- * variadic so an operator can pass several without the CLI refusing the
- * repetition.
- * why: these three are the only operator verbs, and each names a different ledger fact.
- */
 const variadicOptions: Partial<Record<keyof Input, true>> = { adopt: true, forceAdopt: true, release: true };
 
 class UsageError extends Error {}
@@ -87,11 +76,6 @@ function refused(code: string, message: string, recovery?: string, details?: Rec
     : Object.assign(error, { ...(recovery === undefined ? {} : { recovery }), ...(details === undefined ? {} : { details }) });
 }
 
-/**
- * Recovery text per refusal: every one names a documented entry to run, and
- * none of them tells the operator to hand-edit a credential file.
- * why: a refusal without its recovery line is a hard block, which the contract forbids.
- */
 const RECOVERY: Record<string, string> = {
   "linear.provider-disabled":
     "The Linear mirror is not enabled for this repository. Set enabled=true in the .mstarc [linear] block (with workspace and team), then re-run `mstar issue-sync pending`.",
@@ -142,9 +126,6 @@ function refusalFor(id: string, code: string, message: string, details?: Record<
     exitCode: 1,
     message: "[" + code + "] " + message,
     details: { operation: id, ...details },
-    // why: A literal, not a composed verb: the help-reachability prover must be able to read
-    // the command this refusal advertises (the per-code map above stays unprovable 
-    // behind its element access, which is the refusal-quality exemption, not this one).
     recovery: RECOVERY[code] ?? "Read the cause, resolve it, then re-run the same issue-sync verb: `mstar issue-sync pending` plans the work, `apply` records results, and `ingest` associates a listing.",
   });
 }
@@ -190,7 +171,6 @@ function failure(id: string, error: unknown): CommandEnvelope<never> {
   });
 }
 
-/** note: Everything a verb needs from the declarations, resolved once, before any write. */
 type Target = {
   harnessDir: string;
   linear: LinearBinding;
@@ -213,8 +193,6 @@ type Target = {
 async function resolveTarget(invocation: InvocationContext, input: Input): Promise<Target> {
   const harnessDir =
     resolveProcessHarnessDir(invocation.cwd, input.harness) ?? input.harness ?? invocation.controlRoot ?? invocation.cwd;
-  // why: The root is resolved ONCE and passed in: the harness's own checkout wins,
-  // and a harness that lives outside any checkout falls back to the invocation's.
   const repoRoot = resolveRepoRoot(harnessDir) ?? resolveRepoRoot(invocation.cwd) ?? invocation.cwd;
   const repo = readRepoLinearBinding(repoRoot);
   if (repo.kind === "absent") throw refused(repo.code, stripCode(repo.message));
@@ -240,12 +218,10 @@ async function resolveTarget(invocation: InvocationContext, input: Input): Promi
   };
 }
 
-/** note: A refusal message without its leading `[code]` - the envelope re-adds it. */
 function stripCode(message: string): string {
   return message.replace(/^\[[^\]]+\]\s*/, "");
 }
 
-/** note: The push context one ledger write carries: identity, mapping and the run token. */
 function pushContextFor(target: Target, runId: string | undefined): PushContext {
   return {
     identity: target.identity,
@@ -347,12 +323,7 @@ function requireMirror(authority: CollaborationAuthority): void {
   }
 }
 
-/**
- * Read a JSON argument: a file path, or `-` for stdin. An unreadable path or a
- * body that is not JSON is a USAGE refusal naming the flag - the caller
- * mistyped it, and no store work has happened yet.
- * why: `-` for stdin keeps payloads out of process argument lists and shell history.
- */
+/** see docs/specs/architecture/collaboration-authority.md (Mirror delivery and replay) */
 async function readJsonArgument(invocation: InvocationContext, value: string | undefined, flag: string): Promise<unknown> {
   const source = requireValue(value, flag);
   let raw: string;
@@ -375,7 +346,6 @@ async function readJsonArgument(invocation: InvocationContext, value: string | u
   }
 }
 
-/** note: `pending`'s item: the plan a caller's tools write, in the frozen envelope shape. */
 type PendingReport = {
   binding: { provider: "linear"; workspace: string; team: string; remoteProject: string };
   identity: { repo: string; author: string };
@@ -419,31 +389,17 @@ async function runPending(id: string, input: Input, invocation: InvocationContex
   });
 }
 
-/**
- * One entry of the `apply` report. `outcome` echoes the CALLER'S word
- * (confirmed/refused/ambiguous) exactly as it handed it in; the ledger state
- * each word produced appears only in `counts` (applied/unconfirmed/refused), so
- * the two vocabularies never mix inside one field.
- * why: the caller's word and the ledger state are different vocabularies and must not mix.
- */
 type ApplyItem = { localId: string; outcome: "confirmed" | "refused" | "ambiguous"; externalId: string | null; cause?: string };
 type ApplyReport = {
   bindingId: string;
   runId: string;
   adopted: Array<{ localId: string; externalId: string | null }>;
   released: string[];
-  /** note: whether this call ended the run it used, or left a borrowed lease to its holder. */
   lease: "released" | "left-to-the-holder";
   items: ApplyItem[];
   counts: { applied: number; unconfirmed: number; refused: number };
 };
 
-/**
- * Parse `--adopt <localId>=<issueUrl|externalId>`. The FIRST `=` splits, so an
- * identifier containing one survives; a value with no `=` is a usage error
- * rather than a silently ignored flag.
- * why: an unparseable pair must be refused loudly, never silently dropped or half-read.
- */
 function adoptPairs(values: readonly string[] | undefined): Array<{ localId: string; reference: string }> {
   return (values ?? []).map((value) => {
     const split = value.indexOf("=");
@@ -493,14 +449,6 @@ function assertOperatorVerbsAgree(
   }
 }
 
-/**
- * Validate the caller's results. A well-formed entry becomes a ledger write; an
- * ill-formed one does NOT abort the run - the frozen contract says a missing
- * field is that entry's refusal in the report.
- * why: per-item validation keeps one malformed entry from failing the whole run.
- * why: per-entry refusals keep the caller's word so the report reads like the input.
- */
-/** note: A per-item validation refusal keeps the caller's word and carries the cause. */
 function refusedItem(localId: string, cause: string): ApplyItem {
   return { localId, outcome: "refused", externalId: null, cause };
 }
@@ -589,23 +537,13 @@ function assertApplyOwnsHeldRun(
     const stale =
       row !== null && row.itemState === "pending" && row.externalId === null && isOlderInstant(row.updatedAt, held.startedAt);
     if (!stale) return false;
-    // why: an explicit `--adopt` in the SAME invocation establishes the identity
-    // before the results are recorded, so the documented recovery composition is
-    // not a stale apply: the adoption, not the older run, carries the identity.
     const adopted = adoptedIdentities.get(result.localId);
     if (adopted === undefined) return true;
-    // why: both sides go through the same normalizer, so a `--adopt` that names a
-    // Linear URL covers the result that names the identifier it resolves to.
     const named = result.externalId === null || result.externalId === undefined ? null : normalizedOrNull(result.externalId);
-    // why: a confirmed result must name the identity the adoption records; a
-    // different one is the identity conflict the recorder refuses per item, and
-    // the batch cannot be made sane by proceeding.
     if (result.outcome === "confirmed" && named !== adopted) return true;
     return false;
   });
   if (unadopted !== undefined) {
-    // why: the recovery is NOT the run-held one - `--take-run` would bypass this very
-    // guard, while the stale result is repaired by naming the identity it is about.
     throw refused(
       "sync.run-held",
       "these results belong to an earlier run: " + JSON.stringify(unadopted.localId) + " was claimed before the run now holding " +
@@ -624,19 +562,6 @@ function assertApplyOwnsHeldRun(
   }
 }
 
-/**
- * Record the caller's results, then END the run.
- *
- * The run is CONTINUED (same token), not re-acquired: `pending` claimed it and
- * left it held for exactly these tool calls. `--take-run` replaces a holder the
- * operator confirmed dead; with no run row at all - the normal case when
- * `pending` ran in a session that already released - this acquires a fresh one
- * so every write still carries a token.
- * why: apply both continues the held run and ends it, so the lease survives exactly
- * these writes - unless the batch was admitted only through adoption coverage: then
- * it borrowed a lease it never acquired, leaves it to its holder, and says so in
- * the report.
- */
 async function runApply(id: string, input: Input, invocation: InvocationContext): Promise<CommandEnvelope> {
   const adoptions = adoptPairs(input.adopt);
   const forcedAdopt = new Set((input.forceAdopt ?? []).map((value) => value.trim()).filter((value) => value !== ""));
@@ -677,8 +602,6 @@ async function runApply(id: string, input: Input, invocation: InvocationContext)
   }
   return syncWrite(target, (db, authority) => {
     requireMirror(authority);
-    // why: the ownership preflight below must see the identities this invocation
-    // already validates, so every operator verb is checked before it, not after.
     const adoptedIdentities = new Map<string, string>();
     for (const { localId, reference } of adoptions) {
       const externalId = externalIdOf(reference);
@@ -745,17 +668,11 @@ async function runApply(id: string, input: Input, invocation: InvocationContext)
       runId: active.runId,
       adopted: [],
       released: [],
-      // why: an operator who adopted a residue needs to know the newer holder still
-      // owns the direction, or the next `pending` refusal looks unexplained.
       lease: ownsRun ? "released" : "left-to-the-holder",
       items: [...parsed.refused],
       counts: { applied: 0, unconfirmed: 0, refused: parsed.refused.length },
     };
 
-    // why: Operator-confirmed adoptions are ordinary ledger verbs: the row takes the
-    // identity and forgets the previous one's proof, so the next `pending`
-    // converges this item's content onto the adopted issue instead of reporting
-    // it unchanged.
     for (const { localId, reference } of adoptions) {
       const adopted = adoptItem(db, localId, reference, {
         force: forcedAdopt.has(localId),
@@ -764,9 +681,6 @@ async function runApply(id: string, input: Input, invocation: InvocationContext)
       report.adopted.push({ localId, externalId: adopted.externalId });
     }
 
-    // why: A release clears a pending create with no remote id after the operator
-    // confirmed no issue carries its marker (`ingest` is how that is checked: an
-    // associated issue records an external id, which makes this flag refuse).
     if (released.size > 0) {
       reconcileWith(db, push, [], { release: released });
       report.released = [...released];
@@ -775,9 +689,6 @@ async function runApply(id: string, input: Input, invocation: InvocationContext)
     for (const outcome of recordResults(db, push, parsed.results)) {
       report.items.push({
         localId: outcome.localId,
-        // why: The CALLER'S word, echoed: `confirmed` stays `confirmed` whether the
-        // ledger landed `applied` or refused the entry as unclaimed; the ledger
-        // state it produced shows only in `counts`.
         outcome: outcome.outcome === "applied" ? "confirmed" : outcome.outcome === "unconfirmed" ? "ambiguous" : "refused",
         externalId: outcome.externalId,
         ...(outcome.cause === undefined ? {} : { cause: outcome.cause }),
@@ -792,13 +703,6 @@ async function runApply(id: string, input: Input, invocation: InvocationContext)
     return envelope(id, report);
   });
 }
-/**
- * Validate a listing the caller fetched. Unlike `--results`, an ill-formed
- * listing is the caller's own defect and nothing has been written yet, so it is
- * a usage refusal naming the entry - the association rule never sees a
- * half-built record.
- * why: a malformed listing is the caller's defect and must be refused before any ledger write.
- */
 function parseRecords(raw: unknown): Array<{
   externalId: string;
   url: string;
@@ -826,8 +730,6 @@ function parseRecords(raw: unknown): Array<{
     if (updatedAt === "" || Number.isNaN(Date.parse(updatedAt))) {
       throw new UsageError(name + " needs an ISO-8601 updatedAt; the ledger records it as the remote revision");
     }
-    // why: title and state are not defaulted: a malformed record would become a fake
-    // drift report against real ledger facts, so it is refused per item instead.
     const title = typeof record.title === "string" ? record.title.trim() : "";
     if (title === "") throw new UsageError(name + " has no title; mstar never guesses remote content");
     const state = typeof record.state === "string" ? record.state.trim() : "";
@@ -849,7 +751,6 @@ function parseRecords(raw: unknown): Array<{
   });
 }
 
-/** note: `ingest`'s envelope: the five association buckets, counted and listed. */
 type IngestEnvelope = IngestReport & {
   bindingId: string;
   identity: { repo: string; author: string };
