@@ -30,7 +30,7 @@ describe("coordinator-seat derivation", () => {
       "workflow.resume",
       "workflow.close",
       "workflow.cleanup",
-      "workflow-note.append",
+      "workflow.note",
       "iteration.run",
       "worktree.register",
     ]) {
@@ -46,7 +46,8 @@ describe("coordinator-seat derivation", () => {
       "plan.status",
       "plan.issue-add",
       "plan.issue-close",
-      "workflow-note.coverage",
+      "plan.findings-cleanup",
+      "issue.tech-debt",
       "workflow.status",
       "issue.add",
       "iteration.status",
@@ -64,10 +65,9 @@ describe("coordinator-seat derivation", () => {
   // this table records, per seat-bearing family, the actions that stay leaf-reachable.
   const LEAF_ACTIONS_BY_FAMILY: Readonly<Record<string, readonly string[]>> = {
     workflow: ["status"],
-    "workflow-note": [],
-    plan: ["prepare", "progress", "issue-add", "issue-close", "status"],
-    session: [],
-    iteration: ["status", "next", "push-check"],
+    plan: ["prepare", "progress", "issue-add", "issue-close", "status", "findings-cleanup"],
+    session: ["origin"],
+    iteration: ["status", "next", "push-check", "planboard"],
     worktree: ["verify", "qc-alignment", "cleanup"],
   };
 

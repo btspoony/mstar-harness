@@ -533,7 +533,7 @@ describe("formatPluginVersionDoctorNote", () => {
       `CLI ${NEW} is newer than installed plugin ${BASE} \u2014 update the Morning Star plugin (@mstar-harness/opencode) and restart OpenCode.`,
     );
     expect(formatPluginVersionDoctorNote("cursor", NEW, BASE)).toBe(
-      `CLI ${NEW} is newer than installed plugin ${BASE} \u2014 update the Morning Star plugin checkout (git pull, or re-run mstar-harness init --target cursor).`,
+      `CLI ${NEW} is newer than installed plugin ${BASE} \u2014 update the Morning Star plugin checkout (git pull, or re-run mstar init --target cursor).`,
     );
     expect(formatPluginVersionDoctorNote("codex", NEW, BASE)).toBe(
       `CLI ${NEW} is newer than installed plugin ${BASE} \u2014 update the Morning Star plugin: codex plugin marketplace upgrade, then codex plugin add morning-star-harness@mstar-repo.`,
@@ -542,13 +542,13 @@ describe("formatPluginVersionDoctorNote", () => {
       `CLI ${NEW} is newer than installed plugin ${BASE} \u2014 update the Morning Star plugin: omp plugin install @mstar-harness/omp@${NEW}.`,
     );
     expect(formatPluginVersionDoctorNote("dsh", NEW, BASE)).toBe(
-      `CLI ${NEW} is newer than installed plugin ${BASE} \u2014 update the Morning Star plugin: re-run mstar-harness init --target dsh (re-adds @mstar-harness/dsh in the web profile).`,
+      `CLI ${NEW} is newer than installed plugin ${BASE} \u2014 update the Morning Star plugin: re-run mstar init --target dsh (re-adds @mstar-harness/dsh in the web profile).`,
     );
     expect(formatPluginVersionDoctorNote("kimi", NEW, BASE)).toBe(
       `CLI ${NEW} is newer than installed plugin ${BASE} \u2014 update the Morning Star plugin via the Kimi TUI: /plugins install.`,
     );
     expect(formatPluginVersionDoctorNote("agy", NEW, BASE)).toBe(
-      `CLI ${NEW} is newer than installed plugin ${BASE} \u2014 update the Morning Star plugin: re-run mstar-harness init --target agy (or \`agy plugin install https://github.com/btspoony/mstar-harness\`).`,
+      `CLI ${NEW} is newer than installed plugin ${BASE} \u2014 update the Morning Star plugin: re-run mstar init --target agy (or \`agy plugin install https://github.com/btspoony/mstar-harness\`).`,
     );
   });
 
@@ -557,10 +557,10 @@ describe("formatPluginVersionDoctorNote", () => {
       "No installed Morning Star plugin found under ~/.zcode/cli/plugins/cache/ (install from the mstar-local marketplace).",
     );
     expect(formatPluginVersionDoctorNote("opencode", BASE, null)).toBe(
-      "No installed Morning Star plugin found under ~/.cache/opencode/packages/ (run mstar-harness init --target opencode to add @mstar-harness/opencode).",
+      "No installed Morning Star plugin found under ~/.cache/opencode/packages/ (run mstar init --target opencode to add @mstar-harness/opencode).",
     );
     expect(formatPluginVersionDoctorNote("cursor", BASE, null)).toBe(
-      "No installed Morning Star plugin found under ~/.cursor/plugins/ (run mstar-harness init --target cursor).",
+      "No installed Morning Star plugin found under ~/.cursor/plugins/ (run mstar init --target cursor).",
     );
     expect(formatPluginVersionDoctorNote("codex", BASE, null)).toBe(
       "No installed Morning Star plugin found in `codex plugin list` (install: codex plugin add morning-star-harness@mstar-repo).",
@@ -569,13 +569,13 @@ describe("formatPluginVersionDoctorNote", () => {
       "No installed Morning Star plugin found in `omp plugin list` (install: omp plugin install @mstar-harness/omp).",
     );
     expect(formatPluginVersionDoctorNote("dsh", BASE, null)).toBe(
-      "No installed Morning Star plugin found under ~/.dsh/profiles/ (run mstar-harness init --target dsh to add @mstar-harness/dsh).",
+      "No installed Morning Star plugin found under ~/.dsh/profiles/ (run mstar init --target dsh to add @mstar-harness/dsh).",
     );
     expect(formatPluginVersionDoctorNote("kimi", BASE, null)).toBe(
       "No installed Morning Star plugin found under $KIMI_CODE_HOME/plugins/managed (install via the Kimi TUI: /plugins install).",
     );
     expect(formatPluginVersionDoctorNote("agy", BASE, null)).toBe(
-      "No installed Morning Star plugin found under ~/.gemini/config/plugins/ (run mstar-harness init --target agy, or `agy plugin install https://github.com/btspoony/mstar-harness`).",
+      "No installed Morning Star plugin found under ~/.gemini/config/plugins/ (run mstar init --target agy, or `agy plugin install https://github.com/btspoony/mstar-harness`).",
     );
   });
 

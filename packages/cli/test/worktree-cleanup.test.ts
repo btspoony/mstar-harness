@@ -251,13 +251,10 @@ function completedHandoff(sourceBranch: string, worktreePath: string, integratio
     qa: { gate: "mandatory", decision: "pass", report: evidence },
     accepted_by: "cleanup-coordinator",
     accepted_at: "2026-09-15T00:30:00Z",
-    integration: {
-      target_branch: "iteration-stack/wf-1/s01",
-      worktree_path: integrationPath,
+    delivery: {
       base_sha: baseSha,
-      started_at: "2026-09-15T01:00:00Z",
       result_sha: resultSha,
-      verified_at: "2026-09-15T01:30:00Z",
+      layer_ref: "iteration-stack/wf-1/s01",
     },
     completed_at: "2026-09-15T02:00:00Z",
   };
@@ -279,13 +276,7 @@ function storedCompletion(
     review_head: handoff.review_head,
     qc: handoff.qc,
     acceptance: handoff.qa,
-    integration: {
-      target_branch: handoff.integration.target_branch,
-      worktree_path: handoff.integration.worktree_path,
-      base_sha: handoff.integration.base_sha,
-      result_sha: handoff.integration.result_sha,
-      verified_at: handoff.integration.verified_at,
-    },
+    delivery: handoff.delivery,
     completed_by: handoff.accepted_by,
     completed_at: handoff.completed_at,
   };
@@ -1307,7 +1298,7 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
         completed_at: handoff.completed_at,
       });
       expect(retained.coordination?.completion?.source_sha).toBe(git(["rev-parse", "HEAD"], fx.doneWt));
-      expect(retained.coordination?.completion?.integration?.result_sha).toBe(git(["rev-parse", "HEAD"], fx.deliveryWt));
+      expect(retained.coordination?.completion?.delivery?.result_sha).toBe(git(["rev-parse", "HEAD"], fx.deliveryWt));
 
       const dry = runCli(["worktree", "cleanup", "--workflow", "wf-1", "--harness", fx.root], fx.root);
       if (dry.exitCode !== 0) throw new Error(message(dry));
@@ -1398,7 +1389,7 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
         status: "running",
         started_at: "2026-09-12",
         updated_at: "2026-09-12",
-        branch: { source: "feature/done-a", target: fx.mainBranch },
+        branch: { work: "feature/done-a", target: fx.mainBranch },
         plans: [row("other-plan", "Todo", { metadata: { working_branch: "feature/done-a", worktree_path: fx.doneWt } })],
       });
       patchStoredPlan(fx.root, "wf-other", "other-plan", { status: "Done", completion: storedCompletion(handoff) });
@@ -2574,13 +2565,7 @@ function legacyCompletion(handoff: ReturnType<typeof completedHandoff>, reviewBa
     review_head: handoff.review_head,
     qc: handoff.qc,
     qa: handoff.qa,
-    integration: {
-      target_branch: handoff.integration.target_branch,
-      worktree_path: handoff.integration.worktree_path,
-      base_sha: handoff.integration.base_sha,
-      result_sha: handoff.integration.result_sha,
-      verified_at: handoff.integration.verified_at,
-    },
+    delivery: handoff.delivery,
     completed_by: handoff.accepted_by,
     completed_at: handoff.completed_at,
   };

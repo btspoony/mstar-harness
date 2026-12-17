@@ -177,7 +177,7 @@ function planBinding(source: ActiveSetSource, hint: SessionHint): ActiveWorkflow
   for (const entry of source.entries) {
     const snapshot = source.snapshotOf(entry)
     if (snapshot === undefined) continue
-    if (activeRowsOf(snapshot).some((row) => row?.id === planId || row?.plan_id === planId)) {
+    if (activeRowsOf(snapshot).some((row) => row?.id === planId)) {
       matches.set(entry.id, entry)
     }
   }

@@ -5,10 +5,10 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 /** One observed lifecycle owner claim. */
 export type ActiveLifecycleBranch = { branch: string; workflowId: string | null; planId: string | null };
 
-/** The stable identity of a lifecycle plan row, preferring its canonical id. */
+/** The stable identity of a lifecycle plan row (canonical `id` only). */
 export function activeLifecyclePlanId(row: unknown): string | null {
   if (!isPlainObject(row)) return null;
-  return typeof row.id === "string" ? row.id : typeof row.plan_id === "string" ? row.plan_id : null;
+  return typeof row.id === "string" ? row.id : null;
 }
 
 /** Collect ownership, including retained L2 tracks; base/target are not ownership. */

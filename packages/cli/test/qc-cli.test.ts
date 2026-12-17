@@ -72,7 +72,7 @@ None.
 describe("mstar qc validate-report", () => {
   test("conforming report returns zero violations", () => {
     withReport(VALID_REPORT, (path) => {
-      const result = runCli(["qc", "validate-report", path]);
+      const result = runCli(["review", "validate-qc-report", path]);
       expect(result.exitCode).toBe(0);
       expect(envelope(result)).toMatchObject({ status: "ok", data: { ok: true, violations: [] } });
     });
@@ -81,7 +81,7 @@ describe("mstar qc validate-report", () => {
 
   test("stale Summary counts exit 1 with the violation code and a fix", () => {
     withReport(VALID_REPORT.replace("| \ud83d\udfe2 Suggestion | 1 |", "| \ud83d\udfe2 Suggestion | 0 |"), (path) => {
-      const result = runCli(["qc", "validate-report", path]);
+      const result = runCli(["review", "validate-qc-report", path]);
       expect(result.exitCode).toBe(1);
       const response = envelope(result);
       expect(response.status).toBe("refused");
@@ -92,7 +92,7 @@ describe("mstar qc validate-report", () => {
 
   test("a report with no frontmatter exits 1", () => {
     withReport("# Code Review Report\n\n**Verdict**: Approve\n", (path) => {
-      const result = runCli(["qc", "validate-report", path]);
+      const result = runCli(["review", "validate-qc-report", path]);
       expect(result.exitCode).toBe(1);
       expect(envelope(result).code).toBe("qcreview.report.missing-frontmatter");
     });

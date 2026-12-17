@@ -266,7 +266,7 @@ test("legacy authority refusal names the supported status recovery", async () =>
     refused,
     "[execution.not-active] the execution authority is staged; terminal adoption requires an active authority. " +
       "Finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>`.",
-    "mstar status validate against the harness named in details.harness when present.",
+    "Run mstar status validate against the harness named in details.harness when present.",
   );
 });
 test("registered-row refusal advertises the existing close path", async () => {

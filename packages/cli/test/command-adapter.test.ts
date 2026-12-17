@@ -249,7 +249,7 @@ describe("generated CLI adapter", () => {
     expect(envelope.details?.recovery).toContain("JSON progress object");
     expect(envelope.details?.recovery).not.toContain("--progress <status>");
   });
-  test("registered workflow-note append accepts acquired CLI context identities and rejects unsafe selectors", async () => {
+  test("registered workflow note accepts acquired CLI context identities and rejects unsafe selectors", async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "cli-note-identity-"));
     const harnessDir = path.join(root, ".mstar");
     mkdirSync(harnessDir, { recursive: true });
@@ -281,7 +281,7 @@ describe("generated CLI adapter", () => {
     const priorMinted = process.env.MSTAR_EXECUTION_IDENTITY;
     const priorDsh = process.env.DSH_SESSION_ID;
     const append = (id: string, flags: string[] = []) => run([
-      "workflow-note", "append", "--workflow", workflow, "--session-ref", sessionRef,
+      "workflow", "note", "--workflow", workflow, "--session-ref", sessionRef,
       "--id", id, "--text", id, "--harness", harnessDir, ...flags,
     ]);
     try {
@@ -518,49 +518,49 @@ describe("generated CLI adapter", () => {
   });
 
   test("report accepts empty input and invokes the bounded canonical handler", async () => {
-    const empty = await run(["report"]);
+    const empty = await run(["harness", "report"]);
     expect(empty.status).toBe(0);
     expect(JSON.parse(empty.stdout)).toMatchObject({
-      command: "report",
+      command: "harness.report",
       status: "ok",
-      code: "report.ok",
+      code: "harness.report.ok",
       data: { issueUrl: expect.stringContaining("issues/new"), prompt: expect.stringContaining("Title: \"absent\"") },
     });
 
-    const titled = await run(["report", "--title", "CLI report", "--exit-status", "2", "--version-overrides", "{\"cli\":\"override\"}"]);
+    const titled = await run(["harness", "report", "--title", "CLI report", "--exit-status", "2", "--version-overrides", "{\"cli\":\"override\"}"]);
     expect(titled.status).toBe(0);
     expect(JSON.parse(titled.stdout).data.prompt).toContain("Caller-supplied version overrides:");
-    const oversized = await run(["report", "--title", "x".repeat(8193)]);
+    const oversized = await run(["harness", "report", "--title", "x".repeat(8193)]);
     expect(oversized.status).toBe(1);
     expect(JSON.parse(oversized.stdout)).toMatchObject({
-      command: "report",
+      command: "harness.report",
       status: "refused",
-      code: "report.input-too-large",
+      code: "harness.report.input-too-large",
       details: { field: "title", limit: 8192 },
     });
     expect(JSON.parse(titled.stdout).data.prompt).toContain("Title: \"CLI report\"");
   });
-  test("report decodes CLI JSON arguments into the bounded array handler", async () => {
-    const result = await run(["report", "--arguments", '["first","second"]']);
+  test("harness report decodes CLI JSON arguments into the bounded array handler", async () => {
+    const result = await run(["harness", "report", "--arguments", '["first","second"]']);
     expect(result.status).toBe(0);
     const envelope = JSON.parse(result.stdout);
-    expect(envelope).toMatchObject({ command: "report", status: "ok", code: "report.ok" });
+    expect(envelope).toMatchObject({ command: "harness.report", status: "ok", code: "harness.report.ok" });
     expect(envelope.data.prompt).toContain('Arguments: ["first","second"]');
-    const mcp = await executeCommand("report", { arguments: ["first", "second"] }, context());
+    const mcp = await executeCommand("harness.report", { arguments: ["first", "second"] }, context());
     expect(envelope.data.prompt).toBe(mcp.data.prompt);
 
-    const tooLarge = await run(["report", "--arguments", JSON.stringify(["x".repeat(8193)])]);
+    const tooLarge = await run(["harness", "report", "--arguments", JSON.stringify(["x".repeat(8193)])]);
     expect(JSON.parse(tooLarge.stdout)).toMatchObject({
-      command: "report",
+      command: "harness.report",
       status: "refused",
-      code: "report.input-too-large",
+      code: "harness.report.input-too-large",
       details: { field: "arguments", limit: 8192 },
     });
 
-    const invalid = await run(["report", "--arguments", "[not-json"]);
+    const invalid = await run(["harness", "report", "--arguments", "[not-json"]);
     expect(invalid.status).toBe(2);
     expect(JSON.parse(invalid.stdout)).toMatchObject({
-      command: "report",
+      command: "harness.report",
       status: "usage",
       code: "command.invalid-input",
       exitCode: 2,
@@ -568,18 +568,18 @@ describe("generated CLI adapter", () => {
   });
 
   test("report rejects an empty exit status", async () => {
-    const result = await run(["report", "--exit-status", ""]);
+    const result = await run(["harness", "report", "--exit-status", ""]);
     expect(result.status).toBe(2);
-    expect(JSON.parse(result.stdout)).toMatchObject({ command: "report", status: "usage", code: "command.invalid-input" });
+    expect(JSON.parse(result.stdout)).toMatchObject({ command: "harness.report", status: "usage", code: "command.invalid-input" });
   });
 
 
 
   test("report rejects unknown and file options as invalid input", async () => {
     for (const option of ["--unknown", "--file"]) {
-      const result = await run(["report", option]);
+      const result = await run(["harness", "report", option]);
       expect(JSON.parse(result.stdout)).toMatchObject({
-        command: "report",
+        command: "harness.report",
         status: "usage",
         code: "command.invalid-input",
         exitCode: 2,
@@ -964,10 +964,10 @@ describe("payload option decoding", () => {
 });
 
 test("payload decoding reports malformed JSON as usage without executing the command", async () => {
-  const result = await run(["report", "--arguments", "[not-json"]);
+  const result = await run(["harness", "report", "--arguments", "[not-json"]);
   expect(result.status).toBe(2);
   expect(JSON.parse(result.stdout)).toMatchObject({
-    command: "report",
+    command: "harness.report",
     status: "usage",
     code: "command.invalid-input",
     exitCode: 2,
@@ -975,8 +975,8 @@ test("payload decoding reports malformed JSON as usage without executing the com
 });
 
 test("sparse input reaches the command resolver without transport defaulting", async () => {
-  const result = await run(["report"]);
-  expect(JSON.parse(result.stdout)).toMatchObject({ command: "report", status: "ok" });
+  const result = await run(["harness", "report"]);
+  expect(JSON.parse(result.stdout)).toMatchObject({ command: "harness.report", status: "ok" });
 });
 test("plan payload decode returns indexed field paths in the usage envelope", async () => {
   const result = await run(["plan", "issue-add", "--entries", "[{},5]"]);
@@ -1364,7 +1364,7 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
 
   test("REAL init without opencode on PATH refuses naming the install command and writes nothing (flag absent)", () => {
     const root = tempProject();
-    const result = runInit(["--target", "opencode", "--yes", "--scope", "project", "--no-global-cli"], ISOLATED_PATH, root);
+    const result = runInit(["--target", "opencode", "--scope", "project", "--no-global-cli"], ISOLATED_PATH, root);
     const output = `${result.stdout}\n${result.stderr}`;
     expect(output).toContain("opencode CLI not found on PATH");
     expect(output).toContain("https://opencode.ai");
@@ -1375,10 +1375,20 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
 
   test("the retired --opencode-generation flag is refused at parse time without writing config", () => {
     const root = tempProject();
-    const result = runInit(["--target", "opencode", "--yes", "--scope", "project", "--no-global-cli", "--opencode-generation", "v2"], ISOLATED_PATH, root);
+    const result = runInit(["--target", "opencode", "--scope", "project", "--no-global-cli", "--opencode-generation", "v2"], ISOLATED_PATH, root);
     const output = `${result.stdout}\n${result.stderr}`;
     expect(result.exitCode).not.toBe(0);
     expect(output).toContain("--opencode-generation");
+    expect(output).toMatch(/unknown option/i);
+    expect(existsSync(join(root, "opencode.json"))).toBe(false);
+  });
+
+  test("the retired --yes flag is refused at parse time without writing config", () => {
+    const root = tempProject();
+    const result = runInit(["--target", "opencode", "--yes", "--scope", "project", "--no-global-cli"], ISOLATED_PATH, root);
+    const output = `${result.stdout}\n${result.stderr}`;
+    expect(result.exitCode).not.toBe(0);
+    expect(output).toContain("--yes");
     expect(output).toMatch(/unknown option/i);
     expect(existsSync(join(root, "opencode.json"))).toBe(false);
   });
@@ -1393,7 +1403,7 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     writeFileSync(join(root, "opencode.json"), original, "utf8");
     const binDir = stubOpencode("opencode v2.0.24");
     const result = runInit(
-      ["--target", "opencode", "--yes", "--scope", "project", "--no-global-cli"],
+      ["--target", "opencode", "--scope", "project", "--no-global-cli"],
       `${binDir}:${ISOLATED_PATH}`,
       root,
     );
@@ -1426,7 +1436,7 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     const nodeDir = stubNode(aboveFloorNodeVersion);
 
     const flatProject = runDoctorCli(
-      ["doctor", "--target", "opencode", "--scope", "project", "--opencode-generation", "v2"],
+      ["doctor", "--target", "opencode", "--scope", "project"],
       `${binDir}:${nodeDir}:${ISOLATED_PATH}`,
       home,
       projectRoot,
@@ -1435,7 +1445,7 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     expect(`${flatProject.stdout}\n${flatProject.stderr}`).toContain("legacy flat");
 
     const globalDoctor = runDoctorCli(
-      ["doctor", "--target", "opencode", "--scope", "global", "--opencode-generation", "v2"],
+      ["doctor", "--target", "opencode", "--scope", "global"],
       `${binDir}:${nodeDir}:${ISOLATED_PATH}`,
       home,
       projectRoot,
@@ -1461,7 +1471,7 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     const nodeDir = stubNode(belowFloorNodeVersion);
 
     const result = runDoctorCli(
-      ["doctor", "--target", "opencode", "--scope", "global", "--opencode-generation", "v2"],
+      ["doctor", "--target", "opencode", "--scope", "global"],
       `${binDir}:${nodeDir}:${ISOLATED_PATH}`,
       home,
       projectRoot,
@@ -1482,7 +1492,7 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     // Project file keeps serving the V1 host; the v2 init runs against the
     // global fixture config (a different file), so no conflict is read.
     const result = runInit(
-      ["--target", "opencode", "--yes", "--scope", "global", "--no-global-cli"],
+      ["--target", "opencode", "--scope", "global", "--no-global-cli"],
       `${binDir}:${ISOLATED_PATH}`,
       root,
       { HOME: tempProject() },
@@ -1496,7 +1506,7 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     const root = tempProject();
     const binDir = stubOpencode("opencode v2.0.24");
     const result = runInit(
-      ["--target", "opencode", "--yes", "--scope", "project", "--no-global-cli"],
+      ["--target", "opencode", "--scope", "project", "--no-global-cli"],
       `${binDir}:${ISOLATED_PATH}`,
       root,
     );
@@ -1511,7 +1521,7 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
 
   test("dry-run without opencode on PATH previews the V2 write set without presence probe or refusal", () => {
     const root = tempProject();
-    const result = runInit(["--target", "opencode", "--yes", "--scope", "project", "--no-global-cli", "--dry-run"], ISOLATED_PATH, root);
+    const result = runInit(["--target", "opencode", "--scope", "project", "--no-global-cli", "--dry-run"], ISOLATED_PATH, root);
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain(`Plugin: @mstar-harness/opencode-v2@${readHarnessVersion()}`);
     expect(result.stdout).toContain("Schema: preserved as-is");
@@ -1522,7 +1532,7 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     const root = tempProject();
     const binDir = stubOpencode("opencode v2.0.24");
     const ok = runInit(
-      ["--target", "opencode", "--yes", "--scope", "project", "--no-global-cli", "--output", "nested/custom.json"],
+      ["--target", "opencode", "--scope", "project", "--no-global-cli", "--output", "nested/custom.json"],
       `${binDir}:${ISOLATED_PATH}`,
       root,
     );
@@ -1530,7 +1540,7 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     expect(existsSync(join(root, "nested/custom.json"))).toBe(true);
 
     const escape = runInit(
-      ["--target", "opencode", "--yes", "--scope", "project", "--no-global-cli", "--output", "../escape.json"],
+      ["--target", "opencode", "--scope", "project", "--no-global-cli", "--output", "../escape.json"],
       `${binDir}:${ISOLATED_PATH}`,
       root,
     );

@@ -63,16 +63,18 @@ describe("tool profile declaration", () => {
 
   test("names the maintenance set the plan declared", () => {
     expect([...MAINTENANCE_TOOL_PROFILE].sort()).toEqual([
-      "design-md.validate",
+      "host.plugin",
       "issue-sync.apply",
       "issue-sync.ingest",
       "issue-sync.pending",
-      "planboard.check",
-      "plugin.validate",
+      "issue.tech-debt",
+      "iteration.planboard",
+      "persist.delete",
+      "persist.get",
+      "persist.list",
+      "persist.write",
+      "plan.findings-cleanup",
       "roles.validate",
-      "skill.lint",
-      "status.findings-cleanup",
-      "status.tech-debt",
     ]);
   });
 
@@ -108,7 +110,7 @@ describe("tool profile declaration", () => {
   test("an id in neither list is refused rather than defaulted to runtime", () => {
     expect(() => toolProfileOf("plan.not-a-command")).toThrow(RangeError);
     expect(toolProfileOf("plan.prepare")).toBe("runtime");
-    expect(toolProfileOf("planboard.check")).toBe("full");
+    expect(toolProfileOf("iteration.planboard")).toBe("full");
   });
 });
 
@@ -117,7 +119,7 @@ describe("selectToolProfile", () => {
     const { published, hidden } = selectToolProfile(CATALOGUE, "runtime");
     expect(published.map(({ id }) => id)).toEqual(CATALOGUE.map(({ id }) => id).filter((id) => !MAINTENANCE_TOOL_PROFILE.includes(id)));
     expect(hidden.map(({ id }) => id)).toEqual([...MAINTENANCE_TOOL_PROFILE]);
-    expect(published).toHaveLength(CATALOGUE.length - 10);
+    expect(published).toHaveLength(CATALOGUE.length - MAINTENANCE_TOOL_PROFILE.length);
   });
 
   test("full publishes the whole catalogue and hides nothing", () => {

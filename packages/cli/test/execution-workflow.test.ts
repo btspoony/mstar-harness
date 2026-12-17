@@ -567,7 +567,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
     // `branch.work` is a `type: plan` delivery anchor: the iteration refuses it
     // and names its own members, so the caller corrects the call in one retry.
     const refused = runCli(
-      workflowVerbArgs("delivery-anchors", fixture, bound, await workflowTokenOf(fixture, ITERATION_ID), "anchors-type-refused", [
+      workflowVerbArgs("config", fixture, bound, await workflowTokenOf(fixture, ITERATION_ID), "anchors-type-refused", [
         "--branch-work",
         "fix/wrong-type",
         "--reason",
@@ -589,7 +589,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
     // The anchors the type DOES carry stay revisable, and the header never gains
     // the `work` key the refusal rejected.
     const based = runCli(
-      workflowVerbArgs("delivery-anchors", fixture, bound, await workflowTokenOf(fixture, ITERATION_ID), "anchors-type-base", [
+      workflowVerbArgs("config", fixture, bound, await workflowTokenOf(fixture, ITERATION_ID), "anchors-type-base", [
         "--branch-base",
         "release/root",
         "--reason",
@@ -732,7 +732,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
     // A missing --reason is a usage error: the correction is auditable or it is
     // not admitted.
     const noReason = runCli(
-      workflowVerbArgs("delivery-anchors", fixture, bound, await workflowTokenOf(fixture), "anchors-no-reason", [
+      workflowVerbArgs("config", fixture, bound, await workflowTokenOf(fixture), "anchors-no-reason", [
         "--branch-work",
         "fix/corrected",
       ]),
@@ -741,13 +741,13 @@ describe("mstar workflow \u2014 documented invocation", () => {
     );
     expect(jsonOf(noReason)).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
     expect(String(jsonOf(noReason).message)).toContain("a non-empty reason is required");
-    expect(String(jsonOf(noReason).message)).not.toContain("at least one delivery anchor is required");
+    expect(String(jsonOf(noReason).message)).not.toContain("at least one delivery configuration value is required");
     // The verb's own refusal — not a parser refusal of an unknown command.
     expect((jsonOf(noReason).details as { diagnostics?: unknown } | null)?.diagnostics).toBeUndefined();
 
     // An empty anchor is refused with the same diagnostic.
     const emptySource = runCli(
-      workflowVerbArgs("delivery-anchors", fixture, bound, await workflowTokenOf(fixture), "anchors-empty", [
+      workflowVerbArgs("config", fixture, bound, await workflowTokenOf(fixture), "anchors-empty", [
         "--branch-work",
         "",
         "--reason",
@@ -761,7 +761,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
     // Neither anchor named is a usage error too: the verb always states what it
     // records, so a call that corrects nothing is never admitted.
     const noAnchor = runCli(
-      workflowVerbArgs("delivery-anchors", fixture, bound, await workflowTokenOf(fixture), "anchors-no-anchor", [
+      workflowVerbArgs("config", fixture, bound, await workflowTokenOf(fixture), "anchors-no-anchor", [
         "--reason",
         "operator correction",
       ]),
@@ -770,20 +770,20 @@ describe("mstar workflow \u2014 documented invocation", () => {
     );
     expect(jsonOf(noAnchor)).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
     expect((jsonOf(noAnchor).details as { diagnostics?: unknown } | null)?.diagnostics).toBeUndefined();
-    expect(String(jsonOf(noAnchor).message)).toContain("at least one delivery anchor is required");
+    expect(String(jsonOf(noAnchor).message)).toContain("at least one delivery configuration value is required");
     expect(String(jsonOf(noAnchor).message)).not.toContain("a non-empty reason is required");
     expect((await storedHeader(fixture)).branch).toEqual({ base: "main", work: "feature/exec-workflow", target: "main" });
 
     // Neither an anchor nor a reason: BOTH are reported in one usage refusal, so
     // a malformed call is not a repeated guessing loop (issue #499 review F2).
     const neither = runCli(
-      workflowVerbArgs("delivery-anchors", fixture, bound, await workflowTokenOf(fixture), "anchors-neither", []),
+      workflowVerbArgs("config", fixture, bound, await workflowTokenOf(fixture), "anchors-neither", []),
       fixture,
       identity,
     );
     expect(jsonOf(neither)).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
     expect((jsonOf(neither).details as { diagnostics?: unknown } | null)?.diagnostics).toBeUndefined();
-    expect(String(jsonOf(neither).message)).toContain("at least one delivery anchor is required");
+    expect(String(jsonOf(neither).message)).toContain("at least one delivery configuration value is required");
     expect(String(jsonOf(neither).message)).toContain("a non-empty reason is required");
     expect((await storedHeader(fixture)).branch).toEqual({ base: "main", work: "feature/exec-workflow", target: "main" });
 
@@ -791,7 +791,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
     // even the collapsed call is corrected on its first retry (issue #499
     // review F4).
     const bare = runCli(
-      ["workflow", "delivery-anchors", "--harness", fixture.harnessDir, "--session-id", identity.sessionId],
+      ["workflow", "config", "--harness", fixture.harnessDir, "--session-id", identity.sessionId],
       fixture,
       identity,
     );
@@ -799,7 +799,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
     expect((jsonOf(bare).details as { diagnostics?: unknown } | null)?.diagnostics).toBeUndefined();
     const bareMessage = String(jsonOf(bare).message);
     expect(bareMessage).toContain("workflow is required");
-    expect(bareMessage).toContain("at least one delivery anchor is required");
+    expect(bareMessage).toContain("at least one delivery configuration value is required");
     expect(bareMessage).toContain("a non-empty reason is required");
 
     // Absent workflow alone reports only the workflow: the aggregate names the
@@ -807,7 +807,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
     const noWorkflow = runCli(
       [
         "workflow",
-        "delivery-anchors",
+        "config",
         "--branch-work",
         "fix/named",
         "--reason",
@@ -823,14 +823,14 @@ describe("mstar workflow \u2014 documented invocation", () => {
     expect(jsonOf(noWorkflow)).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
     expect((jsonOf(noWorkflow).details as { diagnostics?: unknown } | null)?.diagnostics).toBeUndefined();
     expect(String(jsonOf(noWorkflow).message)).toContain("workflow is required");
-    expect(String(jsonOf(noWorkflow).message)).not.toContain("at least one delivery anchor is required");
+    expect(String(jsonOf(noWorkflow).message)).not.toContain("at least one delivery configuration value is required");
     expect(String(jsonOf(noWorkflow).message)).not.toContain("a non-empty reason is required");
     expect((await storedHeader(fixture)).branch).toEqual({ base: "main", work: "feature/exec-workflow", target: "main" });
 
     // The verb reaches the engine: a single named anchor is recorded and the
     // anchor it does not name keeps its registered value.
     const corrected = runCli(
-      workflowVerbArgs("delivery-anchors", fixture, bound, await workflowTokenOf(fixture), "anchors-1", [
+      workflowVerbArgs("config", fixture, bound, await workflowTokenOf(fixture), "anchors-1", [
         "--branch-work",
         "fix/corrected",
         "--branch-base",
@@ -845,9 +845,9 @@ describe("mstar workflow \u2014 documented invocation", () => {
     expect(dataOf(corrected).replayed).toBe(false);
     expect((await storedHeader(fixture)).branch).toEqual({ base: "main", work: "fix/corrected", target: "main" });
 
-    // The deprecated --branch-source alias writes the same field as --branch-work.
+    // The retired --branch-source alias is refused as an unknown option; see packages/commands/src/families/workflow.ts.
     const aliased = runCli(
-      workflowVerbArgs("delivery-anchors", fixture, bound, await workflowTokenOf(fixture), "anchors-alias", [
+      workflowVerbArgs("config", fixture, bound, await workflowTokenOf(fixture), "anchors-alias", [
         "--branch-source",
         "fix/aliased",
         "--reason",
@@ -856,8 +856,9 @@ describe("mstar workflow \u2014 documented invocation", () => {
       fixture,
       identity,
     );
-    expect(aliased.exitCode).toBe(0);
-    expect((await storedHeader(fixture)).branch).toEqual({ base: "main", work: "fix/aliased", target: "main" });
+    expect(aliased.exitCode).toBe(2);
+    expect(jsonOf(aliased)).toMatchObject({ status: "usage", code: "command.invalid-input" });
+    expect((await storedHeader(fixture)).branch).toEqual({ base: "main", work: "fix/corrected", target: "main" });
   });
 
   test("the compass-ref verb repairs a retained repository-relative pointer and preserves the lifecycle", async () => {
@@ -895,7 +896,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
     // The bare repository-relative spelling is refused by the ONE registration
     // normalizer this route delegates to, with the trap named.
     const refused = runCli(
-      workflowVerbArgs("compass-ref", fixture, bound, await workflowTokenOf(fixture, ITERATION_ID), "compass-ref-bad", [
+      workflowVerbArgs("config", fixture, bound, await workflowTokenOf(fixture, ITERATION_ID), "compass-ref-bad", [
         "--compass", `.mstar/${compassRef}`,
         "--reason", "correct the retained pointer",
       ]),
@@ -910,7 +911,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
     // The repair: identity, statuses and rows keep their values, and only the
     // registered pointer moves to its canonical harness-relative form.
     const repaired = runCli(
-      workflowVerbArgs("compass-ref", fixture, bound, await workflowTokenOf(fixture, ITERATION_ID), "compass-ref-repair", [
+      workflowVerbArgs("config", fixture, bound, await workflowTokenOf(fixture, ITERATION_ID), "compass-ref-repair", [
         "--compass", compassRef,
         "--reason", "the registered pointer carried a repository-relative prefix",
       ]),
@@ -918,7 +919,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
       identity,
     );
     expect(repaired.exitCode).toBe(0);
-    expect(jsonOf(repaired)).toMatchObject({ command: "workflow.compass-ref", status: "ok", code: "workflow.compass-ref.ok" });
+    expect(jsonOf(repaired)).toMatchObject({ command: "workflow.config", status: "ok", code: "workflow.config.ok" });
     expect(dataOf(repaired).replayed).toBe(false);
     const after = await storedHeader(fixture, ITERATION_ID);
     expect(after.compass_ref).toBe(compassRef);

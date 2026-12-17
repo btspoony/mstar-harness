@@ -6,6 +6,7 @@ import { extractFrontmatterAndBody, isReadOnlyAssignmentRole, parseDocumentFront
 import { retireAgyProductAgent, validateAgyAgentFile } from "../src/adapters/agy-agent-files";
 
 const adapterUrl = new URL("../src/adapters/agy.ts", import.meta.url).href;
+const agentFilesUrl = new URL("../src/adapters/agy-agent-files.ts", import.meta.url).href;
 const repoRoot = path.resolve(new URL("../../..", import.meta.url).pathname);
 const repoAgents = path.join(repoRoot, "agents");
 const repoAgyAgents = path.join(repoRoot, "agy", "agents");
@@ -94,11 +95,30 @@ exit 0
 }
 
 function runAdapter(root: string, scope: "global" | "project", doctor = false, dryRun = false) {
-  const script = `import os from "node:os";
+  const targetExpr = scope === "global"
+    ? 'path.join(process.env.MSTAR_TEST_ROOT, ".gemini/config/agents")'
+    : 'path.join(process.env.MSTAR_CLI_PROJECT_ROOT, ".agents/agents")';
+  const script = doctor
+    ? `import os from "node:os";
+import path from "node:path";
+os.homedir = () => process.env.MSTAR_TEST_ROOT;
+const validators = await import(${JSON.stringify(agentFilesUrl)});
+try {
+  const source = path.join(process.env.MSTAR_TEST_ROOT, ".mstar/harness/agy/agents");
+  const target = ${targetExpr};
+  const errors = [
+    ...validators.validateAgyAgentFiles(source, target, ${JSON.stringify(scope)}),
+    ...validators.validateRetiredAgyProductAgent(path.join(target, "product-manager.md"), ${JSON.stringify(scope)}),
+  ];
+  console.log(JSON.stringify({ errors }));
+} catch (error) {
+  console.log(JSON.stringify({ failure: error instanceof Error ? error.message : String(error) }));
+}`
+    : `import os from "node:os";
 os.homedir = () => process.env.MSTAR_TEST_ROOT;
 const { agyAdapter } = await import(${JSON.stringify(adapterUrl)});
 try {
-  const result = await agyAdapter.${doctor ? "runInstallDoctor" : "runInstallInit"}(${JSON.stringify(scope)}, ${dryRun});
+  const result = await agyAdapter.runInstallInit(${JSON.stringify(scope)}, ${dryRun});
   console.log(JSON.stringify(result));
 } catch (error) {
   console.log(JSON.stringify({ failure: error instanceof Error ? error.message : String(error) }));

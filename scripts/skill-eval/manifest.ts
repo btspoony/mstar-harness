@@ -27,7 +27,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { foldFamilyTools, publishedTriple, type PublishedToolTriple } from "../../packages/cli/src/mcp/fold.ts";
-import { cliOnlyFoldMember, publishedFoldMember, type McpConnectionBasis } from "../../packages/cli/src/mcp/register.ts";
+import { publishedFoldMember, type McpConnectionBasis } from "../../packages/cli/src/mcp/register.ts";
 import { isCliOnlyCommand } from "../../packages/commands/src/cli-only.ts";
 import { getCommandDefinitions } from "../../packages/commands/src/definitions.ts";
 import { getCommandSchemas } from "../../packages/commands/src/families/schema.ts";
@@ -1807,19 +1807,18 @@ export const MEASURED_CONNECTION_BASIS: McpConnectionBasis = Object.freeze({
  * Static model-facing schema surface: every folded MCP family tool this CLI
  * publishes, serialized as the host receives it. Each member input is the
  * projection registration publishes — composed properties, defaults,
- * overrides and connection requirements — never the raw descriptor input. A
- * CLI-only command publishes its action with no fields (it refuses with its own
- * shell command), so it is measured that way and contributes its action name.
- * see packages/cli/src/mcp/register.ts `publishedFoldMember`, `cliOnlyFoldMember`
+ * overrides and connection requirements — never the raw descriptor input.
+ * CLI-only commands are filtered out of the published tool list, matching
+ * registration.
+ * see packages/cli/src/mcp/register.ts `publishedFoldMember`
  */
 function measureToolSchemaBytes(source: MeasurementSource): ToolSchemaMeasurement {
   const definitions = getCommandDefinitions();
   const descriptors = new Map(getCommandSchemas(definitions).map((descriptor) => [descriptor.id, descriptor]));
   const tools = foldFamilyTools(
-    definitions.map((definition) =>
-      isCliOnlyCommand(definition.id)
-        ? cliOnlyFoldMember(definition)
-        : publishedFoldMember(definition, descriptors.get(definition.id)!, MEASURED_CONNECTION_BASIS).member),
+    definitions
+      .filter((definition) => !isCliOnlyCommand(definition.id))
+      .map((definition) => publishedFoldMember(definition, descriptors.get(definition.id)!, MEASURED_CONNECTION_BASIS).member),
   );
   return { bytes: measureFoldedToolSchemaBytes(tools.map(publishedTriple)), basis: "mcp-folded-family-tools", source };
 }

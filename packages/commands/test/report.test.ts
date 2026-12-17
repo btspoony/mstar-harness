@@ -30,7 +30,7 @@ describe("report command", () => {
     const result = await run({ title, actual });
     expect(result).toMatchObject({
       status: "refused",
-      code: "report.input-too-large",
+      code: "harness.report.input-too-large",
       details: { fields: ["title", "actual"], limit: 8192 },
     });
     expect(JSON.stringify(result)).not.toContain("secret-title");
@@ -60,13 +60,13 @@ describe("report command", () => {
   test("accepts exact UTF-8 field and aggregate bounds and refuses excess without echo", async () => {
     expect((await run({ title: "é".repeat(4096) })).status).toBe("ok");
     const overField = await run({ title: `x${"é".repeat(4096)}` });
-    expect(overField).toMatchObject({ status: "refused", code: "report.input-too-large", details: { field: "title", limit: 8192 } });
+    expect(overField).toMatchObject({ status: "refused", code: "harness.report.input-too-large", details: { field: "title", limit: 8192 } });
     expect(JSON.stringify(overField)).not.toContain("é");
 
     const exactAggregate = await run({ title: "a".repeat(8192), command: "b".repeat(8192), expected: "c".repeat(8192), actual: "d".repeat(8192) });
     expect(exactAggregate.status).toBe("ok");
     const excessAggregate = await run({ title: "a".repeat(8192), command: "b".repeat(8192), expected: "c".repeat(8192), actual: "d".repeat(8192), reproduction: "x" });
-    expect(excessAggregate).toMatchObject({ status: "refused", code: "report.input-too-large", details: { field: "total", limit: 32768 } });
+    expect(excessAggregate).toMatchObject({ status: "refused", code: "harness.report.input-too-large", details: { field: "total", limit: 32768 } });
     expect(JSON.stringify(excessAggregate)).not.toContain("dddd");
   });
 

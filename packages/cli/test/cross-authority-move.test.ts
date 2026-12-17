@@ -366,7 +366,7 @@ describe("criterion 7 — cross-authority move", () => {
     try {
       destinationLane
         .prepare("update issue_moves set staged_counts = ? where role = 'destination'")
-        .run(JSON.stringify({ occurrences: 2, issueTransitions: 2, provenance: 2, relations: 0, issueProjectMoves: 0, relationsLeftBehind: 0 }));
+        .run(JSON.stringify({ occurrences: 2, issueTransitions: 2, provenance: 2, relations: 0, relationsLeftBehind: 0 }));
     } finally {
       destinationLane.close();
     }

@@ -101,7 +101,7 @@ export function diagnoseAgyHost(
     const entry = entries.find((candidate) => candidate.name === AGY_PLUGIN_NAME);
     if (entry === undefined) {
       errors.push(
-        `Plugin ${AGY_PLUGIN_NAME} is not installed in ${AGY_BIN} (run \`mstar-harness init --target agy\`, or \`${AGY_BIN} plugin install https://github.com/btspoony/mstar-harness\`).`,
+        `Plugin ${AGY_PLUGIN_NAME} is not installed in ${AGY_BIN} (run \`mstar init --target agy\`, or \`${AGY_BIN} plugin install https://github.com/btspoony/mstar-harness\`).`,
       );
       return { location, errors, notes };
     }

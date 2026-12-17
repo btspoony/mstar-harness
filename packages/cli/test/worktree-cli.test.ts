@@ -464,7 +464,7 @@ describe("mstar worktree verify --entry recorded main residency", () => {
     try {
       const duplicateRows = [
         PLAN_A(root),
-        { plan_id: "plan-a", title: "Plan A duplicate", file: "plans/plan-a.md", status: "InProgress", metadata: PLAN_A(root).metadata },
+        { id: "plan-a", title: "Plan A duplicate", file: "plans/plan-a.md", status: "InProgress", metadata: PLAN_A(root).metadata },
       ];
       expect(() => writeSnapshot(root, snapshotDoc(duplicateRows))).toThrow("duplicate plan identity");
     } finally {

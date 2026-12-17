@@ -14,14 +14,12 @@
  * `mstar-artifacts/references/status-and-residuals.md` § General constraints
  * + `mstar-project-governance/references/migration-source-shapes.md` § "v2 root
  * `status.json`" and § "`workflows/<id>/snapshot.json`" (the retired root and
- * row shapes this validator still recognizes) + § "Plan-key compatibility"
- * (read: accept `id` or `plan_id`; write: one canonical key, prefer `id`).
- * - Severity enum + legacy `"warning"` → `low`: § "Residual findings:
- * `severity` (SSOT, machine field)" — allowed values
- * `critical|high|medium|low|nit`; `warning` is legacy and read/rolled up as
- * `low`, not an allowed new severity (legacy read mapping →
- * `migration-source-shapes.md` § "Document validation and severity history").
- * `null`/`""` → `medium` (rollup normalization).
+ * row shapes this validator still recognizes). Plan rows are addressed by the
+ * canonical `id` only; plan-document front matter keeps `plan_id`.
+ * - Severity enum: § "Residual findings: `severity` (SSOT, machine field)" —
+ * allowed values `critical|high|medium|low|nit`; retired `warning` is not an
+ * allowed severity and is not read as `low`. `null`/`""` → `medium` (rollup
+ * normalization).
  * - Residual required fields + lifecycle + archive shape:
  * `migration-source-shapes.md` § "`projects/<id>/residuals.json` register"
  * (entry fields) + § "Document validation and severity history" (the nine

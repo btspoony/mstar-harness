@@ -19,6 +19,7 @@ const PROCESS_ACTIONS = [
   { action: "tally", verb: "tally" },
   { action: "report-path", verb: "report-path" },
   { action: "verify", verb: "validate-report" },
+  { action: "cleanup", verb: "worktree-cleanup" },
 ] as const satisfies readonly { action: string; verb: Verb }[];
 
 export type ReviewAction = "run" | "prepare" | (typeof PROCESS_ACTIONS)[number]["action"];

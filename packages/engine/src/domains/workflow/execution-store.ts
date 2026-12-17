@@ -302,20 +302,19 @@ export function assertExecutionToken(value: unknown, expected: ExecutionTokenExp
  * inferred, normalized or guessed. Epoch and revision stay with the caller,
  * so the two comparisons below share exactly this gate.
  *
- * The wrong-kind refusal names where the EXPECTED kind is read from (`mstar
- * status validate` and its JSON path, the CLI emitter of these tokens) for the
- * three kinds a CLI `--expect` carries; internal kinds have no CLI read path
- * and stay pointer-free.
+ * The wrong-kind refusal names the omitted-token recovery for the three kinds
+ * a CLI `--expect` carries: omitting `--expect` derives the current token
+ * internally; internal kinds have no CLI read path and stay pointer-free.
  */
 function tokenKindReadPointer(expected: Omit<ExecutionTokenExpectation, "revision">): string {
   if (expected.kind === "root") {
-    return " Read the current root token with `mstar status validate` (output field data.token).";
+    return " Omit the expected token to derive the current root token internally.";
   }
   if (expected.kind === "workflow") {
-    return ` Read the current workflow token with \`mstar status validate\` (the data.workflows[] entry for workflow ${JSON.stringify(expected.key[0] ?? "")} \u2192 token).`;
+    return ` Omit the expected token to derive workflow ${JSON.stringify(expected.key[0] ?? "")}'s current token internally.`;
   }
   if (expected.kind === "plan") {
-    return ` Read the current plan token with \`mstar status validate\` (the data.authority.workflows[] entry for workflow ${JSON.stringify(expected.key[0] ?? "")} \u2192 planTokens[${JSON.stringify(expected.key[1] ?? "")}]).`;
+    return ` Omit the expected token to derive plan ${JSON.stringify(expected.key[1] ?? "")} of workflow ${JSON.stringify(expected.key[0] ?? "")}'s current token internally.`;
   }
   return "";
 }

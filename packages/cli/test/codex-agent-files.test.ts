@@ -4,6 +4,7 @@ import path from "node:path";
 import { retireCodexProductAgent, retireCodexQaAgent } from "../src/adapters/codex-agent-files";
 
 const adapterUrl = new URL("../src/adapters/codex.ts", import.meta.url).href;
+const agentFilesUrl = new URL("../src/adapters/codex-agent-files.ts", import.meta.url).href;
 const repoAgents = new URL("../../../codex/agents/", import.meta.url).pathname;
 const repoCommands = new URL("../../../commands/", import.meta.url).pathname;
 const names = fs.readdirSync(repoAgents).filter((name) => name.endsWith(".toml"));
@@ -93,9 +94,27 @@ function fixture(prefix = "codex-agent-test-") {
   return { root, source, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
 }
 function run(root: string, scope: string, doctor = false, dry = false) {
-  const script = `import os from "node:os"; os.homedir = () => process.env.MSTAR_TEST_ROOT;
+  const targetExpr = scope === "global"
+    ? 'path.join(process.env.MSTAR_TEST_ROOT, ".codex/agents")'
+    : 'path.join(process.env.MSTAR_CLI_PROJECT_ROOT, ".codex/agents")';
+  const script = doctor
+    ? `import os from "node:os"; import fs from "node:fs"; import path from "node:path";
+os.homedir = () => process.env.MSTAR_TEST_ROOT;
+const validators = await import(${JSON.stringify(agentFilesUrl)});
+try {
+  const source = path.join(process.env.MSTAR_TEST_ROOT, ".mstar/harness/codex/agents");
+  const target = ${targetExpr};
+  const errors = [
+    ...fs.readdirSync(source).filter((name) => name.endsWith(".toml")).flatMap((name) =>
+      validators.validateCodexAgentFile(path.join(source, name), path.join(target, name), ${JSON.stringify(scope)})),
+    ...validators.validateRetiredCodexQaAgent(path.join(target, "qa-engineer.toml"), ${JSON.stringify(scope)}),
+    ...validators.validateRetiredCodexProductAgent(path.join(target, "product-manager.toml"), ${JSON.stringify(scope)}),
+  ];
+  console.log(JSON.stringify({ errors }));
+} catch (e) { console.log(JSON.stringify({failure: e.message})); }`
+    : `import os from "node:os"; os.homedir = () => process.env.MSTAR_TEST_ROOT;
 const { codexAdapter } = await import(${JSON.stringify(adapterUrl)});
-try { console.log(JSON.stringify(codexAdapter.${doctor ? "runInstallDoctor" : "runInstallInit"}(${JSON.stringify(scope)}, ${dry}))); }
+try { console.log(JSON.stringify(codexAdapter.runInstallInit(${JSON.stringify(scope)}, ${dry}))); }
 catch (e) { console.log(JSON.stringify({failure: e.message})); }`;
   const result = Bun.spawnSync([process.execPath, "-e", script], {
     cwd: root, env: { ...process.env, MSTAR_TEST_ROOT: root, MSTAR_CLI_PROJECT_ROOT: path.join(root, "project"), PATH: `${root}/bin:${process.env.PATH}` },

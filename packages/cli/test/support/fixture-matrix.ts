@@ -146,15 +146,15 @@ const refused = async (p: Promise<CommandEnvelope>) => { const e = await p; if (
 
 PROBES["status.validate"] = {
   ok: (f) => ok(run(f, "status.validate", { harness: f.harness })),
-  refused: (f) => refused(run(f, "status.validate", { harness: f.harness, path: "status.json" })),
+  refused: (f) => refused(run(f, "status.validate", { harness: join(f.root, "missing-harness") })),
 };
-PROBES["status.findings-cleanup"] = {
-  ok: (f) => ok(run(f, "status.findings-cleanup", { harness: f.harness, planId: f.planId })),
-  refused: (f) => refused(run(f, "status.findings-cleanup", { harness: f.scratch, planId: f.planId })),
+PROBES["plan.findings-cleanup"] = {
+  ok: (f) => ok(run(f, "plan.findings-cleanup", { harness: f.harness, planId: f.planId })),
+  refused: (f) => refused(run(f, "plan.findings-cleanup", { harness: f.scratch, planId: f.planId })),
 };
-PROBES["status.tech-debt"] = {
-  ok: (f) => ok(run(f, "status.tech-debt", { harness: f.harness })),
-  refused: (f) => refused(run(f, "status.tech-debt", { harness: join(f.root, "missing-harness") })),
+PROBES["issue.tech-debt"] = {
+  ok: (f) => ok(run(f, "issue.tech-debt", { harness: f.harness })),
+  refused: (f) => refused(run(f, "issue.tech-debt", { harness: join(f.root, "missing-harness") })),
 };
 PROBES["persist.write"] = {
   ok: (f) => ok(run(f, "persist.write", { kind: "review", key: "k1", input: JSON.stringify({ schema: "mstar.review/v1", verdict: "ship it", summary_md: "ok", findings: [] }), harness: f.harness })),
@@ -255,8 +255,8 @@ PROBES["workflow.close"] = {
   refused: async (f) => { const w = await boundWorkflow(f); return refused(run(f, "workflow.close", { workflow: w.workflow, harness: f.harness, reason: "not done" }, { sessionId: "runtime-coordinator" })); },
 };
 PROBES["session.run"] = {
-  ok: async (f) => { const w = await boundWorkflow(f); return ok(run(f, "session.run", { workflow: w.workflow, role: "coordinator", argv: [process.execPath, "-e", ""], harness: f.harness }, { sessionId: "runtime-coordinator" })); },
-  refused: (f) => refused(run(f, "session.run", { workflow: "missing", role: "coordinator", argv: ["true"], harness: f.harness }, { sessionId: "walk-holder" })),
+  ok: async (f) => { const w = await boundWorkflow(f); return ok(run(f, "session.run", { workflow: w.workflow, argv: [process.execPath, "-e", ""], harness: f.harness }, { sessionId: "runtime-coordinator" })); },
+  refused: (f) => refused(run(f, "session.run", { workflow: "missing", argv: ["true"], harness: f.harness }, { sessionId: "walk-holder" })),
 };
 PROBES["iteration.push-check"] = {
   ok: (f) => ok(run(f, "iteration.push-check", { iteration: f.planId })),
@@ -302,9 +302,9 @@ PROBES["milestone.assign"] = {
     return refused(run(f, "milestone.assign", { issue: "I-999999", clear: true, reason: "assign", expectIssue: 0, expectStore: storeRevision, operation: "ms-assign-2", actor: "project-manager", harness: f.harness }));
   },
 };
-PROBES["planboard.check"] = {
-  ok: (f) => ok(run(f, "planboard.check", { harness: f.harness })),
-  refused: (f) => refused(run(f, "planboard.check", {}, { cwd: f.scratch, controlRoot: null })),
+PROBES["iteration.planboard"] = {
+  ok: (f) => ok(run(f, "iteration.planboard", { harness: f.harness })),
+  refused: (f) => refused(run(f, "iteration.planboard", {}, { cwd: f.scratch, controlRoot: null })),
 };
 export async function reportOnlyWorld(f: Fixture, status: "Todo" | "Done") {
   f.sessionId = "coordinator-a";
@@ -451,13 +451,13 @@ PROBES["issue.batch"] = {
   refused: (f) => refused(run(f, "issue.batch", { file: join(f.root, "missing-batch.json"), actor: "project-manager" })),
 };
 
-PROBES["run.origin"] = {
-  ok: (f) => ok(run(f, "run.origin", {})),
+PROBES["session.origin"] = {
+  ok: (f) => ok(run(f, "session.origin", {})),
   refused: {
     unreachable: true,
-    source: "run.ts execute mints an origin and always returns ok; no refusalEnvelope branch",
+    source: "session.origin execute mints an origin and always returns ok; no refusalEnvelope branch",
     observedStatus: "ok",
-    observe: (f) => run(f, "run.origin", {}),
+    observe: (f) => run(f, "session.origin", {}),
   },
 };
 PROBES["host.detect"] = {
@@ -534,17 +534,17 @@ PROBES["doctor"] = {
   },
   refused: (f) => refused(run(f, "doctor", { target: "omp" }, { cwd: join(f.root, "missing-dir") })),
 };
-PROBES["plugin.validate"] = {
-  ok: async (f) => { const root = join(f.scratch, "plugin"); mkdirSync(root, { recursive: true }); writeFileSync(join(root, "plugin.json"), JSON.stringify({ "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json", name: "fixture-plugin" })); return ok(run(f, "plugin.validate", { root }, { cwd: f.root })); },
-  refused: (f) => refused(run(f, "plugin.validate", { root: join(f.scratch, "missing-plugin") }, { cwd: f.root })),
+PROBES["host.plugin"] = {
+  ok: async (f) => { const root = join(f.scratch, "plugin"); mkdirSync(root, { recursive: true }); writeFileSync(join(root, "plugin.json"), JSON.stringify({ "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json", name: "fixture-plugin" })); return ok(run(f, "host.plugin", { root }, { cwd: f.root })); },
+  refused: (f) => refused(run(f, "host.plugin", { root: join(f.scratch, "missing-plugin") }, { cwd: f.root })),
 };
 PROBES["dashboard"] = {
   ok: (f) => ok(run(f, "dashboard", { harness: f.harness, port: 0 }, { cwd: f.root })),
   refused: (f) => refused(run(f, "dashboard", {}, { cwd: f.scratch, controlRoot: null })),
 };
-PROBES["report"] = {
-  ok: (f) => ok(run(f, "report", { title: "Fixture report" }, { cwd: f.root })),
-  refused: (f) => refused(run(f, "report", { title: "x".repeat(9000) }, { cwd: f.root })),
+PROBES["harness.report"] = {
+  ok: (f) => ok(run(f, "harness.report", { title: "Fixture report" }, { cwd: f.root })),
+  refused: (f) => refused(run(f, "harness.report", { title: "x".repeat(9000) }, { cwd: f.root })),
 };
 PROBES["schema"] = {
   ok: (f) => ok(run(f, "schema", { command: "status.validate" })),
@@ -577,21 +577,9 @@ PROBES["audit.validate"] = {
   refused: (f) => refused(run(f, "audit.validate", { report: join(f.root, "missing-report.md") }, { cwd: f.root })),
 };
 const assignmentText = "---\nexecute_as: fullstack-dev\ndelegation: forbidden\ntask_category: logic\ntask_budget: one round\nworking_branch: feature/walk\n---\n\n## Assignment\n\nBody prose.\n";
-PROBES["dispatch.validate"] = {
-  ok: async (f) => { const file = join(f.root, "assignment.md"); writeFileSync(file, assignmentText); return ok(run(f, "dispatch.validate", { assignmentFile: file }, { cwd: f.root })); },
-  refused: (f) => refused(run(f, "dispatch.validate", { assignmentFile: join(f.root, "missing.md") }, { cwd: f.root })),
-};
-PROBES["design-md.validate"] = {
-  ok: (f) => ok(run(f, "design-md.validate", { dir: REPO }, { cwd: f.root })),
-  refused: async (f) => { const dir = join(f.root, "bad-design"); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "DESIGN.md"), "# Design\n\nNo tokens.\n"); return refused(run(f, "design-md.validate", { dir }, { cwd: f.root })); },
-};
-PROBES["compound.validate"] = {
-  ok: (f) => ok(run(f, "compound.validate", { docPath: join(REPO, "docs/knowledge/architecture-patterns/append-only-ledger-bounds.md") }, { cwd: f.root })),
-  refused: async (f) => { const file = join(f.root, "bad-knowledge.md"); writeFileSync(file, "No frontmatter.\n"); return refused(run(f, "compound.validate", { docPath: file }, { cwd: f.root })); },
-};
-PROBES["skill.lint"] = {
-  ok: (f) => ok(run(f, "skill.lint", { skillDir: join(REPO, "skills/mstar-conventions") }, { cwd: f.root })),
-  refused: async (f) => { const dir = join(f.root, "bad-skill"); mkdirSync(dir); writeFileSync(join(dir, "SKILL.md"), "---\nname: Bad Name\n---\nBody\n"); return refused(run(f, "skill.lint", { skillDir: dir }, { cwd: f.root })); },
+PROBES["roles.dispatch"] = {
+  ok: async (f) => { const file = join(f.root, "assignment.md"); writeFileSync(file, assignmentText); return ok(run(f, "roles.dispatch", { assignmentFile: file }, { cwd: f.root })); },
+  refused: (f) => refused(run(f, "roles.dispatch", { assignmentFile: join(f.root, "missing.md") }, { cwd: f.root })),
 };
 PROBES["roles.validate"] = {
   ok: (f) => ok(run(f, "roles.validate", { rolesDir: join(REPO, "skills/mstar-roles"), skillsDir: join(REPO, "skills") }, { cwd: f.root })),
@@ -601,13 +589,13 @@ PROBES["roles.direct"] = {
   ok: (f) => ok(run(f, "roles.direct", { skillsDir: join(REPO, "skills"), role: "frontend-dev", mode: "writable" }, { cwd: f.root })),
   refused: (f) => refused(run(f, "roles.direct", { skillsDir: join(REPO, "skills"), role: "not-a-role" }, { cwd: f.root })),
 };
-PROBES["qc.validate-report"] = {
+PROBES["review.validate-qc-report"] = {
   ok: async (f) => {
     const report = join(f.root, "qc-report-valid.md");
     writeFileSync(report, "---\nreport_kind: qc\nreviewer: qc-specialist\nreviewer_index: 0\nplan_id: plan-a\nverdict: Approve\ngenerated_at: 2026-09-14\n---\n\n**Verdict**: Approve\n\n## Summary\n| Severity | Count |\n|---|---|\n| Critical | 0 |\n| Warning | 0 |\n| Suggestion | 0 |\n| Unconfirmed | 0 |\n\n## Findings\n### Critical\nNone.\n### Warning\nNone.\n### Suggestion\nNone.\n### Unconfirmed\nNone.\n");
-    return ok(run(f, "qc.validate-report", { reportFile: report }, { cwd: f.root }));
+    return ok(run(f, "review.validate-qc-report", { reportFile: report }, { cwd: f.root }));
   },
-  refused: (f) => refused(run(f, "qc.validate-report", { reportFile: join(f.root, "missing-report.md") }, { cwd: f.root })),
+  refused: (f) => refused(run(f, "review.validate-qc-report", { reportFile: join(f.root, "missing-report.md") }, { cwd: f.root })),
 };
 PROBES["review.size"] = {
   ok: (f) => ok(run(f, "review.size", { base: "main", head: "HEAD" }, { cwd: f.root })),

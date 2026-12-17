@@ -375,12 +375,12 @@ type PathInput = Readonly<{
  * verdict for the wrong project. The CLI never trips the rule: its `cwd` is the
  * directory the operator ran from.
  *
- * `worktree.verify` and `compound.validate` declare none: they read the
+ * `worktree.verify` and `lint --type compound` declare none: they read the
  * invocation control root, so the resolver refuses them on such a connection
  * before a launch-directory workspace exists.
  */
 const pathInputs: Record<(typeof verbs)[number], readonly PathInput[]> = {
-  "dispatch.validate": [{ field: "assignmentFile", subject: "the assignment file" }],
+  "roles.dispatch": [{ field: "assignmentFile", subject: "the assignment file" }],
   "worktree.verify": [],
   "worktree.qc-alignment": [{ field: "files", subject: "the assignment file", each: true }],
   "review.seats": [{ field: "assignmentFile", subject: "the assignment file" }],
@@ -391,9 +391,6 @@ const pathInputs: Record<(typeof verbs)[number], readonly PathInput[]> = {
   // refused rather than resolved there.
   // see packages/commands/src/families/launch-workspace.ts
   lint: [{ field: "target", subject: "the lint target" }],
-  "design-md.validate": [{ field: "dir", subject: "the design directory" }],
-  "compound.validate": [],
-  "skill.lint": [{ field: "skillDir", subject: "the skill directory" }],
   "roles.validate": [
     { field: "rolesDir", subject: "the role corpus directory" },
     // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — An omitted skillsDir is the roles dir's PARENT, i.e. derived from the
@@ -408,7 +405,7 @@ const pathInputs: Record<(typeof verbs)[number], readonly PathInput[]> = {
     { field: "rolesDir", subject: "the role corpus directory", optional: true },
     { field: "skillsDir", subject: "the skills root", optional: true },
   ],
-  "qc.validate-report": [{ field: "reportFile", subject: "the report file" }],
+  "review.validate-qc-report": [{ field: "reportFile", subject: "the report file" }],
 };
 /**
  * see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
@@ -1144,8 +1141,8 @@ export async function executeValidation(id: string, input: Input, context: Invoc
     const unnamedPaths = launchDirectoryPaths(id as (typeof verbs)[number], input, context);
     if (unnamedPaths !== undefined) return unnamedPaths;
     switch (id) {
-      case "dispatch.validate": {
-        const file = absolute(context.cwd, required(input.assignmentFile, "usage: dispatch validate <assignment-file> [--branch <branch>]"));
+      case "roles.dispatch": {
+        const file = absolute(context.cwd, required(input.assignmentFile, "usage: roles dispatch <assignment-file> [--branch <branch>]"));
         if (!existsSync(file)) throw new ValidationInputError(`assignment file not found: ${file}`);
         // why: the read goes through the ONE source resolver (compass D14) —
         // the CLI's input is already a file, so its content is inline input
@@ -1489,7 +1486,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         const file = absolute(context.cwd, named);
         if (!existsSync(file)) throw new ValidationInputError(`assignment file not found: ${file}`);
         // why: the seat count is read from the caller's assignment through the
-        // ONE source resolver — `dispatch validate` and this verb must answer
+        // ONE source resolver — `roles dispatch` and this verb must answer
         // the same for one assignment file, including its pointer form.
         // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
         const source = resolveAssignmentFile(file, context);
@@ -1550,7 +1547,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         // commands; the envelope, exit code and count lines stay byte-identical.
         const annotations = input.annotations === true ? (line: string) => context.effects.writeStderr?.(line) : undefined;
         const forced = input.type?.trim().toLowerCase();
-        const known = ["plan", "skill", "strategy", "report", "code", "finding", "provenance", "specs", "adr", "acceptance", "iteration", "knowledge", "markdown"];
+        const known = ["plan", "skill", "strategy", "report", "code", "finding", "provenance", "specs", "adr", "acceptance", "iteration", "knowledge", "markdown", "compound", "design-md"];
         if (forced !== undefined && !known.includes(forced)) throw new SddScriptError(`usage: lint --type must be one of ${known.join(" | ")}, got ${JSON.stringify(input.type)}`, 2);
         // why: an explicitly empty --plan would otherwise fall back to the
         // structural-only check, so the run would answer for no comparison the
@@ -1584,10 +1581,45 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         }
         if (!existsSync(abs)) throw new ValidationInputError(`lint target not found: ${abs}`);
         const isDir = statSync(abs).isDirectory();
+        if (forced === "skill") {
+          const skillFile = isDir ? path.join(abs, "SKILL.md") : abs;
+          if (!existsSync(skillFile)) throw new ValidationInputError(`SKILL.md not found: ${skillFile}`);
+          const text = readFileSync(skillFile, "utf8");
+          const violations: Violation[] = [...lintFrontmatter(text).violations];
+          const skillProfile = classifySkillLint(path.basename(isDir ? abs : path.dirname(skillFile)));
+          if (skillProfile.mode !== null) violations.push(...lintFiveQuestion(stripFrontmatter(text), skillProfile.mode).violations);
+          violations.push(...findEphemeralCitations(text).map((citation) => ({ ok: false, severity: "medium" as const, code: `skill.ephemeral.${citation.kind}`, message: `ephemeral ${citation.kind} citation at line ${citation.line}: "${citation.match}" — task artifacts and SDD deeplinks survive nothing; durable skill text cites in-repo artifacts only (knowledge conventions §3)`, fix: `rewrite "${citation.match}" as a placeholder form (e.g. task-N-report, <plan-id>, {SDD_DIR}/task-N-report.md) or cite a stable in-repo artifact instead` })));
+          const results = [{ file: skillFile, violations, markers: [] }];
+          return violations.length > 0
+            ? annotate(refusal(id, violations[0]!.code, "lint violations found", { results, exempt: skillProfile.mode === null }, "Resolve each reported lint violation, then rerun mstar lint <target> --type skill."), annotations, context.cwd)
+            : annotate(ok(id, { results, exempt: skillProfile.mode === null }), annotations, context.cwd);
+        }
+        if (forced === "compound") {
+          if (isDir) throw new SddScriptError("usage: lint --type compound <doc-file> - the compound type validates one knowledge document", 2);
+          const violations: Violation[] = [...validateSchemaYaml(readFileSync(abs, "utf8")).violations];
+          const results = [{ file: abs, violations, markers: [] }];
+          return violations.length > 0
+            ? annotate(refusal(id, violations[0]!.code, "lint violations found", { results }, "Resolve each reported lint violation, then rerun mstar lint <target> --type compound."), annotations, context.cwd)
+            : annotate(ok(id, { results }), annotations, context.cwd);
+        }
+        if (forced === "design-md") {
+          const dir = isDir ? abs : path.dirname(abs);
+          const lightPath = path.join(dir, "DESIGN.md");
+          if (!existsSync(lightPath)) throw new ValidationInputError(`design file not found: ${lightPath}`);
+          const light = readFileSync(lightPath, "utf8");
+          const violations: Violation[] = [...validateDesignTokenFrontmatter(light).violations];
+          const darkPath = path.join(dir, "DESIGN.dark.md");
+          if (existsSync(darkPath)) violations.push(...assertLightDarkParity(light, readFileSync(darkPath, "utf8")).violations);
+          const completeness = completenessLevel(light);
+          const results = [{ file: lightPath, violations, markers: [] }];
+          return violations.length > 0
+            ? annotate(refusal(id, violations[0]!.code, "lint violations found", { results, completeness }, "Resolve each reported lint violation, then rerun mstar lint <target> --type design-md."), annotations, context.cwd)
+            : annotate(ok(id, { results, completeness }), annotations, context.cwd);
+        }
         // see packages/engine/src/domains/lint/compound.ts validateSchemaYaml — one document
         // per `compound validate`; the corpus type walks the resolved tree.
         if (forced === "knowledge" && !isDir) {
-          throw new SddScriptError(`usage: lint --type knowledge <dir> - the knowledge type walks a directory; compound validate <doc> checks one document`, 2);
+          throw new SddScriptError(`usage: lint --type knowledge <dir> - the knowledge type walks a directory; lint --type compound <doc> checks one document`, 2);
         }
         if (forced === "acceptance" && isDir) {
           // One report, one check: an acceptance sweep has no selector (no
@@ -1846,87 +1878,6 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           if (unresolved > 0) context.effects.writeStderr?.(`unresolved comment pointers: ${unresolved}`);
         }
         return annotate(results.some((result) => result.violations.length) ? refusal(id, results.flatMap((r) => r.violations)[0]?.code ?? "lint.violations", "lint violations found", { results }, rerun) : ok(id, { results }), annotations, annotationRoot);
-      }
-      case "design-md.validate": {
-        const dir = absolute(context.cwd, required(input.dir, "usage: design-md validate <dir>"));
-        const lightPath = path.join(dir, "DESIGN.md");
-        if (!existsSync(lightPath)) throw new ValidationInputError(`design file not found: ${lightPath}`);
-        const light = readFileSync(lightPath, "utf8");
-        const violations: Violation[] = [...validateDesignTokenFrontmatter(light).violations];
-        const darkPath = path.join(dir, "DESIGN.dark.md");
-        if (existsSync(darkPath)) violations.push(...assertLightDarkParity(light, readFileSync(darkPath, "utf8")).violations);
-        const level = completenessLevel(light);
-        const gate = { ok: violations.length === 0, violations };
-        return gate.ok ? ok(id, { ...gateData(gate), completeness: level }) : rejected(id, gate, "design-md.invalid");
-      }
-      case "compound.validate": {
-        const docPath = absolute(context.cwd, required(input.docPath, "usage: compound validate <doc-path> [--knowledge-dir <dir>]"));
-        if (!existsSync(docPath)) throw new ValidationInputError(`knowledge doc not found: ${docPath}`);
-        const violations: Violation[] = [...validateSchemaYaml(readFileSync(docPath, "utf8")).violations];
-        if (input.knowledgeDir !== undefined) {
-          const knowledgeDir = absolute(context.cwd, input.knowledgeDir);
-          const harnessDir = context.controlRoot ?? resolveProcessHarnessDir(context.cwd);
-          if (harnessDir === null) {
-            violations.push({
-              ok: false,
-              severity: "high",
-              code: "compound.corpus.unresolved-harness",
-              message: `no {HARNESS_DIR} resolves for this invocation, so the knowledge corpus at ${knowledgeDir} cannot be validated`,
-              fix: "run this command from the repository that owns the fixed harness root (<main worktree>/.mstar), or omit --knowledge-dir to validate only this document",
-            });
-          } else {
-            const checkoutRoot = probeCheckoutRoot(context.cwd);
-            const storeContext = { harnessDir, ...(checkoutRoot === null ? {} : { checkoutRoot }) };
-            const configuredRoot = storeRootDir(storeContext, "knowledge");
-            const named = canonicalPath(knowledgeDir);
-            const root = canonicalPath(configuredRoot);
-            if (named !== root) {
-              violations.push({
-                ok: false,
-                severity: "high",
-                code: "compound.corpus.knowledge-dir-mismatch",
-                message:
-                  `${knowledgeDir} is not the configured knowledge root ${configuredRoot}, so its corpus cannot be validated — ` +
-                  "document discovery scans the configured root, and a verdict about it is never a verdict about a subdirectory " +
-                  "of that root or about another directory read as a knowledge store",
-                fix:
-                  `pass --knowledge-dir ${configuredRoot} to validate the configured corpus (omitting the flag validates only the document schema, with no corpus check); ` +
-                  `or move those documents under ${configuredRoot}; ` +
-                  "or point the project's knowledge root at that directory (`.mstarc` `[config] knowledge_dir`) and validate that root",
-              });
-            } else {
-              try {
-                violations.push(...(await assertKnowledgeDocumentCompleteness(storeContext)).violations);
-              } catch (error) {
-                const code = (error as { code?: unknown } | null | undefined)?.code;
-                violations.push({
-                  ok: false,
-                  severity: "high",
-                  code: "compound.corpus.unavailable",
-                  message:
-                    `the knowledge corpus cannot be validated: ` +
-                    `${typeof code === "string" && code !== "" ? `[${code}] ` : ""}${error instanceof Error ? error.message : String(error)}`,
-                  fix: "fix the knowledge root so document discovery can read it; discovery reads Git documents directly and needs no store",
-                });
-              }
-            }
-          }
-          violations.push(...scopeGuard(docPath, [knowledgeDir]).violations);
-        }
-        const gate = { ok: violations.length === 0, violations };
-        return gate.ok ? ok(id, gateData(gate)) : rejected(id, gate, "compound.invalid");
-      }
-      case "skill.lint": {
-        const dir = absolute(context.cwd, required(input.skillDir, "usage: skill lint <skill-dir>"));
-        const skillFile = path.join(dir, "SKILL.md");
-        if (!existsSync(skillFile)) throw new ValidationInputError(`SKILL.md not found: ${skillFile}`);
-        const text = readFileSync(skillFile, "utf8");
-        const violations: Violation[] = [...lintFrontmatter(text).violations];
-        const profile = classifySkillLint(path.basename(dir));
-        if (profile.mode !== null) violations.push(...lintFiveQuestion(stripFrontmatter(text), profile.mode).violations);
-        violations.push(...findEphemeralCitations(text).map((citation) => ({ ok: false, severity: "medium" as const, code: `skill.ephemeral.${citation.kind}`, message: `ephemeral ${citation.kind} citation at line ${citation.line}: "${citation.match}" — task artifacts and SDD deeplinks survive nothing; durable skill text cites in-repo artifacts only (knowledge conventions §3)`, fix: `rewrite "${citation.match}" as a placeholder form (e.g. task-N-report, <plan-id>, {SDD_DIR}/task-N-report.md) or cite a stable in-repo artifact instead` })));
-        const gate = { ok: violations.length === 0, violations };
-        return gate.ok ? ok(id, { ...gateData(gate), exempt: profile.mode === null }) : rejected(id, gate, "skill.lint.invalid");
       }
       case "roles.validate": {
         // The no-argument form validates the CHECKOUT's own corpus (the relative
@@ -2251,7 +2202,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           exit: unit.exit,
         });
       }
-      case "qc.validate-report": {
+      case "review.validate-qc-report": {
         // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — The report path is required but may still be relative: the shared rule
         // already refused a relative one on an unnamed workspace.
         const file = absolute(context.cwd, required(input.reportFile, "report file is required"));

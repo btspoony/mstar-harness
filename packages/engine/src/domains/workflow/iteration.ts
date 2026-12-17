@@ -24,7 +24,7 @@ const PLAN_STATUS_DONE = "Done";
  * Loose shape of a parsed workflow snapshot (`workflows/<id>/snapshot.json`).
  * All fields are `unknown` because documents come from JSON at runtime;
  * validators narrow them. `plans[]` rows are the legacy PlanRow shape
- * verbatim () — `findPlanRow` accepts `id` or `plan_id`.
+ * verbatim () — `findPlanRow` addresses the canonical `id` only.
  *
  * Deliberate decoupling: this is a loose LOCAL re-declaration,
  * NOT an import of `WorkflowSnapshot` from workflow.ts. The loose phase-gate
@@ -289,17 +289,11 @@ function registeredPlanIds(compassDoc: CompassDoc): string[] {
   return compassDoc.plans.filter((plan): plan is string => typeof plan === "string" && plan.length > 0);
 }
 
-/** see skills/mstar-iteration/SKILL.md
- * Locate the snapshot plans[] row for a plan id. Reads accept `id` or
- * `plan_id` (`mstar-project-governance/references/migration-source-shapes.md`
- * § "Plan-key compatibility": read accepts both, write prefers `id`).
- */
+/** see skills/mstar-iteration/SKILL.md - Locate the snapshot plans[] row for a plan id (canonical `id` only). */
 function findPlanRow(snapshotDoc: SnapshotDoc, planId: string): Record<string, unknown> | null {
   if (!Array.isArray(snapshotDoc.plans)) return null;
   for (const row of snapshotDoc.plans) {
-    if (!isPlainObject(row)) continue;
-    const rowId = typeof row.id === "string" ? row.id : typeof row.plan_id === "string" ? row.plan_id : null;
-    if (rowId === planId) return row;
+    if (isPlainObject(row) && row.id === planId) return row;
   }
   return null;
 }

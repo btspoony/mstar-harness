@@ -522,7 +522,7 @@ export function validateWorkflowSnapshot(doc: unknown): GateResult {
     if (!isPlainObject(doc.branch)) {
       violations.push(violation("medium", "workflow.snapshot.invalid-branch", "branch must be an object"));
     } else {
-      for (const key of ["base", "work", "source", "target"] as const) {
+      for (const key of ["base", "work", "target"] as const) {
         if (doc.branch[key] !== undefined && (typeof doc.branch[key] !== "string" || doc.branch[key].trim() === "")) {
           violations.push(violation("medium", "workflow.snapshot.invalid-branch", `branch.${key} must be a non-empty string`));
         }
@@ -766,8 +766,8 @@ function nonEmptyString(value: unknown): value is string {
  *   `PHASE6_DELIVERY_KIND_UNREGISTERED`; on a TERMINAL header the condition is
  *   accepted history and emits nothing — see the note below;
  * - `development` → registered `branch.work`/`branch.target` (the delivery
- *   branch resolves through `deliveryBranchOf`, so a pre-rename `branch.source`
- *   row closes the same way) plus the compound disposition. `delivery.merge`
+ *   branch resolves through `deliveryBranchOf` from the canonical `branch.work`
+ *   only) plus the compound disposition. `delivery.merge`
  *   stays OPTIONAL: it carries the one fact patch equivalence cannot show (the
  *   single commit of a multi-commit squash), and the merge itself is proven
  *   from local Git by `verifyDeliveryEvidence`, so this pure rule never
@@ -803,9 +803,6 @@ export function consultDeliveryEvidence(snapshot: WorkflowSnapshot): ValidationR
   }
   const branch = isPlainObject(snapshot.branch) ? snapshot.branch : undefined;
   const delivery = isPlainObject(snapshot.delivery) ? snapshot.delivery : undefined;
-  // see skills/mstar-harness-core/SKILL.md - The delivery branch resolves through the one helper that knows both
-  // spellings, so a row registered before the rename closes exactly like one
-  // registered after it.
   const deliveryBranch = deliveryBranchOf(branch);
   const missing: string[] = [];
   if (kind === "development") {

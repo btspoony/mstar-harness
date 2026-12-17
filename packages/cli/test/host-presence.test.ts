@@ -239,7 +239,7 @@ exit 0`,
   const args = [
     // omp has one user-wide plugin root: its presence and preview paths are only
     // reachable at the scope it supports (a project scope refuses up front).
-    "init", "--target", target, "--scope", target === "omp" ? "global" : "project", "--yes", "--no-global-cli",
+    "init", "--target", target, "--scope", target === "omp" ? "global" : "project", "--no-global-cli",
     ...(dryRun ? ["--dry-run"] : []),
   ];
   const result = Bun.spawnSync([process.execPath, CLI_DIST, ...args], {

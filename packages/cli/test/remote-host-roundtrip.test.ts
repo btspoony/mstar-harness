@@ -225,7 +225,7 @@ describe("remote host round trip", () => {
 
     const milestones = cli(["milestone", "list", "--harness", sandbox.harness]);
     expect(milestones.exitCode).toBe(0);
-    const milestoneRead = milestones.data.data as Record<string, unknown>;
+    const milestoneRead = milestones.data as Record<string, unknown>;
     expect(milestoneRead).toMatchObject({
       milestones: [
         expect.objectContaining({ milestoneId: MILESTONE_ID, name: "Round-trip delivery", effortSessions: 3, totalIssues: 1, openIssues: 1 }),
@@ -559,7 +559,7 @@ describe("remote host round trip", () => {
     // marked finding and the visible unmarked issue all stay as the previous observation left them.
     const milestones = sandbox.runJson(["milestone", "list", "--harness", sandbox.harness]);
     expect(milestones.exitCode).toBe(0);
-    const admitted = milestones.data.data as { milestones: Array<{ name: string }> };
+    const admitted = milestones.data as { milestones: Array<{ name: string }> };
     expect(admitted.milestones[0]?.name).toBe("Round-trip delivery");
     expect(admitted.milestones[0]?.name).not.toBe(refusedName);
     const status = sandbox.status();

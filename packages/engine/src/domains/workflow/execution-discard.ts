@@ -207,7 +207,7 @@ function promotionMissing(header: WorkflowSnapshot, rows: readonly PlanRow[]): s
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
   const requiresCompletion = header.type === "iteration" || header.delivery_kind === "verification/report-only";
   for (const row of rows) {
-    const name = `plans[${String(row.id ?? row.plan_id ?? "?")}]`;
+    const name = `plans[${String(row.id ?? "?")}]`;
     const status = rowStatusOf(row);
     // Independent facts: an unfinished row and a row the close never recorded are
     // two gaps, and an operator who fixes the status must not meet the second one

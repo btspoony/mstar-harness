@@ -23,6 +23,7 @@ const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 const CONSUMED: Record<string, readonly string[]> = {
+  "issue.tech-debt": ["harness"],
   "issue.list": ["disposition", "harness", "kind", "limit", "offset", "query", "severity"],
   "issue.export": ["disposition", "harness", "id", "kind", "limit", "offset", "query", "severity"],
   "issue.show": ["harness", "id"],
@@ -119,6 +120,7 @@ describe("issue per-verb input contracts", () => {
     expect(issueDefinitions.map((definition) => definition.id)).toEqual([
       ...ISSUE_ACTION_NAMES.map((verb) => `issue.${verb}`),
       "issue.batch",
+      "issue.tech-debt",
     ]);
     for (const definition of issueDefinitions) {
       const expected = CONSUMED[definition.id];

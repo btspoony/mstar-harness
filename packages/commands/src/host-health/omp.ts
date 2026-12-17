@@ -112,7 +112,7 @@ export function diagnoseOmpHost(input: OmpDoctorInput): { location: string; erro
   } else {
     if (!installed) {
       errors.push(
-        `Morning Star plugin not found in \`omp plugin list\` (expected one of: ${Object.keys(PACKAGE_NAMES).join(", ")}). Run: mstar-harness init --target omp --scope ${input.scope}`,
+        `Morning Star plugin not found in \`omp plugin list\` (expected one of: ${Object.keys(PACKAGE_NAMES).join(", ")}). Run: mstar init --target omp --scope ${input.scope}`,
       );
     } else if (installed.enabled === false) {
       errors.push(`Morning Star omp plugin is installed but disabled (${String(installed.name)}).`);
