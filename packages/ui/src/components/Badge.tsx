@@ -1,9 +1,11 @@
 /**
- * see packages/ui/src/components/Badge.tsx - An enum-ish marker: a document lifecycle word, an issue kind, a project id.
+ * An enum-ish marker: a document lifecycle word, an issue kind, an issue id.
  *
  * Mono and small, because a badge sits inside dense rows and must never grow a
  * row (`DESIGN.md` § Spacing). It is decorative in the sense that the text is
  * the fact; the tone only softens how loud it reads.
+ *
+ * see packages/ui/README.md
  */
 import type { ReactNode } from "react";
 

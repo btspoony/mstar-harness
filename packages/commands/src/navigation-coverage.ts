@@ -267,7 +267,3 @@ export function wrapCommandNavigation<I, O>(definition: CommandDefinition<I, O>)
     },
   };
 }
-
-export function wrapCommandDefinitions(definitions: readonly CommandDefinition[]): readonly CommandDefinition[] {
-  return definitions.map(wrapCommandNavigation);
-}

@@ -21,9 +21,9 @@
  */
 import type { IssueDetail, IssuePage } from "@mstar-harness/engine/kernel";
 import type { ReadEnvelope } from "@mstar-harness/engine/application";
-import { ASSIGNABLE_ISSUE_LIMIT } from "@mstar-harness/ui";
+import { ASSIGNABLE_ISSUE_LIMIT, requiredCollaborationRefusal } from "@mstar-harness/ui";
 
-import { UNREACHABLE, asEnvelope, readAllListPages, refusalMessage, requiredCollaborationRefusal } from "./read-envelope";
+import { UNREACHABLE, asEnvelope, readAllListPages, refusalMessage } from "./read-envelope";
 import {
   DISPOSITIONS,
   ISSUE_KINDS,

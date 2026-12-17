@@ -5,43 +5,24 @@
  * rows require collaboration, and leaves the Issues trend panel absent.
  *
  * The observation is read from the envelope the direct transport returns — never
- * from the UI model's output, which cannot see it.
+ * from the UI model's output, which cannot see it. The gap helpers are shared
+ * with the dashboard through `@mstar-harness/ui`.
  *
- * see packages/cli/web/read-envelope.ts
+ * see packages/ui/src/view-model/collaboration.ts
  */
 
 import type { IssueFlow, OverviewDTO, OverviewMember, ReadEnvelope } from '@mstar-harness/engine/application'
-import { flowModel, type IssueFlowSeries } from '@mstar-harness/ui'
+import {
+  collaborationGap,
+  flowModel,
+  requiredCollaborationRefusal,
+  type CollaborationGap,
+  type IssueFlowSeries,
+} from '@mstar-harness/ui'
 import type { MstarDashboardViewState } from './use-mstar-dashboard-view.ts'
 
-/** The named gap of an incomplete collaboration observation. */
-export type CollaborationGap = {
-  readonly completeness: 'partial' | 'unavailable'
-  readonly code: string
-}
-
-/**
- * The named gap of an EXPLICITLY incomplete collaboration observation, or `null`
- * when the observation is complete or the envelope discloses none. `null` is
- * "not disclosed", never "healthy".
- */
-export function collaborationGap(envelope: ReadEnvelope<unknown>): CollaborationGap | null {
-  const collaboration = envelope.collaboration
-  if (collaboration === null || collaboration === undefined || collaboration.completeness === 'complete') return null
-  return { completeness: collaboration.completeness, code: collaboration.code }
-}
-
-/**
- * A read whose rows require collaboration must fail closed on an explicit gap:
- * the transport established a complete observation or these rows are not
- * authoritative, so they are never presented as a successful list.
- */
-export function requiredCollaborationRefusal(envelope: ReadEnvelope<unknown>): string | null {
-  const gap = collaborationGap(envelope)
-  return gap === null
-    ? null
-    : `The collaboration authority answered ${gap.completeness} (${gap.code}), so this read is not authoritative. Reload to read it again.`
-}
+export { collaborationGap, requiredCollaborationRefusal }
+export type { CollaborationGap }
 
 /** A settled read, as the refusal it is when its observation is incomplete. */
 export function refusalState(state: MstarDashboardViewState): MstarDashboardViewState {
