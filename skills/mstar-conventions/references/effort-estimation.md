@@ -27,7 +27,7 @@
 
 「**会话**」指：一次连贯的 agent 运行（读上下文 → 实现 → 运行验证），闭合**一个 task 的 Files 与验证门**；它是**容量单位**，**永不**换算为分钟或小时，**不是**人类 8 小时工作日。
 
-- **里程碑规则**：milestone 的计划工作量按上表以**标准会话总和**存储为 `project_milestones.effort_sessions`；该计数只在同一项目内比较，**不承诺日期**。
+- **里程碑规则**：milestone 的计划工作量按上表以**标准会话总和**存储为 `milestones.effort_sessions`；该计数只在同一仓库内比较，**不承诺日期**。
 
 任务层使用：每 task 的容量判据（单轮闭合其 Files 与验证门、命名 split point）→ **`mstar-artifacts/references/plan-quality-bar.md`** item 7（Task shape / session fit）；本尺码只是规模预估，**不**定义单轮上限。
 
