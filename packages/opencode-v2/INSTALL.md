@@ -45,7 +45,7 @@ One `init` pass produces, in the resolved `opencode.json` (the `agents` block ap
     "servers": {
       "morning-star": {
         "type": "local",
-        "command": ["npx", "-y", "@mstar-harness/cli", "mcp"]
+        "command": ["npx", "-y", "@mstar-harness/cli@<version>", "mcp"]
       }
     }
   }
@@ -54,7 +54,7 @@ One `init` pass produces, in the resolved `opencode.json` (the `agents` block ap
 
 - `plugins` — the owned `@mstar-harness/opencode-v2@latest` slot is appended after dedupe; every unrelated entry keeps its position and shape.
 - `agents.<role>.model` — written **only** for overrides you supplied (`--pm-model`, `--strategic-models`, `--dev-models`, `--qc-models`, `--other-models`); without them the key is left to OpenCode's default model.
-- `mcp.servers["morning-star"]` — merged non-destructively; an existing morning-star entry is never rewritten, and other servers and `mcp` keys survive.
+- `mcp.servers["morning-star"]` — the installer adds or refreshes the managed command `["npx","-y","@mstar-harness/cli@<version>","mcp"]` to match the selected release (a custom launcher tail and other fields are kept); unrelated servers and other `mcp` keys survive.
 - `$schema` — preserved if your config already has one and never invented (the pinned schema tag publishes no V2 `$schema` id).
 
 Repeat runs are idempotent.
