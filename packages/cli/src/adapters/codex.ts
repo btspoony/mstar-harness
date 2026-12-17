@@ -204,5 +204,4 @@ export const codexAdapter: AgentAdapter = {
   target: "codex",
   mode: "install",
   runInstallInit: (scope, dryRun) => runInit(scope, dryRun),
-  runInstallDoctor: (scope) => runDoctor(scope),
 };

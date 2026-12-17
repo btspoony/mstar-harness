@@ -232,5 +232,4 @@ export const dshAdapter: AgentAdapter = {
   installsPlugin: true,
   mode: "install",
   runInstallInit: (scope, dryRun, initFlags) => runInit(scope, dryRun, initFlags),
-  runInstallDoctor: (scope) => runDoctor(scope),
 };

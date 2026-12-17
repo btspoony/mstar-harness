@@ -288,5 +288,4 @@ export const ompAdapter: AgentAdapter = {
  installsPlugin: true,
  defaultScope: "global",
  runInstallInit: (scope, dryRun, initFlags) => runInit(scope, dryRun, initFlags),
- runInstallDoctor: (scope) => runDoctor(scope),
 };

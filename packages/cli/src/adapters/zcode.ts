@@ -201,5 +201,4 @@ export const zcodeAdapter: AgentAdapter = {
   target: "zcode",
   mode: "install",
   runInstallInit: (scope, dryRun) => runInit(scope, dryRun),
-  runInstallDoctor: (scope) => runDoctor(scope),
 };

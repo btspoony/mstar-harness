@@ -148,5 +148,4 @@ export const agyAdapter: AgentAdapter = {
   mode: "install",
   installsPlugin: true,
   runInstallInit: (scope, dryRun, initFlags) => runInit(scope, dryRun, initFlags),
-  runInstallDoctor: (scope) => runDoctor(scope),
 };

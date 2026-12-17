@@ -1,11 +1,10 @@
 import type { McpServer, StandardSchemaWithJSON } from "@modelcontextprotocol/server";
-import { admitCommandInput, cliOnlyRefusalFor, getCommandSchemas, isCliOnlyCommand, isPayloadPlaceholder, refusalEnvelope, sanitizeInputScalar } from "@mstar-harness/commands/lazy";
+import { admitCommandInput, getCommandSchemas, isCliOnlyCommand, isPayloadPlaceholder, refusalEnvelope, sanitizeInputScalar } from "@mstar-harness/commands/lazy";
 import { z } from "zod";
 import type { CommandAdmission, CommandDefinition, CommandEnvelope, CommandSchemaDescriptor, InvocationContext, RefusalDiagnostic } from "@mstar-harness/commands/lazy";
 import { createMcpEffects, type McpEffects } from "./effects.js";
-import { actionOf, definitionForAction, familyOf, familyToolName, foldFamilyTools, publishedTriple, type FoldedFamilyTool, type FoldMember } from "./fold.js";
+import { actionOf, definitionForCall, familyOf, familyToolName, foldFamilyTools, publishedTriple, type FoldedFamilyTool, type FoldMember } from "./fold.js";
 import { inputFields } from "../schema-branches.js";
-import { surfaceAssignmentRecovery } from "../command-adapter.js";
 import { validateCommandOutcome } from "./outcome.js";
 /**
  * Resolve the invocation context for one admitted call. It receives only the
@@ -15,10 +14,9 @@ import { validateCommandOutcome } from "./outcome.js";
  * `sessionId` on the wire is the caller's per-call selector and nothing here
  * supplies a connection-wide default.
  *
- * `defaultHarness` is always undefined on this connection: the MCP server is
- * one shared service and carries no root. Commands that resolve their own root
- * from an `input.harness` field are therefore published with `harness`
- * REQUIRED, and the call names the fixed `<main worktree>/.mstar`.
+ * The MCP server is one shared service and carries no root: commands that
+ * resolve their own root from an `input.harness` field are published with
+ * `harness` REQUIRED, and the call names the fixed `<main worktree>/.mstar`.
  */
 export type ResolveContext = {
   (
@@ -29,7 +27,6 @@ export type ResolveContext = {
     effects: McpEffects,
     call?: ResolveContextCall,
   ): InvocationContext | Promise<InvocationContext>;
-  readonly defaultHarness?: string;
   /**
    * True only when the LAUNCHER explicitly trusted a caller-declared
    * `sessionId` as an execution identity (`mstar mcp --trust-caller-session-id`,
@@ -178,7 +175,6 @@ export type McpConnectionBasis = Readonly<{
 export type PublishedFoldMember = Readonly<{
   readonly member: FoldMember;
   readonly contract: McpInputContract;
-  readonly harnessDefault: boolean;
   readonly rootInputs: readonly string[];
 }>;
 
@@ -216,57 +212,21 @@ export function publishedFoldMember(
           ...properties,
           ...publishedOverrides,
         },
+        "x-mstar-requirements": contract.jsonSchema["x-mstar-requirements"] ?? [],
       },
       ...(selector === undefined || !basis.publishSelector ? {} : { selector: { key: selector.key } }),
     },
     contract,
-    harnessDefault: rootInputs.includes("harness"),
     rootInputs,
   };
 }
 
-function handlerInput(definition: CommandDefinition, input: unknown, defaultHarness: string | undefined, harnessIsRoot: boolean): unknown {
+function handlerInput(definition: CommandDefinition, input: unknown): unknown {
   if (input === null || typeof input !== "object") return input;
   const record = input as Record<string, unknown>;
   const contextKeys = definition.cli.options.filter((option) => option.context === "sessionId").map((option) => option.key);
   const normalized = { ...record };
   for (const key of contextKeys) delete normalized[key];
-  if (defaultHarness !== undefined && harnessIsRoot) normalized.harness = defaultHarness;
-  return normalized;
-}
-
-/**
- * Normalize the ROOT selectors BEFORE the tool schema runs:
- *
- * - the connection pin WINS. The resolver already pins `controlRoot`, but a
- *   command that resolves its own root from an input field would still read the
- *   caller's value, so a pinned connection overwrites a `harness` root selector
- *   with the pin and REMOVES any other root selector (the invocation context
- *   already carries the pin, and a workspace-root selector such as
- *   `sdd.workspace`'s `controlRoot` is not the harness dir). Writing the pin
- *   over the caller's value at the earliest seam is what makes every family
- *   judge that call the same way.
- *
- * - an unpinned connection passes a per-call value through UNCHANGED. A root
- *   selector must be an absolute path; the seam refuses a relative one, so
- *   resolving it here would hide the caller's relative value behind a
- *   launch-directory guess the seam no longer makes.
- *
- * A field that names an operation TARGET (`rootInputs: []`) is never touched:
- * the pin governs which store a command EXECUTES AGAINST, not which object an
- * operation NAMES. A caller's object is never mutated: a shallow copy carries
- * the normalized fields, and an object naming no root is returned untouched.
- */
-function normalizedRootInputs(rootInputs: readonly string[], input: unknown, defaultHarness: string | undefined): unknown {
-  if (input === null || typeof input !== "object" || Array.isArray(input)) return input;
-  const record = input as Record<string, unknown>;
-  const named = rootInputs.filter((field) => Object.hasOwn(record, field));
-  if (named.length === 0 || defaultHarness === undefined) return input;
-  const normalized = { ...record };
-  for (const field of named) {
-    if (field === "harness") normalized[field] = defaultHarness;
-    else delete normalized[field];
-  }
   return normalized;
 }
 
@@ -367,31 +327,22 @@ function unpinnedRootRefusal(
  *
  * An MCP server is a child process with no host-proven caller identity, so
  * accepting the value would let any caller address another session's
- * coordinator row. The recovery names the routes that really exist: the dsh
- * native tool for the operations it covers (plan bind, audit report validation,
- * execution clear) and the CLI for everything else. It is deliberately explicit
- * that plan prepare/progress/complete have NO native tool yet instead of
- * implying one. The supplied value is never echoed: a session id is
- * credential-shaped, and a value copied into a refusal travels wherever the
- * refusal is read.
+ * coordinator row. The generic recovery names only the supported route every
+ * host has: the CLI from the session's shell. The supplied value is never
+ * echoed: a session id is credential-shaped, and a value copied into a refusal
+ * travels wherever the refusal is read.
  */
 function callerIdentityFacts(
   definition: CommandDefinition,
   selectors: readonly string[],
 ): Readonly<{ message: string; recovery: string; diagnostics: readonly RefusalDiagnostic[] }> {
   const cli = `mstar ${definition.cli.path.join(" ")}`;
-  const native = definition.id === "workflow.resume"
-    ? "A host that ships a native plan-bind tool accepts it without a session id; in dsh that is `mstar_plan_bind`, whose identity is the carrying session's `exec.agent.id`. The CLI route above works in every host."
-    : undefined;
-  const planGap = ["plan.prepare", "plan.progress", "plan.done"].includes(definition.id);
   return {
     message: `${definition.id} cannot run on this MCP connection: a caller-declared session identity was supplied, and this server was not launched with --trust-caller-session-id. `
       + "An MCP child process has no host-proven caller identity, so a sessionId on the wire cannot become a coordinator identity.",
     recovery: [
       "Drop `sessionId` on this connection; it is not a published field unless the launcher opts in.",
-      ...(native === undefined ? [] : [native]),
       `Otherwise run \`${cli}\` from the session's shell, which takes --session-id or MSTAR_HOST_SESSION_ID.`,
-      ...(planGap ? ["No dsh native tool covers plan prepare/progress/done yet; the CLI is the only route for them."] : []),
     ].join(" "),
     diagnostics: selectors.map((key) => ({
       path: key,
@@ -486,7 +437,7 @@ function unknownActionRefusal(family: FoldedFamilyTool, action: unknown, rejecte
     message: `unknown action for ${family.toolName}; available actions: ${family.actions.join(", ")}`
       + (keys.length === 0 ? "" : `; no action of this family accepts the field${keys.length === 1 ? "" : "s"} ${dropped}`),
     helpRoute: `mstar schema --family ${family.family}`,
-    recovery: `call ${family.toolName} with "action" set to one of the available actions; for one action's fields call mstar_schema {"action":"schema","family":"${family.family}"} and then {"action":"schema","command":"${family.definitions[0]!.id}"}`
+    recovery: `call ${family.toolName} with "action" set to one of the available actions; for one action's fields call mstar_schema {"family":"${family.family}"} and then {"command":"${family.definitions[0]!.id}"}`
       + (keys.length === 0 ? "" : `; drop ${dropped}`),
     diagnostics: [
       { path: "action", code: "not_allowed", message: `action must be one of ${listed}`, expected: listed, received },
@@ -603,7 +554,7 @@ function undeclaredFields(family: FoldedFamilyTool, definition: CommandDefinitio
  * named caller-identity refusal before this set is consulted.
  */
 function transportFields(family: FoldedFamilyTool, callerIdentity: boolean): ReadonlySet<string> {
-  const keys = new Set<string>(["action"]);
+  const keys = new Set<string>(family.definitions.length > 1 ? ["action"] : []);
   if (!callerIdentity) return keys;
   for (const member of family.definitions) {
     for (const option of member.cli.options) {
@@ -707,7 +658,7 @@ function undeclaredInputRefusal(
     selectors.length === 0 ? "" :
       `drop ${selectorNames} to run ${definition.id} under the connection identity, or call ${family.toolName} with "action" set to one of: ${selectorActions.join(", ")}`,
     rejected.length === 0 ? "" :
-      `drop ${dropped}${acceptingActions.length === 0 ? "" : ` (the action(s) that accept it: ${acceptingActions.join(", ")})`}, or call mstar_schema {"action":"schema","command":${JSON.stringify(definition.id)}} for this action's real input shape`,
+      `drop ${dropped}${acceptingActions.length === 0 ? "" : ` (the action(s) that accept it: ${acceptingActions.join(", ")})`}, or call mstar_schema {"command":${JSON.stringify(definition.id)}} for this action's real input shape`,
   ].filter(Boolean).join("; ");
   const diagnostics = [
     ...(root === undefined ? [] : [root.diagnostic]),
@@ -790,15 +741,6 @@ export function hiddenActionRefusal(definition: CommandDefinition, toolName: str
   });
 }
 
-/**
- * The published member of a CLI-only command: its action is listed and its
- * execution refuses, so it publishes no field. Exported so
- * the discovery-cost measurement folds exactly what registration publishes.
- */
-export function cliOnlyFoldMember(definition: CommandDefinition): FoldMember {
-  return { definition, input: {}, cliOnly: true };
-}
-
 export function registerMcpCommands(
   server: McpServer,
   definitions: readonly CommandDefinition[],
@@ -827,7 +769,6 @@ export function registerMcpCommands(
   // operation TARGET (`store.collaboration.*`, `rootInputs: []`) is not a root
   // selector and gains no such requirement.
   // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
-  const unpinnedRootRequired = resolveContext.defaultHarness === undefined;
   // The launcher's explicit opt-in is the ONLY channel through which a
   // caller-declared session id becomes an execution identity. It is off unless
   // the deployment said otherwise (`mstar mcp --trust-caller-session-id`).
@@ -836,25 +777,20 @@ export function registerMcpCommands(
     definition: CommandDefinition;
     descriptor: CommandSchemaDescriptor;
     contract: McpInputContract;
-    harnessDefault: boolean;
     rootInputs: readonly string[];
   }>();
   // see packages/commands/src/cli-only.ts — store-level commands are CLI-only:
   // their payload is the whole store, so publishing them on a shared connection
   // would hand out `execution_sessions` rows that no redaction can remove
-  // without breaking a restore. Their ACTIONS are still published — silence
-  // would leave a caller guessing whether the tool exists — and each refuses
-  // with the command's own verbatim CLI route.
-  // No field is published for them, because no call could carry one.
-  const members = definitions.map((definition) => {
-    if (isCliOnlyCommand(definition.id)) return cliOnlyFoldMember(definition);
+  // without breaking a restore. They are filtered out of the published tool
+  // list entirely; discovery stays on the CLI and `mstar schema`.
+  const members = definitions.filter((definition) => !isCliOnlyCommand(definition.id)).map((definition) => {
     const descriptor = getCommandSchemas([definition])[0]!;
-    const published = publishedFoldMember(definition, descriptor, { unpinnedRootRequired, publishSelector: callerIdentity });
+    const published = publishedFoldMember(definition, descriptor, { unpinnedRootRequired: true, publishSelector: callerIdentity });
     prepared.set(definition.id, {
       definition,
       descriptor,
       contract: published.contract,
-      harnessDefault: published.harnessDefault,
       rootInputs: published.rootInputs,
     });
     return published.member;
@@ -875,19 +811,13 @@ export function registerMcpCommands(
         validate(input) {
           const record = input !== null && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : undefined;
           const action = record?.action;
-          const definition = typeof action === "string" ? definitionForAction(family, action) : undefined;
+          const definition = definitionForCall(family, action);
           if (definition === undefined) {
             const withheld = typeof action === "string" ? hiddenActions.get(`${family.toolName}\u0000${action}`) : undefined;
             return { issues: [{ message: JSON.stringify(withheld === undefined
               ? unknownActionRefusal(family, action, familyWideInvalidFields(family, input, callerIdentity))
               : hiddenActionRefusal(withheld, family.toolName)) }] };
           }
-          // see packages/commands/src/cli-only.ts (cliOnlyRefusalFor) — a
-          // CLI-only action refuses before admission: nothing it could read
-          // changes the answer, and the named refusal carries the shell command
-          // that runs it.
-          const cliOnly = cliOnlyRefusalFor(definition.id);
-          if (cliOnly !== undefined) return { issues: [{ message: JSON.stringify(cliOnly) }] };
           // No caller-declared identity exists on this connection unless the
           // launcher opted in: the selector is unpublished, so a call that
           // supplies one is refused by name. `plan.progress` with a claimed
@@ -908,22 +838,14 @@ export function registerMcpCommands(
           const refusedSelectors = undeclaredSelectors(family, definition, declaredInput);
           const rejected = undeclaredFields(family, definition, declaredInput, callerIdentity);
           const entry = prepared.get(definition.id)!;
-          // The declared root governs EVERY root selector, not only `harness`:
-          // the pin must remove a `controlRoot` too, so it is read regardless of
-          // which field the command uses. `handlerInput` fills the `harness`
-          // field only when that field is the root (never for a target).
-          const defaultHarness = resolveContext.defaultHarness;
-          const rootInput = normalizedRootInputs(
-            entry.rootInputs,
-            strippedActionInput(withoutFields(declaredInput, [...refusedSelectors.map((selector) => selector.key), ...rejected])),
-            defaultHarness,
-          );
+          const cleaned = withoutFields(declaredInput, [...refusedSelectors.map((selector) => selector.key), ...rejected]);
+          const rootInput = family.definitions.length > 1 ? strippedActionInput(cleaned) : cleaned;
           const admitted = admitCommandInput(
             definition,
             rootInput,
             entry.descriptor,
             entry.contract.schema,
-            (data) => handlerInput(definition, data, defaultHarness, entry.harnessDefault),
+            (data) => handlerInput(definition, data),
           );
           // The union input's root-selector requirement is computed BEFORE the
           // refusal branch is chosen, so it joins every refusal that fires: a
@@ -982,7 +904,7 @@ export function registerMcpCommands(
       });
       const validated = await connectionEffects.withInput(admitted.stdinText, requestContext, async () => {
         const envelope = await admitted.execute(requestContext);
-        return validateCommandOutcome(definition, surfaceAssignmentRecovery(definition.id, envelope));
+        return validateCommandOutcome(definition, envelope);
       });
       return {
         content: [{ type: "text", text: JSON.stringify(validated) }],

@@ -28,5 +28,4 @@ export const kimiAdapter: AgentAdapter = {
     if (!dryRun) await ensureHostPresent("kimi");
     return runInit(scope, dryRun);
   },
-  runInstallDoctor: (scope) => runDoctor(scope),
 };

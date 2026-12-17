@@ -45,5 +45,4 @@ export const cursorAdapter: AgentAdapter = {
     if (scope === "global") return globalInit(dryRun);
     return projectInit(dryRun);
   },
-  runInstallDoctor: (scope) => scope === "global" ? globalDoctor() : projectDoctor(),
 };
