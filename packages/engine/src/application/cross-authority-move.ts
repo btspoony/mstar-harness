@@ -690,7 +690,7 @@ function observedStoreBase(db: StoreDb): { generation: number | null; revision: 
   const row = db
     .prepare(
       "select coalesce(sum(o.revision), 0) as n, max(b.generation) as generation " +
-        "from remote_bindings b left join remote_observations o on o.generation = b.generation and o.project_key = b.project_key " +
+        "from remote_bindings b left join remote_observations o on o.generation = b.generation " +
         "where b.generation = (select max(generation) from remote_bindings)",
     )
     .get() as { n?: unknown; generation?: unknown };

@@ -10786,7 +10786,7 @@ describe("remote move conflict settlement", () => {
     expect(routeOfRow(location.dbPath, operationId, "source")).toBe("remote-unknown");
     const db = new DatabaseSync(location.dbPath);
     try {
-      db.prepare("update issue_moves set route = 'local-local' where operation_id = ?").run(operationId);
+      db.prepare("update issue_moves set route = 'local-remote' where operation_id = ?").run(operationId);
     } finally {
       db.close();
     }
@@ -10799,7 +10799,7 @@ describe("remote move conflict settlement", () => {
     });
     expect(bound).toMatchObject({ generation: Number(cache.fixture.payload().generation) });
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
-    expect(routeOfRow(location.dbPath, operationId, "source")).toBe("local-local");
+    expect(routeOfRow(location.dbPath, operationId, "source")).toBe("local-remote");
   }, 30_000);
 
   test("a move ledger that changes after the carried snapshot refuses the replacement and survives on the predecessor", async () => {
@@ -12886,7 +12886,7 @@ describe("cross-authority move route and discard", () => {
     }
     expect(outboxRows(cache.dbPath)).toEqual([]);
   }, 30_000);
-  test("a v4 one-checkout terminal move keeps its cross-repository route", async () => {
+  test("a v4 one-checkout terminal move archives its retired local-local route", async () => {
     const sourceRepo = makeRepo("https://v4-move.invalid/acme/source.git");
     const sourceContext = contextAt(sourceRepo);
     const sourceLocation = locationAt(sourceRepo);
@@ -12932,10 +12932,14 @@ describe("cross-authority move route and discard", () => {
 
     const sourceReceipt = await upgradeCollaborationStore(sourceContext, "ops-engineer");
     expect(sourceReceipt.fromVersion).toBe(4);
-    expect(routeOfRow(sourceLocation.dbPath, operationId, "source")).toBe("local-remote");
+    expect(routeOfRow(sourceLocation.dbPath, operationId, "source")).toBeUndefined();
+    expect(sourceReceipt.repositoryScope?.archived.terminalLocalLocalMoves).toMatchObject([
+      { operation_id: operationId, route: "local-local" },
+    ]);
     const destReceipt = await upgradeCollaborationStore(destContext, "ops-engineer");
     expect(destReceipt.fromVersion).toBe(4);
-    expect(routeOfRow(destLocation.dbPath, operationId, "destination")).toBe("local-remote");
+    expect(routeOfRow(destLocation.dbPath, operationId, "destination")).toBe("remote-local");
+    expect(destReceipt.repositoryScope?.archived.terminalLocalLocalMoves).toEqual([]);
 
     await expect(discardAcrossAuthorities(sourceContext, {
       operationId,
@@ -12943,13 +12947,13 @@ describe("cross-authority move route and discard", () => {
       sourceIssueId: "I-000001",
       destinationAuthority: destLocation.repoKey,
       reason: "v4 move",
-    })).rejects.toMatchObject({ code: "collaboration.move-phase-invalid", details: { phase: "published" } });
+    })).rejects.toMatchObject({ code: "collaboration.move-phase-invalid", details: { operation_id: operationId } });
     const sourceDb = new DatabaseSync(sourceLocation.dbPath);
     try {
       sourceDb.prepare("update issues set updated_at = ? where id = 'I-000001'").run("2026-11-24T00:00:00.000Z");
       expect(
         sourceDb.prepare("select phase from issue_moves where operation_id = ?").get(operationId),
-      ).toEqual({ phase: "published" });
+      ).toBeUndefined();
     } finally {
       sourceDb.close();
     }

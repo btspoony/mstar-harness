@@ -1724,6 +1724,28 @@ export async function ingestRemoteObservation(
   return outcome.recorded;
 }
 
+function legacyProjectKey(
+  db: StoreDb,
+  table: "remote_observations" | "remote_outbox",
+  column: string,
+  value: string | number,
+): string | null {
+  const present = db
+    .prepare("select 1 as found from pragma_table_info('" + table + "') where name = 'project_key'")
+    .get() as { found?: unknown } | undefined;
+  if (present === undefined) return null;
+  const row = db
+    .prepare("select project_key from " + table + " where " + column + " = ? order by project_key limit 1")
+    .get(value) as { project_key?: unknown } | undefined;
+  if (typeof row?.project_key !== "string") {
+    throw new StoreError(
+      "collaboration.unreadable",
+      `The legacy ${table} row for ${String(value)} carries no project_key; nothing was written.`,
+    );
+  }
+  return row.project_key;
+}
+
 function recordObservation(
   db: StoreDb,
   submission: ObservationHeader,
@@ -1816,15 +1838,24 @@ function recordObservation(
   db.prepare("delete from remote_issue_identities where generation = ?").run(
     submission.generation,
   );
-  const insert = db.prepare(
-    "insert into remote_issue_identities(generation, provider_issue_id, issue_ref) values (?, ?, ?)",
-  );
+  const legacyProjectKeyValue = legacyProjectKey(db, "remote_observations", "generation", submission.generation);
+  const insert =
+    legacyProjectKeyValue === null
+      ? db.prepare("insert into remote_issue_identities(generation, provider_issue_id, issue_ref) values (?, ?, ?)")
+      : db.prepare(
+          "insert into remote_issue_identities(generation, project_key, provider_issue_id, issue_ref) values (?, ?, ?, ?)",
+        );
   for (const issue of snapshotValue.issues) {
-    insert.run(
-      submission.generation,
-      issue.identity.issueId,
-      issue.mstar === null ? null : issue.mstar.issueRef,
-    );
+    if (legacyProjectKeyValue === null) {
+      insert.run(submission.generation, issue.identity.issueId, issue.mstar === null ? null : issue.mstar.issueRef);
+    } else {
+      insert.run(
+        submission.generation,
+        legacyProjectKeyValue,
+        issue.identity.issueId,
+        issue.mstar === null ? null : issue.mstar.issueRef,
+      );
+    }
   }
   return {
     recorded: {
@@ -6233,10 +6264,18 @@ export async function prepareRemoteResolution(
     });
     const requestHash = createHash("sha256").update(requestJson, "utf8").digest("hex");
     const at = nowRfc3339();
-    db.prepare(
-      "insert into remote_outbox(operation_id, generation, request_hash, request_json, execution_key_json, " +
-        "state, created_at, updated_at, resolves) values (?, ?, ?, ?, null, 'enqueued', ?, ?, ?)",
-    ).run(operationId, original.generation, requestHash, requestJson, at, at, conflicted);
+    const legacyProjectKeyValue = legacyProjectKey(db, "remote_outbox", "operation_id", conflicted);
+    if (legacyProjectKeyValue === null) {
+      db.prepare(
+        "insert into remote_outbox(operation_id, generation, request_hash, request_json, execution_key_json, " +
+          "state, created_at, updated_at, resolves) values (?, ?, ?, ?, null, 'enqueued', ?, ?, ?)",
+      ).run(operationId, original.generation, requestHash, requestJson, at, at, conflicted);
+    } else {
+      db.prepare(
+        "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, execution_key_json, " +
+          "state, created_at, updated_at, resolves) values (?, ?, ?, ?, ?, null, 'enqueued', ?, ?, ?)",
+      ).run(operationId, original.generation, legacyProjectKeyValue, requestHash, requestJson, at, at, conflicted);
+    }
     db.prepare("update remote_outbox set resolved_by = ?, updated_at = ? where operation_id = ?").run(
       operationId,
       at,
