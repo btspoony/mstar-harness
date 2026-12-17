@@ -14,6 +14,8 @@
  * Module boundary: no barrel — the entry imports by explicit relative path;
  * public exports (`DshHostAdapter`, `DshHostAdapterOptions`) are re-exported
  * verbatim by the entry.
+ *
+ * see docs/specs/architecture/store-authority.md
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -181,7 +183,7 @@ export class DshHostAdapter extends Service implements HostAdapter {
 
   /**
    * Shared status-gate core (plugin-internal): the fs-intent listeners and
-   * the `beforeStatusWrite` on-disk fallback route through this method —
+   * the `beforeStatusWrite` on-disk fallback route through this method — see docs/specs/architecture/store-authority.md
    * ONE validation code path, kind-dispatched (v2 root / workflow snapshot
    *   — the matching engine validator per
    * {@link validateStatusValue}). Missing file = first create = pass (the
@@ -410,7 +412,7 @@ export class DshHostAdapter extends Service implements HostAdapter {
 
   /**
    * `HostAdapter.beforeStatusWrite` — see the class doc for the doc-first /
-   * on-disk-fallback semantics, now KIND-DISPATCHED: the path is classified
+   * on-disk-fallback semantics, now KIND-DISPATCHED: the path is classified see docs/specs/architecture/store-authority.md
    * against the resolved harness dir (`harnessDocKindOfTarget` — root
    * status.json / workflow snapshot, the P2-fixed shape)
    * and validated with the matching engine validator

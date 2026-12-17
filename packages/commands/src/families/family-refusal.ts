@@ -11,6 +11,8 @@
  * This is a reader, not a second refusal contract: it builds no envelope and
  * invents no fact. Absent facts come back `undefined` and the caller decides
  * the fallback.
+ *
+ * see docs/specs/architecture/refusal-recovery.md
  */
 
 import { classifyUnexpectedCommandError } from "@mstar-harness/engine/kernel";

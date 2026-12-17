@@ -1,5 +1,5 @@
 /**
- * `Issues` — the list (IA §8.2).
+ * `Issues` — the list (IA §8.2). see packages/ui/design-system/prototype.html
  *
  * Facts: id, title, severity, disposition, kind, milestone, last activity;
  * the existing filters (disposition, kind, severity, query, paging). **No
@@ -66,7 +66,7 @@ export type IssuesCopy = {
   /** The filter panel's head (`Filters`). */
   filtersHeading: string;
   /**
-   * The result line in the screen head: the SELECTED disposition, so `resolved`
+   * The result line in the screen head (see packages/ui/design-system/prototype.html): the SELECTED disposition, so `resolved`
    * is not described as `open`.
    */
   scope: (disposition: string) => string;
@@ -128,7 +128,7 @@ function filterFields(copy: IssuesCopy, options: IssuesProps["options"], filters
     value: filters[key],
     options: [{ value: "", label: copy.anyOption }, ...values.map((value) => ({ value, label: value }))],
   });
-  // The prototype's order on the row: Disposition | Kind | Severity.
+  // The prototype's order on the row: Disposition | Kind | Severity. see packages/ui/design-system/prototype.html
   return [
     build("disposition", options.disposition),
     build("kind", options.kind),
@@ -144,7 +144,7 @@ export function Issues(props: IssuesProps) {
     text: `${copy.filters[entry.field === "q" ? "search" : entry.field]}: ${entry.value}`,
   }));
 
-  // The prototype's sequence (`prototype.html:1199-1207`), without the retired
+  // The prototype's sequence (`packages/ui/design-system/prototype.html:1199-1207`), without the retired
   // project tier: ID, Title, Kind, Severity, Disposition, Last activity.
   const columns: DataTableColumn<IssueRow>[] = [
         // The prototype sets the id cell with `.t-id` (mono, 12px, secondary tone, tight

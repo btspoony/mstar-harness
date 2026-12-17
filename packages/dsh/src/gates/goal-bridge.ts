@@ -3,7 +3,7 @@
  *
  * mstar NEVER writes dsh goal state — no `create`, no `edit`, no `complete`,
  * no `pause`, no `resume` — so the plugin can never re-arm a goal an operator
- * paused. The bridge is ONE `session/event` firehose listener
+ * paused. The bridge is ONE `session/event` firehose listener (see docs/knowledge/architecture-patterns/dsh-goal-planmode-bridges.md)
  * (workflow-ledger consumer precedent) that structurally filters the durable
  * `goal/change` events (upstream `GoalChangeMeta`), gates on
  * `version === 1` (unknown versions → silent skip, forward-compat
@@ -82,7 +82,7 @@ function errorMessage(error: unknown): string {
 
 /**
  * The concrete open-item authority pointer for the blocked-goal advisory: the
- * harness issue store (`{HARNESS_DIR}/store.db` — the sole issue authority).
+ * harness issue store (`{HARNESS_DIR}/store.db` — the sole issue authority). see docs/knowledge/architecture-patterns/dsh-goal-planmode-bridges.md
  * A path join only — this helper never probes the filesystem, so it cannot
  * throw and cannot conjure a second authority.
  */

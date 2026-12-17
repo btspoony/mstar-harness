@@ -1,5 +1,6 @@
 /**
  * `Milestones` — the repository milestone screen. The load-bearing assertions:
+ * see packages/ui/design-system/prototype.html
  * - the milestone rollup is the screen's body, read from the repository milestone read;
  * - an empty milestone set renders the `empty` arm with the create form still offered;
  * - the draft store, C1 write surface and accessible forms keep their behaviour;
@@ -72,7 +73,7 @@ const milestoneRow = (
   ...over,
 });
 
-/** The arm the screen renders for one rollup read. */
+/** The arm the screen renders for one rollup read. see packages/ui/design-system/prototype.html */
 const armOf = (read: MilestoneRead): Resolved<MilestonesModel> => milestonesArm({ state: "read", data: read });
 
 const boardBlockOf = (html: string, milestoneId: string): string => {

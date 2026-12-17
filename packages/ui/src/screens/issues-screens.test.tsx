@@ -307,14 +307,14 @@ describe("Issues — the prototype's card and its summary line", () => {
   });
 
   test("the summary names the disposition the filters select, not always `open`", () => {
-    // Default view: the repository's open issues.
+    // Default view: the repository's open issues. see packages/ui/design-system/prototype.html
     expect(html).toContain('data-ms-scope="">open<');
     // Filtering to a closed disposition must not tell the reader they are looking
     // at open issues — the same mistake in the opposite direction.
     const resolved = renderIssues([summary()], 1, query({ disposition: "resolved" }));
     expect(resolved).toContain('data-ms-scope="">resolved<');
     expect(resolved).not.toContain('data-ms-scope="">open<');
-    // "All" is every disposition, so it says so rather than picking one.
+    // "All" is every disposition, so it says so rather than picking one. see packages/ui/design-system/prototype.html
     const any = renderIssues([summary()], 1, query({ disposition: "" }));
     expect(any).toContain('data-ms-scope="">all<');
     expect(any).not.toContain('data-ms-scope="">open<');

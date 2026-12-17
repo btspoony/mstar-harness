@@ -1,4 +1,4 @@
-/** The real singleton remote read path admits and serves repository evidence. */
+/** The real singleton remote read path admits and serves repository evidence. see packages/engine/src/domains/collaboration/collaboration-remote-read.ts */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

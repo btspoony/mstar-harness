@@ -556,7 +556,7 @@ describe("Overview — the four absence arms, and the short-container order", ()
   // A fact worth stating rather than faking: `absent` is NOT reachable on
   // `Overview`. Each member either exists or fails. `Focus` is where a
   // resolved subject can still declare nothing (a bound session whose record is
-  // gone), and that arm is asserted in its own block below.
+  // gone), and that arm is asserted in its own block below. see packages/ui/design-system/prototype.html
   test("absent is unreachable on Overview, and the component still types it", () => {
     const page = overview({ milestones: read(milestones(0)) });
     expect(page).not.toContain('data-ms-absence="absent"');
@@ -820,7 +820,7 @@ describe("Focus — the repository panels from one overview read (plan Task 1)",
     const page = focus({
       overview: { state: "unavailable", reason: "the overview read failed" },
     });
-    // Both repository panels name the read's own failure.
+    // Both repository panels name the read's own failure. see packages/ui/design-system/prototype.html
     expect((page.match(/data-ms-absence="unavailable"/g) ?? []).length).toBe(2);
     expect(page).toContain("the overview read failed");
     // The session facts are untouched.

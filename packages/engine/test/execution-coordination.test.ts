@@ -967,7 +967,7 @@ describe("execution-input-pin: prepare freezes Git facts", () => {
  * W3 — `residual-add` / `residual-close` (issue authority)
  * ------------------------------------------------------------------------ */
 
-/** One scoped finding payload. */
+/** One scoped finding payload. see packages/engine/src/kernel/contracts.ts */
 function finding(overrides: Partial<CaptureInput> = {}): CaptureInput {
   return {
     title: "Finding",

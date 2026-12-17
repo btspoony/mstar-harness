@@ -1,6 +1,7 @@
 /**
  * Host half of the panel-snapshot channel: the `mstar/panelSnapshot` endpoint
  * on the host's SHARED `/api` typert gateway.
+ * see docs/knowledge/architecture-patterns/dsh-panel-store-backed-snapshot.md
  *
  * WHY its own service: the panel's read is the store-backed one, while the
  * `mstar` engine-status gateway serves the last MODEL EMISSION (retired as a

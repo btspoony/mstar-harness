@@ -20,6 +20,8 @@ const progressPayloadSchema = z.record(z.string(), z.unknown());
  * One `plan issue-add` entry is a plan-scoped capture: the published item shape
  * is the repository-scoped `CaptureInput` registry. Every field, its enum values
  * and its requiredness come from the registry — never a second copy here.
+ *
+ * see packages/engine/src/kernel/contracts.ts
  */
 const entriesPayloadSchema = z.array(issuePayloadSchema("CaptureInput"));
 const evidencePayloadSchema = z.record(z.string(), z.unknown());
@@ -798,7 +800,7 @@ function optionHelpFor(verb: PlanVerb): Partial<Record<string, string>> {
     sessionRef: `optional session transport: ${SESSION_REF_SUPPLIES}`,
   };
   if (verb === "issue-add") return {
-    // The item contract is the engine's CaptureInput registry, which the schema
+    // The item contract is the engine's CaptureInput registry, which the schema see packages/engine/src/kernel/contracts.ts
     // command already publishes.
     entries: "JSON array of repository-scoped capture entries, one object per finding; read the entry fields with mstar schema CaptureInput",
     file: "Absolute path to a JSON file holding that entries array",

@@ -55,7 +55,7 @@ Before QC dispatch and PM Acceptance, record implementation-aligned `review_cwd`
 ### QC / PM Acceptance 执行约束
 
 - Parallel QC runs no test/build/install/lint/typecheck in the shared checkout. L3 uses diff/log/show/Read/Grep; runtime evidence belongs to L1/ops and the narrow PM acceptance-check exception → `mstar-review-qc/references/review-responsibility-boundaries.md`.
-- QC **报告落盘**默认仅限 Assignment 指定的 `{SDD_DIR}/review/`；上述约定保证 `git diff`、`git log` 与所读文件与**待合并 feature** 一致。PM 另行提交主 plan gate summary / 经 `mstar plan issue-add` 捕获确认 findings 到 store.db；历史 project register 仅迁移历史（6.0.0-rc.2 无 reader）。
+- QC **报告落盘**默认仅限 Assignment 指定的 `{SDD_DIR}/review/`；上述约定保证 `git diff`、`git log` 与所读文件与**待合并 feature** 一致。PM 另行提交主 plan gate summary / 经 `mstar plan issue-add` 捕获确认 findings 到 store.db；历史 project register 仅迁移历史（6.0 候选版 rc.2 无 reader）。
 - PM Acceptance verifies that same locked scope and checkout before any bounded direct check → `mstar-roles/references/project-manager/acceptance.md`. Report-only work without path dependencies states its actual verification environment.
 - Any evidence-producing writable specialist track still obeys the existing worktree-isolation rules; PM acceptance never authors test code.
 

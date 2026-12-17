@@ -91,6 +91,7 @@ export type SubjectResolveOptions<T> = ResolveOptions<T> & {
    * Whether the subject this member belongs to resolves. `false` means "there is
    * no such subject here" — an unbound session — and it is what separates
    * `not-applicable` from `absent`.
+   * see packages/ui/design-system/prototype.html
    */
   readonly subjectResolves: boolean;
   /** The subject-level reason, used when it does not resolve. */

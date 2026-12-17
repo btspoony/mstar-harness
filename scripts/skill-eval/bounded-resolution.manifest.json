@@ -1545,16 +1545,10 @@
       "planboard.check": {
         "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
       },
-      "project.bind": {
+      "store.collaboration.bind": {
         "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
       },
-      "project.register": {
-        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
-      },
-      "project.update": {
-        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
-      },
-      "project.show": {
+      "store.collaboration.show": {
         "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
       },
       "issue-sync.pending": {

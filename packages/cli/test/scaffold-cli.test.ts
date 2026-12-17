@@ -7,7 +7,7 @@ import { runCli, type RunResult } from "./harness";
 
 interface ScaffoldData {
   harnessDir: string;
-  projectDir: string;
+  notesDir: string;
   created: string[];
   skipped: string[];
 }
@@ -94,17 +94,14 @@ describe("mstar harness init — one-shot harness bootstrap", () => {
       expect(scaffoldData(result).created).toEqual([".gitignore (canonical harness snippet)", ".agents/AGENTS.md"]);
 
       const harnessDir = join(root, ".mstar");
-      for (const dir of ["plans", "iterations", "sdd", "reviews", "projects"]) {
+      expect(scaffoldData(result).notesDir).toBe(join(harnessDir, "notes"));
+      for (const dir of ["plans", "iterations", "sdd", "reviews", "notes"]) {
         expect(existsSync(join(harnessDir, dir))).toBe(true);
       }
       // ACTIVE disposition: scaffold provisions the layout only — the register
       // lives in store.db once `mstar store init` activates it; no status.json.
       expect(existsSync(join(harnessDir, "status.json"))).toBe(false);
-      expect(existsSync(join(harnessDir, "projects", "_default"))).toBe(true);
-      expect(existsSync(join(harnessDir, "projects", "_default", "roadmap.md"))).toBe(false);
-      // The issue store is the findings authority (G2a/G2b): scaffold creates no
-      // project register — a `residuals.json` would be migration history.
-      expect(existsSync(join(harnessDir, "projects", "_default", "residuals.json"))).toBe(false);
+      expect(existsSync(join(harnessDir, "projects"))).toBe(false);
 
       // Tracked results: the harness-layer rule file, the declared corpora and
       // an ADR tree seeded deeply enough to accept the first record.
@@ -282,22 +279,31 @@ describe("mstar harness init — one-shot harness bootstrap", () => {
     });
   });
 
-  test(".mstarc project_dir=process/projects: fresh canonical fence, _default under the overridden project dir", () => {
+  test(".mstarc notes_dir=process/notes: fresh canonical fence, notes under the overridden notes dir", () => {
     withRoot((root) => {
-      writeFileSync(join(root, ".mstarc"), "[config]\nproject_dir=process/projects\n", "utf8");
+      writeFileSync(join(root, ".mstarc"), "[config]\nnotes_dir=process/notes\n", "utf8");
 
       const result = runScaffold([root]);
       expect(result.exitCode).toBe(0);
       const resultData = scaffoldData(result);
       expect(resultData.harnessDir).toBe(join(root, ".mstar"));
-      expect(resultData.projectDir).toBe(join(root, "process", "projects"));
+      expect(resultData.notesDir).toBe(join(root, "process", "notes"));
       expect(resultData.created).toContain(".gitignore (canonical harness snippet)");
       expect(existsSync(join(root, ".mstar", "status.json"))).toBe(false);
-      // _default lands under the resolved project dir, NOT {HARNESS_DIR}/projects.
-      expect(existsSync(join(root, "process", "projects", "_default"))).toBe(true);
-      expect(existsSync(join(root, "process", "projects", "_default", "roadmap.md"))).toBe(false);
-      expect(existsSync(join(root, "process", "projects", "_default", "residuals.json"))).toBe(false);
+      expect(existsSync(join(root, "process", "notes"))).toBe(true);
       expect(existsSync(join(root, ".mstar", "projects"))).toBe(false);
+    });
+  });
+
+  test(".mstarc project_dir is refused as harness.layout-key-retired with notes_dir recovery", () => {
+    withRoot((root) => {
+      writeFileSync(join(root, ".mstarc"), "[config]\nproject_dir=process/projects\n", "utf8");
+      const result = runScaffold([root]);
+      expect(result.exitCode).toBe(1);
+      const body = envelope(result);
+      expect(body.code).toBe("harness.layout-key-retired");
+      expect(body.message).toContain("project_dir");
+      expect(body.message).toContain("notes_dir");
     });
   });
 

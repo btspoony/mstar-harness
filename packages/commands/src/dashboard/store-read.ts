@@ -21,7 +21,6 @@ export const DASHBOARD_API_VIEWS = {
   "/api/milestones": "milestones",
   // see packages/engine/src/application/store-read.ts - the current execution graph, paged; execution-only, so it needs no corpus scan.
   "/api/runtime": "runtime",
-  // The aggregated read: one list-shaped route for the repository overview.
   "/api/overview": "overview",
 } as const;
 

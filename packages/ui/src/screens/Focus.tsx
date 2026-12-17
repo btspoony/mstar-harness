@@ -1,5 +1,5 @@
 /**
- * `Focus` — the dsh Sidebar's session view (IA §2, §3.2).
+ * `Focus` — the dsh Sidebar's session view (IA §2, §3.2). see packages/ui/design-system/prototype.html
  *
  * It answers "what is this session doing", in five facts and this order: the
  * binding line, the bound workflow's plan board, the recorded progress (or the
@@ -59,7 +59,7 @@ export type FocusCopy = {
   deliveryUnknownStep: string;
   /** The overview read's plan count for the delivery iteration. */
   enforcementLabel: (flag: string) => string;
-  /** The repository panels, shared with the Overview screen's copy. */
+  /** The repository panels, shared with the Overview screen's copy. see packages/ui/design-system/prototype.html */
   residualsHeading: string;
   milestonesHeading: string;
   milestoneProgress: (done: number, total: number) => string;
@@ -205,7 +205,7 @@ function Group(props: { group: FocusGroup; copy: FocusCopy }) {
   );
 }
 
-/** One repository panel's arm, chosen from the model's own resolution. */
+/** One repository panel's arm, chosen from the model's own resolution. see packages/ui/design-system/prototype.html */
 function PanelArm(props: {
   arm: AbsenceArm;
   copy: FocusCopy;
@@ -262,7 +262,7 @@ function ResidualsPanel(props: { overview: NonNullable<FocusModel["overview"]>; 
   );
 }
 
-/** Panel 3 — the repository's milestones, up to the overview's own cap. */
+/** Panel 3 — the repository's milestones, up to the overview's own cap. see packages/ui/design-system/prototype.html */
 function MilestonesPanel(props: { overview: NonNullable<FocusModel["overview"]>; copy: FocusCopy }) {
   const { overview, copy } = props;
   const milestones = overview.milestones;
@@ -404,7 +404,7 @@ export function Focus(props: FocusProps) {
         </div>
       </section>
 
-      {/* 2 + 3 — the repository panels from ONE shared overview read (contract
+      {/* 2 + 3 — the repository panels from ONE shared overview read (contract; see packages/ui/design-system/prototype.html
           C3). No overview read wired, nothing renders for them: an arm no
           transport answered must not be claimed. */}
       {model.overview === undefined ? null : (

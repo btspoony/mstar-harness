@@ -1,6 +1,6 @@
 # Migration-source shapes
 
-Every mention below describes a historical file shape, never a command to run: no execution route, importer or live writer exists for these files, and the removed execution upgrade/import is not coming back. **ACTIVE execution belongs to the active-only `{HARNESS_DIR}/store.db`; open findings are repository-scoped collaboration issues.** 4.x file-era residual registers are not auto-discovered or read by 6.0.0-rc.2; a repository still holding them runs 5.x or 6.0.0-rc.1 `mstar store migrate` before upgrading to 6.0.0-rc.2. This reference is the migration map a reviewer reads to understand the retired shapes.
+Every mention below describes a historical file shape, never a command to run: no execution route, importer or live writer exists for these files, and the removed execution upgrade/import is not coming back. **ACTIVE execution belongs to the active-only `{HARNESS_DIR}/store.db`; open findings are repository-scoped collaboration issues.** Legacy file-era residual registers are not auto-discovered or read by the 6.0 release candidate rc.2; a repository still holding them runs `mstar store migrate` on the 5.0 release line or the 6.0 release candidate rc.1 before upgrading to the 6.0 release candidate rc.2. This reference is the migration map a reviewer reads to understand the retired shapes.
 
 ## v1 root `status.json`
 
@@ -156,7 +156,7 @@ Migration history only: entries are keyed by plan id and each value is an **arra
 
 ### Document validation and severity history
 
-`validateResidual(entry)` validates each entry; historical register documents have no live reader or register-level validator in 6.0.0-rc.2. The v2 root and migration-source snapshot use `validateStatus` / `validateWorkflowSnapshot` in engine validation, not a file-path argument to `mstar status validate` (which reads ACTIVE authority only).
+`validateResidual(entry)` validates each entry; historical register documents have no live reader or register-level validator in the 6.0 release candidate rc.2. The v2 root and migration-source snapshot use `validateStatus` / `validateWorkflowSnapshot` in engine validation, not a file-path argument to `mstar status validate` (which reads ACTIVE authority only).
 
 The nine required entry fields mirror `RESIDUAL_REQUIRED_FIELDS`: `id`, `title`, `severity`, `source`, `scope`, `decision`, `owner`, `target`, `tracking`. Non-object entries, missing required fields, or values outside the severity/decision enums are rejected (`ok:false` + violation; `status.residual.invalid-severity` / `status.residual.invalid-decision`), never silently passed through, downgraded or written then patched. A lifecycle value such as `resolved` in `decision` invalidates the whole register. dsh-derived finding keys were mapped before validation; they never entered the schema.
 

@@ -31,7 +31,7 @@ export const MSTARC_ADR_DIR_KEY = "adr_dir";
 export const MSTARC_WORKFLOW_DIR_KEY = "workflow_dir";
 /** `[config]` key declaring `{NOTES_DIR}` (gitignored dated local notes). */
 export const MSTARC_NOTES_DIR_KEY = "notes_dir";
-/** Retired `[config]` key replaced by `notes_dir`; refuses with its recovery. */
+/** Retired `[config]` key replaced by `notes_dir`; refuses with its recovery. see skills/mstar-conventions/references/path-resolution.md */
 const RETIRED_PROJECT_DIR_KEY = "project_dir";
 
 /** Refusal for a `.mstarc` carrying a retired layout key. */

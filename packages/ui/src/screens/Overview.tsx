@@ -41,6 +41,7 @@ export type OverviewCopy = {
   /**
    * The line under the title: how many issues are open and the read's clock.
    * The clock is the read's, and is omitted when the read did not carry one.
+   * see packages/ui/design-system/prototype.html
    */
   screenSubtitle: (open: number, clock: string | null) => string;
   /** `built 13:56:02` — when the projection was built, or the word for "never". */
@@ -64,7 +65,7 @@ export type OverviewCopy = {
   /** The residuals panel's meta: a grouping descriptor, as the prototype's is. */
   residualsTotal: () => string;
   milestonesHeading: string;
-  /** The panel foot's link to the repository Milestones destination. */
+  /** The panel foot's link to the repository Milestones destination. see packages/ui/design-system/prototype.html */
   openMilestones: string;
   /** The short-container summary: `n milestones · m open`. */
   milestonesSummary: (milestones: number, open: number) => string;
@@ -236,7 +237,7 @@ export function Overview(props: OverviewProps) {
           the document heading rule and loses the screen-head padding. */}
       <div className="screen-head">
         <h1>{copy.pageTitle}</h1>
-        {/* The prototype states the read's scope under the title: how many issues are
+        {/* The prototype (see packages/ui/design-system/prototype.html) states the read's scope under the title: how many issues are
             open. Only when the read carries that count — "0 open issues" on a pending or
             failed read would be a claim about the store, not a summary of it. */}
         {model.issueFlow.kind === "populated" ? (
@@ -256,7 +257,7 @@ export function Overview(props: OverviewProps) {
             columns: the issue trend left, residuals and milestones right.
             Below the 900px floor the same sections stack in that reading order. */}
         <div className="ov-col" data-ms-ov-column="">
-        {/* 1 — the dated history of the repository's work. */}
+        {/* 1 — the dated history of the repository's work. see packages/ui/design-system/prototype.html */}
         {model.issueFlow.kind === "populated" ? (
           <TrendPanel series={model.issueFlow.value} copy={copy} />
         ) : (
@@ -335,7 +336,7 @@ export function Overview(props: OverviewProps) {
           </PanelBody>
         </Panel>
 
-        {/* 3 — repository milestones, before the iteration: the prototype's sidebar order. */}
+        {/* 3 — repository milestones, before the iteration: the prototype's sidebar order. see packages/ui/design-system/prototype.html */}
         <Panel labelledBy="ms-overview-milestones">
           <PanelHead id="ms-overview-milestones" title={copy.milestonesHeading} />
           <PanelBody>

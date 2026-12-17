@@ -1,5 +1,5 @@
 /**
- * Issues list + detail transforms.
+ * Issues list + detail transforms. see packages/ui/design-system/prototype.html
  *
  * The address-bar pair (`parseIssueQuery` / `issueQuery`) and the default filters
  * are preserved **behaviour for behaviour** from the dashboard that worked: an

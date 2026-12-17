@@ -11,7 +11,7 @@ Read `mstar-harness-core` first. Paths → `mstar-conventions`; field semantics 
 
 ## Scope
 
-仓库是唯一 collaboration scope：没有 project 层级、项目行、project 选择器或 `_default` 归属。milestone 与 issue 的权威是仓库级 collaboration 记录（→ § Milestone / § Issue capture）；本地研究 notes 与 handoff 写到 `{NOTES_DIR}`（默认 `{HARNESS_DIR}/notes/`，`.mstarc` `notes_dir`），约定 `{NOTES_DIR}/YYYY-MM-DD/<slug>.md`，create-only、gitignored、无 DB 表、无 frontmatter schema、无 engine gate。4.x file-era `projects/<id>/residuals.json` register 是迁移历史：6.0.0-rc.2 无 reader/writer，升级前用 5.x / 6.0.0-rc.1 `mstar store migrate` 迁移（→ `references/migration-source-shapes.md`）；4.x `projects/<id>/references/` 研究语料迁入 `{NOTES_DIR}`，不迁入三层语料。iteration / plan / document 的 identity 与路径来自 Git 文件本身（路径 + frontmatter，`listDocuments` / `getDocument`），不登记在 `{HARNESS_DIR}/store.db`；结构化目标与 issue 关联（→ 下两节）不写文件正文权威。
+仓库是唯一 collaboration scope：没有 project 层级、项目行、project 选择器或 `_default` 归属。milestone 与 issue 的权威是仓库级 collaboration 记录（→ § Milestone / § Issue capture）；本地研究 notes 与 handoff 写到 `{NOTES_DIR}`（默认 `{HARNESS_DIR}/notes/`，`.mstarc` `notes_dir`），约定 `{NOTES_DIR}/YYYY-MM-DD/<slug>.md`，create-only、gitignored、无 DB 表、无 frontmatter schema、无 engine gate。legacy file-era `projects/<id>/residuals.json` register 是迁移历史：6.0 候选版 rc.2 无 reader/writer，升级前用 5.0 版本线或 6.0 候选版 rc.1 `mstar store migrate` 迁移（→ `references/migration-source-shapes.md`）；legacy file-era `projects/<id>/references/` 研究语料迁入 `{NOTES_DIR}`，不迁入三层语料。iteration / plan / document 的 identity 与路径来自 Git 文件本身（路径 + frontmatter，`listDocuments` / `getDocument`），不登记在 `{HARNESS_DIR}/store.db`；结构化目标与 issue 关联（→ 下两节）不写文件正文权威。
 
 ## Repository Linear binding（0..1 可选）
 
@@ -43,7 +43,7 @@ Payload authoring: consult `mstar-harness schema CaptureInput` for `issue add`, 
 
 ## Retired project register（historical migration source）
 
-> **本节的定位**：4.x `projects/<id>/residuals.json` register 是**迁移历史**，open item 的 SSOT 是仓库级 **issue store**（→ 上文 § Issue capture）——register/backlog 动词已退役并指向 issue 动词。6.0.0-rc.2 不自动发现、不读取这些文件；仍持有 file-era register 的仓库先用 5.x / 6.0.0-rc.1 `mstar store migrate` 迁移，再升级到 6.0.0-rc.2。下面的字段与生命周期规则保留为历史迁移映射来源（→ `references/migration-source-shapes.md`）。
+> **本节的定位**：legacy `projects/<id>/residuals.json` register 是**迁移历史**，open item 的 SSOT 是仓库级 **issue store**（→ 上文 § Issue capture）——register/backlog 动词已退役并指向 issue 动词。6.0 候选版 rc.2 不自动发现、不读取这些文件；仍持有 file-era register 的仓库先用 5.0 版本线或 6.0 候选版 rc.1 的 `mstar store migrate` 迁移，再升级到 6.0 候选版 rc.2。下面的字段与生命周期规则保留为历史迁移映射来源（→ `references/migration-source-shapes.md`）。
 
 ### Historical register fields and closure
 

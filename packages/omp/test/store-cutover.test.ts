@@ -200,7 +200,7 @@ describe("omp write gate — authority paths refuse, documents keep their valida
     mkdirSync(aliases, { recursive: true });
 
     // The authority database under an alias OUTSIDE the harness tree resolves
-    // into it, so it is refused like the file itself.
+    // into it, so it is refused like the file itself. see packages/omp/src/hooks/pre/mstar-gates.ts
     const storeAlias = join(aliases, "cache.db");
     symlinkSync(fixture.storeDb, storeAlias);
     const store = await runWrite(handler, storeAlias, "not a database");
@@ -293,7 +293,7 @@ describe("omp write gate — an ACTIVE execution-authority target refuses (S3)",
     const aliases = join(fixture.root, "aliases");
     mkdirSync(aliases, { recursive: true });
 
-    // A different basename OUTSIDE the harness tree whose realpath lands on the
+    // A different basename OUTSIDE the harness tree whose realpath lands on the see packages/omp/src/hooks/pre/mstar-gates.ts
     // retired root status: the textual path is not a harness document, so
     // only the landed classification can see it (§4.3 canonical target check).
     const statusAlias = join(aliases, "carry-over.json");
@@ -346,7 +346,7 @@ describe("omp write gate — an ACTIVE execution-authority target refuses (S3)",
     await seedActiveExecutionStore(authority.harness, authority.status);
     const handler = loadHandler();
 
-    // Harness A: pre-activation (no store at all) whose OWN `status.json` is a
+    // Harness A: pre-activation (no store at all) whose OWN `status.json` is a see packages/omp/src/hooks/pre/mstar-gates.ts
     // symlink into B's retired coordination document. The textual classification resolves a
     // pre-activation harness, so a single-root probe would let the write
     // through although the bytes land on B's retired document.

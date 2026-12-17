@@ -38,17 +38,17 @@ The schema v1 selector is retired. Version 2 carries one `binding` object with `
 
 ### File-era residual registers: use the supported pre-upgrade bridge
 
-Version 6.0.0-rc.2 has no live reader or auto-discovery for 4.x `projects/<id>/residuals.json`. If a repository still holds those registers, first use the supported 5.x or 6.0.0-rc.1 bridge while the old layout is still supported:
+The 6.0 release candidate rc.2 has no live reader or auto-discovery for legacy file-era `projects/<id>/residuals.json`. If a repository still holds those registers, first use the supported bridge on the 5.0 release line or the 6.0 release candidate rc.1 while the old layout is still supported:
 
 ```bash
-# On 5.x or 6.0.0-rc.1, from the repository's control root:
+# On the 5.0 release line or the 6.0 release candidate rc.1, from the repository's control root:
 mstar store migrate --harness <absolute-control-root> --out <absolute-manifest>
 # Review the manifest, then apply it on the same bridge build:
 mstar store migrate --harness <absolute-control-root> --apply --manifest <absolute-manifest>
-# Complete the bridge's activation/retirement ladder before installing 6.0.0-rc.2.
+# Complete the bridge's activation/retirement ladder before installing the 6.0 release candidate rc.2.
 ```
 
-Only then upgrade to 6.0.0-rc.2 and run its `mstar store upgrade --operator <name>`. On rc.2, `mstar store migrate` refuses auto-discovery with `store.migration-retired` and repeats this bridge; an already reviewed manifest can still be applied with `mstar store migrate --apply --manifest <path>`. `mstar store init --discard-legacy` does not read or move residual registers. This is a clean cut, not a permanent block: the older published build is the supported recovery for file-era inputs.
+Only then upgrade to the 6.0 release candidate rc.2 and run its `mstar store upgrade --operator <name>`. On rc.2, `mstar store migrate` refuses auto-discovery with `store.migration-retired` and repeats this bridge; an already reviewed manifest can still be applied with `mstar store migrate --apply --manifest <path>`. `mstar store init --discard-legacy` does not read or move residual registers. This is a clean cut, not a permanent block: the older published build is the supported recovery for file-era inputs.
 
 ## Before you start
 

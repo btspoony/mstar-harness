@@ -442,7 +442,7 @@ describe('panelSnapshot endpoint — server-side target resolution (F1)', () => 
 
     // This is the ENTIRE seat set the browser has: no workflow/iteration id
     // crosses the wire. The two members were permanently `not-applicable`
-    // while resolution was left to the client.
+    // while resolution was left to the client. see packages/dsh/src/panel/panel-snapshot-endpoint.ts
     const result = await endpointOf(app).panelSnapshot('ses_solo', app.root)
     expect(result.kind).toBe('ok')
     if (result.kind !== 'ok') throw new Error('unreachable')
@@ -516,7 +516,7 @@ describe('panelSnapshot endpoint — an explicit null id is an ABSENT id', () =>
     expect(result.kind).toBe('ok')
     if (result.kind !== 'ok') throw new Error('unreachable')
 
-    // Same observable result as omitting both (the F1 case above).
+    // Same observable result as omitting both (the F1 case above). see packages/dsh/src/panel/panel-snapshot-endpoint.ts
     expect(['ok', 'not-applicable']).toContain(result.snapshot.iteration.state)
   })
 

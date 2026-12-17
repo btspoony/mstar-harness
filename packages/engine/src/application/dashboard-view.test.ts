@@ -533,12 +533,11 @@ describe("overview read model", () => {
       data: { open: 6, bySeverity: { critical: 2, high: 1, medium: 0, low: 0, nit: 3 } },
     });
 
-    // Milestones: the repository's grouping, populated.
     const milestones: MilestoneRead = readMember(overview.milestones);
     expect(milestones.milestones.map((milestone) => milestone.name)).toEqual(["Read boundary"]);
     expect(milestones.milestones.map((milestone) => milestone.effortSessions)).toEqual([3]);
 
-    // Issue flow: the repository series reconciles with the open total.
+    // Issue flow: the repository series reconciles with the open total. see packages/engine/src/application/dashboard-view.ts
     expect(readMember(overview.issueFlow).currentOpen).toBe(6);
 
     // One envelope, one revision: every member came from the same read.

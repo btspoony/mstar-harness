@@ -18,6 +18,8 @@
  * - Fixed harness root (`<main worktree>/.mstar`, ADR 2026-11-20):
  * `resolveHarnessDir` classifies an unpopulated root; retired
  * `harness_dir` declarations are refused, never adopted.
+ *
+ * see packages/engine/src/domains/workflow/gates.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
@@ -157,7 +159,7 @@ describe("gates.harnessDocKindOfTarget", () => {
     // Inside .mstar/plans the rung-3 probe would resolve plans/ as the
     // harness — the marker probe must win for the root's own docs.
     expect(harnessDocKindOfTarget(tree.status)).toEqual({ harnessDir: tree.harness, kind: "status" });
-    // why: plans/ holds no canonical docs under the fixed root: a status.json
+    // why: plans/ holds no canonical docs under the fixed root: a status.json see docs/specs/architecture/store-authority.md
     // directly inside it is not a harness root doc, and the snapshot rel
     // shape is not gated either.
     expect(harnessDocKindOfTarget(join(tree.harness, "plans", "workflows", "wf-x", "snapshot.json"))).toBeNull();
@@ -214,11 +216,11 @@ describe("gates.validateStatusWriteDoc", () => {
 
   test("kind dispatch routes each kind to its own validator", () => {
     const { tree } = trees[0]!;
-    // A status doc validated as snapshot must surface snapshot codes.
+    // A status doc validated as snapshot must surface snapshot codes. see docs/specs/architecture/store-authority.md
     const asSnapshot = validateStatusWriteDoc(VALID_STATUS, tree.snapshot, "snapshot");
     expect(asSnapshot.length).toBeGreaterThan(0);
     for (const v of asSnapshot) expect(v.code.startsWith("workflow.snapshot.")).toBe(true);
-    // A snapshot doc validated as status must surface status codes.
+    // A snapshot doc validated as status must surface status codes. see docs/specs/architecture/store-authority.md
     const asStatus = validateStatusWriteDoc(VALID_SNAPSHOT, tree.status, "status");
     expect(asStatus.length).toBeGreaterThan(0);
     for (const v of asStatus) expect(v.code.startsWith("status.")).toBe(true);

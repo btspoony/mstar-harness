@@ -1,5 +1,5 @@
 /**
- * `Milestones` — the repository's milestone board and its write forms.
+ * `Milestones` — the repository's milestone board and its write forms. see packages/ui/design-system/prototype.html
  *
  * The timeline and board read the repository milestone rollup directly; there is
  * no project identity head or feature tab. The screen owns only its control
@@ -226,7 +226,7 @@ export type MilestoneWriteSurface = {
   /** The store's own refusal message, verbatim, or `null`. */
   refusal: string | null;
   /**
-   * Whether the operator's typed draft survives the write that just settled.
+   * Whether the operator's typed draft survives the write that just settled. see packages/ui/design-system/prototype.html
    * The HOST decides this (its conflict policy), not the refusal string: an
    * accepted write clears the draft, while a revision conflict — whose refusal
    * text is present too — keeps it, so the retry still carries the typed text.
@@ -245,19 +245,19 @@ export type MilestoneWriteSurface = {
 export type MilestonesCopy = {
   pageTitle: string;
   milestonesHeading: string;
-  /** The board head's two nouns, which the prototype prints after each count. */
+  /** The board head's two nouns, which the prototype prints after each count. see packages/ui/design-system/prototype.html */
   milestonesUnit: string;
   unassignedUnit: string;
   milestoneOpen: (open: number) => string;
   effort: (sessions: number) => string;
   unestimated: string;
-  /** The four tallies of the prototype's board row. */
+  /** The four tallies of the prototype's board row. see packages/ui/design-system/prototype.html */
   countLabels: { open: string; resolved: string; retired: string; total: string };
   unassigned: (count: number) => string;
-  /** The trailing timeline node's name for issues with no milestone. */
+  /** The trailing timeline node's name for issues with no milestone. see packages/ui/design-system/prototype.html */
   timelineUnassigned: string;
   timelineUnassignedIssues: (count: number) => string;
-  /** The milestone write controls. */
+  /** The milestone write controls. see packages/ui/design-system/prototype.html */
   writes: {
     create: string;
     nameLabel: string;
@@ -269,13 +269,13 @@ export type MilestonesCopy = {
     cancel: string;
     assign: string;
     unassign: string;
-    /** Said when the picker hit the cap, so the truncation is never silent. */
+    /** Said when the picker hit the cap, so the truncation is never silent. see packages/ui/design-system/prototype.html */
     assignCap: string;
-    /** The picker's read is pending. */
+    /** The picker's read is pending. see packages/ui/design-system/prototype.html */
     assignLoading: string;
-    /** The picker's read failed; the store's own reason follows. */
+    /** The picker's read failed; the store's own reason follows. see packages/ui/design-system/prototype.html */
     assignFailed: string;
-    /** The retry control's word, beside the failure reason. */
+    /** The retry control's word, beside the failure reason. see packages/ui/design-system/prototype.html */
     assignRetry: string;
     remove: string;
     removeConfirm: string;
@@ -289,19 +289,19 @@ export type MilestonesCopy = {
 };
 
 export type MilestonesProps = {
-  /** The milestone body's arm, resolved by `state.ts`/`milestonesArm`. */
+  /** The milestone body's arm, resolved by `state.ts`/`milestonesArm`. see packages/ui/design-system/prototype.html */
   milestones: Resolved<MilestonesModel>;
   copy: MilestonesCopy;
-  /** The milestone write channel, when the host can write. */
+  /** The milestone write channel, when the host can write. see packages/ui/design-system/prototype.html */
   writes?: MilestoneWriteSurface;
   drafts?: MilestoneDraftStore;
-  /** The assign picker's read: the offer list, or the loading/failed arm. */
+  /** The assign picker's read: the offer list, or the loading/failed arm. see packages/ui/design-system/prototype.html */
   assignableIssues?: AssignableIssuesRead;
-  /** Re-issue the picker's read after a failure; absent means the host cannot retry. */
+  /** Re-issue the picker's read after a failure; absent means the host cannot retry. see packages/ui/design-system/prototype.html */
   onRetryAssignable?: () => void;
 };
 
-/** The assignment picker for one milestone: a native `<details>` whose summary is the control (natively focusable, toggles on Enter/Space and pointer), with one chip per offered issue and the stated cap. */
+/** The assignment picker for one milestone: a native `<details>` whose summary is the control see packages/ui/design-system/prototype.html (natively focusable, toggles on Enter/Space and pointer), with one chip per offered issue and the stated cap. */
 function AssignPicker(props: {
   milestone: Milestone;
   writes: MilestoneWriteSurface;
@@ -337,13 +337,13 @@ function AssignPicker(props: {
   );
 }
 
-/** The milestone board's inline write controls for one milestone. */
+/** The milestone board's inline write controls for one milestone. see packages/ui/design-system/prototype.html */
 function MilestoneActions(props: {
   milestone: Milestone;
   writes: MilestoneWriteSurface;
-  /** The picker's read; absent means this host offers no picker here. */
+  /** The picker's read; absent means this host offers no picker here. see packages/ui/design-system/prototype.html */
   assignable: AssignableIssuesRead | undefined;
-  /** Re-issue the picker's read; absent means this host cannot retry. */
+  /** Re-issue the picker's read; absent means this host cannot retry. see packages/ui/design-system/prototype.html */
   onRetryAssignable?: () => void;
   copy: MilestonesCopy;
   drafts?: MilestoneDraftStore;
@@ -376,7 +376,7 @@ function MilestoneActions(props: {
   const setDraft = setDraftState;
   const [removing, setRemoving] = useState(false);
   const [effortError, setEffortError] = useState(false);
-  // why: the surface's keepDraft verdict (its host's conflict policy), not the submit itself,
+  // why: the surface's keepDraft verdict (its host's conflict policy), not the submit itself, see packages/ui/design-system/prototype.html
   // decides whether the draft closes — an accepted write clears it, a revision conflict keeps it.
   const [writeInFlight, setWriteInFlight] = useState(false);
   useEffect(() => {
@@ -400,7 +400,7 @@ function MilestoneActions(props: {
           {copy.writes.edit}
         </button>
         {removing ? (
-          // A two-step inline confirm: the attempt is real, so a non-empty
+          // A two-step inline confirm: the attempt is real, so a non-empty see packages/ui/design-system/prototype.html
           // milestone's refusal surfaces verbatim after it.
           <span data-ms-milestone-remove-confirm={milestone.milestoneId}>
             <span className="muted t-11">{copy.writes.removeConfirm}</span>
@@ -430,7 +430,7 @@ function MilestoneActions(props: {
             <AssignPicker milestone={milestone} writes={writes} assignable={assignable} copy={copy} />
           )
         ) : assignable.kind === "failed" ? (
-          // A failed read is stated IN PLACE: the picker must not vanish (an entry the
+          // A failed read is stated IN PLACE: the picker must not vanish (an entry the see packages/ui/design-system/prototype.html
           // operator cannot find reads as "nothing to assign") and a retry must exist.
           <span role="alert" data-ms-assign-error="">
             <span className="muted t-11">
@@ -443,7 +443,7 @@ function MilestoneActions(props: {
             )}
           </span>
         ) : (
-          // A pending read says so instead of pretending the set is empty.
+          // A pending read says so instead of pretending the set is empty. see packages/ui/design-system/prototype.html
           <span className="muted t-11" data-ms-assign-loading="">
             {copy.writes.assignLoading}
           </span>
@@ -625,7 +625,7 @@ function MilestoneCreateForm(props: { writes: MilestoneWriteSurface; nextOrdinal
     if (name === "" && effort === "") props.drafts?.clear(targetKey);
     else props.drafts?.write(targetKey, { name, effort });
   }, [name, effort, props.drafts, targetKey]);
-  // why: same rule as the editor — the surface's keepDraft verdict clears the form only on an
+  // why: same rule as the editor — the surface's keepDraft verdict clears the form only on an see packages/ui/design-system/prototype.html
   // accepted write, so a conflict (whose refusal text is present) keeps the typed values.
   const [writeInFlight, setWriteInFlight] = useState(false);
   useEffect(() => {
@@ -748,7 +748,7 @@ function MilestoneTimeline(props: { model: MilestonesModel; copy: MilestonesCopy
   );
 }
 
-/** The milestone body: the timeline, then the board. */
+/** The milestone body: the timeline, then the board. see packages/ui/design-system/prototype.html */
 function MilestoneBoard(props: {
   model: MilestonesModel;
   copy: MilestonesCopy;
@@ -803,7 +803,7 @@ function MilestoneBoard(props: {
   );
 }
 
-/** The write controls, outside the populated arm: a repository whose milestone set is empty still needs a way to create the FIRST one. The store is the authority on whether the write lands, so the form is offered and a refusal is surfaced. */
+/** The write controls, outside the populated arm: a repository whose milestone set is empty still needs a way to create the FIRST one. see packages/ui/design-system/prototype.html The store is the authority on whether the write lands, so the form is offered and a refusal is surfaced. */
 function MilestoneWrites(props: { writes?: MilestoneWriteSurface; nextOrdinal: number; copy: MilestonesCopy; drafts?: MilestoneDraftStore }) {
   if (props.writes === undefined) return null;
   const writes = props.writes;
@@ -826,7 +826,7 @@ function MilestoneWrites(props: { writes?: MilestoneWriteSurface; nextOrdinal: n
   );
 }
 
-/** The milestone body's arms. `empty` is a repository whose milestone set holds nothing yet — no board, no zero-width bar — while the create form stays offered, so the first milestone is always creatable. `unavailable` carries the store's own reason. */
+/** The milestone body's arms. `empty` is a repository whose milestone set holds nothing yet — no board, no zero-width bar — while the create form stays offered, see packages/ui/design-system/prototype.html so the first milestone is always creatable. `unavailable` carries the store's own reason. */
 function MilestonesArm(props: {
   milestones: Resolved<MilestonesModel>;
   copy: MilestonesCopy;
@@ -836,7 +836,7 @@ function MilestonesArm(props: {
   drafts?: MilestoneDraftStore;
 }) {
   const { milestones, copy } = props;
-  // The write controls sit OUTSIDE the arm: a repository with no milestone still
+  // The write controls sit OUTSIDE the arm: a repository with no milestone still see packages/ui/design-system/prototype.html
   // needs a way to create the first one, so the form renders for every state
   // where the read answered and the host can write.
   const writes =

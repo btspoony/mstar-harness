@@ -321,7 +321,7 @@ export async function validateStatusDoc(path: string, kind: HarnessDocKind, harn
  * write-intent target set). The gate
  * throws only {@link StatusVetoError} (the authority refusal veto); it
  * never throws anything else. Warn mode logs + advisory emit + delegates; hard
- * mode with an ALREADY-invalid document logs an error-level REPAIR advisory
+ * mode with an ALREADY-invalid document logs an error-level REPAIR advisory (see docs/specs/architecture/store-authority.md)
  * and delegates — the intent waterfall carries no incoming content, so a
  * hard veto here would deadlock the very write that repairs the document.
  * The coherent content-blind policy: invalid on-disk → allow-as-repair; valid

@@ -664,7 +664,6 @@ test("a durable operation under the same id refuses an established no-op answer"
     await prepareRemoteIntent(fixture.context, {
       binding: {
         generation: 3,
-        projectKey: REMOTE_IDS.projectId,
         selectorCommit: fixture.commit,
         provider: "linear",
         workspaceId: REMOTE_IDS.workspaceId,
@@ -676,7 +675,6 @@ test("a durable operation under the same id refuses an established no-op answer"
       event: {
         version: 1,
         repoKey: fixture.scope.repoKey,
-        projectId: REMOTE_IDS.projectId,
         operationId,
         parents: ["2".repeat(64)],
         change: {
@@ -760,7 +758,7 @@ test("a terminal refusal addressed by provider id names an executable inspect co
   expect(refused.code).toBe("issue.invalid-disposition");
   const details = (refused.details ?? {}) as Record<string, unknown>;
   const recovery = String(details.recovery);
-  expect(recovery).toContain(`mstar issue show --id ${REMOTE_IDS.markedIssueId} --project ${REMOTE_IDS.projectId}`);
+  expect(recovery).toContain(`mstar issue show --id ${REMOTE_IDS.markedIssueId}`);
   const shown = await showIssue(fixture.context, REMOTE_IDS.markedIssueId, REMOTE_IDS.projectId);
   expect(JSON.stringify(shown)).toContain(REMOTE_IDS.markedIssueId);
   expect(recovery).toContain("mstar issue reopen");
@@ -1009,7 +1007,6 @@ test("a remote milestone assignment refuses on a stale store revision", async ()
   const details = stale.details;
   const recovery = details !== null && typeof details === "object" && "recovery" in details ? String(details.recovery) : "";
   expect(recovery).toContain("mstar store collaboration remote status --harness <abs>");
-  expect(recovery).toContain(`--project ${REMOTE_IDS.projectId}`);
   expect(recovery).toContain("--expect-store");
   expect((await refusalOf(() => assign("30000000-0000-4000-8000-00000000000a", 7))).code).toBe("milestone.revision-conflict");
   expect(outboxRows(fixture.context)).toHaveLength(0);

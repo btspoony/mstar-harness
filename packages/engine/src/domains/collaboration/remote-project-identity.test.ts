@@ -1,4 +1,4 @@
-/** Remote reads expose repository evidence and milestones, never local project identity. */
+/** Remote reads expose repository evidence and milestones, never local project identity. see packages/engine/src/domains/collaboration/collaboration-remote-read.ts */
 import { describe, expect, test } from "bun:test";
 import { remoteObserveDocumentSchema } from "./remote-documents.js";
 import {

@@ -51,7 +51,7 @@ export function storeRootDir(context: StoreContext, rootKind: StoreRootKind): st
         ? resolveKnowledgeDir(harness, { create: false, repoRoot })
         : resolveTrackedResultDir(context.checkoutRoot, harness, "knowledgeDir");
     case "projects":
-      // Legacy v1-v11 migration-source root; the live project layout is retired.
+      // Legacy v1-v11 migration-source root; the live project layout is retired. see docs/migration-6.0.md
       return join(harness, "projects");
   }
 }

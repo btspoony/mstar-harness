@@ -77,6 +77,7 @@ function entry(overrides: Record<string, unknown>): Record<string, unknown> {
  * Test-only reviewed-manifest builder: builds an explicit manifest from the
  * fixture's register files, matching the reviewed shape a 6.0.0-rc.1 preview
  * would have produced. Production discovery is retired and reads nothing.
+ * see docs/migration-6.0.md
  */
 function reviewedManifest(fixture: Fixture): MigrationManifest {
   const projectsRoot = join(fixture.harness, "projects");

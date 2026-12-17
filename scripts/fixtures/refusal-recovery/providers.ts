@@ -183,20 +183,19 @@ function remoteFixture(scratch: string, label: string): RemoteFixture {
   git(publisher, ["config", "user.name", "Selector Fixture"], env);
   git(publisher, ["config", "user.email", "selector@example.test"], env);
   writeFileSync(join(publisher, "authority.json"), `${JSON.stringify({
-    version: 1,
+    version: 2,
     repoKey,
     generation: 3,
     mode: "remote",
     phase: "active",
-    projects: [{
-      localProjectId: REMOTE_IDS.projectId,
+    binding: {
       provider: "linear",
       workspaceId: REMOTE_IDS.workspaceId,
       teamId: REMOTE_IDS.teamId,
       projectId: REMOTE_IDS.providerProjectId,
       journalIssueId: REMOTE_IDS.journalIssueId,
       writerId: REMOTE_IDS.writerId,
-    }],
+    },
     previous: null,
     cutover: null,
   })}\n`);
@@ -299,7 +298,7 @@ function captureIssue(space: Workspace, title: string, operationId: string): Env
   return cli(space.repo, [
     "issue", "add", "--actor", "project-manager", "--operation-id", operationId,
     "--payload", JSON.stringify({
-      projectId: "p", title, kind: "bug", severity: "high", impact: "impact", acceptance: "acceptance",
+      title, kind: "bug", severity: "high", impact: "impact", acceptance: "acceptance",
       sourceIdentity: `review/${operationId}`, rootCauseKey: `root-${operationId}`, acceptanceKey: `accept-${operationId}`,
       occurrenceKey: `occ-${operationId}`, sourceKind: "review", location: "src/a.ts", observedBehavior: "bad",
       evidence: ["fixture"], discoveredAt: "2026-11-21T00:00:00.000Z",
@@ -308,11 +307,12 @@ function captureIssue(space: Workspace, title: string, operationId: string): Env
   ], space.env);
 }
 
-function registerAndBind(space: Workspace): void {
-  const registered = cli(space.repo, ["project", "register", "--project", "p", "--title", "Mirror", "--operation", "op-register", "--harness", space.harness], space.env);
-  if (registered.status !== "ok") throw new Error(`fixture: project register refused: ${registered.code}`);
-  const bound = cli(space.repo, ["project", "bind", "--project", "p", "--provider", "linear", "--remote-project", "Remote", "--operation", "op-bind", "--harness", space.harness], space.env);
-  if (bound.status !== "ok") throw new Error(`fixture: project bind refused: ${bound.code}`);
+function registerAndBind(space: Workspace, remoteProject = "Remote"): void {
+  const bound = cli(space.repo, [
+    "store", "collaboration", "bind", "--provider", "linear",
+    "--remote-project", remoteProject, "--operation", "op-bind", "--harness", space.harness,
+  ], space.env);
+  if (bound.status !== "ok") throw new Error(`fixture: collaboration bind refused: ${bound.code} ${bound.message ?? ""}`);
 }
 
 // see docs/specs/architecture/agent-navigation.md — PRs fixture section
@@ -557,7 +557,7 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         const adoptDoc = fixture.path("adopt", adoption);
         const adopted = cli(fixture.space.repo, [
           "store", "collaboration", "remote", "adopt-issue", "--harness", fixture.space.harness,
-          "--project", REMOTE_IDS.projectId, "--issue", REMOTE_IDS.providerOnlyIssueId,
+          "--issue", REMOTE_IDS.providerOnlyIssueId,
           "--operation", operation, "--input", adoptDoc,
         ], fixture.space.env);
         if (adopted.status !== "ok") throw new Error(`fixture: adopt refused: ${adopted.code} ${adopted.message ?? ""}`);
@@ -613,12 +613,12 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         const adoptDoc = fixture.path("adopt", adoption);
         const adopted = cli(fixture.space.repo, [
           "store", "collaboration", "remote", "adopt-issue", "--harness", fixture.space.harness,
-          "--project", REMOTE_IDS.projectId, "--issue", REMOTE_IDS.providerOnlyIssueId,
+          "--issue", REMOTE_IDS.providerOnlyIssueId,
           "--operation", recorded, "--input", adoptDoc,
         ], fixture.space.env);
         if (adopted.status !== "ok") throw new Error(`fixture: adopt refused: ${adopted.code}`);
         const carrier = cli(fixture.space.repo, ["store", "collaboration", "remote", "outbox-show", "--operation", unknown, "--harness", fixture.space.harness], fixture.space.env);
-        const pending = cli(fixture.space.repo, ["store", "collaboration", "remote", "outbox-pending", "--project", REMOTE_IDS.projectId, "--harness", fixture.space.harness], fixture.space.env);
+        const pending = cli(fixture.space.repo, ["store", "collaboration", "remote", "outbox-pending", "--harness", fixture.space.harness], fixture.space.env);
         const intents = Array.isArray(pending.data?.intents) ? pending.data.intents as Array<Record<string, unknown>> : [];
         const listed = intents.find((intent) => intent.operationId === recorded);
         // see packages/commands/src/refusal-recovery.ts (remote.inspect-intent) — the
@@ -659,7 +659,7 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         };
         const adopt = cli(fixture.space.repo, [
           "store", "collaboration", "remote", "adopt-issue", "--harness", fixture.space.harness,
-          "--project", REMOTE_IDS.projectId, "--issue", REMOTE_IDS.providerOnlyIssueId,
+          "--issue", REMOTE_IDS.providerOnlyIssueId,
           "--operation", operation, "--input", fixture.path("adopt", adoption),
         ], fixture.space.env);
         if (adopt.status !== "ok") throw new Error(`fixture: adopt refused: ${adopt.code}`);
@@ -674,7 +674,6 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
           version: 1,
           selectorCommit: binding.selectorCommit,
           generation: binding.generation,
-          projectId: REMOTE_IDS.projectId,
           operationId: operation,
           attemptId,
           requestHash: hash,
@@ -699,16 +698,16 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         const incomplete = "[linear]\nenabled=true\nmode=mirror\nworkspace=acme\n[collaboration]\nmode=mirror\n";
         const mstarc = join(space.repo, ".mstarc");
         writeFileSync(mstarc, incomplete);
-        const carrier = cli(space.repo, ["issue-sync", "pending", "--project", "p", "--harness", space.harness], space.env);
+        const carrier = cli(space.repo, ["issue-sync", "pending", "--harness", space.harness], space.env);
         const fixed = join(space.base, "fixed-mstarc");
         writeFileSync(fixed, valid);
         return {
           carrier,
           seen: carrier.status === "refused" && carrier.code === "linear.binding-incomplete",
-          facts: { "<fixed-mstarc>": fixed, "<mstarc>": mstarc, "<project-id>": "p", "<harness>": space.harness },
+          facts: { "<fixed-mstarc>": fixed, "<mstarc>": mstarc, "<harness>": space.harness },
           env: { HOME: space.home },
           cleared: () => {
-            const retried = cli(space.repo, ["issue-sync", "pending", "--project", "p", "--harness", space.harness], space.env);
+            const retried = cli(space.repo, ["issue-sync", "pending", "--harness", space.harness], space.env);
             return retried.status === "ok";
           },
         };
@@ -720,16 +719,16 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         registerAndBind(space);
         const added = captureIssue(space, "Held run issue", "op-add-1");
         if (added.status !== "ok") throw new Error(`fixture: issue add refused: ${added.code} ${added.message ?? ""}`);
-        const first = cli(space.repo, ["issue-sync", "pending", "--project", "p", "--harness", space.harness], space.env);
+        const first = cli(space.repo, ["issue-sync", "pending", "--harness", space.harness], space.env);
         if (first.status !== "ok") throw new Error(`fixture: first pending refused: ${first.code} ${first.message ?? ""}`);
-        const carrier = cli(space.repo, ["issue-sync", "pending", "--project", "p", "--harness", space.harness], space.env);
+        const carrier = cli(space.repo, ["issue-sync", "pending", "--harness", space.harness], space.env);
         const empty = writeJson(space.base, "empty-results", []);
         return {
           carrier,
           seen: carrier.status === "refused" && carrier.code === "sync.run-held",
-          facts: { "<project-id>": "p", "<results-file>": empty, "<harness>": space.harness },
+          facts: { "<results-file>": empty, "<harness>": space.harness },
           env: { HOME: space.home },
-          cleared: () => cli(space.repo, ["issue-sync", "pending", "--project", "p", "--harness", space.harness], space.env).status === "ok",
+          cleared: () => cli(space.repo, ["issue-sync", "pending", "--harness", space.harness], space.env).status === "ok",
         };
       },
     },
@@ -740,23 +739,22 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         const added = captureIssue(space, "Illegal transition issue", "op-add-2");
         if (added.status !== "ok") throw new Error(`fixture: issue add refused: ${added.code} ${added.message ?? ""}`);
         const localId = String(added.data?.issueId ?? "");
-        const first = cli(space.repo, ["issue-sync", "pending", "--project", "p", "--harness", space.harness], space.env);
+        const first = cli(space.repo, ["issue-sync", "pending", "--harness", space.harness], space.env);
         if (first.status !== "ok") throw new Error(`fixture: first pending refused: ${first.code}`);
         const runId = String(first.data?.runId ?? "");
         const confirmedResults = writeJson(space.base, "confirmed-results", [{ localId, outcome: "confirmed", externalId: "LIN-1" }]);
         const applied = cli(space.repo, [
-          "issue-sync", "apply", "--project", "p", "--results", confirmedResults, "--run", runId, "--harness", space.harness,
+          "issue-sync", "apply", "--results", confirmedResults, "--run", runId, "--harness", space.harness,
         ], space.env);
         if (applied.status !== "ok") throw new Error(`fixture: apply failed: ${applied.code} ${applied.message ?? ""}`);
         const empty = writeJson(space.base, "empty", []);
         const carrier = cli(space.repo, [
-          "issue-sync", "apply", "--project", "p", "--results", empty, "--release", localId, "--harness", space.harness,
+          "issue-sync", "apply", "--results", empty, "--release", localId, "--harness", space.harness,
         ], space.env);
         return {
           carrier,
           seen: carrier.status === "refused" && carrier.code === "sync.illegal-transition",
           facts: {
-            "<project-id>": "p",
             "<local-id>": localId,
             "<external-id>": "LIN-1",
             "<adopt-pair>": `${localId}=LIN-1`,
@@ -765,7 +763,7 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
           },
           env: { HOME: space.home },
           cleared: () => {
-            const retried = cli(space.repo, ["issue-sync", "pending", "--project", "p", "--harness", space.harness], space.env);
+            const retried = cli(space.repo, ["issue-sync", "pending", "--harness", space.harness], space.env);
             if (retried.status !== "ok") return false;
             const skipped = (retried.data?.skipped ?? []) as Array<{ localId?: unknown; reason?: unknown }>;
             const items = (retried.data?.items ?? []) as Array<{ localId?: unknown; externalId?: unknown }>;
@@ -835,23 +833,21 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         const added = captureIssue(source, "Pending mirror issue", "op-add-move");
         if (added.status !== "ok") throw new Error(`fixture: issue add refused: ${added.code} ${added.message ?? ""}`);
         const localId = String(added.data?.issueId ?? "");
-        const pending = cli(source.repo, ["issue-sync", "pending", "--project", "p", "--harness", source.harness], source.env);
+        const pending = cli(source.repo, ["issue-sync", "pending", "--harness", source.harness], source.env);
         if (pending.status !== "ok") throw new Error(`fixture: pending refused: ${pending.code} ${pending.message ?? ""}`);
         const runId = String(pending.data?.runId ?? "");
         const destination = workspace(state.scratch, "move-dest", "[collaboration]\nmode=local\n");
         const destinationEnv = { ...destination.env, HOME: source.home };
         const destInit = cli(destination.repo, ["store", "init", "--harness", destination.harness], destinationEnv);
         if (destInit.status !== "ok") throw new Error(`fixture: destination init refused: ${destInit.code}`);
-        const destRegistered = cli(destination.repo, ["project", "register", "--project", "p-dest", "--title", "Destination", "--operation", "op-dest-reg", "--harness", destination.harness], destinationEnv);
-        if (destRegistered.status !== "ok") throw new Error(`fixture: destination register refused: ${destRegistered.code}`);
         const shown = cli(source.repo, ["issue", "show", "--id", localId, "--harness", source.harness], source.env);
         const issueRevision = Number(shown.data?.revision);
-        const listed = cli(source.repo, ["issue", "list", "--project", "p", "--harness", source.harness], source.env);
+        const listed = cli(source.repo, ["issue", "list", "--harness", source.harness], source.env);
         const storeRevision = Number(listed.data?.storeRevision);
         const operationId = `move-quiescent-${String(Date.now())}`;
         const moveArgs = [
           "issue", "move", "--id", localId, "--to-authority", destination.repoKey,
-          "--payload", JSON.stringify({ projectId: "p-dest", reason: "belongs to the other authority" }),
+          "--payload", JSON.stringify({ reason: "belongs to the other authority" }),
           "--expect", String(issueRevision), "--expect-store", String(storeRevision),
           "--actor", "project-manager", "--operation-id", operationId, "--harness", source.harness,
         ];
@@ -864,7 +860,6 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
           carrier,
           seen: carrier.status === "refused" && carrier.code === "collaboration.cutover-not-quiescent",
           facts: {
-            "<project-id>": "p",
             "<results-file>": results,
             "<run-id>": runId,
             "<harness>": source.harness,
@@ -872,12 +867,12 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
           env: { HOME: source.home },
           cleared: () => {
             const now = cli(source.repo, ["issue", "show", "--id", localId, "--harness", source.harness], source.env);
-            const page = cli(source.repo, ["issue", "list", "--project", "p", "--harness", source.harness], source.env);
+            const page = cli(source.repo, ["issue", "list", "--harness", source.harness], source.env);
             const revision = Number(now.data?.revision);
             const storeRevisionNow = Number(page.data?.storeRevision);
             const retried = cli(source.repo, [
               "issue", "move", "--id", localId, "--to-authority", destination.repoKey,
-              "--payload", JSON.stringify({ projectId: "p-dest", reason: "belongs to the other authority" }),
+              "--payload", JSON.stringify({ reason: "belongs to the other authority" }),
               "--expect", String(revision), "--expect-store", String(storeRevisionNow),
               "--actor", "project-manager", "--operation-id", operationId, "--harness", source.harness,
             ], source.env);
@@ -1006,7 +1001,7 @@ export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
     };
     const adopted = cli(fixture.space.repo, [
       "store", "collaboration", "remote", "adopt-issue", "--harness", fixture.space.harness,
-      "--project", REMOTE_IDS.projectId, "--issue", REMOTE_IDS.providerOnlyIssueId,
+      "--issue", REMOTE_IDS.providerOnlyIssueId,
       "--operation", conflictOperation, "--input", fixture.path("adopt", adoption),
     ], fixture.space.env);
     if (adopted.status !== "ok") throw new Error(`proof: adopt refused: ${String(adopted.code)}`);
@@ -1030,7 +1025,6 @@ export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
         version: 1,
         selectorCommit: permit.binding.selectorCommit,
         generation: 3,
-        projectId: REMOTE_IDS.projectId,
         operationId: conflictOperation,
         attemptId: permit.attemptId,
         requestHash: permit.requestHash,
@@ -1049,7 +1043,7 @@ export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
     ], fixture.space.env);
     if (conflictReceipt.status !== "ok") throw new Error(`proof: conflict receipt refused: ${String(conflictReceipt.code)}`);
     const adoptedChange = frozen.change as { issueRef?: unknown; mstar?: unknown; kind?: unknown };
-    if (adoptedChange.kind === "project-replace" || typeof adoptedChange.issueRef !== "string" || adoptedChange.mstar === undefined) {
+    if (adoptedChange.kind !== "issue-adopt" || typeof adoptedChange.issueRef !== "string" || adoptedChange.mstar === undefined) {
       throw new Error("proof: adopted event carries no issue replacement payload");
     }
     const resolved = cli(fixture.space.repo, [
@@ -1069,15 +1063,12 @@ export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
       }),
     ], fixture.space.env);
     if (resolved.status !== "ok") throw new Error(`proof: resolution refused: ${String(resolved.code)}`);
-    const competingChange = competing.change as { issueRef?: unknown; kind?: unknown };
-    const competingIssueRef = competingChange.kind === "project-replace"
-      ? "mstar:issue:00000000-0000-4000-8000-000000000000"
-      : String(competingChange.issueRef);
+    const competingChange = competing.change as { issueRef?: unknown };
+    const competingIssueRef = String(competingChange.issueRef);
     const forkPath = fixture.path("fork", {
       version: 1,
       selectorCommit: permit.binding.selectorCommit,
       generation: 3,
-      projectId: REMOTE_IDS.projectId,
       conflictOperationId: conflictOperation,
       asOf: new Date(Date.now() + 2_000).toISOString(),
       coverage: "complete",
@@ -1112,7 +1103,6 @@ export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
     // that names another conflict: this is the post-input refusal path.
     const mismatch = fixture.path("mismatch-fork", {
       version: 1, selectorCommit: permit.binding.selectorCommit, generation: 3,
-      projectId: REMOTE_IDS.projectId,
       conflictOperationId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
       asOf: new Date(Date.now() + 2_000).toISOString(), coverage: "complete",
       heads: [{ recordId, issueRef: competingIssueRef, head }],

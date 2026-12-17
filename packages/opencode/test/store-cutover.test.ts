@@ -143,7 +143,7 @@ describe("opencode authority boundary — store direct writes (G4b)", () => {
     symlinkSync(fixture.storeDb, storeAlias);
 
     // An alias landing on the authority file is refused unconditionally, as
-    // the file itself is.
+    // the file itself is. see docs/specs/architecture/store-authority.md
     const store = await validateStatusWrite(storeAlias, { doc: "not a database" });
     expect(store?.hardBlocked).toBe(true);
     expect(store?.violations[0]!.code).toBe("store.direct-write-refused");

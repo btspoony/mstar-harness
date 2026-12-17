@@ -207,6 +207,8 @@ type Target = {
  * The git identity comes last, because it is the fact the marker is stamped
  * with and its refusal names the config command that supplies it.
  * why: the order matters - the cheaper refusal answers first, before any store write.
+ *
+ * see docs/specs/architecture/collaboration-authority.md
  */
 async function resolveTarget(invocation: InvocationContext, input: Input): Promise<Target> {
   const harnessDir =

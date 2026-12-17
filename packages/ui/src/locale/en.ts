@@ -227,7 +227,7 @@ export const en = {
       search: "Search",
       clear: "Clear filters",
     },
-    // The prototype's screen meta (`prototype.html:1098`), stating the disposition
+    // The prototype's screen meta (`packages/ui/design-system/prototype.html:1098`), stating the disposition
     // the filters actually select — `open` is only true for the default view.
     scope: (disposition: string) => (disposition === "" ? "all" : disposition),
     order: "severity desc, last activity desc, id asc",

@@ -195,7 +195,7 @@ describe("retired register persist \u2014 the raw store cannot recreate a projec
     const loosePath = join(dirname(store.root), "loose", "residuals.json");
     // The guard keys on the harness root, not on the file name: an unrelated
     // document with the same name outside it stays readable and writable, so
-    // the refusal is a boundary, not a blanket basename ban.
+    // the refusal is a boundary, not a blanket basename ban. see packages/engine/src/domains/workflow/store.ts
     await store.put({ kind: "json", key: loosePath, payload: { note: "ordinary" } });
     expect(existsSync(loosePath)).toBe(true);
     // Assign first, then assert: a nested `expect(await store.get(...))` lets

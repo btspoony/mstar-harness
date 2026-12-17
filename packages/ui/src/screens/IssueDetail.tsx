@@ -1,5 +1,5 @@
 /**
- * `IssueDetail` — where the contraction cut deepest (IA §8.1, §8.2).
+ * `IssueDetail` — where the contraction cut deepest (IA §8.1, §8.2). see packages/ui/design-system/prototype.html
  *
  * The whole page is: one fact block (id, title, milestone, kind, severity,
  * disposition, owner, **the occurrence count**, registered date, closed date),
@@ -135,7 +135,7 @@ export function IssueDetail(props: IssueDetailProps) {
               <TruncatedText text={record.value.title} />
             </h1>
             <div className={"detail-meta"}>
-              {/* The prototype's five segments: the store id, the severity, the kind,
+              {/* The prototype's five segments (see packages/ui/design-system/prototype.html): the store id, the severity, the kind,
                   the disposition, then the issue revision. Dot + literal enum +
                   weight: never colour alone. */}
               <span className={"mono"}>{record.value.id}</span>

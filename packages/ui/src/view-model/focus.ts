@@ -1,5 +1,5 @@
 /**
- * `Focus` — the dsh Sidebar's session landing view model.
+ * `Focus` — the dsh Sidebar's session landing view model. see packages/ui/design-system/prototype.html
  *
  * Fact set, fixed by IA §8.2 (and nothing else):
  *
@@ -103,7 +103,7 @@ export type FocusModel = {
   /** The harness enforcement flag — the only digest fact Focus renders. */
   enforcement: string;
   /**
-   * The repository panels, all sourced from ONE `overview` dashboard-view read.
+   * The repository panels, all sourced from ONE `overview` dashboard-view read. see packages/ui/design-system/prototype.html
    * `undefined` when the host supplies no overview read — the panels render
    * nothing rather than an arm no transport answered.
    */
@@ -123,7 +123,7 @@ export type FocusOverview = {
 };
 
 /**
- * Build the repository panels from ONE overview read (contract C3): the
+ * Build the repository panels from ONE overview read (contract C3; see packages/ui/design-system/prototype.html): the
  * engine's members already share one store snapshot, and `state.ts` maps each
  * to its own degrade arm — a failed read degrades these panels only, never the
  * session facts.
@@ -231,7 +231,7 @@ export function focusModel(input: {
     | { state: "unavailable"; reason: string };
   /** The iteration that contains the bound workflow's plans, or `null`. */
   iteration: { iterationId: string; gateStep: IterationGateStep | null } | null;
-  /** The shared overview read behind the repository panels, when the host issues one. */
+  /** The shared overview read behind the repository panels, when the host issues one. see packages/ui/design-system/prototype.html */
   overview?: FocusOverviewInput;
   overviewPhase?: "loading" | "loaded";
   phase?: "loading" | "loaded";

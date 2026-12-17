@@ -117,7 +117,7 @@ function focusCopy(copy: Copy): FocusCopy {
     // The gate step names live in the iteration detail's block; the focus track prints the
     // same five words.
     gateStepLabels: copy.iterationDetail.gateStepLabels,
-    // The two repository panels reuse the Overview screen's strings: one fact, one copy.
+    // The two repository panels reuse the Overview screen's strings: one fact, one copy. see packages/ui/src/locale/en.ts
     residualsHeading: copy.overview.residualsHeading,
     milestonesHeading: copy.overview.milestonesHeading,
     milestoneProgress: copy.overview.milestoneProgress,
@@ -247,9 +247,9 @@ export function PanelShell(props: {
    * `undefined` means the envelope's own member is the only evidence.
    */
   delivery?: { iterationId: string; gateStep: IterationGateStep | null } | null
-  /** The shared `overview` read behind Focus's two repository panels. */
+  /** The shared `overview` read behind Focus's two repository panels. see packages/ui/src/view-model/overview.ts */
   overview?: FocusOverviewInput
-  /** A pending overview read: the repository panels render no arm for an unread fact. */
+  /** A pending overview read: the repository panels render no arm for an unread fact. see packages/ui/src/view-model/overview.ts */
   overviewPhase?: 'loading' | 'loaded'
   destination: PanelDestination
   browser?: RuntimeBrowser | null
@@ -275,7 +275,7 @@ export function PanelShell(props: {
   onBack?: () => void
   /** Open one record from its destination's list (the shell owns the open record). */
   onOpen?: (view: DetailView, id: string) => void
-  /** The milestone write channel, alive only while the Milestones destination is active. */
+  /** The milestone write channel, alive only while the Milestones destination is active. see packages/ui/src/view-model/milestones.ts */
   writes?: MilestoneWriteChannel
   assignableIssues?: AssignableIssuesRead
   onRetryAssignable?: () => void
@@ -1007,7 +1007,7 @@ export function PanelSeat(props: PanelSeatProps): React.ReactElement | null {
     cwd,
     view: destination === 'issues' ? 'issue-flow' : null,
   })
-  // Focus's two repository panels are members of ONE repository-scoped
+  // Focus's two repository panels are members of ONE repository-scoped see packages/ui/src/view-model/overview.ts
   // `overview` read.
   const focusOverviewView = useMstarDashboardView({
     client: panelSnapshot,

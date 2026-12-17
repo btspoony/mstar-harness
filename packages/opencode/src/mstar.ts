@@ -180,7 +180,7 @@ const defaultStatusLogger: StatusLogger = (level, message) => {
  * host.
  */
 
-/** Refusal codes, in the frozen store authority vocabulary. */
+/** Refusal codes, in the frozen store authority vocabulary. see docs/specs/architecture/store-authority.md */
 const STORE_DIRECT_WRITE_CODE = "store.direct-write-refused";
 const STORE_AUTHORITY_UNAVAILABLE_CODE = "store.authority-unavailable";
 /** §4.3/§5: a write to a coordination document the EXECUTION authority
@@ -350,7 +350,7 @@ export async function validateStatusWrite(
     if (typeof targetPath !== "string" || targetPath.trim() === "") return null;
 
     const resolved = path.resolve(targetPath);
- // S-G4b-03: the AUTHORITY decision runs on the path the target really lands
+ // S-G4b-03: the AUTHORITY decision runs on the path the target really lands see docs/specs/architecture/store-authority.md
  // on — a symlink alias of the store database IS that authority file.
  // Nothing else is canonicalized.
     let landed: string;
@@ -363,7 +363,7 @@ export async function validateStatusWrite(
       throw error;
     }
     const storeTarget = isStoreAuthorityTarget(resolved) ? resolved : isStoreAuthorityTarget(landed) ? landed : null;
-// G4b authority paths first: the store database is never writable by hand
+// G4b authority paths first: the store database is never writable by hand see docs/specs/architecture/store-authority.md
 // (it refuses unconditionally, regardless of its document shape).
     if (storeTarget !== null) return storeDirectWriteRefusal(storeTarget, log);
     const classified = harnessDocKindOfTarget(resolved);
@@ -412,7 +412,7 @@ export async function validateStatusWrite(
  // The path form handles unparseable files itself (invalid-json result).
       result = validateStatus(resolved);
     } else {
- // Snapshot validators take a doc — mirror the engine's unparseable-file
+ // Snapshot validators take a doc — mirror the engine's unparseable-file see docs/specs/architecture/store-authority.md
  // violation instead of degrading to an abort.
       try {
         result = validateDocByKind(readJson(resolved), target.kind);
@@ -786,7 +786,7 @@ export const MorningStarHarnessPlugin: Plugin = async () => {
               try {
                 patchedDoc = JSON.parse(patched);
               } catch {
- // Patched JSON would not parse — surface the invalid state
+ // Patched JSON would not parse — surface the invalid state see docs/specs/architecture/store-authority.md
  // with an explicit non-object marker (`null`): the validators
  // report status.invalid-doc / workflow.snapshot.invalid.
  // Passing the raw string instead

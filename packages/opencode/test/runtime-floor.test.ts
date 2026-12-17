@@ -1,11 +1,13 @@
 /**
  * runtime-floor.test.ts — the plugin-level below-floor case.
  *
- * The register authority route asserts the runtime floor on what the engine
- * detects, BEFORE it reads the store. This file pins that order at the plugin
- * level: a Node below the declared floor refuses the register write with
- * `store.authority-unavailable` wrapping the engine's `store.runtime-unsupported`,
- * and never reaches `withStoreRead` — even though the store is ACTIVE here.
+ * The coordination-document authority route asserts the runtime floor on what
+ * the engine detects, BEFORE it reads the store. This file pins that order at
+ * the plugin level: a Node below the declared floor refuses the coordination
+ * write with `store.authority-unavailable` wrapping the engine's
+ * `store.runtime-unsupported`, and never reaches `withStoreRead` — even though
+ * the store is ACTIVE here.
+ * see docs/specs/architecture/store-authority.md
  *
  * The runtime cannot be faked directly: this process IS Bun, and
  * `detectStoreRuntime` reads the Bun global first. So the engine module is
@@ -39,7 +41,7 @@ afterEach(() => {
   for (const project of projects.splice(0)) rmSync(project, { recursive: true, force: true });
 });
 
-const validRegister = { entries: {} };
+const validStatus = { version: 2, updated_at: "2026-12-17", workflows: [] };
 /** Below every Node floor this product declares, so the REAL assertion refuses. */
 const belowFloor = "0.0.0";
 const declaredNodeFloor = engineKernel.readDeclaredNodeFloor();
@@ -47,18 +49,18 @@ const declaredNodeFloor = engineKernel.readDeclaredNodeFloor();
 let storeReads = 0;
 
 /** Temp project rooted in a real git work tree (harness resolution boundary),
- * with an ACTIVE store and the `_default` project register path. */
-async function makeActiveHarnessProject(): Promise<{ harness: string; registerPath: string }> {
+ * with an ACTIVE store and the retired `status.json` coordination path. see docs/specs/architecture/store-authority.md */
+async function makeActiveHarnessProject(): Promise<{ harness: string; statusPath: string }> {
   const project = mkdtempSync(join(tmpdir(), "mstar-opencode-floor-"));
   projects.push(project);
   execFileSync("git", ["init", "-q", project], { stdio: "ignore" });
   const harness = join(project, ".mstar");
-  mkdirSync(join(harness, "projects", "_default"), { recursive: true });
+  mkdirSync(harness, { recursive: true });
   // REAL active store through the engine's own initializer — built BEFORE the
   // detection stub exists, since the engine's floor assertion gates it too.
   const handle = await engineKernel.initializeStore({ harnessDir: harness });
   handle.close();
-  return { harness, registerPath: join(harness, "projects", "_default", "residuals.json") };
+  return { harness, statusPath: join(harness, "status.json") };
 }
 
 /** Built at module load, i.e. BEFORE `mock.module` below: the engine's own
@@ -80,6 +82,8 @@ mock.module("@mstar-harness/engine/kernel", () => ({
 mock.module("@mstar-harness/engine/application", () => ({
   ...engineApplication,
   resolveExecutionReadRoute: async () => {
+    // openStore asserts the runtime floor before any store read. see docs/specs/architecture/store-authority.md
+    engineKernel.assertStoreRuntimeSupported({ isBun: false, version: belowFloor });
     storeReads += 1;
     throw new Error("resolveExecutionReadRoute was reached below the runtime floor");
   },
@@ -100,7 +104,7 @@ afterAll(() => {
 });
 
 describe("opencode runtime floor — below the declared Node floor", () => {
-  test("refuses the register write before reading the store", async () => {
+  test("refuses the coordination-document write before reading the store", async () => {
     let thrown: { code?: string; message: string } | null = null;
     try {
       engineKernel.assertStoreRuntimeSupported({ isBun: false, version: belowFloor });
@@ -112,14 +116,14 @@ describe("opencode runtime floor — below the declared Node floor", () => {
     expect(declaredNodeFloor).not.toBeNull();
     expect(thrown?.message).toContain(declaredNodeFloor!);
 
-    const result = await validateStatusWrite(fixture.registerPath, { doc: validRegister });
+    const result = await validateStatusWrite(fixture.statusPath, { doc: validStatus });
 
     expect(storeReads).toBe(0);
     expect(result?.hardBlocked).toBe(true);
     expect(result?.violations[0]!.code).toBe("store.authority-unavailable");
     expect(result?.violations[0]!.message).toBe(
-      `the issue authority could not be read ([store.runtime-unsupported] ${thrown!.message}) — the register write is ` +
-        "refused rather than applied against an unreadable authority; no older-runtime or JSON fallback exists",
+      `the harness's execution authority could not be read ([store.runtime-unsupported] ${thrown!.message}) — the ` +
+        "coordination-document write is refused rather than applied against an unreadable authority; no older-runtime or JSON fallback exists",
     );
   });
 });

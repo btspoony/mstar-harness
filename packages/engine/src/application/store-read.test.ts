@@ -350,7 +350,7 @@ async function projectedWorkspace(name: string): Promise<
   return { ...fixture, generation: report.generation, pin };
 }
 
-/** A repository milestone row, inserted directly: the read side is what this suite proves. */
+/** A repository milestone row, inserted directly: the read side is what this suite proves. see packages/engine/src/application/store-read.ts */
 function seedMilestone(
   db: StoreDb,
   seed: { id: string; name: string; effortSessions?: number | null; status?: string; ordinal?: number },
@@ -429,10 +429,10 @@ describe("milestone views", () => {
     const one = await withStoreRead(context, queryMilestones("M-1"));
     expect(milestoneRows(one.data)).toEqual([["M-1", "One", 0, 1, 1, 0, 0]]);
     expect(one.data.issues.map((issue) => issue.id)).toEqual(["I-1"]);
-    // The unassigned count is the repository's, not the filtered milestone's.
+    // The unassigned count is the repository's, not the filtered milestone's. see packages/engine/src/application/store-read.ts
     expect(one.data.unassignedIssues).toBe(1);
 
-    // Unknown milestone IDs refuse instead of answering an empty result.
+    // Unknown milestone IDs refuse instead of answering an empty result. see packages/engine/src/application/store-read.ts
     await expect(withStoreRead(context, queryMilestones("M-missing"))).rejects.toMatchObject({ code: "milestone.not-found" });
     // The standalone query is a real view request: it refuses to run outside
     // the boundary's single read transaction.
@@ -453,7 +453,7 @@ describe("milestone views", () => {
     expect(unavailable.data.milestones).toHaveLength(1);
     expect(unavailable.data.milestones[0]?.totalIssues).toBe(1);
 
-    // A repository with no milestones at all is a successful empty result.
+    // A repository with no milestones at all is a successful empty result. see packages/engine/src/application/store-read.ts
     const empty = await workspace("milestone-freshness-empty-");
     const noContent = await withStoreRead(empty.context, queryMilestones());
     expect(noContent.data).toEqual({ milestones: [], issues: [], unassignedIssues: 0 });
@@ -573,7 +573,7 @@ describe("milestone views", () => {
     expect(againProjection).toEqual(presentProjection);
     expect(again.projection.observed).toBe(false);
 
-    // An empty store still answers an empty grouping -- never null.
+    // An empty store still answers an empty grouping -- never null. see packages/engine/src/application/store-read.ts
     const empty = await workspace("milestone-empty-");
     const noContent = await withStoreRead(empty.context, queryMilestones());
     expect(noContent.data).toEqual({ milestones: [], issues: [], unassignedIssues: 0 });
@@ -874,7 +874,7 @@ describe("issue views", () => {
     const { collaboration: domainEvidence, ...domainPage } = domain;
     expect(full.data).toEqual(domainPage);
     expect(domainEvidence.completeness).toBe("complete");
-    // Repository issue lists carry no project span or project field.
+    // Repository issue lists carry no project span or project field. see packages/engine/src/application/store-read.ts
     expect(full.data).not.toHaveProperty("projectCount");
     expect(full.data.items.every((item) => !("projectId" in item))).toBe(true);
     // Severity rank desc, then last real activity desc with a null date last.

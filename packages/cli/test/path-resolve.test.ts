@@ -169,7 +169,7 @@ describe("mstar harness paths — harness/specs dir resolution", () => {
     });
   });
 
-  test("success returns structured harness, specs, workflow, project and review directories", () => {
+  test("success returns structured harness, specs, workflow, notes and review directories", () => {
     withRoot((root) => {
       gitInit(root);
       mkdirSync(join(root, ".mstar", "specs"), { recursive: true });
@@ -181,7 +181,7 @@ describe("mstar harness paths — harness/specs dir resolution", () => {
         harnessDir: join(root, ".mstar"),
         specsDir: join(root, ".agents", "specs"),
         workflowDir: join(root, ".mstar", "workflows"),
-        projectDir: join(root, ".mstar", "projects"),
+        notesDir: join(root, ".mstar", "notes"),
         reviewDir: join(root, ".mstar", "reviews"),
       });
       // why: Git names the process root: controlRoot is the main worktree the
@@ -194,7 +194,7 @@ describe("mstar harness paths — harness/specs dir resolution", () => {
     });
   });
 
-  test("workflow + project dirs resolve under the harness dir (compass ruling 4)", () => {
+  test("workflow + notes dirs resolve under the harness dir (compass ruling 4)", () => {
     withRoot((root) => {
       gitInit(root);
       mkdirSync(join(root, ".mstar", "specs"), { recursive: true });
@@ -202,7 +202,7 @@ describe("mstar harness paths — harness/specs dir resolution", () => {
       const result = runResolve([root]);
       expect(result.exitCode).toBe(0);
       expect(data(result).workflowDir).toBe(join(root, ".mstar", "workflows"));
-      expect(data(result).projectDir).toBe(join(root, ".mstar", "projects"));
+      expect(data(result).notesDir).toBe(join(root, ".mstar", "notes"));
     });
   });
 

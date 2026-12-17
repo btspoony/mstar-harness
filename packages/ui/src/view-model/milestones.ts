@@ -2,6 +2,7 @@
  * Repository milestone transforms: the milestone board model and the arm the
  * Milestones screen renders. Everything here comes from the milestone rollup
  * (`MilestoneRead`), the one authority for milestone work.
+ * see packages/ui/design-system/prototype.html
  */
 import type { MilestoneRead } from "@mstar-harness/engine/kernel";
 import type { OverviewMember } from "@mstar-harness/engine/application";
@@ -18,9 +19,9 @@ export type Milestone = {
   ordinal: number;
   progress: { done: number; total: number } | null;
   openIssues: number;
-  /** The four tallies the prototype's board row prints. */
+  /** The four tallies the prototype's board row prints. see packages/ui/design-system/prototype.html */
   counts: { open: number; resolved: number; retired: number; total: number };
-  /** The issues assigned to this milestone: id, title, disposition, revision. */
+  /** The issues assigned to this milestone: id, title, disposition, revision. see packages/ui/design-system/prototype.html */
   issues: readonly { id: string; title: string; disposition: string; revision: number }[];
 };
 
@@ -31,7 +32,7 @@ export type Milestone = {
  */
 export type MilestonesModel = {
   milestones: readonly Milestone[];
-  /** Issues with no milestone: a count, and the reason they are not on the board. */
+  /** Issues with no milestone: a count, and the reason they are not on the board. see packages/ui/design-system/prototype.html */
   unassignedIssues: number;
 };
 
