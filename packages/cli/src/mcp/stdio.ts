@@ -95,6 +95,8 @@ const ROOT_FREE_COMMANDS: ReadonlySet<string> = new Set([
   "store.collaboration.activate",
   "store.collaboration.restore",
   "store.collaboration.adopt",
+  "store.collaboration.bind",
+  "store.collaboration.show",
   "store.collaboration.withdraw",
   "run.origin",
   "sdd.checkpoint",

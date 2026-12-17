@@ -761,7 +761,7 @@ function MilestoneBoard(props: {
   return (
     <div className={"feature-body"}>
       {model.milestones.length === 0 && model.unassignedIssues === 0 ? null : (
-        <section className={"panel"} data-ms-milestones="">
+        <section className={"panel"} data-ms-panel="" data-ms-milestones="">
           <div className="panel-head">
             <h2 className={"panel-title"}>{copy.milestonesHeading}</h2>
             <span className="panel-meta">

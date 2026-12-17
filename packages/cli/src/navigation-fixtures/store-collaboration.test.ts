@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getCommandDefinitions } from "@mstar-harness/commands";
+import { MIGRATION_MANIFEST_VERSION, MIGRATION_VOCABULARY, type MigrationManifest } from "@mstar-harness/engine/application";
 import { remoteEventHead, type RemoteEvent } from "@mstar-harness/engine/collaboration";
 import {
   COLLABORATION_COLUMNS,
@@ -432,14 +433,52 @@ function makeLegacyMigrationFixture(prefix: string): MigrationFixture {
   };
 }
 
-function previewMigration(fixture: MigrationFixture): void {
-  const preview = fixture.run(["store", "migrate", "--harness", fixture.harness, "--out", fixture.manifestPath]);
-  const output = envelope(preview.stdout);
-  if (output.status !== "ok") throw new Error(`fixture migration preview refused: ${JSON.stringify(output)}`);
+function writeMigrationManifest(fixture: MigrationFixture): void {
+  const relativePath = "_default/residuals.json";
+  const register = JSON.parse(
+    readFileSync(path.join(fixture.harness, "projects", relativePath), "utf8"),
+  ) as { entries?: Record<string, Array<Record<string, unknown>>> };
+  const entry = register.entries?.["plan-legacy"]?.[0] ?? {};
+  const legacyJson = JSON.stringify(entry);
+  const manifest: MigrationManifest = {
+    version: MIGRATION_MANIFEST_VERSION,
+    controlRoot: fixture.harness,
+    sources: [{
+      project: "_default",
+      relativePath,
+      sha256: "synthetic-source-input",
+      bytes: Buffer.byteLength(legacyJson, "utf8"),
+      entryCount: 1,
+      openCount: 1,
+      closedCount: 0,
+    }],
+    sourceSetDigest: "synthetic-source-set-input",
+    mappings: [{
+      source: { registerPath: relativePath, project: "_default", bucket: "plan-legacy", entryId: "R1" },
+      classification: "issue",
+      rationale: null,
+      disposition: "open",
+      severity: "high",
+      kind: MIGRATION_VOCABULARY.kind,
+      proposedIssueId: "I-000001",
+      legacy: {
+        lifecycle: null,
+        decision: typeof entry.decision === "string" ? entry.decision : null,
+        severity: typeof entry.severity === "string" ? entry.severity : null,
+        closedAt: null,
+      },
+      legacyJson,
+    }],
+    unresolved: [],
+    vocabulary: MIGRATION_VOCABULARY,
+    retirement: { registers: [{ project: "_default", relativePath, sha256: "synthetic-source-input" }] },
+    blocksApply: false,
+  };
+  writeJsonFile(fixture.manifestPath, manifest);
 }
 
 function applyMigration(fixture: MigrationFixture): void {
-  previewMigration(fixture);
+  writeMigrationManifest(fixture);
   const applied = fixture.run(["store", "migrate", "--apply", "--manifest", fixture.manifestPath, "--harness", fixture.harness]);
   const output = envelope(applied.stdout);
   if (output.status !== "ok") throw new Error(`fixture migration apply refused: ${JSON.stringify(output)}`);
@@ -944,11 +983,12 @@ const PROOFS: readonly CommandProof[] = [
   {
     id: "store.migrate",
     ok: () => {
-      const fixture = makeLocalFixture("nav-store-migrate-ok-");
+      const fixture = makeLegacyMigrationFixture("nav-store-migrate-ok-");
       try {
-        proveOutcome(fixture, "store.migrate", ["store", "migrate", "--harness", fixture.harness], "ok", {
-          evidence: (out) => expect(out.data.blocksApply).toBe(false),
-        });
+        writeMigrationManifest(fixture);
+        proveOutcome(fixture, "store.migrate", [
+          "store", "migrate", "--apply", "--manifest", fixture.manifestPath, "--harness", fixture.harness,
+        ], "ok", { evidence: (out) => expect(out.data.phase).toBe("applied") });
       } finally {
         fixture.cleanup();
       }
@@ -956,12 +996,9 @@ const PROOFS: readonly CommandProof[] = [
     refused: () => {
       const fixture = makeLocalFixture("nav-store-migrate-ref-");
       try {
-        const manifest = path.join(fixture.root, "migration.json");
-        const preview = fixture.run(["store", "migrate", "--harness", fixture.harness, "--out", manifest]);
-        expect(envelope(preview.stdout).status).toBe("ok");
-        proveOutcome(fixture, "store.migrate", [
-          "store", "migrate", "--apply", "--manifest", manifest, "--harness", fixture.harness,
-        ], "refused", { code: "store.migration-active-store" });
+        proveOutcome(fixture, "store.migrate", ["store", "migrate", "--harness", fixture.harness], "refused", {
+          code: "store.migration-retired",
+        });
       } finally {
         fixture.cleanup();
       }
@@ -1014,7 +1051,7 @@ const PROOFS: readonly CommandProof[] = [
     refused: () => {
       const fixture = makeLegacyMigrationFixture("nav-store-activate-ref-");
       try {
-        previewMigration(fixture);
+        writeMigrationManifest(fixture);
         writeJsonFile(fixture.attestationPath, activationAttestation());
         proveOutcome(fixture, "store.activate", [
           "store", "activate",
@@ -1050,7 +1087,7 @@ const PROOFS: readonly CommandProof[] = [
     refused: () => {
       const fixture = makeLegacyMigrationFixture("nav-store-retire-ref-");
       try {
-        previewMigration(fixture);
+        writeMigrationManifest(fixture);
         proveOutcome(fixture, "store.retire", [
           "store", "retire", "--manifest", fixture.manifestPath, "--out", path.join(fixture.root, "retire.json"),
           "--harness", fixture.harness,

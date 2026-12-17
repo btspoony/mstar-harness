@@ -96,8 +96,8 @@ describe("uncoded throws reach the shared classifier from each family", () => {
     expect(aborted).toMatchObject({ status: "error", code: "command.cancelled", ...cancelled, message: "cancelled" });
   });
 
-  test("project.bind publishes the failure facts", async () => {
-    const { uncoded, aborted } = await run("project.bind", { project: "proj-1", provider: "linear", remoteProject: "proj", operation: "00000000-0000-4000-8000-000000000001" });
+  test("store.collaboration.bind publishes the failure facts", async () => {
+    const { uncoded, aborted } = await run("store.collaboration.bind", { provider: "linear", remoteProject: "proj", operation: "00000000-0000-4000-8000-000000000001" });
     expect(uncoded).toMatchObject({ status: "error", code: "command.internal", ...facts });
     expect(aborted).toMatchObject({ status: "error", code: "command.cancelled", ...cancelled, message: "cancelled" });
   });
@@ -115,7 +115,7 @@ describe("uncoded throws reach the shared classifier from each family", () => {
   });
 
   test("store.collaboration.remote.outbox-pending publishes the failure facts", async () => {
-    const { uncoded, aborted } = await run("store.collaboration.remote.outbox-pending", { project: "proj" });
+    const { uncoded, aborted } = await run("store.collaboration.remote.outbox-pending", {});
     expect(uncoded).toMatchObject({ status: "error", code: "command.internal", ...facts });
     expect(aborted).toMatchObject({ status: "error", code: "command.cancelled", ...cancelled, message: "cancelled" });
   });
@@ -182,8 +182,8 @@ describe("uncoded throws reach the shared classifier from each family", () => {
     let uncoded;
     let aborted;
     try {
-      uncoded = await executeCommand("issue-sync.pending", { project: "p", harness }, ctx);
-      aborted = await executeCommand("issue-sync.pending", { project: "p", harness }, { ...ctx, signal: AbortSignal.abort() });
+      uncoded = await executeCommand("issue-sync.pending", { harness }, ctx);
+      aborted = await executeCommand("issue-sync.pending", { harness }, { ...ctx, signal: AbortSignal.abort() });
     } finally {
       uncodedFlag = false;
     }

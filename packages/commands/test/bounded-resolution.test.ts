@@ -216,7 +216,7 @@ async function issueStoreContext(): Promise<{ root: string; harness: string; con
 
 function capturePayload(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    projectId: "proj-a", title: "Finding", kind: "bug", severity: "high", impact: "impact", acceptance: "acceptance",
+    title: "Finding", kind: "bug", severity: "high", impact: "impact", acceptance: "acceptance",
     sourceIdentity: "review/1", rootCauseKey: "root-1", acceptanceKey: "accept-1", occurrenceKey: "occ-1",
     sourceKind: "qc", location: "src/example.ts", observedBehavior: "fails", evidence: ["repro"], discoveredAt: "2026-09-26T10:00:00Z",
     ...overrides,
@@ -288,7 +288,8 @@ describe("schema contract witness", () => {
     if (known.status === "ok") {
       const data = known.data as { type: string; fields: Array<{ name: string }> };
       expect(data.type).toBe("CaptureInput");
-      expect(data.fields.some((field) => field.name === "projectId")).toBe(true);
+      expect(data.fields.some((field) => field.name === "projectId")).toBe(false);
+      expect(data.fields.some((field) => field.name === "title")).toBe(true);
     }
 
     const unknown = await countedCall(interaction, "schema", "schema", { type: "NoSuchPayloadType" }, context);

@@ -29,11 +29,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { captureIssue } from "@mstar-harness/engine/application/issue";
+import { addMilestone, captureIssue } from "@mstar-harness/engine/application/issue";
 import { createExecutionWorkflow, readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import { initializeStore, openCollaborationStore, openStore, withCollaborationWrite } from "@mstar-harness/engine/kernel";
-import { registerProject } from "@mstar-harness/engine/collaboration";
 import { startDashboard, type RunningDashboard } from "../../commands/src/dashboard/index.ts";
 
 const RECORDED_AT = "2026-10-24T09:06:22.870Z";
@@ -398,7 +397,6 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
     const captured = await captureIssue(
       context,
       {
-        projectId: "proj-a",
         title: "A status is one tone, and that tone is a dot",
         severity: "high",
         kind: "bug",
@@ -424,7 +422,6 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
     const longTitle = await captureIssue(
       context,
       {
-        projectId: "proj-a",
         title: "A reader cannot tell two statuses apart without colour when the tone is painted behind the word instead of beside it",
         severity: "medium",
         kind: "bug",
@@ -444,10 +441,18 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
     );
     longTitleIssueId = longTitle.issueId;
 
-    await registerProject(
+    const lane = await openCollaborationStore(context, "read");
+    let revision = 0;
+    try {
+      const row = lane.db.prepare("select revision from collaboration_meta where id = 1").get() as { revision?: unknown };
+      revision = typeof row?.revision === "number" ? row.revision : 0;
+    } finally {
+      lane.close();
+    }
+    await addMilestone(
       context,
-      { projectId: "proj-a", title: "Render gate project", relativePath: "proj-a" },
-      { operationId: "render-gate-project" },
+      { name: "Render gate milestone", effortSessions: 2, ordinal: 0 },
+      { operationId: "render-gate-milestone", expectedStoreRevision: revision },
     );
 
     const compassPath = join(context.harnessDir, "iterations", "iter-render-gate", "delivery-compass.md");
@@ -590,16 +595,15 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
   test("overview is a column of cards", async () => {
     const screen = await visit("overview", "overview");
     sharedAnchors(screen);
-    // Four panels: the collaboration read's projects and their trend on the left, the
-    // residuals and the milestones on the right. The iteration pane left with the
-    // destination cutover, and the workflow plan table moved to the Runtime graph.
+    // Three panels: the repository trend on the left, then the residuals and the
+    // repository milestones on the right. The project pane left with the repository
+    // cutover and the workflow plan table moved to the Runtime graph.
     // see packages/ui/src/screens/Overview.tsx
-    expect(screen.cards).toBe(4);
+    expect(screen.cards).toBe(3);
     // The count alone cannot tell one region from another, so the gate names them:
     // each card is reachable by the heading it is labelled with.
     // see packages/ui/src/components/Panel.tsx
     expect(screen.panelRegions).toEqual([
-      "ms-overview-projects",
       "ms-overview-trend",
       "ms-overview-residuals",
       "ms-overview-milestones",
@@ -613,7 +617,7 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
   for (const [route, screen] of [
     ["runtime/workflows", "workflows"],
     ["runtime/iterations", "iterations"],
-    ["projects", "projects"],
+    ["milestones", "milestones"],
   ] as const) {
     test(`${route} is one card holding its table`, async () => {
       const measured = await visit(route, screen);
@@ -644,7 +648,7 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
   // lists moved under Runtime, so an old bookmark has to land, not blank out. Source
   // text cannot see either half of that.
   // see packages/cli/web/route.ts — an unknown segment parses to the overview route
-  for (const retired of ["sync-binding", "workflows", "iterations"] as const) {
+  for (const retired of ["sync-binding", "workflows", "iterations", "projects"] as const) {
     test(`a retired ${retired} address paints the landing screen`, async () => {
       const screen = await visit(retired, "overview");
       sharedAnchors(screen);
@@ -722,7 +726,7 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
   const BAND_SCREENS = [
     { route: "overview", screen: "overview" },
     { route: "issues", screen: "issues", list: true },
-    { route: "projects", screen: "projects" },
+    { route: "milestones", screen: "milestones" },
     { route: "runtime", screen: "runtime" },
     { route: "runtime/workflows", screen: "workflows", list: true },
     { route: "runtime/iterations", screen: "iterations", list: true },
@@ -765,11 +769,15 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
           // scroll (a `scrollWidth` check alone passes with `overflow-x` deleted).
           expect(band.scrollerOverflowX).toBe("auto");
           if ("floor" in sample) expect(band.tableWidth as number).toBeGreaterThanOrEqual(sample.floor);
-        } else if (route === "projects") {
-          const rows = await evalJson(
-            `JSON.stringify({ rows: document.querySelectorAll('[data-ms-project]').length })`,
+        } else if (route === "milestones") {
+          const board = await evalJson(
+            `JSON.stringify({
+              rows: document.querySelectorAll('[data-ms-milestone]').length,
+              timeline: document.querySelectorAll('[data-ms-milestone-timeline]').length,
+            })`,
           );
-          expect(Number(rows.rows)).toBeGreaterThan(0);
+          expect(Number(board.rows)).toBeGreaterThan(0);
+          expect(Number(board.timeline)).toBe(1);
         } else if (route === "runtime") {
           // The graph is a column of workflow panels, and its plan table is a DETAIL
           // table: it has no collapsed form, so all four of its columns stay at every
@@ -859,14 +867,19 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
     await browser(["wait", "[data-ms-screen] .ms-container [data-ms-screen], [data-ms-breadcrumb], main"]);
   }, 60_000);
 
-  test("a screen inside a screen does not pay the frame's gutter twice", async () => {
-    // `ProjectDetail` embeds the Issues screen (PR 597 F3).
-    const screen = await visit("project/proj-a/issues", "project-detail");
-    const nested = screen.nested as { padding: string; maxWidth: string } | null;
-    expect(nested).not.toBeNull();
-    expect(nested!.padding).toBe("0px 0px 0px 0px");
-    expect(nested!.maxWidth).toBe("none");
-
+  test("the milestones destination renders its timeline and board inside its panel", async () => {
+    const measured = await visit("milestones", "milestones");
+    expect(measured.cards).toBe(1);
+    const board = await evalJson(
+      `JSON.stringify({
+        nested: document.querySelectorAll('[data-ms-screen] [data-ms-screen]').length,
+        timeline: document.querySelectorAll('[data-ms-milestone-timeline]').length,
+        rows: document.querySelectorAll('[data-ms-milestone]').length,
+      })`,
+    );
+    expect(Number(board.nested)).toBe(0);
+    expect(Number(board.timeline)).toBe(1);
+    expect(Number(board.rows)).toBeGreaterThan(0);
   }, 60_000);
 
   /**
@@ -913,7 +926,7 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
     // what this test is about; the Issues sequence is asserted by column key below.
     // see packages/ui/design-system/prototype.html, packages/ui/src/screens/Workflows.tsx
     const lists = [
-      ["issues", "issues", 7, true],
+      ["issues", "issues", 6, false],
       ["runtime/workflows", "workflows", 5, true],
       ["runtime/iterations", "iterations", 5, true],
     ] as const;
@@ -921,25 +934,26 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
       const measured = await visit(route, screen, true, `pane-720-${route}`);
       const band = measured.band as Record<string, number | boolean | null>;
       expect(band.visibleCells).toBe(columns);
-      expect(band.tableFloorPx as number).toBeGreaterThan(band.contentWidth as number);
+      const contentWidth = band.contentWidth as number;
+      const floor = band.tableFloorPx as number;
+      expect(floor > contentWidth).toBe(scrolls);
       expect(band.tableScrollsSideways).toBe(scrolls);
       expect(band.scrollerOverflowX).toBe("auto");
-      const contentWidth = band.contentWidth as number;
       for (const width of band.cardWidths as number[]) expect(width).toBeLessThanOrEqual(contentWidth + 0.5);
     }
   }, 90_000);
 
   test("the issues column order is the prototype's sequence", async () => {
-    // `design-v1.html:1199-1207`: ID, Title, Project, Kind, Severity, Disposition,
-    // Last activity. The gate asserts the sequence, not just the count, because a
-    // reorder keeps the count and changes what the reader scans.
+    // see packages/ui/src/screens/Issues.tsx — `design-v1.html:1199-1207` without the
+    // retired project tier: ID, Title, Kind, Severity, Disposition, Last activity. The
+    // gate asserts the sequence, not just the count, because a reorder keeps the count
+    // and changes what the reader scans.
     await browser(["set", "viewport", "720", String(VIEWPORT.height)]);
     const measured = await visit("issues", "issues", true, "pane-720-issues-order");
     const band = measured.band as Record<string, unknown>;
     expect(band.columnKeys).toEqual([
       "id",
       "title",
-      "project",
       "kind",
       "severity",
       "disposition",
@@ -1037,7 +1051,6 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
     await captureIssue(
       context,
       {
-        projectId: "proj-a",
         title: "A flow member that cannot be read",
         severity: "high",
         kind: "bug",

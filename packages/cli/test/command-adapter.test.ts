@@ -474,7 +474,7 @@ describe("generated CLI adapter", () => {
     const { root, harness, invocation } = await cliHarness();
     try {
       const payload = {
-        projectId: "p", title: "t", kind: "not-a-kind", severity: "high", impact: "i", acceptance: "a",
+        title: "t", kind: "not-a-kind", severity: "high", impact: "i", acceptance: "a",
         sourceIdentity: "s", rootCauseKey: "r", acceptanceKey: "a", occurrenceKey: "o", sourceKind: "qc",
         location: "l", observedBehavior: "o", evidence: ["e"], discoveredAt: "2026-09-26T10:00:00Z",
       };
@@ -498,7 +498,7 @@ describe("generated CLI adapter", () => {
     const { root, harness, invocation } = await cliHarness();
     try {
       const payload = {
-        projectId: "p", title: "t", kind: "bug", severity: "high", impact: "i", acceptance: "a",
+        title: "t", kind: "bug", severity: "high", impact: "i", acceptance: "a",
         sourceIdentity: "unknown", rootCauseKey: "unknown", acceptanceKey: "?", occurrenceKey: "o", sourceKind: "qc",
         location: "l", observedBehavior: "o", evidence: ["e"], discoveredAt: "2026-09-26T10:00:00Z",
       };

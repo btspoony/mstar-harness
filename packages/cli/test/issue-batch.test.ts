@@ -26,7 +26,6 @@ async function makeHarness(): Promise<{ root: string; harness: string }> {
 }
 
 const capture = {
-  projectId: "proj-a",
   title: "Unscoped finding",
   kind: "bug",
   severity: "high",

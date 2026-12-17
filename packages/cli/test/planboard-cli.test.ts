@@ -37,7 +37,6 @@ const usageSchema = z.object({ status: z.string(), code: z.string(), exitCode: z
 
 function captureInput(rootCauseKey: string): CaptureInput {
   return {
-    projectId: "proj-a",
     title: "Planboard CLI fixture",
     kind: "bug",
     severity: "medium",

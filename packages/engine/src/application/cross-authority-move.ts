@@ -1748,8 +1748,8 @@ function assertAdmissionConfirmed(
   );
   if (differing.length > 0) {
     return refusal(
-      `confirms ${JSON.stringify(confirmation.counts)}, not the ${JSON.stringify(expected)} this move froze plus the ` +
-        `membership row admission appends (${differing.join(", ")})`,
+      `confirms ${JSON.stringify(confirmation.counts)}, not the ${JSON.stringify(expected)} this move froze ` +
+        `(${differing.join(", ")})`,
     );
   }
 }
@@ -2018,7 +2018,7 @@ export async function exchangeLocalToRemote(
     issueTransitions: frozenCounts.issueTransitions,
     provenance: frozenCounts.provenance,
     relations: frozenCounts.relations,
-    issueProjectMoves: frozenCounts.issueProjectMoves + 1,
+    issueProjectMoves: frozenCounts.issueProjectMoves,
   });
   if (source.phase === "published") return exchangeReceipt(source, "source", null);
   if (source.phase === "staged" || source.phase === "verified") {

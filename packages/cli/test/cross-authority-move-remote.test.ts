@@ -166,7 +166,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", FIXTURE_REF,
         "--to-authority", fixture.localRepoKey,
-        "--payload", JSON.stringify({ projectId: "_default", reason: "leave the provider project" }),
+        "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect", "2",
         "--expect-store", "1",
         "--actor", "project-manager",
@@ -184,7 +184,6 @@ describe("cross-authority move through two checkouts", () => {
         operationId: MOVE_OPERATION,
         issueRef: FIXTURE_REF,
         destinationAuthority: fixture.localRepoKey,
-        destinationProject: "_default",
       });
       const sourceLane = laneOf(fixture, source);
       const sourceGeneration = laneGeneration(sourceLane);
@@ -212,7 +211,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", FIXTURE_REF,
         "--to-authority", fixture.localRepoKey,
-        "--payload", JSON.stringify({ projectId: "_default", reason: "leave the provider project" }),
+        "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect-store", "0",
         "--actor", "project-manager",
         "--operation-id", MOVE_OPERATION,
@@ -228,7 +227,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", FIXTURE_REF,
         "--to-authority", fixture.localRepoKey,
-        "--payload", JSON.stringify({ projectId: "_default", reason: "leave the provider project" }),
+        "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect", "2",
         "--expect-store", "1",
         "--actor", "project-manager",
@@ -259,7 +258,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", FIXTURE_REF,
         "--to-authority", fixture.localRepoKey,
-        "--payload", JSON.stringify({ projectId: "_default", reason: "leave the provider project" }),
+        "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect", "2",
         "--expect-store", "1",
         "--actor", "project-manager",
@@ -277,7 +276,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", FIXTURE_REF,
         "--to-authority", fixture.localRepoKey,
-        "--payload", JSON.stringify({ projectId: "_default", reason: "leave the provider project" }),
+        "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect-store", "0",
         "--actor", "project-manager",
         "--operation-id", MOVE_OPERATION,
@@ -298,22 +297,19 @@ describe("cross-authority move through two checkouts", () => {
 
       const shown = destination.runJson(["issue", "show", "--id", String(admitted.data.destinationIssueId), "--harness", destination.harness]);
       expect(shown.exitCode).toBe(0);
-      expect(shown.data).toMatchObject({ issueRef: FIXTURE_REF, projectId: "_default" });
+      expect(shown.data).toMatchObject({ issueRef: FIXTURE_REF });
+      expect(shown.data).not.toHaveProperty("projectMoves");
       expect((shown.data.occurrences as unknown[]).length).toBe(2);
       expect((shown.data.provenance as unknown[]).length).toBe(1);
       const provenance = (shown.data.provenance as Array<Record<string, unknown>>)[0]!;
       expect(JSON.parse(String(provenance.legacyJson)) as Record<string, unknown>).toMatchObject({ legacyId: "legacy-1" });
       expect(provenance.legacyProject).toBe("legacy-project");
-      expect((shown.data.projectMoves as Array<Record<string, unknown>>).at(-1)).toMatchObject({
-        fromProject: REMOTE_PROJECT.localProjectId,
-        toProject: "_default",
-      });
 
       const published = source.runJson([
         "issue", "move",
         "--id", FIXTURE_REF,
         "--to-authority", fixture.localRepoKey,
-        "--payload", JSON.stringify({ projectId: "_default", reason: "leave the provider project" }),
+        "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect", "2",
         "--expect-store", "1",
         "--actor", "project-manager",
@@ -321,7 +317,7 @@ describe("cross-authority move through two checkouts", () => {
         "--input", admissionPath,
       ]);
       expect(published.result.stderr).toBe("");
-      expect(published.exitCode).toBe(0);
+      expect(published.exitCode, published.result.stdout).toBe(0);
       expect(published.data).toMatchObject({ phase: "published", side: "source" });
 
       const terminalPath = source.outPath("terminal-request");
@@ -329,7 +325,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", FIXTURE_REF,
         "--to-authority", fixture.localRepoKey,
-        "--payload", JSON.stringify({ projectId: "_default", reason: "leave the provider project" }),
+        "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect", "2",
         "--expect-store", "1",
         "--actor", "project-manager",
@@ -357,7 +353,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", FIXTURE_REF,
         "--to-authority", fixture.localRepoKey,
-        "--payload", JSON.stringify({ projectId: "_default", reason: "leave the provider project" }),
+        "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect", "2",
         "--expect-store", "1",
         "--actor", "project-manager",
@@ -371,7 +367,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", FIXTURE_REF,
         "--to-authority", fixture.localRepoKey,
-        "--payload", JSON.stringify({ projectId: "_default", reason: "leave the provider project" }),
+        "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect-store", "0",
         "--actor", "project-manager",
         "--operation-id", MOVE_OPERATION,
@@ -392,7 +388,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", FIXTURE_REF,
         "--to-authority", fixture.localRepoKey,
-        "--payload", JSON.stringify({ projectId: "_default", reason: "leave the provider project" }),
+        "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect-store", "0",
         "--actor", "project-manager",
         "--operation-id", MOVE_OPERATION,
@@ -428,7 +424,6 @@ describe("cross-authority move through two checkouts", () => {
       const seeded = source.runJson([
         "issue", "add",
         "--payload", JSON.stringify({
-          projectId: "_default",
           title: "Local finding that leaves",
           kind: "bug",
           severity: "high",
@@ -460,7 +455,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", localId,
         "--to-authority", remoteKey,
-        "--payload", JSON.stringify({ projectId: REMOTE_PROJECT.localProjectId, reason: "cross to the provider" }),
+        "--payload", JSON.stringify({ reason: "cross to the provider" }),
         "--expect", "1",
         "--expect-store", storeRevision,
         "--actor", "project-manager",
@@ -475,7 +470,6 @@ describe("cross-authority move through two checkouts", () => {
         phase: "request",
         issueRef: localRef,
         destinationAuthority: remoteKey,
-        destinationProject: REMOTE_PROJECT.localProjectId,
       });
       const localLane = laneOf(fixture, source);
       const localGeneration = laneGeneration(localLane);
@@ -504,7 +498,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", localRef,
         "--to-authority", remoteKey,
-        "--payload", JSON.stringify({ projectId: REMOTE_PROJECT.localProjectId, reason: "cross to the provider" }),
+        "--payload", JSON.stringify({ reason: "cross to the provider" }),
         "--expect-store", "1",
         "--actor", "project-manager",
         "--operation-id", MOVE_OPERATION,
@@ -519,15 +513,13 @@ describe("cross-authority move through two checkouts", () => {
       expect(dispatch.exitCode).toBe(0);
       const permit = dispatch.data.permit as unknown as {
         frozenRequest: {
-          event: { change: { kind: string; issueRef: string; mstar: { fields: { revision: number }; projectMoves: Array<Record<string, unknown>> } } };
+          event: { change: { kind: string; issueRef: string; mstar: { fields: { revision: number }; projectMoves: unknown[] } } };
         };
       };
       expect(permit.frozenRequest.event.change.kind).toBe("issue-create");
       expect(permit.frozenRequest.event.change.issueRef).toBe(localRef);
       expect(permit.frozenRequest.event.change.mstar.fields.revision).toBe(2);
-      expect(permit.frozenRequest.event.change.mstar.projectMoves).toEqual([
-        expect.objectContaining({ fromProject: "_default", toProject: REMOTE_PROJECT.localProjectId, issueRevision: 2 }),
-      ]);
+      expect(permit.frozenRequest.event.change.mstar.projectMoves).toEqual([]);
       const receipt = fixture.send(permit as never);
       const recorded = destination.runJson([
         ...REMOTE, "outbox-receipt", "--harness", destination.harness,
@@ -541,7 +533,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", localRef,
         "--to-authority", remoteKey,
-        "--payload", JSON.stringify({ projectId: REMOTE_PROJECT.localProjectId, reason: "cross to the provider" }),
+        "--payload", JSON.stringify({ reason: "cross to the provider" }),
         "--expect-store", "1",
         "--actor", "project-manager",
         "--operation-id", MOVE_OPERATION,
@@ -563,7 +555,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", localId,
         "--to-authority", remoteKey,
-        "--payload", JSON.stringify({ projectId: REMOTE_PROJECT.localProjectId, reason: "cross to the provider" }),
+        "--payload", JSON.stringify({ reason: "cross to the provider" }),
         "--expect", "1",
         "--expect-store", storeRevision,
         "--actor", "project-manager",
@@ -571,7 +563,7 @@ describe("cross-authority move through two checkouts", () => {
         "--input", admissionPath,
       ]);
       expect(published.result.stderr).toBe("");
-      expect(published.exitCode).toBe(0);
+      expect(published.exitCode, published.result.stdout).toBe(0);
       expect(published.data).toMatchObject({ phase: "published", side: "source" });
 
       const terminalPath = source.outPath("terminal-request");
@@ -579,7 +571,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", localId,
         "--to-authority", remoteKey,
-        "--payload", JSON.stringify({ projectId: REMOTE_PROJECT.localProjectId, reason: "cross to the provider" }),
+        "--payload", JSON.stringify({ reason: "cross to the provider" }),
         "--expect", "1",
         "--expect-store", storeRevision,
         "--actor", "project-manager",
@@ -607,7 +599,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", FIXTURE_REF,
         "--to-authority", fixture.localRepoKey,
-        "--payload", JSON.stringify({ projectId: "_default", reason: "leave the provider project" }),
+        "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect", "2",
         "--expect-store", "1",
         "--actor", "project-manager",
@@ -652,7 +644,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", FIXTURE_REF,
         "--to-authority", fixture.localRepoKey,
-        "--payload", JSON.stringify({ projectId: "_default", reason: "leave the provider project" }),
+        "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect-store", "0",
         "--actor", "project-manager",
         "--operation-id", MOVE_OPERATION,
@@ -679,7 +671,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", FIXTURE_REF,
         "--to-authority", fixture.repoKey,
-        "--payload", JSON.stringify({ projectId: REMOTE_PROJECT.localProjectId, reason: "should refuse" }),
+        "--payload", JSON.stringify({ reason: "should refuse" }),
         "--expect", "2",
         "--expect-store", "1",
         "--actor", "project-manager",
@@ -701,7 +693,7 @@ describe("cross-authority move through two checkouts", () => {
       const moveArgs = [
         "issue", "move",
         "--to-authority", fixture.localRepoKey,
-        "--payload", JSON.stringify({ projectId: "_default", reason: "leave the provider project" }),
+        "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect", "2",
         "--expect-store", "1",
         "--actor", "project-manager",
@@ -715,7 +707,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", FIXTURE_REF,
         "--to-authority", fixture.localRepoKey,
-        "--payload", JSON.stringify({ projectId: "_default", reason: "leave the provider project" }),
+        "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect-store", "0",
         "--actor", "project-manager",
         "--operation-id", MOVE_OPERATION,
@@ -752,7 +744,6 @@ describe("cross-authority move through two checkouts", () => {
       const seeded = source.runJson([
         "issue", "add",
         "--payload", JSON.stringify({
-          projectId: "_default",
           title: "Local record facing a forged admission",
           kind: "bug",
           severity: "high",
@@ -779,7 +770,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", localId,
         "--to-authority", remoteKey,
-        "--payload", JSON.stringify({ projectId: REMOTE_PROJECT.localProjectId, reason: "cross to the provider" }),
+        "--payload", JSON.stringify({ reason: "cross to the provider" }),
         "--expect", "1",
         "--expect-store", storeRevision,
         "--actor", "project-manager",
@@ -811,7 +802,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", FIXTURE_REF,
         "--to-authority", fixture.localRepoKey,
-        "--payload", JSON.stringify({ projectId: "_default", reason: "leave the provider project" }),
+        "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect", "2",
         "--expect-store", "1",
         "--actor", "project-manager",
@@ -824,7 +815,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", "mstar:issue:ffffffff-ffff-4fff-8fff-ffffffffffff",
         "--to-authority", fixture.localRepoKey,
-        "--payload", JSON.stringify({ projectId: "_default", reason: "leave the provider project" }),
+        "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect", "2",
         "--expect-store", "1",
         "--actor", "project-manager",
@@ -849,7 +840,6 @@ describe("cross-authority move through two checkouts", () => {
         issueRef: FIXTURE_REF,
         sourceAuthority: "github.com/other/authority",
         destinationAuthority: fixture.localRepoKey,
-        destinationProject: "_default",
         actor: "project-manager",
         reason: "a foreign document",
         payloadJson: "{}",
@@ -864,7 +854,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", FIXTURE_REF,
         "--to-authority", fixture.localRepoKey,
-        "--payload", JSON.stringify({ projectId: "_default", reason: "carry my move" }),
+        "--payload", JSON.stringify({ reason: "carry my move" }),
         "--expect-store", "0",
         "--actor", "project-manager",
         "--operation-id", MOVE_OPERATION,
@@ -887,7 +877,6 @@ describe("cross-authority move through two checkouts", () => {
       const seeded = source.runJson([
         "issue", "add",
         "--payload", JSON.stringify({
-          projectId: "_default",
           title: "Local record facing a fabricated confirmation",
           kind: "bug",
           severity: "high",
@@ -913,7 +902,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", localId,
         "--to-authority", remoteKey,
-        "--payload", JSON.stringify({ projectId: REMOTE_PROJECT.localProjectId, reason: "cross to the provider" }),
+        "--payload", JSON.stringify({ reason: "cross to the provider" }),
         "--expect", "1",
         "--expect-store", storeRevision,
         "--actor", "project-manager",
@@ -949,7 +938,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", FIXTURE_REF,
         "--to-authority", fixture.localRepoKey,
-        "--payload", JSON.stringify({ projectId: "_default", reason: "leave the provider project" }),
+        "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--actor", "project-manager",
         "--operation-id", MOVE_OPERATION,
       ];
@@ -983,7 +972,6 @@ describe("cross-authority move through two checkouts", () => {
       const seeded = destination.runJson([
         "issue", "add",
         "--payload", JSON.stringify({
-          projectId: "_default",
           title: "Already admitted here",
           kind: "bug",
           severity: "low",
@@ -1013,7 +1001,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", FIXTURE_REF,
         "--to-authority", fixture.localRepoKey,
-        "--payload", JSON.stringify({ projectId: "_default", reason: "leave the provider project" }),
+        "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect", "2",
         "--expect-store", "1",
         "--actor", "project-manager",
@@ -1026,7 +1014,7 @@ describe("cross-authority move through two checkouts", () => {
         "issue", "move",
         "--id", FIXTURE_REF,
         "--to-authority", fixture.localRepoKey,
-        "--payload", JSON.stringify({ projectId: "_default", reason: "leave the provider project" }),
+        "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect-store", destinationStoreRevision,
         "--actor", "project-manager",
         "--operation-id", MOVE_OPERATION,
@@ -1055,7 +1043,7 @@ describe("cross-authority move through two checkouts", () => {
       fixture.publish(1);
       const source = remoteHost(fixture);
       const destination = localHost(fixture);
-      const payload = JSON.stringify({ projectId: "_default", reason: "leave the provider project" });
+      const payload = JSON.stringify({ reason: "leave the provider project" });
       const requestPath = source.outPath("request");
       expect(source.runJson([
         "issue", "move",
@@ -1145,7 +1133,7 @@ describe("cross-authority move through two checkouts", () => {
     try {
       fixture.publish(1);
       const source = remoteHost(fixture);
-      const payload = JSON.stringify({ projectId: "_default", reason: "leave the provider project" });
+      const payload = JSON.stringify({ reason: "leave the provider project" });
       const requestPath = source.outPath("request");
       expect(source.runJson([
         "issue", "move",
@@ -1212,7 +1200,7 @@ describe("cross-authority move through two checkouts", () => {
       fixture.publish(1);
       const source = remoteHost(fixture);
       const destination = localHost(fixture);
-      const payload = JSON.stringify({ projectId: "_default", reason: "leave the provider project" });
+      const payload = JSON.stringify({ reason: "leave the provider project" });
       const moveArgs = [
         "issue", "move",
         "--id", FIXTURE_REF,
@@ -1327,7 +1315,7 @@ describe("cross-authority move through two checkouts", () => {
       fixture.publish(1);
       const source = remoteHost(fixture);
       const destination = localHost(fixture);
-      const payload = JSON.stringify({ projectId: "_default", reason: "leave the provider project" });
+      const payload = JSON.stringify({ reason: "leave the provider project" });
 
       fixture.publish(2);
       expect(source.bind(fixture.verify()).exitCode).toBe(0);
@@ -1374,12 +1362,11 @@ describe("cross-authority move through two checkouts", () => {
       const destination = remoteHost(fixture, "remote-destination");
       const source = localHost(fixture, "local-source");
       const remoteKey = fixture.repoKey;
-      const payload = JSON.stringify({ projectId: REMOTE_PROJECT.localProjectId, reason: "cross to the provider" });
+      const payload = JSON.stringify({ reason: "cross to the provider" });
 
       const seeded = source.runJson([
         "issue", "add",
         "--payload", JSON.stringify({
-          projectId: "_default",
           title: "Local finding that leaves",
           kind: "bug",
           severity: "high",
@@ -1451,7 +1438,7 @@ describe("cross-authority move through two checkouts", () => {
       fixture.publish(1);
       const source = remoteHost(fixture);
       const destination = localHost(fixture);
-      const payload = JSON.stringify({ projectId: "_default", reason: "leave the provider project" });
+      const payload = JSON.stringify({ reason: "leave the provider project" });
       const moveArgs = [
         "issue", "move",
         "--id", FIXTURE_REF,
@@ -1524,7 +1511,7 @@ describe("cross-authority move through two checkouts", () => {
       fixture.publish(1);
       const source = remoteHost(fixture);
       const destination = localHost(fixture);
-      const payload = JSON.stringify({ projectId: "_default", reason: "leave the provider project" });
+      const payload = JSON.stringify({ reason: "leave the provider project" });
       const moveArgs = [
         "issue", "move",
         "--id", FIXTURE_REF,
@@ -1602,7 +1589,7 @@ describe("cross-authority move through two checkouts", () => {
       fixture.publish(1);
       const source = remoteHost(fixture);
       const destination = localHost(fixture);
-      const payload = JSON.stringify({ projectId: "_default", reason: "leave the provider project" });
+      const payload = JSON.stringify({ reason: "leave the provider project" });
       const moveArgs = [
         "issue", "move",
         "--id", FIXTURE_REF,

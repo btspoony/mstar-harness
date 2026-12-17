@@ -6,9 +6,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { appendOccurrence, captureIssue, closeIssue, discardMove, getIssue, linkIssue, listIssues, moveAcrossAuthorities, moveIssue, reopenIssue } from "@mstar-harness/engine/application/issue";
-import { collaborationLocationOfRepoKey, initializeStore, openCollaborationStore, resolveCollaborationLocation, withCollaborationWrite, type CaptureInput, type IssueDetail, type MoveRequest, type StoreContext } from "@mstar-harness/engine/kernel";
+import { REPOSITORY_BINDING_ID, collaborationLocationOfRepoKey, initializeStore, openCollaborationStore, resolveCollaborationLocation, withCollaborationWrite, type CaptureInput, type IssueDetail, type MoveRequest, type StoreContext } from "@mstar-harness/engine/kernel";
 import { ensureCollaborationAuthority, queryDashboard, queryOpenIssueRollup, withStoreRead } from "@mstar-harness/engine/application";
-import { registerProject as registerProjectIdentity } from "@mstar-harness/engine/collaboration";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-cross-authority-move-acceptance-"));
 const HOME = join(ROOT, "home");
@@ -41,14 +40,6 @@ function authorityOf(context: StoreContext): string {
   return resolveCollaborationLocation(context).repoKey;
 }
 
-async function registerProject(context: StoreContext, projectId: string): Promise<void> {
-  await registerProjectIdentity(
-    context,
-    { projectId, title: projectId, relativePath: `projects/${projectId}` },
-    { operationId: `register-${projectId}-${String(sequence)}` },
-  );
-}
-
 async function storeRevision(context: StoreContext): Promise<number> {
   const handle = await openCollaborationStore(context, "read");
   try {
@@ -71,11 +62,10 @@ function triple(title: string): Pick<CaptureInput, "sourceIdentity" | "rootCause
   return { sourceIdentity: `review/${title}`, rootCauseKey: `root-${title}`, acceptanceKey: `accept-${title}` };
 }
 
-async function seededRecord(context: StoreContext, projectId: string, title: string): Promise<string> {
+async function seededRecord(context: StoreContext, title: string): Promise<string> {
   const receipt = await captureIssue(
     context,
     {
-      projectId,
       title,
       kind: "bug",
       severity: "high",
@@ -109,7 +99,7 @@ async function seededRecord(context: StoreContext, projectId: string, title: str
     db.prepare(
       "insert into issue_sync_state(binding_id, direction, local_id, item_state, revision, updated_at) " +
         "values (?, 'push', ?, 'applied', 1, '2026-11-24T00:00:00.000Z')",
-    ).run(`linear:${projectId}`, receipt.issueId);
+    ).run(REPOSITORY_BINDING_ID, receipt.issueId);
   });
   return receipt.issueId;
 }
@@ -140,7 +130,6 @@ function recordImage(context: StoreContext, issueId: string): unknown {
       occurrences: one("select * from occurrences where issue_id = ? order by id"),
       transitions: one("select * from issue_transitions where issue_id = ? order by id"),
       provenance: one("select * from provenance where issue_id = ? order by id"),
-      projectMoves: one("select * from issue_project_moves where issue_id = ? order by id"),
       relations: one("select * from relations where from_issue = ? order by relation"),
       sync: one("select * from issue_sync_state where local_id = ? order by binding_id"),
     };
@@ -176,13 +165,12 @@ async function refusalOf(action: Promise<unknown>): Promise<{ code?: string; det
   throw new Error("expected a refusal, and the verb succeeded");
 }
 
-function stagedRequest(operationId: string, issueId: string, destination: StoreContext, project = "p-dest"): MoveRequest {
+function stagedRequest(operationId: string, issueId: string, destination: StoreContext): MoveRequest {
   return {
     operationId,
     actor: "project-manager",
     sourceIssueId: issueId,
     destinationAuthority: authorityOf(destination),
-    destinationProject: project,
     reason: "belongs to the other authority",
   };
 }
@@ -203,12 +191,9 @@ describe("criterion 7 — cross-authority move", () => {
   test("Stage → verify → switch, preserving `IssueRef` and history", async () => {
     const source = await checkout("preserve-source");
     const destination = await checkout("preserve-destination", false);
-    await registerProject(source, "p-source");
-    await registerProject(destination, "p-dest");
-
-    const moved = await seededRecord(source, "p-source", "moves-with-history");
+    const moved = await seededRecord(source, "moves-with-history");
     await withTransitions(source, moved, "moves-with-history");
-    const staysBehind = await seededRecord(source, "p-source", "stays-behind");
+    const staysBehind = await seededRecord(source, "stays-behind");
     await linkIssue(
       source,
       moved,
@@ -223,16 +208,16 @@ describe("criterion 7 — cross-authority move", () => {
     const receipt = await moveIssue(
       source,
       moved,
-      { projectId: "p-dest", reason: "belongs to the other authority", toAuthority: authorityOf(destination) },
+      { reason: "belongs to the other authority", toAuthority: authorityOf(destination) },
       { actor: "project-manager", operationId, expectedStoreRevision: await storeRevision(source) },
     );
-    expect(receipt).toMatchObject({ phase: "published", destinationProject: "p-dest" });
+    expect(receipt).toMatchObject({ phase: "published" });
     const landed = receipt.destinationIssueId;
     if (typeof landed !== "string") throw new Error("a published move names the destination record it admitted");
 
     expect(await issueRefOf(destination, landed)).toBe(sourceRef);
     expect(await historyCounts(destination, landed)).toEqual(countsBefore);
-    expect(await getIssue(destination, landed)).toMatchObject({ projectId: "p-dest", milestoneId: null, provider: "local" });
+    expect(await getIssue(destination, landed)).toMatchObject({ milestoneId: null, provider: "local" });
     const sourceLane = laneFile(source);
     try {
       expect(sourceLane.prepare("select count(*) as n from issues where id = ?").get(moved)).toEqual({ n: 0 });
@@ -253,7 +238,7 @@ describe("criterion 7 — cross-authority move", () => {
     const second = await moveIssue(
       source,
       staysBehind,
-      { projectId: "p-dest", reason: "follows its relation", toAuthority: authorityOf(destination) },
+      { reason: "follows its relation", toAuthority: authorityOf(destination) },
       { actor: "project-manager", operationId: secondId, expectedStoreRevision: await storeRevision(source) },
     );
     const relatedLanded = second.destinationIssueId;
@@ -266,9 +251,7 @@ describe("criterion 7 — cross-authority move", () => {
   test("Interrupt after staging, before switch", async () => {
     const source = await checkout("staged-source");
     const destination = await checkout("staged-destination", false);
-    await registerProject(source, "p-source");
-    await registerProject(destination, "p-dest");
-    const issueId = await seededRecord(source, "p-source", "stops-while-staged");
+    const issueId = await seededRecord(source, "stops-while-staged");
     const before = recordImage(source, issueId);
     const request = stagedRequest(`move-staged-${String(sequence)}`, issueId, destination);
 
@@ -306,7 +289,7 @@ describe("criterion 7 — cross-authority move", () => {
     const resumed = await moveIssue(
       source,
       issueId,
-      { projectId: "p-dest", reason: request.reason, toAuthority: request.destinationAuthority },
+      { reason: request.reason, toAuthority: request.destinationAuthority },
       { actor: "project-manager", operationId: resumedId, expectedStoreRevision: await storeRevision(source) },
     );
     expect(resumed).toMatchObject({ phase: "published" });
@@ -318,9 +301,7 @@ describe("criterion 7 — cross-authority move", () => {
   test("Interrupt after switch, before publication", async () => {
     const source = await checkout("switched-source");
     const destination = await checkout("switched-destination", false);
-    await registerProject(source, "p-source");
-    await registerProject(destination, "p-dest");
-    const issueId = await seededRecord(source, "p-source", "stops_after_switch");
+    const issueId = await seededRecord(source, "stops_after_switch");
     const request = stagedRequest(`move-switched-${String(sequence)}`, issueId, destination);
     await moveAcrossAuthorities(source, request, "switched");
 
@@ -360,7 +341,7 @@ describe("criterion 7 — cross-authority move", () => {
     const after = laneFileOf(request.destinationAuthority);
     try {
       expect(after.prepare("select count(*) as n from issues").get()).toEqual({ n: 1 });
-      expect(after.prepare("select count(*) as n from issue_project_moves").get()).toEqual({ n: 1 });
+      expect(after.prepare("select count(*) as n from issue_moves").get()).toEqual({ n: 1 });
     } finally {
       after.close();
     }
@@ -376,9 +357,7 @@ describe("criterion 7 — cross-authority move", () => {
   test("Failed verification", async () => {
     const source = await checkout("verify-source");
     const destination = await checkout("verify-destination", false);
-    await registerProject(source, "p-source");
-    await registerProject(destination, "p-dest");
-    const issueId = await seededRecord(source, "p-source", "fails_verification");
+    const issueId = await seededRecord(source, "fails_verification");
     const before = recordImage(source, issueId);
     const request = stagedRequest(`move-verify-${String(sequence)}`, issueId, destination);
     await moveAcrossAuthorities(source, request, "staged");
@@ -424,23 +403,20 @@ describe("criterion 7 — cross-authority move", () => {
   test("Writes stopped and in-flight reconciled", async () => {
     const source = await checkout("inflight-source");
     const destination = await checkout("inflight-destination", false);
-    await registerProject(source, "p-source");
-    await registerProject(destination, "p-dest");
 
-    const pendingIssue = await seededRecord(source, "p-source", "pending_mirror");
+    const pendingIssue = await seededRecord(source, "pending_mirror");
     const pendingKey = `move-pending-${String(sequence)}`;
     await withCollaborationWrite(source, ({ db }) => {
       db.prepare(
-        "insert into issue_sync_state(binding_id, direction, local_id, item_state, revision, updated_at) " +
-          "values (?, 'push', ?, 'pending', 1, '2026-11-24T00:00:00.000Z')",
-      ).run(`linear:pending-${String(sequence)}`, pendingIssue);
+        "update issue_sync_state set item_state = 'pending' where binding_id = ? and local_id = ?",
+      ).run(REPOSITORY_BINDING_ID, pendingIssue);
     });
     const before = recordImage(source, pendingIssue);
     const blocked = await refusalOf(
       moveIssue(
         source,
         pendingIssue,
-        { projectId: "p-dest", reason: "belongs to the other authority", toAuthority: authorityOf(destination) },
+        { reason: "belongs to the other authority", toAuthority: authorityOf(destination) },
         { actor: "project-manager", operationId: pendingKey, expectedStoreRevision: await storeRevision(source) },
       ),
     );
@@ -473,7 +449,7 @@ describe("criterion 7 — cross-authority move", () => {
     const settled = laneFile(source);
     try {
       expect(settled.prepare("select removed_sync_rows from issue_moves where operation_id = ? and role = 'source'").get(request.operationId)).toEqual({
-        removed_sync_rows: 2,
+        removed_sync_rows: 1,
       });
       expect(settled.prepare("select count(*) as n from issue_sync_state where local_id = ?").get(pendingIssue)).toEqual({ n: 0 });
     } finally {
@@ -484,10 +460,8 @@ describe("criterion 7 — cross-authority move", () => {
   test("Unresolved relation visible", async () => {
     const source = await checkout("unresolved-source");
     const destination = await checkout("unresolved-destination", false);
-    await registerProject(source, "p-source");
-    await registerProject(destination, "p-dest");
-    const holder = await seededRecord(source, "p-source", "edge_holder");
-    const leaving = await seededRecord(source, "p-source", "edge_leaves");
+    const holder = await seededRecord(source, "edge_holder");
+    const leaving = await seededRecord(source, "edge_leaves");
     await linkIssue(
       source,
       holder,
@@ -503,7 +477,7 @@ describe("criterion 7 — cross-authority move", () => {
     await moveIssue(
       source,
       leaving,
-      { projectId: "p-dest", reason: "belongs to the other authority", toAuthority: authorityOf(destination) },
+      { reason: "belongs to the other authority", toAuthority: authorityOf(destination) },
       { actor: "project-manager", operationId, expectedStoreRevision: await storeRevision(source) },
     );
 

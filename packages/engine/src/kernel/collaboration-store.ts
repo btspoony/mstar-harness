@@ -1663,15 +1663,13 @@ const COLLABORATION_V1_TABLES: readonly string[] = COLLABORATION_V6_TABLES.filte
 );
 
 /**
- * The collaboration tables a combined source holds, in dependency order
- * (parents before children). The cutover copies exactly these rows into the
- * staged target and the source fence drops exactly these tables in reverse
- * order. `projects` is the one target-only member: a combined store has no
- * project table, so its identity is converted once from the historical
- * `catalog_project_identity_legacy` rows or the catalog's project rows. The
- * lane-only names (`collaboration_meta`, `collaboration_operations`,
- * `cutover_publications`, `schema_version`) have no combined-store counterpart
- * and are created by the staged initializer.
+ * see packages/engine/src/domains/collaboration/collaboration-cutover.ts - The legacy collaboration tables a combined
+ * source holds, in dependency order (parents before children). The cutover projects these rows into the v12
+ * repository-scoped target and the source fence drops exactly these tables in reverse order. `projects` is the one
+ * source-identity member: a combined store has no project table, so its identity is read from the historical
+ * `catalog_project_identity_legacy` rows or the catalog's project rows and converted by the v12 transform. The
+ * lane-only names (`collaboration_meta`, `collaboration_operations`, `cutover_publications`, `schema_version`) have no
+ * combined-store counterpart and are created by the staged initializer.
  */
 export const COLLABORATION_CUTOVER_TABLES: readonly string[] = [
   "projects",
