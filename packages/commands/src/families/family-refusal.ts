@@ -16,43 +16,29 @@
  */
 
 import { classifyUnexpectedCommandError } from "@mstar-harness/engine/kernel";
-import { renderRecovery } from "../refusal-recovery.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 
 export type EngineErrorFacts = Readonly<{
   code: string | undefined;
   details: Record<string, unknown> | undefined;
-  recovery: string | undefined;
 }>;
 
 /**
- * The facts one thrown value carries. A typed engine error is an `Error` with a
- * string `code`, an optional record `details`, and its recovery text either as
- * a top-level string or under `details.recovery`.
+ * The facts one thrown value carries: a typed engine error's `code` and
+ * optional `details` record.
+ * see docs/specs/architecture/refusal-recovery.md
  */
-export function engineErrorFacts(error: unknown, options: { readonly registryFallback?: boolean } = {}): EngineErrorFacts {
+export function engineErrorFacts(error: unknown): EngineErrorFacts {
   const record: Record<string, unknown> | undefined =
     error !== null && typeof error === "object" ? (error as Record<string, unknown>) : undefined;
   const rawCode = record === undefined ? undefined : record.code;
   const rawDetails = record === undefined ? undefined : record.details;
-  const rawRecovery = record === undefined ? undefined : record.recovery;
   const code = typeof rawCode === "string" ? rawCode : undefined;
   const details =
     rawDetails !== null && typeof rawDetails === "object" && !Array.isArray(rawDetails)
       ? (rawDetails as Record<string, unknown>)
       : undefined;
-  // A covered code takes the registered step; `SHARED_RECOVERY` stays for the
-  // codes the registry does not own.
-  // see packages/commands/src/refusal-recovery.ts (renderRecovery)
-  const recovery =
-    typeof rawRecovery === "string"
-      ? rawRecovery
-      : typeof details?.recovery === "string"
-        ? details.recovery
-        : code === undefined || options.registryFallback === false
-          ? undefined
-          : renderRecovery(code, details);
-  return { code, details, recovery };
+  return { code, details };
 }
 
 /**

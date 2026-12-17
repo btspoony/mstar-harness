@@ -63,7 +63,6 @@ export function failure(id: string, error: unknown, context?: InvocationContext)
   if (error instanceof SddScriptError && error.exitCode === 2) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message, ...(details === undefined ? {} : { details }) });
   if (error instanceof SddScriptError) {
     // see packages/engine/src/domains/workflow/sdd.ts (ProgressLedgerReadError) - the operator can restore the named ledger, so the generic script-error branch must not flatten this refusal.
-    // reachability: manual — the runnable retry is mstar sdd exec with a variadic argv the help grammar cannot prove; packages/commands/test/process.test.ts pins the refusal code and the recovery that names progress.md.
     if ("code" in error && error.code === "resume.ledger-unreadable") return refusalEnvelope({
       command: id,
       status: "refused",
@@ -71,7 +70,7 @@ export function failure(id: string, error: unknown, context?: InvocationContext)
       exitCode: 1,
       message,
       ...(details === undefined ? {} : { details }),
-      recovery: "Restore read access to the progress.md named in the message (it exists but cannot be read), then rerun mstar sdd exec --context <absolute-json> -- <executable> [args...]; the saved checkpoint is preserved and no child was started.",
+      recovery: "Run mstar sdd exec --context <absolute-json> -- <executable> [args...] first. Restore read access to the progress.md named in the message (it exists but cannot be read); the saved checkpoint is preserved and no child was started.",
     });
     return { version: 1, command: id, status: "error", code: `${id}.refused`, exitCode: error.exitCode, message, ...(details === undefined ? {} : { details }) };
   }
@@ -85,13 +84,12 @@ export function failure(id: string, error: unknown, context?: InvocationContext)
   // so an uncoded cleanup throw is an unexpected fault here.
   // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
   if (code === undefined && context !== undefined) return unexpectedThrowFailure(id, error, context);
-      // reachability: manual — the standalone restart route names `mstar session origin`, whose leading verb token is the action word the candidate scan splits on, so the static argv reader cannot prove it; packages/cli/test/sdd-cli.test.ts executes the printed export line.
       return refusalEnvelope({ command: id, status: "refused", code: code ?? `${id}.refused`, exitCode: 1, message, ...(details === undefined ? {} : { details }) , recovery: code === "sdd.exec.run-origin-missing"
-        ? "No operation can add an origin to an already-running lead. Managed lead: restart it through mstar session run --workflow <id> <argv>, which publishes MSTAR_RUN_ORIGIN. Standalone lead: mstar session origin --shell prints exactly the one export line to run; run it in the launcher's environment and restart the standalone launcher, which begins a new run, and the old process's elapsed time cannot be carried over. Then rerun mstar sdd exec --context <absolute-json> -- <executable> [args...]."
+        ? "No operation can add an origin to an already-running lead. Managed lead: restart it through mstar session run --workflow <id> <argv>, which publishes MSTAR_RUN_ORIGIN. Standalone lead: mstar session origin --shell, which prints exactly the one export line to run; execute it in the launcher's environment and restart the standalone launcher, which begins a new run, and the old process's elapsed time cannot be carried over. Then rerun mstar sdd exec --context <absolute-json> -- <executable> [args...]."
           : code === "sdd.exec.run-origin-invalid"
-            ? "Replace MSTAR_RUN_ORIGIN in the launcher's environment with the JSON {runId, startedAt} the lead published (no operation can change a running lead's environment). If no valid value is recoverable: standalone lead, mstar session origin --shell prints exactly the one export line to run; run it in the launcher's environment and restart the standalone launcher, which begins a new run, and the old process's elapsed time is not preserved. Managed lead, unset MSTAR_RUN_ORIGIN and start the lead through mstar session run --workflow <id> <argv>. Then rerun mstar sdd exec --context <absolute-json> -- <executable> [args...]."
+            ? "Replace MSTAR_RUN_ORIGIN in the launcher's environment with the JSON {runId, startedAt} the lead published (no operation can change a running lead's environment). If no valid value is recoverable: standalone lead, mstar session origin --shell, which prints exactly the one export line to run; execute it in the launcher's environment and restart the standalone launcher, which begins a new run, and the old process's elapsed time is not preserved. Managed lead, unset MSTAR_RUN_ORIGIN and start the lead through mstar session run --workflow <id> <argv>. Then rerun mstar sdd exec --context <absolute-json> -- <executable> [args...]."
             : code === "sdd.exec.run-capacity-invalid"
-              ? "Replace MSTAR_RUN_CAPACITY in the launcher's environment with the JSON {limitId, remaining, unit, measurementSource} the host published, or unset it to run without a measured capacity (the run then reports capacity unsupported). Then rerun mstar sdd exec --context <absolute-json> -- <executable> [args]."
+              ? "Replace MSTAR_RUN_CAPACITY in the launcher's environment with the JSON {limitId, remaining, unit, measurementSource} the host published, or unset it to execute without a measured capacity (the command then reports capacity unsupported). Then rerun mstar sdd exec --context <absolute-json> -- <executable> [args]."
               : id === "sdd.exec"
         ? "Verify the admitted executable, feature-worktree context, working directory, and child environment. Run mstar sdd exec <command> <args...>."
         : code === "prreview.setup.probe-signaled"
@@ -797,7 +795,7 @@ function protectiveReleaseCommand(workflowId: string, planId: string | undefined
   const at = shellQuote(checkout);
   const workflow = shellQuote(workflowId);
   return planId === undefined
-    ? `read the row ids with mstar status validate (data.authority.workflows[].planTokens), then release that claim with mstar plan prepare --workflow ${workflow} --plan <plan-id> --unprotect-worktree-path ${at}${harnessArgument}`
+    ? `read the row ids with mstar status validate (data.authority.workflows[].plans[].id), then release that claim with mstar plan prepare --workflow ${workflow} --plan <plan-id> --unprotect-worktree-path ${at}${harnessArgument}`
     : `release that claim with mstar plan prepare --workflow ${workflow} --plan ${shellQuote(planId)} --unprotect-worktree-path ${at}${harnessArgument}`;
 }
 

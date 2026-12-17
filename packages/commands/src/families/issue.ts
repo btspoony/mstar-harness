@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { queryOpenIssueRollup, withStoreRead } from "@mstar-harness/engine/application";
 import { appendOccurrence, assertIssueWriteSeat, batchIssues, captureIssue, closeIssue, discardAcrossAuthorities, getIssue, moveAcrossByDocument, moveDocumentOf, showIssue, linkIssue, listIssues, moveIssue, reopenIssue, triageIssue } from "@mstar-harness/engine/application/issue";
 import type { ExchangeReceipt } from "@mstar-harness/engine/application/issue";
 import { moveHandoffDocumentSchema } from "@mstar-harness/engine/kernel";
@@ -71,6 +70,54 @@ const consumedFields: Record<IssueAction | "batch", readonly IssueInputField[]> 
 function ok<T>(id: string, data: T): CommandEnvelope<T> {
   return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data };
 }
+function schemaHintFor(id: string): string {
+  if (id === "issue.add") return "mstar schema --command issue.add";
+  if (id === "issue.list") return "mstar schema --command issue.list";
+  if (id === "issue.show") return "mstar schema --command issue.show";
+  if (id === "issue.occurrence") return "mstar schema --command issue.occurrence";
+  if (id === "issue.triage") return "mstar schema --command issue.triage";
+  if (id === "issue.close") return "mstar schema --command issue.close";
+  if (id === "issue.reopen") return "mstar schema --command issue.reopen";
+  if (id === "issue.move") return "mstar schema --command issue.move";
+  if (id === "issue.waive") return "mstar schema --command issue.waive";
+  if (id === "issue.duplicate") return "mstar schema --command issue.duplicate";
+  if (id === "issue.supersede") return "mstar schema --command issue.supersede";
+  if (id === "issue.link") return "mstar schema --command issue.link";
+  if (id === "issue.export") return "mstar schema --command issue.export";
+  if (id === "issue.batch") return "mstar schema --command issue.batch";
+  return "mstar schema --command issue.tech-debt";
+}
+
+function issueRecoveryFor(id: string, code: string, message: string, issueRecoveryIssueId: string): string {
+  return code === "remote.effect-pending"
+    ? "The write is durably pending in the remote outbox: inspect it with `mstar store collaboration remote outbox-show --harness <abs> --operation <id>`; nothing was applied yet."
+    : code === "issue.revision-conflict"
+    ? `Run \`mstar issue show --id ${issueRecoveryIssueId}\` against the same harness selection if one was supplied, then rerun the original command with \`--expect <current-revision>\` added or replacing the stale value, keeping \`--operation-id\`, \`--actor\`, and the original payload unchanged.`
+    : id === "issue.move" && code === "issue.scope-refused"
+      ? "Use the staged cross-authority move route: run `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor project-manager --payload <json>`."
+      : id === "issue.move" && code === "issue.invalid-payload" && message.startsWith("expect is required for a move")
+        ? "Read the issue revision with `mstar issue show --id <id>`, then retry `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor project-manager --payload <json>`."
+        : id === "issue.move" && code === "collaboration.not-initialized"
+          ? "Initialize the destination authority first: run `mstar store init --harness <abs>` (with `mstar harness init` first when no harness root exists), then retry `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor project-manager --payload <json>`."
+          : id !== "issue.reopen"
+            ? code === "issue.scope-refused"
+              ? "As an authorized actor, retry the same command after acquiring the required scope. Read its contract with " + schemaHintFor(id) + "."
+              : code === "issue.invalid-payload" && message.startsWith("invalid payload:")
+                ? "Correct the payload field(s) named in this refusal, then retry the same command. Read its schema with " + schemaHintFor(id) + "."
+                : code === "issue.invalid-payload" && message.includes("not valid JSON")
+                  ? "Ensure the payload parses as a JSON object, then retry the same command. Read its schema with " + schemaHintFor(id) + "."
+                  : "Correct the issue input, then read the command contract with " + schemaHintFor(id) + "."
+            : code === "store.operation-conflict"
+              ? "Replay the original request that reserved this operation id unchanged to receive its recorded receipt, or run this operation with a fresh `--operation-id`."
+              : code === "issue.invalid-disposition"
+                ? `Run \`mstar issue show --id ${issueRecoveryIssueId}\`; only a terminal issue can reopen, and open issues stay open.`
+                : code === "issue.scope-refused"
+                  ? `Retry \`mstar issue reopen --id ${issueRecoveryIssueId}\` with \`--actor project-manager\`; \`--operation-id\` is optional and a fresh replay id is generated when omitted.`
+                  : code === "issue.invalid-payload"
+                    ? `Retry \`mstar issue reopen --id ${issueRecoveryIssueId}\` with a non-empty \`payload.reason\`.`
+                    : `Run \`mstar issue show --id ${issueRecoveryIssueId}\` to verify the issue before retrying reopen.`;
+}
+
 function refused(id: string, error: unknown, input?: IssueInput, context?: InvocationContext): CommandEnvelope<never> {
   const message = error instanceof Error ? error.message : String(error);
   const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : `${id}.internal-error`;
@@ -80,31 +127,10 @@ function refused(id: string, error: unknown, input?: IssueInput, context?: Invoc
   const paths = error !== null && typeof error === "object" && "paths" in error && Array.isArray(error.paths)
     ? error.paths as string[]
     : [];
-  const { details: engineDetails, recovery: engineRecovery } = engineErrorFacts(error);
+  const { details: engineDetails } = engineErrorFacts(error);
   const issueId = input?.id?.trim() || "<id>";
-  const schemaHint = `mstar schema --command ${id}`;
   const hasPaths = paths.length > 0;
-  const recovery = engineRecovery ?? (
-    code === "issue.revision-conflict"
-      ? `Run \`mstar issue show --id ${issueId}\` against the same harness selection if one was supplied, then rerun the original command with \`--expect <current-revision>\` added or replacing the stale value, keeping \`--operation-id\`, \`--actor\`, and the original payload unchanged.`
-      : id !== "issue.reopen"
-        ? code === "issue.scope-refused"
-          ? "As an authorized actor, retry the same command after acquiring the required scope. Read its contract with " + schemaHint + "."
-          : code === "issue.invalid-payload" && message.startsWith("invalid payload:")
-            ? "Correct the payload field(s) named in this refusal, then retry the same command. Read its schema with " + schemaHint + "."
-            : code === "issue.invalid-payload" && message.includes("not valid JSON")
-              ? "Ensure the payload parses as a JSON object, then retry the same command. Read its schema with " + schemaHint + "."
-              : "Correct the issue input, then read the command contract with " + schemaHint + "."
-        : code === "store.operation-conflict"
-          ? `Replay the original request that reserved this operation id unchanged to receive its recorded receipt, or run this operation with a fresh \`--operation-id\`.`
-          : code === "issue.invalid-disposition"
-            ? `Run \`mstar issue show --id ${issueId}\`; only ${TERMINAL_DISPOSITIONS.join("|")} issues can reopen, and open issues stay open.`
-            : code === "issue.scope-refused"
-              ? `Retry \`mstar issue reopen --id ${issueId}\` with \`--actor project-manager\`; \`--operation-id\` is optional and a fresh replay id is generated when omitted.`
-              : code === "issue.invalid-payload"
-                ? `Retry \`mstar issue reopen --id ${issueId}\` with a non-empty \`payload.reason\`.`
-                : `Run \`mstar issue show --id ${issueId}\` to verify the issue before retrying reopen.`
-  );
+  const recovery = issueRecoveryFor(id, code, message, issueId);
   // Engine-authored details (e.g. `causes`) are never replaced by the family's
   // own diagnostic paths: whichever facts the thrown error carries are all
   // reported, so a structured capture failure keeps both its per-cause facts
@@ -620,6 +646,7 @@ export function getIssueCommandDefinitions(): readonly CommandDefinition[] {
         const parsed = techDebtInput.safeParse(input);
         if (!parsed.success) return refused("issue.tech-debt", parsed.error, input as IssueInput, context);
         try {
+          const { queryOpenIssueRollup, withStoreRead } = await import("@mstar-harness/engine/application");
           const harnessDir = storeContext(parsed.data, context).harnessDir;
           const envelope = await withStoreRead({ harnessDir }, queryOpenIssueRollup());
           return ok("issue.tech-debt", {
@@ -637,7 +664,7 @@ export function getIssueCommandDefinitions(): readonly CommandDefinition[] {
             exitCode: 1,
             message: error instanceof Error ? error.message : String(error),
             details: facts.details ?? {},
-            recovery: facts.recovery ?? "Correct the reported issue-store problem, then run mstar issue tech-debt.",
+            recovery: "Correct the reported issue-store problem, then run mstar issue tech-debt.",
           });
         }
       },

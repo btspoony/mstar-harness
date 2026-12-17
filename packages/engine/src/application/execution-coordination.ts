@@ -847,7 +847,7 @@ function readPrepareInputs(call: ExecutionPlanRequest<PrepareOperation>): Prepar
     throw invalidPlanInput("Invalid prepare workingBranch: a non-empty branch name is required; recovery: mstar plan prepare.");
   }
   if (config.acceptanceGate !== undefined && config.acceptanceGate !== "pm-acceptance") {
-    throw invalidPlanInput("The mandatory acceptance gate is retired. Retry mstar plan prepare --workflow <workflow-id> --plan <plan-id> --acceptance-gate pm-acceptance.");
+    throw invalidPlanInput("The mandatory acceptance gate is retired. Retry mstar plan prepare --workflow <workflow-id> --plan <plan-id>.");
   }
   if (config.findingsCleanup !== undefined && !["zero-residual", "allow-residual"].includes(config.findingsCleanup)) {
     throw invalidPlanInput("Invalid prepare findingsCleanup: choose zero-residual or allow-residual; recovery: mstar plan prepare.");
@@ -2449,7 +2449,7 @@ async function captureCompletionWitnesses(
         "coordination.scope-mismatch",
         // see docs/specs/architecture/store-authority.md - Literal by contract (Rule #341 class 4): a message advertising a command cannot interpolate values.
         "The plan's recorded working branch must match the workflow's registered delivery source. This refusal's details name the two values as expected and actual. " +
-        "Correct the registered anchor with mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>, or re-record the row scope with mstar plan prepare. Inspect the plan with mstar plan status.",
+        "Correct the registered anchor with mstar workflow config --workflow <workflow-id> --branch-work <branch> --reason <text>, or re-record the row scope with mstar plan prepare. Inspect the plan with mstar plan status.",
         { plan_id: read.planId, expected: anchors.sourceBranch, actual: scope.workingBranch },
       );
     }
@@ -2525,7 +2525,7 @@ function completeInTransaction(
         "coordination.scope-mismatch",
         // see docs/specs/architecture/store-authority.md - Literal by contract (Rule #341 class 4): a message advertising a command cannot interpolate values.
         "The plan's recorded working branch must match the workflow's registered delivery source. This refusal's details name the two values as expected and actual. " +
-        "Correct the registered anchor with mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>, or re-record the row scope with mstar plan prepare. Inspect the plan with mstar plan status.",
+        "Correct the registered anchor with mstar workflow config --workflow <workflow-id> --branch-work <branch> --reason <text>, or re-record the row scope with mstar plan prepare. Inspect the plan with mstar plan status.",
         { plan_id: planId, expected: anchors.sourceBranch, actual: scope!.workingBranch },
       );
     }

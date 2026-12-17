@@ -80,7 +80,7 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
     : `${id}.internal-error`;
   // This family owns the precise per-cause text below, so the shared registry see docs/specs/architecture/agent-navigation.md
   // must not pre-empt it with the aggregate step's sentence.
-  const facts = engineErrorFacts(error, { registryFallback: false });
+  const facts = engineErrorFacts(error);
   const authorityAbsent = code === "collaboration.not-initialized" && (id === "store.backup" || id === "store.collaboration.restore");
   const routingDetails = {
     ...(facts.details ?? {}),
@@ -109,7 +109,7 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
       code,
       exitCode: 1,
       message,
-      recovery: facts.recovery ?? (code === "linear.rebind-refused"
+      recovery: (code === "linear.rebind-refused"
         ? "This repository already mirrors a different Linear project. Inspect the recorded binding with mstar store collaboration show --harness <abs>; bind the intended remote project in a repository configured for it instead. Nothing was changed."
         : code === "linear.revision-conflict"
           ? "The store moved since the revision you observed. Read it with mstar store collaboration show --harness <abs>, pass the current collaboration revision as --expect-store, and retry with a fresh --operation."
@@ -124,7 +124,11 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
                   : id === "store.init" && code === "remote.unavailable"
         ? "Store init never creates a remote cache: access to the canonical origin and the protected selector ref is the prerequisite, and the checkout is inspected with mstar harness paths. Then check mstar store collaboration remote status --harness <abs>, have the Host Agent verify the selected scope, complete the reviewed bind with mstar store collaboration remote bind --harness <abs> --input <file|->, and retry mstar store init --harness <abs>."
         : id === "store.init" && code === "collaboration.stale-binding"
-        ? "Store init never creates or adopts an authority this checkout is not bound to: inspect the checkout with mstar harness paths and correct its origin or .mstarc mode. A remote checkout whose selector moved or whose binding is stale re-establishes its cache with mstar store collaboration remote bind --harness <abs> --input <file|->, then retries mstar store init --harness <abs>. A local or mirror checkout that holds no finalized binding for its own published authority adopts it with mstar store collaboration adopt --harness <abs> --expect-store <store-id>; a checkout that now resolves to another repository starts a new checkout instead."
+        ? (message.includes("Re-publish the reviewed")
+          ? "Re-publish the reviewed collaboration authority ref at the canonical origin, then rerun mstar store init --harness <abs>; this checkout keeps the observation it recorded, so a mode change alone does not clear the fence."
+          : message.includes("Declare 'mode=")
+            ? "Declare the published selector mode in [collaboration] in .mstarc (for example mode=mirror or mode=local) to follow the selector, then rerun mstar store init --harness <abs>; never override it with a local-mode bind."
+            : "Store init never creates or adopts an authority this checkout is not bound to: inspect the checkout with mstar harness paths and correct its origin or .mstarc mode. A remote checkout whose selector moved or whose binding is stale re-establishes its cache with mstar store collaboration remote bind --harness <abs> --input <file|->, then retries mstar store init --harness <abs>. A local or mirror checkout that holds no finalized binding for its own published authority adopts it with mstar store collaboration adopt --harness <abs> --expect-store <store-id>; a checkout that now resolves to another repository starts a new checkout instead.")
         : code === "store.attestation-invalid"
         // The generated-attestation refusal: Bun is never an admissible attested
         // consumer, and the supported route is the installed Node CLI (or an
@@ -168,19 +172,25 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
           // see packages/engine/src/kernel/store-db.ts — the engine names the generation and whether the store still holds
           // collaboration rows; this fallback runs only without a recovery sidecar, so it prescribes the
           // disposable-execution route rather than an impossible upgrade.
-          ? "Preserve the store file. When the refusal says it still holds collaboration rows, publish them with the release that wrote the store and verify that handoff, then initialize a fresh execution store and recover work items from Git and collaboration; use a newer mstar release only when the refusal names this build as older than the store."
+          ? "Preserve the store file. When collaboration rows exist only in this file, publish them with the release that wrote the store and verify that handoff, then initialize a fresh execution store and recover work items from Git and collaboration; use a newer mstar release only when the refusal names this build as older than the store. Run mstar store init --harness <abs> for the fresh execution store."
           : id === "store.init" && (message.includes("legacy execution state exists at ") || message.includes("legacy issue data exists at "))
           ? "Run mstar store init --discard-legacy --harness <control-root> for execution-only history; a tree holding an iterations README first needs the reviewed legacy-input retirement steps this diagnostic lists, each targeting the selected control root, then the same discard. File-era residual registers are not read or moved here: use the supported pre-upgrade bridge described in docs/migration-6.0.md before upgrading."
           : code === "store.already-exists"
             ? "Inspect the existing execution authority with mstar status validate; do not initialize an existing store and do not migrate it."
             : code === "store.created-handle-failed"
-              ? "The named store is created, active and retained. Once the named condition clears, inspect it with mstar status validate; initialization is create-only."
+              ? (message.includes("STAGED")
+                ? "Retry the same discard with `mstar store init --discard-legacy --harness <control-root>`; it resumes the staged store and its recorded retirement."
+                : "The named store is created, active and retained. Once the named condition clears, inspect it with mstar status validate; initialization is create-only.")
               : code === "store.publication-barrier-failed"
-                ? "The named store is published and retained, but this call could not synchronize its directory entry. Resolve the named platform/filesystem condition; the store stays published, and initialization is create-only."
+                ? (message.includes("STAGED")
+                  ? "Retry the same discard with `mstar store init --discard-legacy --harness <control-root>`; it resumes the staged store and its recorded retirement."
+                  : "The named store is published and retained, but this call could not synchronize its directory entry. Resolve the named platform/filesystem condition; the store stays published, and initialization is create-only.")
               : code === "store.publication-failed"
                 ? "No store was created at the named path. Resolve the named filesystem condition (permissions, space or hard-link support), then run mstar store init --harness <control-root>. Select a hard-link-capable filesystem before the attempt."
-                : id === "store.init"
-                  ? "Choose an empty harness root and run mstar store init."
+                : id === "store.init" && code === "store.upgrade-state-changed" && facts.details?.reason === "discard-legacy-not-applicable"
+                  ? "The execution store is missing and the collaboration lane is ACTIVE; when no file-era inputs remain, initialize the fresh execution store with mstar store init --harness <abs>; otherwise repair the state the diagnostic names and rerun mstar store init --discard-legacy --harness <abs>."
+                  : id === "store.init"
+                    ? "Choose an empty harness root and run mstar store init."
                     : id === "store.upgrade"
                       ? "Correct the collaboration-lane state named by the upgrade diagnostic, then run mstar store upgrade --operator <name>."
                       : id === "store.migrate"

@@ -28,8 +28,8 @@ function context(input: Input, invocation: InvocationContext): StoreContext { co
 function envelope(id: string, data: unknown): CommandEnvelope { return { version:1, command:id, status:"ok", code:`${id}.ok`, exitCode:0, data }; }
 export function failure(id: string, error: unknown): CommandEnvelope<never> {
   const message = error instanceof Error ? error.message : String(error);
-  const { code, details, recovery } = engineErrorFacts(error);
-  const invalidInputRecovery = "Pass --effort-sessions <n>, a count of standard sessions of at least 1, or --clear-effort-sessions to mark the milestone unestimated.";
+  const { code, details } = engineErrorFacts(error);
+  const invalidInputRecovery = "Pass --effort-sessions <n>, a count of standard sessions of at least 1, or --clear-effort-sessions to mark the milestone unestimated. Run mstar milestone update --id milestone-id --effort-sessions <n> --expect-store 0 --operation retry-id.";
   const fallbackRecovery = id === "milestone.add"
     ? "Set a unique milestone name and repository ordinal. Run mstar milestone add --name milestone-name --ordinal 1 --expect-store 0 --operation retry-id."
     : id === "milestone.update"
@@ -45,8 +45,10 @@ export function failure(id: string, error: unknown): CommandEnvelope<never> {
       ...classifyUnexpectedCommandError({ command: id, error }),
     };
   }
-  const engineRecovery = code === "milestone.invalid-input" && recovery === undefined ? invalidInputRecovery : recovery;
-  return refusalEnvelope({ command: id, status: "refused", code: code ?? `${id}.internal-error`, exitCode: 1, message, details: { operation: id, ...details }, recovery: engineRecovery ?? fallbackRecovery });
+  const recovery = code === "remote.effect-pending"
+    ? "The write is durably pending in the remote outbox: inspect it with `mstar store collaboration remote outbox-show --harness <abs> --operation <id>`; nothing was applied yet."
+    : code === "milestone.invalid-input" ? invalidInputRecovery : fallbackRecovery;
+  return refusalEnvelope({ command: id, status: "refused", code: code ?? `${id}.internal-error`, exitCode: 1, message, details: { operation: id, ...details }, recovery });
 }
 function boundedMilestoneRead(read: ReadEnvelope<{ milestones: readonly unknown[]; issues: readonly { id: string }[]; unassignedIssues: number }>): Record<string, unknown> {
   const seen = new Set<string>();

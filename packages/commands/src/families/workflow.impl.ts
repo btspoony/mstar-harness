@@ -463,7 +463,6 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
   const holders = details !== undefined && Array.isArray(details.active_holder_sessions)
     ? details.active_holder_sessions.filter((value): value is string => typeof value === "string")
     : [];
-  const holderList = holders.map((sessionId) => JSON.stringify(sessionId)).join(", ");
   const posixReadFailure = /^E[A-Z0-9]+$/.test(code);
   const proofIncomplete = adoptionRefusal === "active-session-proof-incomplete";
   // The promotion-gap disposition is named here so the recovery chain stays a
@@ -475,15 +474,10 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
     : [];
   const promotionBlockIsRepairable = code === "workflow.discard-promotion-missing" && details !== undefined
     && promotionGapDisposition(promotionMissingFacts) === "delivery-block";
-  const statusValidateCommand = "mstar status validate";
   const recovery = proofIncomplete
-    ? `Omit --attestation and the engine GENERATES the settlement document from the addressed holder rows itself, naming the listed ACTIVE ` +
-      `coordinator session(s) ${holderList}, and records it with the adoption — that is the supported default. Alternatively, add each listed ` +
-      `session to the supplied document's stoppedSessions with state "stopped" or "reloaded" and retry. The refusal details include the full ` +
-      `attestationContract schema and constraints; rows outside the addressed workflow are never settled.`
+    ? `Omit --attestation and the engine GENERATES the settlement document from the addressed holder rows itself, naming the listed ACTIVE coordinator session(s) in details.active_holder_sessions, and records it with the adoption — that is the supported default. Alternatively, add each listed session to the supplied document's stoppedSessions with state "stopped" or "reloaded" and retry. The refusal details include the full attestationContract schema and constraints; rows outside the addressed workflow are never settled.`
     : adoptionRefusal === "self-settlement"
-        ? "Run the adoption from a distinct operator identity — an acquired session id other than the ACTIVE holder row this " +
-          "adoption settles; the settlement must come from an observer other than the identity being settled."
+        ? "Run the adoption from a distinct operator identity — an acquired session id other than the ACTIVE holder row this adoption settles; the settlement must come from an observer other than the identity being settled."
         : code.startsWith("workflow.discard-")
           ? code === "workflow.discard-not-terminal"
             ? details?.registry_present === true && (details?.status === "completed" || details?.status === "failed" || details?.status === "stopped")
@@ -497,13 +491,13 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
                 : "No mutating repair exists for a terminal lifecycle's row, delivery-kind or registration gap: its rows are history and are never reopened or completed after the fact. Preserve the execution store as evidence and escalate to the operator or PM; the discard stays refused."
               : code === "workflow.discard-composite-open"
                 ? "Abandon each listed prepared composite operation through `mstar store composite-abandon --operation <id> --operator <name> --reason <text>`, then retry the discard."
-                : "No execution header remains under that id: an identical retry of a committed discard replays its recorded receipt, and a different operation id has nothing to remove. Confirm the id with `" + statusValidateCommand + "` against the harness named in details.harness when present."
+                : "No execution header remains under that id: an identical retry of a committed discard replays its recorded receipt, and a different operation id has nothing to remove. Confirm the id with `mstar status validate` against the harness named in details.harness when present."
           : code === "workflow.evidence-terminal-refused"
             ? details?.cause === "not-terminal"
               ? "This header is still running or still registered: omit --reason to record delivery evidence through the ordinary ACTIVE coordinator route, or close the lifecycle first."
               : details?.cause === "already-recorded"
                 ? !Array.isArray(details.promotionGaps)
-                  ? "The refusal published no promotion-gap facts, so a terminal repair cannot be proven admissible and no write is advertised. Re-read `" + statusValidateCommand + "`, preserve the execution store as evidence, and escalate to the operator or PM if no admissible repair appears."
+                  ? "The refusal published no promotion-gap facts, so a terminal repair cannot be proven admissible and no write is advertised. Re-read `mstar status validate`, preserve the execution store as evidence, and escalate to the operator or PM if no admissible repair appears."
                   : terminalRepairStep(details) === "escalate"
                     ? "The recorded evidence cannot be repaired into a promotion: non-delivery facts (a row status, completion record or registration anchor) still block it, and a terminal header never rewrites them. Preserve the execution store as evidence and escalate to the operator or PM; the repair and the discard stay refused."
                     : terminalRepairStep(details) === "discard"
@@ -516,14 +510,14 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
           ? "Use the title in the selected plan document's H1, or correct that document before registering."
           : code === "execution.header-revision-conflict"
             ? id === "workflow.evidence"
-              ? "Re-read `" + statusValidateCommand + "` for the current header revision and retry the same `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>`, or omit --expect so the engine derives the locked revision."
-              : "Run `" + statusValidateCommand + "` and retry with its current header revision, or omit --expect to derive the current revision inside the guarded transaction."
+              ? "Re-read `mstar status validate` for the current header revision and retry the same `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>`, or omit --expect so the engine derives the locked revision."
+              : "Run `mstar status validate` and retry with its current header revision, or omit --expect to derive the current revision inside the guarded transaction."
             : code === "execution.adoption-refused" && message.includes("has no header to adopt")
               ? "The missing header cannot be adopted; create/register a new workflow through `mstar plan run --plan-file <absolute-plan.md>` with a plan document it can read."
               : code === "execution.adoption-refused" && message.includes("already registered")
                 ? "Run `mstar workflow close --workflow <id> --reason <text>` through the existing registered-workflow close path under the ACTIVE coordinator holder's binding."
                 : code === "execution.adoption-refused" && message.includes("already has a terminal-adoption record")
-                  ? "Read `" + statusValidateCommand + "`; the existing terminal-adoption record is already the close receipt, so no further adoption is needed."
+                  ? "Read `mstar status validate`; the existing terminal-adoption record is already the close receipt, so no further adoption is needed."
                   : (id === "workflow.resume" || id === "workflow.resume") &&
                       (code === `${id}.attestation-unreadable` ||
                         code === `${id}.attestation-malformed` || posixReadFailure)
@@ -536,11 +530,11 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
                         ? call.terminalEvidence
                           ? "Correct the absolute JSON path supplied with --file, then retry the same terminal repair: `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>` (positive header revision CAS)."
                           : "Correct the absolute JSON path supplied with --file, then retry mstar workflow evidence --workflow <id> --file <absolute-json>."
-                        : "Correct the absolute JSON path supplied with --file, then retry mstar workflow config --workflow <id> --file <absolute-json>.")
+                        : "Correct the absolute delivery configuration input, then retry mstar workflow config --workflow <id> --branch-base <branch> --reason <text>.")
                       : code === "store.attestation-invalid" || code === "store.activation-blocked"
                         ? "The engine refused this supplied attestation. Omit --attestation to use the document the verb generates from its own recorded facts, or correct the file: `mstar schema --command workflow.resume` publishes the structural contract and semantic rules; the engine validator remains authoritative. Do not invent operator, consumer-readiness, or stop facts."
                         : code.startsWith("execution.adoption")
-                          ? "Preserve the header and resolve the stated cause; re-read `" + statusValidateCommand + "` before retrying."
+                          ? "Preserve the header and resolve the stated cause; re-read `mstar status validate` before retrying."
                           : id === "worktree.register.checkout"
                             ? "Record a LINKED checkout of this repository that no other owner holds — never the control checkout, this workflow's delivery checkout, a plan row's own checkout or another workflow's active claim. Create one with `git worktree add --detach <fresh-path> <commit>` and retry `mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>`; to free a path an existing record holds, release that record through the same verb with `--status released` first."
                             : undefined;
@@ -565,8 +559,8 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
   const supportedRecovery = recovery ?? (code === "workflow.reopen-completed"
     ? "A completed lifecycle is never reopened and this route has no override: keep its recorded history and register a new lifecycle for further work (mstar plan run --plan-file <absolute-plan.md>)."
     : code === "workflow.reopen-not-terminal"
-      ? "Read `" + statusValidateCommand + "`: only a failed or stopped lifecycle is reopened, and a running or paused one is already active."
-      : statusValidateCommand + " against the harness named in details.harness when present.");
+      ? "Read `mstar status validate`: only a failed or stopped lifecycle is reopened, and a running or paused one is already active."
+      : "Run mstar status validate against the harness named in details.harness when present.");
   // The completed-lifecycle case is the one refusal whose continuation needs the
   // closed header's own registration facts, so they are read once here and the
   // continuation receives them instead of re-deriving them.
@@ -951,7 +945,7 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
           operationId,
           operation,
         });
-        // The engine exposes the anchor and compass repairs as separate
+        // see packages/engine/src/application/execution-workflow.ts — The engine exposes the anchor and compass repairs as separate
         // operations; one command carrying both applies anchors then compass
         // under one reason and deterministic suffixed operation ids, so a retry
         // replays the committed half before applying the other.

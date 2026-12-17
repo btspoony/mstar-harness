@@ -59,17 +59,17 @@ function ok<T>(id: string, data: T): CommandEnvelope<T> {
   return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data };
 }
 
-/** Preserve one engine error's code, details and recovery verbatim. */
 function engineRefusal(id: string, error: unknown): CommandEnvelope<never> {
-  const { code, details, recovery } = engineErrorFacts(error);
-  // Preserve the engine's authored recovery; otherwise give a supported operation-level correction.
-  const supportedRecovery = recovery ?? "Correct the reported input or state, then retry the same operation with current values.";
+  const { code, details } = engineErrorFacts(error);
   const message = error instanceof Error ? error.message : String(error);
+  const recovery = id === APPEND_ID
+    ? "Correct the reported input or state, then retry mstar workflow note --workflow <workflow-id> --id <note-id> --text <text>."
+    : "Correct the reported input or state, then retry mstar workflow status --workflow <workflow-id>.";
   return refusalEnvelope({
     command: id, status: "refused", code: code ?? `${id}.refused`, exitCode: 1,
     message,
     details: details ?? {},
-    recovery: supportedRecovery,
+    recovery,
   });
 }
 

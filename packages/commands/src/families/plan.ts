@@ -867,7 +867,7 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
           exitCode: 1,
           message: error instanceof Error ? error.message : String(error),
           details: facts.details ?? {},
-          recovery: facts.recovery ?? "Correct the reported findings-cleanup problem, then rerun mstar plan findings-cleanup <plan-id>.",
+          recovery: "Correct the reported findings-cleanup problem, then rerun mstar plan findings-cleanup <plan-id>.",
         });
       }
     },

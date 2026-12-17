@@ -20,10 +20,10 @@ function ok<T>(id: string, data: T): CommandEnvelope<T> {
   return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data };
 }
 function engineRefusal(id: string, error: unknown, harness?: string): CommandEnvelope<never> {
-  const { code, details, recovery } = engineErrorFacts(error);
+  const { code, details } = engineErrorFacts(error);
   const message = error instanceof Error ? error.message : String(error);
   const fallbackRecovery = id === "session.run"
-    ? "Correct the reported executable or working directory, then rerun mstar session run."
+    ? "Correct the reported executable or working directory, then rerun mstar session run --workflow <workflow-id> -- <argv>."
     : "Correct the workflow or recovery inputs, then rerun mstar workflow resume --workflow <workflow-id> --prior-session <stopped-session> --reason <text> --operation <id> --session-id <new-session-id>.";
   // A recovery refused because a DIFFERENT session holds the workflow continues at
   // that holder's own audited recovery; this call never reaches it.
@@ -47,7 +47,7 @@ function engineRefusal(id: string, error: unknown, harness?: string): CommandEnv
   return refusalEnvelope({
     command: id, status: "refused", code: code ?? `${id}.refused`, exitCode: 1, message,
     details: details ?? {},
-    recovery: gate + (recovery ?? fallbackRecovery),
+    recovery: gate + fallbackRecovery,
     ...(recoverTarget === undefined ? {} : {
       next: [["mstar", "workflow", "resume", "--workflow", recoverTarget.workflowId, "--prior-session", recoverTarget.holder,
         "--reason", "<text>", "--operation", "<id>",

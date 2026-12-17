@@ -972,7 +972,7 @@ describe("process command family", () => {
       JSON.stringify({ ...PUBLISHED_CAPACITY, unit: "minutes" }),
       "{ not json",
     ];
-    const recovery = "Replace MSTAR_RUN_CAPACITY in the launcher's environment with the JSON {limitId, remaining, unit, measurementSource} the host published, or unset it to run without a measured capacity (the run then reports capacity unsupported). Then rerun mstar sdd exec --context <absolute-json> -- <executable> [args].";
+    const recovery = "Replace MSTAR_RUN_CAPACITY in the launcher's environment with the JSON {limitId, remaining, unit, measurementSource} the host published, or unset it to execute without a measured capacity (the command then reports capacity unsupported). Then rerun mstar sdd exec --context <absolute-json> -- <executable> [args].";
     const restoreOrigin = inheritLeadOrigin();
     try {
       for (const [index, value] of invalidValues.entries()) {

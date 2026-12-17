@@ -179,7 +179,7 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
             // inside the subtree, and a per-key allow-list is what let one
             // through three times before.
             const redacted = redactSessionIds({
-              // Tokens are transport-internal: the authority register keeps its
+              // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — Tokens are transport-internal: the authority register keeps its
               // workflow summaries and plan rows but never workflowToken or planTokens.
               authority: {
                 ...read.data,
@@ -188,7 +188,7 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
                       workflows: read.data.workflows.map(({ workflowToken: _workflowToken, planTokens: _planTokens, ...entry }) => entry),
                     }
                   : {}),
-                // Terminal headers are identity rows only: their CAS token, plan
+                // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — Terminal headers are identity rows only: their CAS token, plan
                 // rows, reason and adoption attribution stay in the store read.
                 ...("terminalUnregistered" in read.data ? { terminalUnregistered: (read.data.terminalUnregistered ?? []).map(({ id, status, revision }) => ({ id, status, revision })) } : {}),
                 ...("terminalAdoptions" in read.data ? { terminalAdoptions: (read.data.terminalAdoptions ?? []).map(({ id, status, revision }) => ({ id, status, revision })) } : {}),
@@ -217,15 +217,14 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
             }, "Correct the store or runtime problem named in the self-check recovery, then run mstar status validate.");
           }
         } catch (error) {
-          const { code, details, recovery } = engineErrorFacts(error);
-          const failureMessage = recovery === undefined ? messageOf(error) : `${messageOf(error)}\nRecovery: ${recovery}`;
-          const fallbackRecovery = recovery ?? "Correct the reported store or runtime condition, then run mstar status validate again.";
+          const { code, details } = engineErrorFacts(error);
+          const fallbackRecovery = "Correct the reported store or runtime condition, then run mstar status validate.";
           return refusalEnvelope({
             command: "status.validate",
             status: "refused",
             code: code ?? "status.validation-failed",
             exitCode: 1,
-            message: failureMessage,
+            message: messageOf(error),
             details: details ?? {},
             recovery: fallbackRecovery,
           });

@@ -73,7 +73,7 @@ async function withLayoutRefusal(commandId: string, run: () => Promise<CommandEn
         code: "harness.layout-key-retired",
         exitCode: 1,
         message: error.message,
-        recovery: "Remove project_dir from .mstarc and declare local notes with notes_dir (default .mstar/notes/). File-era residual registers use the supported pre-upgrade bridge described in docs/migration-6.0.md before upgrading.",
+        recovery: "Remove project_dir from .mstarc and declare local notes with notes_dir (default .mstar/notes/). File-era residual registers use the supported pre-upgrade bridge described in docs/migration-6.0.md before upgrading. Then run mstar harness paths.",
       });
     }
     throw error;
@@ -153,7 +153,6 @@ function pluginRoot(explicit: string | undefined, workspace: string): string {
   return candidate;
 }
 
-/** OpenCode is V2-only: validate the V2 config and nested MCP shape without a generation probe or V1 fallback. */
 function diagnoseOpencodeTarget(root: string): { location: string; errors: string[]; notes: string[] } {
   const result = diagnoseOpencodeV2Host(root, []);
   return { location: result.location, errors: result.errors, notes: result.warnings };
