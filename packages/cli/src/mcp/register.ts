@@ -319,6 +319,7 @@ function unpinnedRootRefusal(
 }
 
 /**
+ * see docs/knowledge/architecture-patterns/host-neutral-mcp-authority.md
  * The textual facts of the caller-declared-identity refusal: cause, recovery
  * and diagnostics. Shared by the ONE input refusal below, which frames them
  * either alone (the identity problem is the only one) or aggregated with the

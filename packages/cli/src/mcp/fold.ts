@@ -119,7 +119,7 @@ export type FamilySelector = Readonly<{
 export type FoldedFamilyTool = Readonly<{
   family: string;
   toolName: string;
-  /** The member actions, in declaration order. A single-member family publishes no `action` field. */
+  /** The member actions, in declaration order. A single-member family publishes no `action` field; see docs/specs/architecture/object-first-command-surface.md. */
   actions: readonly string[];
   definitions: readonly CommandDefinition[];
   /**
@@ -142,7 +142,7 @@ export type FoldedFamilyTool = Readonly<{
    * one.
    */
   acceptedFields: ReadonlyMap<string, readonly string[]>;
-  /** The published JSON schema: the merged member fields, plus `action` for a multi-member family. */
+  /** The published JSON schema: the merged member fields, plus `action` for a multi-member family; see docs/specs/architecture/object-first-command-surface.md. */
   descriptorView: Readonly<Record<string, unknown>>;
   description: string;
 }>;

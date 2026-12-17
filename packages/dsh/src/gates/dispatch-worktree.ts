@@ -191,7 +191,7 @@ export async function worktreeL1Violations(
   if (planId === undefined || planId === '') return []
   const read = await activeSnapshotRows(harnessDir, hint, activeSource)
   if (read.rows === null || read.snapshot === null) return []
-  const row = read.rows.find((r) => r?.id === planId || r?.plan_id === planId)
+  const row = read.rows.find((r) => r?.id === planId)
   const metadata = asRecord(row?.metadata)
   const rowWorktreePath = typeof metadata?.worktree_path === 'string' ? metadata.worktree_path : undefined
   const rowWorkingBranch = typeof metadata?.working_branch === 'string' ? metadata.working_branch : undefined

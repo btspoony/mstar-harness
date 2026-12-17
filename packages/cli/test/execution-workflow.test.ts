@@ -845,7 +845,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
     expect(dataOf(corrected).replayed).toBe(false);
     expect((await storedHeader(fixture)).branch).toEqual({ base: "main", work: "fix/corrected", target: "main" });
 
-    // The retired --branch-source alias is refused as an unknown option.
+    // The retired --branch-source alias is refused as an unknown option; see packages/commands/src/families/workflow.ts.
     const aliased = runCli(
       workflowVerbArgs("config", fixture, bound, await workflowTokenOf(fixture), "anchors-alias", [
         "--branch-source",

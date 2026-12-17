@@ -442,6 +442,7 @@ describe("folded MCP command families", () => {
       // The pointer carries the real command example: `mstar_schema` refuses
       // a call without a selector, so an action-less example is a next step
       // that fails.
+      // see packages/cli/src/mcp/fold.ts
       expect(family.description).toContain('mstar_schema {"command":');
       // A multi-action family must spell the derivation, not only one example.
       if (family.actions.length > 1) {

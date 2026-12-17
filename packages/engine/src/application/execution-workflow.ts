@@ -290,7 +290,7 @@ function assertWorkflowOperationShape(operation: unknown): asserts operation is 
       return;
     }
     case "delivery-anchors": {
-      assertExactKeys(op, ["kind", "branch", "reason"], "a delivery-anchors operation");
+      assertExactKeys(op, ["kind", "branch", "reason", "compassPath"], "a delivery-anchors operation");
       if (!isPlainObject(op.branch)) {
         throw invalidWorkflowInput("Invalid delivery-anchors operation: a branch object naming the anchor(s) to record is required; recovery: mstar workflow config --workflow <workflow-id> --branch-base <branch> --reason <text>.");
       }
@@ -311,6 +311,9 @@ function assertWorkflowOperationShape(operation: unknown): asserts operation is 
       }
       if (target !== undefined && !isNonEmptyString(target)) {
         throw invalidWorkflowInput("Invalid delivery-anchors operation: branch.target must be a non-empty string; recovery: mstar workflow config --workflow <workflow-id> --branch-target <branch> --reason <text>.");
+      }
+      if (op.compassPath !== undefined && !isNonEmptyString(op.compassPath)) {
+        throw invalidWorkflowInput("Invalid delivery-anchors operation: compassPath, when present, must be a non-empty path inside the harness root or a harness-relative pointer; recovery: mstar workflow config --workflow <workflow-id> --compass <path> --reason <text>.");
       }
       if (!isNonEmptyString(op.reason)) {
         throw invalidWorkflowInput("Invalid delivery-anchors operation: a non-empty reason is required; recovery: mstar workflow config --workflow <workflow-id> --branch-base <branch> --reason <text>.");
@@ -454,7 +457,9 @@ function storedOperationValue(state: Record<string, unknown>, operation: Workflo
     case "delivery":
       return state.delivery;
     case "delivery-anchors":
-      return state.branch;
+      return operation.compassPath === undefined
+        ? state.branch
+        : { branch: state.branch, compass_ref: state.compass_ref };
     case "delivery-snapshot":
       return isPlainObject(state.delivery) ? state.delivery.accepted_floor : undefined;
     // see docs/specs/architecture/store-authority.md - the stored value is the record this canonical path already holds.
@@ -485,7 +490,9 @@ function requestedOperationValue(operation: WorkflowExecutionOperation): unknown
     case "delivery":
       return operation.delivery;
     case "delivery-anchors":
-      return operation.branch;
+      return operation.compassPath === undefined
+        ? operation.branch
+        : { branch: operation.branch, compassPath: operation.compassPath };
     case "delivery-snapshot":
       return { head_ref: operation.head_ref, head_sha: operation.head_sha };
     case "checkout":
@@ -1187,7 +1194,7 @@ async function readOperationCheckoutEvidence(
 async function readCompassRefEvidence(
   context: ExecutionContext,
   workflowId: string,
-  operation: Extract<WorkflowExecutionOperation, { kind: "compass-ref" }>,
+  compassPath: string,
 ): Promise<WorkflowEvidence> {
   const header = await readWorkflowHeaderBefore(context, workflowId);
   // see docs/specs/architecture/store-authority.md - An iteration owns the reviewed delivery compass; a plan workflow records no
@@ -1204,12 +1211,12 @@ async function readCompassRefEvidence(
   // see docs/specs/architecture/store-authority.md - The ONE registration normalizer decides containment, existence and the
   // stored form: a pointer this route accepts is exactly a pointer registration
   // would have accepted.
-  const relative = normalizeIterationCompassRef(operation.compassPath, harnessRoot, (detail) => invalidWorkflowInput(detail));
+  const relative = normalizeIterationCompassRef(compassPath, harnessRoot, (detail) => invalidWorkflowInput(detail));
   // see docs/specs/architecture/store-authority.md - Both accepted spellings resolve against the harness root — the base the
   // stored pointer is later read under — and the file itself is canonicalized
   // the same way the normalizer just did.
   const path = canonicalizeNearestExisting(
-    isAbsolute(operation.compassPath) ? operation.compassPath : join(harnessRoot, operation.compassPath),
+    isAbsolute(compassPath) ? compassPath : join(harnessRoot, compassPath),
   );
   const text = readFileSync(path, "utf8");
   if (text.trim() === "") {
@@ -1873,7 +1880,11 @@ async function readWorkflowEvidence(
     case "delivery-snapshot":
       return readDeliverySnapshotEvidence(context, workflowId, operation);
     case "compass-ref":
-      return readCompassRefEvidence(context, workflowId, operation);
+      return readCompassRefEvidence(context, workflowId, operation.compassPath);
+    case "delivery-anchors":
+      return operation.compassPath === undefined
+        ? {}
+        : readCompassRefEvidence(context, workflowId, operation.compassPath);
     case "plan-rows":
       return readPlanRowsEvidence(context, workflowId, operation);
     case "lifecycle":
@@ -1886,8 +1897,8 @@ async function readWorkflowEvidence(
       return readDeliveryCloseEvidence(context, workflowId, operation.delivery);
     default:
       // see docs/specs/architecture/store-authority.md - The other stored transitions (phase-less lifecycle, execution-policy,
-      // delivery, delivery-anchors) read no external evidence: their inputs are
-      // the store's own rows, which the transaction reads itself.
+      // delivery, standalone delivery-anchors) read no external evidence: their
+      // inputs are the store's own rows, which the transaction reads itself.
       return {};
   }
 }
@@ -2071,7 +2082,8 @@ function prerequisiteCause(
       ? "the lifecycle's registered compass and the Git probes its checkouts answer"
       : input.operation.kind === "checkout"
         ? "the Git identity of the checkout this operation records"
-        : input.operation.kind === "compass-ref"
+        : input.operation.kind === "compass-ref" ||
+            (input.operation.kind === "delivery-anchors" && input.operation.compassPath !== undefined)
           ? "the reviewed delivery compass document this repair names"
           : input.operation.kind === "plan-rows"
             ? "the registered delivery compass and the reviewed plan documents of the rows this reconciliation appends"
@@ -2302,7 +2314,9 @@ export async function mutateExecutionWorkflow(
   const workflowId = resolved.read.workflowId;
   const requestHash = workflowOperationRequestHash(context.caller, workflowId, operation);
   const closeDelta = operation.kind === "delivery" && isPlainObject(operation.delivery) && operation.delivery.delivery_close !== undefined;
-  const replayed = operation.kind === "compass-ref" || operation.kind === "plan-rows" || operation.kind === "delivery-snapshot" || closeDelta
+  const replayed = operation.kind === "compass-ref" ||
+    (operation.kind === "delivery-anchors" && operation.compassPath !== undefined) ||
+    operation.kind === "plan-rows" || operation.kind === "delivery-snapshot" || closeDelta
     ? await readWorkflowOperationReplayBeforeProof<ExecutionState>(context, resolved.read, {
         operationId: resolved.call.operationId,
         requestHash,
@@ -2976,6 +2990,9 @@ function applyWorkflowOperation(input: {
         ...(isNonEmptyString(operation.branch.work) ? { work: operation.branch.work } : {}),
         ...(isNonEmptyString(operation.branch.target) ? { target: operation.branch.target } : {}),
       };
+      if (operation.compassPath !== undefined) {
+        header.compass_ref = requireCompassRefEvidence(evidence).compassRef.relative;
+      }
       break;
     }
   }

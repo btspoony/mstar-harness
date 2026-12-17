@@ -86,7 +86,8 @@ const AUTHORITY_LINE =
 // ---------------------------------------------------------------------------
 
 /** The refusal codes that keep the authority-invariant stderr dialect even
- * when the shared gate found them on a landed (non-textual) document. */
+ * when the shared gate found them on a landed (non-textual) document.
+ * see docs/specs/architecture/store-authority.md */
 const AUTHORITY_DECISION_CODES = new Set([
   STORE_DIRECT_WRITE_CODE,
   EXECUTION_DIRECT_WRITE_CODE,
@@ -167,7 +168,8 @@ function blockDocumentWrite(
 }
 
 /** The document the caller's own path names, for the display header and the
- * host's oversized divergence. The shared gate owns the authority decision. */
+ * host's oversized divergence. The shared gate owns the authority decision.
+ * see docs/specs/architecture/store-authority.md */
 function gatedDocOf(targetPath: string): { harnessDir: string; kind: "status" | "snapshot" } | null {
   return harnessDocKindOfTarget(targetPath) ?? caseFoldedDocKind(targetPath);
 }
@@ -322,6 +324,7 @@ try {
     // Absolute from here on: the shared gate's authority predicate resolves
     // the path it is given, so a relative `cwd` in the envelope cannot leave a
     // textual check judging a relative path.
+    // see docs/knowledge/architecture-patterns/host-write-gate-store-authority-route.md
     const targetPath = resolve(isAbsolute(rawPath) ? rawPath : join(cwd, rawPath));
     const requestedDoc = gatedDocOf(targetPath);
     const rawContent = typeof tool.content === "string" ? tool.content : undefined;
@@ -339,14 +342,15 @@ try {
       // The document validator stays textual on this host: an alias whose own
       // path is not a coordination document keeps its non-canonical document
       // treatment. Authority refusals stay path-canonical and still veto.
+      // see docs/knowledge/architecture-patterns/host-write-gate-store-authority-route.md
       if (requestedDoc === null && !AUTHORITY_DECISION_CODES.has(decision.code)) continue;
       blockDecision(toolName, targetPath, requestedDoc?.harnessDir ?? dirname(targetPath), decision);
     }
 
-    // Host divergence (Amendment B): oversized writes violate on this host.
+    // Host divergence (Amendment B): oversized writes violate on this host; see docs/knowledge/architecture-patterns/host-write-gate-store-authority-route.md.
     if (requestedDoc === null) continue;
     if (!oversizedContent(content, targetPath)) continue;
-    if (!resolveRepoEnforcement(requestedDoc.harnessDir).hard) continue; // soft mode — silent pass (omp Gate-1 parity)
+    if (!resolveRepoEnforcement(requestedDoc.harnessDir).hard) continue; // soft mode — silent pass (omp Gate-1 parity); see docs/knowledge/architecture-patterns/host-write-gate-store-authority-route.md
     const violations = validateStatusWriteDoc(content, targetPath, requestedDoc.kind, { oversized: "violate" });
     if (violations.length === 0) continue;
     blockDocumentWrite(toolName, displayTarget(targetPath, requestedDoc.harnessDir), violations);

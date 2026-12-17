@@ -6703,6 +6703,104 @@ describe("execution-workflow: 4.1 the registered-compass repair", () => {
   });
 });
 
+/* see docs/specs/architecture/store-authority.md - §3 the combined delivery-anchor and compass repair
+ * ------------------------------------------------------------------------ */
+
+describe("execution-workflow: combined delivery-anchor and compass repair", () => {
+  function writeOwnCompass(fixture: Fixture): void {
+    writeCompass(fixture.compassPath, { status: "active", plans: [PLAN_ID], targetBranch: "main" });
+    const text = readFileSync(fixture.compassPath, "utf8").replace(`iteration_id: ${ITERATION_ID}`, `iteration_id: ${WORKFLOW_ID}`);
+    writeFileSync(fixture.compassPath, text);
+  }
+
+  test("one delivery-anchors operation commits both components in one header revision and replays idempotently", async () => {
+    const fixture = await workflowFixture("combined-anchors-compass", [], "iteration");
+    writeOwnCompass(fixture);
+    const [beforeRevision] = rows(fixture.context, `select revision from execution_workflows where workflow_id = '${WORKFLOW_ID}'`);
+    const [beforeOperations] = rows(fixture.context, "select count(*) as n from execution_operations");
+    const operation = {
+      kind: "delivery-anchors" as const,
+      branch: { target: "release" },
+      compassPath: COMPASS_REF,
+      reason: "repair the iteration target and record the reviewed compass",
+    };
+    const applied = await workflowMutation(fixture, "op-combined-anchors-compass", operation);
+    expect(applied.replayed).toBe(false);
+    expect(applied.recovery?.outcome).toBe("applied");
+    const state = applied.data.workflows[0]!.state as unknown as Record<string, unknown>;
+    expect(state.branch).toEqual({ base: "main", target: "release" });
+    expect(state.compass_ref).toBe(COMPASS_REF);
+    const [afterRevision] = rows(fixture.context, `select revision from execution_workflows where workflow_id = '${WORKFLOW_ID}'`);
+    expect(Number(afterRevision!.revision)).toBe(Number(beforeRevision!.revision) + 1);
+    const [afterOperations] = rows(fixture.context, "select count(*) as n from execution_operations");
+    expect(Number(afterOperations!.n)).toBe(Number(beforeOperations!.n) + 1);
+    const published = await workflowFootprint(fixture.context);
+    rmSync(fixture.compassPath);
+    const replay = await workflowMutation(fixture, "op-combined-anchors-compass", operation);
+    expect(replay.replayed).toBe(true);
+    expect(await workflowFootprint(fixture.context)).toEqual(published);
+    const conflict = await refusalOf(() =>
+      workflowMutation(fixture, "op-combined-anchors-compass", { ...operation, reason: "a different reason" }),
+    );
+    expect(conflict.code).toBe("execution.operation-conflict");
+  });
+
+  test("an invalid combined repair refuses with neither component committed", async () => {
+    const planFixture = await workflowFixture("combined-anchors-compass-plan");
+    const planBefore = await workflowFootprint(planFixture.context);
+    const planRefusal = await refusalOf(() =>
+      workflowMutation(planFixture, "op-combined-plan", {
+        kind: "delivery-anchors",
+        branch: { target: "release" },
+        compassPath: COMPASS_REF,
+        reason: "combined repair on a plan workflow",
+      }),
+    );
+    expect(planRefusal.code).toBe("coordination.invalid-transition");
+    expect(await workflowFootprint(planFixture.context)).toEqual(planBefore);
+    const planState = (await readExecutionState(planFixture.context)).data.workflows[0]!.state as unknown as Record<string, unknown>;
+    expect(planState.branch).toEqual({ base: "main", work: SOURCE_BRANCH, target: "main" });
+    expect(planState.compass_ref).toBe(COMPASS_REF);
+
+    const fixture = await workflowFixture("combined-anchors-compass-invalid", [], "iteration");
+    writeOwnCompass(fixture);
+    const before = await workflowFootprint(fixture.context);
+    const missing = await refusalOf(() =>
+      workflowMutation(fixture, "op-combined-missing", {
+        kind: "delivery-anchors",
+        branch: { target: "release" },
+        compassPath: "iterations/missing/delivery-compass.md",
+        reason: "repair",
+      }),
+    );
+    expect(missing.code).toBe("coordination.invalid-input");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+    const invalidShape = await refusalOf(() =>
+      workflowMutation(fixture, "op-combined-shape", {
+        kind: "delivery-anchors",
+        branch: { target: "release" },
+        compassPath: "   ",
+        reason: "repair",
+      } as never),
+    );
+    expect(invalidShape.code).toBe("coordination.invalid-input");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+    const typeRefusal = await refusalOf(() =>
+      workflowMutation(fixture, "op-combined-work", {
+        kind: "delivery-anchors",
+        branch: { work: "fix/wrong-type" },
+        compassPath: COMPASS_REF,
+        reason: "repair",
+      }),
+    );
+    expect(typeRefusal.code).toBe("coordination.invalid-transition");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+    const state = (await readExecutionState(fixture.context)).data.workflows[0]!.state as unknown as Record<string, unknown>;
+    expect(state.branch).toEqual({ base: "main", target: "main" });
+    expect(state.compass_ref).toBe(COMPASS_REF);
+  });
+});
+
 /* see docs/specs/architecture/store-authority.md - §3 the plan-rows reconciliation
  * ------------------------------------------------------------------------ */
 

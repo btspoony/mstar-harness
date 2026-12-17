@@ -152,6 +152,7 @@ export function getIterationCommandDefinitions(): readonly CommandDefinition[] {
         // The board belongs to the control harness. An unresolved root is
         // refused instead of reading `./planboard.md` — a file in whatever
         // directory the caller happened to run in is not this project's board.
+        // see docs/adr/implemented/architecture/2026-11-20-fixed-harness-root.md
         const harnessDir = resolveProcessHarnessDir(context.cwd, input.harness) ?? context.controlRoot;
         if (harnessDir === null || harnessDir === undefined) {
           return refusalEnvelope({

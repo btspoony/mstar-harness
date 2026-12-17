@@ -49,7 +49,7 @@ function taskDispatchEntries(input: unknown): DispatchEntry[] {
     }
     return entries;
   }
-// Flat form: the input itself is the entry (`input.task` single string).
+// Flat form: the input itself is the entry (`input.task` single string); see docs/adr/implemented/architecture/2026-12-06-capability-first-host-adapter.md.
   const flat = toEntry(record);
   return flat !== null && flat.task !== "" ? [flat] : [];
 }
@@ -89,7 +89,8 @@ function storeDirectWriteRefusal(rawPath: string): { block: true; reason: string
 /** The ACTIVE execution authority's effect on a coordination-document write.
  * An absent or non-active store is not an execution file route: these files
  * are not read as execution authority. The distinct inactive state only means
- * that this gate has no ACTIVE-authority veto to apply. */
+ * that this gate has no ACTIVE-authority veto to apply.
+ * see docs/specs/architecture/store-authority.md */
 type ExecutionWriteRoute =
   | { kind: "active" }
   | { kind: "unavailable"; code: string; message: string };
@@ -187,7 +188,7 @@ function validateDispatchEntry(
   // parse (the composition also owns the D16 refusal).
   // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
   const entries = assignmentFrontmatterEntries(text);
-// Read-only roles (scout/explore) skip the branch-form/default-branch gates.
+// Read-only roles (scout/explore) skip the branch-form/default-branch gates; see skills/mstar-dispatch-gates/SKILL.md.
   const writable = isReadOnlyAssignmentRole(parseAssignmentFieldsFromFrontmatter(entries).executeAs ?? "") ? false : undefined;
   const composed = composeDispatchGate(text, {
     writable,

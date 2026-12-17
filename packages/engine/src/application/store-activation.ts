@@ -2148,7 +2148,7 @@ export async function assertBackupDescribesStore(
 
 type RegisterSource = { project: string; absolutePath: string; relativePath: string };
 
-/** Legacy file-era register root for the reviewed pre-upgrade bridge. */
+/** Legacy file-era register root for the reviewed pre-upgrade bridge; see docs/migration-6.0.md. */
 function legacyRegisterRoot(context: StoreContext): string {
   return join(dirname(storeDbPath(context)), "projects");
 }

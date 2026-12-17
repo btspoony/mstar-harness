@@ -38,6 +38,7 @@
  * answer for the session's resolved harness root); the shared gate
  * re-classifies the path, while `directKind`/`resolvedHarnessDir` select the
  * dsh source-root-first authority order below.
+ * see docs/specs/architecture/store-authority.md
  */
 import {
   evaluateHostWriteGate,
@@ -89,6 +90,7 @@ export interface StoreAuthorityInput {
    * resolved harness root (the status gate's `harnessDocKindOfTarget` answer).
    * A non-null kind selects the source-root-first authority order: the session
    * root's verdict answers before any landed alias root.
+   * see docs/specs/architecture/store-authority.md
    */
   readonly directKind: 'status' | 'snapshot' | null
   /** The raw target path of the write/edit intent. */

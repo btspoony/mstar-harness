@@ -394,7 +394,7 @@ describe("MCP session identity", () => {
       createContextResolver(),
     );
     expect(refused).toMatchObject({ status: "refused", code: "mcp.caller-identity-unavailable" });
-    // The generic refusal names the CLI route without embedding a host-only tool.
+    // The generic refusal names the CLI route without embedding a host-only tool; see docs/knowledge/architecture-patterns/host-neutral-mcp-authority.md.
     const recovery = String(refused.details?.recovery ?? (refused as { recovery?: string }).recovery ?? "");
     expect(recovery).toContain("mstar plan progress");
     expect(recovery).not.toContain("dsh native tool");

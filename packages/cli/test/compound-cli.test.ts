@@ -6,6 +6,7 @@ import { runCli, withTempDir } from "./harness";
 import { cliEnvelope, violationCodes } from "./support/cli-assertions";
 import { KNOWLEDGE_GOOD } from "./support/cli-content-fixtures";
 
+// see docs/specs/architecture/document-corpus.md
 // ---------------------------------------------------------------------------
 // mstar lint --type compound
 // ---------------------------------------------------------------------------

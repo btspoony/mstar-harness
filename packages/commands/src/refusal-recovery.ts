@@ -261,6 +261,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   }),
   // The combined store carries no project identity, which only the release that
   // wrote it can stage; the reviewed cutover runs on that 5.x release line.
+  // see docs/migration-6.0.md
   "collab.cutover-required": () => ({
     action: { kind: "terminal", reason: "cutover-source-incomplete" },
     prose: "This combined store carries no project identity, which only the release that wrote it can stage: complete the reviewed collaboration cutover with that release on the 5.x release line described in docs/migration-6.0.md, then upgrade with mstar store upgrade --operator <name>. Nothing was written, and this build never upgrades an earlier combined source.",

@@ -1070,6 +1070,80 @@ type NavigationRow = {
   assert?: (envelope: CommandEnvelope<unknown>) => void;
 };
 
+describe("workflow.config combined anchor and compass repair", () => {
+  async function configState(harnessDir: string, workflow: string): Promise<{ revision: number; state: Record<string, unknown>; operations: number }> {
+    const store = await openStore({ harnessDir }, "write");
+    try {
+      const row = store.db.prepare("select revision, state_json from execution_workflows where workflow_id = ?").get(workflow) as { revision: number; state_json: string };
+      const [count] = store.db.prepare("select count(*) as total from execution_operations where workflow_id = ?").all(workflow) as Array<{ total: number }>;
+      return { revision: Number(row.revision), state: JSON.parse(row.state_json) as Record<string, unknown>, operations: Number(count!.total) };
+    } finally {
+      store.close();
+    }
+  }
+
+  test("a combined repair commits one operation and one header revision, and replays idempotently", async () => {
+    const world = await iterationWorld();
+    const repairedCompass = "iterations/iter-compass/repaired-compass.md";
+    mkdirSync(dirname(join(world.harness, repairedCompass)), { recursive: true });
+    writeFileSync(join(world.harness, repairedCompass),
+      "---\niteration_id: iter-compass\nstart_date: 2026-10-01\nstatus: active\niteration_base_branch: main\ntarget_branch: main\nplans: [plan-anchor]\n---\n\n## Plans\n\n| plan_id | Name | Status | Notes |\n|---|---|---|---|\n| " + PLAN + " | Anchor plan | Todo | |\n");
+    const before = await configState(world.harness, world.workflow);
+    const operation = "config-combined-1";
+    const input = {
+      workflow: world.workflow,
+      branchTarget: "release",
+      compass: repairedCompass,
+      reason: "the target and compass pointer were recorded on the wrong values",
+      operation,
+      harness: world.harness,
+    };
+    const applied = await executeCommand("workflow.config", input, world.ctx);
+    expect(applied).toMatchObject({ status: "ok", code: "workflow.config.ok", data: { operationId: operation, replayed: false } });
+    const after = await configState(world.harness, world.workflow);
+    expect(after.revision).toBe(before.revision + 1);
+    expect(after.operations).toBe(before.operations + 1);
+    expect(after.state.branch).toEqual({ base: "main", target: "release" });
+    expect(after.state.compass_ref).toBe(repairedCompass);
+
+    const replayed = await executeCommand("workflow.config", input, world.ctx);
+    expect(replayed).toMatchObject({ status: "ok", data: { operationId: operation, replayed: true } });
+    expect(await configState(world.harness, world.workflow)).toEqual(after);
+  });
+
+  test("an invalid combined repair leaves the registered target and revision untouched", async () => {
+    const world = await navigationWorld("workflow-config-invalid-");
+    const compassRef = "iterations/iter-compass/delivery-compass.md";
+    mkdirSync(dirname(join(world.harness, compassRef)), { recursive: true });
+    writeFileSync(join(world.harness, compassRef),
+      "---\niteration_id: iter-compass\nstart_date: 2026-10-01\nstatus: active\niteration_base_branch: main\ntarget_branch: main\nplans: [plan-anchor]\n---\n");
+    const before = await configState(world.harness, world.workflow);
+    expect(before.state.branch).toEqual({ base: "main", work: "feature/plan-anchor", target: "main" });
+
+    const planCompass = await executeCommand("workflow.config", {
+      workflow: world.workflow,
+      branchTarget: "release",
+      compass: compassRef,
+      reason: "a plan workflow carries no reviewed compass",
+      harness: world.harness,
+    }, world.ctx);
+    expect(planCompass).toMatchObject({ status: "refused", code: "coordination.invalid-transition" });
+    expect(await configState(world.harness, world.workflow)).toEqual(before);
+
+    const iteration = await iterationWorld();
+    const iterationBefore = await configState(iteration.harness, iteration.workflow);
+    const missingCompass = await executeCommand("workflow.config", {
+      workflow: iteration.workflow,
+      branchTarget: "release",
+      compass: "iterations/iter-compass/missing.md",
+      reason: "the compass pointer does not name a document",
+      harness: iteration.harness,
+    }, iteration.ctx);
+    expect(missingCompass).toMatchObject({ status: "refused", code: "coordination.invalid-input" });
+    expect(await configState(iteration.harness, iteration.workflow)).toEqual(iterationBefore);
+  });
+});
+
 describe("workflow navigation enumeration", () => {
   test("every workflow navigation branch carries a top-level next or a named no-argv reason", async () => {
     const world = await navigationWorld();

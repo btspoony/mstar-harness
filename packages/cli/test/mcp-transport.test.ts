@@ -269,6 +269,7 @@ generated_at: 2026-01-02
       // The description lists the member's unconditional required fields;
       // conditional accepted-value facts live in the command contract that
       // `mstar_schema` serves.
+      // see packages/cli/src/mcp/register.ts
       expect(tool.description).toContain("Input: stage, domain, seat");
 
       const ordinary = await client.callTool({

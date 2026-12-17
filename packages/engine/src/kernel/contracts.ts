@@ -2587,7 +2587,7 @@ export type WorkflowExecutionOperation =
   | { kind: "execution-policy"; policy: NonNullable<WorkflowSnapshot["execution_policy"]> }
   | { kind: "delivery-worktree"; path: string; reason?: string }
   | { kind: "delivery"; delivery: NonNullable<WorkflowSnapshot["delivery"]> }
-  | { kind: "delivery-anchors"; branch: { base?: string; work?: string; target?: string }; reason: string }
+  | { kind: "delivery-anchors"; branch: { base?: string; work?: string; target?: string }; reason: string; compassPath?: string }
   | { kind: "delivery-snapshot"; head_ref: string; head_sha: string; reason: string; accept_rewritten?: true }
   | {
       kind: "checkout";

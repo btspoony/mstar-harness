@@ -1,7 +1,7 @@
 /**
  * V2 OpenCode host-health contract:
  *   - `OPENCODE_V2_CONFIG_SCHEMA` pins the preserve-don't-invent `$schema`
- *     fallback (opencode tag v2.0.26 `packages/schema/src/config.ts` declares
+ *     fallback (opencode tag v2.0.26 `schema/src/config.ts` declares
  *     `$schema` optional with no published id);
  *   - `isMstarHarnessOpencodeV2Slot` matches string AND `{package}` object
  *     forms of the owned V2 plugin slot;
@@ -13,6 +13,7 @@
  *   - the doctor validates V2 OpenCode config and the nested MCP shape and
  *     accepts no retired generation flag.
  * All fixtures live in temp dirs — no real host binary is involved.
+ * see packages/commands/src/host-health/opencode-v2.ts
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";

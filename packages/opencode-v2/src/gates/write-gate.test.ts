@@ -325,6 +325,7 @@ describe("OpenCode V2 structured-write gate", () => {
 
     // A `$&` interpreted as a substitution token would leave the document
     // valid and pass; the rejection proves the literal reached the validator.
+    // see docs/knowledge/architecture-patterns/host-gate-post-state-validation.md
     await expect(
       run(event("edit", { path, oldString: "\"version\":2", newString: "$&", replaceAll: false })),
     ).rejects.toMatchObject({

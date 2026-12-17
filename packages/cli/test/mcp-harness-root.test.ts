@@ -201,12 +201,12 @@ function folded(id: string): { name: string; action: string } {
   };
 }
 
-/** A single-definition server publishes the command's fields directly, with no `action` selector. */
+/** A single-definition server publishes the command's fields directly, with no `action` selector; see packages/cli/src/mcp/register.ts. */
 function withAction(_id: string, args: Record<string, unknown> = {}): Record<string, unknown> {
   return args;
 }
 
-/** Add the folded `action` selector for a multi-member family tool. */
+/** Add the folded `action` selector for a multi-member family tool; see packages/cli/src/mcp/register.ts. */
 function withMultiAction(id: string, args: Record<string, unknown> = {}): Record<string, unknown> {
   return { action: folded(id).action, ...args };
 }
@@ -465,6 +465,7 @@ describe("MCP harness root", () => {
         // why: `sdd.workspace` resolves its root from `controlRoot`, which the
         // contract declares in `rootInputs`. The connection carries no root,
         // so it publishes that selector as required.
+        // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
         const { tools } = await client.listTools();
         const sdd = tools.find((entry) => entry.name === "mstar_sdd")!;
         expect(sdd.description).toContain("Input: planId, controlRoot");
@@ -1100,7 +1101,7 @@ const LAUNCH_CWD_DEFAULT: Readonly<Record<string, null | { readonly args: Record
   "schema": null,
 };
 
-  /** An Assignment both `roles.dispatch` and `review.seats` accept. */
+  /** An Assignment both `roles.dispatch` and `review.seats` accept; see docs/knowledge/architecture-patterns/assignment-file-carrier.md. */
 const LAUNCH_ASSIGNMENT = `---
 execute_as: fullstack-dev
 delegation: forbidden

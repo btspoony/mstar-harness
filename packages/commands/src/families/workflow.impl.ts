@@ -937,42 +937,28 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
         if (root === null) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "no control harness resolved; supply an absolute harness" });
         const identity = withLeafSeat((acquired ?? { source: context.host === undefined ? "local" : "host", sessionId: context.sessionId, workflowId: input.workflow, role: "coordinator" }), context);
         const executionContext = executionContextFor({ harnessDir: root }, identity);
-        const baseOperationId = input.operation ?? randomUUID();
-        const apply = (operation: WorkflowExecutionOperation, operationId: string) => mutateExecutionWorkflow(executionContext, {
+        const operation: WorkflowExecutionOperation = hasAnchors
+          ? {
+              kind: "delivery-anchors",
+              branch: {
+                ...(input.branchBase === undefined ? {} : { base: input.branchBase }),
+                ...(input.branchWork === undefined ? {} : { work: input.branchWork }),
+                ...(input.branchTarget === undefined ? {} : { target: input.branchTarget }),
+              },
+              ...(hasCompass ? { compassPath: input.compass! } : {}),
+              reason,
+            }
+          : { kind: "compass-ref", compassPath: input.compass!, reason };
+        // see packages/engine/src/application/execution-workflow.ts — One combined
+        // repair is a single delivery-anchors operation carrying the optional
+        // compassPath, so both components validate and commit in one transaction.
+        const applied = await mutateExecutionWorkflow(executionContext, {
           workflowId: input.workflow,
           ...(ref === undefined ? {} : { session: ref }),
           ...(input.expect === undefined ? {} : { expected: input.expect as never }),
-          operationId,
+          operationId: input.operation ?? randomUUID(),
           operation,
         });
-        // see packages/engine/src/application/execution-workflow.ts — The engine exposes the anchor and compass repairs as separate
-        // operations; one command carrying both applies anchors then compass
-        // under one reason and deterministic suffixed operation ids, so a retry
-        // replays the committed half before applying the other.
-        const applied = hasAnchors && hasCompass
-          ? await (async () => {
-              await apply({
-                kind: "delivery-anchors",
-                branch: {
-                  ...(input.branchBase === undefined ? {} : { base: input.branchBase }),
-                  ...(input.branchWork === undefined ? {} : { work: input.branchWork }),
-                  ...(input.branchTarget === undefined ? {} : { target: input.branchTarget }),
-                },
-                reason,
-              }, `${baseOperationId}:anchors`);
-              return await apply({ kind: "compass-ref", compassPath: input.compass!, reason }, `${baseOperationId}:compass`);
-            })()
-          : hasAnchors
-            ? await apply({
-                kind: "delivery-anchors",
-                branch: {
-                  ...(input.branchBase === undefined ? {} : { base: input.branchBase }),
-                  ...(input.branchWork === undefined ? {} : { work: input.branchWork }),
-                  ...(input.branchTarget === undefined ? {} : { target: input.branchTarget }),
-                },
-                reason,
-              }, baseOperationId)
-            : await apply({ kind: "compass-ref", compassPath: input.compass!, reason }, baseOperationId);
         // see docs/specs/architecture/store-authority.md — The ok envelope's advisory payload, in the shape `workflow register`
         // already uses: an advisory rides `data.warnings` and never fails the
         // operation. The engine decides it on the anchors THIS transaction

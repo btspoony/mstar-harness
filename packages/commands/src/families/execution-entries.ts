@@ -764,10 +764,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
                 } catch {
                   continue;
                 }
-                const row = snapshot.plans.find((candidate) => {
-                  const rowId = typeof candidate.id === "string" ? candidate.id : candidate.plan_id;
-                  return rowId === input.plan && candidate.status === "Done";
-                });
+                const row = snapshot.plans.find((candidate) => candidate.id === input.plan && candidate.status === "Done");
                 if (row === undefined) continue;
                 // Only an ADOPTED terminal header grants adopter authority; a
                 // close actor (even a recovery session) is not an adopter.

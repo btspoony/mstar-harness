@@ -24,7 +24,7 @@ const PLAN_STATUS_DONE = "Done";
  * Loose shape of a parsed workflow snapshot (`workflows/<id>/snapshot.json`).
  * All fields are `unknown` because documents come from JSON at runtime;
  * validators narrow them. `plans[]` rows are the legacy PlanRow shape
- * verbatim () — `findPlanRow` accepts `id` or `plan_id`.
+ * verbatim () — `findPlanRow` addresses the canonical `id` only.
  *
  * Deliberate decoupling: this is a loose LOCAL re-declaration,
  * NOT an import of `WorkflowSnapshot` from workflow.ts. The loose phase-gate
