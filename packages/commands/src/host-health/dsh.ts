@@ -112,9 +112,7 @@ export function readInstalledPluginVersion(profileDir: string, loaderName: strin
     }
     const trimmed = parsed.version.trim();
     if (FALLBACKS_VERSION_SHAPE_RE.test(trimmed)) return trimmed;
-  } catch {
-    // absent / unreadable
-  }
+  } catch {}
   return null;
 }
 

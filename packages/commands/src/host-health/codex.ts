@@ -68,9 +68,7 @@ export function legacyCodexMarketplaceNote(raw: string, legacyPath: string): str
     if (hasMstar) {
       return `Legacy personal marketplace entry found at ${legacyPath} — the ${PLUGIN_NAME} plugin now installs from the repo marketplace (${MARKETPLACE_GIT_SOURCE}). Remove the entry, then install: codex plugin add ${CODEX_PLUGIN_ID}`;
     }
-  } catch {
-    // Unparseable user config: leave it alone.
-  }
+  } catch {}
   return null;
 }
 

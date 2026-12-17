@@ -46,7 +46,7 @@ export function readCliManifestField(key: string): string | null {
     try {
       parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
     } catch {
-      continue; // unreadable or unparseable manifest — try the next candidate
+      continue;
     }
     if (parsed === null || typeof parsed !== "object") continue;
     const manifest = parsed as Record<string, unknown>; // parsed JSON; every read below is narrowed
