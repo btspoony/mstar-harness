@@ -370,7 +370,6 @@ const CUTOVER_TARGET_TABLES: readonly string[] = [
   "issue_counter",
 ];
 
-// Combined sources from the cross-authority move release carry to_ref; v1 sources omit it.
 const RELATION_SOURCE_COLUMNS = ["from_issue", "relation", "to_issue", "to_ref"] as const;
 
 function legacyRecords(
@@ -402,7 +401,6 @@ function readLegacySourceRows(db: StoreDb): Record<string, unknown[][]> {
     const present = new Set(
       (db.prepare(`pragma table_info(${table})`).all() as Array<{ name?: unknown }>).map((column) => column.name),
     );
-    // Older combined sources predate to_ref; read it as null so the projection stays shape-identical.
     const required = table === "relations" ? columns.filter((column) => column !== "to_ref") : columns;
     const missing = required.filter((column) => !present.has(column));
     if (missing.length > 0) {

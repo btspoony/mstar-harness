@@ -367,12 +367,6 @@ async function execute(id: string, input: IssueInput, invocation: InvocationCont
         });
         return ok(id, { ...receipt, operationId: write.operationId });
       }
-      if (expectStore === undefined) {
-        const error = new Error("expectStore is required for a cross-authority move") as Error & { code: string; paths: string[] };
-        error.code = "issue.invalid-payload";
-        error.paths = ["expectStore"];
-        throw error;
-      }
       if (toAuthority === undefined) {
         if (input.input !== undefined) {
           throw unsupportedMove("--input", `mstar issue move --id ${addressed} --to-authority <repo-key> --input <path|->`);
@@ -390,6 +384,12 @@ async function execute(id: string, input: IssueInput, invocation: InvocationCont
             `Run \`mstar issue move --id ${addressed} --to-authority <repo-key> --payload '{"reason":"<text>"}' ` +
             `--expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor project-manager\`.`,
         };
+        throw error;
+      }
+      if (expectStore === undefined) {
+        const error = new Error("expectStore is required for a cross-authority move") as Error & { code: string; paths: string[] };
+        error.code = "issue.invalid-payload";
+        error.paths = ["expectStore"];
         throw error;
       }
       if (input.input !== undefined || input.out !== undefined) {

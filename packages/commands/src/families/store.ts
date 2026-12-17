@@ -675,12 +675,13 @@ async function executeCollaboration(id: string, input: StoreInput, invocation: I
       const provider = required(input.provider, "--provider");
       const enabled = repo.kind === "bound" && repo.binding.enabled;
       if (!enabled || provider !== "linear") {
-        const why = repo.kind === "absent"
-          ? repo.message.replace(/^\[?linear\.[a-z-]+\]?:?\s*/, "")
-          : "a [linear] block exists in the repository .mstarc but enabled is not true";
+        const why = provider !== "linear"
+          ? `only "linear" is supported for repository binding`
+          : repo.kind === "absent"
+            ? repo.message.replace(/^\[?linear\.[a-z-]+\]?:?\s*/, "")
+            : "a [linear] block exists in the repository .mstarc but enabled is not true";
         return refused(id, Object.assign(new Error(`[linear.provider-disabled] Provider "${provider}" is not enabled here: ${why}`), { code: "linear.provider-disabled" }), invocation);
       }
-      if (repo.kind !== "bound") return refused(id, new Error("[linear.provider-disabled] no repository [linear] block"), invocation);
       const expectedStoreRevision = expectStoreRevision(input.expectStore);
       return ok(id, await bindRepositoryBinding(context, {
         provider,
