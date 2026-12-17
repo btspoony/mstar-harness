@@ -174,7 +174,7 @@ describe("store and execution command surface", () => {
 
     const migrate = await invoke(definition("store.migrate"), { harness }, root);
     expect(migrate).toMatchObject({ status: "refused", code: "store.migration-retired" });
-    expect(migrate.status === "refused" ? String(migrate.details?.recovery) : "").toContain("6.0.0-rc.1");
+    expect(migrate.status === "refused" ? String(migrate.details?.recovery) : "").toContain("docs/migration-6.0.md");
 
     const manifest = join(root, "recovery.json");
     const backup = await invoke(definition("store.backup"), { harness, out: manifest }, root);

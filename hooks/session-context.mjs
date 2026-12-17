@@ -12,7 +12,7 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// packages/engine/dist/chunks/index-gdpmnjty.js
+// packages/engine/dist/chunks/index-8hm9kszx.js
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -536,11 +536,8 @@ function parseMstarc2(text) {
     if (field === undefined)
       continue;
     const value = line.slice(eq + 1).trim();
-    if (value === "") {
-      if (field === "jevMode" || field === "jevTransport")
-        delete out[field];
+    if (value === "")
       continue;
-    }
     if (field === "enforcement" && value !== "hard" && value !== "soft")
       continue;
     out[field] = value;
@@ -4139,7 +4136,7 @@ var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
 `, GITIGNORE_PROCESS_ENTRIES;
-var init_index_gdpmnjty = __esm(() => {
+var init_index_8hm9kszx = __esm(() => {
   CoordinationError2 = class CoordinationError2 extends Error {
     code;
     details;
@@ -4159,9 +4156,9 @@ var init_index_gdpmnjty = __esm(() => {
   HarnessLayoutKeyRetiredError2 = class HarnessLayoutKeyRetiredError2 extends Error {
     key;
     code = "harness.layout-key-retired";
-    recovery = "Remove project_dir from .mstarc and declare local notes with notes_dir (default .mstar/notes/). " + "Repositories still holding file-era residual registers migrate them with 5.x or 6.0.0-rc.1 " + "`mstar store migrate` before upgrading to 6.0.0-rc.2.";
+    recovery = "Remove project_dir from .mstarc and declare local notes with notes_dir (default .mstar/notes/). " + "Repositories still holding file-era residual registers run `mstar store migrate` on the preceding " + "supported release as described in docs/migration-6.0.md before upgrading.";
     constructor(key, file) {
-      super(`harness.layout-key-retired: ${file ?? ".mstarc"} declares the retired [config] ${key} key; ` + "the key is no longer read. Recovery: remove project_dir and use notes_dir for local dated notes " + "(default .mstar/notes/). Repositories still holding file-era residual registers migrate them with " + "5.x or 6.0.0-rc.1 `mstar store migrate` before upgrading to 6.0.0-rc.2.");
+      super(`harness.layout-key-retired: ${file ?? ".mstarc"} declares the retired [config] ${key} key; ` + "the key is no longer read. Recovery: remove project_dir and use notes_dir for local dated notes " + "(default .mstar/notes/). Repositories still holding file-era residual registers run `mstar store migrate` " + "on the preceding supported release as described in docs/migration-6.0.md before upgrading.");
       this.key = key;
       this.name = "HarnessLayoutKeyRetiredError";
     }
@@ -4176,9 +4173,7 @@ var init_index_gdpmnjty = __esm(() => {
     [MSTARC_WORKFLOW_DIR_KEY2]: "workflowDir",
     [MSTARC_NOTES_DIR_KEY2]: "notesDir",
     [MSTARC_REVIEW_DIR_KEY2]: "reviewDir",
-    [MSTARC_ENFORCEMENT_KEY2]: "enforcement",
-    jev_mode: "jevMode",
-    jev_transport: "jevTransport"
+    [MSTARC_ENFORCEMENT_KEY2]: "enforcement"
   };
   captureStackTrace = "captureStackTrace" in Error ? Error.captureStackTrace : (..._args) => {};
   allowsEval = /* @__PURE__ */ cached(() => {
@@ -6669,7 +6664,7 @@ var init_index_gdpmnjty = __esm(() => {
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-1avhsabk.js
+// packages/engine/dist/chunks/index-ekzy5tab.js
 import { createRequire } from "node:module";
 import { createHash as createHash2, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -7082,7 +7077,7 @@ function readExecutionMeta(db) {
     throw new StoreError2("store.schema-drift", `The execution schema is incomplete: missing ${missing.join(", ")}. ` + `The store is refused rather than repaired; nothing was modified.`);
   }
   const row = db.prepare("select protocol_version, authority_state, revision, root_updated_at, manifest_id, activated_at " + "from execution_meta where id = 1").get();
-  if (!row || typeof row.protocol_version !== "number" || row.authority_state !== "legacy" && row.authority_state !== "staged" && row.authority_state !== "active" || typeof row.revision !== "number" || typeof row.root_updated_at !== "string" || row.manifest_id !== null && row.manifest_id !== undefined && typeof row.manifest_id !== "string" || row.activated_at !== null && row.activated_at !== undefined && typeof row.activated_at !== "string") {
+  if (!row || typeof row.protocol_version !== "number" || row.authority_state !== "staged" && row.authority_state !== "active" || typeof row.revision !== "number" || typeof row.root_updated_at !== "string" || row.manifest_id !== null && row.manifest_id !== undefined && typeof row.manifest_id !== "string" || row.activated_at !== null && row.activated_at !== undefined && typeof row.activated_at !== "string") {
     throw new StoreError2("store.corrupt", "execution_meta is missing or malformed; the execution authority state cannot be verified");
   }
   return {
@@ -8426,8 +8421,8 @@ create table projection_meta(
 create table projection_sources(
   generation integer not null,
   source_key text not null,
-  kind text not null check (kind in ('root','workflow','compass','roadmap')),
-  root_kind text not null check (root_kind in ('repository','harness','plans','iterations','specs','knowledge','projects')),
+  kind text not null check (kind in ('root','workflow','compass')),
+  root_kind text not null check (root_kind in ('repository','harness','plans','iterations','specs','knowledge')),
   relative_path text not null,
   sha256 text,
   state text not null check (state in ('ok','missing','invalid','inaccessible')),
@@ -8485,7 +8480,7 @@ create table projection_compasses(
 create table execution_meta(
   id integer primary key check (id = 1),
   protocol_version integer not null check (protocol_version = 1),
-  authority_state text not null check (authority_state in ('legacy','staged','active')),
+  authority_state text not null check (authority_state in ('staged','active')),
   revision integer not null check (revision > 0),
   root_updated_at text not null,
   manifest_id text,
@@ -8557,14 +8552,9 @@ create table dsh_ledger_events(
   workflow_id text not null,
   event_id text,
   event_json text not null,
-  recorded_at text not null,
-  legacy_source_digest text,
-  legacy_line integer
+  recorded_at text not null
 );
 create index dsh_ledger_events_workflow on dsh_ledger_events(workflow_id, seq_rowid);
-create unique index dsh_ledger_events_legacy_line
-  on dsh_ledger_events(workflow_id, legacy_source_digest, legacy_line)
-  where legacy_source_digest is not null;
 create table dsh_accepted_identities(
   workflow_id text not null,
   event_id text not null,
@@ -8642,7 +8632,7 @@ values (
   strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 );
 insert into execution_meta(id, protocol_version, authority_state, revision, root_updated_at)
-values (1, 1, 'legacy', 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+values (1, 1, 'staged', 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 insert into projection_meta(id, generation, format_version, source_set_hash, built_at, checked_at, freshness, last_error_json)
 values (1, null, 1, null, null, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'unavailable', null);
 `, MIGRATIONS2, EXECUTION_TABLE_NAMES, OTHER_GENERATION_RECOVERY, COLLABORATION_HELD_TABLES, READ_OPEN_ATTEMPTS2 = 5, READ_OPEN_BACKOFF_MS2 = 5, dshTransactions, AUTHORITY_REF2 = "refs/heads/mstar-collaboration-authority", AUTHORITY_FILE2 = "authority.json", COLLABORATION_BINDING_FILE2 = "collaboration-binding.json", SELECTOR_OBSERVATION_FILE = "collaboration-selector-observation.json", CollaborationIdentityError2, SAFE_SEGMENT, SAFE_REPO_ID, DEFAULT_PORT, SAFE_HOST, SELECTOR_UNAVAILABLE_RECOVERY, DEFAULT_STALE_BINDING_RECOVERY, SELECTOR_OBSERVED_ABSENT_RECOVERY, SELECTOR_BINDING_ABSENT_RECOVERY, SELECTOR_OBSERVED_UNAVAILABLE_RECOVERY, SELECTOR_BINDING_UNAVAILABLE_RECOVERY, SELECTOR_SELECTION_ABSENT_RECOVERY, LINEAR_ID, CANONICAL_SHA256, GIT_OBJECT_ID, RESERVED_AUTHORITY_BASENAMES, COLLABORATION_REPOSITORY_SCOPE_VERSION = 12, COLLABORATION_REPOSITORY_SCOPE_NAME = "collaboration-repository-scope", REMOTE_CACHE_REBUILD_ROUTE2, COLLABORATION_REPOSITORY_SCOPE_SQL = `
@@ -9717,8 +9707,8 @@ update remote_observations
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
 `, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_REPOSITORY_SCOPE_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_V11_TABLES, COLLABORATION_DROPPED_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_V11_COLUMNS2, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, COLLABORATION_CUTOVER_TABLES2, COLLABORATION_SOURCE_DROP_TABLES2, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
-var init_index_1avhsabk = __esm(() => {
-  init_index_gdpmnjty();
+var init_index_ekzy5tab = __esm(() => {
+  init_index_8hm9kszx();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
   MIGRATIONS2 = [
@@ -10695,7 +10685,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// packages/engine/dist/chunks/index-5zb9szrz.js
+// packages/engine/dist/chunks/index-sq1jy5x4.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -10709,7 +10699,7 @@ function readStoreIdentity2(db) {
 }
 function readExecutionMetaRow2(db) {
   const row = db.prepare("select protocol_version, authority_state, revision, root_updated_at, manifest_id, activated_at " + "from execution_meta where id = 1").get();
-  if (!row || typeof row.protocol_version !== "number" || row.authority_state !== "legacy" && row.authority_state !== "staged" && row.authority_state !== "active" || typeof row.revision !== "number" || typeof row.root_updated_at !== "string" || row.manifest_id !== null && row.manifest_id !== undefined && typeof row.manifest_id !== "string" || row.activated_at !== null && row.activated_at !== undefined && typeof row.activated_at !== "string") {
+  if (!row || typeof row.protocol_version !== "number" || row.authority_state !== "staged" && row.authority_state !== "active" || typeof row.revision !== "number" || typeof row.root_updated_at !== "string" || row.manifest_id !== null && row.manifest_id !== undefined && typeof row.manifest_id !== "string" || row.activated_at !== null && row.activated_at !== undefined && typeof row.activated_at !== "string") {
     throw corruptExecution("execution_meta is missing or malformed");
   }
   return {
@@ -10803,24 +10793,22 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_5zb9szrz = __esm(() => {
-  init_index_gdpmnjty();
-  init_index_1avhsabk();
+var init_index_sq1jy5x4 = __esm(() => {
+  init_index_8hm9kszx();
+  init_index_ekzy5tab();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
     "residual-add",
     "residual-close",
-    "issue-move",
-    "execution-register",
-    "execution-import"
+    "issue-move"
   ]);
 });
 
-// packages/engine/dist/chunks/index-598945k6.js
+// packages/engine/dist/chunks/index-w2rt4tz0.js
 var GOAL_CONTRACT_PARTS, GOAL_CONTRACT_PART_LIST, TRACE_COLUMNS, TRACE_COLUMN_LIST, TRACE_SEPARATOR_ROW, TRACE_SEPARATOR_REFUSAL;
-var init_index_598945k6 = __esm(() => {
-  init_index_gdpmnjty();
+var init_index_w2rt4tz0 = __esm(() => {
+  init_index_8hm9kszx();
   GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"];
   GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
   TRACE_COLUMNS = ["ID", "Contract revision", "Goal items", "Evidence type", "Prototype revision", "Definition"];
@@ -10842,17 +10830,17 @@ var init_index_598945k6 = __esm(() => {
   };
 });
 
-// packages/engine/dist/chunks/index-mg4tf2d9.js
-var init_index_mg4tf2d9 = __esm(() => {
-  init_index_gdpmnjty();
+// packages/engine/dist/chunks/index-2vwmfesv.js
+var init_index_2vwmfesv = __esm(() => {
+  init_index_8hm9kszx();
 });
 
-// packages/engine/dist/chunks/index-4ppw0410.js
-var init_index_4ppw0410 = __esm(() => {
-  init_index_gdpmnjty();
+// packages/engine/dist/chunks/index-yhf5tav3.js
+var init_index_yhf5tav3 = __esm(() => {
+  init_index_8hm9kszx();
 });
 
-// packages/engine/dist/chunks/index-5cj3ejeh.js
+// packages/engine/dist/chunks/index-j6g6crxe.js
 import { basename as basename6, isAbsolute as isAbsolute2, join as join33, relative as relative3, resolve as resolve23, sep as sep3 } from "node:path";
 function violation2(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
@@ -11052,18 +11040,6 @@ function deliveryEvidenceViolations2(value, what) {
   }
   return violations;
 }
-function storedDeliveryEvidence2(value) {
-  if (!isPlainObject2(value))
-    return value;
-  const { pr: _legacyPr, completion: _legacyCompletion, proof: _legacyProof, merge, ...members } = value;
-  if (!isPlainObject2(merge))
-    return merge === undefined ? members : { ...members, merge };
-  const recorded = {
-    ...typeof merge.commit === "string" ? { commit: merge.commit } : {},
-    ...Array.isArray(merge.commits) ? { commits: merge.commits } : {}
-  };
-  return Object.keys(recorded).length === 0 ? members : { ...members, merge: recorded };
-}
 function validateWorkflowSnapshot2(doc) {
   const violations = [];
   if (!isPlainObject2(doc)) {
@@ -11136,24 +11112,17 @@ function validateWorkflowSnapshot2(doc) {
       }
     }
   }
-  const legacyWorktreePath = doc.control_worktree_path;
-  const canonicalWorktreePath = doc.delivery_worktree_path;
-  if (legacyWorktreePath !== undefined && canonicalWorktreePath !== undefined) {
-    violations.push(violation2("high", "workflow.snapshot.conflicting-worktree-paths", "both delivery_worktree_path and the legacy control_worktree_path key are present — the canonical snapshot carries only delivery_worktree_path (refused even when the values are equal)", "remove the legacy control_worktree_path key"));
-  } else {
-    if (canonicalWorktreePath !== undefined) {
-      validateWorktreePathValue(violations, canonicalWorktreePath, "delivery_worktree_path");
-    }
-    if (legacyWorktreePath !== undefined) {
-      violations.push(violation2("medium", "workflow.snapshot.legacy-control-worktree-path", "legacy control_worktree_path is present — the canonical reader normalizes it to delivery_worktree_path in memory; migrate on the next authorized write (writers emit only the canonical key)", "rename control_worktree_path to delivery_worktree_path on the next authorized write"));
-      validateWorktreePathValue(violations, legacyWorktreePath, "control_worktree_path (legacy alias)");
-    }
+  if (doc.delivery_worktree_path !== undefined) {
+    validateWorktreePathValue(violations, doc.delivery_worktree_path, "delivery_worktree_path");
+  }
+  if (doc.control_worktree_path !== undefined) {
+    violations.push(violation2("high", "workflow.snapshot.retired-worktree-path", "control_worktree_path is retired — the snapshot carries only delivery_worktree_path", "rename control_worktree_path to delivery_worktree_path"));
+  }
+  if (doc.legacy_metadata !== undefined) {
+    violations.push(violation2("medium", "workflow.snapshot.retired-legacy-metadata", "legacy_metadata is retired — remove the catch-all legacy metadata member", "remove legacy_metadata from the snapshot"));
   }
   if (doc.operation_checkouts !== undefined) {
     violations.push(...validateOperationCheckouts(doc.operation_checkouts).violations);
-  }
-  if (doc.legacy_metadata !== undefined && !isPlainObject2(doc.legacy_metadata)) {
-    violations.push(violation2("medium", "workflow.snapshot.invalid-legacy-metadata", "legacy_metadata must be an object"));
   }
   if (doc.compass_ref !== undefined) {
     validateNonEmptyString(violations, doc.compass_ref, "compass_ref", "workflow.snapshot.missing-compass-ref", "workflow.snapshot.invalid-compass-ref");
@@ -11177,7 +11146,7 @@ function validateWorkflowSnapshot2(doc) {
     validateNonEmptyString(violations, doc.completion_policy, "completion_policy", "workflow.snapshot.missing-completion-policy", "workflow.snapshot.invalid-completion-policy");
   }
   if (doc.delivery !== undefined) {
-    violations.push(...deliveryEvidenceViolations2(storedDeliveryEvidence2(doc.delivery), "delivery"));
+    violations.push(...deliveryEvidenceViolations2(doc.delivery, "delivery"));
   }
   const terminal = terminalHeader;
   if (terminal) {
@@ -11530,13 +11499,13 @@ async function readExecutionAuthority2(context, selection = {}) {
   return { data: view, token, storeId: state.storeId, epoch: state.epoch };
 }
 var OPERATION_CHECKOUT_KEYS, DELIVERY_COMMIT_RE, GitInputPinError2, COMMIT_PATTERN, SHA256_PATTERN, SESSION_DECODER, GIT_CAPTURE_MAX_BYTES2;
-var init_index_5cj3ejeh = __esm(() => {
-  init_index_gdpmnjty();
-  init_index_1avhsabk();
-  init_index_5zb9szrz();
-  init_index_598945k6();
-  init_index_mg4tf2d9();
-  init_index_4ppw0410();
+var init_index_j6g6crxe = __esm(() => {
+  init_index_8hm9kszx();
+  init_index_ekzy5tab();
+  init_index_sq1jy5x4();
+  init_index_w2rt4tz0();
+  init_index_2vwmfesv();
+  init_index_yhf5tav3();
   OPERATION_CHECKOUT_KEYS = [
     "path",
     "purpose",
@@ -11566,13 +11535,13 @@ var init_index_5cj3ejeh = __esm(() => {
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
 var invocation, MAX_OUTPUT_BYTES, REFLOG_DISABLED, REFLOG_ENABLED, MAX_STATUS_CONTENT_LENGTH, STORE_AUTHORITY_FILES, STORE_AUTHORITY_NAMES, fsStoreInstances, NOTE_KEYS, NOTE_KEY_ORDER, MARKER_KEYS, MARKER_KEY_ORDER, DROPPED_KEYS, DROPPED_KEY_ORDER;
 var init_workflow = __esm(() => {
-  init_index_gdpmnjty();
-  init_index_1avhsabk();
-  init_index_5zb9szrz();
-  init_index_5cj3ejeh();
-  init_index_598945k6();
-  init_index_mg4tf2d9();
-  init_index_4ppw0410();
+  init_index_8hm9kszx();
+  init_index_ekzy5tab();
+  init_index_sq1jy5x4();
+  init_index_j6g6crxe();
+  init_index_w2rt4tz0();
+  init_index_2vwmfesv();
+  init_index_yhf5tav3();
   invocation = new AsyncLocalStorage3;
   MAX_OUTPUT_BYTES = 1024 * 1024;
   REFLOG_DISABLED = new Set(["false", "0", "no", "off"]);

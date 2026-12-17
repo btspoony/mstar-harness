@@ -99,7 +99,6 @@ const MARKED_RECORD: ProviderIssueRecord = {
         importedAt: null,
       },
     ],
-    projectMoves: [],
   },
 };
 

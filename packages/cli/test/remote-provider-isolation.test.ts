@@ -698,7 +698,6 @@ describe("remote refusals at the CLI boundary", () => {
         occurrences: [],
         transitions: [],
         relations: [],
-        projectMoves: [],
         provenance: [
           {
             eventId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
