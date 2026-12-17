@@ -318,13 +318,13 @@ describe("workflow note bounded consumers", () => {
       ts: "2026-10-08T00:00:00.000Z",
       harness: fixture.harness,
     };
-    const first = await countedCall(interaction, "execute", "workflow-note.append", input, fixture.context);
+    const first = await countedCall(interaction, "execute", "workflow.note", input, fixture.context);
     expect(first).toMatchObject({ status: "ok", data: { id: "note-bounded-1" } });
     const ledger = join(fixture.harness, "workflows", fixture.workflow, "notes.jsonl");
     const bytesAfterFirst = readFileSync(ledger, "utf8");
 
     // The ledger is a plain append log: the same id is a second record.
-    const repeated = await countedCall(interaction, "execute", "workflow-note.append", input, fixture.context);
+    const repeated = await countedCall(interaction, "execute", "workflow.note", input, fixture.context);
     expect(repeated).toMatchObject({ status: "ok", data: { id: "note-bounded-1" } });
     const bytesAfterSecond = readFileSync(ledger, "utf8");
     expect(bytesAfterSecond.startsWith(bytesAfterFirst)).toBe(true);

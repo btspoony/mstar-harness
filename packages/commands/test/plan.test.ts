@@ -1759,8 +1759,9 @@ describe("plan residual-add / residual-close composite commands", () => {
     expect(refused).toMatchObject({ code: "coordination.invalid-transition", details: { required: "mandatory" } });
     // see packages/commands/src/families/plan.ts (coordination.invalid-transition)
     expect(refused.next?.[0]).toEqual(expect.arrayContaining([
-      "mstar", "plan", "prepare", "--workflow", world.workflow, "--plan", world.plan, "--acceptance-gate", "pm-acceptance",
+      "mstar", "plan", "prepare", "--workflow", world.workflow, "--plan", world.plan,
     ]));
+    expect(refused.next?.[0]).not.toContain("--acceptance-gate");
     expect(refused.next?.[0]).not.toContain("<workflow-id>");
     expect(refused.next?.[0]).not.toContain("<plan-id>");
   });

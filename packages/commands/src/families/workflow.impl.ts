@@ -310,7 +310,7 @@ export async function workflowRefusedNext(
       // see packages/commands/src/families/navigation.ts (scopedNext): the anchors are
       // emitted at the use site so the continuation is a direct literal.
       if (missing.includes("branch.work") || missing.includes("branch.target")) {
-        return scopedNext([["mstar", "workflow", "delivery-anchors", "--workflow", workflow,
+        return scopedNext([["mstar", "workflow", "config", "--workflow", workflow,
           ...(missing.includes("branch.work") ? ["--branch-work", "<branch>"] : []),
           ...(missing.includes("branch.target") ? ["--branch-target", "<branch>"] : []),
           "--reason", "<text>"]], scope);
@@ -721,8 +721,8 @@ function deliveryAnchorWarnings(deliveryKind: string, base: string | undefined, 
       `--branch-work/--branch-target: both were recorded as ${JSON.stringify(work)}, so branch.work === branch.target and the anchors name no delivery PR. ` +
       "--branch-work is the branch the delivery PR comes from, normally the plan's own feature branch; " +
       "`mstar plan done` compares it with the plan row's recorded working branch. " +
-      "Either anchor may be the wrong one: if branch.work is the real delivery branch, record the branch it merges into with `mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>`; " +
-      "if branch.target is right, record the delivery branch instead with `mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>`.",
+      "Either anchor may be the wrong one: if branch.work is the real delivery branch, record the branch it merges into with `mstar workflow config --workflow <workflow-id> --branch-target <branch> --reason <text>`; " +
+      "if branch.target is right, record the delivery branch instead with `mstar workflow config --workflow <workflow-id> --branch-work <branch> --reason <text>`.",
     );
   }
   if (base === work) {
@@ -730,8 +730,8 @@ function deliveryAnchorWarnings(deliveryKind: string, base: string | undefined, 
       `--branch-base/--branch-work: both were recorded as ${JSON.stringify(work)}, so branch.base === branch.work and the delivery branch is the source of the change. ` +
       "--branch-base is the protected branch the work was created from, not the delivery branch; " +
       "`mstar plan done` compares branch.work with the plan row's recorded working branch. " +
-      "Either anchor may be the wrong one: if branch.work is the real delivery branch, record its creation base with `mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>`; " +
-      "if branch.base is the real creation base, record the delivery branch instead with `mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>`.",
+      "Either anchor may be the wrong one: if branch.work is the real delivery branch, record its creation base with `mstar workflow config --workflow <workflow-id> --branch-base <branch> --reason <text>`; " +
+      "if branch.base is the real creation base, record the delivery branch instead with `mstar workflow config --workflow <workflow-id> --branch-work <branch> --reason <text>`.",
     );
   }
   return warnings;
@@ -814,7 +814,7 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
           ...(input.planFile === undefined ? {} : { planFile: input.planFile }),
           ...(input.deliveryKind === undefined ? {} : { deliveryKind: input.deliveryKind }),
           ...(input.branchBase === undefined ? {} : { branchBase: input.branchBase }),
-          ...((input.branchWork ?? input.branchSource) === undefined ? {} : { branchWork: input.branchWork ?? input.branchSource }),
+          ...(input.branchWork === undefined ? {} : { branchWork: input.branchWork }),
           ...(input.branchTarget === undefined ? {} : { branchTarget: input.branchTarget }),
           ...(input.completionPolicy === undefined ? {} : { completionPolicy: input.completionPolicy }),
           ...(input.startedAt === undefined ? {} : { startedAt: input.startedAt }),
@@ -828,10 +828,7 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
         if (!(WORKFLOW_DELIVERY_KINDS as readonly string[]).includes(input.deliveryKind!)) return refusalEnvelope({ command: "plan.run", status: "usage", code: "command.invalid-input", exitCode: 2, message: `deliveryKind must be one of ${WORKFLOW_DELIVERY_KINDS.join(" | ")}` });
         const harnessDir = resolveProcessHarnessDir(context.cwd, input.harness);
         if (harnessDir === null) return refusalEnvelope({ command: "plan.run", status: "usage", code: "command.invalid-input", exitCode: 2, message: "harness dir not found; supply harness" });
-        // see docs/specs/architecture/store-authority.md — `--branch-source` is the deprecated alias of `--branch-work`: the two
-        // flags write the one delivery branch, and the current name wins when
-        // both are supplied.
-        const branchWork = input.branchWork ?? input.branchSource;
+        const branchWork = input.branchWork;
         const workflow: RegistrationWorkflow = { kind: "plan", workflowId: input.workflow!, options: { harnessDir, plan: { id: input.planId!, title: input.planTitle!, file: input.planFile! }, deliveryKind: input.deliveryKind as never, ...(input.branchBase === undefined ? {} : { branchBase: input.branchBase }), ...(branchWork === undefined ? {} : { branchWork }), ...(input.branchTarget === undefined ? {} : { branchTarget: input.branchTarget }), ...(input.completionPolicy === undefined ? {} : { completionPolicy: input.completionPolicy }), ...(input.startedAt === undefined ? {} : { startedAt: input.startedAt }) } };
         const identity = withLeafSeat(
           (context.executionIdentity ?? {
@@ -910,25 +907,22 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
       } catch (error) { return await engineRefusal("workflow.evidence", error, { context, harness: input.harness, ...(input.reason === undefined ? {} : { terminalEvidence: true }) }, input.workflow); }
     }
     }
-    case "workflow.delivery-anchors": {
+    case "workflow.config": {
 {
-      const id = "workflow.delivery-anchors";
+      const id = "workflow.config";
       try {
-        // see docs/specs/architecture/store-authority.md — Every flag this verb requires is reported in ONE usage refusal: an
-        // agent that omitted two of them must not have to guess its way to the
-        // second on a retry.
-        // One anchor is enough: the operator who mistyped only the delivery
-        // branch must not restate a correct --branch-target. `--branch-source`
-        // is the deprecated alias of `--branch-work`: both write one field, and
-        // the current name wins when both are supplied.
-        const work = input.branchWork ?? input.branchSource;
+        const hasAnchors = input.branchBase !== undefined || input.branchWork !== undefined || input.branchTarget !== undefined;
+        const hasCompass = input.compass !== undefined;
         const reason = input.reason ?? "";
         const missing = [
           ...(input.workflow === undefined ? ["workflow is required; inspect registered workflows with mstar status validate."] : []),
-          ...(work === undefined && input.branchBase === undefined && input.branchTarget === undefined
-            ? ["at least one delivery anchor is required; name the anchor being recorded, and an anchor you do not name keeps its registered value."]
+          ...(!hasAnchors && !hasCompass
+            ? ["at least one delivery configuration value is required; name --branch-base, --branch-work, --branch-target and/or --compass, and a value you do not name keeps its registered value."]
             : []),
-          ...(reason.trim() === "" ? ["a non-empty reason is required: state why the delivery anchors are being corrected, so the repair is auditable."] : []),
+          ...(hasCompass && input.compass!.trim() === ""
+            ? ["--compass must be a non-empty path or harness-relative pointer."]
+            : []),
+          ...(reason.trim() === "" ? ["a non-empty reason is required: state why the delivery configuration is being corrected, so the repair is auditable."] : []),
         ];
         // see docs/specs/architecture/store-authority.md — The row address is re-tested in the condition because a reported
         // workflow sentence does not narrow `input.workflow` for the checks
@@ -936,7 +930,7 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
         if (input.workflow === undefined || missing.length > 0) {
           return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: missing.join(" ") });
         }
-        if (context.sessionId === undefined) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: `active anchor repair requires an acquired coordinator identity: ${IDENTITY_RECOVERY} (${IDENTITY_SUPPLIES}).` });
+        if (context.sessionId === undefined) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: `active delivery configuration repair requires an acquired coordinator identity: ${IDENTITY_RECOVERY} (${IDENTITY_SUPPLIES}).` });
         const ref = input.sessionRef === undefined ? undefined : decodeExecutionSessionRef(input.sessionRef);
         const acquired = context.executionIdentity;
         if (ref !== undefined && (ref.workflowId !== input.workflow || ref.role !== "coordinator")) {
@@ -948,22 +942,43 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
         const root = resolveProcessHarnessDir(context.cwd, input.harness);
         if (root === null) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "no control harness resolved; supply an absolute harness" });
         const identity = withLeafSeat((acquired ?? { source: context.host === undefined ? "local" : "host", sessionId: context.sessionId, workflowId: input.workflow, role: "coordinator" }), context);
-        const operation: WorkflowExecutionOperation = {
-          kind: "delivery-anchors",
-          branch: {
-            ...(input.branchBase === undefined ? {} : { base: input.branchBase }),
-            ...(work === undefined ? {} : { work }),
-            ...(input.branchTarget === undefined ? {} : { target: input.branchTarget }),
-          },
-          reason,
-        };
-        const applied = await mutateExecutionWorkflow(executionContextFor({ harnessDir: root }, identity), {
+        const executionContext = executionContextFor({ harnessDir: root }, identity);
+        const baseOperationId = input.operation ?? randomUUID();
+        const apply = (operation: WorkflowExecutionOperation, operationId: string) => mutateExecutionWorkflow(executionContext, {
           workflowId: input.workflow,
           ...(ref === undefined ? {} : { session: ref }),
           ...(input.expect === undefined ? {} : { expected: input.expect as never }),
-          operationId: input.operation ?? randomUUID(),
+          operationId,
           operation,
         });
+        // The engine exposes the anchor and compass repairs as separate
+        // operations; one command carrying both applies anchors then compass
+        // under one reason and deterministic suffixed operation ids, so a retry
+        // replays the committed half before applying the other.
+        const applied = hasAnchors && hasCompass
+          ? await (async () => {
+              await apply({
+                kind: "delivery-anchors",
+                branch: {
+                  ...(input.branchBase === undefined ? {} : { base: input.branchBase }),
+                  ...(input.branchWork === undefined ? {} : { work: input.branchWork }),
+                  ...(input.branchTarget === undefined ? {} : { target: input.branchTarget }),
+                },
+                reason,
+              }, `${baseOperationId}:anchors`);
+              return await apply({ kind: "compass-ref", compassPath: input.compass!, reason }, `${baseOperationId}:compass`);
+            })()
+          : hasAnchors
+            ? await apply({
+                kind: "delivery-anchors",
+                branch: {
+                  ...(input.branchBase === undefined ? {} : { base: input.branchBase }),
+                  ...(input.branchWork === undefined ? {} : { work: input.branchWork }),
+                  ...(input.branchTarget === undefined ? {} : { target: input.branchTarget }),
+                },
+                reason,
+              }, baseOperationId)
+            : await apply({ kind: "compass-ref", compassPath: input.compass!, reason }, baseOperationId);
         // see docs/specs/architecture/store-authority.md — The ok envelope's advisory payload, in the shape `workflow register`
         // already uses: an advisory rides `data.warnings` and never fails the
         // operation. The engine decides it on the anchors THIS transaction
@@ -1025,46 +1040,6 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
         return ok(id, applied, await workflowNext(id, input.workflow, applied, { context, harness: input.harness }));
       } catch (error) { return await engineRefusal(id, error, { context, harness: input.harness }); }
     }
-    }
-    case "workflow.compass-ref": {
-{
-        const id = "workflow.compass-ref";
-        try {
-          const missing = [
-            ...(input.workflow === undefined ? ["workflow is required; inspect registered workflows with mstar status validate."] : []),
-            ...(input.compass === undefined || input.compass.trim() === ""
-              ? ["a compass is required: name the reviewed delivery compass as an absolute path inside the harness root or as a harness-relative pointer."]
-              : []),
-            ...((input.reason ?? "").trim() === ""
-              ? ["a non-empty reason is required: state why the registered compass pointer is being corrected, so the repair is auditable."]
-              : []),
-          ];
-          if (input.workflow === undefined || missing.length > 0) {
-            return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: missing.join(" ") });
-          }
-          if (context.sessionId === undefined) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: `active compass repair requires an acquired coordinator identity: ${IDENTITY_RECOVERY} (${IDENTITY_SUPPLIES}).` });
-          const ref = input.sessionRef === undefined ? undefined : decodeExecutionSessionRef(input.sessionRef);
-          const acquired = context.executionIdentity;
-          if (ref !== undefined && (ref.workflowId !== input.workflow || ref.role !== "coordinator")) {
-            return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "sessionRef must address the selected workflow's coordinator seat" });
-          }
-          if (acquired !== undefined && (acquired.workflowId !== input.workflow || acquired.role !== "coordinator")) {
-            return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "acquired caller identity does not address the selected coordinator workflow" });
-          }
-          const root = resolveProcessHarnessDir(context.cwd, input.harness);
-          if (root === null) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "no control harness resolved; supply an absolute harness" });
-          const identity = withLeafSeat((acquired ?? { source: context.host === undefined ? "local" : "host", sessionId: context.sessionId, workflowId: input.workflow, role: "coordinator" }), context);
-          const operation: WorkflowExecutionOperation = { kind: "compass-ref", compassPath: input.compass!, reason: input.reason! };
-          const applied = await mutateExecutionWorkflow(executionContextFor({ harnessDir: root }, identity), {
-            workflowId: input.workflow,
-            ...(ref === undefined ? {} : { session: ref }),
-            ...(input.expect === undefined ? {} : { expected: input.expect as never }),
-            operationId: input.operation ?? randomUUID(),
-            operation,
-          });
-          return ok(id, applied, await workflowNext(id, input.workflow, applied, { context, harness: input.harness }));
-        } catch (error) { return await engineRefusal(id, error, { context, harness: input.harness }); }
-      }
     }
     case "workflow.resume.adopt": {
 {
@@ -1905,7 +1880,7 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
         command: id, status: "usage", code: "command.invalid-input", exitCode: 2,
         message: "branch anchors and merge policy are registration-only inputs; an existing iteration keeps its recorded facts",
         details: { iteration, fields: ["branchBase", "branchTargetIteration", "mergePolicy"] },
-        recovery: "Repair a running iteration's anchors with mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>, then retry mstar iteration run --compass <path>.",
+        recovery: "Repair a running iteration's anchors with mstar workflow config --workflow <workflow-id> --branch-base <branch> --branch-target <branch> --reason <text>, then retry mstar iteration run --compass <path>.",
       });
     }
     if (context.sessionId === undefined || context.sessionId.trim() === "") {
@@ -1934,7 +1909,7 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
           command: id, status: "refused", code: "coordination.scope-mismatch", exitCode: 1,
           message: `the compass ${compass.path} is not the document iteration '${iteration}' registered, so its plan rows cannot be reconciled`,
           details: { iteration, expected: registeredCompassPath ?? null, actual: selectedCompassPath },
-          recovery: "Pass the registered compass document, or repair the pointer with mstar workflow compass-ref --workflow <workflow-id> --compass <path> --reason <text>, then rerun mstar iteration run --compass <path>.",
+          recovery: "Pass the registered compass document, or repair the pointer with mstar workflow config --workflow <workflow-id> --compass <path> --reason <text>, then rerun mstar iteration run --compass <path>.",
         });
       }
       // see docs/specs/architecture/store-authority.md — a committed operation id is an idempotency key, never a reusable slot: a

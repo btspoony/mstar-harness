@@ -207,7 +207,7 @@ describe("live outcome inventory", () => {
   test("session.run unregistered refusal keeps its producer-derived continuation", async () => {
     const root = tempRoot("nav-coverage-session-");
     const refused = await executeCommand("session.run", {
-      workflow: "wf-missing", role: "coordinator", argv: ["true"],
+      workflow: "wf-missing", argv: ["true"],
     }, invocation(root, "session-identity"));
     expect(refused).toMatchObject({ status: "refused", code: "session.run-unbound" });
     expect(refused.next?.[0]).toEqual(["mstar", "plan", "run", "--plan-file", "<absolute-plan.md>"]);

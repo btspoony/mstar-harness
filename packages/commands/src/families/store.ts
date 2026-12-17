@@ -170,7 +170,7 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
           // disposable-execution route rather than an impossible upgrade.
           ? "Preserve the store file. When the refusal says it still holds collaboration rows, publish them with the release that wrote the store and verify that handoff, then initialize a fresh execution store and recover work items from Git and collaboration; use a newer mstar release only when the refusal names this build as older than the store."
           : id === "store.init" && (message.includes("legacy execution state exists at ") || message.includes("legacy issue data exists at "))
-          ? "Run mstar store init --discard-legacy --harness <control-root> for execution-only history; a tree holding an iterations README first needs the reviewed legacy-input retirement steps this diagnostic lists, each targeting the selected control root, then the same discard. File-era residual registers are not read or moved here: migrate them with 5.x or 6.0.0-rc.1 `mstar store migrate` before upgrading to 6.0.0-rc.2."
+          ? "Run mstar store init --discard-legacy --harness <control-root> for execution-only history; a tree holding an iterations README first needs the reviewed legacy-input retirement steps this diagnostic lists, each targeting the selected control root, then the same discard. File-era residual registers are not read or moved here: use the supported pre-upgrade bridge described in docs/migration-6.0.md before upgrading."
           : code === "store.already-exists"
             ? "Inspect the existing execution authority with mstar status validate; do not initialize an existing store and do not migrate it."
             : code === "store.created-handle-failed"
@@ -184,7 +184,7 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
                     : id === "store.upgrade"
                       ? "Correct the collaboration-lane state named by the upgrade diagnostic, then run mstar store upgrade --operator <name>."
                       : id === "store.migrate"
-                        ? "File-era residual register auto-discovery is retired in 6.0: migrate them with 5.x or 6.0.0-rc.1 `mstar store migrate` before upgrading to 6.0.0-rc.2. Correct an already reviewed manifest named by the diagnostic, then run mstar store migrate --apply --manifest <path>."
+                        ? "File-era residual register auto-discovery is retired in 6.0: use the supported pre-upgrade bridge described in docs/migration-6.0.md before upgrading. Correct an already reviewed manifest named by the diagnostic, then run mstar store migrate --apply --manifest <path>."
                         : id === "store.backup"
                           ? "Choose a writable backup destination and confirm the active store is readable. Run mstar store backup."
                           : id === "store.activate"
@@ -237,7 +237,7 @@ function findLegacyWorkspaceFact(harnessDir: string): string | null {
   // see packages/commands/src/families/status.ts
   const harness = `'${harnessDir.replace(/'/g, "'\\''")}'`;
   const ladder =
-    `"mstar store migrate --harness ${harness} --out <path>", review the manifest, then ` +
+    `use the supported pre-upgrade bridge described in docs/migration-6.0.md to review a manifest from a prior release, then ` +
     `"mstar store migrate --harness ${harness} --apply --manifest <path>", then ` +
     `"mstar store activate --harness ${harness} --manifest <path> --operator <name>"`;
   return (
@@ -245,8 +245,7 @@ function findLegacyWorkspaceFact(harnessDir: string): string | null {
     `"mstar harness init" then "mstar store init --harness ${harness}". Execution state is never imported: ` +
     `execution-only history is retired by "mstar store init --discard-legacy --harness ${harness}", and a tree that ` +
     `also holds an iterations README first needs the reviewed legacy-input retirement (${ladder}), ` +
-    `then the same discard. File-era residual registers are migrated with 5.x or 6.0.0-rc.1 "mstar store migrate" ` +
-    `before upgrading to 6.0.0-rc.2.`
+    `then the same discard. File-era residual registers use the supported pre-upgrade bridge described in docs/migration-6.0.md before upgrading.`
   );
 }
 
@@ -260,7 +259,7 @@ function legacyPreflightRefusal(detail: string, cause: unknown): StoreError {
     ),
     {
       recovery:
-        "repair the legacy input layout (a readable workflows/ or iterations/ directory and readable input files), then rerun mstar store init --discard-legacy --harness <abs>. File-era residual registers are left untouched here; migrate them with 5.x or 6.0.0-rc.1 `mstar store migrate` before upgrading to 6.0.0-rc.2.",
+        "repair the legacy input layout (a readable workflows/ or iterations/ directory and readable input files), then rerun mstar store init --discard-legacy --harness <abs>. File-era residual registers are left untouched here; use the supported pre-upgrade bridge described in docs/migration-6.0.md before upgrading.",
     },
   );
 }

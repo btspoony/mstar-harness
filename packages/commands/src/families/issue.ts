@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { queryOpenIssueRollup, withStoreRead } from "@mstar-harness/engine/application";
 import { appendOccurrence, assertIssueWriteSeat, batchIssues, captureIssue, closeIssue, discardAcrossAuthorities, getIssue, moveAcrossByDocument, moveDocumentOf, showIssue, linkIssue, listIssues, moveIssue, reopenIssue, triageIssue } from "@mstar-harness/engine/application/issue";
 import type { ExchangeReceipt } from "@mstar-harness/engine/application/issue";
 import { moveHandoffDocumentSchema } from "@mstar-harness/engine/kernel";
@@ -81,7 +82,7 @@ function refused(id: string, error: unknown, input?: IssueInput, context?: Invoc
     : [];
   const { details: engineDetails, recovery: engineRecovery } = engineErrorFacts(error);
   const issueId = input?.id?.trim() || "<id>";
-  const schemaHint = id === "issue.batch" ? "mstar schema --command issue.batch" : "mstar schema --command issue.add";
+  const schemaHint = `mstar schema --command ${id}`;
   const hasPaths = paths.length > 0;
   const recovery = engineRecovery ?? (
     code === "issue.revision-conflict"
@@ -602,6 +603,44 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
     execute: (input, context) => execute(id, input, context),
   };
 }
+const techDebtInput = z.object({ harness: z.string().optional() }).strict();
+
 export function getIssueCommandDefinitions(): readonly CommandDefinition[] {
-  return [...verbs.map((verb) => cliDefinition(`issue.${verb}`)), cliDefinition("issue.batch")];
+  return [
+    ...verbs.map((verb) => cliDefinition(`issue.${verb}`)),
+    cliDefinition("issue.batch"),
+    {
+      id: "issue.tech-debt",
+      cli: { path: ["issue", "tech-debt"], aliases: [], arguments: [], options: [{ key: "harness", flags: "--harness <path>", required: false }] },
+      input: techDebtInput,
+      output: commandEnvelopeSchema,
+      effects: ["read"],
+      description: "Read the open issue rollup from the issue store.",
+      async execute(input, context) {
+        const parsed = techDebtInput.safeParse(input);
+        if (!parsed.success) return refused("issue.tech-debt", parsed.error, input as IssueInput, context);
+        try {
+          const harnessDir = storeContext(parsed.data, context).harnessDir;
+          const envelope = await withStoreRead({ harnessDir }, queryOpenIssueRollup());
+          return ok("issue.tech-debt", {
+            total_open: envelope.data.totalOpen,
+            by_severity: envelope.data.bySeverity,
+            collaboration: envelope.collaboration,
+          });
+        } catch (error) {
+          const facts = engineErrorFacts(error);
+          if (facts.code === undefined) return unexpectedThrowFailure("issue.tech-debt", error, context);
+          return refusalEnvelope({
+            command: "issue.tech-debt",
+            status: "refused",
+            code: facts.code,
+            exitCode: 1,
+            message: error instanceof Error ? error.message : String(error),
+            details: facts.details ?? {},
+            recovery: facts.recovery ?? "Correct the reported issue-store problem, then run mstar issue tech-debt.",
+          });
+        }
+      },
+    },
+  ];
 }

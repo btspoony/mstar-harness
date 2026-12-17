@@ -183,7 +183,7 @@ async function navigationWorld(prefix?: string): Promise<World> {
   return { root: dirname(harnessDir), harness: harnessDir, workflow: WORKFLOW, plan: PLAN, ctx };
 }
 
-/** see packages/commands/src/families/workflow.ts (workflow.compass-ref repairs an iteration workflow's compass_ref) */
+/** see packages/commands/src/families/workflow.ts (workflow.config repairs an iteration workflow's compass_ref) */
 async function iterationWorld(): Promise<World> {
   const harnessDir = await harness();
   const ctx = { ...sessionContext(), cwd: dirname(harnessDir) };
@@ -229,7 +229,7 @@ async function reviewCompleteWorld(): Promise<World> {
   await bindIn(harnessDir, WORKFLOW, ctx);
   const prepared = await executeCommand("plan.prepare", {
     workflow: WORKFLOW, plan: PLAN, worktreePath: worktree, workingBranch: "feature/plan-anchor",
-    acceptanceGate: "pm-acceptance", harness: harnessDir,
+    harness: harnessDir,
   }, ctx);
   if (prepared.status !== "ok") throw new Error(`fixture: plan.prepare failed: ${JSON.stringify(prepared)}`);
   await stepToReview(harnessDir, WORKFLOW);
@@ -596,7 +596,7 @@ describe("workflow envelopes carry next", () => {
     await bind(harnessDir);
     expect(await executeCommand("plan.prepare", {
       workflow: WORKFLOW, plan: PLAN, worktreePath: worktree, workingBranch: "feature/plan-anchor",
-      acceptanceGate: "pm-acceptance", harness: harnessDir,
+      harness: harnessDir,
     }, sessionContext())).toMatchObject({ status: "ok" });
     await stepToReview(harnessDir, WORKFLOW);
     const reviewed = await executeCommand("plan.status", { workflow: WORKFLOW, plan: PLAN, harness: harnessDir }, sessionContext());
@@ -1026,7 +1026,7 @@ describe("accepted-snapshot repair advertisement", () => {
     await bind(harnessDir);
     expect(await executeCommand("plan.prepare", {
       workflow: WORKFLOW, plan: PLAN, worktreePath: worktree, workingBranch: "feature/plan-anchor",
-      acceptanceGate: "pm-acceptance", harness: harnessDir,
+      harness: harnessDir,
     }, sessionContext())).toMatchObject({ status: "ok" });
     await stepToReview(harnessDir, WORKFLOW);
     const files = writeEvidenceFiles(harnessDir);
@@ -1051,7 +1051,7 @@ describe("accepted-snapshot repair advertisement", () => {
     expect(refused).toMatchObject({ status: "refused", code: "coordination.invalid-transition", details: { code: "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE" } });
     expect(refused.details?.missing).toEqual(expect.arrayContaining(["branch.target"]));
     expect(refused.next?.[0]).toEqual([
-      "mstar", "workflow", "delivery-anchors", "--workflow", WORKFLOW, "--branch-target", "<branch>", "--reason", "<text>", "--harness", harnessDir,
+      "mstar", "workflow", "config", "--workflow", WORKFLOW, "--branch-target", "<branch>", "--reason", "<text>", "--harness", harnessDir,
     ]);
   });
 });
@@ -1183,7 +1183,7 @@ describe("workflow navigation enumeration", () => {
             code: "coordination.invalid-transition", details: { code: "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE" },
           });
           expect(envelope.details?.missing).toEqual(expect.arrayContaining(["branch.target"]));
-          expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "delivery-anchors", "--branch-target"]));
+          expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "config", "--branch-target"]));
         },
       },
       {
@@ -1208,7 +1208,7 @@ describe("workflow navigation enumeration", () => {
             code: "coordination.invalid-transition", details: { code: "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE" },
           });
           expect(envelope.details?.missing).toEqual(expect.arrayContaining(["branch.work"]));
-          expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "delivery-anchors", "--branch-work"]));
+          expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "config", "--branch-work"]));
         },
       },
       {
@@ -1533,11 +1533,11 @@ describe("workflow navigation enumeration", () => {
         },
       },
       {
-        command: "workflow.delivery-anchors",
+        command: "workflow.config",
         scenario: "running workflow",
         run: async () => {
           const active = await navigationWorld();
-          return executeCommand("workflow.delivery-anchors", {
+          return executeCommand("workflow.config", {
             workflow: active.workflow, branchWork: "feature/plan-anchor", reason: "fixture anchor repair", harness: active.harness,
           }, active.ctx);
         },
@@ -1585,9 +1585,9 @@ describe("workflow navigation enumeration", () => {
         noNextReason: "a plan workflow carries no accepted close snapshot, so no argv step repairs it",
       },
       {
-        command: "workflow.compass-ref",
+        command: "workflow.config",
         scenario: "iteration workflow",
-        run: () => executeCommand("workflow.compass-ref", {
+        run: () => executeCommand("workflow.config", {
           workflow: iteration.workflow, compass: "iterations/iter-compass/delivery-compass.md",
           reason: "fixture compass repair", harness: iteration.harness,
         }, iteration.ctx),
@@ -1957,11 +1957,11 @@ describe("workflow navigation enumeration", () => {
       ["workflow.evidence", "terminal repair with a stale expected revision"],
       ["workflow.evidence", "terminal repair with a stale expected revision from a foreign harness"],
       ["workflow.evidence", "malformed payload file"],
-      ["workflow.delivery-anchors", "running workflow"],
+      ["workflow.config", "running workflow"],
       ["workflow.delivery-snapshot", "plan workflow (not an iteration)"],
       ["worktree.register", "detached delivery checkout at the creation base"],
       ["worktree.register", "linked review checkout of this repository"],
-      ["workflow.compass-ref", "iteration workflow"],
+      ["workflow.config", "iteration workflow"],
       ["iteration.next", "gate does not produce the requested phase"],
       ["workflow.resume", "unregistered terminal header"],
       ["workflow.resume", "self-settlement refused"],

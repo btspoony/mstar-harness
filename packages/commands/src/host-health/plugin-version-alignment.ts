@@ -120,23 +120,23 @@ export function ompEntryVersion(entry: Record<string, unknown>): string | null {
 
 const PLUGIN_UPDATE_HINTS: Record<HostTarget, string> = {
   opencode: "update the Morning Star plugin (@mstar-harness/opencode) and restart OpenCode.",
-  cursor: "update the Morning Star plugin checkout (git pull, or re-run mstar-harness init --target cursor).",
+  cursor: "update the Morning Star plugin checkout (git pull, or re-run mstar init --target cursor).",
   codex: "update the Morning Star plugin: codex plugin marketplace upgrade, then codex plugin add morning-star-harness@mstar-repo.",
   zcode: "update the Morning Star plugin in ZCode (Settings → Plugin Management → update from the mstar-local marketplace).",
   omp: "update the Morning Star plugin: omp plugin install @mstar-harness/omp",
-  dsh: "update the Morning Star plugin: re-run mstar-harness init --target dsh (re-adds @mstar-harness/dsh in the web profile).",
+  dsh: "update the Morning Star plugin: re-run mstar init --target dsh (re-adds @mstar-harness/dsh in the web profile).",
   kimi: "update the Morning Star plugin via the Kimi TUI: /plugins install.",
-  agy: "update the Morning Star plugin: re-run mstar-harness init --target agy (or `agy plugin install https://github.com/btspoony/mstar-harness`).",
+  agy: "update the Morning Star plugin: re-run mstar init --target agy (or `agy plugin install https://github.com/btspoony/mstar-harness`).",
 };
 const NOT_INSTALLED_NOTES: Record<HostTarget, string> = {
-  opencode: "No installed Morning Star plugin found under ~/.cache/opencode/packages/ (run mstar-harness init --target opencode to add @mstar-harness/opencode).",
-  cursor: "No installed Morning Star plugin found under ~/.cursor/plugins/ (run mstar-harness init --target cursor).",
+  opencode: "No installed Morning Star plugin found under ~/.cache/opencode/packages/ (run mstar init --target opencode to add @mstar-harness/opencode).",
+  cursor: "No installed Morning Star plugin found under ~/.cursor/plugins/ (run mstar init --target cursor).",
   codex: "No installed Morning Star plugin found in `codex plugin list` (install: codex plugin add morning-star-harness@mstar-repo).",
   zcode: "No installed Morning Star plugin found under ~/.zcode/cli/plugins/cache/ (install from the mstar-local marketplace).",
   omp: "No installed Morning Star plugin found in `omp plugin list` (install: omp plugin install @mstar-harness/omp).",
-  dsh: "No installed Morning Star plugin found under ~/.dsh/profiles/ (run mstar-harness init --target dsh to add @mstar-harness/dsh).",
+  dsh: "No installed Morning Star plugin found under ~/.dsh/profiles/ (run mstar init --target dsh to add @mstar-harness/dsh).",
   kimi: "No installed Morning Star plugin found under $KIMI_CODE_HOME/plugins/managed (install via the Kimi TUI: /plugins install).",
-  agy: "No installed Morning Star plugin found under ~/.gemini/config/plugins/ (run mstar-harness init --target agy, or `agy plugin install https://github.com/btspoony/mstar-harness`).",
+  agy: "No installed Morning Star plugin found under ~/.gemini/config/plugins/ (run mstar init --target agy, or `agy plugin install https://github.com/btspoony/mstar-harness`).",
 };
 
 export function formatPluginVersionDoctorNote(target: HostTarget, cliVersion: string, installed: string | null): string {

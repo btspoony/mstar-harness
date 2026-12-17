@@ -325,10 +325,6 @@ function diagnoseDshMcp(profileDir: string, runtimeFloor: string, runtimeError: 
   };
 }
 
-/** Flat V1 MCP rows: top-level `mcp.<server>` keys (the V1 dialect). */
-const flatV1Rows = (mcp: Record<string, unknown>): string[] =>
-  Object.keys(mcp).filter((key) => key !== "timeout" && key !== "servers");
-
 /** Inspect one target's MCP configuration without starting a process. */
 export function diagnoseMcpTarget(
   target: HostTarget,
@@ -339,7 +335,6 @@ export function diagnoseMcpTarget(
     ompPluginConfig?: string;
     expectedCliVersion?: string | null;
     requireNestedV2Shape?: boolean;
-    requireFlatV1Shape?: boolean;
     /** Exact, executable recovery commands for the other scope's config file.
      * Direct callers that don't know the current scope get both concrete
      * scope commands spelled out (the in-function defaults below). */
@@ -348,16 +343,16 @@ export function diagnoseMcpTarget(
   } = {},
 ): McpTargetHealth {
   const otherScopeDoctorCommand = options.otherScopeDoctorCommand
-    ?? "mstar doctor --target opencode --opencode-generation v2 --scope global (global file) or mstar doctor --target opencode --opencode-generation v2 --scope project (project file)";
+    ?? "mstar doctor --target opencode --scope global (global file) or mstar doctor --target opencode --scope project (project file)";
   const otherScopeInitCommand = options.otherScopeInitCommand
-    ?? "mstar init --target opencode --opencode-generation v2 --scope global (global file) or mstar init --target opencode --opencode-generation v2 --scope project (project file)";
+    ?? "mstar init --target opencode --scope global (global file) or mstar init --target opencode --scope project (project file)";
   const declaredFloor = readDeclaredNodeFloor();
   const runtimeFloor = declaredFloor ?? "undeclared";
   const runtimeError = declaredFloor === null
     ? "The runtime version floor is uncheckable here: no visible manifest declares `engines.node`, so this runtime's Node version was not compared. " +
-      "Run doctor from an installed CLI (`npm i -g @mstar-harness/cli`) or from the harness checkout, so the manifest that declares the floor is reachable, then rerun `mstar-harness doctor`."
+      "Run doctor from an installed CLI (`npm i -g @mstar-harness/cli`) or from the harness checkout, so the manifest that declares the floor is reachable, then rerun `mstar doctor`."
     : runtime.version === ""
-    ? `The \`node\` executable that this host's launch (\`npx\`) resolves could not be verified: ${runtime.unverifiedCause ?? "the probe reported no version"}. Install or select Node.js${runtimeFloor === "undeclared" ? "" : ` >=${runtimeFloor}`} on PATH (https://nodejs.org) - or correct the PATH entry or wrapper the probe hit - then rerun \`mstar-harness doctor\` for this target.`
+    ? `The \`node\` executable that this host's launch (\`npx\`) resolves could not be verified: ${runtime.unverifiedCause ?? "the probe reported no version"}. Install or select Node.js${runtimeFloor === "undeclared" ? "" : ` >=${runtimeFloor}`} on PATH (https://nodejs.org) - or correct the PATH entry or wrapper the probe hit - then rerun \`mstar doctor\` for this target.`
     : runtimeFloor !== "undeclared" && compareSemver(runtime.version, runtimeFloor) < 0
       ? `Node.js runtime ${runtime.version} is below the required ${runtimeFloor} floor.`
       : null;
@@ -439,18 +434,8 @@ export function diagnoseMcpTarget(
           : hasNestedV2Shape
             ? mcpConfig!.servers
             : mcpConfig;
-      // A resolved V1 generation must see the flat dialect: the V1 host
-      // decodes servers only from flat `mcp.<server>` rows, so a nested-only
-      // config can never be healthy under v1.
-      const nestedOnlyBlocked = options.requireFlatV1Shape === true
-        && target === "opencode"
-        && hasNestedV2Shape
-        && !flatV1Rows(mcpConfig!);
-      if (nestedOnlyBlocked) {
-        errors.push(`MCP config ${configDisplay} carries only the nested \`mcp.servers\` shape; the OpenCode V1 host reads the server only from flat \`mcp.<server>\` rows. Supported recovery (CLI): run the V1 checks against the other scope's config file, or author the flat row in this file by hand (\`init --opencode-generation v1\` refuses to touch V2-nested configs).`);
-      }
       if (legacyFlatBlocked) {
-        errors.push(`MCP config ${configDisplay} uses the legacy flat \`mcp.<server>\` shape; OpenCode V2 reads the server only from \`mcp.servers\`. Supported recovery (CLI), executable as printed: run "${otherScopeDoctorCommand}" to validate the other scope's config file, or "${otherScopeInitCommand}" to init there (init refuses to write mixed configs in this file by design).`);
+        errors.push(`MCP config ${configDisplay} uses the legacy flat \`mcp.<server>\` shape; OpenCode V2 reads the server only from \`mcp.servers\`. Move the server rows under \`mcp.servers\` in this file, or run "${otherScopeInitCommand}" for the other scope's config file (init refuses to write mixed configs in this file by design).`);
       } else {
         const serverRecord = record(servers);
         if (serverRecord === null) {

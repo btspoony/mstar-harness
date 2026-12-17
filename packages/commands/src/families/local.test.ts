@@ -131,8 +131,8 @@ describe("harness notes paths", () => {
       expect(result).toMatchObject({ code: "harness.layout-key-retired" });
       if (result.status !== "ok" && result.status !== "usage") {
         expect(result.message).toContain("notes_dir");
-        expect(result.recovery ?? result.message).toContain("6.0.0-rc.1");
-        expect(result.recovery ?? result.message).toContain("6.0.0-rc.2");
+        expect(result.recovery ?? result.message).toContain("docs/migration-6.0.md");
+        expect(result.recovery ?? result.message).not.toContain("6.0.0-rc.");
       }
     } finally {
       rmSync(root, { recursive: true, force: true });

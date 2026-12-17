@@ -834,7 +834,7 @@ describe("process command family", () => {
       expect(refused.message).toContain("MSTAR_RUN_ORIGIN");
       const recovery = refused.details?.recovery;
       expect(recovery).toContain("Publish a run origin in the launcher environment");
-      expect(recovery).toContain("mstar run origin --shell");
+      expect(recovery).toContain("mstar session origin --shell");
       expect(recovery).toContain("rerun the SDD launch");
 
       process.env.MSTAR_RUN_ORIGIN = JSON.stringify(LEAD_RUN_ORIGIN);
@@ -895,7 +895,7 @@ describe("process command family", () => {
         exitCode: 1,
         details: { recovery: expect.stringContaining("unset MSTAR_RUN_ORIGIN") },
       });
-      expect(recovery).toContain("mstar run origin --shell");
+      expect(recovery).toContain("mstar session origin --shell");
       expect(recovery).toContain("restart the standalone launcher");
       expect(recovery).toContain("new run");
       expect(recovery).toContain("elapsed time");
@@ -3476,7 +3476,7 @@ describe("process command family", () => {
 
   test("the worktree and setup adapters classify uncoded throws with the abort fact", () => {
     const ctx = context();
-    for (const id of ["worktree.cleanup", "pr-review.worktree-setup"] as const) {
+    for (const id of ["worktree.cleanup", "review.cleanup"] as const) {
       // see packages/commands/src/families/process.ts (failure)
       expect(failure(id, new Error("boom"), ctx)).toMatchObject({
         status: "error", code: "command.internal",

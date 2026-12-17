@@ -23,7 +23,7 @@ export const transitions = [
 // see packages/engine/src/application/execution-workflow.ts (applyWorkflowOperation): the step is the one the resulting lifecycle reaches
 
 export const IDENTITY_RECOVERY =
-  "launch `mstar session run --workflow <id> --role coordinator -- <argv>` for a minted identity, or pass an explicit acquired `--session-id`; a launch does not bind, so first establish the binding with `mstar workflow resume --workflow <id>`";
+  "launch `mstar session run --workflow <id> -- <argv>` for a minted identity, or pass an explicit acquired `--session-id`; a launch does not bind, so first establish the binding with `mstar workflow resume --workflow <id>`";
 export const attestationRules = activationAttestationDocumentConstraints
   .map(({ path: rulePath, rule }) => `${rulePath}: ${rule}`)
   .join(" ");
@@ -41,7 +41,7 @@ export function schema() {
   return z.object({
     workflow: z.string().min(1).optional(), harness: z.string().optional(), planId: z.string().min(1).optional(),
     planTitle: z.string().min(1).optional(), planFile: z.string().min(1).optional(), deliveryKind: z.enum(WORKFLOW_DELIVERY_KINDS).optional(),
-    project: z.union([z.string().min(1), z.array(z.string().min(1))]).optional(), branchWork: z.string().min(1).optional(), branchSource: z.string().min(1).optional(), branchTarget: z.string().min(1).optional(),
+    project: z.union([z.string().min(1), z.array(z.string().min(1))]).optional(), branchWork: z.string().min(1).optional(), branchTarget: z.string().min(1).optional(),
     completionPolicy: z.string().min(1).optional(), startedAt: z.string().min(1).optional(), expect: z.string().min(1).optional(),
     operation: z.string().min(1).optional(), file: z.string().min(1).optional(),
     sessionRef: z.string().min(1).optional(), sessionId: z.string().min(1).optional(), priorSession: z.string().min(1).optional(),
@@ -70,30 +70,6 @@ export function makeDefinition(
   const optionNames = [...keys, ...contextOptions.map(({ key }) => key)];
   return {
     id,
-    ...(id === "plan.run.register" ? {
-      requirements: [
-        { name: "workflow", ownership: "caller" as const, route: "cli" as const, required: true },
-        { name: "planId", ownership: "caller" as const, route: "cli" as const, required: true, constraint: "must equal the plan_id declared in the selected plan document front matter (canonical form: plan_id: <id> inside the front matter fence)" },
-        { name: "planTitle", ownership: "caller" as const, route: "cli" as const, required: true, constraint: "must equal the selected plan document's H1 title" },
-        { name: "planFile", ownership: "caller" as const, route: "cli" as const, required: true, constraint: "must identify the selected plan document under the canonical plans directory" },
-        { name: "deliveryKind", ownership: "caller" as const, route: "cli" as const, required: true, constraint: `must be one of ${WORKFLOW_DELIVERY_KINDS.join(" | ")}` },
-        { name: "expect", ownership: "caller" as const, route: "cli" as const, required: false, tokenKind: "root" as const, constraint: "optional checked constraint on the current root execution token" },
-        { name: "operation", ownership: "caller" as const, route: "cli" as const, required: false, constraint: "optional pinned replay id" },
-        { name: "workflow", ownership: "caller" as const, route: "mcp" as const, required: true },
-        { name: "planId", ownership: "caller" as const, route: "mcp" as const, required: true, constraint: "must equal the plan_id declared in the selected plan document front matter (canonical form: plan_id: <id> inside the front matter fence)" },
-        { name: "planTitle", ownership: "caller" as const, route: "mcp" as const, required: true, constraint: "must equal the selected plan document's H1 title" },
-        { name: "planFile", ownership: "caller" as const, route: "mcp" as const, required: true, constraint: "must identify the selected plan document under the canonical plans directory" },
-        { name: "deliveryKind", ownership: "caller" as const, route: "mcp" as const, required: true, constraint: `must be one of ${WORKFLOW_DELIVERY_KINDS.join(" | ")}` },
-        { name: "expect", ownership: "caller" as const, route: "mcp" as const, required: false, tokenKind: "root" as const, constraint: "optional checked constraint on the current root execution token" },
-        { name: "operation", ownership: "caller" as const, route: "mcp" as const, required: false, constraint: "optional pinned replay id" },
-      ],
-    } : {}),
-    ...(id === "iteration.run.register" ? {
-      requirements: (["cli", "mcp"] as const).flatMap((route) => [
-        { name: "expect", ownership: "caller" as const, route, required: false, tokenKind: "root" as const, constraint: "optional checked constraint on the current root execution token" },
-        { name: "operation", ownership: "caller" as const, route, required: false, constraint: "optional pinned replay id" },
-      ]),
-    } : {}),
     ...(id === "workflow.evidence" ? {
       requirements: [
         { name: "workflow", ownership: "caller" as const, route: "cli" as const, required: true },
@@ -108,129 +84,13 @@ export function makeDefinition(
         ]),
       ],
     } : {}),
-    ...(id === "workflow.resume.adopt" ? {
-      requirements: [
-        ...(["expect", "operation"] as const).flatMap((name) => [
-          {
-            name,
-            ownership: "caller" as const,
-            route: "cli" as const,
-            required: false,
-            // The explicit entry overrides the route-derived `expect` hint, so
-            // it is also the entry that must publish the CAS token kind.
-            ...(name === "expect" ? { tokenKind: "revision" as const } : {}),
-            constraint: name === "expect"
-              ? "optional positive header revision CAS; when omitted, the current addressed revision is derived inside the adoption transaction"
-              : "optional replay identifier; when omitted, one operation id is generated for this invocation",
-          },
-          {
-            name,
-            ownership: "caller" as const,
-            route: "mcp" as const,
-            required: false,
-            ...(name === "expect" ? { tokenKind: "revision" as const } : {}),
-            constraint: name === "expect"
-              ? "optional positive header revision CAS; when omitted, the current addressed revision is derived inside the adoption transaction"
-              : "optional replay identifier; when omitted, one operation id is generated for this invocation",
-          },
-        ]),
-        {
-          name: "attestation",
-          ownership: "caller" as const,
-          route: "cli" as const,
-          required: false,
-          constraint: `optional explicit override: when omitted the engine generates the settlement document from the addressed ACTIVE holder rows and records it. A supplied document is an absolute JSON file path whose stoppedSessions must name every exact target as stopped/reloaded. The engine refuses undeclared/credential-bearing fields and self-settlement. ${attestationRules}`,
-        },
-        {
-          name: "attestation",
-          ownership: "caller" as const,
-          route: "mcp" as const,
-          required: false,
-          constraint: `optional explicit override: the same absolute JSON path string (same-host paths remain usable), replacing the generated document 1:1. The structure is adoptionAttestation in the command schema, and engine-semantic constraints are: ${attestationRules}`,
-        },
-      ],
-    } : {}),
-    ...(id === "workflow.resume.reopen" ? {
-      requirements: (["cli", "mcp"] as const).flatMap((route) => [
-        {
-          name: "expect",
-          ownership: "caller" as const,
-          route,
-          required: false,
-          tokenKind: "workflow" as const,
-          constraint:
-            "checked CAS on the closed header's current terminal token; `mstar status validate` publishes that header as an identity row " +
-            "(id, status, revision) only, and when omitted this verb reads the token itself and passes it explicitly, so the transition " +
-            "is always CAS-guarded",
-        },
-        { name: "operation", ownership: "caller" as const, route, required: false, constraint: "optional replay id; omitted creates one fresh id for this invocation" },
-        { name: "reason", ownership: "caller" as const, route, required: true, constraint: "recorded with the transition: the operator-facing justification, never generated from the request" },
-        {
-          name: "attestation",
-          ownership: "caller" as const,
-          route,
-          required: false,
-          constraint:
-            "optional explicit override: an absolute JSON path to the operator's recovery-scope document (version, attestedAt, " +
-            "operator.actor, operator.authorizationRef and a stoppedSessions array, possibly empty; consumers is optional and ignored). " +
-            "When omitted the reopen generates the document from its own recorded facts (operator = the calling session, " +
-            "authorizationRef = the replay id, empty stops because nothing is revoked). A supplied document is SELF-REPORTED " +
-            "operator authorization — structure is validated, host liveness is not",
-        },
-      ]),
-    } : {}),
-    ...(id === "worktree.register.checkout" ? {
-      requirements: (["cli", "mcp"] as const).flatMap((route) => [
-        { name: "workflow", ownership: "caller" as const, route, required: true },
-        {
-          name: "path",
-          ownership: "caller" as const,
-          route,
-          required: true,
-          constraint: "absolute path of one linked checkout of this repository; the verb reads its HEAD and branch itself",
-        },
-        {
-          name: "purpose",
-          ownership: "caller" as const,
-          route,
-          required: false,
-          constraint: `required for a first record at that path and derived from the recorded purpose afterwards; one of ${WORKFLOW_OPERATION_CHECKOUT_PURPOSES.join(" | ")}`,
-        },
-        {
-          name: "status",
-          ownership: "caller" as const,
-          route,
-          required: false,
-          constraint: `optional disposition: one of ${WORKFLOW_OPERATION_CHECKOUT_STATES.join(" | ")}; absent means active. \`released\` requires an existing record at that path`,
-        },
-        {
-          name: "reason",
-          ownership: "caller" as const,
-          route,
-          required: true,
-          constraint: "the coordinator-facing justification of the record, refresh or release; never generated from the request",
-        },
-        {
-          name: "expect",
-          ownership: "caller" as const,
-          route,
-          required: false,
-          tokenKind: "workflow" as const,
-          constraint: "optional checked CAS constraint on the current workflow token",
-        },
-        { name: "operation", ownership: "caller" as const, route, required: false, constraint: "optional pinned replay id" },
-      ]),
-    } : {}),
     cli: {
       path: id.split("."),
       aliases: [],
       arguments: [],
       options: optionNames.map((key) => {
         const field = input.shape[key as keyof typeof input.shape];
-        const variadic = key === "stopped" || field instanceof z.ZodArray || (field instanceof z.ZodOptional && field.unwrap() instanceof z.ZodArray) ||
-          // Only `iteration.register` takes a repeatable `--project` (C4); the
-          // plan registration keeps its single-value flag.
-          (id === "iteration.run.register" && key === "project");
+        const variadic = key === "stopped" || field instanceof z.ZodArray || (field instanceof z.ZodOptional && field.unwrap() instanceof z.ZodArray);
         const boolean = field instanceof z.ZodBoolean || (field instanceof z.ZodOptional && field.unwrap() instanceof z.ZodBoolean);
         const flag = `--${key.replace(/[A-Z]/g, (x) => `-${x.toLowerCase()}`)}`;
         return {
@@ -305,7 +165,7 @@ export const deliveryEvidenceSchema: z.ZodType<WorkflowDeliveryEvidence> = z.uni
  * `data.warnings` and never refuses.
  *
  * Both conditions are symmetric while the repair is not: either anchor may be
- * the mis-recorded one, and `delivery-anchors` accepts a re-recorded anchor
+ * the mis-recorded one, and `workflow.config` accepts a re-recorded anchor
  * that is already correct. Each arm therefore names both corrections, so no
  * accepted repair leaves the collision in place.
  *
@@ -330,14 +190,15 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
       file: "Path-only wire: absolute path to a UTF-8 JSON file; inline JSON text is not accepted.",
       reason: "Required only to repair a completed terminal workflow's missing development delivery block: selects that narrow route, records the operator decision, and may fill only `compound` (plus the optional `merge`). Never reopens the workflow or touches a plan row.",
     }, { delivery: deliveryEvidenceSchema }),
-    makeDefinition("workflow.delivery-anchors", "Repair a RUNNING workflow's delivery anchors (`branch.base` / `branch.work` / `branch.target`) under the workflow CAS token. Name the anchor(s) to record with `--branch-base`, `--branch-work` and/or `--branch-target`: an anchor you do not name keeps the value the workflow already registers, and the named values are written in one transaction. Each anchor you do name must be a non-empty branch name. `--reason` is required, and the correction is revisable and repeatable for as long as the workflow keeps running. A closed lifecycle is refused by the pre-existing workflow-wide amend guard.", "write", ["workflow", "branchBase", "branchWork", "branchSource", "branchTarget", "reason", "sessionRef", "expect", "operation", "harness"], run("workflow.delivery-anchors"), [{ key: "sessionId", context: "sessionId" }], {
+    makeDefinition("workflow.config", "Repair a RUNNING workflow's registered delivery configuration under the workflow CAS token with one audited reason: the delivery anchors (`branch.base` / `branch.work` / `branch.target`, named with `--branch-base`, `--branch-work` and/or `--branch-target`) and/or the iteration's reviewed compass pointer (`compass_ref`, named with `--compass`). Name at least one value; an anchor you do not name keeps the value the workflow already registers. A named anchor must be a non-empty branch name, and a named compass must be an absolute path inside the harness root or a harness-relative pointer to a valid non-empty compass frontmatter for this iteration. `--reason` is required, and the correction is revisable and repeatable for as long as the workflow keeps running. A closed lifecycle is refused by the pre-existing workflow-wide amend guard.", "write", ["workflow", "branchBase", "branchWork", "branchTarget", "compass", "reason", "sessionRef", "expect", "operation", "harness"], run("workflow.config"), [{ key: "sessionId", context: "sessionId" }], {
       branchWork: "The delivery branch to record, as branch.work: the branch the delivery PR comes from, normally the plan's own feature branch. Omit it to keep the registered branch.work.",
       branchBase: "The creation/merge anchor to record, as branch.base: the branch the workflow was created from. Omit it to keep the registered branch.base.",
-      branchSource: "Deprecated alias of --branch-work: it records the same delivery branch (branch.work).",
       branchTarget: "The delivery target anchor to record, as branch.target: the branch the delivery merges into. Omit it to keep the registered branch.target.",
-      reason: "Required. Why the registered delivery anchors are being corrected; recorded with the operation so the repair is auditable.",
+      compass: "The reviewed delivery compass to record, as compass_ref: an absolute path inside the harness root, or its harness-relative pointer (e.g. iterations/<iteration-id>/delivery-compass.md). A repository-relative `.mstar/...` pointer is not a compass_ref — it is joined under the harness root and would name `.mstar/.mstar/...`. Omit it to keep the registered compass_ref.",
+      reason: "Required. Why the registered delivery configuration is being corrected; recorded with the operation so the repair is auditable.",
       expect: `CAS expectation: ${TOKEN_SUPPLIES.workflow}`,
       sessionRef: `session transport: ${SESSION_REF_SUPPLIES}`,
+      operation: "Optional replay identity; when omitted one operation id is generated for this invocation.",
       harness: "Control harness root whose store owns the addressed workflow.",
     }),
     makeDefinition(
@@ -356,21 +217,6 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
         expect: `CAS expectation: ${TOKEN_SUPPLIES.workflow}`,
         sessionRef: `session transport: ${SESSION_REF_SUPPLIES}`,
         operation: "Optional replay identity; when omitted one operation id is generated for this invocation.",
-        harness: "Control harness root whose store owns the addressed workflow.",
-      },
-    ),
-    makeDefinition(
-      "workflow.compass-ref",
-      "Repair a RUNNING iteration workflow's registered reviewed-compass pointer (`compass_ref`) under the workflow CAS token. `--compass` names the reviewed delivery compass as an absolute path inside the harness root or as a harness-relative pointer; it must exist, be a non-empty valid compass frontmatter for THIS iteration, and the stored value is its canonical harness-relative form. `--reason` is required and recorded with the operation. The correction preserves the workflow/session/plan identities and their rows and is revisable and repeatable for as long as the workflow keeps running; a closed lifecycle is refused by the pre-existing amend guard.",
-      "write",
-      ["workflow", "compass", "reason", "sessionRef", "expect", "operation", "harness"],
-      run("workflow.compass-ref"),
-      [{ key: "sessionId", context: "sessionId" }],
-      {
-        compass: "The reviewed delivery compass to record: an absolute path inside the harness root, or its harness-relative pointer (e.g. iterations/<iteration-id>/delivery-compass.md). A repository-relative `.mstar/...` pointer is not a compass_ref — it is joined under the harness root and would name `.mstar/.mstar/...`.",
-        reason: "Required. Why the registered compass pointer is being corrected; recorded with the operation so the repair is auditable.",
-        expect: `CAS expectation: ${TOKEN_SUPPLIES.workflow}`,
-        sessionRef: `session transport: ${SESSION_REF_SUPPLIES}`,
         harness: "Control harness root whose store owns the addressed workflow.",
       },
     ),

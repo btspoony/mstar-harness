@@ -31,7 +31,7 @@ function validateGitCheckout(checkoutPath: string): string[] {
   }
   if (stat.isSymbolicLink()) {
     errors.push(
-      `Path must be a real directory, not a symlink: ${checkoutPath}. Run: mstar-harness init --target cursor`,
+      `Path must be a real directory, not a symlink: ${checkoutPath}. Run: mstar init --target cursor`,
     );
     return errors;
   }

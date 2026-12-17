@@ -1187,11 +1187,11 @@ describe("lint --type knowledge", () => {
     });
   });
 
-  test("a file target refuses, naming compound validate", async () => {
+  test("a file target refuses, naming the compound lint type", async () => {
     await withRepo({ "docs/knowledge/conventions/good.md": knowledgeDoc }, async (dir) => {
       const result = await runLintInRepo(dir, { target: "docs/knowledge/conventions/good.md", type: "knowledge" });
       if (result.status !== "usage") throw new Error(`expected a usage envelope, got ${result.status}`);
-      expect(result.message).toContain("compound validate <doc> checks one document");
+      expect(result.message).toContain("lint --type compound <doc> checks one document");
     });
   });
 
@@ -2141,13 +2141,13 @@ describe("lint --annotations", () => {
   });
 });
 
-describe("dispatch validate run limits", () => {
+describe("roles dispatch run limits", () => {
   // see packages/engine/src/domains/workflow/run-outcome.ts - the projection
   // reports the limit that governs the round, its full facts, and whether the
   // Assignment declares it; it measures nothing.
   async function validateAssignment(dir: string, lines: string[]) {
-    const definition = getCommandDefinitions().find(({ id }) => id === "dispatch.validate");
-    if (definition === undefined) throw new Error("missing dispatch.validate definition");
+    const definition = getCommandDefinitions().find(({ id }) => id === "roles.dispatch");
+    if (definition === undefined) throw new Error("missing roles.dispatch definition");
     const file = join(dir, "assignment.md");
     writeFileSync(file, lines.join("\n"));
     return definition.execute(definition.input.parse({ assignmentFile: file }), invocation(dir));
@@ -2217,7 +2217,7 @@ describe("dispatch validate run limits", () => {
 describe("validation family navigation", () => {
   test("every validation outcome has an explicit wrapped classification", () => {
     const ids = getCommandDefinitions()
-      .filter((definition) => ["dispatch.validate", "worktree.verify", "worktree.qc-alignment", "review.seats", "lint", "design-md.validate", "compound.validate", "skill.lint", "roles.validate", "roles.direct", "qc.validate-report"].includes(definition.id))
+      .filter((definition) => ["roles.dispatch", "worktree.verify", "worktree.qc-alignment", "review.seats", "lint", "roles.validate", "roles.direct", "review.validate-qc-report"].includes(definition.id))
       .map((definition) => definition.id);
     assertFamilyInventory(ids);
     for (const id of ids) assertWrapperOutcome(id);

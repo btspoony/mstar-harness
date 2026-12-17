@@ -1,6 +1,8 @@
 import { z } from "zod";
-import { commandEnvelopeSchema } from "../envelope.js";
-import type { CommandDefinition, CommandRequirement } from "../types.js";
+import { checkPlanboard, PLANBOARD_FINDING_CODES } from "@mstar-harness/engine/application";
+import { resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
+import type { CommandDefinition, CommandEnvelope, CommandRequirement } from "../types.js";
 
 /**
  * The object-first iteration entries (`iteration.run`, `iteration.status`,
@@ -137,6 +139,49 @@ export function getIterationCommandDefinitions(): readonly CommandDefinition[] {
         "Report whether the supplied CI and review-wave facts — and, with --pr, the PR's own mstar-inspector check-runs across its commits — permit a push for this iteration. Read-only: it writes nothing and does not push; without --pr it reads no execution state and no remote.",
       execute: (input, context) =>
         import("./coordination-checks.impl.js").then((module) => module.executeCoordinationCheck("iteration.push-check", input, context)),
+    },
+    {
+      id: "iteration.planboard",
+      cli: { path: ["iteration", "planboard"], aliases: [], arguments: [], options: [{ key: "harness", flags: "--harness <abs>", required: false }] },
+      input: z.object({ harness: z.string().optional() }),
+      output,
+      effects: ["read"],
+      description:
+        "Read {HARNESS_DIR}/planboard.md and report its pointers and their drift: malformed, stale, missing, overdue and unverified, each with its line. Writes nothing and exits 0 for every finding.",
+      async execute(input: { harness?: string }, context): Promise<CommandEnvelope> {
+        // The board belongs to the control harness. An unresolved root is
+        // refused instead of reading `./planboard.md` — a file in whatever
+        // directory the caller happened to run in is not this project's board.
+        const harnessDir = resolveProcessHarnessDir(context.cwd, input.harness) ?? context.controlRoot;
+        if (harnessDir === null || harnessDir === undefined) {
+          return refusalEnvelope({
+            command: "iteration.planboard",
+            status: "refused",
+            code: "planboard.harness-unresolved",
+            exitCode: 1,
+            message: `No control harness resolved from ${context.cwd}, so there is no board to read.`,
+            details: { cwd: context.cwd, harness: input.harness ?? null },
+            recovery:
+              "Name the harness: `mstar iteration planboard --harness=<dir>`, or run `mstar harness paths` to print that path. Running from inside the repository that owns the control checkout resolves the same root without the flag.",
+          });
+        }
+        const result = await checkPlanboard({ harnessDir });
+        return {
+          version: 1,
+          command: "iteration.planboard",
+          status: "ok",
+          code: "planboard.ok",
+          exitCode: 0,
+          data: {
+            path: result.path,
+            reviewAfter: result.reviewAfter,
+            captured: result.captured,
+            candidates: result.candidates,
+            codes: PLANBOARD_FINDING_CODES,
+            findings: result.findings,
+          },
+        };
+      },
     },
   ];
 }

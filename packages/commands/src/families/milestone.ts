@@ -1,12 +1,20 @@
 import { engineErrorFacts } from "./family-refusal.js";
 import { refusalEnvelope } from "../envelope.js";
-import { withStoreRead } from "@mstar-harness/engine/application";
+import { withStoreRead, type ReadEnvelope } from "@mstar-harness/engine/application";
 import { addMilestone, assignIssueMilestone, queryMilestones, updateMilestone } from "@mstar-harness/engine/application/issue";
 import { classifyUnexpectedCommandError, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { MilestonePatch, MutationContext, StoreContext } from "@mstar-harness/engine/kernel";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
+
+/**
+ * The home of the bounded issue rollup `milestone list` and `milestone status`
+ * publish: at most this many deduplicated issue rows, so a milestone carrying a
+ * long historical resolved set never dumps an unbounded issue list. The
+ * milestone DTO counts remain the complete totals.
+ */
+export const MILESTONE_ISSUE_ROLLUP_LIMIT = 100;
 
 const schema = z.object({ id: z.string().optional(), name: z.string().optional(), ordinal: z.number().int().nonnegative().optional(), effortSessions: z.number().int().min(1).optional(), clearEffortSessions: z.boolean().optional(), status: z.enum(["planned", "active", "delivered", "dropped"]).optional(), issue: z.string().optional(), reason: z.string().optional(), expectIssue: z.number().int().nonnegative().optional(), expectStore: z.number().int().nonnegative().optional(), operation: z.string().optional(), actor: z.string().optional(), harness: z.string().optional(), clear: z.boolean().optional() });
 type Input = z.infer<typeof schema>;
@@ -40,10 +48,32 @@ export function failure(id: string, error: unknown): CommandEnvelope<never> {
   const engineRecovery = code === "milestone.invalid-input" && recovery === undefined ? invalidInputRecovery : recovery;
   return refusalEnvelope({ command: id, status: "refused", code: code ?? `${id}.internal-error`, exitCode: 1, message, details: { operation: id, ...details }, recovery: engineRecovery ?? fallbackRecovery });
 }
+function boundedMilestoneRead(read: ReadEnvelope<{ milestones: readonly unknown[]; issues: readonly { id: string }[]; unassignedIssues: number }>): Record<string, unknown> {
+  const seen = new Set<string>();
+  const unique = read.data.issues.filter((issue) => {
+    if (seen.has(issue.id)) return false;
+    seen.add(issue.id);
+    return true;
+  });
+  const issues = unique.slice(0, MILESTONE_ISSUE_ROLLUP_LIMIT);
+  return {
+    milestones: read.data.milestones,
+    issues,
+    resolvedIssuesTruncated: unique.length > issues.length,
+    issueRollupLimit: MILESTONE_ISSUE_ROLLUP_LIMIT,
+    unassignedIssues: read.data.unassignedIssues,
+    projection: read.projection,
+    storeRevision: read.storeRevision,
+    ...(read.documentToken === undefined ? {} : { documentToken: read.documentToken }),
+    collaboration: read.collaboration,
+    execution: read.execution,
+  };
+}
+
 async function run(id: string, input: Input, invocation: InvocationContext): Promise<CommandEnvelope> {
  try {
   const verb = id.slice("milestone.".length) as typeof verbs[number]; const store = context(input,invocation);
-  if (verb === "list" || verb === "status") return envelope(id,await withStoreRead(store,queryMilestones(verb === "status" ? requireValue(input.id,"--id") : undefined)));
+  if (verb === "list" || verb === "status") return envelope(id, boundedMilestoneRead(await withStoreRead(store, queryMilestones(verb === "status" ? requireValue(input.id,"--id") : undefined))));
   if (input.expectStore === undefined) throw new UsageError("--expect-store is required");
   const operationId = requireValue(input.operation,"--operation");
   if (verb === "add") { if (input.name === undefined || input.ordinal === undefined) throw new UsageError("--name and --ordinal are required"); return envelope(id,await addMilestone(store,{name:input.name,ordinal:input.ordinal,effortSessions:input.effortSessions ?? null},{operationId,expectedStoreRevision:input.expectStore})); }

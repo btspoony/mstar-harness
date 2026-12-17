@@ -931,7 +931,7 @@ describe("issue command family", () => {
 
   test("published issue commands are exactly the engine action vocabulary plus the batch verb, in order", () => {
     expect(getCommandDefinitions().filter((command) => command.id.startsWith("issue.")).map((command) => command.id))
-      .toEqual([...ISSUE_ACTION_NAMES.map((verb) => `issue.${verb}`), "issue.batch"]);
+      .toEqual([...ISSUE_ACTION_NAMES.map((verb) => `issue.${verb}`), "issue.batch", "issue.tech-debt"]);
   });
 
   test("the published batch document states every close and link variant machine-readably", () => {

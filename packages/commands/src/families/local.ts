@@ -30,15 +30,7 @@ import {
 } from "../host-health.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 import { launchDirectoryRefusal } from "./launch-workspace.js";
-import {
-  classifyOpencodeProbeError,
-  diagnoseOpencodeV2Host,
-  OPENCODE_VERSION_TIMEOUT_MS,
-  OPENCODE_V2_NODE_FLOOR,
-  opencodeProbeFailureMessage,
-  parseOpencodeVersionOutput,
-  type OpencodeGeneration,
-} from "../host-health/opencode-v2.js";
+import { diagnoseOpencodeV2Host, OPENCODE_V2_NODE_FLOOR } from "../host-health/opencode-v2.js";
 import { compareSemver } from "../host-health/version-compare.js";
 
 const doctorTargets = ["opencode", "cursor", "codex", "zcode", "omp", "dsh", "kimi", "agy"] as const;
@@ -81,7 +73,7 @@ async function withLayoutRefusal(commandId: string, run: () => Promise<CommandEn
         code: "harness.layout-key-retired",
         exitCode: 1,
         message: error.message,
-        recovery: "Remove project_dir from .mstarc and declare local notes with notes_dir (default .mstar/notes/). Repositories still holding file-era residual registers migrate them with 5.x or 6.0.0-rc.1 `mstar store migrate` before upgrading to 6.0.0-rc.2.",
+        recovery: "Remove project_dir from .mstarc and declare local notes with notes_dir (default .mstar/notes/). File-era residual registers use the supported pre-upgrade bridge described in docs/migration-6.0.md before upgrading.",
       });
     }
     throw error;
@@ -161,72 +153,18 @@ function pluginRoot(explicit: string | undefined, workspace: string): string {
   return candidate;
 }
 
-/**
- * Bounded `opencode --version` probe for the doctor's generation resolution
- * (same precedence as init: explicit flag → probe → fail-closed refusal).
- * The parse and refusal wording are shared with the CLI's probe module via
- * `host-health/opencode-v2`; only the subprocess boundary lives here.
- * Failures refuse with the failure mode and the `--opencode-generation
- * <v1|v2>` recovery — never a guess.
- */
-function probeOpencodeGenerationForDoctor(): OpencodeGeneration {
-  let output = "";
-  try {
-    output = execFileSync("opencode", ["--version"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: OPENCODE_VERSION_TIMEOUT_MS,
-      // A host that ignores SIGTERM must not keep the doctor waiting past
-      // the advertised bound: escalate straight to an unignorable kill.
-      killSignal: "SIGKILL",
-    });
-  } catch (error) {
-    const mode = classifyOpencodeProbeError(error);
-    const stdoutField = error !== null && typeof error === "object" && "stdout" in error ? error.stdout : undefined;
-    const text = typeof stdoutField === "string" ? stdoutField : Buffer.isBuffer(stdoutField) ? stdoutField.toString("utf8") : "";
-    const detail = text.trim() === "" ? undefined : text.trim().split(/\r?\n/, 1)[0]?.slice(0, 120);
-    throw new Error(opencodeProbeFailureMessage(mode, detail));
-  }
-  const generation = parseOpencodeVersionOutput(output);
-  if (generation === null) {
-    throw new Error(opencodeProbeFailureMessage("unparseable", output.trim().split(/\r?\n/, 1)[0]?.slice(0, 120)));
-  }
-  return generation;
+/** OpenCode is V2-only: validate the V2 config and nested MCP shape without a generation probe or V1 fallback. */
+function diagnoseOpencodeTarget(root: string): { location: string; errors: string[]; notes: string[] } {
+  const result = diagnoseOpencodeV2Host(root, []);
+  return { location: result.location, errors: result.errors, notes: result.warnings };
 }
 
-function diagnoseOpencodeTarget(root: string, generation: OpencodeGeneration | undefined): {
-  location: string;
-  errors: string[];
-  notes: string[];
-  generations?: OpencodeGeneration[];
-  generationSource?: string;
-} {
-  if (generation !== undefined) {
-    // Explicit selection scopes the doctor to one generation and skips the probe entirely.
-    const result = diagnoseOpencodeV2Host(root, [], { resolved: generation, explicitSelection: true });
-    return { location: result.location, errors: result.errors, notes: result.warnings, generations: result.generations, generationSource: result.generationSource };
-  }
-  try {
-    const probed = probeOpencodeGenerationForDoctor();
-    const result = diagnoseOpencodeV2Host(root, [], { resolved: probed });
-    return { location: result.location, errors: result.errors, notes: result.warnings, generations: result.generations, generationSource: result.generationSource };
-  } catch (error) {
-    // Probe failure is the doctor's fail-closed refusal: no generation is
-    // guessed, the message names the failure mode and the flag recovery.
-    return {
-      location: path.join(root, "opencode.json"),
-      errors: [error instanceof Error ? error.message : String(error)],
-      notes: [],
-    };
-  }
-}
-
-async function diagnose(target: (typeof doctorTargets)[number], scope: "global" | "project", generation: OpencodeGeneration | undefined, projectRoot: string, cliVersion: string | null): Promise<{ location: string; errors: string[]; notes: string[]; generations?: OpencodeGeneration[]; generationSource?: string }> {
+async function diagnose(target: (typeof doctorTargets)[number], scope: "global" | "project", projectRoot: string, cliVersion: string | null): Promise<{ location: string; errors: string[]; notes: string[] }> {
   if (target === "opencode") {
     const root = scope === "global"
       ? path.join(os.homedir(), ".config", "opencode")
       : projectRoot;
-    return diagnoseOpencodeTarget(root, generation);
+    return diagnoseOpencodeTarget(root);
   }
   if (target === "cursor") {
     const result = diagnoseCursorHost(scope, { project: projectInstallPath(projectRoot) });
@@ -722,13 +660,11 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
         options: [
           { key: "target", flags: "--target <target>", required: false, defaultValue: "opencode" },
           { key: "scope", flags: "--scope <scope>", required: false, defaultValue: "project" },
-          { key: "generation", flags: "--opencode-generation <generation>", required: false },
         ],
       },
       input: z.object({
         target: z.enum(doctorTargets).default("opencode"),
         scope: z.enum(["global", "project"]).default("project"),
-        generation: z.enum(["v1", "v2"]).optional(),
       }),
       effects: ["read"],
       description: "Validate Morning Star setup for one supported host target.",
@@ -745,23 +681,16 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
           : undefined;
         if (unnamedProject !== undefined) return unnamedProject;
         const projectRoot = projectRootAt(context.cwd);
-        const result = await diagnose(input.target, input.scope, input.generation, projectRoot, context.versions.cli ?? null);
+        const result = await diagnose(input.target, input.scope, projectRoot, context.versions.cli ?? null);
         // MCP configs are global by default; project-scoped OpenCode uses the
         // project's own opencode.json, while dsh composes rows in its profile.
         const projectOpencodeMcpPath = input.target === "opencode" && input.scope === "project"
           ? path.join(projectRoot, "opencode.json")
           : undefined;
-        const resolvedGenerations = result.generations ?? [];
-        // A dual-host config resolves to ["v1","v2"]; the V2 host in that set
-        // still cannot read legacy flat MCP rows, so the V2 shape requirement
-        // stays on whenever v2 is among the resolved generations.
-        const v2AmongResolved = resolvedGenerations.includes("v2") || input.generation === "v2";
-        const v1AmongResolved = resolvedGenerations.includes("v1") || input.generation === "v1";
         // Concrete, executable recovery commands for the OTHER scope's file.
         const otherScope = input.scope === "project" ? "global" : "project";
-        const generationSuffix = input.generation ? ` --opencode-generation ${input.generation}` : "";
-        const otherScopeDoctorCommand = `mstar doctor --target opencode --scope ${otherScope}${generationSuffix}`;
-        const otherScopeInitCommand = `mstar init --target opencode --opencode-generation v2 --scope ${otherScope}`;
+        const otherScopeDoctorCommand = `mstar doctor --target opencode --scope ${otherScope}`;
+        const otherScopeInitCommand = `mstar init --target opencode --scope ${otherScope}`;
         const mcpHealth = (() => {
           if (input.target === "dsh") return diagnoseMcpTarget("dsh", resolveDshProfileDir());
           const direct = diagnoseMcpTarget(input.target, os.homedir(), undefined, {
@@ -769,8 +698,7 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
               ? { ompPluginConfig: path.join(result.location, "mcp.json"), expectedCliVersion: context.versions.cli }
               : {}),
             ...(projectOpencodeMcpPath === undefined ? {} : { configFilePath: projectOpencodeMcpPath }),
-            ...(v2AmongResolved ? { requireNestedV2Shape: true } : {}),
-            ...(v1AmongResolved ? { requireFlatV1Shape: true } : {}),
+            ...(input.target === "opencode" ? { requireNestedV2Shape: true } : {}),
             otherScopeDoctorCommand,
             otherScopeInitCommand,
           });
@@ -793,13 +721,13 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
         // instead of passing silently.
         const pluginRuntimeErrors: string[] = [];
         const v2Floor = OPENCODE_V2_NODE_FLOOR;
-        if (input.target === "opencode" && v2AmongResolved && v2Floor === null) {
+        if (input.target === "opencode" && v2Floor === null) {
           pluginRuntimeErrors.push(
             "OpenCode V2 plugin requires a Node with native node:sqlite, but this CLI resolves no declared floor " +
               "(its manifest declares no `engines.node`), so the PATH node was not checked. " +
               "Reinstall the CLI (`npm i -g @mstar-harness/cli`) so the manifest that declares the floor is reachable.",
           );
-        } else if (input.target === "opencode" && v2AmongResolved && v2Floor !== null) {
+        } else if (input.target === "opencode" && v2Floor !== null) {
           const nodeProbe = probePathNodeRuntime();
           if (nodeProbe.unverifiedCause !== null) {
             pluginRuntimeErrors.push(
@@ -833,8 +761,8 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
           : refusalEnvelope({ command: "doctor", status: "refused", code: "doctor.unhealthy", exitCode: 1, message: `${errors.length} issue(s)`, details: data , recovery: "Resolve the health findings listed in the doctor report. Run mstar doctor."});
       },
     }),
-    command("plugin.validate", {
-      cli: { path: ["plugin", "validate"], aliases: [], arguments: [], options: [{ key: "root", flags: "--root <path>", required: false }] },
+    command("host.plugin", {
+      cli: { path: ["host", "plugin"], aliases: [], arguments: [], options: [{ key: "root", flags: "--root <path>", required: false }] },
       input: z.object({ root: z.string().optional() }),
       effects: ["validate"],
       description: "Validate a plugin package against Agent Plugins v1.0.0.",
@@ -843,15 +771,15 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
         // exists in a directory somebody named: on a connection that declared
         // no workspace it is the HOST's checkout, and validating the host's own
         // package as the caller's answer is a silent wrong answer.
-        const unnamedRoot = launchDirectoryRefusal("plugin.validate", context, {
+        const unnamedRoot = launchDirectoryRefusal("host.plugin", context, {
           fields: [{ field: "root", subject: "the plugin package", value: input.root }],
         });
         if (unnamedRoot !== undefined) return unnamedRoot;
         const root = pluginRoot(input.root, context.cwd);
         const result = validateAgentPlugin(root);
         return result.ok
-          ? ok("plugin.validate", { root, ...result })
-          : refusalEnvelope({ command: "plugin.validate", status: "refused", code: "plugin.invalid", exitCode: 1, message: result.errors.join("\n"), details: { root, ...result } , recovery: "Correct the plugin package errors listed in the validation report. Run mstar plugin validate."});
+          ? ok("host.plugin", { root, ...result })
+          : refusalEnvelope({ command: "host.plugin", status: "refused", code: "plugin.invalid", exitCode: 1, message: result.errors.join("\n"), details: { root, ...result } , recovery: "Correct the plugin package errors listed in the validation report. Run mstar host plugin."});
       },
     }),
     command("host.detect", {

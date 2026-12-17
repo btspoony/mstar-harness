@@ -531,8 +531,8 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     prose: "Settle the in-flight unit's recorded operation by its own identity, then resume the run.",
   }),
   "env.run-origin": () => ({
-    action: { kind: "env", name: "MSTAR_RUN_ORIGIN", sourceArgv: ["mstar", "run", "origin", "--shell"] },
-    prose: "Publish a run origin in the launcher environment (mstar run origin --shell prints the export line), then rerun the SDD launch.",
+    action: { kind: "env", name: "MSTAR_RUN_ORIGIN", sourceArgv: ["mstar", "session", "origin", "--shell"] },
+    prose: "Publish a run origin in the launcher environment (mstar session origin --shell prints the export line), then rerun the SDD launch.",
   }),
   "sdd.resume-ledger": ({ details }) => ({
     argv: [
@@ -640,7 +640,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
       return {
         argv: [
           ["mstar", "workflow", "resume", "--workflow", workflow, "--reason", "<text>", "--harness", "<harness>"],
-          ["mstar", "session", "run", "--workflow", workflow, "--role", "coordinator", "--session-id", "<new-session-id>", "--harness", "<harness>", "--", "<command>"],
+          ["mstar", "session", "run", "--workflow", workflow, "--session-id", "<new-session-id>", "--harness", "<harness>", "--", "<command>"],
         ],
         prose: "Bring the lifecycle back to running, then retry the launch under the coordinator identity.",
       };

@@ -286,7 +286,6 @@ const planRunInput = z.object({
   completionPolicy: z.string().min(1).optional(),
   worktreePath: z.string().min(1).optional(),
   workingBranch: z.string().min(1).optional(),
-  acceptanceGate: z.literal("pm-acceptance").optional(),
   findingsCleanup: z.enum(["zero-residual", "allow-residual"]).optional(),
   harness: z.string().optional(),
   operation: z.string().min(1).optional(),
@@ -412,19 +411,17 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           const preparationDigest = createHash("sha256").update(JSON.stringify({
             worktreePath: input.worktreePath ?? null,
             workingBranch: input.workingBranch ?? null,
-            acceptanceGate: input.acceptanceGate ?? null,
             findingsCleanup: input.findingsCleanup ?? null,
           }), "utf8").digest("hex").slice(0, 16);
           const preparationOperation = input.operation === undefined ? `${operation}.prepare.${preparationDigest}` : `${operation}.prepare`;
           const hasPreparation = input.worktreePath !== undefined || input.workingBranch !== undefined
-            || input.acceptanceGate !== undefined || input.findingsCleanup !== undefined;
+            || input.findingsCleanup !== undefined;
           if (hasPreparation) {
             const prepared = await executePlan("plan.prepare", {
               workflow: planId,
               plan: planId,
               ...(input.worktreePath === undefined ? {} : { worktreePath: input.worktreePath }),
               ...(input.workingBranch === undefined ? {} : { workingBranch: input.workingBranch }),
-              ...(input.acceptanceGate === undefined ? {} : { acceptanceGate: input.acceptanceGate }),
               ...(input.findingsCleanup === undefined ? {} : { findingsCleanup: input.findingsCleanup }),
               ...(input.harness === undefined ? {} : { harness: input.harness }),
               operation: preparationOperation,

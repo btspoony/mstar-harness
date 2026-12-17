@@ -355,7 +355,7 @@ export async function evaluateRegisteredPhaseGate(
       code: "iteration.gate.compass-ref-missing",
       message: `iteration '${iteration}' records no compass_ref, so no phase gate can be evaluated`,
       details: { iteration },
-      recovery: `Repair the registered compass pointer with mstar workflow compass-ref --workflow ${iteration} --compass <path> --reason <text>, then retry mstar iteration next --iteration <iteration-id>.`,
+      recovery: `Repair the registered compass pointer with mstar workflow config --workflow ${iteration} --compass <path> --reason <text>, then retry mstar iteration next --iteration <iteration-id>.`,
     } };
   }
   const compassPath = resolve(root, compassRef);
