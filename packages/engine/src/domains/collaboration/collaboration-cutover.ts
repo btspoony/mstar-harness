@@ -325,10 +325,12 @@ function readRows(
   table: string,
   columns: readonly string[],
   filter = "",
+  selectColumns: readonly string[] = columns,
 ): unknown[][] {
-  const list = columns.join(", ");
+  const selectList = selectColumns.join(", ");
+  const orderList = columns.join(", ");
   const rows = db
-    .prepare(`select ${list} from ${table} ${filter} order by ${list}`)
+    .prepare(`select ${selectList} from ${table} ${filter} order by ${orderList}`)
     .all() as Array<Record<string, unknown>>;
   return rows.map((row) => columns.map((column) => (typeof row[column] === "bigint" ? String(row[column]) : row[column])));
 }
@@ -368,10 +370,13 @@ const CUTOVER_TARGET_TABLES: readonly string[] = [
   "issue_counter",
 ];
 
+// Combined sources from the cross-authority move release carry to_ref; v1 sources omit it.
+const RELATION_SOURCE_COLUMNS = ["from_issue", "relation", "to_issue", "to_ref"] as const;
+
 function legacyRecords(
   legacyRows: Record<string, unknown[][]>,
   table: string,
-  columns: readonly string[] = COLLABORATION_COLUMNS[table]!,
+  columns: readonly string[] = table === "relations" ? RELATION_SOURCE_COLUMNS : COLLABORATION_COLUMNS[table]!,
 ): Array<Record<string, unknown>> {
   return (legacyRows[table] ?? []).map((row) =>
     Object.fromEntries(columns.map((column, index) => [column, row[index]])),
@@ -392,11 +397,14 @@ function readLegacySourceRows(db: StoreDb): Record<string, unknown[][]> {
           `an earlier combined source: run the cutover with the release that wrote that store, then re-plan here. Nothing was written.`,
       );
     }
-    const columns = COLLABORATION_COLUMNS[table]!;
+    const columns =
+      table === "relations" ? RELATION_SOURCE_COLUMNS : COLLABORATION_COLUMNS[table]!;
     const present = new Set(
       (db.prepare(`pragma table_info(${table})`).all() as Array<{ name?: unknown }>).map((column) => column.name),
     );
-    const missing = columns.filter((column) => !present.has(column));
+    // Older combined sources predate to_ref; read it as null so the projection stays shape-identical.
+    const required = table === "relations" ? columns.filter((column) => column !== "to_ref") : columns;
+    const missing = required.filter((column) => !present.has(column));
     if (missing.length > 0) {
       throw new StoreError(
         "collaboration.cutover-required",
@@ -405,7 +413,10 @@ function readLegacySourceRows(db: StoreDb): Record<string, unknown[][]> {
           `then re-plan here. Nothing was written.`,
       );
     }
-    rows[table] = readRows(db, table, columns);
+    const selectColumns = columns.map((column) =>
+      column === "to_ref" && !present.has("to_ref") ? "null as to_ref" : column,
+    );
+    rows[table] = readRows(db, table, columns, "", selectColumns);
   }
   return rows;
 }
@@ -616,7 +627,7 @@ function projectCutoverRows(
     milestones,
     issues,
     occurrences: copyTargetTable(legacyRows, "occurrences"),
-    relations: copyTargetTable(legacyRows, "relations", { to_ref: null }),
+    relations: copyTargetTable(legacyRows, "relations"),
     provenance: copyTargetTable(legacyRows, "provenance"),
     issue_transitions: copyTargetTable(legacyRows, "issue_transitions"),
     issue_sync_state: copyTargetTable(legacyRows, "issue_sync_state", bindingOverride),

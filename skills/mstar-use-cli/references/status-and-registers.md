@@ -108,7 +108,6 @@ Open findings are issues in the repository's collaboration lane (`collaboration.
 **When no store exists**, a consumer command refuses `store.not-initialized` (exit 1) instead of falling back to file state. Recovery names the bootstrap paths and the remaining disposition: a genuinely empty workspace runs `mstar harness init` then `mstar store init`; a workspace whose only historical inputs are execution-era (`status.json`, workflow snapshots) retires them and publishes a fresh collaboration lane with `mstar store init --discard-legacy --harness <absolute-path>`; an `iterations/` index is collaboration-bearing and first needs the reviewed legacy-input retirement steps the refusal lists before the same discard; file-era residual registers are not read or moved here — migrate them with `mstar store migrate` on the 5.0 release line or the 6.0 release candidate rc.1 before upgrading to the 6.0 release candidate rc.2; and a workspace without an ACTIVE store cannot execute a plan — it bootstraps one first and the gates still apply.
 
 ```sh
-mstar store migrate --out <path>              # default: read-only preview manifest (writes no DB)
 mstar store migrate --apply --manifest <path> # the explicit reviewed apply → staged store
 mstar store backup --out <path>               # verified collaboration image + manifest; store.db is never part of it
 mstar store activate --manifest <path> --operator <name>      # the barrier; --attestation is an optional override

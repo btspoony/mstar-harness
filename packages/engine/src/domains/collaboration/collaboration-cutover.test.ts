@@ -223,8 +223,10 @@ create table occurrences(
 create table relations(
   from_issue text not null references issues(id),
   relation text not null,
-  to_issue text not null references issues(id),
-  primary key (from_issue, relation, to_issue)
+  to_issue text references issues(id),
+  to_ref text,
+  primary key (from_issue, relation, to_issue),
+  check ((to_issue is null) <> (to_ref is null))
 );
 create table provenance(
   id integer primary key,
@@ -371,6 +373,7 @@ values ('I-000002', 'open', 'resolved', 'tester', '2026-11-21T00:00:00.000Z', '2
 insert into provenance(issue_id, kind, target, source_hash, origin)
 values ('I-000001', 'plan', 'plan-one', 'hash-one', 'scoped');
 insert into relations(from_issue, relation, to_issue) values ('I-000001', 'related', 'I-000002');
+insert into relations(from_issue, relation, to_issue, to_ref) values ('I-000001', 'blocks', null, 'external:issue-9');
 insert into project_bindings(project_id, provider, workspace, team, remote_project, revision, updated_at)
 values ('p-one', 'linear', 'acme', 'ENG', 'acme/eng', 1, '2026-11-21T00:00:00.000Z');
 insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at)
@@ -523,7 +526,7 @@ describe("collaboration cutover", () => {
     const manifest = await planCollaborationCutover(source.context);
     expect(manifest.blockers).toEqual([]);
     expect(manifest.source).toMatchObject({ storeId: source.storeId, epoch: 1, schemaVersion: MIGRATIONS.length, revision: 7 });
-    expect(manifest.counts).toMatchObject({ issues: 2, occurrences: 2, relations: 1, provenance: 1, issue_counter: 1 });
+    expect(manifest.counts).toMatchObject({ issues: 2, occurrences: 2, relations: 2, provenance: 1, issue_counter: 1 });
 
     const receipt = await applyCollaborationCutover(source.context, manifest);
     expect(receipt).toMatchObject({ manifestId: manifest.manifestId, phase: "verified", replayed: false });
@@ -542,6 +545,12 @@ describe("collaboration cutover", () => {
     expect(staged.rows.milestones![0]).toMatchObject({ name: "Milestone One", ordinal: 0, effort_sessions: null });
     expect(ids(staged.rows.issue_transitions!, "to_disposition")).toEqual(["resolved"]);
     expect(staged.rows.repository_binding![0]).toMatchObject({ id: 1, remote_project: "acme/eng" });
+    expect(staged.rows.relations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ from_issue: "I-000001", relation: "related", to_issue: "I-000002", to_ref: null }),
+        expect.objectContaining({ from_issue: "I-000001", relation: "blocks", to_issue: null, to_ref: "external:issue-9" }),
+      ]),
+    );
     expect(staged.foreignKeyViolations).toEqual([]);
 
     await expect(readCollaborationAuthority(source.context)).rejects.toMatchObject({ code: "collaboration.not-active" });
