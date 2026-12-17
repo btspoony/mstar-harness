@@ -297,7 +297,6 @@ function prepareConfig(fixture: Fixture, overrides: { worktreePath?: string; wor
   return [
     "--worktree-path", overrides.worktreePath ?? fixture.worktreePath,
     "--working-branch", overrides.workingBranch ?? "feature/exec-session",
-    "--acceptance-gate", "pm-acceptance",
     "--findings-cleanup", "allow-residual",
   ];
 }
@@ -357,8 +356,6 @@ describe("mstar session run — documented invocation", () => {
         "run",
         "--workflow",
         WORKFLOW_ID,
-        "--role",
-        "coordinator",
         "--harness",
         fixture.harnessDir,
         "--",
@@ -397,8 +394,6 @@ describe("mstar session run — documented invocation", () => {
         "run",
         "--workflow",
         WORKFLOW_ID,
-        "--role",
-        "coordinator",
         "--harness",
         fixture.harnessDir,
         "--",
@@ -425,8 +420,6 @@ describe("mstar session run — documented invocation", () => {
         "run",
         "--workflow",
         WORKFLOW_ID,
-        "--role",
-        "coordinator",
         "--harness",
         fixture.harnessDir,
         "--",
@@ -583,7 +576,7 @@ describe("mstar session run — inherited identity transport", () => {
     // The launch hands the child the caller's verified identity and deletes
     // MSTAR_HOST_SESSION_ID; the child CLI runs a real coordinator read with it.
     const launched = runCli(
-      ["session", "run", "--workflow", WORKFLOW_ID, "--role", "coordinator", "--harness", fixture.harnessDir,
+      ["session", "run", "--workflow", WORKFLOW_ID, "--harness", fixture.harnessDir,
         "--", process.execPath, "run", CLI_ENTRY, "plan", "status", "--workflow", WORKFLOW_ID, "--plan", PLAN_ID, "--harness", fixture.harnessDir],
       fixture,
       identity,
@@ -1131,20 +1124,20 @@ describe("mstar workflow resume --recover — a terminal workflow's held lease",
   });
 });
 
-describe("mstar status validate — tokens of the active register", () => {
-  test("reports the root and per-workflow tokens the active writes expect", async () => {
+describe("mstar status validate — no CAS tokens published", () => {
+  test("reports the active register state without CAS tokens", async () => {
     const fixture = await activeFixture("mstar-session-tokens");
     const identity = coordinatorIdentity();
     registerThroughAuthority(fixture, identity);
 
     const validated = runCli(["status", "validate"], fixture);
     expect(validated.exitCode).toBe(0);
-    const tokens = await tokensOf(fixture);
     const data = dataOf(validated);
-    expect(data.token).toBe(tokens.root);
+    expect(data.token).toBeUndefined();
     expect(data.state).toBe("execution");
-    const rows = data.workflows as Array<{ token: string }>;
-    expect(rows[0]?.token).toBe(tokens.workflow);
+    const rows = data.workflows as Array<{ token?: string }>;
+    expect(rows[0]?.token).toBeUndefined();
+    expect(JSON.stringify(validated.stdout)).not.toMatch(/"(?:token|workflowToken|planTokens)"/);
   });
 });
 
@@ -1195,8 +1188,8 @@ describe("mstar status validate — disclosed authority state", () => {
     expect(activeResult.exitCode).toBe(0);
     const activeData = dataOf(activeResult);
     expect(activeData.state).toBe("execution");
-    expect(activeData.token).toBe((await tokensOf(active)).root);
-    expect((activeData.workflows as Array<{ token: string }>)[0]?.token).toBe((await tokensOf(active)).workflow);
+    expect(activeData.token).toBeUndefined();
+    expect((activeData.workflows as Array<{ token?: string }>)[0]?.token).toBeUndefined();
   });
   test("refuses an unreadable authority store with its typed cause and actionable self-check", async () => {
     const fixture = await legacyFixture("mstar-session-unreadable-state");
@@ -1697,7 +1690,7 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
     const details = objectMember(envelope, "details");
     expect(details).toMatchObject({ expected: "feature/exec-session", actual: "feature/anchor-mismatch" });
     // see packages/commands/src/families/plan.ts (planRefusedNext): the recorded anchor is repaired before the completion retries.
-    expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "delivery-anchors"]);
+    expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "config"]);
   }, 30_000);
 
   test("a plan.done refusal for a row with no recorded scope recovers through plan prepare, not the anchor repair", async () => {
@@ -2063,7 +2056,6 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
           "--plan", plan.id,
           "--worktree-path", plan.worktree,
           "--working-branch", plan.branch,
-          "--acceptance-gate", "pm-acceptance",
           "--findings-cleanup", "allow-residual",
           "--operation", `prepare-${plan.id}`,
           ...sessionArg,

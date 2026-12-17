@@ -6,7 +6,7 @@ import { Client, InMemoryTransport, type CallToolResult } from "@modelcontextpro
 import { McpServer } from "@modelcontextprotocol/server";
 import { getCommandDefinitions, getCommandSchemas, isCliOnlyCommand, type CommandDefinition, type CommandEnvelope, type InvocationContext, type ToolProfile } from "@mstar-harness/commands";
 import { selectToolProfile } from "@mstar-harness/commands/lazy";
-import { cliOnlyFoldMember, publishedFoldMember, registerMcpCommands, type McpConnectionBasis, type ResolveContext } from "../src/mcp/register";
+import { publishedFoldMember, registerMcpCommands, type McpConnectionBasis, type ResolveContext } from "../src/mcp/register";
 import { inputFields } from "../src/schema-branches";
 import { FAMILY_PURPOSE, actionOf, familyOf, familyToolName, foldFamilyTools, publishedTriple } from "../src/mcp/fold";
 
@@ -72,7 +72,6 @@ async function withClient(
   // testing the registration projection passes the default shared connection.
   // see packages/cli/src/mcp/stdio.ts `createContextResolver`
   const resolver: ResolveContext = Object.assign(() => baseContext(cwd), {
-    defaultHarness: connection.pinned ? join(cwd, ".mstar") : undefined,
     callerIdentity: connection.callerIdentity,
   });
   try {
@@ -116,10 +115,7 @@ function schemaExamples(text: string): Array<Record<string, unknown>> {
 describe("folded MCP command families", () => {
   test("one published tool per family, carrying the family's real action list", async () => {
     const families = new Map<string, string[]>();
-    for (const definition of definitions) {
-      // see packages/commands/src/cli-only.ts — a CLI-only command publishes its
-      // action with no fields; it is still a member of its family tool, so the
-      // action list below covers it.
+    for (const definition of definitions.filter((entry) => !isCliOnlyCommand(entry.id))) {
       const family = familyOf(definition);
       families.set(family, [...(families.get(family) ?? []), actionOf(definition.id)]);
     }
@@ -129,10 +125,15 @@ describe("folded MCP command families", () => {
       for (const [family, actions] of families) {
         const tool = tools.find((entry) => entry.name === familyToolName(family));
         if (tool === undefined) throw new Error(`unpublished family tool: ${family}`);
-        expect(actionEnum(tool)).toEqual(actions);
-        expect(tool.inputSchema.required).toEqual(["action"]);
+        if (actions.length === 1) {
+          expect(actionEnum(tool)).toEqual([]);
+          expect(tool.inputSchema.required ?? []).not.toContain("action");
+        } else {
+          expect(actionEnum(tool)).toEqual(actions);
+          expect(tool.inputSchema.required).toEqual(["action"]);
+        }
         // The selector is a transport concern: it is listed, never required.
-        expect(tool.inputSchema.required).not.toContain("sessionId");
+        expect(tool.inputSchema.required ?? []).not.toContain("sessionId");
       }
     });
   });
@@ -196,8 +197,8 @@ describe("folded MCP command families", () => {
       "sdd.checkpoint",
       "sdd.resume",
       "sdd.exec",
-      "run.origin",
-      "dispatch.validate",
+      "session.origin",
+      "roles.dispatch",
       "roles.direct",
       "audit.validate",
     ];
@@ -282,9 +283,8 @@ describe("folded MCP command families", () => {
   const SHARED_CONNECTION: McpConnectionBasis = { unpinnedRootRequired: true, publishSelector: false };
 
   function publishedMembers(basis: McpConnectionBasis = SHARED_CONNECTION) {
-    return definitions.map((definition) => ({ member: isCliOnlyCommand(definition.id)
-      ? cliOnlyFoldMember(definition)
-      : publishedFoldMember(definition, getCommandSchemas([definition])[0]!, basis).member }));
+    return definitions.filter((definition) => !isCliOnlyCommand(definition.id))
+      .map((definition) => ({ member: publishedFoldMember(definition, getCommandSchemas([definition])[0]!, basis).member }));
   }
 
   /**
@@ -439,12 +439,13 @@ describe("folded MCP command families", () => {
       input: getCommandSchemas([definition])[0]!.input as Readonly<Record<string, unknown>>,
     })));
     for (const family of folded) {
-      // The pointer carries the mandatory selector: `mstar_schema` refuses a
-      // call without one, so an action-less example is a next step that fails.
-      expect(family.description).toContain('mstar_schema {"action":"schema","command"');
+      // The pointer carries the real command example: `mstar_schema` refuses
+      // a call without a selector, so an action-less example is a next step
+      // that fails.
+      expect(family.description).toContain('mstar_schema {"command":');
       // A multi-action family must spell the derivation, not only one example.
       if (family.actions.length > 1) {
-        expect(family.description).toContain('{"action":"schema","command":"<family>.<action>"}');
+        expect(family.description).toContain('"command":"<family>.<action>"');
       }
       const named = [...family.description.matchAll(/"command":"([^"]+)"/g)]
         .map((match) => match[1]!)
@@ -537,24 +538,12 @@ describe("folded MCP command families", () => {
     expect(missing).toEqual([]);
   });
 
-  test("store publishes one CLI-only action per command, refusing with its own shell route", async () => {
+  test("store publishes no MCP tool or actions", async () => {
     const storeIds = definitions.map((definition) => definition.id).filter((id) => id.startsWith("store."));
     expect(storeIds.length).toBeGreaterThan(0);
-    await withClient(async (client, tools) => {
-      const store = tools.find((tool) => tool.name === familyToolName("store"));
-      expect(store).toBeDefined();
-      // see packages/commands/src/cli-only.ts — every command is discoverable as
-      // an action of this one tool.
-      expect(actionEnum(store!)).toEqual(storeIds.map((id) => actionOf(id)));
-      // see packages/commands/src/cli-only.ts — no store field is published: the
-      // refusal happens before admission, so a field would advertise an input no
-      // call can carry.
-      const fields = Object.keys((store!.inputSchema.properties ?? {}) as Record<string, unknown>).filter((name) => name !== "action");
-      expect(fields).toEqual([]);
-      const refused = envelope(await call(client, "mstar_store", { action: "init", harness: "/tmp/harness" }));
-      expect(refused).toMatchObject({ status: "refused", code: "store.init.cli-only", exitCode: 1 });
-      expect(refused.details?.cli).toBe("mstar store init");
-      expect(String(refused.details?.recovery)).toContain("mstar store init");
+    await withClient(async (_client, tools) => {
+      expect(tools.find((tool) => tool.name === familyToolName("store"))).toBeUndefined();
+      expect(tools.map((tool) => tool.name)).not.toContain("mstar_store");
     });
   });
 
@@ -572,7 +561,7 @@ describe("folded MCP command families", () => {
       const refused = envelope(await call(client, "mstar_review", { action: "size", base: "main", head: "HEAD", findings: "findings.json" }));
       expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input" });
       expect(JSON.stringify(refused.details)).toContain("findings");
-      const schema = envelope(await call(client, "mstar_schema", { action: "schema", command: "review.verify" }));
+      const schema = envelope(await call(client, "mstar_schema", { command: "review.verify" }));
       expect(schema).toMatchObject({ status: "ok", command: "schema" });
     });
   });
@@ -601,7 +590,7 @@ describe("folded MCP command families", () => {
     await withClient(async (client) => {
       const tool = (await client.listTools()).tools.find((entry) => entry.name === "mstar_host");
       const actions = (tool?.inputSchema.properties as { action?: { enum?: readonly string[] } } | undefined)?.action?.enum ?? [];
-      expect(actions).toEqual(["detect", "skill-root"]);
+      expect(actions).toEqual(["plugin", "detect", "skill-root"]);
       for (const args of [{ action: "detect-signals" }, {}]) {
         const refusal = envelope(await call(client, "mstar_host", args));
         expect(refusal).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
@@ -635,14 +624,14 @@ describe("folded MCP command families", () => {
           expect(paths).toContain(key);
           expect(refusal.message).toContain(key);
         }
-        expect(refusal.details?.actions).toEqual(["detect", "skill-root"]);
+        expect(refusal.details?.actions).toEqual(["plugin", "detect", "skill-root"]);
         expect(refusal.details?.recovery).toContain("mstar_schema");
       }
 
       // The recovery's own next step must run: read the family's real fields
       // with the route the refusal names (the second step, a valid action on
       // the family tool itself, is the `accepted` case below).
-      const shape = envelope(await call(client, "mstar_schema", { action: "schema", family: "host" }));
+      const shape = envelope(await call(client, "mstar_schema", { family: "host" }));
       expect(shape).toMatchObject({ status: "ok", data: { kind: "family", family: "host" } });
 
       // A key a real member accepts is only one action's business: the unknown
@@ -722,16 +711,17 @@ describe("folded MCP command families", () => {
     await withClient(async (client, tools) => {
       const tool = tools.find((entry) => entry.name === "mstar_schema");
       if (tool === undefined) throw new Error("unpublished family tool: mstar_schema");
-      expect(tool.description).toContain("- schema: exactly one of command, family, type");
+      expect(tool.description).toContain("Input: exactly one of command, family, type");
       expect(tool.description).not.toContain("no required fields");
       const properties = (tool.inputSchema.properties ?? {}) as Record<string, unknown>;
+      expect(properties.action).toBeUndefined();
       for (const selector of ["command", "family", "type"]) expect(properties[selector]).toBeDefined();
       // The selector-less call is still refused, and the refusal names them all.
-      const refused = envelope(await call(client, "mstar_schema", { action: "schema" }));
+      const refused = envelope(await call(client, "mstar_schema", {}));
       expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input" });
       for (const selector of ["command", "family", "type"]) expect(refused.message).toContain(selector);
       // Following the published requirement succeeds.
-      const accepted = envelope(await call(client, "mstar_schema", { action: "schema", family: "host" }));
+      const accepted = envelope(await call(client, "mstar_schema", { family: "host" }));
       expect(accepted).toMatchObject({ status: "ok", data: { kind: "family", family: "host" } });
     });
   });
@@ -751,7 +741,6 @@ describe("folded MCP command families", () => {
    */
   test("a session selector the selected action does not read refuses before admission", async () => {
     const cases = [
-      { tool: "mstar_status", id: "status.tech-debt", action: "tech-debt", accepting: ["validate"] },
       { tool: "mstar_iteration", id: "iteration.next", action: "next", accepting: ["run"] },
       { tool: "mstar_worktree", id: "worktree.verify", action: "verify", accepting: ["register"] },
     ] as const;
@@ -775,7 +764,7 @@ describe("folded MCP command families", () => {
         const clean = envelope(await call(client, entry.tool, { action: entry.action }));
         expect(clean.details?.selectors).toBeUndefined();
       }
-      const sibling = envelope(await call(client, "mstar_schema", { action: "schema", family: "plan" }));
+      const sibling = envelope(await call(client, "mstar_schema", { family: "plan" }));
       expect(sibling).toMatchObject({ command: "schema", status: "ok" });
     });
   });
@@ -822,13 +811,13 @@ describe("folded MCP command families", () => {
   test("a refused selector, a rejected field and a missing field share one refusal", async () => {
     await withClient(async (client) => {
       const value = "selector-value-that-must-not-be-echoed";
-      const refused = envelope(await call(client, "mstar_workflow", { action: "status", sessionId: value, bogus: 1 }));
+      const refused = envelope(await call(client, "mstar_workflow", { action: "status", sessionId: value, bogus: 1, harness: "/nonexistent/.mstar" }));
       expect(refused).toMatchObject({ command: "workflow.status", status: "usage", code: "command.invalid-input", exitCode: 2 });
       const paths = (refused.details?.diagnostics ?? []).map((entry) => (entry as { path?: string }).path);
       // The refused selector, the rejected key, then the action's own admission
       // problem — the refused selector is never re-offered to admission.
       expect(paths).toEqual(["sessionId", "bogus", "workflow"]);
-      expect(refused.details?.selectors).toEqual([{ key: "sessionId", acceptingActions: ["resume", "close", "cleanup", "evidence", "delivery-anchors", "delivery-snapshot", "compass-ref"] }]);
+      expect(refused.details?.selectors).toEqual([{ key: "sessionId", acceptingActions: ["resume", "close", "cleanup", "evidence", "config", "delivery-snapshot", "note"] }]);
       expect(refused.details?.fields).toEqual(["bogus"]);
       for (const text of [refused.message, String(refused.details?.recovery)]) {
         expect(text).toContain("bogus");
@@ -842,7 +831,7 @@ describe("folded MCP command families", () => {
     await withClient(async (client) => {
       // The one status action that declares `sessionId`: the call reaches its
       // own definition instead of the selector refusal above.
-      const accepted = envelope(await call(client, "mstar_workflow", { action: "close", sessionId: "accepted-session" }));
+      const accepted = envelope(await call(client, "mstar_workflow", { action: "close", sessionId: "accepted-session", harness: "/nonexistent/.mstar" }));
       expect(accepted.command).toBe("workflow.close");
       expect(accepted.message).not.toContain("does not declare");
 

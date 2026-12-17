@@ -69,7 +69,7 @@ async function withClient(run: (client: Client) => Promise<void>): Promise<void>
   const server = new McpServer({ name: "scaffolds-audit", version: "1.0.0" });
   const client = new Client({ name: "scaffolds-audit", version: "1.0.0" });
   const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
-  const resolver: ResolveContext = Object.assign(() => baseContext(cwd), { defaultHarness: join(cwd, ".mstar") });
+  const resolver: ResolveContext = () => baseContext(cwd);
   try {
     registerMcpCommands(server, definitions, resolver);
     await server.connect(serverEnd);

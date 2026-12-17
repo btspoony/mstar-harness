@@ -39,11 +39,12 @@
  * injected via PATH.
  */
 import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dshAdapter } from "../src/adapters/dsh";
-import { dshFallbacksSpec, dshFallbacksVersion } from "@mstar-harness/commands";
+import { diagnoseDshHost, dshFallbacksSpec, dshFallbacksVersion } from "@mstar-harness/commands";
 import { readHarnessVersion } from "../src/utils";
 import { runCli, type RunResult } from "./harness";
 
@@ -629,14 +630,18 @@ describe("dshAdapter.runInstallInit", () => {
   });
 });
 
-describe("dshAdapter.runInstallDoctor", () => {
+function liveDshDoctor(): { location: string; errors: string[]; notes: string[] } {
+  return diagnoseDshHost((args) => execFileSync("dsh", args, { encoding: "utf8", env: process.env, stdio: ["ignore", "pipe", "pipe"] }).trimEnd());
+}
+
+describe("diagnoseDshHost (live doctor)", () => {
   test("both rows mounted: healthy, capability words present in notes", () => {
     const fake = makeFakeDsh(DUMP_BOTH);
     const dshHome = mkdtempSync(join(tmpdir(), "dsh-home-"));
     try {
       let result: { location: string; errors: string[]; notes?: string[] } | undefined;
       withDshHomeAndPath(dshHome, fake, dshFallbacksVersion(), () => {
-        result = dshAdapter.runInstallDoctor?.("global");
+        result = liveDshDoctor();
       });
       expect(result).toBeDefined();
       expect(result!.errors).toEqual([]);
@@ -654,7 +659,7 @@ describe("dshAdapter.runInstallDoctor", () => {
     try {
       let result: { location: string; errors: string[]; notes?: string[] } | undefined;
       withDshHomeAndPath(dshHome, fake, "0.5.1", () => {
-        result = dshAdapter.runInstallDoctor?.("global");
+        result = liveDshDoctor();
       });
       expect(result).toBeDefined();
       expectNote(result!.notes ?? [], `${FALLBACKS_SPEC}: drifted`);
@@ -676,7 +681,7 @@ describe("dshAdapter.runInstallDoctor", () => {
       try {
         let result: { location: string; errors: string[]; notes?: string[] } | undefined;
         withPath(fake.binDir, () => {
-          result = dshAdapter.runInstallDoctor?.("global");
+          result = liveDshDoctor();
         });
         expect(result).toBeDefined();
         expectNote(result!.notes ?? [], `${MSTAR_ROW}: mounted`);
@@ -693,7 +698,7 @@ describe("dshAdapter.runInstallDoctor", () => {
     try {
       let result: { location: string; errors: string[]; notes?: string[] } | undefined;
       withPath(fake.binDir, () => {
-        result = dshAdapter.runInstallDoctor?.("global");
+        result = liveDshDoctor();
       });
       expect(result).toBeDefined();
       expectNote(result!.notes ?? [], `${MSTAR_ROW}: mounted`);
@@ -710,7 +715,7 @@ describe("dshAdapter.runInstallDoctor", () => {
     try {
       let result: { location: string; errors: string[]; notes?: string[] } | undefined;
       withDshHomeAndPath(dshHome, fake, dshFallbacksVersion(), () => {
-        result = dshAdapter.runInstallDoctor?.("global");
+        result = liveDshDoctor();
       });
       expect(result).toBeDefined();
       expectNote(result!.notes ?? [], `${MSTAR_ROW}: uninstalled`);
@@ -728,7 +733,7 @@ describe("dshAdapter.runInstallDoctor", () => {
     try {
       let result: { location: string; errors: string[]; notes?: string[] } | undefined;
       withDshHomeAndPath(dshHome, fake, dshFallbacksVersion(), () => {
-        result = dshAdapter.runInstallDoctor?.("global");
+        result = liveDshDoctor();
       });
       expect(result).toBeDefined();
       expectNote(result!.notes ?? [], `${MSTAR_ROW}: disabled`);
@@ -745,7 +750,7 @@ describe("dshAdapter.runInstallDoctor", () => {
     try {
       let result: { location: string; errors: string[]; notes?: string[] } | undefined;
       withPath(fake.binDir, () => {
-        result = dshAdapter.runInstallDoctor?.("global");
+        result = liveDshDoctor();
       });
       expect(result).toBeDefined();
       expect(result!.errors.some((line) => line.includes("could not probe installed plugins"))).toBe(true);
@@ -760,7 +765,7 @@ describe("dshAdapter.runInstallDoctor", () => {
     try {
       let result: { location: string; errors: string[]; notes?: string[] } | undefined;
       withPath(fake.binDir, () => {
-        result = dshAdapter.runInstallDoctor?.("global");
+        result = liveDshDoctor();
       });
       expect(result).toBeDefined();
       expect(result!.errors.some((line) => line.includes("could not parse installed plugins from dump"))).toBe(
@@ -779,7 +784,7 @@ describe("dshAdapter.runInstallDoctor", () => {
     try {
       let result: { location: string; errors: string[]; notes?: string[] } | undefined;
       withPath(emptyDir, () => {
-        result = dshAdapter.runInstallDoctor?.("global");
+        result = liveDshDoctor();
       });
       expect(result).toBeDefined();
       expect(result!.errors.some((line) => line.includes("dsh CLI not found on PATH"))).toBe(true);

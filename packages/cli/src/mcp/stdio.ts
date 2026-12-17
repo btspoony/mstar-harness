@@ -50,7 +50,7 @@ const NULL_ROOT_BOOTSTRAP_COMMANDS = new Set(["harness.init"]);
  * - every command whose `harness` input or flag is its ROOT selector (the root
  *   is its own input, and admission requires it on an unpinned connection);
  * - commands that read `invocation.controlRoot` (`persist.*`, `dashboard`,
- *   `compound.validate`'s catalog query, `worktree.verify`, …) or derive an
+ *   `worktree.verify`, …) or derive an
  *   implicit harness path from the invocation workspace (harness.commands'
  *   `{REVIEW_DIR}`, `review.report-path`'s default review dir, `sdd.workspace`,
  *   `status.validate`);
@@ -63,19 +63,18 @@ const NULL_ROOT_BOOTSTRAP_COMMANDS = new Set(["harness.init"]);
 const ROOT_FREE_COMMANDS: ReadonlySet<string> = new Set([
   "schema",
   "harness.paths",
+  "harness.report",
   "host.detect",
   "host.skill-root",
+  "host.plugin",
   "doctor",
-  "plugin.validate",
-  "report",
   "lint",
-  "design-md.validate",
-  "skill.lint",
   "roles.validate",
   "roles.direct",
-  "qc.validate-report",
+  "roles.dispatch",
   "review.seats",
-  "dispatch.validate",
+  "review.validate-qc-report",
+  "review.cleanup",
   "worktree.qc-alignment",
   "iteration.push-check",
   "audit.scan",
@@ -90,15 +89,12 @@ const ROOT_FREE_COMMANDS: ReadonlySet<string> = new Set([
   "review.tally",
   "review.verify",
   "pr.merge-gate",
-  "store.collaboration.plan",
-  "store.collaboration.apply",
-  "store.collaboration.activate",
   "store.collaboration.restore",
   "store.collaboration.adopt",
   "store.collaboration.bind",
   "store.collaboration.show",
   "store.collaboration.withdraw",
-  "run.origin",
+  "session.origin",
   "sdd.checkpoint",
   "sdd.resume",
 ]);
@@ -282,12 +278,6 @@ export function createContextResolver(options: McpStdioOptions = {}): ResolveCon
       effects,
     };
   };
-  // why: The connection declares no root: every call that touches process state
-  // names one, and registration publishes `harness` as required.
-  Object.defineProperty(resolver, "defaultHarness", {
-    get: () => undefined,
-    enumerable: true,
-  });
   // Registration reads this to decide whether the per-call `sessionId`
   // selector exists at all. A construction-time snapshot is right here: the
   // opt-in is a launch flag, not a mutable fact.

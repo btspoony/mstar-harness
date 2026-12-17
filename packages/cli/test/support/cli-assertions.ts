@@ -21,6 +21,7 @@ interface CliEnvelope {
   exitCode: number;
   helpRoute?: string;
   recovery?: string;
+  message?: string;
   data?: Record<string, unknown>;
   details?: {
     helpRoute?: string;
@@ -56,7 +57,8 @@ export function expectUsageDiagnostic(result: RunResult, path: string): CliEnvel
 
 export function violationCodes(result: RunResult): string[] {
   const envelope = cliEnvelope(result, result.exitCode === 0 ? "ok" : "refused");
-  const violations = envelope.details?.violations ?? (envelope.data?.violations as { code: string }[] | undefined);
+  const perFile = (envelope.details?.results ?? envelope.data?.results)?.flatMap(({ violations }) => violations) ?? [];
+  const violations = envelope.details?.violations ?? (envelope.data?.violations as { code: string }[] | undefined) ?? (perFile.length > 0 ? perFile : undefined);
   return violations?.map(({ code }) => code) ?? [envelope.code];
 }
 

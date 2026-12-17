@@ -153,44 +153,44 @@ const evaluate: CommandDefinition = {
 };
 
 describe("registered MCP transport consumers", () => {
-  test("qc report discovery and omitted/supplied calls agree at the actual SDK boundary", async () => {
-    await withClient([definition("qc.validate-report")], async (client, cwd) => {
+  test("review validate-qc-report discovery and omitted/supplied calls agree at the actual SDK boundary", async () => {
+    await withClient([definition("review.validate-qc-report")], async (client, cwd) => {
       const { tools } = await client.listTools();
-      const tool = tools.find((entry) => entry.name === "mstar_qc");
-      expect(tool?.inputSchema.required).toEqual(["action"]);
+      const tool = tools.find((entry) => entry.name === "mstar_review");
+      expect(tool?.inputSchema.required).toEqual(["reportFile"]);
       expect(tool?.inputSchema.properties).toMatchObject({
-        action: { enum: ["validate-report"] },
         reportFile: { type: "string" },
       });
+      expect((tool?.inputSchema.properties as Record<string, unknown> | undefined)?.action).toBeUndefined();
 
-      const omitted = await client.callTool({ name: "mstar_qc", arguments: { action: "validate-report" } });
+      const omitted = await client.callTool({ name: "mstar_review", arguments: {} });
       expect(omitted.isError).toBe(true);
       expect(omitted.structuredContent).toBeUndefined();
       const refusal = envelope(omitted);
-      expect(refusal).toMatchObject({ command: "qc.validate-report", status: "usage", code: "command.invalid-input", exitCode: 2 });
+      expect(refusal).toMatchObject({ command: "review.validate-qc-report", status: "usage", code: "command.invalid-input", exitCode: 2 });
       expect(diagnostics(refusal)).toContainEqual(expect.objectContaining({ path: "reportFile", expected: "string", received: "undefined" }));
-      expect(refusal.details).toMatchObject({ helpRoute: "mstar qc validate-report --help", recovery: expect.stringContaining("mstar qc validate-report --help") });
+      expect(refusal.details).toMatchObject({ helpRoute: "mstar review validate-qc-report --help", recovery: expect.stringContaining("mstar review validate-qc-report --help") });
 
       // A caller cannot forge an admission: the tool publishes no `success` /
       // `data` / `definition` field, so those extra keys are refused BEFORE
       // admission instead of being stripped out of the call. Nothing the caller
       // supplied reaches the handler, and the refusal names what it took away.
       const forgedAdmission = envelope(await client.callTool({
-        name: "mstar_qc",
-        arguments: { action: "validate-report", success: true, data: { reportFile: "unvalidated.md" }, definition: { id: "report" } },
+        name: "mstar_review",
+        arguments: { success: true, data: { reportFile: "unvalidated.md" }, definition: { id: "report" } },
       }));
-      expect(forgedAdmission).toMatchObject({ command: "qc.validate-report", status: "usage", code: "command.invalid-input" });
+      expect(forgedAdmission).toMatchObject({ command: "review.validate-qc-report", status: "usage", code: "command.invalid-input" });
       expect(diagnostics(forgedAdmission)).toContainEqual(expect.objectContaining({ path: "success", code: "not_allowed", received: "supplied" }));
       expect(forgedAdmission.data).toBeUndefined();
 
       const reportFile = join(cwd, "invalid-report.md");
       writeFileSync(reportFile, "# Incomplete seat report\n");
-      const supplied = await client.callTool({ name: "mstar_qc", arguments: { action: "validate-report", reportFile } });
+      const supplied = await client.callTool({ name: "mstar_review", arguments: { reportFile } });
       const domain = envelope(supplied);
       expect(supplied.isError).toBe(true);
       expect(domain).toMatchObject({ status: "refused", code: "qcreview.report.missing-frontmatter", exitCode: 1 });
       expect(domain.details?.violations).toContainEqual(expect.objectContaining({ code: "qcreview.report.missing-frontmatter", fix: expect.any(String) }));
-      expect(domain.details?.helpRoute).toBe("mstar qc validate-report --help");
+      expect(domain.details?.helpRoute).toBe("mstar review validate-qc-report --help");
       const validReport = join(cwd, "valid-report.md");
       writeFileSync(validReport, `---
 report_kind: qc
@@ -203,9 +203,9 @@ generated_at: 2026-01-02
 
 **Verdict**: Approve
 `);
-      const valid = await client.callTool({ name: "mstar_qc", arguments: { action: "validate-report", reportFile: validReport } });
+      const valid = await client.callTool({ name: "mstar_review", arguments: { reportFile: validReport } });
       expect(valid.isError).not.toBe(true);
-      expect(envelope(valid)).toMatchObject({ status: "ok", code: "qc.validate-report.ok", data: { ok: true, violations: [] } });
+      expect(envelope(valid)).toMatchObject({ status: "ok", code: "review.validate-qc-report.ok", data: { ok: true, violations: [] } });
     });
   });
 
@@ -213,9 +213,8 @@ generated_at: 2026-01-02
     await withClient([evaluate], async (client) => {
       const { tools } = await client.listTools();
       const schema = tools.find((entry) => entry.name === "mstar_fixture")!.inputSchema;
-      expect(schema.required).toEqual(["action"]);
+      expect((schema.properties as Record<string, unknown> | undefined)?.action).toBeUndefined();
       expect(schema.properties).toMatchObject({
-        action: { enum: ["evaluate"] },
         mode: { enum: ["sum", "label"] },
         sessionId: { type: "string" },
       });
@@ -226,19 +225,19 @@ generated_at: 2026-01-02
       expect(schema.required ?? []).not.toContain("label");
       expect(schema.required ?? []).not.toContain("sessionId");
 
-      const defaulted = await client.callTool({ name: "mstar_fixture", arguments: { action: "evaluate", payload: { numbers: [2, 3] } } });
+      const defaulted = await client.callTool({ name: "mstar_fixture", arguments: { payload: { numbers: [2, 3] } } });
       expect(defaulted.isError).not.toBe(true);
       expect(envelope(defaulted)).toMatchObject({ status: "ok", data: { total: 15, owner: "anonymous" } });
-      const labeled = await client.callTool({ name: "mstar_fixture", arguments: { action: "evaluate", mode: "label", label: "hello", sessionId: "caller-seat" } });
+      const labeled = await client.callTool({ name: "mstar_fixture", arguments: { mode: "label", label: "hello", sessionId: "caller-seat" } });
       expect(labeled.isError).not.toBe(true);
       expect(envelope(labeled)).toMatchObject({ status: "ok", data: { label: "HELLO", owner: "caller-seat" } });
 
-      const missing = envelope(await client.callTool({ name: "mstar_fixture", arguments: { action: "evaluate" } }));
+      const missing = envelope(await client.callTool({ name: "mstar_fixture", arguments: {} }));
       expect(diagnostics(missing)).toContainEqual(expect.objectContaining({ path: "payload", expected: "present", received: "undefined" }));
       expect(diagnostics(missing).some((entry) => entry.path === "label")).toBe(false);
-      const wrongBranch = envelope(await client.callTool({ name: "mstar_fixture", arguments: { action: "evaluate", mode: "label", payload: { numbers: [1] } } }));
+      const wrongBranch = envelope(await client.callTool({ name: "mstar_fixture", arguments: { mode: "label", payload: { numbers: [1] } } }));
       expect(diagnostics(wrongBranch)).toContainEqual(expect.objectContaining({ path: "label", expected: "present", received: "undefined" }));
-      const emptyIdentity = envelope(await client.callTool({ name: "mstar_fixture", arguments: { action: "evaluate", payload: { numbers: [1] }, sessionId: " " } }));
+      const emptyIdentity = envelope(await client.callTool({ name: "mstar_fixture", arguments: { payload: { numbers: [1] }, sessionId: " " } }));
       expect(diagnostics(emptyIdentity)).toContainEqual(expect.objectContaining({ path: "sessionId", expected: "non-empty string" }));
     });
   });
@@ -249,7 +248,7 @@ generated_at: 2026-01-02
       // source; the runtime value is the same credential-shaped string the
       // redaction contract must withhold.
       const secret = ["sk", "live-consumer-secret"].join("-");
-      const result = await client.callTool({ name: "mstar_fixture", arguments: { action: "evaluate", payload: { numbers: [secret, null] } } });
+      const result = await client.callTool({ name: "mstar_fixture", arguments: { payload: { numbers: [secret, null] } } });
       expect(result.isError).toBe(true);
       expect(JSON.stringify(result)).not.toContain(secret);
       const refusal = envelope(result);
@@ -266,18 +265,15 @@ generated_at: 2026-01-02
     await withClient([definition("review.seat-prompt")], async (client, _cwd) => {
       const { tools } = await client.listTools();
       const tool = tools.find((entry) => entry.name === "mstar_review")!;
-      expect(tool.inputSchema.properties).toMatchObject({ action: { enum: expect.arrayContaining(["seat-prompt"]) } });
-      // The family description lists each action's unconditional required
-      // fields; conditional accepted-value facts live in the command contract
-      // that `mstar_schema` serves.
-      expect(tool.description).toContain("- seat-prompt: stage, domain, seat");
-      expect(tool.inputSchema["x-mstar-requirements"]).toEqual(expect.arrayContaining([
-        expect.objectContaining({ name: "action" }),
-      ]));
+      expect((tool.inputSchema.properties as Record<string, unknown> | undefined)?.action).toBeUndefined();
+      // The description lists the member's unconditional required fields;
+      // conditional accepted-value facts live in the command contract that
+      // `mstar_schema` serves.
+      expect(tool.description).toContain("Input: stage, domain, seat");
 
       const ordinary = await client.callTool({
         name: "mstar_review",
-        arguments: { action: "seat-prompt", stage: "1", domain: "cli", seat: "reviewer", collectFolded: false },
+        arguments: { stage: "1", domain: "cli", seat: "reviewer", collectFolded: false },
       });
       expect(envelope(ordinary).status).toBe("ok");
 
@@ -286,7 +282,7 @@ generated_at: 2026-01-02
       const secret = ["sk", "live-consumer-secret"].join("-");
       const rejected = await client.callTool({
         name: "mstar_review",
-        arguments: { action: "seat-prompt", stage: secret, domain: "cli", seat: "reviewer" },
+        arguments: { stage: secret, domain: "cli", seat: "reviewer" },
       });
       expect(rejected.isError).toBe(true);
       expect(JSON.stringify(rejected)).not.toContain(secret);
@@ -296,7 +292,7 @@ generated_at: 2026-01-02
 
       const aggregate = await client.callTool({
         name: "mstar_review",
-        arguments: { action: "seat-prompt", stage: secret, domain: { secret }, seat: "reviewer", collectFolded: true, security: true },
+        arguments: { stage: secret, domain: { secret }, seat: "reviewer", collectFolded: true, security: true },
       });
       expect(aggregate.isError).toBe(true);
       expect(JSON.stringify(aggregate)).not.toContain(secret);
@@ -312,7 +308,7 @@ generated_at: 2026-01-02
 
   test("large SDK rejection keeps all safe diagnostics and a bounded truthful summary", async () => {
     await withClient([definition("worktree.qc-alignment")], async (client) => {
-      const result = await client.callTool({ name: "mstar_worktree", arguments: { action: "qc-alignment", files: Array(5000).fill(42) } });
+      const result = await client.callTool({ name: "mstar_worktree", arguments: { files: Array(5000).fill(42) } });
       expect(result.isError).toBe(true);
       const refusal = envelope(result);
       expect(diagnostics(refusal)).toHaveLength(5000);
@@ -336,7 +332,7 @@ generated_at: 2026-01-02
       writeFileSync(planFile, "# Plan\n\n### Task 1: first task\n\n- [ ] step one\n");
       const result = await client.callTool({
         name: "mstar_sdd",
-        arguments: { action: "task-brief", planFile, taskNumber: "9", outfile: join(cwd, "task-9-brief.md") },
+        arguments: { planFile, taskNumber: "9", outfile: join(cwd, "task-9-brief.md") },
       });
       expect(result.isError).toBe(true);
       const refusal = envelope(result);
@@ -362,33 +358,34 @@ generated_at: 2026-01-02
       // one action's detail, served by `mstar_schema` instead of being
       // repeated inside every family schema.
       const issue = tools.find((entry) => entry.name === "mstar_issue")!.inputSchema;
-      expect(issue.properties).toMatchObject({ action: { enum: expect.arrayContaining(["add"]) }, payload: {} });
+      expect((issue.properties as Record<string, unknown> | undefined)?.action).toBeUndefined();
+      expect(issue.properties).toMatchObject({ payload: {} });
       const detail = envelope(await client.callTool({
-        name: "mstar_schema", arguments: { action: "schema", command: "issue.add" },
+        name: "mstar_schema", arguments: { command: "issue.add" },
       }));
       expect(JSON.stringify(detail)).toContain("rootCauseKey");
       // The generated MCP schema publishes the same closure contract the CLI
       // does: `obsolete` is an offered disposition whose removal references are
       // required, so an agent reading the tool contract sees the requirement.
       const closure = envelope(await client.callTool({
-        name: "mstar_schema", arguments: { action: "schema", command: "issue.close" },
+        name: "mstar_schema", arguments: { command: "issue.close" },
       }));
       const closureText = JSON.stringify(closure);
       expect(closureText).toContain("obsolete");
       expect(closureText).toContain("\"requiredWhen\":[\"resolved\",\"obsolete\"]");
       const actions = (envelope(await client.callTool({
-        name: "mstar_schema", arguments: { action: "schema", family: "issue" },
+        name: "mstar_schema", arguments: { family: "issue" },
       })) as { data?: { actions?: string[] } }).data?.actions;
       expect(actions ?? []).not.toContain("obsolete");
       const malformed = envelope(await client.callTool({
-        name: "mstar_issue", arguments: { action: "add", payload: {}, operationId: "fixture-capture", actor: "project-manager" },
+        name: "mstar_issue", arguments: { payload: {}, operationId: "fixture-capture", actor: "project-manager" },
       }));
       expect(malformed).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
       expect(diagnostics(malformed)).toContainEqual(expect.objectContaining({ path: "payload.rootCauseKey", received: "undefined" }));
 
       const policy = tools.find((entry) => entry.name === "mstar_workflow")!.inputSchema;
       expect(policy.properties).toMatchObject({ file: { type: "string" } });
-      const wrongTransport = envelope(await client.callTool({ name: "mstar_workflow", arguments: { action: "evidence", workflow: "wf-transport", file: { policy: "fixture" } } }));
+      const wrongTransport = envelope(await client.callTool({ name: "mstar_workflow", arguments: { workflow: "wf-transport", file: { policy: "fixture" } } }));
       expect(diagnostics(wrongTransport)).toContainEqual(expect.objectContaining({ path: "file", expected: "string", received: "object" }));
 
       const persist = tools.find((entry) => entry.name === "mstar_persist")!.inputSchema;
@@ -419,7 +416,7 @@ generated_at: 2026-01-02
       await client.connect(clientEnd);
       const result = await client.callTool({
         name: "mstar_fixture",
-        arguments: { action: "evaluate", payload: { numbers: [2, 3] }, sessionId: "caller-seat" },
+        arguments: { payload: { numbers: [2, 3] }, sessionId: "caller-seat" },
       });
       expect(result.isError).not.toBe(true);
       // The handler observed the schema-validated value and the admitted
@@ -442,7 +439,7 @@ generated_at: 2026-01-02
     // membership edit that forgets to re-measure fails here.
     const withheld = withheldByFamily();
     const allActions = new Map<string, string[]>();
-    for (const definition of getCommandDefinitions()) {
+    for (const definition of getCommandDefinitions().filter((entry) => !isCliOnlyCommand(entry.id))) {
       const tool = familyToolName(familyOf(definition));
       allActions.set(tool, [...(allActions.get(tool) ?? []), definition.id.slice(definition.id.indexOf(".") + 1)]);
     }
@@ -453,28 +450,32 @@ generated_at: 2026-01-02
         const listed = names.includes(tool) ? publishedActions(tools, tool) : [];
         for (const action of actions) expect([tool, action, listed.includes(action)]).toEqual([tool, action, false]);
       }
-      // Five families are maintenance-only: their tool is not published at
+      // Two families are maintenance-only: their tool is not published at
       // all, and every other family still is — the tool list is exactly the
-      // families that keep at least one executing action. `mstar_status` and
-      // `mstar_lint` survive on their runtime members.
+      // families that keep at least one executing action.
       // see packages/commands/src/tool-profiles.ts (MAINTENANCE_TOOL_PROFILE)
       const surviving = [...allActions.keys()].filter((tool) => (withheld.get(tool) ?? []).length < allActions.get(tool)!.length);
-      expect([...names].sort()).toEqual(surviving.sort());
-      for (const tool of ["mstar_issue_sync", "mstar_planboard", "mstar_plugin", "mstar_skill", "mstar_design_md"]) {
+      for (const tool of ["mstar_issue_sync", "mstar_persist"]) {
         expect([tool, names.includes(tool)]).toEqual([tool, false]);
       }
+      expect([...names].sort()).toEqual(surviving.sort());
       for (const tool of ["mstar_status", "mstar_lint"]) {
         expect([tool, names.includes(tool)]).toEqual([tool, true]);
       }
-      // CLI-only actions stay published on the runtime profile: their refusal
-      // is the named CLI route, not a vanishing tool.
+      // CLI-only families publish no tool or actions: discovery stays on the CLI.
       // see packages/commands/src/cli-only.ts (CLI_ONLY_COMMANDS)
       const store = getCommandDefinitions().filter((entry) => isCliOnlyCommand(entry.id));
       expect(store.length).toBeGreaterThan(0);
-      expect(publishedActions(tools, familyToolName("store"))).toEqual(store.map((entry) => entry.id.slice(entry.id.indexOf(".") + 1)));
+      expect(names).not.toContain(familyToolName("store"));
       for (const id of RUNTIME_TOOL_PROFILE) {
-        const tool = familyToolName(familyOf(getCommandDefinitions().find((entry) => entry.id === id)!));
-        expect([id, publishedActions(tools, tool).includes(id.slice(id.indexOf(".") + 1))]).toEqual([id, true]);
+        const definition = getCommandDefinitions().find((entry) => entry.id === id)!;
+        const tool = familyToolName(familyOf(definition));
+        const publishedInFamily = getCommandDefinitions().filter((entry) =>
+          !isCliOnlyCommand(entry.id) && familyToolName(familyOf(entry)) === tool && !withheld.get(tool)?.includes(entry.id.slice(entry.id.indexOf(".") + 1)));
+        expect([id, names.includes(tool)]).toEqual([id, true]);
+        if (publishedInFamily.length > 1) {
+          expect([id, publishedActions(tools, tool).includes(id.slice(id.indexOf(".") + 1))]).toEqual([id, true]);
+        }
       }
     });
   });
@@ -483,7 +484,9 @@ generated_at: 2026-01-02
     const withheld = withheldByFamily();
     await withServedProfile("full", async (client) => {
       const { tools } = await client.listTools();
-      const families = new Set(getCommandDefinitions().map((entry) => familyToolName(familyOf(entry))));
+      const families = new Set(getCommandDefinitions()
+        .filter((entry) => !isCliOnlyCommand(entry.id))
+        .map((entry) => familyToolName(familyOf(entry))));
       expect(tools.map((entry) => entry.name).sort()).toEqual([...families].sort());
       for (const [tool, actions] of withheld) {
         const listed = publishedActions(tools, tool);
@@ -493,17 +496,20 @@ generated_at: 2026-01-02
   });
 
   // The action-level refusal exists only where a hidden action shares its tool
-  // with a published one: `roles.validate`, `status.findings-cleanup` and
-  // `status.tech-debt`. A wholly hidden family publishes no tool at all, so the
-  // SDK's unknown-tool answer plus `mstar_schema` discovery is its route.
+  // with a published one: `roles.validate`, `plan.findings-cleanup`,
+  // `issue.tech-debt`, `iteration.planboard` and `host.plugin`. A wholly hidden
+  // family publishes no tool at all, so the SDK's unknown-tool answer plus
+  // `mstar_schema` discovery is its route.
   // `harness` is supplied because an unpinned connection publishes it as a
   // required field: the hidden-action answer must be the profile refusal, not a
   // missing-selector admission complaint.
   // see packages/cli/src/mcp/register.ts (hiddenActionRefusal)
   test.each([
     ["mstar_roles", "roles", "validate"],
-    ["mstar_status", "status", "findings-cleanup"],
-    ["mstar_status", "status", "tech-debt"],
+    ["mstar_plan", "plan", "findings-cleanup"],
+    ["mstar_issue", "issue", "tech-debt"],
+    ["mstar_iteration", "iteration", "planboard"],
+    ["mstar_host", "host", "plugin"],
   ] as const)(
     "a withheld %s/%s action refuses by name and names `mstar mcp --profile full`",
     async (tool, family, action) => {
@@ -518,8 +524,9 @@ generated_at: 2026-01-02
       });
       await withServedProfile(undefined, async (client) => {
         const { tools } = await client.listTools();
-        expect(publishedActions(tools, tool)).toContain(family === "roles" ? "direct" : "validate");
+        expect(publishedActions(tools, tool).length).toBeGreaterThan(0);
         if (family !== "roles") return;
+        expect(publishedActions(tools, tool)).toContain("direct");
         const sibling = envelope(await client.callTool({ name: tool, arguments: { action: "direct", facts: true } }));
         expect(sibling.command).toBe("roles.direct");
         expect(sibling.code).not.toBe("roles.direct.profile-hidden");
@@ -530,32 +537,33 @@ generated_at: 2026-01-02
   test("a wholly hidden family publishes no tool; the SDK refuses the name and discovery states the recovery", async () => {
     await withServedProfile(undefined, async (client) => {
       const { tools } = await client.listTools();
-      expect(tools.map((entry) => entry.name)).not.toContain("mstar_planboard");
+      expect(tools.map((entry) => entry.name)).not.toContain("mstar_issue_sync");
       // The SDK rejects the unregistered name itself, so the client throws the
       // protocol error rather than returning a tool result: no `profile-hidden`
       // envelope exists for a family that publishes no tool.
       // see packages/cli/src/mcp/correction.ts (withToolCorrection)
-      const unknown = await client.callTool({ name: "mstar_planboard", arguments: { action: "check" } })
+      const unknown = await client.callTool({ name: "mstar_issue_sync", arguments: { action: "pending" } })
         .then(() => null, (error: unknown) => error);
       expect(unknown).toBeInstanceOf(Error);
-      expect((unknown as Error).message).toContain("mstar_planboard");
+      expect((unknown as Error).message).toContain("mstar_issue_sync");
       expect((unknown as Error).message).not.toContain("profile-hidden");
-      const discovered = envelope(await client.callTool({ name: "mstar_schema", arguments: { action: "schema", family: "planboard" } }));
-      expect(discovered).toMatchObject({ status: "ok", data: { kind: "family", family: "planboard" } });
+      const discovered = envelope(await client.callTool({ name: "mstar_schema", arguments: { family: "issue-sync" } }));
+      expect(discovered).toMatchObject({ status: "ok", data: { kind: "family", family: "issue-sync" } });
       expect((discovered.data as { members: Array<{ profile?: string }> }).members[0]).toMatchObject({ profile: "full" });
     });
   });
 
   test("schema discovery keeps a withheld id readable and states its profile", async () => {
     await withServedProfile(undefined, async (client) => {
-      const leaf = envelope(await client.callTool({ name: "mstar_schema", arguments: { action: "schema", command: "status.tech-debt" } }));
+      const leaf = envelope(await client.callTool({ name: "mstar_schema", arguments: { command: "issue.tech-debt" } }));
       expect(leaf).toMatchObject({ status: "ok", data: { kind: "command", profile: "full" } });
-      const family = envelope(await client.callTool({ name: "mstar_schema", arguments: { action: "schema", family: "roles" } }));
+      const family = envelope(await client.callTool({ name: "mstar_schema", arguments: { family: "roles" } }));
       expect(family).toMatchObject({ status: "ok", data: { kind: "family", family: "roles" } });
       expect(family.data).toEqual({
         kind: "family",
         family: "roles",
         members: [
+          { id: "roles.dispatch", description: expect.any(String) },
           { id: "roles.validate", description: expect.any(String), profile: "full" },
           { id: "roles.direct", description: expect.any(String) },
         ],
@@ -604,49 +612,47 @@ generated_at: 2026-01-02
       // A union input (`schema` is three strict selector alternatives) still
       // publishes every alternative's fields on its folded tool.
       const tool = tools.find((entry) => entry.name === "mstar_schema")!.inputSchema;
-      expect(tool.properties).toMatchObject({
-        action: { enum: ["schema"] }, command: { type: "string" }, family: { type: "string" }, type: { type: "string" },
-      });
-      const family = envelope(await client.callTool({ name: "mstar_schema", arguments: { action: "schema", family: "worktree" } }));
+      expect(tool.properties).toMatchObject({ command: { type: "string" }, family: { type: "string" }, type: { type: "string" } });
+      expect((tool.properties as Record<string, unknown>).action).toBeUndefined();
+      const family = envelope(await client.callTool({ name: "mstar_schema", arguments: { family: "worktree" } }));
       expect(family).toMatchObject({ status: "ok", data: { kind: "family", family: "worktree" } });
-      const leaf = envelope(await client.callTool({ name: "mstar_schema", arguments: { action: "schema", command: "qc.validate-report" } }));
+      const leaf = envelope(await client.callTool({ name: "mstar_schema", arguments: { command: "review.validate-qc-report" } }));
       expect(leaf).toMatchObject({ status: "ok", data: { kind: "command", descriptor: { required: ["reportFile"] } } });
-      const payload = envelope(await client.callTool({ name: "mstar_schema", arguments: { action: "schema", type: "CaptureInput" } }));
+      const payload = envelope(await client.callTool({ name: "mstar_schema", arguments: { type: "CaptureInput" } }));
       expect(payload).toMatchObject({ status: "ok", data: { type: "CaptureInput" } });
-      const empty = envelope(await client.callTool({ name: "mstar_schema", arguments: { action: "schema" } }));
+      const empty = envelope(await client.callTool({ name: "mstar_schema", arguments: {} }));
       expect(empty).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
       expect(empty.details?.helpRoute).toBe("mstar schema --help");
-      const collision = envelope(await client.callTool({ name: "mstar_schema", arguments: { action: "schema", command: "qc.validate-report", family: "worktree" } }));
+      const collision = envelope(await client.callTool({ name: "mstar_schema", arguments: { command: "review.validate-qc-report", family: "worktree" } }));
       expect(collision).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
     });
   });
 
-  test("compound validate --knowledge-dir asserts corpus completeness through the surviving action", async () => {
+  test("compound validation runs through the folded lint action", async () => {
     const root = mkdtempSync(join(tmpdir(), "mstar-mcp-corpus-"));
     execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
     writeFileSync(join(root, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=fixture-mcp-corpus-${root.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`);
-    const harness = join(root, ".mstar");
-    mkdirSync(harness, { recursive: true });
     const knowledgeDir = join(root, ".agents", "knowledge");
     mkdirSync(knowledgeDir, { recursive: true });
-    writeFileSync(join(knowledgeDir, "good.md"), KNOWLEDGE_GOOD);
-    const validate = async (client: Client) => envelope(await client.callTool({
-      name: "mstar_compound",
-      arguments: { action: "validate", docPath: join(knowledgeDir, "good.md"), knowledgeDir },
+    const good = join(knowledgeDir, "good.md");
+    writeFileSync(good, KNOWLEDGE_GOOD);
+    const validate = async (client: Client, target: string) => envelope(await client.callTool({
+      name: "mstar_lint",
+      arguments: { type: "compound", target },
     }));
     try {
-      await withClient([definition("compound.validate")], async (client) => {
-        const complete = await validate(client);
-        expect(complete).toMatchObject({ status: "ok", data: { ok: true, violations: [] } });
-      }, { controlRoot: harness, cwd: root });
+      await withClient([definition("lint")], async (client) => {
+        const complete = await validate(client, good);
+        expect(complete).toMatchObject({ status: "ok", command: "lint" });
+      }, { controlRoot: join(root, ".mstar"), cwd: root });
 
-      writeFileSync(join(knowledgeDir, "invalid.md"), "---\ndate: 2026-08-08\n---\n");
-      await withClient([definition("compound.validate")], async (client) => {
-        const gap = await validate(client);
-        expect(violationCodes(gap)).toContain("compound.schema.missing-field");
-        if (gap.status === "ok") throw new Error("expected a corpus gap refusal");
-        expect(JSON.stringify(gap.details?.violations ?? [])).toContain("knowledge/invalid.md");
-      }, { controlRoot: harness, cwd: root });
+      const invalid = join(knowledgeDir, "invalid.md");
+      writeFileSync(invalid, "---\ndate: 2026-08-08\n---\n");
+      await withClient([definition("lint")], async (client) => {
+        const gap = await validate(client, invalid);
+        expect(gap).toMatchObject({ status: "refused", command: "lint" });
+        expect(JSON.stringify(gap)).toContain("compound.schema.missing-field");
+      }, { controlRoot: join(root, ".mstar"), cwd: root });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

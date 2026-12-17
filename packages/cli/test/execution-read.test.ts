@@ -302,12 +302,14 @@ describe("execution-cli-read — the CLI answers execution-source reads by route
     expect(jsonOf(inconsistent).code).toBe("store.corrupt");
 
     const retiredFile = runCli(["status", "validate", "--path", join(fixture.harnessDir, "status.json")], fixture);
-    expect(retiredFile.exitCode).toBe(1);
-    expect(jsonOf(retiredFile).code).toBe("status.file-route-retired");
+    expect(retiredFile.exitCode).toBe(2);
+    expect(jsonOf(retiredFile).code).toBe("command.invalid-input");
+    expect(jsonOf(retiredFile).message).toContain("--path");
 
     const retiredSnapshot = runCli(["status", "validate", "--path", snapshotPath], fixture);
-    expect(retiredSnapshot.exitCode).toBe(1);
-    expect(jsonOf(retiredSnapshot).code).toBe("status.file-route-retired");
+    expect(retiredSnapshot.exitCode).toBe(2);
+    expect(jsonOf(retiredSnapshot).code).toBe("command.invalid-input");
+    expect(jsonOf(retiredSnapshot).message).toContain("--path");
 
     // `initializeStore` creates ACTIVE authority; it no longer provides a
     // pre-activation file-route fixture for legacy status validation.

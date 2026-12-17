@@ -145,7 +145,7 @@ describe("MCP session context", () => {
 
       // The same rule covers the rest of the validation family: `lint` resolves
       // its relative target from the workspace, not from this process's root.
-      const linted = await callFolded({ workspace: repoB }, "mstar_lint", { action: "lint", target: "STRATEGY.md" });
+      const linted = await callFolded({ workspace: repoB }, "mstar_lint", { target: "STRATEGY.md" });
       expect(linted).toMatchObject({ command: "lint", status: "ok", code: "lint.ok" });
       expect((linted.data as { results: Array<{ file: string }> }).results[0]?.file).toBe(path.join(repoB, "STRATEGY.md"));
 

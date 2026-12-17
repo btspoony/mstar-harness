@@ -145,7 +145,7 @@ async function registeredMcpCall(
     if (resolver.callerIdentity === true) expect(published).toMatchObject({ sessionId: { type: "string" } });
     else expect(published).not.toHaveProperty("sessionId");
     expect(tool?.inputSchema.required ?? []).not.toContain("sessionId");
-    const result = await client.callTool({ name: foldedTool(commandId).name, arguments: { action: foldedTool(commandId).action, ...payload } });
+    const result = await client.callTool({ name: foldedTool(commandId).name, arguments: payload });
     if (result.structuredContent !== undefined) return result.structuredContent as CommandEnvelope;
     const text = (result.content ?? []).filter((block) => block.type === "text").map((block) => block.text).join("\n");
     const start = text.indexOf('{"version":1,');
@@ -345,9 +345,8 @@ describe("MCP session identity", () => {
       );
       expect(bindRefused).toMatchObject({ status: "refused", code: "mcp.caller-identity-unavailable" });
       const bindRecovery = String(bindRefused.details?.recovery ?? (bindRefused as { recovery?: string }).recovery ?? "");
-      expect(bindRecovery).toContain("mstar_plan_bind");
-      expect(bindRecovery).toContain("exec.agent.id");
       expect(bindRecovery).toContain("mstar workflow resume");
+      expect(bindRecovery).not.toContain("mstar_plan_bind");
       expect(JSON.stringify(bindRefused)).not.toContain(claimed);
     } finally {
       if (previous === undefined) delete process.env.MSTAR_HOST_SESSION_ID;
@@ -395,10 +394,10 @@ describe("MCP session identity", () => {
       createContextResolver(),
     );
     expect(refused).toMatchObject({ status: "refused", code: "mcp.caller-identity-unavailable" });
-    // The refusal names the CLI route and the known native gap honestly.
+    // The generic refusal names the CLI route without embedding a host-only tool.
     const recovery = String(refused.details?.recovery ?? (refused as { recovery?: string }).recovery ?? "");
     expect(recovery).toContain("mstar plan progress");
-    expect(recovery).toContain("No dsh native tool covers plan prepare/progress/done yet");
+    expect(recovery).not.toContain("dsh native tool");
     expect(JSON.stringify(refused)).not.toContain(claimed);
     // The refusal happened before the execution ledger: no operation was committed.
     expect(await operationRowCount(fixture.harness)).toBe(0);
@@ -503,11 +502,10 @@ describe("MCP session identity", () => {
 /**
  * see packages/commands/src/cli-only.ts — store-level operations belong to the
  * local CLI: they are operator-only maintenance declared CLI-only one command
- * at a time, independent of what an individual command reads or writes. The
- * tool still names every action — silence would leave a caller guessing
- * whether it exists — and each action refuses with its own verbatim CLI route.
+ * at a time, independent of what an individual command reads or writes. They
+ * publish no MCP tool or actions; discovery stays on the CLI and `mstar_schema`.
  */
-describe("MCP surface — store actions publish CLI-only refusals", () => {
+describe("MCP surface — CLI-only commands publish no store tool", () => {
   /** Every tool the production assembly publishes, with its description. */
   async function allPublishedTools(): Promise<Array<{ name: string; description?: string }>> {
     const server = new McpServer({ name: "surface-test-server", version: "1.0.0" });
@@ -525,7 +523,7 @@ describe("MCP surface — store actions publish CLI-only refusals", () => {
     }
   }
 
-  test("every `store.` command is named on the store tool and nowhere else", async () => {
+  test("every `store.` command is absent from the published MCP surface", async () => {
     // see packages/commands/src/cli-only.ts — enumerated from the command
     // registry, so a new or misclassified store command cannot become
     // MCP-readable and keep this test green.
@@ -535,13 +533,8 @@ describe("MCP surface — store actions publish CLI-only refusals", () => {
     expect(storeIds.length).toBeGreaterThan(0);
 
     const tools = await allPublishedTools();
-    const store = tools.find((tool) => tool.name === familyToolName("store"));
-    expect(store).toBeDefined();
-    // see packages/cli/src/mcp/fold.ts (foldFamilyTools) — the published action
-    // enum is the authority: the family purpose line names some store verbs as
-    // prose, so a description substring would pass for the wrong reason.
-    const actions = ((store!.inputSchema?.properties ?? {}) as { action?: { enum?: readonly string[] } }).action?.enum ?? [];
-    for (const id of storeIds) expect([id, actions.includes(actionOf(id))]).toEqual([id, true]);
+    expect(tools.find((tool) => tool.name === familyToolName("store"))).toBeUndefined();
+    expect(tools.map((tool) => tool.name)).not.toContain("mstar_store");
 
     // A runtime family still publishes, so the assertion above is not vacuous.
     expect(tools.map((tool) => tool.name)).toContain(familyToolName("plan"));
@@ -558,7 +551,7 @@ describe("MCP surface — store actions publish CLI-only refusals", () => {
       registerMcpCommands(server, getCommandDefinitions(), createContextResolver());
       await server.connect(serverEnd);
       await client.connect(clientEnd);
-      const family = await client.callTool({ name: "mstar_schema", arguments: { action: "schema", family: "store" } });
+      const family = await client.callTool({ name: "mstar_schema", arguments: { family: "store" } });
       const members = (JSON.parse(String((family.content[0] as { text: string }).text)) as {
         data: { members: Array<{ id: string; transport?: string }> };
       }).data.members;
@@ -567,7 +560,7 @@ describe("MCP surface — store actions publish CLI-only refusals", () => {
 
       const leaf = await client.callTool({
         name: "mstar_schema",
-        arguments: { action: "schema", command: "store.backup" },
+        arguments: { command: "store.backup" },
       });
       expect((JSON.parse(String((leaf.content[0] as { text: string }).text)) as { data: { transport?: string } })
         .data.transport).toBe("cli");

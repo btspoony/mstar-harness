@@ -168,7 +168,7 @@ describe("mstar dispatch validate — Assignment field + default-branch gate", (
     process.env.MSTAR_CLI_ENTRY = join(tmpdir(), "no-such-built-entry.js");
     try {
       withAssignment(VALID_ASSIGNMENT, (file) => {
-        const result = runCli(["dispatch", "validate", file]);
+        const result = runCli(["roles", "dispatch", file]);
         expect(result.exitCode).not.toBe(0);
         expect(`${result.stdout}${result.stderr}`).toContain("no-such-built-entry.js");
       });
@@ -180,16 +180,16 @@ describe("mstar dispatch validate — Assignment field + default-branch gate", (
 
   test("valid front matter assignment → OK, exit 0", () => {
     withAssignment(VALID_ASSIGNMENT, (file) => {
-      const result = runCli(["dispatch", "validate", file]);
+      const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(0);
-      expectEnvelope(result, "ok", "dispatch.validate.ok");
+      expectEnvelope(result, "ok", "roles.dispatch.ok");
       expect(result.stderr).toBe("");
     });
   });
 
   test("otherwise-valid implement assignment without task_budget → assignment.field.task-budget-missing, exit 1", () => {
     withAssignment(assignment({ task_budget: undefined }), (file) => {
-      const result = runCli(["dispatch", "validate", file]);
+      const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toContain("assignment.field.task-budget-missing");
     });
@@ -197,7 +197,7 @@ describe("mstar dispatch validate — Assignment field + default-branch gate", (
 
   test("missing execute_as → assignment.field.execute-as, exit 1", () => {
     withAssignment(assignment({ execute_as: undefined }), (file) => {
-      const result = runCli(["dispatch", "validate", file]);
+      const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toContain("assignment.field.execute-as");
     });
@@ -205,7 +205,7 @@ describe("mstar dispatch validate — Assignment field + default-branch gate", (
 
   test("missing working_branch → assignment.field.branch-missing, exit 1", () => {
     withAssignment(assignment({ working_branch: undefined }), (file) => {
-      const result = runCli(["dispatch", "validate", file]);
+      const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toContain("assignment.field.branch-missing");
     });
@@ -213,7 +213,7 @@ describe("mstar dispatch validate — Assignment field + default-branch gate", (
 
   test("create-form working_branch without <base> → assignment.field.branch-missing-base, exit 1", () => {
     withAssignment(assignment({ working_branch: "create feature/new" }), (file) => {
-      const result = runCli(["dispatch", "validate", file]);
+      const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toContain("assignment.field.branch-missing-base");
     });
@@ -221,7 +221,7 @@ describe("mstar dispatch validate — Assignment field + default-branch gate", (
 
   test("dangling create form 'create feature/x from' → assignment.field.branch-missing-base, exit 1", () => {
     withAssignment(assignment({ working_branch: "create feature/x from" }), (file) => {
-      const result = runCli(["dispatch", "validate", file]);
+      const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toContain("assignment.field.branch-missing-base");
     });
@@ -237,7 +237,7 @@ describe("mstar dispatch validate — Assignment field + default-branch gate", (
 **Task budget (implement / ops rounds)**: S — one implementer round
 `;
     withAssignment(bodyLabel, (file) => {
-      const result = runCli(["dispatch", "validate", file]);
+      const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(1);
       const envelope = expectEnvelope(result, "refused", "dispatch.assignment.legacy-format");
       expect(violationCodes(result)).toContain("dispatch.assignment.legacy-format");
@@ -258,7 +258,7 @@ Working branch: feature/foo
 Task budget (implement / ops rounds): S — one implementer round
 `;
     withAssignment(plain, (file) => {
-      const result = runCli(["dispatch", "validate", file]);
+      const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(1);
       expectEnvelope(result, "refused", "dispatch.assignment.legacy-format");
       expect(violationCodes(result)).toContain("dispatch.assignment.legacy-format");
@@ -272,7 +272,7 @@ Task budget (implement / ops rounds): S — one implementer round
 - **Working branch**: feature/foo
 `;
     withAssignment(listPrefixed, (file) => {
-      const result = runCli(["dispatch", "validate", file]);
+      const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(1);
       expectEnvelope(result, "refused", "dispatch.assignment.legacy-format");
       expect(violationCodes(result)).toContain("dispatch.assignment.legacy-format");
@@ -288,7 +288,7 @@ Task budget (implement / ops rounds): S — one implementer round
 **Working branch**: feature/foo might be a good name for it.
 `;
     withAssignment(prose, (file) => {
-      const result = runCli(["dispatch", "validate", file]);
+      const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toContain("document.frontmatter.absent");
       expect(violationCodes(result)).not.toContain("dispatch.assignment.legacy-format");
@@ -300,7 +300,7 @@ Task budget (implement / ops rounds): S — one implementer round
 
   test("working_branch: main (no exception) → dispatch.default-branch.protected, exit 1 — derived from the Assignment", () => {
     withAssignment(assignment({ working_branch: "main" }), (file) => {
-      const result = runCli(["dispatch", "validate", file]);
+      const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toContain("dispatch.default-branch.protected");
     });
@@ -308,16 +308,16 @@ Task budget (implement / ops rounds): S — one implementer round
 
   test("create form 'create feature/x from main' (no --branch) → exit 0 — checked branch is feature/x, not main", () => {
     withAssignment(assignment({ working_branch: "create feature/x from main" }), (file) => {
-      const result = runCli(["dispatch", "validate", file]);
+      const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(0);
-      expectEnvelope(result, "ok", "dispatch.validate.ok");
+      expectEnvelope(result, "ok", "roles.dispatch.ok");
       expect(violationCodes(result)).not.toContain("dispatch.default-branch.protected");
     });
   });
 
   test("legal 'create feature/x from main' + --branch main → exit 1 — the explicit flag conflicts with the Assignment's declared branch", () => {
     withAssignment(assignment({ working_branch: "create feature/x from main" }), (file) => {
-      const result = runCli(["dispatch", "validate", file, "--branch", "main"]);
+      const result = runCli(["roles", "dispatch", file, "--branch", "main"]);
       // The Assignment's declared branch (the create form's target `feature/x`)
       // is the checked branch; an explicit `--branch` that disagrees is a
       // conflict, never a silent override of the declared form.
@@ -328,15 +328,15 @@ Task budget (implement / ops rounds): S — one implementer round
 
   test("--branch agrees with working_branch → exit 0 (reconciled, not a conflict)", () => {
     withAssignment(VALID_ASSIGNMENT, (file) => {
-      const result = runCli(["dispatch", "validate", file, "--branch", "feature/foo"]);
+      const result = runCli(["roles", "dispatch", file, "--branch", "feature/foo"]);
       expect(result.exitCode).toBe(0);
-      expectEnvelope(result, "ok", "dispatch.validate.ok");
+      expectEnvelope(result, "ok", "roles.dispatch.ok");
     });
   });
 
   test("Assignment branch form wins over --branch (feature/foo + --branch main → the conflict is the refusal)", () => {
     withAssignment(VALID_ASSIGNMENT, (file) => {
-      const result = runCli(["dispatch", "validate", file, "--branch", "main"]);
+      const result = runCli(["roles", "dispatch", file, "--branch", "main"]);
       // Precedence is still the Assignment's: `feature/foo` is the branch that
       // gets checked, so `--branch main` is not treated as working on main —
       // it is a disagreement with the declared form and refuses as one.
@@ -348,9 +348,9 @@ Task budget (implement / ops rounds): S — one implementer round
 
   test("Assignment branch form wins over MSTAR_WORKING_BRANCH env (feature/foo + env main → exit 0)", () => {
     withAssignment(VALID_ASSIGNMENT, (file) => {
-      const result = runCli(["dispatch", "validate", file], { env: { MSTAR_WORKING_BRANCH: "main" } });
+      const result = runCli(["roles", "dispatch", file], { env: { MSTAR_WORKING_BRANCH: "main" } });
       expect(result.exitCode).toBe(0);
-      expectEnvelope(result, "ok", "dispatch.validate.ok");
+      expectEnvelope(result, "ok", "roles.dispatch.ok");
     });
   });
 
@@ -358,9 +358,9 @@ Task budget (implement / ops rounds): S — one implementer round
     withAssignment(
       assignment({ working_branch: undefined, branch_policy: "direct on main -- team hotfix convention" }),
       (file) => {
-        const result = runCli(["dispatch", "validate", file]);
+        const result = runCli(["roles", "dispatch", file]);
         expect(result.exitCode).toBe(0);
-        expectEnvelope(result, "ok", "dispatch.validate.ok");
+        expectEnvelope(result, "ok", "roles.dispatch.ok");
       },
     );
   });
@@ -369,9 +369,9 @@ Task budget (implement / ops rounds): S — one implementer round
     withAssignment(
       assignment({ working_branch: undefined, branch_policy: "direct on main -- team hotfix convention" }),
       (file) => {
-        const result = runCli(["dispatch", "validate", file, "--branch", "main"]);
+        const result = runCli(["roles", "dispatch", file, "--branch", "main"]);
         expect(result.exitCode).toBe(0);
-        expectEnvelope(result, "ok", "dispatch.validate.ok");
+        expectEnvelope(result, "ok", "roles.dispatch.ok");
         expect(violationCodes(result)).not.toContain("dispatch.default-branch.protected");
       },
     );
@@ -379,7 +379,7 @@ Task budget (implement / ops rounds): S — one implementer round
 
   test("branch_policy without reason → assignment.field.branch-policy-missing-reason + protected, exit 1 (no exception)", () => {
     withAssignment(assignment({ working_branch: undefined, branch_policy: "direct on main" }), (file) => {
-      const result = runCli(["dispatch", "validate", file]);
+      const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toEqual(expect.arrayContaining(["assignment.field.branch-policy-missing-reason", "dispatch.default-branch.protected"]));
     });
@@ -389,7 +389,7 @@ Task budget (implement / ops rounds): S — one implementer round
     withAssignment(
       assignment({ working_branch: "main", branch_policy: "direct on main-tmp -- other work" }),
       (file) => {
-        const result = runCli(["dispatch", "validate", file]);
+        const result = runCli(["roles", "dispatch", file]);
         expect(result.exitCode).toBe(1);
         expect(violationCodes(result)).toContain("dispatch.default-branch.protected");
       },
@@ -398,7 +398,7 @@ Task budget (implement / ops rounds): S — one implementer round
 
   test("--branch main without an assignment branch form → dispatch.default-branch.protected, exit 1 (context fallback)", () => {
     withAssignment(assignment({ working_branch: undefined }), (file) => {
-      const result = runCli(["dispatch", "validate", file, "--branch", "main"]);
+      const result = runCli(["roles", "dispatch", file, "--branch", "main"]);
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toEqual(expect.arrayContaining(["assignment.field.branch-missing", "dispatch.default-branch.protected"]));
     });
@@ -406,7 +406,7 @@ Task budget (implement / ops rounds): S — one implementer round
 
   test("MSTAR_WORKING_BRANCH=main env fallback without an assignment branch form → protected, exit 1", () => {
     withAssignment(assignment({ working_branch: undefined }), (file) => {
-      const result = runCli(["dispatch", "validate", file], { env: { MSTAR_WORKING_BRANCH: "main" } });
+      const result = runCli(["roles", "dispatch", file], { env: { MSTAR_WORKING_BRANCH: "main" } });
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toEqual(expect.arrayContaining(["assignment.field.branch-missing", "dispatch.default-branch.protected"]));
     });
@@ -414,7 +414,7 @@ Task budget (implement / ops rounds): S — one implementer round
 
   test("--branch feature/x → exit 1 with only branch-missing (default-branch gate passes)", () => {
     withAssignment(assignment({ working_branch: undefined }), (file) => {
-      const result = runCli(["dispatch", "validate", file, "--branch", "feature/x"]);
+      const result = runCli(["roles", "dispatch", file, "--branch", "feature/x"]);
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toEqual(["assignment.field.branch-missing"]);
     });
@@ -434,9 +434,9 @@ task_budget: XS — one orientation round
 ## Assignment
 `;
     withAssignment(scout, (file) => {
-      const result = runCli(["dispatch", "validate", file]);
+      const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(0);
-      expectEnvelope(result, "ok", "dispatch.validate.ok");
+      expectEnvelope(result, "ok", "roles.dispatch.ok");
       expect(result.stderr).toBe("");
     });
   });
@@ -452,7 +452,7 @@ task_budget: XS — one orientation round
 ## Assignment
 `;
     withAssignment(scout, (file) => {
-      const result = runCli(["dispatch", "validate", file, "--branch", "main"]);
+      const result = runCli(["roles", "dispatch", file, "--branch", "main"]);
       expect(result.exitCode).toBe(0);
     });
   });
@@ -468,7 +468,7 @@ task_budget: XS — one orientation round
 ## Assignment
 `;
     withAssignment(scout, (file) => {
-      const result = runCli(["dispatch", "validate", file]);
+      const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(0);
     });
   });
@@ -488,7 +488,7 @@ task_budget: S — one implementer round
 **Working branch**: feature/foo
 `;
     withAssignment(bodyOnly, (file) => {
-      const result = runCli(["dispatch", "validate", file]);
+      const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toContain("assignment.field.branch-missing");
     });
@@ -509,22 +509,22 @@ task_budget: S — one implementer round
 **Execute as**: scout
 `;
     withAssignment(text, (file) => {
-      const result = runCli(["dispatch", "validate", file]);
+      const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toContain("assignment.field.branch-missing");
     });
   });
 
   test("missing <assignment-file> arg → usage, exit 2", () => {
-    const result = runCli(["dispatch", "validate"]);
+    const result = runCli(["roles", "dispatch"]);
     expect(result.exitCode).toBe(2);
     expectUsageDiagnostic(result, "assignmentFile");
   });
 
   test("nonexistent assignment file → exit 1 with file error", () => {
-    const result = runCli(["dispatch", "validate", "/no/such/assignment.md"]);
+    const result = runCli(["roles", "dispatch", "/no/such/assignment.md"]);
     expect(result.exitCode).toBe(1);
-    expectEnvelope(result, "refused", "dispatch.validate.refused");
+    expectEnvelope(result, "refused", "roles.dispatch.refused");
   });
 });
 
@@ -534,11 +534,11 @@ describe("mstar dispatch validate — control writes", () => {
     fixture((_control, linked, file) => {
       const run = (overrides: Record<string, FixtureValue>) => {
         writeFileSync(file, assignment({ write_domain: "control", worktree_path: ".", working_branch: "main", control_write_paths: ".mstar/plans/run.md", ...overrides }));
-        return runCli(["dispatch", "validate", file], { cwd: linked });
+        return runCli(["roles", "dispatch", file], { cwd: linked });
       };
       const clean = run({});
       expect(clean.exitCode).toBe(0);
-      expectEnvelope(clean, "ok", "dispatch.validate.ok");
+      expectEnvelope(clean, "ok", "roles.dispatch.ok");
       const wrongPath = run({ worktree_path: linked });
       expect(wrongPath.exitCode).toBe(1);
       expect(violationCodes(wrongPath)).toContain("dispatch.control-write.worktree-not-control");
@@ -557,7 +557,7 @@ describe("mstar dispatch validate — control writes", () => {
       const run = (branch: string) => {
         const text = assignment({ write_domain: "control", worktree_path: ".", working_branch: undefined, control_write_paths: ".mstar/plans/run.md", branch_policy: `direct on ${branch} \u2014 maintenance` });
         writeFileSync(file, text);
-        return runCli(["dispatch", "validate", file], { cwd: linked });
+        return runCli(["roles", "dispatch", file], { cwd: linked });
       };
       expect(run("main").exitCode).toBe(0);
       expect(violationCodes(run("feature/fixture"))).toContain("dispatch.control-write.branch-mismatch");
@@ -570,12 +570,12 @@ describe("mstar dispatch validate — control writes", () => {
       writeFileSync(join(control, ".gitignore"), "*.md\n");
       const run = (target: string) => {
         writeFileSync(file, assignment({ write_domain: "control", worktree_path: control, working_branch: "main", control_write_paths: target }));
-        return runCli(["dispatch", "validate", file], { cwd: linked });
+        return runCli(["roles", "dispatch", file], { cwd: linked });
       };
       expect(() => execFileSync("git", ["-C", control, "check-ignore", "-q", "--", "notes/run.md/"])).not.toThrow();
       const ignored = run("notes/run.md");
       expect(ignored.exitCode).toBe(0);
-      expectEnvelope(ignored, "ok", "dispatch.validate.ok");
+      expectEnvelope(ignored, "ok", "roles.dispatch.ok");
       const committable = run("notes/run.txt");
       expect(committable.exitCode).toBe(1);
       expect(violationCodes(committable)).toContain("dispatch.control-write.target-committable");
@@ -587,11 +587,11 @@ describe("mstar dispatch validate — control writes", () => {
       writeFileSync(join(control, ".gitignore"), ".mstar/**\n");
       const run = (target: string) => {
         writeFileSync(file, assignment({ write_domain: "control", worktree_path: control, working_branch: "main", control_write_paths: target }));
-        return runCli(["dispatch", "validate", file], { cwd: control });
+        return runCli(["roles", "dispatch", file], { cwd: control });
       };
       const fileTarget = run(".mstar/notes");
       expect(fileTarget.exitCode).toBe(0);
-      expectEnvelope(fileTarget, "ok", "dispatch.validate.ok");
+      expectEnvelope(fileTarget, "ok", "roles.dispatch.ok");
     });
   });
 
@@ -600,7 +600,7 @@ describe("mstar dispatch validate — control writes", () => {
       writeFileSync(join(control, ".gitignore"), ".mstar/**\n!.mstar/notes/\n!.mstar/notes/**\n");
       const run = (target: string) => {
         writeFileSync(file, assignment({ write_domain: "control", worktree_path: control, working_branch: "main", control_write_paths: target }));
-        return runCli(["dispatch", "validate", file], { cwd: linked });
+        return runCli(["roles", "dispatch", file], { cwd: linked });
       };
       const unsafe = run(".mstar/notes");
       expect(unsafe.exitCode).toBe(1);
@@ -613,7 +613,7 @@ describe("mstar dispatch validate — control writes", () => {
     fixture((control, linked, file) => {
       writeFileSync(join(control, ".gitignore"), ".mstar/**\n!.mstar/notes/\n!.mstar/notes/**\n");
       writeFileSync(file, assignment({ write_domain: "control", worktree_path: control, working_branch: "main", control_write_paths: ".mstar/notes/" }));
-      const result = runCli(["dispatch", "validate", file], { cwd: linked });
+      const result = runCli(["roles", "dispatch", file], { cwd: linked });
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toContain("dispatch.control-write.target-committable");
     });
@@ -623,7 +623,7 @@ describe("mstar dispatch validate — control writes", () => {
     fixture((control, linked, file) => {
       const run = (targets: FixtureValue) => {
         writeFileSync(file, assignment({ write_domain: "control", worktree_path: control, working_branch: "main", control_write_paths: targets }));
-        return runCli(["dispatch", "validate", file], { cwd: linked });
+        return runCli(["roles", "dispatch", file], { cwd: linked });
       };
       expect(run(".mstar/sdd/plan-x/report.md").exitCode).toBe(0);
       const tracked = run(".mstar/specs/spec.md");
@@ -654,9 +654,9 @@ describe("mstar dispatch validate — pointer resolution (compass D14)", () => {
       const pointed = join(assignmentsDir, "pointed.md");
       writeFileSync(pointed, VALID_ASSIGNMENT);
       withAssignment(`Assignment file: ${pointed}\n`, (file) => {
-        const result = runCli(["dispatch", "validate", file], { cwd: linked });
+        const result = runCli(["roles", "dispatch", file], { cwd: linked });
         expect(result.exitCode).toBe(0);
-        expectEnvelope(result, "ok", "dispatch.validate.ok");
+        expectEnvelope(result, "ok", "roles.dispatch.ok");
       });
     });
   });
@@ -671,7 +671,7 @@ describe("mstar dispatch validate — pointer resolution (compass D14)", () => {
       const stray = join(outside, "stray.md");
       writeFileSync(stray, VALID_ASSIGNMENT);
       withAssignment(`Assignment file: ${stray}\n`, (file) => {
-        const result = runCli(["dispatch", "validate", file], { cwd: linked });
+        const result = runCli(["roles", "dispatch", file], { cwd: linked });
         expect(result.exitCode).toBe(1);
         expectEnvelope(result, "refused", "dispatch.assignment.path");
         expect(violationCodes(result)).toEqual(["dispatch.assignment.path"]);
@@ -687,7 +687,7 @@ describe("mstar dispatch validate — pointer resolution (compass D14)", () => {
     withAssignment(`Assignment file: ${join(tmpdir(), "anywhere.md")}\n`, (file) => {
       const bare = mkdtempSync(join(tmpdir(), "mstar-no-root-"));
       try {
-        const result = runCli(["dispatch", "validate", file], { cwd: bare });
+        const result = runCli(["roles", "dispatch", file], { cwd: bare });
         expect(result.exitCode).toBe(1);
         expectEnvelope(result, "refused", "dispatch.assignment.path");
         expect(violationCodes(result)).toEqual(["dispatch.assignment.path"]);
@@ -701,7 +701,7 @@ describe("mstar dispatch validate — pointer resolution (compass D14)", () => {
     withAssignment(`Assignment file: ${join(tmpdir(), "anywhere.md")}\n\nsome inline body\n`, (file) => {
       const bare = mkdtempSync(join(tmpdir(), "mstar-ambiguous-"));
       try {
-        const result = runCli(["dispatch", "validate", file], { cwd: bare });
+        const result = runCli(["roles", "dispatch", file], { cwd: bare });
         expect(result.exitCode).toBe(1);
         expectEnvelope(result, "refused", "dispatch.assignment.ambiguous");
         expect(violationCodes(result)).toEqual(["dispatch.assignment.ambiguous"]);
@@ -725,16 +725,16 @@ describe("mstar dispatch validate — pointer resolution (compass D14)", () => {
       writeFileSync(pointed, text);
       const inputFile = join(control, "dispatch-input.md");
       writeFileSync(inputFile, `Assignment file: ${pointed}\n`);
-      const viaPointer = runCli(["dispatch", "validate", inputFile], { cwd: linked });
+      const viaPointer = runCli(["roles", "dispatch", inputFile], { cwd: linked });
       expect(viaPointer.exitCode).toBe(0);
-      expectEnvelope(viaPointer, "ok", "dispatch.validate.ok");
+      expectEnvelope(viaPointer, "ok", "roles.dispatch.ok");
       // Negative control: the same document inline resolves the relative
       // worktree_path against the input file's directory — the relative
       // location decides the verdict, so the positive run proves the pointed
       // path reached validation.
       // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
       writeFileSync(inputFile, text);
-      const inline = runCli(["dispatch", "validate", inputFile], { cwd: linked });
+      const inline = runCli(["roles", "dispatch", inputFile], { cwd: linked });
       expect(inline.exitCode).toBe(1);
       expect(violationCodes(inline)).toContain("dispatch.control-write.worktree-not-control");
     });
@@ -745,7 +745,7 @@ describe("dispatch validate — foreign option diagnostics", () => {
   test("a foreign flag before the assignment file does not invent a required fact", () => {
     const root = mkdtempSync(join(tmpdir(), "mstar-dispatch-foreign-"));
     try {
-      const result = runCli(["dispatch", "validate", "--bogus", join(root, "assignment.md")], { cwd: root });
+      const result = runCli(["roles", "dispatch", "--bogus", join(root, "assignment.md")], { cwd: root });
       expect(result.exitCode).toBe(2);
       const envelope = JSON.parse(result.stdout) as { details?: { diagnostics?: Array<{ path?: string; code: string }> } };
       expect(envelope.details?.diagnostics).toEqual([expect.objectContaining({ code: "commander.unknownOption" })]);
@@ -759,7 +759,7 @@ describe("dispatch validate — foreign option diagnostics", () => {
 describe("mstar dispatch validate — delegation decision and review selection (D12/D13)", () => {
   test("F1-1 blank delegation_reason refuses delegation.reason.missing, exit 1", () => {
     withAssignment(assignment({ write_domain: "work", delegation_reason: '"  "' }), (file) => {
-      const result = runCli(["dispatch", "validate", file]);
+      const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toContain("delegation.reason.missing");
     });
@@ -774,7 +774,7 @@ describe("mstar dispatch validate — delegation decision and review selection (
         delegation_reason: "facts already in context",
       }),
       (file) => {
-        const result = runCli(["dispatch", "validate", file]);
+        const result = runCli(["roles", "dispatch", file]);
         expect(result.exitCode).toBe(1);
         expect(violationCodes(result)).toContain("delegation.direct.not-allowed");
       },
@@ -789,14 +789,14 @@ describe("mstar dispatch validate — delegation decision and review selection (
       delegation_reason: "two tracks write one package",
     };
     withAssignment(assignment(base), (file) => {
-      const refused = runCli(["dispatch", "validate", file]);
+      const refused = runCli(["roles", "dispatch", file]);
       expect(refused.exitCode).toBe(1);
       expect(violationCodes(refused)).toContain("delegation.isolation.missing");
     });
     withAssignment(assignment({ ...base, delegation_isolated: "true" }), (file) => {
-      const result = runCli(["dispatch", "validate", file]);
+      const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(0);
-      const envelope = expectEnvelope(result, "ok", "dispatch.validate.ok");
+      const envelope = expectEnvelope(result, "ok", "roles.dispatch.ok");
       expect(envelope.data).toMatchObject({
         delegation: {
           unit: "assignment.md",
@@ -810,9 +810,9 @@ describe("mstar dispatch validate — delegation decision and review selection (
 
   test("F1-4 declaration-free Assignment carries neither delegation nor review", () => {
     withAssignment(assignment(), (file) => {
-      const result = runCli(["dispatch", "validate", file]);
+      const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(0);
-      const envelope = expectEnvelope(result, "ok", "dispatch.validate.ok");
+      const envelope = expectEnvelope(result, "ok", "roles.dispatch.ok");
       expect(envelope.data).not.toHaveProperty("delegation");
       expect(envelope.data).not.toHaveProperty("review");
     });
@@ -820,9 +820,9 @@ describe("mstar dispatch validate — delegation decision and review selection (
 
   test("F1-4 read-only Assignment with a branch form and no delegation key keeps the baseline verdict", () => {
     withAssignment(assignment({ execute_as: "verifier", working_branch: "create feature/x" }), (file) => {
-      const result = runCli(["dispatch", "validate", file]);
+      const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(0);
-      const envelope = expectEnvelope(result, "ok", "dispatch.validate.ok");
+      const envelope = expectEnvelope(result, "ok", "roles.dispatch.ok");
       expect(envelope.data).not.toHaveProperty("delegation");
       expect(envelope.data).not.toHaveProperty("review");
     });
@@ -839,7 +839,7 @@ describe("mstar dispatch validate — delegation decision and review selection (
     ];
     for (const [overrides, code] of cases) {
       withAssignment(assignment(overrides), (file) => {
-        const result = runCli(["dispatch", "validate", file]);
+        const result = runCli(["roles", "dispatch", file]);
         expect(result.exitCode).toBe(1);
         expect(violationCodes(result)).toContain(code);
       });
@@ -848,17 +848,17 @@ describe("mstar dispatch validate — delegation decision and review selection (
 
   test("F1-5 ok envelopes carry the selected taskReview and seats", () => {
     withAssignment(assignment({ execution_mode: "sdd", review_risks: ["security"], review_handoffs: ["interface-handoff"] }), (file) => {
-      const result = runCli(["dispatch", "validate", file]);
+      const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(0);
-      const envelope = expectEnvelope(result, "ok", "dispatch.validate.ok");
+      const envelope = expectEnvelope(result, "ok", "roles.dispatch.ok");
       expect(envelope.data).toMatchObject({
         review: { taskReview: "selected", seats: expect.arrayContaining(["qc-specialist-2"]) },
       });
     });
     withAssignment(assignment({ execution_mode: "sdd", review_risks: ["none"] }), (file) => {
-      const result = runCli(["dispatch", "validate", file]);
+      const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(0);
-      const envelope = expectEnvelope(result, "ok", "dispatch.validate.ok");
+      const envelope = expectEnvelope(result, "ok", "roles.dispatch.ok");
       expect(envelope.data).toMatchObject({ review: { taskReview: "none" } });
     });
   });
@@ -870,14 +870,14 @@ describe("mstar dispatch validate — delegation decision and review selection (
     ];
     for (const overrides of scalarCases) {
       withAssignment(assignment(overrides), (file) => {
-        const result = runCli(["dispatch", "validate", file]);
+        const result = runCli(["roles", "dispatch", file]);
         expect(result.exitCode).toBe(0);
-        const envelope = expectEnvelope(result, "ok", "dispatch.validate.ok");
+        const envelope = expectEnvelope(result, "ok", "roles.dispatch.ok");
         expect(envelope.data).toMatchObject({ review: { taskReview: "none", seats: ["qc-specialist"] } });
       });
     }
     withAssignment(assignment({ execution_mode: "sdd", review_risks: "security" }), (file) => {
-      const result = runCli(["dispatch", "validate", file]);
+      const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toContain("document.frontmatter.invalid");
     });
@@ -889,7 +889,7 @@ describe("mstar dispatch validate — delegation decision and review selection (
         delegation_unit: "Task 4",
       }),
       (file) => {
-        const result = runCli(["dispatch", "validate", file]);
+        const result = runCli(["roles", "dispatch", file]);
         expect(result.exitCode).toBe(1);
         const envelope = JSON.parse(result.stdout) as { details?: { violations?: { code: string; message: string; fix?: string }[] } };
         const refusal = envelope.details?.violations?.find((entry) => entry.code === "assignment.field.delegation-reasons-empty");
@@ -918,9 +918,9 @@ describe("mstar dispatch validate — delegation decision and review selection (
         delegation_unit: undefined,
       }),
       (file) => {
-        const result = runCli(["dispatch", "validate", file]);
+        const result = runCli(["roles", "dispatch", file]);
         expect(result.exitCode).toBe(0);
-        const envelope = expectEnvelope(result, "ok", "dispatch.validate.ok");
+        const envelope = expectEnvelope(result, "ok", "roles.dispatch.ok");
         expect(envelope.data).not.toHaveProperty("delegation");
       },
     );
@@ -932,9 +932,9 @@ describe("mstar dispatch validate — delegation decision and review selection (
         delegation_unit: "Task 4",
       }),
       (file) => {
-        const result = runCli(["dispatch", "validate", file]);
+        const result = runCli(["roles", "dispatch", file]);
         expect(result.exitCode).toBe(0);
-        const envelope = expectEnvelope(result, "ok", "dispatch.validate.ok");
+        const envelope = expectEnvelope(result, "ok", "roles.dispatch.ok");
         expect(envelope.data).toMatchObject({
           delegation: {
             unit: "Task 4",

@@ -56,52 +56,33 @@ export function familyToolName(family: string): string {
  * so a missing line never blocks publication.
  */
 export const FAMILY_PURPOSE: Readonly<Record<string, string>> = {
-  status: "Lifecycle, findings and tech-debt status reads, closes and retirements.",
+  status: "Lifecycle status validation: read the store's execution and workflow state without mutating.",
   persist: "Read and replace persisted review or JSON documents.",
-  migrate: "Retired legacy-plan migration; refuses without mutating.",
-  iteration: "Iteration one-shot run, status, phase-gate query, push-cadence check and registration.",
-  plan: "Plan execution: admit a linted plan, read its row, record progress and completion, and bind the coordinator. bind writes the engine row only; a host that keeps its own ledger uses that host's own binding entry point for ledger attribution.",
-  session: "Launch or recover a coordinator session identity.",
-  linear: "Linear authorization: run the OAuth flow, report the stored credential, or remove it. The credential is host state, not repository state.",
-  workflow: "Workflow lifecycle: register, read status, resume, close, clean up, evidence, phase, policy and branch anchors.",
-  issue: "Issue store: capture, triage, closure and links.",
+  iteration: "Iteration one-shot run, status, phase-gate query, push-cadence check, planboard drift and registration.",
+  plan: "Plan execution: admit a linted plan, read its row, record progress and completion, bind the coordinator and clean findings. bind writes the engine row only; a host that keeps its own ledger uses that host's own binding entry point for ledger attribution.",
+  session: "Launch or recover a coordinator session identity, or generate the origin of a NEW run for a standalone launcher.",
+  workflow: "Workflow lifecycle: register, read status, resume, close, clean up, evidence, config, delivery snapshot and note ledger.",
+  issue: "Issue store: capture, triage, closure, links and tech-debt status.",
   milestone: "Repository milestones: add, update, assign issues and read rollups.",
-  planboard: "Planboard drift: report stale, missing, overdue, malformed and unverified pointer lines without writing.",
   "issue-sync": "Import the repository's bound Linear issues into this store, and push local issues out to it; import is read-only toward the provider, push records only confirmed writes and reconciles an unconfirmed create by correlation marker.",
-  store: "Execution and collaboration store: init, upgrade, migrate, backup, restore, bind the repository's Linear mirror project, inspect the binding and export.",
-  "workflow-note": "Workflow note ledger: append notes and read coverage facts.",
+  store: "CLI-only execution and collaboration store operator commands; run them through the mstar CLI.",
   sdd: "SDD task evidence: workspace, task briefs, review packages, context and exec.",
-  run: "Generate the origin of a NEW run for a standalone launcher.",
   audit: "Codebase audit: report a codebase audit run, or scan a repository by kind (secret-scan | supply-chain).",
-  dispatch: "Validate an Assignment's fields and branch protection.",
   worktree: "Worktree isolation: registration, entry/plan checks, QC alignment and guarded cleanup.",
-  review: "Review process: create or consume a run record, prepare materials, size, seat prompt, budget, tally, report path and head verification; map an execution mode to QC seats and assert tri identity.",
-  lint: "Lint harness artifacts by content type.",
-  "design-md": "Validate DESIGN.md tokens, light/dark parity and completeness.",
-  compound: "Validate a knowledge document and its index scope.",
-  skill: "Lint a skill directory.",
-  roles: "Validate the role mapping and load-order corpus.",
-  qc: "Validate a saved QC seat report.",
+  review: "Review process: create or consume a run record, prepare materials, size, seat prompt, budget, tally, report path, verify, validate a QC seat report and clean up review worktrees; map an execution mode to QC seats and assert tri identity.",
+  lint: "Lint harness artifacts by content type, including compound knowledge documents, DESIGN.md and skills.",
+  roles: "Validate the role mapping and load-order corpus, resolve a direct role binding, or validate an Assignment's dispatch fields.",
   pr: "PR state and effects: the read-only merge-gate thread check, and explicit publication of an already prepared review at the resolved head.",
-  harness: "Initialize harness directories and dated notes, or resolve and check its paths.",
+  harness: "Initialize harness directories and dated notes, resolve and check their paths, or create an offline redacted issue-report draft.",
   doctor: "Validate the host setup for one supported target.",
-  plugin: "Validate a plugin package against Agent Plugins v1.0.0.",
-  host: "Host detection and skill-root resolution.",
+  host: "Host detection, skill-root resolution and plugin package validation.",
   dashboard: "Start the read-only Morning Star dashboard on 127.0.0.1.",
   schema: "Bounded command-contract discovery: one leaf command, a family list or a payload schema.",
-  report: "Create an offline, redacted issue-report draft.",
 };
 
 /** One family member as the MCP route publishes it. */
 export type FoldMember = Readonly<{
   definition: CommandDefinition;
-  /**
-   * see packages/cli/src/mcp/register.ts (cliOnlyFoldMember) — a CLI-only
-   * member: the action is listed so a caller learns it exists, and its
-   * execution refuses with the named CLI-only envelope. Its fields are not
-   * published, because no call could ever accept one.
-   */
-  cliOnly?: true;
   /**
    * The member's published input JSON schema: the command descriptor's own
    * input. Merging the descriptor (rather than a hand-written list, or the
@@ -134,11 +115,11 @@ export type FamilySelector = Readonly<{
   actions: readonly string[];
 }>;
 
-/** One published tool: a whole command family selected by `action`. */
+/** One published tool: a whole command family, selected by `action` when it has more than one member. */
 export type FoldedFamilyTool = Readonly<{
   family: string;
   toolName: string;
-  /** The published `action` values, in declaration order. */
+  /** The member actions, in declaration order. A single-member family publishes no `action` field. */
   actions: readonly string[];
   definitions: readonly CommandDefinition[];
   /**
@@ -161,7 +142,7 @@ export type FoldedFamilyTool = Readonly<{
    * one.
    */
   acceptedFields: ReadonlyMap<string, readonly string[]>;
-  /** The published JSON schema: required `action` plus the merged member fields. */
+  /** The published JSON schema: the merged member fields, plus `action` for a multi-member family. */
   descriptorView: Readonly<Record<string, unknown>>;
   description: string;
 }>;
@@ -246,15 +227,8 @@ function familyDescription(
   perAction: readonly string[],
 ): string {
   const lines = [FAMILY_PURPOSE[family] ?? `${family} commands.`];
-  const cliOnlyActions: string[] = [];
+  const single = members.length === 1;
   members.forEach((member, index) => {
-    // see packages/cli/src/mcp/register.ts (cliOnlyFoldMember) — one line for
-    // the whole CLI-only group: each action refuses with its own verbatim CLI
-    // command, so per-action field lines would advertise inputs no call can carry.
-    if (member.cliOnly === true) {
-      cliOnlyActions.push(actions[index]!);
-      return;
-    }
     const required = requiredFields(member.input);
     const alternatives = selectorAlternatives(member.input);
     // A payload contract is member detail, not a field requirement: naming it
@@ -266,12 +240,8 @@ function familyDescription(
       : required.length === 0 ? "no required fields" : required.join(", ");
     const group = member.definition.inputDependencies;
     const groupNote = group === undefined ? "" : `; ${group.when}`;
-    lines.push(`- ${actions[index]}: ${requirement}${payload}${groupNote}`);
+    lines.push(single ? `Input: ${requirement}${payload}${groupNote}` : `- ${actions[index]}: ${requirement}${payload}${groupNote}`);
   });
-  // see packages/cli/src/mcp/register.ts (cliOnlyFoldMember) — a CLI-only action
-  // has no fields here: it refuses with the command's own verbatim CLI spelling,
-  // which is the only route that runs it.
-  if (cliOnlyActions.length > 0) lines.push(`CLI only, refused here: ${cliOnlyActions.join(", ")}; each names its shell route.`);
   // A field the family cannot publish without contradicting one of its actions
   // is named here instead: the caller still learns it exists, and the per-action
   // contract stays the `mstar_schema` call the next line points at.
@@ -283,13 +253,10 @@ function familyDescription(
   // The example is the member's OWN id, never a rebuilt `<family>.<action>`,
   // so a family name that is not its id prefix cannot advertise an id that does
   // not exist.
-  //
-  // `"action":"schema"` is not decoration: `mstar_schema` refuses a call with
-  // no selector, so an example without it is a next step that always fails.
   const example = members[0]!.definition.id;
-  lines.push(actions[0] === family
-    ? `Fields: mstar_schema {"action":"schema","command":"${example}"}.`
-    : `Fields: mstar_schema {"action":"schema","command":"<family>.<action>"} (e.g. "${example}").`);
+  lines.push(single
+    ? `Fields: mstar_schema {"command":"${example}"}.`
+    : `Fields: mstar_schema {"command":"<family>.<action>"} (e.g. "${example}").`);
   return lines.join("\n");
 }
 
@@ -330,19 +297,27 @@ export function foldFamilyTools(members: readonly FoldMember[]): readonly Folded
       throw new Error(`MCP tool name collision: ${toolName} (families ${owner} and ${family})`);
     }
     owners.set(toolName, family);
+    const single = group.length === 1;
     const actions = group.map((member) => actionOf(member.definition.id));
     const duplicate = actions.find((action, index) => actions.indexOf(action) !== index);
     if (duplicate !== undefined) throw new Error(`${family}: duplicate action ${JSON.stringify(duplicate)}`);
-    const properties: Record<string, unknown> = { action: { type: "string", enum: actions } };
+    const properties: Record<string, unknown> = single ? {} : { action: { type: "string", enum: actions } };
     const selectors = new Map<string, string[]>();
     const acceptedFields = new Map<string, readonly string[]>();
     const perAction = new Set<string>();
-    const requirements: Array<{ name: string; ownership: "caller"; route: "mcp"; help: string }> = [{
-      name: "action",
-      ownership: "caller",
-      route: "mcp",
-      help: "the family action to run; every other field belongs to that action",
-    }];
+    const declaredRequirements = single ? group[0]!.input["x-mstar-requirements"] : undefined;
+    const requirements: Array<Record<string, unknown>> = single && Array.isArray(declaredRequirements)
+      ? declaredRequirements.filter((entry): entry is Record<string, unknown> =>
+        entry !== null && typeof entry === "object" && (entry as { route?: unknown }).route === "mcp")
+      : [];
+    if (!single) {
+      requirements.push({
+        name: "action",
+        ownership: "caller",
+        route: "mcp",
+        help: "the family action to run; every other field belongs to that action",
+      });
+    }
     for (const [index, member] of group.entries()) {
       const fields = publishedFields(member.input);
       // The member's OWN field set, recorded before the union merge below: the
@@ -389,6 +364,7 @@ export function foldFamilyTools(members: readonly FoldMember[]): readonly Folded
     // the published index states the same per-action fact to a host that fills
     // the selector before the call.
     const familySelectors = [...selectors].map(([key, accepting]) => ({ key, actions: accepting }));
+    const required = single ? requiredFields(group[0]!.input) : ["action"];
     tools.push({
       family,
       toolName,
@@ -399,7 +375,7 @@ export function foldFamilyTools(members: readonly FoldMember[]): readonly Folded
       descriptorView: {
         type: "object",
         properties,
-        required: ["action"],
+        required,
         "x-mstar-requirements": requirements,
         ...(familySelectors.length === 0 ? {} : { "x-mstar-selectors": familySelectors }),
       },
@@ -416,4 +392,14 @@ export function foldFamilyTools(members: readonly FoldMember[]): readonly Folded
  */
 export function definitionForAction(family: FoldedFamilyTool, action: string): CommandDefinition | undefined {
   return family.definitions.find((definition) => actionOf(definition.id) === action);
+}
+
+/**
+ * The real definition a folded call selects: a single-member family maps
+ * straight to its member without an `action`; a multi-member family requires
+ * `action` and resolves through {@link definitionForAction}.
+ */
+export function definitionForCall(family: FoldedFamilyTool, action: unknown): CommandDefinition | undefined {
+  if (family.definitions.length === 1) return family.definitions[0];
+  return typeof action === "string" ? definitionForAction(family, action) : undefined;
 }
