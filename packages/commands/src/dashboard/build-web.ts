@@ -60,6 +60,8 @@ const webDir = path.join(cliRoot, "web");
  * argument overrides it, which is what lets the build test assert the real
  * generator's output without rewriting a tracked file — a test that rewrites the
  * artifact the build owns races any concurrent build of the same tree.
+ *
+ * see packages/commands/src/dashboard/server.ts
  */
 const defaultOutPath = path.join(scriptDir, "assets.generated.ts");
 const outPath = process.argv[2] === undefined ? defaultOutPath : path.resolve(process.argv[2]);
