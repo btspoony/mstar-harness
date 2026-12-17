@@ -2,7 +2,7 @@
 
 Harness process authority belongs to native engine domain writers and their current actor, scope and state contracts. Recorded document versions are provenance, not replacement credentials. This file records lifecycle verbs, the collaboration issue lane (open items) and its reviewed migration/activation lifecycle; legacy file-era residual registers are historical migration sources only.
 
-Field schemas, section meanings and per-document semantics are owned by `mstar-artifacts`; the capture duty and the historical register's migration mapping by `mstar-project-governance`; phase and close semantics by `mstar-iteration`. What follows is the CLI face.
+Field schemas, section meanings and per-document semantics are owned by `mstar-artifacts`; the capture duty and the historical register's migration mapping by `mstar-collaboration`; phase and close semantics by `mstar-iteration`. What follows is the CLI face.
 
 For ordinary lifecycle intents use the owning public verb rather than replacing a snapshot as a setup step. Current authority derives coherent projections and action-local prerequisites; protected documents have no raw byte-version replacement recipe here. Preserve an `applied` or `partial` receipt and resolve only its outstanding conflict; do not treat partial success as a mutation-free refusal.
 
@@ -29,16 +29,16 @@ Complete synthetic `CaptureInput` example (adapt evidence, timestamp and semanti
 }
 ```
 
-## The execution authority and its historical import sources
+## The execution authority and its historical files
 
 ACTIVE root/workflow/plan/merge-exclusion/session authority is `{HARNESS_DIR}/store.db` (`execution_*`), read through `mstar status validate` / `mstar plan status` and written only through public workflow/plan verbs.
 The object-first execution entries compose the verbs above: `plan run`, `plan status`, `plan done`, `workflow status`, `workflow resume`, `workflow close` and `workflow cleanup`. The superseded ids are no longer published; `plan prepare`, `workflow evidence`, `workflow.delivery-anchors`, `workflow.compass-ref` and `workflow-note append` stay independently callable. The files below are **read-only history**: execution state is active-only, so no importer reads them. Public persist and engine `ArtifactKind` accept `review` and `json` only.
 
-The two retained import files — root `{HARNESS_DIR}/status.json` and workflow `{WORKFLOW_DIR}/<workflow-id>/snapshot.json` — and what each one holds (root registry; one lifecycle's blocks) → **`mstar-project-governance`** `mstar-project-governance/references/migration-source-shapes.md`.
+The two historical files — root `{HARNESS_DIR}/status.json` and workflow `{WORKFLOW_DIR}/<workflow-id>/snapshot.json` — are retained migration history only: no reader or live writer exists.
 
-The root register is a registry, not a plan store: plan rows live in `execution_plans`; open findings live in store issues.
+The root register is a registry, not a plan store: plan rows live in `execution_plans`; open findings live in repository collaboration issues.
 
-A third legacy shape — legacy `projects/<id>/residuals.json` project registers — is **migration history only**: the 6.0 release candidate rc.2 has no reader or writer for it, so a repository still holding file-era registers migrates them with `mstar store migrate` on the 5.0 release line or the 6.0 release candidate rc.1 before upgrading to the 6.0 release candidate rc.2; no command maintains it (see § Open items and § Store lifecycle).
+A third legacy shape — legacy `projects/<id>/residuals.json` project registers — is **migration history only**: the current 6.0 build has no reader or writer for it, so a repository still holding file-era registers follows the 5.0 release line `mstar store migrate` bridge in `docs/migration-6.0.md` before upgrading; no command maintains it (see § Open items and § Store lifecycle).
 
 ## Protection levels
 
@@ -94,7 +94,7 @@ The header keeps its identity anchors, plan rows, session rows and retained oper
 
 ## Open items: the collaboration issue lane
 
-Open findings are issues in the repository's collaboration lane (`collaboration.db`, or the verified observation cache under `remote`); legacy project registers are migration history only (the 6.0 release candidate rc.2 has no reader; migrate on the 5.0 release line or the 6.0 release candidate rc.1 before upgrading). The capture contract, its authorization and the migration mapping live in **`mstar-project-governance`「Issue capture」** — this file only names the transport.
+Open findings are issues in the repository's collaboration lane (`collaboration.db`, or the verified observation cache under `remote`); legacy project registers are migration history only (the current 6.0 build has no reader; migrate on the 5.0 release line before upgrading). The capture contract, its authorization and the migration mapping live in **`mstar-collaboration`「Issue capture」** — this file only names the transport.
 
 - **Capture** is plan-scoped (`mstar plan issue-add`; `--session-ref`/`--operation` under the caller's independently acquired `--session-id`/`sessionId`, the execution token supplied only as an explicit constraint — on plan operations an omitted one is derived by the engine from the plan's own read; the report names the DB-assigned issue ids and revisions) or unscoped (`mstar issue add`). A recurrence appends an occurrence to the existing issue instead of opening a second one.
 - **Close** is a separate authorized act with a terminal disposition: `mstar plan issue-close` on the plan's own linked issue (`--issue`, `--disposition`, `--expect-issue`), or `mstar issue close|waive|duplicate|supersede` unscoped. Each mutation is CAS-guarded by the issue revision.
@@ -105,7 +105,7 @@ Open findings are issues in the repository's collaboration lane (`collaboration.
 
 `store init` creates a fresh active execution store and establishes the repository's collaboration authority. `store upgrade --operator <name>` advances an admitted older collaboration lane's schema ladder, or establishes the lane for this scope when none exists; it never imports or upgrades execution state. Neither verb needs a routine `activate` afterwards. The sequence below is the **staged register-migration** route; `activate` consumes its reviewed apply receipt and its attestation (generated from live facts, or supplied explicitly as an override), not an init receipt. Initialization semantics → `mstar-conventions`.
 
-**When no store exists**, a consumer command refuses `store.not-initialized` (exit 1) instead of falling back to file state. Recovery names the bootstrap paths and the remaining disposition: a genuinely empty workspace runs `mstar harness init` then `mstar store init`; a workspace whose only historical inputs are execution-era (`status.json`, workflow snapshots) retires them and publishes a fresh collaboration lane with `mstar store init --discard-legacy --harness <absolute-path>`; an `iterations/` index is collaboration-bearing and first needs the reviewed legacy-input retirement steps the refusal lists before the same discard; file-era residual registers are not read or moved here — migrate them with `mstar store migrate` on the 5.0 release line or the 6.0 release candidate rc.1 before upgrading to the 6.0 release candidate rc.2; and a workspace without an ACTIVE store cannot execute a plan — it bootstraps one first and the gates still apply.
+**When no store exists**, a consumer command refuses `store.not-initialized` (exit 1) instead of falling back to file state. Recovery names the bootstrap paths and the remaining disposition: a genuinely empty workspace runs `mstar harness init` then `mstar store init`; a workspace whose only historical inputs are execution-era (`status.json`, workflow snapshots) retires them and publishes a fresh collaboration lane with `mstar store init --discard-legacy --harness <absolute-path>`; an `iterations/` index is collaboration-bearing and first needs the reviewed legacy-input retirement steps the refusal lists before the same discard; file-era residual registers are not read or moved here — migrate them with `mstar store migrate` on the 5.0 release line before upgrading to the current 6.0 build; and a workspace without an ACTIVE store cannot execute a plan — it bootstraps one first and the gates still apply.
 
 ```sh
 mstar store migrate --apply --manifest <path> # the explicit reviewed apply → staged store
@@ -114,7 +114,7 @@ mstar store activate --manifest <path> --operator <name>      # the barrier; --a
 mstar store retire --manifest <path>          # moves the reviewed legacy sources under a ledger
 ```
 
-- **`migrate` auto-discovery/preview of file-era residual registers is retired in the 6.0 release candidate rc.2** (the verb reads no legacy register and returns no manifest; migrate file-era repositories on the 5.0 release line or the 6.0 release candidate rc.1 before upgrading). An already reviewed manifest still applies via `mstar store migrate --apply --manifest <path>` into a staged collaboration lane; ordinary mutations remain refused until activation. Legacy project registers stay migration history and are never a live capture path.
+- **`migrate` auto-discovery/preview of file-era residual registers is retired in the current 6.0 build** (the verb reads no legacy register and returns no manifest; migrate file-era repositories on the 5.0 release line before upgrading). An already reviewed manifest still applies via `mstar store migrate --apply --manifest <path>` into a staged collaboration lane; ordinary mutations remain refused until activation. Legacy project registers stay migration history and are never a live capture path.
 - **`backup`** copies the ACTIVE collaboration lane with `VACUUM INTO` into a verified image beside its manifest and reopens the copy read-only; the execution store's `store.db` is never part of a backup. The image supplies its own identity and row facts; independently sampled live counts do not freeze time. Ordinary docs/logs/notes are neither frozen nor copied as transactional authority.
 - **`activate`** is the barrier. It requires the reviewed apply receipt to be the **final** one, a compatible-consumer attestation (generated from the executing consumer's live facts plus the quiesced rows this epoch bump invalidates, or supplied explicitly as an override — never session credentials), the invoking `--operator`, and a verified collaboration backup; the state flip, the epoch increment and the receipt commit in one transaction. Ordinary mutations work only afterwards, and every command checks epoch and state.
 - **`retire`** moves the reviewed legacy registers and index sections into `{HARNESS_DIR}/archived/store-migration/<receipt-id>/` under a resumable per-item ledger, checking active identity, epoch, current paths and item state and preserving copy-before-remove ordering. Content-digest changes alone do not refuse retirement or replay. An unreviewed register path still refuses `store.legacy-write-detected`; resume uses current item/path/state facts and archive presence, not recorded-byte equality.

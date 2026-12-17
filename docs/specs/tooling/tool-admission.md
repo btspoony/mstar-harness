@@ -23,7 +23,7 @@ The general primitives are the `mstar` CLI and the folded `mstar_*` MCP command 
 | --- | --- |
 | `packages/omp` | Extension tools registered through `pi.registerTool({ name })` in `packages/omp/src/extensions/coordinator.ts`. Today one omp tool carries an admission record: `mstar_coordinator` (`boundary`), a session-binding tool whose host-derived identity and ACTIVE-DB CAS boundary no generic command can claim. |
 | `packages/dsh` | Native tools registered through `defineTool({ name })` in `packages/dsh/src/gates/native-commands.ts`: `mstar_plan_bind` (`boundary`) and `mstar_execution_clear` (`boundary`). |
-| `packages/opencode`, `packages/opencode-v2` | No dedicated host tools: both integrate only through MCP and hooks. |
+| `packages/opencode-v2` | No dedicated host tools: it integrates only through MCP and hooks. |
 
 ### Record shape
 
@@ -107,7 +107,7 @@ The inventory is declarative evidence. It is never a second command schema, a ru
 | Checker and refusal codes | `scripts/lint-tool-admission.ts` |
 | Checker suite | `scripts/lint-tool-admission.test.ts` |
 | CI entry | `package.json` (`lint:tool-admission`); `.github/workflows/ci.yml` lint job |
-| Registration sources | `packages/omp/src/extensions/coordinator.ts` (registers `mstar_coordinator`), with the coordinator behavior implemented in `packages/omp/src/coordinator-identity.ts`; `packages/dsh/src/gates/native-commands.ts` (`defineTool` registers `mstar_plan_bind` and `mstar_execution_clear`); `packages/opencode` and `packages/opencode-v2` register no dedicated host tools |
+| Registration sources | `packages/omp/src/extensions/coordinator.ts` (registers `mstar_coordinator`), with the coordinator behavior implemented in `packages/omp/src/coordinator-identity.ts`; `packages/dsh/src/gates/native-commands.ts` (`defineTool` registers `mstar_plan_bind` and `mstar_execution_clear`); `packages/opencode-v2` registers no dedicated host tools |
 | Protected behavior suites | `packages/omp/test/coordinator-identity.test.ts`, `packages/omp/test/coordinator-extension.test.ts`, `packages/dsh/tests/native-commands.spec.ts`, `packages/dsh/tests/misc-seams.spec.ts` |
 
 ## Change obligations

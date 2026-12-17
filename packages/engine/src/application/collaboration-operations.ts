@@ -503,7 +503,7 @@ export type CollaborationCompositeEffects<T> = Readonly<{
   remoteIds?(intent: CompositeIntent): readonly string[];
   /**
    * Verb-owned retry guidance for a fully abandoned remote effect; other verbs keep the generic copy.
-   * see skills/mstar-remote-collaboration/references/host-lane.md
+   * see skills/mstar-collaboration/references/remote-provider.md
    */
   abandonedRetry?: string;
 }>;

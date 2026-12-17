@@ -9,11 +9,11 @@ description: "Delivery-lead entry for one plan or hotfix via `project-manager`. 
 
 ## Entry
 
-- Work mode: `lead`
+- Mode: `lead`
 - View: `project-manager`
 - Boot: `mstar-harness-core` → `mstar-harness-core/references/entry-contract.md` → `mstar-roles` → `mstar-roles/references/project-manager.md`
 - Authority: full lifecycle — plan rows, QC, PM Acceptance, delivery chain, Done
-- Exit: lifecycle completion (plan Done, delivery chain, iteration close)
+- Exit: lifecycle completion (plan Done or delivery chain)
 - Escalation: a bounded request that needs no plan belongs to the **`drt`** skill entry
 
 ## Load Order

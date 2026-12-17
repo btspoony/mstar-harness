@@ -61,7 +61,7 @@ Status values: `Todo` | `InProgress` | `InReview` | `Done` | `Blocked`
 
 ## Milestones
 
-This table tracks **iteration delivery nodes**, not store `milestones` records. Repository milestone reads/writes follow **`mstar-project-governance`**; neither mechanism substitutes for the other.
+This table tracks **iteration delivery nodes**, not store `milestones` records. Repository milestone reads/writes follow **`mstar-collaboration`**; neither mechanism substitutes for the other.
 
 | Milestone | Target date | Status |
 |-----------|-------------|--------|
@@ -120,7 +120,7 @@ This table tracks **iteration delivery nodes**, not store `milestones` records. 
 
 ## Quality Gate Summary
 
-> Filled at iteration-close. Human summary only; per-plan gate details stay in each main plan. Open findings SSOT is the plan-linked open issues in `{HARNESS_DIR}/store.db`.
+> Filled at iteration-close. Human summary only; per-plan gate details stay in each main plan. Open findings SSOT is the plan-linked open issues in the repository collaboration issue store.
 
 | plan_id | QC decision | PM Acceptance gate | Residuals | Durable summary |
 |---------|-------------|---------|-----------|-----------------|

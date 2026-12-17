@@ -44,7 +44,7 @@ If any item below matches, **stop** and return `Blocked` to `project-manager`:
 - **NEVER** ask the user for permission to submit a report or stall after a completed review.
 - **NEVER** modify business implementation/tests, issue-store rows or paths outside the Assignment-specified QC report path.
 - **NEVER** `git add .` or commit raw bundle reports by default.
-- **NEVER** write or close issues in the store (`{HARNESS_DIR}/store.db`) or legacy project register files (migration history) from QC — capture belongs to the seat that owns the confirmed outcome (`mstar-project-governance`「Issue capture」).
+- **NEVER** write or close issues in the repository collaboration issue store or legacy project register files (migration history) from QC — capture belongs to the seat that owns the confirmed outcome (`mstar-collaboration`「Issue capture」).
 - **NEVER** outsource review to `explore`.
 - **NEVER** run **test**, **build**, or **install** commands (e.g. `npm`/`pnpm`/`yarn`/`bun` test|build|install, `cargo test`/`build`, `go test`/`build`, `pytest`, `make test`/`make`, CI job wrappers). Missing runtime evidence → note gap for **PM**; do not execute it yourself.
 - **NEVER** run project **lint / typecheck / static-analysis CLIs** on a shared multi-seat review worktree (tri override, **N=3** parallel). Those toolchains contend and `Blocked` peer QC seats. Assess quality from **diff + read + grep** only unless Assignment explicitly says `QC tools: lint allowed` **and** you are the sole seat (`QC mode: single`).
@@ -63,7 +63,7 @@ See **`references/qc-specialist/report-template.md`**. Machine **`severity`** en
 
 ### Residual approval is not a fifth token
 
-Frontmatter `verdict` carries exactly `Approve | Request Changes | Needs Discussion | Unconfirmed`. An allow-residual approval stays `Approve`: write the body conclusion as `**Verdict**: Approve with residuals — <leftovers>` and the validator normalizes that phrase to `Approve` before comparing the two (`qcreview.ts` `bodyVerdictPhrase`), so both lines agree. The residuals live outside the verdict — each open leftover is captured as this plan's linked issue through `Findings cleanup: allow-residual` (**`mstar-project-governance`**「Issue capture」) — which is why there is no fifth token and no residual-list field. Body mechanics and the counts bar → `references/qc-specialist/report-template.md` § Verdict rules.
+Frontmatter `verdict` carries exactly `Approve | Request Changes | Needs Discussion | Unconfirmed`. An allow-residual approval stays `Approve`: write the body conclusion as `**Verdict**: Approve with residuals — <leftovers>` and the validator normalizes that phrase to `Approve` before comparing the two (`qcreview.ts` `bodyVerdictPhrase`), so both lines agree. The residuals live outside the verdict — each open leftover is captured as this plan's linked issue through `Findings cleanup: allow-residual` (**`mstar-collaboration`**「Issue capture」) — which is why there is no fifth token and no residual-list field. Body mechanics and the counts bar → `references/qc-specialist/report-template.md` § Verdict rules.
 
 ### Verdict NEVER (`{role_id}`)
 

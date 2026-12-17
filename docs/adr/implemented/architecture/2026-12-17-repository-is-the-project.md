@@ -3,7 +3,7 @@
 Status: implemented — the v12 collaboration schema, repository-scoped commands and selectors, dashboard, notes boundary and host adapters shipped together.
 Date: 2026-12-17
 Scope: repository collaboration identity, schema v12, optional Linear binding, repository milestones and issues, remote selector/cache, dashboard and local dated notes.
-Supersedes: docs/adr/archived/architecture/2026-11-11-scaffold-result-layout.md
+Supersedes: docs/adr/archived/architecture/2026-11-11-scaffold-result-layout.md, docs/adr/archived/feature/2026-10-06-dashboard-projects-view.md
 
 ## Problem
 

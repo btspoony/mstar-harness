@@ -7,16 +7,16 @@
 const FAMILY_OWNING_SKILL: Readonly<Record<string, string>> = {
   persist: "mstar-artifacts",
   workflow: "mstar-artifacts",
-  issue: "mstar-project-governance",
+  issue: "mstar-collaboration",
   // why: The mirror procedure (host Linear tools driven by these three local verbs)
   // is owned by the skill that documents it, not by the issue store.
-  "issue-sync": "mstar-issue-mirror",
-  milestone: "mstar-project-governance",
+  "issue-sync": "mstar-collaboration",
+  milestone: "mstar-collaboration",
   // see packages/commands/src/owning-skills.ts - // why: The board is read and cleaned at the iteration read/write points, so the
   // skill that owns those points owns the verb.
   planboard: "mstar-iteration",
   store: "mstar-conventions",
-  "store.collaboration.remote": "mstar-remote-collaboration",
+  "store.collaboration.remote": "mstar-collaboration",
   sdd: "mstar-sdd",
   run: "mstar-harness-core",
   audit: "mstar-audit",
@@ -44,27 +44,27 @@ const COMMAND_OWNING_SKILL: Readonly<Record<string, string>> = {
   "plan.done": "mstar-artifacts",
   "plan.prepare": "mstar-artifacts",
   "plan.progress": "mstar-sdd",
-  "plan.issue-add": "mstar-project-governance",
-  "plan.issue-close": "mstar-project-governance",
+  "plan.issue-add": "mstar-collaboration",
+  "plan.issue-close": "mstar-collaboration",
   "iteration.run": "mstar-iteration",
   "iteration.status": "mstar-iteration",
   "iteration.next": "mstar-iteration",
   "iteration.push-check": "mstar-iteration",
   "status.validate": "mstar-artifacts",
-  "status.tech-debt": "mstar-project-governance",
+  "status.tech-debt": "mstar-collaboration",
   "status.findings-cleanup": "mstar-artifacts",
   "worktree.verify": "mstar-branch-worktree",
   "session.run": "mstar-iteration",
   "worktree.qc-alignment": "mstar-branch-worktree",
   "worktree.cleanup": "mstar-iteration",
   "worktree.register": "mstar-branch-worktree",
-  "store.collaboration.migrate-export": "mstar-remote-collaboration",
-  "store.collaboration.bind": "mstar-remote-collaboration",
-  "store.collaboration.show": "mstar-remote-collaboration",
-  // see skills/mstar-remote-collaboration/SKILL.md — leaving remote collaboration is that skill's own documented exit procedure.
-  "store.collaboration.withdraw": "mstar-remote-collaboration",
+  "store.collaboration.migrate-export": "mstar-collaboration",
+  "store.collaboration.bind": "mstar-collaboration",
+  "store.collaboration.show": "mstar-collaboration",
+  // see skills/mstar-collaboration/SKILL.md — leaving remote collaboration is that skill's own documented exit procedure.
+  "store.collaboration.withdraw": "mstar-collaboration",
   "store.composite-abandon": "mstar-artifacts",
-  "store.migrate": "mstar-project-governance",
+  "store.migrate": "mstar-collaboration",
 };
 
 /** Exact id override, then the longest dotted family prefix, then nothing — no invented owner. */

@@ -2779,6 +2779,10 @@ if (import.meta.main) {
       fail(
         `${failure.file}: ${failure.lines} lines exceeds its ${failure.maxLines}-line ceiling in ${SKILL_BUDGETS_MANIFEST} (relocate -> condense -> raise the ceiling in the PR)`,
       );
+    } else if (failure.kind === "over-chars") {
+      fail(
+        `${failure.file}: ${failure.chars} chars exceeds its ${failure.maxChars}-char ceiling in ${SKILL_BUDGETS_MANIFEST} (relocate -> condense -> raise maxChars in the same PR)`,
+      );
     } else if (failure.kind === "manifest-stale") {
       fail(
         `${SKILL_BUDGETS_MANIFEST}: ${failure.file} has a ${failure.maxLines}-line ceiling but the file no longer exists - drop the entry`,
@@ -2949,7 +2953,9 @@ if (import.meta.main) {
 
   const skillBudgetsSummary = `Guard 9 skill budgets ${skillBudgets.filesChecked} files checked, ${
     skillBudgets.failures.filter((failure) => failure.kind === "over-budget").length
-  } over budget`;
+  } over line budget, ${
+    skillBudgets.failures.filter((failure) => failure.kind === "over-chars").length
+  } over char budget`;
 
   const ruleDuplicationSummary = `Guard 10 duplicate HARD rules ${ruleDuplication.duplicates.length} groups (${
     ruleDuplication.exemptGroups.length

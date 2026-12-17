@@ -32,7 +32,7 @@ If legacy plan directories already exist, reuse them; avoid dual-structure dupli
 - Before first non-trivial implement dispatch: ensure the authored main plan exists with its front matter `plan_id`, and that id is registered.
 - After each Completion Report: update status before next dispatch (`report-to-status` hard gate).
 - On entering `InReview`: ensure review bundle path (`{SDD_DIR}/review/`) and aligned review metadata are set; write durable gate summaries back to the main plan/status artifacts.
-- On `Done`: ensure the plan's findings state is consistent — every confirmed finding captured as an issue linked to it, closures carrying their disposition and evidence (capture contract → `mstar-project-governance`「Issue capture」).
+- On `Done`: ensure the plan's findings state is consistent — every confirmed finding captured as an issue linked to it, closures carrying their disposition and evidence (capture contract → `mstar-collaboration`「Issue capture」).
 - At plan commitment: register the workflow through the authorized producer (DB registry/workflow/plan rows under a transaction) and declare its delivery kind — `development`, or `verification/report-only` with its recorded completion policy:
   ```text
   mstar plan run --workflow <id> --plan-id <id> --plan-title <title> --plan-file plans/<id>.md

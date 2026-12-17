@@ -1,17 +1,22 @@
 ---
-name: mstar-project-governance
-description: 仓库治理：repository milestone 结构化目标与 issue 关联、issue capture、仓库级 Linear binding 与本地 dated notes 边界。
+name: mstar-collaboration
+description: "Single authority for repository-scoped collaboration: issue capture/disposition and issue batch, repository milestones, optional 0..1 Linear binding, local dated notes boundary, and the mode entry to Linear mirror sync or remote provider collaboration."
 ---
 
-# mstar-project-governance（仓库治理层：milestones + issues + repository binding）
+# mstar-collaboration（仓库协作权威：issues + milestones + binding + mirror/remote）
 
 ## Load Order
 
-Read `mstar-harness-core` first. Paths → `mstar-conventions`; field semantics → `mstar-artifacts/references/status-and-residuals.md`.
+Read `mstar-harness-core` first. Paths → `mstar-conventions`; field semantics → `mstar-artifacts/references/status-and-residuals.md`. Mode references: Linear mirror sync → `references/linear-mirror.md`; `remote` provider-authoritative checkout → `references/remote-provider.md`.
 
 ## Scope
 
-仓库是唯一 collaboration scope：没有 project 层级、项目行、project 选择器或 `_default` 归属。milestone 与 issue 的权威是仓库级 collaboration 记录（→ § Milestone / § Issue capture）；本地研究 notes 与 handoff 写到 `{NOTES_DIR}`（默认 `{HARNESS_DIR}/notes/`，`.mstarc` `notes_dir`），约定 `{NOTES_DIR}/YYYY-MM-DD/<slug>.md`，create-only、gitignored、无 DB 表、无 frontmatter schema、无 engine gate。legacy file-era `projects/<id>/residuals.json` register 是迁移历史：6.0 候选版 rc.2 无 reader/writer，升级前用 5.0 版本线或 6.0 候选版 rc.1 `mstar store migrate` 迁移（→ `references/migration-source-shapes.md`）；legacy file-era `projects/<id>/references/` 研究语料迁入 `{NOTES_DIR}`，不迁入三层语料。iteration / plan / document 的 identity 与路径来自 Git 文件本身（路径 + frontmatter，`listDocuments` / `getDocument`），不登记在 `{HARNESS_DIR}/store.db`；结构化目标与 issue 关联（→ 下两节）不写文件正文权威。
+仓库是唯一 collaboration scope：没有 project 层级、项目行、project 选择器或 `_default` 归属。milestone 与 issue 的权威是仓库级 collaboration 记录（→ § Milestone / § Issue capture）；本地研究 notes 与 handoff 写到 `{NOTES_DIR}`（默认 `{HARNESS_DIR}/notes/`，`.mstarc` `notes_dir`），约定 `{NOTES_DIR}/YYYY-MM-DD/<slug>.md`，create-only、gitignored、无 DB 表、无 frontmatter schema、无 engine gate。legacy file-era `projects/<id>/residuals.json` registers are migration history only: the current build has no reader or writer, and the supported pre-upgrade `mstar store migrate` bridge is documented in `docs/migration-6.0.md`; legacy `projects/<id>/references/` research moves to `{NOTES_DIR}`, never into the three-layer corpus. iteration / plan / document 的 identity 与路径来自 Git 文件本身（路径 + frontmatter，`listDocuments` / `getDocument`），不登记在 `{HARNESS_DIR}/store.db`；结构化目标与 issue 关联（→ 下两节）不写文件正文权威。
+
+## Mode dispatch
+
+- **`local` / `mirror`** — local issue/milestone/binding work uses this page; to mirror local issues to Linear or ingest Linear state back, open `references/linear-mirror.md`.
+- **`remote`** — a provider-authoritative checkout binds provider scope, observes, adopts, dispatches queued effects and migrates through `references/remote-provider.md`. A `local`/`mirror` checkout has no checked remote selector.
 
 ## Repository Linear binding（0..1 可选）
 
@@ -33,7 +38,7 @@ Read `mstar-harness-core` first. Paths → `mstar-conventions`; field semantics 
 > The seat that owns the confirmed outcome captures it: the PM seat (dispatch/consolidation, QC tri, iteration close) and the main agent of a PR-review round at Stage 3 synthesis. Leaf audit/QC seats **return evidence and never write the store** (survey §7 step 4). Capture goes through the `mstar issue` verbs; flags live in `--help` and are never restated in skill texts.
 
 - 计划内捕获走 `mstar plan issue-add`（仍在活跃 plan session 内），计划外确认发现走 `mstar issue add`；同一 finding 再次出现用 `mstar issue occurrence` 追加 occurrence —— **不**新开第二个 issue。所有 `mstar issue` 写动词（包括 `link`）均为 actor-only store write（`--actor` + `--operation-id`）；每个写入都要求 payload（`--payload` 或 `--file`），而 `triage`、终态处置和 `link` 的 row-CAS 均要求 `--expect`（缺失时 `issue.revision-conflict`）；具体选项以各命令组 `--help` 为准。
-- **批量事务（一个 verb）。** `mstar issue batch --file <manifest|-> --actor project-manager [--operation-id <id>]` 在一个 collaboration 事务里执行全部七种可组合变更：`add`、`occurrence`、`triage`、`close`、`reopen`、`link`、`assign-milestone`（intra-repository `move` 已删除）。它是 local/mirror 写入面；remote checkout 在开 lane 前拒绝 `collaboration.mode-unavailable`（remote 迁移走 `mstar-remote-collaboration` 的 batch lane，不在本 skill）。`id` 是可读 id、`mstar:issue:<uuid>` 或前序 `add` 的 `$<index>`；`expect` 是逐 issue revision 守卫；manifest 含 `assign-milestone` 时 `expectStore` 必填且属于 replay identity。结构错误在开 lane 前一次报完（`details.errors[].index/op/path/code`）。Replay 是 batch 级：同一 operation id + 同一 manifest 返回记录 receipt；不同 manifest 拒绝 `store.operation-conflict`。任一 item 失败回滚全部 item 与 receipt，refusal 保留 body 的 code 并附 `{index, op, issueId}`；`operations` 为 1–100。manifest 形状以 `mstar schema --command issue.batch` 为准，不在此复述字段。
+- **批量事务（一个 verb）。** `mstar issue batch --file <manifest|-> --actor project-manager [--operation-id <id>]` 在一个 collaboration 事务里执行全部七种可组合变更：`add`、`occurrence`、`triage`、`close`、`reopen`、`link`、`assign-milestone`（intra-repository `move` 已删除）。它是 local/mirror 写入面；remote checkout 在开 lane 前拒绝 `collaboration.mode-unavailable`（remote 批量迁移走 `references/remote-provider.md` § Remote batch migration，不在本页）。`id` 是可读 id、`mstar:issue:<uuid>` 或前序 `add` 的 `$<index>`；`expect` 是逐 issue revision 守卫；manifest 含 `assign-milestone` 时 `expectStore` 必填且属于 replay identity。结构错误在开 lane 前一次报完（`details.errors[].index/op/path/code`）。Replay 是 batch 级：同一 operation id + 同一 manifest 返回记录 receipt；不同 manifest 拒绝 `store.operation-conflict`。任一 item 失败回滚全部 item 与 receipt，refusal 保留 body 的 code 并附 `{index, op, issueId}`；`operations` 为 1–100。manifest 形状以 `mstar schema --command issue.batch` 为准，不在此复述字段。
 - **删除 = obsolete 关闭。** `delete` 不是 op，也不是别名：退役 issue 用 `{op: "close", disposition: "obsolete", evidence}`——append-only transition，要求非空 reason 与至少一条 removal reference，保留全部 occurrence/transition/relation 且可 reopen。
 - **捕获 ≠ 处置**：关闭是独立授权动作，只由契约 §4 的关闭权威执行（`mstar issue close | waive | duplicate | supersede`，计划内 `mstar plan issue-close`）；捕获席位**不**自授关闭权。`mstar issue link` 的 plan/iteration target 作为来源标签记录，不做目标存在性校验。
 - **激活边界**：collaboration lane 的 issue store 接受普通捕获/查询、并作为唯一权威，以契约 §7 的 activation 完成为准 —— staged issue store 会被拒（`store.not-active`）。live 切换（apply → activate → retire）归 cutover plan 的授权 ops 任务，skill 文本不代替该门禁。
@@ -41,13 +46,9 @@ Read `mstar-harness-core` first. Paths → `mstar-conventions`; field semantics 
 
 Payload authoring: consult `mstar-harness schema CaptureInput` for `issue add`, `OccurrenceInput` for recurrence, `IssueTriage` for triage, `ClosureEvidence` for each terminal disposition, and `IssueLink` for provenance/relation links. The schema lists required and disposition-specific fields; the verb's help supplies flags. Prepare complete JSON from observed evidence before writing, never guess a minimal payload through successive refusal messages. The actor and intended operation are not derivable from the payload and remain explicit.
 
-## Retired project register（historical migration source）
+## File-era residual registers（historical migration source）
 
-> **本节的定位**：legacy `projects/<id>/residuals.json` register 是**迁移历史**，open item 的 SSOT 是仓库级 **issue store**（→ 上文 § Issue capture）——register/backlog 动词已退役并指向 issue 动词。6.0 候选版 rc.2 不自动发现、不读取这些文件；仍持有 file-era register 的仓库先用 5.0 版本线或 6.0 候选版 rc.1 的 `mstar store migrate` 迁移，再升级到 6.0 候选版 rc.2。下面的字段与生命周期规则保留为历史迁移映射来源（→ `references/migration-source-shapes.md`）。
-
-### Historical register fields and closure
-
-Register shape, required fields/enums, provenance and historical in-place closure → `references/migration-source-shapes.md`; this is historical mapping only, never a live writer.
+Legacy `projects/<id>/residuals.json` registers are migration history, not live authority: the current build has no reader or writer for them, and open items live in the repository issue store (→ § Issue capture). A repository still holding file-era registers follows the supported pre-upgrade `mstar store migrate` bridge in `docs/migration-6.0.md` before upgrading.
 
 Live capture and closure use § Issue capture and contract §4 closure authority; PM Acceptance owns verification/disposition for all plans, with specialist evidence as needed. Severity, cleanup and issue closure → **`mstar-artifacts`** `mstar-artifacts/references/status-and-residuals.md`; acceptance → **`mstar-roles/references/project-manager/acceptance.md`**.
 
@@ -56,7 +57,7 @@ Live capture and closure use § Issue capture and contract §4 closure authority
 
 - Assignment **`Findings cleanup: zero-residual | allow-residual`** 是唯一 mode 来源（`metadata.findings_cleanup` mirror 已删）；迭代 Phase 2 默认 `allow-residual`。
 - `allow-residual`（默认）：仅 unresolved **critical** 阻止 Approve；离 InReview 前须把每条剩余 open finding 捕获为**本 plan 的 linked open issue**（machine-enum `severity`），并在各决策面披露（issue id + severity + 跟踪位置；close 面另含 blocker-defer 标记）—— 捕获与披露职责全文 → **`mstar-artifacts`**「Findings cleanup modes」。
-- `zero-residual`（显式 opt-in）：可修 findings 当轮 fix → re-review 清干净；仅真 blocker 可 defer 且须 Durable Roadmap + `target`（`critical` 不属 defer —— 定义 → **`mstar-artifacts`**「Findings cleanup modes」）；`nit` 必须当场修或删；waived/risk-accepted 必须关闭，不得留 open。
+- `zero-residual`（显式 opt-in）：可修 findings 当轮 fix → re-review 清干净；仅真 blocker 可 defer 且须已在可追踪载体（milestone 或 issue）登记后续路线（`critical` 不属 defer —— 定义 → **`mstar-artifacts`**「Findings cleanup modes」）；`nit` 必须当场修或删；waived/risk-accepted 必须关闭，不得留 open。
 - mode 全文与 enforcement → **`mstar-artifacts`** `mstar-artifacts/references/status-and-residuals.md`（「Findings cleanup modes」+ 其 engine check）。
 
 ## Workflow
@@ -82,6 +83,7 @@ Live capture and closure use § Issue capture and contract §4 closure authority
 ## References
 
 - **`mstar-artifacts`**（`mstar-artifacts/references/status-and-residuals.md`）— 需要 severity/lifecycle 语义、findings cleanup mode 全文或 close 协议时打开；字段语义 SSOT：severity 含义与门禁关系、findings cleanup modes 全文、close 协议、engine-check 查询示例
-- `references/migration-source-shapes.md` — 审查 historical register/execution 迁移映射、需要 historical register 形状与 closure 映射时打开；historical register shape, required fields/enums, provenance and closure mapping; no execution route, no importer, no live writer
+- `references/linear-mirror.md` — 运行 `mstar issue-sync pending|apply|ingest`、配置宿主 Linear MCP / DSH `@deepseek-ai/dsh-linear` 连接器时打开
+- `references/remote-provider.md` — 进入 `remote` provider-authoritative checkout 的 bind / observe / adopt / outbox / migration 流程时打开
 - **`mstar-conventions`** — `{NOTES_DIR}` / `{WORKFLOW_DIR}` 路径符号、`.mstarc` 声明、gitignore 策略
 - **`mstar-review-qc`** — PM QC 编排与 findings 捕获 / QC gate（PM 同轮必读）

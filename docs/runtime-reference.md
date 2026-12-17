@@ -18,7 +18,7 @@ Read it when you are running Morning Star in your own repository or wiring it in
 | Skills | `skills/` — the `mstar-*` family plus the Layer 0 identity entries `orche`, `mgr`, `pm`, `pm-iteration` and `drt`, and the bundled auxiliary `grill-me` skill. `orche` is the top-level cross-session orchestrator; `mgr` is the general middle-layer lead for persistent non-delivery orchestration; `pm` / `pm-iteration` own delivery; `drt` is the direct leaf. Layer 3 pure domain methods load on demand as methods, not authority. |
 | Entry commands | `commands/*.md` — the eight direct slash entries (`/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve`) that end at a report or an AC evidence report. The retired `/iteration-*` commands have no alias; lead work uses the `pm` or `pm-iteration` skill entry. Argument forms, modes and routing → [`docs/commands.md`](commands.md). |
 | Role shells | `agents/*.md` — the role identities hosts surface as named subagents (for example `fullstack-dev`, `qc-specialist`). |
-| Host plugins | `@mstar-harness/dsh`, `@mstar-harness/omp`, `@mstar-harness/opencode`, plus Cursor, Codex, Kimi, StepCode, ZCode, and Antigravity CLI (`agy`) packaging. They add skill discovery, session context, and — where the host exposes a refusal channel — engine-backed write gates. StepCode's declarative plugin supplies skills, commands, agents, and MCP; it does not load `entry` or provide file hooks. |
+| Host plugins | `@mstar-harness/dsh`, `@mstar-harness/omp`, `@mstar-harness/opencode-v2`, plus Cursor, Codex, Kimi, StepCode, ZCode, and Antigravity CLI (`agy`) packaging. They add skill discovery, session context, and — where the host exposes a refusal channel — engine-backed write gates. StepCode's declarative plugin supplies skills, commands, agents, and MCP; it does not load `entry` or provide file hooks. |
 | Portable package | The repository root `plugin.json` plus `skills/` form an [Agent Plugins v1.0.0](https://agent-plugins.org) package. Validate it with `mstar-harness plugin validate --root <path>`. |
 
 You normally reach the engine through the CLI or a host plugin; it is also published as a library, so an integration can import the same validators directly. The CLI wraps engine functions as thin command handlers, and the MCP server registers the same commands as tools.
@@ -45,7 +45,7 @@ Where the rules live:
 - `mstar-roles` owns role identity, role prompts and preset selection only (its § Load Order). It does not own the entry/Boot order, and this page is not a load list.
 - `orche` is the top-level cross-session orchestrator: [`skills/orche/SKILL.md`](../skills/orche/SKILL.md) faces the Owner, launches and patrols `pm` / `mgr` / standalone `drt`, aggregates evidence, steers on confirmed drift and relays bounded messages; the `wish` / `handoff` stages live in [`skills/orche/references/wish-handoff.md`](../skills/orche/references/wish-handoff.md). Cross-session launch, send, read, timeout/retry, patrol and cleanup are owned once by [`skills/orche/references/channel.md`](../skills/orche/references/channel.md).
 - `mgr` is the general middle-layer lead: [`skills/mgr/SKILL.md`](../skills/mgr/SKILL.md) owns persistent multi-`drt` non-delivery orchestration (async shadow verification, multi-seat audits, multi-scenario E2E, cross-repo research) without product-branch edits, development execution rows or Done/merge authority.
-- `mstar-host` owns live capability detection, runtime quirks (`references/host-quirks.md`), and the shared Plan-mode bridge (`references/plan-mode-bridge.md`) across supported hosts (`stepcode`, `qoder`, `devin`, `agy`, `cursor`, `opencode`, `omp`, `dsh`, `kimi`, `zcode`, `codex`).
+- `mstar-host` owns live capability detection, runtime quirks (`references/host-quirks.md`), and the shared Plan-mode bridge (`references/plan-mode-bridge.md`) across supported hosts (`stepcode`, `qoder`, `devin`, `agy`, `cursor`, `opencode`, `omp`, `dsh`, `claude`, `kimi`, `zcode`, `codex`).
 
 PM Acceptance applies to features of every size, bug fixes, UI/residual-bearing work and report-only deliverables. It maps each required AC to evidence/result/applicability; QC approval is not a runtime log. PM may directly run only a named short bounded acceptance check; implementation, test authoring, long suites and ops stay with specialists. The procedure and report are owned by [`acceptance.md`](../skills/mstar-roles/references/project-manager/acceptance.md), not a dispatched role.
 
@@ -65,7 +65,7 @@ Topic skills, grouped by what they own:
 | `mstar-branch-worktree` | Branches, worktrees, QC / PM Acceptance checkout alignment |
 | `mstar-conventions` | Harness paths, discovery, `.mstarc`, plan conventions |
 | `mstar-artifacts` | Plans, review bundles, registers, issue severity and lifecycle |
-| `mstar-project-governance` | Roadmap content, issue capture, milestone records |
+| `mstar-collaboration` | Roadmap content, issue capture, milestone records |
 | `mstar-review-qc` | QC seat orchestration, residual handling |
 | `mstar-coding-behavior` | Implementation discipline, diagnosis, review practice |
 | `mstar-design-md` | DESIGN.md design tokens and the UI plan gate |
@@ -163,7 +163,7 @@ Every host ships a launch configuration for the same server command:
 | Host | MCP configuration |
 |------|-------------------|
 | omp | Plugin `mcp.json` (`mcpServers`) |
-| OpenCode | Injected at runtime through the plugin's `config` hook; `packages/opencode/mcp.json` is the matching template |
+| OpenCode | Injected at runtime through the plugin's `config` hook; `packages/opencode-v2/mcp.json` is the matching template |
 | Cursor | `.cursor-plugin/mcp.json` (`mcpServers`) |
 | Codex | `.codex-plugin/mcp.json` (`mcpServers`, stdio) |
 | Kimi | `.kimi-plugin/mcp.json` (`mcpServers`) |
@@ -186,7 +186,7 @@ Context and limits:
 
 **Enforcement is opt-in.** The engine validates in warn-only mode by default. Blocking requires an explicit hard setting: `.mstarc` `enforcement=hard` for a repository, or an iteration compass / Assignment header flag for one unit of work. Priority and rollback are owned by `mstar-conventions` (`soft` in `.mstarc` rolls back a hard compass). Where a host cannot refuse an action, the gate degrades to a warning — it never claims to have blocked.
 
-**What each host can enforce.** dsh and omp plug into the host lifecycle and can return a structured refusal; the ZCode hook blocks the default-branch commit and force-push, and runs the coordination/authority write gate (per-hook detail and its disable switches → [`INSTALL.md` — ZCode](../INSTALL.md#zcode)); OpenCode's plugin API has no refusal channel, so authority protection there is warn-only by documented contract. Host-specific coverage, including which checks run where, lives in `skills/mstar-host/references/host-quirks.md`. Version drift between the global CLI and an installed host plugin is a known failure source — update the older side (`npm i -g @mstar-harness/cli@latest` for the CLI, or reinstall the plugin).
+**What each host can enforce.** dsh and omp plug into the host lifecycle and can return a structured refusal; the ZCode hook blocks the default-branch commit and force-push, and runs the coordination/authority write gate (per-hook detail and its disable switches → [`INSTALL.md` — ZCode](../INSTALL.md#zcode)); OpenCode v2 enforces real `Tool.Error` refusals on `write` / `edit` / `subagent`; `patch`, `shell` and Code Mode stay outside that hook. Host-specific coverage, including which checks run where, lives in `skills/mstar-host/references/host-quirks.md`. Version drift between the global CLI and an installed host plugin is a known failure source — update the older side (`npm i -g @mstar-harness/cli@latest` for the CLI, or reinstall the plugin).
 
 ## Where to look next
 

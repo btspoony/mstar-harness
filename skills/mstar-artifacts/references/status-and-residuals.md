@@ -4,24 +4,24 @@
 
 Execution authority is the ACTIVE DB domain in `{HARNESS_DIR}/store.db`. There is no file execution route. Root `status.json` and `{WORKFLOW_DIR}/<id>/snapshot.json` are **migration sources / retained history**, not authority.
 
-Execution state is active-only: recognized v1/v2 execution sources are never imported, and standalone migration staging is retired. Historical shapes → **`mstar-project-governance`** `mstar-project-governance/references/migration-source-shapes.md` (archive, no execution route or live writer).
+Execution state is active-only: recognized v1/v2 execution sources are never imported, and standalone migration staging is retired. Historical shapes are migration reference only (no execution route or live writer).
 
 > **Authority:** ACTIVE execution state is the DB domain. Ordinary coordinator operations are store transactions with CAS receipts. Surviving `status.json` / snapshot files are migration sources / retained history, not live state. A harness with no ACTIVE store has no execution authority.
 
 - **ACTIVE root register** — `{HARNESS_DIR}/store.db` (`execution_registry` + `execution_meta.root_updated_at`), read through `mstar status validate` (no path). PM close caller: `mstar workflow close --workflow <id>` — one store transaction writes the terminal workflow state and unregisters the workflow (procedure → `mstar-roles/references/project-manager/workflow-close.md`「Terminal write」+「Unregister」; route → lifecycle contract §4g).
 - **ACTIVE workflow / plan state** — store `execution_*` tables, read through `mstar plan status` / `mstar status validate`. Rows hold source metadata, configuration, progress and completion. Workflow-wide delivery merge exclusion is `execution_integration_leases`. Per-row execution leases are removed. `<id>` is the plan or iteration workflow id.
 - **Persist surface** — user-facing `mstar persist` and engine `ArtifactKind` accept `review` and `json` only. No internal status/snapshot writer remains. `mstar harness init` does not write `status.json`.
-- **Legacy project registers** — legacy `projects/<id>/residuals.json` files are migration history only; the 6.0 release candidate rc.2 has no reader, so migrate them with `mstar store migrate` on the 5.0 release line or the 6.0 release candidate rc.1 before upgrading; open items live in repository-scoped collaboration issues. Governance rules → `mstar-project-governance`.
+- **Legacy project registers** — legacy `projects/<id>/residuals.json` files are migration history only; the current 6.0 build has no reader, so migrate them with `mstar store migrate` on the 5.0 release line before upgrading; open items live in repository-scoped collaboration issues. Governance rules → `mstar-collaboration`.
 
-**Migration sources:** root `status.json` and the workflow snapshot are retained history. The DB execution domain is the SSOT. **open item 的 SSOT 是 collaboration lane 的 issue**（→ § Issue capture below）；历史 project register 是**迁移历史**（6.0 候选版 rc.2 无 reader，升级前用 5.0 版本线或 6.0 候选版 rc.1 迁移）。Canonical residual definitions → **`mstar-artifacts` SKILL.md** ("Execution authority, migration sources, and open residual (summary)"); this reference covers **ACTIVE fields, severity, issue lifecycle and engine-check commands**.
+**Migration sources:** root `status.json` and the workflow snapshot are retained history. The DB execution domain is the SSOT. **open item 的 SSOT 是 collaboration lane 的 issue**（→ § Issue capture below）；历史 project register 是**迁移历史**（当前 6.0 构建无 reader，升级前按 `docs/migration-6.0.md` 的 5.0 版本线 bridge 迁移）。Canonical residual definitions → **`mstar-artifacts` SKILL.md** ("Execution authority, migration sources, and open residual (summary)"); this reference covers **ACTIVE fields, severity, issue lifecycle and engine-check commands**.
 
-**Why this matters:** The issue store is the working copy's local risk/decision SSOT. Chat-only or ephemeral findings without a store update cannot be inherited reliably. PM captures confirmed items after review and closes only after evidence-backed PM Acceptance; capture and closure authority → **`mstar-project-governance` § Issue capture**.
+**Why this matters:** The issue store is the working copy's local risk/decision SSOT. Chat-only or ephemeral findings without a store update cannot be inherited reliably. PM captures confirmed items after review and closes only after evidence-backed PM Acceptance; capture and closure authority → **`mstar-collaboration` § Issue capture**.
 
 **Cross-clone handoff** (default git policy): tracked `{HARNESS_DIR}/AGENTS.md`, `{KNOWLEDGE_DIR}/**`, `{SPECS_DIR}/**`, and root `CONCEPTS.md` / `STRATEGY.md` when used. Residuals that must survive clone must be **promoted** (compound) or written into those tracked results — do not treat `status.json` / `workflows/` / `notes/` / `plans/` as the default clone handoff surface.
 
 ## Issue capture and open items（capture duty pointer）
 
-**Canonical capture duty（唯一权威，逐字文本）→ `mstar-project-governance`「Issue capture」（issue-store contract §6）。** 本文件不复述该契约；下面是 artifacts 侧的**落点应用**。
+**Canonical capture duty（唯一权威，逐字文本）→ `mstar-collaboration`「Issue capture」（issue-store contract §6）。** 本文件不复述该契约；下面是 artifacts 侧的**落点应用**。
 
 - **谁捕获**：确认该结论的席位 —— PM 席位（dispatch/consolidation、QC tri、iteration close）与 PR-review 轮次 Stage 3 的 main agent。Leaf audit/QC 席位**只回证据，不写 store**。
 - **open 侧映射**：residual **open** 登记 → issue capture（计划内 `mstar plan issue-add`，计划外 `mstar issue add`）；同一 finding 再次出现 → `mstar issue occurrence` 追加 occurrence，**不**新开第二个 issue。本文 § Residual findings 的 `severity` 枚举就是 issue 的 `severity` 枚举。
@@ -131,10 +131,10 @@ Intent: clear findings in the current plan session whenever possible. Open items
 1. After QC: default path is **fix-now + targeted re-review**, not `Approve with residuals`.
 2. Do **not** capture an open issue for items that can be fixed in this session.
 3. **Low-impact findings**: fix in-session **or** drop with no capture when no tracking is needed; do not capture style-only findings.
-4. **`Approve with residuals`** only when every remaining open item is a true blocker-defer (Durable Roadmap Gate written) — **except `critical`** (unsafe outcome reachable on the normal path in this change/merge, §3): a `critical` is fixed now, or the risk is explicitly accepted and the issue is **closed** per item 6, never left open as the approval's remaining item.
-5. **True defer** only: external dependency; product/scope decision for a later iteration; or explicit **current-turn** user defer — plus Durable Roadmap Gate.
+4. **`Approve with residuals`** only when every remaining open item is a true blocker-defer (Tracked Follow-up Gate written) — **except `critical`** (unsafe outcome reachable on the normal path in this change/merge, §3): a `critical` is fixed now, or the risk is explicitly accepted and the issue is **closed** per item 6, never left open as the approval's remaining item.
+5. **True defer** only: external dependency; product/scope decision for a later iteration; or explicit **current-turn** user defer — plus Tracked Follow-up Gate.
 6. **`waived` / `risk-accepted`**: still require PM + user/architect alignment; **close the issue** (do not leave it open). Prefer a cheap fix over waive-as-shortcut.
-7. Plan **Done**: prefer **no open issue linked to the plan**. If any open issues remain, **every** one must be blocker-defer with the Durable Roadmap Gate written and none may be `critical` (item 4); otherwise keep `InReview` / `Blocked`.
+7. Plan **Done**: prefer **no open issue linked to the plan**. If any open issues remain, **every** one must be blocker-defer with the Tracked Follow-up Gate written and none may be `critical` (item 4); otherwise keep `InReview` / `Blocked`.
 
 ### `allow-residual`
 
@@ -339,4 +339,4 @@ mstar status tech-debt                                    # open-issue rollup
 
 Execution state is active-only: recognized v1/v2 execution sources are never imported, and standalone migration staging is retired. Recover documents from Git and work items from collaboration, then `mstar store init`.
 
-Historical execution/register file shapes, field history and retired validators → **`mstar-project-governance`** `mstar-project-governance/references/migration-source-shapes.md` (no execution route or live writer).
+Historical execution/register file shapes, field history and retired validators are reference only (no execution route or live writer).

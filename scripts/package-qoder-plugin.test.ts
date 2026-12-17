@@ -121,7 +121,7 @@ describe("Qoder release package", () => {
       expect(bridge).toContain("## Host Plan-Control Delta");
       expect(bridge).not.toContain("SwitchMode");
       expect(readFileSync(join(unpacked, "skills/mstar-iteration/references/phase-1-prepare.md"), "utf8")).toContain("mstar workflow resume --workflow <id>");
-      expect(readFileSync(join(unpacked, "skills/mstar-issue-mirror/references/linear-mcp.md"), "utf8")).not.toContain("## DSH specifics");
+      expect(readFileSync(join(unpacked, "skills/mstar-collaboration/references/linear-mirror.md"), "utf8")).not.toContain("## DSH specifics");
       const qoderMgr = readFileSync(join(unpacked, "skills/mgr/SKILL.md"), "utf8");
       const qoderPrLoop = readFileSync(join(unpacked, "skills/mstar-pr-loop/references/external-review-seat.md"), "utf8");
       expect(qoderMgr).toContain("Qoder's channel boundary");

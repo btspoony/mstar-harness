@@ -78,7 +78,7 @@ function codes(overrides: Partial<TaskPackInput> = {}): string[] {
 
 const ORCH_CARD =
   "---\nname: orche\n---\n# Orche\n\n## Entry\n\n" +
-  "- Mode: `direct · coordination`; View: none.\n" +
+  "- Mode: `orchestration`; View: none.\n" +
   "- Authority: **Cross-session orchestration only.** Relays one bounded message.\n" +
   "- Escalation: routes to `pm`.\n" +
   "- Closure: `skill=orche; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host; memory=relevant-only`\n\n" +
@@ -86,7 +86,7 @@ const ORCH_CARD =
 
 function withOrche(card = ORCH_CARD): Partial<TaskPackInput> {
   return {
-    inventory: `${INVENTORY}| \`orche\` skill (standalone pack) | \`direct · coordination\` | \`none\` | \`pack\` |\n`,
+    inventory: `${INVENTORY}| \`orche\` skill (standalone pack) | \`orchestration\` | \`none\` | \`pack\` |\n`,
     skills: { "mstar-wish": CLEAN_CARD, orche: card },
     files: { ...input().files, "skills/orche/SKILL.md": card },
   };
@@ -127,7 +127,7 @@ describe("entry inventory", () => {
       "skill:pm-iteration=lead",
       "command:amazing-wish=pack",
     ]);
-    const extras = `${INVENTORY}| \`orche\` skill (standalone pack) | \`direct · coordination\` | \`none\` | \`pack\` |\n| \`drt\` skill | routed direct | bound View | \`tracked exception\` |\n`;
+    const extras = `${INVENTORY}| \`orche\` skill (standalone pack) | \`orchestration\` | \`none\` | \`pack\` |\n| \`drt\` skill | routed direct | bound View | \`tracked exception\` |\n`;
     expect(parseEntryInventory(extras).rows.map((row) => `${row.form}:${row.name}=${row.closure}`)).toEqual([
       "skill:pm=lead",
       "skill:pm-iteration=lead",
@@ -266,17 +266,17 @@ describe("registration gates", () => {
   test("a command-form coordination pack may use memory=relevant-only", () => {
     const card =
       "---\nname: orche\n---\n# Orche\n\n## Entry\n\n" +
-      "- Mode: `direct · coordination`; View: none.\n" +
+      "- Mode: `orchestration`; View: none.\n" +
       "- Authority: **Cross-session orchestration only.** Relays one bounded message.\n" +
       "- Escalation: routes to `pm`.\n\n" +
       "## Workflow\n\n1. Send one message.\n";
     const router =
       "---\nname: orche-direct\n---\n# Orche Direct\n\n## Entry\n\n" +
-      "- Mode: `direct · coordination`; View: none.\n" +
+      "- Mode: `orchestration`; View: none.\n" +
       "- Authority: **Cross-session orchestration only.** Relays one bounded message.\n" +
       "- Escalation: routes to `pm`.\n" +
       "- Closure: `skill=orche; unconditional=references/command-entries/orche-direct.md; excluded=mstar-harness-core+mstar-roles+mstar-host; memory=relevant-only`\n";
-    const inventory = `${INVENTORY}| \`/orche-direct\` | \`direct · coordination\` | \`none\` | \`pack\` |\n`;
+    const inventory = `${INVENTORY}| \`/orche-direct\` | \`orchestration\` | \`none\` | \`pack\` |\n`;
     const base = input();
     const result = lintTaskPacks({
       inventory,

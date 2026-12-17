@@ -15,6 +15,8 @@ This page is the operator path from the 5.0 line to 6.0: the breaking and behavi
 | omp extension surface | omp ships three extensions; Phase-2 orchestration and model-handoff state are gone; only the `prepareSlow` plugin setting remains. | [omp extension slimming and goal-verification](#omp-extension-slimming-and-goal-verification) |
 | Goal Contract, prototype baseline, blind review | Plans freeze a confirmed Goal Contract and prototype revision; evidence records both baselines; independent blind product review uses a three-input packet. | [Goal Contract, prototype baseline, and blind product review](#goal-contract-prototype-baseline-and-blind-product-review) |
 | Repository collaboration scope | The collaboration lane upgrades to schema v12: project rows and selectors are removed, milestones become repository-scoped, and at most one Linear binding remains. | [Repository scope and the v12 collaboration upgrade](#repository-scope-and-the-v12-collaboration-upgrade) |
+| OpenCode plugin package | The legacy `@mstar-harness/opencode` v1 package and `--opencode-generation` flag are removed; current OpenCode uses `@mstar-harness/opencode-v2`. | [OpenCode v2 only](#opencode-v2-only) |
+| Skill entries | `mstar-project-governance`, `mstar-issue-mirror` and `mstar-remote-collaboration` merge into `mstar-collaboration`; `orche` declares the `orchestration` Mode. | [Skill consolidation and orchestration](#skill-consolidation-and-orchestration) |
 
 ## Repository scope and the v12 collaboration upgrade
 
@@ -30,7 +32,7 @@ The upgrade is one transaction. Its `collaboration_operations` receipt records `
 
 - Milestones retain their ids, effort, status, timestamps and issue assignments. New ordinals follow `(project_id, old ordinal, milestone_id)` order. When NFC-trimmed case-folded names collide (including `ß`/`SS`), the first `(project_id, milestone_id)` keeps its name; later milestones become `<name> [<milestone-id>]`, with `-2`, `-3`, … only when that candidate also collides.
 - Repository identity is recomputed from each issue's earliest occurrence. If the canonical triple repeats, the first issue by `(issue_ref, id)` keeps it; every other issue receives the collision key derived from its `IssueRef` and the normalized occurrence triple. No issue is merged or deleted.
-- At most one effective Linear project binding may exist. Zero bindings become zero repository bindings; one becomes the singleton row. More than one refuses before any DDL and names the rc.1 unbind route. A different remote project cannot be bound afterward; use a repository configured for that provider project.
+- At most one effective Linear project binding may exist. Zero bindings become zero repository bindings; one becomes the singleton row. More than one refuses before any DDL and names the pre-upgrade unbind route (use the 5.0 release line or a compatible release-candidate build that still supports the project tier). A different remote project cannot be bound afterward; use a repository configured for that provider project.
 - Non-terminal cross-authority moves, duplicate sync ledgers, missing occurrences and malformed references refuse before any DDL. Terminal `local-local` move history is retained only in the upgrade receipt. The resulting foreign keys, semantic row counts and uniqueness constraints are checked before commit.
 - A remote cache with sent or unsettled work is never rewritten in place. The upgrade refuses `remote.effect-pending` and the retained-cache rebuild route: stop all bound checkouts, settle other intents through their named outbox verbs, move any still-unsettled or unreadable cache aside under a retained name as evidence, then perform a fresh reviewed `remote bind`. A rebuild never restores pending-intent records; only the retained copy preserves them.
 
@@ -38,17 +40,25 @@ The schema v1 selector is retired. Version 2 carries one `binding` object with `
 
 ### File-era residual registers: use the supported pre-upgrade bridge
 
-The 6.0 release candidate rc.2 has no live reader or auto-discovery for legacy file-era `projects/<id>/residuals.json`. If a repository still holds those registers, first use the supported bridge on the 5.0 release line or the 6.0 release candidate rc.1 while the old layout is still supported:
+The current 6.0 build has no live reader or auto-discovery for legacy file-era `projects/<id>/residuals.json`. If a repository still holds those registers, first use the supported bridge on the 5.0 release line while the old layout is still supported:
 
 ```bash
-# On the 5.0 release line or the 6.0 release candidate rc.1, from the repository's control root:
+# On the 5.0 release line, from the repository's control root:
 mstar store migrate --harness <absolute-control-root> --out <absolute-manifest>
 # Review the manifest, then apply it on the same bridge build:
 mstar store migrate --harness <absolute-control-root> --apply --manifest <absolute-manifest>
-# Complete the bridge's activation/retirement ladder before installing the 6.0 release candidate rc.2.
+# Complete the bridge's activation/retirement ladder before installing the current 6.0 build.
 ```
 
-Only then upgrade to the 6.0 release candidate rc.2 and run its `mstar store upgrade --operator <name>`. On rc.2, `mstar store migrate` refuses auto-discovery with `store.migration-retired` and repeats this bridge; an already reviewed manifest can still be applied with `mstar store migrate --apply --manifest <path>`. `mstar store init --discard-legacy` does not read or move residual registers. This is a clean cut, not a permanent block: the older published build is the supported recovery for file-era inputs.
+Only then upgrade to 6.0 and run its `mstar store upgrade --operator <name>`. On 6.0, `mstar store migrate` refuses auto-discovery with `store.migration-retired` and repeats this bridge; an already reviewed manifest can still be applied with `mstar store migrate --apply --manifest <path>`. `mstar store init --discard-legacy` does not read or move residual registers. This is a clean cut, not a permanent block: the older published build is the supported recovery for file-era inputs.
+
+## OpenCode v2 only
+
+Morning Star ships one OpenCode plugin package, `@mstar-harness/opencode-v2` (package name unchanged). The former v1 package `@mstar-harness/opencode` and the `--opencode-generation` CLI flag are removed with no compatibility shim: `mstar init --target opencode` instantiates the v2 plugin entry, and an older v1 install stays on the previous major npm package line for older OpenCode hosts. Host id remains `opencode`; the v2 plugin enforces real `Tool.Error` refusals on `write` / `edit` / `subagent` (excluding `patch`, `shell` and Code Mode).
+
+## Skill consolidation and orchestration
+
+The repository-scoped collaboration skills ship as one `mstar-collaboration` skill: shared issue/milestone/binding guidance lives in `SKILL.md`, the Linear mirror loop in `references/linear-mirror.md`, and the remote provider lane in `references/remote-provider.md`; the retired skill names and the `migration-source-shapes` reference are removed with no alias. `orche` declares the top-level `orchestration` Mode instead of the retired `direct · coordination` pack sub-kind, and its closure adds `references/dispatch.md` for multi-PM parallel worktree dispatch and the goal-driven verification cadence / `mgr` sidecar recommendation matrix.
 
 ## Before you start
 
@@ -96,7 +106,7 @@ A call naming one of the three withheld actions inside a family tool the runtime
 
 The lead entries are exactly two skills: `pm` for one plan or hotfix, and `pm-iteration` for an iteration. `pm` stops at iteration scope and names `pm-iteration`; `pm-iteration` resumes an active locked iteration, runs autonomous Phase 1 only on explicit opt-in or a declared scale, and otherwise runs interactive Phase 1. The former `/iteration-start`, `/iteration-drive` and `/iteration-loop` slash commands are retired with no alias.
 
-Direct work enters through the `drt` skill (skill-form only, with no slash command of its own; a skill-invoking host loads it as `/skill:drt`) or through one of the eight direct slash commands: `/amazing-audit`, `/amazing-wish`, `/amazing-test-audit`, `/amazing-pr-review`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance` and `/codebase-skills-improve`. Each direct slash command is a registered bounded task pack that declares one `Closure:` line in its command router; `orche` is a skill-only coordination entry (`direct · coordination`) and ships no `/orche` command. `drt` is the one tracked exception whose closure is selected at run time from the role capability declarations, and the `/amazing-wish` pack is registered separately as a standalone read-only pack.
+Direct work enters through the `drt` skill (skill-form only, with no slash command of its own; a skill-invoking host loads it as `/skill:drt`) or through one of the eight direct slash commands: `/amazing-audit`, `/amazing-wish`, `/amazing-test-audit`, `/amazing-pr-review`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance` and `/codebase-skills-improve`. Each direct slash command is a registered bounded task pack that declares one `Closure:` line in its command router; `orche` is a skill-only orchestration entry (`orchestration`) and ships no `/orche` command. `drt` is the one tracked exception whose closure is selected at run time from the role capability declarations, and the `/amazing-wish` pack is registered separately as a standalone read-only pack.
 
 A registered pack boots only its own bounded closure and excludes `mstar-harness-core`, `mstar-roles` and `mstar-host` from unconditional startup; lifecycle, authorization, role or host needs stop the pack and hand off to `pm` or `pm-iteration`. The registry, closure grammar, byte bounds and per-pack reference triggers are owned by the [standalone task-pack loading spec](specs/architecture/task-pack-loading.md) and the [entry inventory](../skills/mstar-harness-core/references/entry-inventory.md). Direct commands never become a coordinator, dispatch no second role seat beyond an authorized read-only `scout`/`explore` fan-out, and hand multi-plan, iteration, delivery-chain, merge-authorization or independent multi-seat review work to the lead entry. The full command index is [commands.md](commands.md).
 

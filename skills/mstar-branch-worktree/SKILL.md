@@ -5,7 +5,7 @@ description: Branch authorization, control/delivery/source checkout isolation, L
 
 ## Load order（必读顺序）
 
-Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit loads this skill from the selected closure and takes Mode/Authority/Evidence from `drt` § Direct protocol. Spec naming → `mstar-conventions`; L1/L2 isolation and cleanup → the sections below.
+Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load; a `direct` unit loads this skill from the selected closure and takes Mode/Authority/Evidence from `drt` § Direct protocol. Spec naming → `mstar-conventions`; L1/L2 isolation and cleanup → the sections below.
 
 ## Scope（摘要）
 
@@ -134,7 +134,7 @@ The delivery checkout is established at Phase 2 entry; the bounded Phase 1 uncom
 | **Delivery worktree** | **None — detached** at the recorded delivery line (`delivery.head_ref`, else `delivery.base_sha`, else the registered `branch.base` commit) | `delivery_worktree_path` (ACTIVE store-backed workflow view) — canonical **repository root** (not `{HARNESS_DIR}`) | Sole merge cwd for serial delivery merges (store `execution_integration_leases`) + tracked-result commits (per-plan compound and Phase 3 specs/ADR promotion); **no product-source edits** — merge-ready fixes use a feature worktree |
 | **Feature worktree** (per plan) | Plan's Working branch | Row `metadata.worktree_path` (ACTIVE plan view) | **Required cwd** for product/source edits |
 
-**Feature-worktree dependency readiness:** a feature worktree may resolve shared dependencies (installed `node_modules`, another package's built `dist`) from another checkout — a false-green risk recorded in `docs/knowledge/tooling-decisions/worktree-dependency-dist-isolation.md`; before accepting plan evidence run the task's own module-resolution check (dependency presence in that checkout plus the consuming package's build/import), and no generic launch refusal is imposed, since it would reject legitimate git/node-only commands — this is the recorded explicit waiver of the probe-enforcement demand (`I-000253`).
+**Feature-worktree dependency readiness:** a feature worktree may resolve shared dependencies (installed `node_modules`, another package's built `dist`) from another checkout — a false-green risk recorded in `docs/knowledge/tooling-decisions/worktree-dependency-dist-isolation.md`; before accepting plan evidence run the task's own module-resolution check (dependency presence in that checkout plus the consuming package's build/import), and no generic launch refusal is imposed, since it would reject legitimate git/node-only commands — this is the recorded explicit waiver of the probe-enforcement demand.
 
 ### Harness path SSOT under default gitignore (L1) — three write domains
 
