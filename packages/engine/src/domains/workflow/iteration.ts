@@ -14,7 +14,7 @@ import { parseDocumentFrontmatterEntries, setOwn } from "../../kernel/document-f
 import type { GateResult, Severity, ValidationResult } from "../../kernel/core.js";
 import { StoreError, openStore, type StoreContext } from "../../kernel/store-db.js";
 import { validateStatusV2, type StatusV2Doc } from "./status.js";
-import { LEGACY_WORKTREE_PATH_CODE, isTerminalSnapshot, validateWorkflowSnapshot, type WorkflowSnapshot } from "./workflow.js";
+import { isTerminalSnapshot, validateWorkflowSnapshot, type WorkflowSnapshot } from "./workflow.js";
 
 const COMPASS_STATUSES = ["active", "locked", "completed"] as const;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -670,7 +670,7 @@ export async function evaluatePostMergeCloseFromExecutionAuthority(context: Stor
       let shapeOk = false;
       if (snapshot !== null) {
         const shape = validateWorkflowSnapshot(snapshot);
-        const blocking = shape.violations.filter((entry) => entry.code !== LEGACY_WORKTREE_PATH_CODE);
+        const blocking = shape.violations;
         shapeOk = blocking.length === 0 && planRowsReadable;
         if (!shapeOk) {
           violations.push(

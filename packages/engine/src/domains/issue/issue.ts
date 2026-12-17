@@ -685,7 +685,6 @@ export function genesisIssueSubject(input: CaptureInput, at: string): Record<str
     transitions: [],
     relations: [],
     provenance: [captureProvenance(randomUUID(), cols)],
-    projectMoves: [],
   };
 }
 

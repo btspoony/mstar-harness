@@ -39,8 +39,8 @@ export class HarnessLayoutKeyRetiredError extends Error {
   readonly code = "harness.layout-key-retired";
   readonly recovery =
     "Remove project_dir from .mstarc and declare local notes with notes_dir (default .mstar/notes/). " +
-    "Repositories still holding file-era residual registers migrate them with 5.x or 6.0.0-rc.1 " +
-    "`mstar store migrate` before upgrading to 6.0.0-rc.2.";
+    "Repositories still holding file-era residual registers run `mstar store migrate` on the preceding " +
+    "supported release as described in docs/migration-6.0.md before upgrading.";
   constructor(
     readonly key: string,
     file?: string,
@@ -48,8 +48,8 @@ export class HarnessLayoutKeyRetiredError extends Error {
     super(
       `harness.layout-key-retired: ${file ?? ".mstarc"} declares the retired [config] ${key} key; ` +
         "the key is no longer read. Recovery: remove project_dir and use notes_dir for local dated notes " +
-        "(default .mstar/notes/). Repositories still holding file-era residual registers migrate them with " +
-        "5.x or 6.0.0-rc.1 `mstar store migrate` before upgrading to 6.0.0-rc.2.",
+        "(default .mstar/notes/). Repositories still holding file-era residual registers run `mstar store migrate` " +
+        "on the preceding supported release as described in docs/migration-6.0.md before upgrading.",
     );
     this.name = "HarnessLayoutKeyRetiredError";
   }
@@ -62,7 +62,7 @@ export const MSTARC_ENFORCEMENT_KEY = "enforcement";
 /**
  * Parsed `.mstarc` harness config (unknown sections/keys are ignored).
  * `specsDir` and `adrDir` are authoritative (skipping the candidate chain);
- * `enforcement` accepts `"hard" | "soft"`; `jevMode` / `jevTransport` are raw judgment-runtime values;
+ * `enforcement` accepts `"hard" | "soft"`;
  * `linear` / `linearMapping` are raw unvalidated `[linear]` / `[linear.mapping]` sections (see `parseLinearBinding`).
  */
 export type MstarcConfig = {
@@ -76,8 +76,6 @@ export type MstarcConfig = {
   notesDir?: string;
   reviewDir?: string;
   enforcement?: "hard" | "soft";
-  jevMode?: string;
-  jevTransport?: string;
   linear?: Record<string, string>;
   linearMapping?: Record<string, string>;
   collaboration?: { mode?: string; repoId?: string };
@@ -100,8 +98,6 @@ const CONFIG_KEYS: Record<string, keyof MstarcConfig> = {
   [MSTARC_NOTES_DIR_KEY]: "notesDir",
   [MSTARC_REVIEW_DIR_KEY]: "reviewDir",
   [MSTARC_ENFORCEMENT_KEY]: "enforcement",
-  jev_mode: "jevMode",
-  jev_transport: "jevTransport",
 };
 
 /**
@@ -154,10 +150,7 @@ export function parseMstarc(text: string): MstarcConfig {
     const field = CONFIG_KEYS[rawKey];
     if (field === undefined) continue;
     const value = line.slice(eq + 1).trim();
-    if (value === "") {
-      if (field === "jevMode" || field === "jevTransport") delete out[field];
-      continue;
-    }
+    if (value === "") continue;
     if (field === "enforcement" && value !== "hard" && value !== "soft") continue;
     (out as Record<string, string>)[field] = value;
   }

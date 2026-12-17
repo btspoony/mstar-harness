@@ -170,8 +170,9 @@ describe("fresh execution base schema", () => {
       expect(uniqueIndexes("execution_collaboration_intents")).toContain("execution_collaboration_intents_pending_plan");
 
       expect(columnNames(db, "dsh_ledger_events")).toEqual(
-        expect.arrayContaining(["legacy_source_digest", "legacy_line"]),
+        expect.arrayContaining(["workflow_id", "event_json", "recorded_at"]),
       );
+      expect(columnNames(db, "dsh_ledger_events")).not.toContain("legacy_source_digest");
       expect(columnNames(db, "projection_compasses")).toContain("plans_json");
       expect(columnNames(db, "execution_integration_leases")).toContain("lease_json");
     } finally {

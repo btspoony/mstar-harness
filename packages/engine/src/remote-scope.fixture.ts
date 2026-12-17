@@ -214,7 +214,6 @@ function mstarIssue(check: ScopeCheck, overrides: Record<string, unknown> = {}):
           importedAt: null,
         },
       ],
-      projectMoves: [],
       ...((overrides.mstar as Record<string, unknown> | undefined) ?? {}),
     },
   };

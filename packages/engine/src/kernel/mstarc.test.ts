@@ -118,9 +118,9 @@ describe("parseLinearBinding", () => {
     expect(error.code).toBe("harness.layout-key-retired");
     expect(error.message).toContain("project_dir");
     expect(error.message).toContain("notes_dir");
-    expect(error.message).toContain("6.0.0-rc.1");
-    expect(error.message).toContain("6.0.0-rc.2");
+    expect(error.message).toContain("docs/migration-6.0.md");
     expect(error.recovery).toContain("mstar store migrate");
+    expect(error.recovery).toContain("docs/migration-6.0.md");
     expect(error.recovery).toContain("notes_dir");
   });
 

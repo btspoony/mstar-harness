@@ -45,6 +45,7 @@ import {
   applyCollaborationRepositoryScope,
   type CollaborationRepositoryScopeReceipt,
 } from "./collaboration-repository-scope.js";
+import { COLLABORATION_BASELINE_SQL } from "./collaboration-baseline.js";
 import {
   READ_OPEN_ATTEMPTS,
   READ_OPEN_BACKOFF_MS,
@@ -2972,14 +2973,8 @@ async function stageCompleteStore(
     try {
       const at = nowRfc3339();
       db.exec(SCHEMA_VERSION_TABLE_SQL);
+      db.exec(COLLABORATION_BASELINE_SQL);
       for (const migration of COLLABORATION_MIGRATIONS) {
-        if (migration.version === COLLABORATION_REMOTE_SCHEMA.version) {
-          applyRemoteCacheSchema(db);
-        } else if (migration.version === COLLABORATION_REPOSITORY_SCOPE_VERSION) {
-          applyCollaborationRepositoryScope(db, dbPath);
-        } else {
-          db.exec(migration.sql);
-        }
         db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
           migration.version,
           migration.name,

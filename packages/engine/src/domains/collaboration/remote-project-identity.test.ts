@@ -71,7 +71,6 @@ function snapshot(): RemoteSnapshot {
           transitions: [],
           relations: [],
           provenance: [],
-          projectMoves: [],
         },
       },
       {

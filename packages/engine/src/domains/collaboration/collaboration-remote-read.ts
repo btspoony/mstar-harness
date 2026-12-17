@@ -27,7 +27,7 @@ import {
   type IssueSummary,
   type MilestoneNamesRead,
   type MilestoneRead,
-  type ProjectMilestoneDTO,
+  type RepositoryMilestoneDTO,
   type ProviderOnlyIssue,
   type StoreContext,
 } from "../../kernel/contracts.js";
@@ -770,7 +770,7 @@ export function remoteMilestones(view: RemoteReadView, milestoneId?: string): Mi
     throw new MilestoneError("milestone.not-found", `Milestone ${milestoneId} does not exist.`);
   }
   const subjects = (evidence.snapshot?.issues ?? []).flatMap((issue) => issue.mstar === null ? [] : [{ issue, subject: issue.mstar }]);
-  const milestones: ProjectMilestoneDTO[] = source
+  const milestones: RepositoryMilestoneDTO[] = source
     .filter((row) => milestoneId === undefined || row.milestoneId === milestoneId)
     .sort((left, right) => left.ordinal - right.ordinal || (left.milestoneId < right.milestoneId ? -1 : 1))
     .map((row) => {

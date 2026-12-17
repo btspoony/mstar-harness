@@ -157,9 +157,9 @@ async function writeTerminalSnapshot(harnessDir: string, id: string): Promise<vo
   });
 }
 
-describe("normalizeSeverity (legacy read path)", () => {
-  test("legacy 'warning' normalizes to 'low' (status-and-residuals § severity 5)", () => {
-    expect(normalizeSeverity("warning")).toBe("low");
+describe("normalizeSeverity", () => {
+  test("retired 'warning' is not normalized to a live severity", () => {
+    expect(normalizeSeverity("warning")).toBe("warning");
   });
 
   test("null and empty-string normalize to 'medium' (rollup norm_sev)", () => {
@@ -261,15 +261,8 @@ describe("validateResidual", () => {
     }
   });
 
-  test("legacy 'warning' severity is flagged with fix → low (forbidden on new entries)", () => {
-    const result = validateResidual(entry({ severity: "warning" }));
-    expect(result.ok).toBe(false);
-    const violation = result.violations.find((v) => v.code === "status.residual.legacy-warning");
-    expect(violation).toBeDefined();
-    expect(violation?.fix).toContain("low");
-  });
-
-  test("unknown and retired severity values are violations (only five enum values + legacy warning)", () => {
+  test("retired and unknown severity values are invalid", () => {
+    violationCodes("status.residual.invalid-severity")(validateResidual(entry({ severity: "warning" })));
     violationCodes("status.residual.invalid-severity")(validateResidual(entry({ severity: "Major" })));
     violationCodes("status.residual.invalid-severity")(validateResidual(entry({ severity: "info" })));
     violationCodes("status.residual.invalid-severity")(validateResidual(entry({ severity: null })));

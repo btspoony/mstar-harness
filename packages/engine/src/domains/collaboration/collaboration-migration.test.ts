@@ -377,7 +377,7 @@ describe("migrate-export", () => {
       expect(first.transitions).toHaveLength(1);
       expect(first.provenance).toHaveLength(1);
       expect(first.relations).toEqual([{ relation: "blocks", target: manifest.issues[1]!.issueRef }]);
-      expect(first.projectMoves).toEqual([]);
+      expect(first).not.toHaveProperty("projectMoves");
       expect(manifest).not.toHaveProperty("projectId");
       expect(manifest.issues[1]!.fields).toMatchObject({ milestoneId: null, revision: 7 });
       expect(remoteMigrationManifestSchema.safeParse(manifest).error?.issues ?? []).toEqual([]);
@@ -490,12 +490,12 @@ describe("migrate-admit", () => {
       const milestone = permits.find((entry) => entry.frozenRequest.event.change.kind === "repository-replace");
       const change = milestone?.frozenRequest.event.change;
       if (change?.kind !== "repository-replace") throw new Error("fixture: the milestone item is not a repository-replace");
-      expect((change.project.milestones as Array<{ milestoneId: string }>).map((entry) => entry.milestoneId)).toEqual([
+      expect((change.milestones as Array<{ milestoneId: string }>).map((entry) => entry.milestoneId)).toEqual([
         "milestone-1",
         MILESTONE,
       ]);
-      expect("catalogEntities" in change.project).toBe(false);
-      expect("catalogLinks" in change.project).toBe(false);
+      expect("catalogEntities" in change).toBe(false);
+      expect("catalogLinks" in change).toBe(false);
       const dispatched = remote.db
         .prepare("select state, attempt_id from remote_outbox where batch_id = ?")
         .all(admission.batchId) as Array<Record<string, unknown>>;
@@ -1198,7 +1198,6 @@ describe("migrate-admit", () => {
         transitions: sourceItem.transitions,
         relations: sourceItem.relations,
         provenance: sourceItem.provenance,
-        projectMoves: sourceItem.projectMoves,
       };
       const intentBinding = {
         generation: binding.generation,

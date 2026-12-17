@@ -161,7 +161,7 @@ function sha256Bytes(bytes: Buffer): string {
 }
 
 const MIGRATION_RETIRED_RECOVERY =
-  "Migrate file-era residual registers with 5.x or 6.0.0-rc.1 by running `mstar store migrate` before upgrading to 6.0.0-rc.2. To apply an already reviewed manifest on this build, run `mstar store migrate --apply --manifest <path>`.";
+  "File-era residual registers use the supported pre-upgrade bridge described in docs/migration-6.0.md: run `mstar store migrate` on the preceding supported release before upgrading. To apply an already reviewed manifest on this build, run `mstar store migrate --apply --manifest <path>`.";
 
 /**
  * `planStoreMigration(context)` -- file-era residual-register auto-discovery is
@@ -372,7 +372,7 @@ async function assertSourcesUnchanged(_context: StoreContext, manifest: Migratio
       "store.migration-source-changed",
       `the reviewed manifest source set and its retirement set disagree ` +
         `(sources: ${manifestPaths.length}, retirement: ${retiredPaths.length}); ` +
-        "re-run the preview on 5.x or 6.0.0-rc.1 and have the manifest reviewed. Nothing was written.",
+        "re-run the preview on the preceding supported release described in docs/migration-6.0.md and have the manifest reviewed. Nothing was written.",
     );
   }
 }

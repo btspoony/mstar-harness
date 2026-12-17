@@ -135,9 +135,9 @@ export function validateStatusV2(
   const harnessArg = harnessDir === undefined ? "<control-root>" : `'${harnessDir.replace(/'/g, "'\\''")}'`;
   const discardLegacy = `mstar store init --discard-legacy --harness ${harnessArg}`;
   const registerLadder =
-    `the reviewed register migration (\`mstar store migrate --harness ${harnessArg} --out <path>\`, ` +
-    `then \`mstar store migrate --harness ${harnessArg} --apply --manifest <path>\`, ` +
-    `then \`mstar store activate --harness ${harnessArg} --manifest <path> --operator <name>\`), `;
+    `the supported pre-upgrade bridge in docs/migration-6.0.md (run \`mstar store migrate\` on the preceding ` +
+    `supported release, then \`mstar store migrate --harness ${harnessArg} --apply --manifest <path>\` and ` +
+    `\`mstar store activate --harness ${harnessArg} --manifest <path> --operator <name>\`), `;
 
 
  // see skills/mstar-artifacts/SKILL.md - Hard cutover (): a root file with `version !== 2` is the

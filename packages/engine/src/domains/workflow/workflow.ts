@@ -37,7 +37,6 @@ import { canonicalRegisteredPlanPath, resolveRegisteredPlanFile } from "./plan-p
 import {
   CLOSE_PHASE,
   EXECUTE_PHASE,
-  LEGACY_WORKTREE_PATH_CODE,
   PREPARE_PHASE,
   WORKFLOW_COMPOUND_OUTCOMES,
   WORKFLOW_DELIVERY_KINDS,
@@ -74,7 +73,6 @@ import {
 export {
   CLOSE_PHASE,
   EXECUTE_PHASE,
-  LEGACY_WORKTREE_PATH_CODE,
   PREPARE_PHASE,
   WORKFLOW_COMPOUND_OUTCOMES,
   WORKFLOW_DELIVERY_KINDS,
@@ -402,35 +400,6 @@ export function deliveryEvidenceMembers(kind: WorkflowDeliveryKind): readonly st
 }
 
 /**
- * The delivery block as a STORED document may carry it. The pre-§4f shape
- * recorded `delivery.pr` and a free-text `merge {provider, evidence}`; the
- * report-only route recorded `delivery.completion`; an intermediate revision
- * recorded the close-owned `delivery.proof`. A stored block is history and is
- * never rewritten, so persisted-state validation reads those retired members
- * as ABSENT instead of refusing the whole snapshot - the same read tolerance
- * the pre-rename `branch.source` spelling gets. The delivery-patch write
- * (`deliveryEvidenceMembers` plus the strict shape rule) refuses them, so no
- * verb records one; a whole-document path - a hand-written file, or a legacy
- * import that carries the header verbatim - may still deliver one, and reading
- * it back is history preservation rather than a repair.
- */
-export function storedDeliveryEvidence(value: unknown): unknown {
-  if (!isPlainObject(value)) return value;
-  const { pr: _legacyPr, completion: _legacyCompletion, proof: _legacyProof, merge, ...members } = value;
-  // see skills/mstar-harness-core/SKILL.md - A non-object merge is not the retired spelling: leave it for the shape rule
-  // to name instead of silently discarding structured state.
-  if (!isPlainObject(merge)) return merge === undefined ? members : { ...members, merge };
-  // see skills/mstar-harness-core/SKILL.md - The pre-§4f member was free text (`{provider, evidence}`) and an empty one
-  // carries nothing, so both are history without the facts this member records:
-  // read them as absent (the member is optional). Both current spellings survive.
-  const recorded = {
-    ...(typeof merge.commit === "string" ? { commit: merge.commit } : {}),
-    ...(Array.isArray(merge.commits) ? { commits: merge.commits } : {}),
-  };
-  return Object.keys(recorded).length === 0 ? members : { ...members, merge: recorded };
-}
-
-/**
  * Validate a v3 workflow snapshot:
  * enum/type/id checks, `schema_version: 1`, required timestamps, plans[]
  * rows with validated ordinary metadata/coordination, and a validated
@@ -561,45 +530,34 @@ export function validateWorkflowSnapshot(doc: unknown): GateResult {
     }
   }
 
-  // see skills/mstar-harness-core/SKILL.md - Integration worktree path (canonical member + v1 read alias):
-  // strict validation never accepts the legacy key - the medium diagnostic
-  // keeps `ok` false so the writer refuses; only `readWorkflowSnapshot`
-  // normalizes it, in memory. An invalid legacy value never falls back to
-  // (or substitutes for) the canonical key.
-  const legacyWorktreePath = doc.control_worktree_path;
-  const canonicalWorktreePath = doc.delivery_worktree_path;
-  if (legacyWorktreePath !== undefined && canonicalWorktreePath !== undefined) {
+  if (doc.delivery_worktree_path !== undefined) {
+    validateWorktreePathValue(violations, doc.delivery_worktree_path, "delivery_worktree_path");
+  }
+
+  if (doc.control_worktree_path !== undefined) {
     violations.push(
       violation(
         "high",
-        "workflow.snapshot.conflicting-worktree-paths",
-        "both delivery_worktree_path and the legacy control_worktree_path key are present \u2014 the canonical snapshot carries only delivery_worktree_path (refused even when the values are equal)",
-        "remove the legacy control_worktree_path key",
+        "workflow.snapshot.retired-worktree-path",
+        "control_worktree_path is retired \u2014 the snapshot carries only delivery_worktree_path",
+        "rename control_worktree_path to delivery_worktree_path",
       ),
     );
-  } else {
-    if (canonicalWorktreePath !== undefined) {
-      validateWorktreePathValue(violations, canonicalWorktreePath, "delivery_worktree_path");
-    }
-    if (legacyWorktreePath !== undefined) {
-      violations.push(
-        violation(
-          "medium",
-          "workflow.snapshot.legacy-control-worktree-path",
-          "legacy control_worktree_path is present \u2014 the canonical reader normalizes it to delivery_worktree_path in memory; migrate on the next authorized write (writers emit only the canonical key)",
-          "rename control_worktree_path to delivery_worktree_path on the next authorized write",
-        ),
-      );
-      validateWorktreePathValue(violations, legacyWorktreePath, "control_worktree_path (legacy alias)");
-    }
+  }
+
+  if (doc.legacy_metadata !== undefined) {
+    violations.push(
+      violation(
+        "medium",
+        "workflow.snapshot.retired-legacy-metadata",
+        "legacy_metadata is retired \u2014 remove the catch-all legacy metadata member",
+        "remove legacy_metadata from the snapshot",
+      ),
+    );
   }
 
   if (doc.operation_checkouts !== undefined) {
     violations.push(...validateOperationCheckouts(doc.operation_checkouts).violations);
-  }
-
-  if (doc.legacy_metadata !== undefined && !isPlainObject(doc.legacy_metadata)) {
-    violations.push(violation("medium", "workflow.snapshot.invalid-legacy-metadata", "legacy_metadata must be an object"));
   }
 
   if (doc.compass_ref !== undefined) {
@@ -665,7 +623,7 @@ export function validateWorkflowSnapshot(doc: unknown): GateResult {
   // per-kind completeness rule lives in `consultDeliveryEvidence`, shared by
   // the close path and the read-only phase-6 gate.
   if (doc.delivery !== undefined) {
-    violations.push(...deliveryEvidenceViolations(storedDeliveryEvidence(doc.delivery), "delivery"));
+    violations.push(...deliveryEvidenceViolations(doc.delivery, "delivery"));
   }
 
   // see skills/mstar-harness-core/SKILL.md - Terminal invariants (): ended_at present, no dangling leases.
@@ -693,8 +651,6 @@ export function validateWorkflowSnapshot(doc: unknown): GateResult {
 
   return { ok: violations.length === 0, violations };
 }
-
-// see packages/engine/src/kernel/contracts.ts — LEGACY_WORKTREE_PATH_CODE re-exported from kernel/contracts.ts
 
 /**
  * Machine code of the read-time absent-phase derivation diagnostic
@@ -758,29 +714,12 @@ export function readWorkflowSnapshot(dir: string): WorkflowSnapshotRead {
 
 function normalizeWorkflowSnapshot(doc: unknown, snapshotPath: string): WorkflowSnapshotRead {
   const gate = validateWorkflowSnapshot(doc);
-  const migration = gate.violations.filter((v) => v.code === LEGACY_WORKTREE_PATH_CODE);
-  const blocking = gate.violations.filter((v) => v.code !== LEGACY_WORKTREE_PATH_CODE);
-  if (blocking.length > 0) {
-    const detail = blocking.map((v) => `${v.code}: ${v.message}`).join("; ");
-    throw new WorkflowSnapshotValidationError(`refusing to read invalid workflow snapshot ${snapshotPath}: ${detail}`, blocking);
+  if (!gate.ok) {
+    const detail = gate.violations.map((v) => `${v.code}: ${v.message}`).join("; ");
+    throw new WorkflowSnapshotValidationError(`refusing to read invalid workflow snapshot ${snapshotPath}: ${detail}`, gate.violations);
   }
-  let snapshot: WorkflowSnapshot;
-  if (migration.length === 0) {
-    snapshot = doc as WorkflowSnapshot;
-  } else {
-    // see skills/mstar-harness-core/SKILL.md - In-memory normalization of the single permitted legacy alias.
-    const raw = doc as Record<string, unknown>;
-    const { control_worktree_path: _legacy, ...rest } = raw;
-    snapshot = { ...rest, delivery_worktree_path: raw.control_worktree_path } as unknown as WorkflowSnapshot;
-    const revalidated = validateWorkflowSnapshot(snapshot);
-    if (!revalidated.ok) {
-      const detail = revalidated.violations.map((v) => `${v.code}: ${v.message}`).join("; ");
-      throw new Error(
-        `refusing to read workflow snapshot ${snapshotPath}: legacy normalization produced an invalid document: ${detail}`,
-      );
-    }
-  }
-  const diagnostics = [...migration];
+  const snapshot = doc as WorkflowSnapshot;
+  const diagnostics: ValidationResult[] = [];
   if (snapshot.phase === undefined) {
     // see skills/mstar-harness-core/SKILL.md - R3/#293 - the absent phase is derived from the lifecycle facts, in
     // memory only. A derived phase is a read-time view: it is reported, never

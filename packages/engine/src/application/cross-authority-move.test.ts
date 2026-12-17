@@ -643,7 +643,6 @@ describe("cross-authority move phase engine", () => {
         issueTransitions: 0,
         provenance: 2,
         relations: 1,
-        issueProjectMoves: 0,
         relationsLeftBehind: 0,
       });
       expect(recordImage(db, issueId)).toEqual(before);
@@ -700,7 +699,7 @@ describe("cross-authority move phase engine", () => {
       await stageMove(context, request);
       await writeCollaborationStage(destination.location, ({ db: lane }) => {
         lane.prepare("update issue_moves set staged_counts = ? where operation_id = 'move-verify-counts'").run(
-          JSON.stringify({ occurrences: 9, issueTransitions: 0, provenance: 2, relations: 1, issueProjectMoves: 0, relationsLeftBehind: 0 }),
+          JSON.stringify({ occurrences: 9, issueTransitions: 0, provenance: 2, relations: 1, relationsLeftBehind: 0 }),
         );
       });
       const refused = await moveAcrossAuthorities(context, request).then(
@@ -2188,15 +2187,13 @@ describe("portable repository-scope copy", () => {
       transitions: [],
       relations: [],
       provenance: [],
-      projectMoves: [],
     };
     const copy = moveCopyOfRemoteSubject(observed);
-    expect(copy.projectMoves).toEqual([]);
+    expect(copy).not.toHaveProperty("projectMoves");
     const subject = portableSubjectOfCopy(copy, {
       revision: "preserve",
       milestoneId: "source",
-      appendProjectMove: false,
     });
-    expect(subject.projectMoves).toEqual([]);
+    expect(subject).not.toHaveProperty("projectMoves");
   });
 });

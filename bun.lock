@@ -196,16 +196,6 @@
         "typescript": "^7.0.2",
       },
     },
-    "packages/judgment": {
-      "name": "@mstar-harness/judgment",
-      "version": "0.0.0",
-      "devDependencies": {
-        "@mstar-harness/engine": "workspace:*",
-        "@types/node": "^26.6.11",
-        "bun-types": "^1.4.5",
-        "typescript": "^7.0.2",
-      },
-    },
     "packages/omp": {
       "name": "@mstar-harness/omp",
       "version": "6.0.0-rc.2",
@@ -562,8 +552,6 @@
     "@mstar-harness/dsh": ["@mstar-harness/dsh@workspace:packages/dsh"],
 
     "@mstar-harness/engine": ["@mstar-harness/engine@workspace:packages/engine"],
-
-    "@mstar-harness/judgment": ["@mstar-harness/judgment@workspace:packages/judgment"],
 
     "@mstar-harness/omp": ["@mstar-harness/omp@workspace:packages/omp"],
 

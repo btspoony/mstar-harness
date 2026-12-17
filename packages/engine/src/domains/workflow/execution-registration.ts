@@ -2,7 +2,6 @@ import {
   assertRegisteredCompassDocument,
   assertRegisteredPlanDocuments,
   canonicalRegistrationIdentity,
-  normalizeIterationPlanPaths,
   resolveRegistrationPlan,
   validateRegistrationRequest,
   workflowEntryOf,
@@ -73,55 +72,6 @@ function registrationRequestHash(caller: ExecutionCaller, request: RegistrationR
   });
 }
 
-/** see docs/specs/architecture/store-authority.md
- * The fingerprint the previous release recorded for the same intent: the
- * request with the compass canonicalized too. Receipts committed before this
- * version are looked up under it as well, so an unchanged retry still replays
- * after the upgrade; a genuinely different intent matches neither form. A
- * pointer that no longer resolves (an external alias whose target was deleted)
- * cannot have produced a legacy receipt this call can match, so it contributes
- * no second fingerprint rather than refusing the retry.
- */
-function legacyRegistrationRequestHash(caller: ExecutionCaller, request: RegistrationRequest): string | null {
-  try {
-    return registrationRequestHash(caller, normalizeIterationPlanPaths(request));
-  } catch {
-    return null;
-  }
-}
-
-type RegistrationReplayForm = Readonly<{ hash: string; request: RegistrationRequest }>;
-
-/**
- * Every fingerprint a registration may have been committed under: the live
- * identity form and the pointer-normalized legacy form. A retry matches one of
- * them; a changed intent matches none.
- * see docs/specs/architecture/collaboration-authority.md
- */
-function registrationReplayForms(
-  caller: ExecutionCaller,
-  identity: RegistrationRequest,
-): RegistrationReplayForm[] {
-  let normalized: RegistrationRequest | null = null;
-  try {
-    normalized = normalizeIterationPlanPaths(identity);
-  } catch {
-    normalized = null;
-  }
-  const candidates: Array<{ hash: string | null; request: RegistrationRequest }> = [
-    { hash: registrationRequestHash(caller, identity), request: identity },
-    { hash: legacyRegistrationRequestHash(caller, identity), request: normalized ?? identity },
-  ];
-  const seen = new Set<string>();
-  const forms: RegistrationReplayForm[] = [];
-  for (const candidate of candidates) {
-    if (typeof candidate.hash !== "string" || seen.has(candidate.hash)) continue;
-    seen.add(candidate.hash);
-    forms.push({ hash: candidate.hash, request: candidate.request });
-  }
-  return forms;
-}
-
 /** see docs/specs/architecture/store-authority.md - a registration retry is a lookup of the committed receipt under the
  * CURRENT intent's own fingerprint: only the same intent (policy, anchors, rows, plans and cursor) replays; a changed
  * intent or another workflow behind the same id is a conflict. Nothing is submitted and nothing is written.
@@ -147,7 +97,7 @@ export async function lookupRegistrationRetry(
     ...request,
     operationId: request.operationId ?? derivedOperationId({ actor: request.actor, workflow: request.workflow }),
   });
-  const hashes = registrationReplayForms(context.caller, identity).map((form) => form.hash);
+  const requestHash = registrationRequestHash(context.caller, identity);
   return withExecutionReadTransaction(context, (tx) => {
     const recorded = readCommittedOperationRow(tx, identity.operationId);
     if (recorded === null) return { kind: "absent" };
@@ -156,7 +106,7 @@ export async function lookupRegistrationRetry(
     const data = registrationReceiptData(stored);
     // see docs/specs/architecture/store-authority.md — an id committed by a phase receipt is not this lookup's conflict: the phase route replays it.
     if (data === null) return { kind: "absent" };
-    if (recorded.workflowId !== identity.workflow.workflowId || !hashes.includes(recorded.requestHash)) {
+    if (recorded.workflowId !== identity.workflow.workflowId || recorded.requestHash !== requestHash) {
       return { kind: "conflict" };
     }
     if (data.operationId !== identity.operationId || data.workflowId !== identity.workflow.workflowId) {
@@ -195,17 +145,6 @@ export async function readRegistrationIntent(context: StoreContext, operationId:
 /** see docs/specs/architecture/store-authority.md - The operation id a registration derives from its intent: the intent's stable form, hashed. */
 function derivedOperationId(intent: { actor: string; workflow: RegistrationWorkflow }): string {
   return `op-${createHash("sha256").update(stableJson(intent), "utf8").digest("hex").slice(0, 24)}`;
-}
-
-function legacyDerivedOperationIds(actor: string, identity: RegistrationRequest): string[] {
-  let legacy: RegistrationRequest | null = null;
-  try {
-    legacy = normalizeIterationPlanPaths(identity);
-  } catch {
-    legacy = null;
-  }
-  if (legacy === null || legacy.workflow === identity.workflow) return [];
-  return [derivedOperationId({ actor, workflow: legacy.workflow })];
 }
 
 /**
@@ -248,9 +187,7 @@ export async function commitExecutionRegistration(
   // once its target is deleted (PR #578). The stored pointer and the
   // new-registration proof below stay canonical.
   const identity = canonicalRegistrationIdentity(request);
-  const replayForms = registrationReplayForms(context.caller, identity);
-  const replayHashes = replayForms.map((form) => form.hash);
-  const requestHash = replayHashes[0]!;
+  const requestHash = registrationRequestHash(context.caller, identity);
 
   return withExecutionTransaction(context, (tx) => {
     assertActiveExecutionAuthority(
@@ -261,7 +198,6 @@ export async function commitExecutionRegistration(
     const replayed = readOperationReplay<RegistrationReceipt>(tx, {
       operationId: identity.operationId,
       requestHash,
-      legacyRequestHash: replayHashes,
       workflowId: identity.workflow.workflowId,
       planId: null,
       token: { kind: "root", key: [] },
@@ -358,25 +294,16 @@ function replayOrRootToken(
     operationId: string;
     requestHash: string;
     workflowId: string;
-    replayHashes: string[];
-    legacyOperationIds: string[];
   },
 ): { replayed: RegistrationReceipt } | { expected: ExecutionToken } {
-  const lookup = (operationId: string) =>
-    readOperationReplay<RegistrationReceipt>(tx, {
-      operationId,
-      requestHash: input.requestHash,
-      legacyRequestHash: input.replayHashes,
-      workflowId: input.workflowId,
-      planId: null,
-      token: { kind: "root", key: [] },
-    });
-  const replayed = lookup(input.operationId);
+  const replayed = readOperationReplay<RegistrationReceipt>(tx, {
+    operationId: input.operationId,
+    requestHash: input.requestHash,
+    workflowId: input.workflowId,
+    planId: null,
+    token: { kind: "root", key: [] },
+  });
   if (replayed !== null) return { replayed: replayed.data };
-  for (const legacyOperationId of input.legacyOperationIds) {
-    const legacyReplayed = lookup(legacyOperationId);
-    if (legacyReplayed !== null) return { replayed: legacyReplayed.data };
-  }
   return { expected: executionRootTokenOf(tx) };
 }
 
@@ -410,11 +337,7 @@ export async function registerShippedExecution(
     actor: input.actor,
     workflow: drafted.workflow,
   };
-  const replayForms = registrationReplayForms(context.caller, identity);
-  const replayHashes = replayForms.map((form) => form.hash);
-  const requestHash = replayHashes[0]!;
-  const legacyOperationIds =
-    input.operationId === undefined ? legacyDerivedOperationIds(input.actor, identity) : [];
+  const requestHash = registrationRequestHash(context.caller, identity);
   const preflight = await withExecutionTransaction<{ replayed: RegistrationReceipt } | { expected: ExecutionToken }>(
     context,
     (tx) => {
@@ -422,8 +345,6 @@ export async function registerShippedExecution(
         operationId: identity.operationId,
         requestHash,
         workflowId: identity.workflow.workflowId,
-        replayHashes,
-        legacyOperationIds,
       });
       if ("replayed" in replay) return replay;
       if (input.workflow.kind === "plan") {

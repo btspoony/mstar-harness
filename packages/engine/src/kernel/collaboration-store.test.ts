@@ -2894,17 +2894,6 @@ function completeSnapshot(check: ScopeCheck = positiveCheck()): RemoteSnapshot {
               importedAt: null,
             },
           ],
-          projectMoves: [
-            {
-              eventId: "44444444-4444-4444-8444-444444444444",
-              fromProject: "fixture-project",
-              toProject: "fixture-project",
-              actor: "project-manager",
-              reason: "fixture",
-              occurredAt: at,
-              issueRevision: 1,
-            },
-          ],
         },
       },
       {
@@ -4964,7 +4953,6 @@ function completeIssueSubject(): Record<string, unknown> {
     transitions: issue.transitions,
     relations: issue.relations,
     provenance: issue.provenance,
-    projectMoves: issue.projectMoves,
   };
 }
 
@@ -4981,7 +4969,7 @@ function intentRequest(
       repoKey: fixture.repoKey,
       operationId,
       parents: [],
-      change: { kind: "repository-replace", project: completeProjectSubject() },
+      change: { kind: "repository-replace", ...completeProjectSubject() },
     },
     target: SELECTED_PROJECT.journalIssueId,
     expectedHeads: [],
@@ -5188,7 +5176,7 @@ describe("remote outbox intents", () => {
     expect(outboxRows(location.dbPath)).toEqual([]);
   });
 
-test("a frozen pre-upgrade request that carried a milestone target settles as unestimated", async () => {
+  test("a stored repository-replace subject carrying a retired milestone target is unreadable", async () => {
     const fixture = remoteFixture("outbox-frozen-target");
     const commit = fixture.publish(fixture.payload());
     const context = contextAt(fixture.repo);
@@ -5196,16 +5184,15 @@ test("a frozen pre-upgrade request that carried a milestone target settles as un
     await bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation: 3, checks: [positiveCheck()] });
     const operationId = "00000000-0000-4000-8000-0000000000f1";
     await prepareRemoteIntent(context, intentRequest(fixture, commit, operationId));
-    expect((await readRemoteIntent(context, operationId)).normalizedFromLegacy).toBe(false);
     const db = new DatabaseSync(location.dbPath);
     try {
       const row = db.prepare("select request_json from remote_outbox where operation_id = ?").get(operationId) as {
         request_json: string;
       };
       const body = JSON.parse(row.request_json) as {
-        event: { change: { project: { milestones: Array<Record<string, unknown>> } } };
+        event: { change: { milestones: Array<Record<string, unknown>> } };
       };
-      for (const entry of body.event.change.project.milestones) {
+      for (const entry of body.event.change.milestones) {
         delete entry.effortSessions;
         entry.target = "2026-12-01";
       }
@@ -5214,31 +5201,10 @@ test("a frozen pre-upgrade request that carried a milestone target settles as un
       db.close();
     }
 
-    const shown = await readRemoteIntent(context, operationId);
-    if (shown.event?.change.kind !== "repository-replace") throw new Error("expected a frozen project replacement");
-    const milestones = shown.event.change.project.milestones as Array<{ effortSessions: unknown }>;
-    expect(milestones.map((entry) => entry.effortSessions)).toEqual([null]);
-    expect(shown.normalizedFromLegacy).toBe(true);
-    await expect(abandonRemoteIntent(context, { operationId, reason: "superseded" })).resolves.toMatchObject({
-      state: "abandoned",
+    await expect(readRemoteIntent(context, operationId)).rejects.toMatchObject({ code: "collaboration.unreadable" });
+    await expect(abandonRemoteIntent(context, { operationId, reason: "superseded" })).rejects.toMatchObject({
+      code: "collaboration.unreadable",
     });
-
-    const mixed = "00000000-0000-4000-8000-0000000000f3";
-    await prepareRemoteIntent(context, intentRequest(fixture, commit, mixed));
-    const mixedDb = new DatabaseSync(location.dbPath);
-    try {
-      const row = mixedDb.prepare("select request_json from remote_outbox where operation_id = ?").get(mixed) as {
-        request_json: string;
-      };
-      const body = JSON.parse(row.request_json) as {
-        event: { change: { project: { milestones: Array<Record<string, unknown>> } } };
-      };
-      body.event.change.project.milestones[0]!.target = "2026-12-01";
-      mixedDb.prepare("update remote_outbox set request_json = ? where operation_id = ?").run(JSON.stringify(body), mixed);
-    } finally {
-      mixedDb.close();
-    }
-    await expect(readRemoteIntent(context, mixed)).rejects.toMatchObject({ code: "collaboration.unreadable" });
 
     const milestone = (completeProjectSubject().milestones as Array<Record<string, unknown>>)[0]!;
     const fresh = "00000000-0000-4000-8000-0000000000f2";
@@ -5253,7 +5219,7 @@ test("a frozen pre-upgrade request that carried a milestone target settles as un
             parents: [],
             change: {
               kind: "repository-replace",
-              project: { ...completeProjectSubject(), milestones: [{ ...milestone, target: "2026-12-01" }] },
+              milestones: [...((completeProjectSubject().milestones as Array<Record<string, unknown>>) ?? []), { ...milestone, target: "2026-12-01" }],
             },
           },
         }),
@@ -5398,7 +5364,10 @@ function journalEvent(
     repoKey: fixture.repoKey,
     operationId,
     parents,
-    change: { kind: "repository-replace", project: completeProjectSubject() },
+    change: {
+      kind: "repository-replace",
+      milestones: completeProjectSubject().milestones as readonly Record<string, unknown>[],
+    },
   };
 }
 
@@ -5478,7 +5447,7 @@ function confirmedJournal(overrides: Record<string, unknown> = {}): Record<strin
       repoKey: "",
       operationId: "",
       parents: [OBSERVED_PROJECT_HEAD],
-      change: { kind: "repository-replace", project: completeProjectSubject() },
+      change: { kind: "repository-replace", ...completeProjectSubject() },
     },
     ...overrides,
   };
@@ -5678,11 +5647,9 @@ describe("remote outbox lifecycle", () => {
       parents: heads,
       change: {
         kind: "repository-replace",
-        project: {
-          ...completeProjectSubject(),
-          catalogEntities: LEGACY_CATALOG_ENTITIES,
-          catalogLinks: LEGACY_CATALOG_LINKS,
-        },
+        ...completeProjectSubject(),
+        catalogEntities: LEGACY_CATALOG_ENTITIES,
+        catalogLinks: LEGACY_CATALOG_LINKS,
       },
     };
     await expect(
@@ -5777,7 +5744,7 @@ describe("remote outbox lifecycle", () => {
           repoKey: cache.fixture.repoKey,
           operationId,
           parents: [],
-          change: { kind: "repository-replace", project: change },
+          change: { kind: "repository-replace", ...change },
         },
       });
 
@@ -5797,8 +5764,8 @@ describe("remote outbox lifecycle", () => {
       ),
     );
     expect(sibling.code).toBe("remote.input-invalid");
-    expect(sibling.message).toContain("change.project.milestones[0].name");
-    expect(sibling.message).toContain("change.project.catalogLinks");
+    expect(sibling.message).toContain("change.milestones[0].name");
+    expect(sibling.message).toContain("change.catalogLinks");
     expect(outboxRows(cache.dbPath)[0]).toMatchObject({ operation_id: operationId, state: "unconfirmed" });
     expect((await readRemoteIntent(cache.context, operationId)).receipts).toHaveLength(0);
 
@@ -5809,7 +5776,7 @@ describe("remote outbox lifecycle", () => {
       ),
     ).rejects.toMatchObject({
       code: "remote.input-invalid",
-      message: expect.stringContaining("change.project.milestones: must not repeat a milestone id"),
+      message: expect.stringContaining("change.milestones: must not repeat a milestone id"),
     });
   });
 
@@ -5881,7 +5848,7 @@ describe("remote outbox lifecycle", () => {
       }),
     ).rejects.toMatchObject({
       code: "remote.input-invalid",
-      message: expect.stringContaining("change.project.catalogEntities"),
+      message: expect.stringContaining("change.catalogEntities"),
     });
     expect(outboxRows(cache.dbPath)).toEqual([]);
   });
@@ -5902,12 +5869,12 @@ describe("remote outbox lifecycle", () => {
       requestHash: "0".repeat(64),
       observedAt: new Date().toISOString(),
     });
-    const event = (project: Record<string, unknown>) => ({
+    const event = (subject: Record<string, unknown>) => ({
       version: 1 as const,
       repoKey: cache.fixture.repoKey,
       operationId,
       parents: [OBSERVED_PROJECT_HEAD],
-      change: { kind: "repository-replace" as const, project },
+      change: { kind: "repository-replace" as const, ...subject },
     });
     const subject = completeProjectSubject();
     // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: Without the member the document is the accepted shape.
@@ -5930,7 +5897,7 @@ describe("remote outbox lifecycle", () => {
     // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: The runtime freeze refuses the same document at the same path.
     await expect(recordRemoteReceipt(cache.context, withRoadmap as never)).rejects.toMatchObject({
       code: "remote.input-invalid",
-      message: expect.stringContaining("change.project.roadmap"),
+      message: expect.stringContaining("change.roadmap"),
     });
   });
 
@@ -5989,7 +5956,7 @@ describe("remote outbox lifecycle", () => {
       repoKey: forked.fixture.repoKey,
       operationId: resolution,
       parents: fork,
-      change: { kind: "repository-replace", project: completeProjectSubject() },
+      change: { kind: "repository-replace", ...completeProjectSubject() },
     };
     await expect(
       prepareRemoteResolution(forked.context, conflicted, {
@@ -6211,7 +6178,7 @@ describe("remote outbox lifecycle", () => {
     );
     expect(milestoneRequest.event.parents).toEqual([OBSERVED_PROJECT_HEAD]);
     expect(milestoneRequest.target).toBe(JOURNAL_ANCHOR);
-    expect(milestoneRequest.event.change.project.milestones).toMatchObject([
+    expect(milestoneRequest.event.change.milestones).toMatchObject([
       { milestoneId: "milestone-1" },
       { name: "Second delivery", status: "planned", ordinal: 1, revision: 1 },
     ]);
@@ -6787,7 +6754,6 @@ function boundReferenceSnapshot(planId: string, issueRef: string, issueId: strin
           transitions: [],
           relations: [],
           provenance: [],
-          projectMoves: [],
         },
       },
     ],
@@ -6866,7 +6832,7 @@ function recordedEvent(dbPath: string, operationId: string): RemoteEvent {
 function recordedProject(dbPath: string, operationId: string): Record<string, unknown> {
   const change = recordedEvent(dbPath, operationId).change;
   if (change.kind !== "repository-replace") throw new Error(`operation ${operationId} is not a repository event`);
-  return change.project;
+  return { milestones: change.milestones };
 }
 
 async function confirmIntent(
@@ -7925,7 +7891,6 @@ describe("remote composite flows", () => {
               transitions: [],
               relations: [],
               provenance: [],
-              projectMoves: [],
             },
           },
         ],
@@ -8066,7 +8031,6 @@ describe("remote composite flows", () => {
               transitions: [],
               relations: [],
               provenance: [],
-              projectMoves: [],
             },
           },
         ],
@@ -13701,7 +13665,7 @@ test("a released reservation's rolled-back entry is never dispatchable", async (
       repoKey: cache.fixture.repoKey,
       operationId: resolutionId,
       parents: fork.heads,
-      change: { kind: "repository-replace", project: completeProjectSubject() },
+      change: { kind: "repository-replace", ...completeProjectSubject() },
     };
     await prepareRemoteResolution(cache.context, conflictedId, {
       operationId: resolutionId,
@@ -13790,7 +13754,7 @@ test("a released reservation's rolled-back entry is never dispatchable", async (
         repoKey: cache.fixture.repoKey,
         operationId: resolutionId,
         parents: fork.heads,
-        change: { kind: "repository-replace", project: completeProjectSubject() },
+        change: { kind: "repository-replace", ...completeProjectSubject() },
       },
     });
     await abandonRemoteIntent(cache.context, { operationId: resolutionId, reason: "withdrawn by review" });
@@ -13845,7 +13809,7 @@ test("a released reservation's rolled-back entry is never dispatchable", async (
       repoKey: cache.fixture.repoKey,
       operationId: resolutionId,
       parents: fork.heads,
-      change: { kind: "repository-replace", project: completeProjectSubject() },
+      change: { kind: "repository-replace", ...completeProjectSubject() },
     });
     const withdrawnId = "00000000-0000-4000-8000-000000000c11";
     await prepareRemoteResolution(cache.context, conflictedId, {
