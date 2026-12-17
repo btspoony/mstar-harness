@@ -70,7 +70,7 @@ Without the split, a protected surface's first use is its own delivery, and ever
 - Any prerequisite delivery that must land before the plan it unblocks can be lawfully registered.
 - Adopting an accepted revision into a different workflow/plan identity without importing state or duplicating source.
 - Establishing the merge → terminal close → adoption ordering for a change that widens a protected surface.
-- Reviewing a proposed "small workaround" (execute the row anyway, synthesize a lease, register with the new verb) — the table above is the refusal list. The route itself is governed by the shared prepare-amendment contract (`{PROJECT_DIR}/_default/references/prepare-workflow-amendment.md`, § Lawful bootstrap / § Original adoption and final ownership); its guarded operations are reached through the ACTIVE store's `workflow.*` / `plan.*` verbs, so a re-run must not script the retired `show-prepare` / `amend-prepare` / `recover-coordinator` command names, and the gate it names is **PM Acceptance**.
+- Reviewing a proposed "small workaround" (execute the row anyway, synthesize a lease, register with the new verb) — the table above is the refusal list. The route itself is governed by the shared prepare-amendment contract (historically stored at `{PROJECT_DIR}/_default/references/prepare-workflow-amendment.md`, § Lawful bootstrap / § Original adoption and final ownership; that path is retired with no live reader or writer); its guarded operations are reached through the ACTIVE store's `workflow.*` / `plan.*` verbs, so a re-run must not script the retired `show-prepare` / `amend-prepare` / `recover-coordinator` command names, and the gate it names is **PM Acceptance**.
 
 ## Examples
 

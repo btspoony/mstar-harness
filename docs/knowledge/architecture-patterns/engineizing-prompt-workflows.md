@@ -27,7 +27,7 @@ tags:
 
 Morning Star's deterministic workflow rules (status schema, leases, SDD loops, dispatch fields, phase gates, path conventions) lived as prompt prose plus a few bash scripts. On customizable code agents, prose rules are easy to skip, reinterpret, or implement inconsistently — "should be checkable" work becomes judgment noise and cross-host drift. The v2.0.0 iteration (slices 1-5) turned the checkable subset into a shared TS engine (`@mstar-harness/engine`, 15 modules) with a thin CLI and host hooks, while keeping every skill fully usable without the engine (25 skills today).
 
-The iteration's design document (`{PROJECT_DIR}/engine/references/skill-programmatic-roadmap.md`) records the program's architecture and decisions. This doc captures the **reusable method** and the **gotchas** — how to run such a split in any prompt-driven codebase, and what fails silently if you don't.
+The iteration's design document was historically stored at `{PROJECT_DIR}/engine/references/skill-programmatic-roadmap.md`; that path is retired and has no live reader or writer. This doc captures the **reusable method** and the **gotchas** — how to run such a split in any prompt-driven codebase, and what fails silently if you don't.
 
 ## Guidance
 
