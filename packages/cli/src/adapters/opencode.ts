@@ -138,8 +138,8 @@ function applyV2Init(config: Record<string, unknown>, assignments: Record<string
 export const opencodeAdapter: AgentAdapter = {
  target: "opencode",
  mode: "config",
- // see packages/opencode-v2/README.md - No getAvailableModels: default init never calls
- // `opencode models` (that command can hang with no feedback).
+ // see packages/opencode-v2/README.md - init never probes `opencode models` by default
+ // (that command can hang with no feedback); model overrides come only from explicit flags.
  resolveConfigPath: (scope, outputPath) => resolveOpencodeConfigPath(scope, outputPath),
  mutateConfigForInit: async (config, assignments, opts = {}) => {
  // see packages/opencode-v2/INSTALL.md
