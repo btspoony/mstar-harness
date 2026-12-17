@@ -2,11 +2,11 @@
  * Dashboard asset generator — `bun run packages/commands/src/dashboard/build-web.ts`.
  *
  * Bundles the CLI's dashboard web client (`packages/cli/web/main.tsx`, React 18,
- * browser target) and reads its `shell.html`, then emits the ignored generated
- * module `packages/commands/src/dashboard/assets.generated.ts` exporting
- * `dashboardHtml`, `dashboardJs` and `dashboardCss` as escaped strings. The
- * commands build runs this before bundling, so the published single artifact
- * inlines the dashboard with no disk asset directory, CDN, fonts or telemetry.
+ * browser target) and reads its `shell.html`, then emits the generated module
+ * beside this script exporting `dashboardHtml`, `dashboardJs` and `dashboardCss`
+ * as escaped strings. The commands build runs this before bundling, so the
+ * published single artifact inlines the dashboard with no disk asset directory,
+ * CDN, fonts or telemetry.
  *
  * Three facts decide the bundling, all measured rather than assumed:
  *
@@ -22,10 +22,10 @@
  *    package name and version read from the CLI manifest at build time; the page's
  *    only validity fact is the projection state, which arrives at runtime.
  *
- * **Order matters.** After this generator runs, `packages/commands` must be
+ * **Order matters.** After this generator runs, the commands package must be
  * rebuilt before `bun test packages/cli`: the server serves the generated module
- * from `packages/commands/dist` while the tests import it from source, so a stale
- * `dist` fails the server suite with a byte mismatch that looks like a race. The
+ * from its dist output while the tests import it from source, so a stale build
+ * fails the server suite with a byte mismatch that looks like a race. The
  * commands package's `build` script already runs both in order.
  *
  * Determinism: inputs are read from the repo only; no timestamp, random id or
@@ -50,7 +50,6 @@ import {
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const commandsRoot = path.resolve(scriptDir, "../..");
-/** The CLI host owns the dashboard's browser entry and its React/UI dependency resolution. */
 const cliRoot = path.resolve(commandsRoot, "../cli");
 const webDir = path.join(cliRoot, "web");
 /**
@@ -70,6 +69,7 @@ async function main(): Promise<void> {
   // The UI's disposition vocabulary is generated from the engine tuple, and this
   // browser bundle consumes it: regenerate before bundling so a host build can
   // never inline a stale vocabulary the store would refuse.
+  // see packages/ui/scripts/generate-issue-vocabulary.ts
   generateIssueVocabulary();
   const shellHtml = readFileSync(path.join(webDir, "shell.html"), "utf8");
 
@@ -77,6 +77,7 @@ async function main(): Promise<void> {
   // process working directory, not to the entry point. The web client's packages
   // live in the CLI workspace, so anchoring the bundle there keeps the output
   // independent of which directory invoked this generator.
+  // see packages/cli/web/main.tsx
   const manifest = JSON.parse(
     readFileSync(path.join(cliRoot, "package.json"), "utf8"),
   ) as { name: string; version: string };
@@ -91,6 +92,7 @@ async function main(): Promise<void> {
       // The product's identity, read from the manifest that owns it rather than written
       // here: the prototype's identity line names the package and its version, and a
       // literal in this file would go stale on the next release.
+      // see packages/cli/package.json
       __MSTAR_PACKAGE__: JSON.stringify(manifest.name),
       __MSTAR_VERSION__: JSON.stringify(manifest.version),
     },
@@ -129,7 +131,6 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  // Fixed asset references only; no disk asset directory is required at runtime.
   if (!shellHtml.includes('"/assets/app.css"') || !shellHtml.includes('"/assets/app.js"')) {
     console.error('build-web: shell.html must reference fixed "/assets/app.css" and "/assets/app.js"');
     process.exit(1);
@@ -146,8 +147,6 @@ async function main(): Promise<void> {
   mkdirSync(path.dirname(outPath), { recursive: true });
   writeFileSync(outPath, moduleSource, "utf8");
 
-  // Round-trip check: the generated module must import cleanly and reproduce the
-  // exact source strings (escape correctness + byte determinism of this run).
   const generated = await import(pathToFileURL(outPath).href);
   const roundTrips =
     generated.dashboardHtml === shellHtml &&
@@ -164,6 +163,6 @@ async function main(): Promise<void> {
   );
 }
 
-// Only run when invoked as a script: the helpers live in `dashboard-assets.ts`,
-// which is what the build test imports.
+// Only run when invoked as a script: the helpers are what the build test imports.
+// see packages/commands/src/dashboard/dashboard-assets.ts
 if (import.meta.main) await main();
