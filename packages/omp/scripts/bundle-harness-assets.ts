@@ -3,16 +3,10 @@
  * `.omp-plugin/plugin.json` manifest into this package for npm publish.
  * Run from `packages/omp` via the `build` script (monorepo checkout required).
  *
- * Two mirror sets are produced:
- * - `harness-skills/` / `harness-commands/` / `harness-agents/` — the
- *   canonical bundled assets (opencode/dsh parity).
- * - `skills/` / `commands/` / `agents/` at the package root — omp discovers
- *   plugin surfaces by CONVENTION from the installed package root
- *   (`<pkg>/skills/`, `<pkg>/hooks/pre|post/`, `<pkg>/tools/`,
- *   `<pkg>/commands/`), not from `dist/` or `harness-*` (verified against
- *   pi-coding-agent `discovery/omp-plugins.ts` + omp 18.1.5 scratch install
- *   2026-09-03). The `hooks/` + `extensions/` root mirrors are produced by the
- *   `build` script from the `dist/` bundles.
+ * omp discovers plugin surfaces by CONVENTION from the installed package root
+ * (`<pkg>/skills/`, `<pkg>/hooks/pre|post/`, `<pkg>/tools/`, `<pkg>/commands/`,
+ * `<pkg>/extensions/`), so the package root is the only copy of each asset;
+ * the `build` script emits the `hooks/` and `extensions/` bundles there too.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -37,11 +31,6 @@ function copyTree(label: string, from: string, to: string) {
   fs.cpSync(from, to, { recursive: true });
 }
 
-// Canonical bundled mirrors (opencode/dsh parity).
-copyTree("skills", sourceSkills, path.join(packageRoot, "harness-skills"));
-copyTree("commands", sourceCommands, path.join(packageRoot, "harness-commands"));
-copyTree("agents", sourceAgents, path.join(packageRoot, "harness-agents"));
-// omp convention-discovery mirrors at the package root.
 copyTree("skills", sourceSkills, path.join(packageRoot, "skills"));
 copyTree("commands", sourceCommands, path.join(packageRoot, "commands"));
 copyTree("agents", sourceAgents, path.join(packageRoot, "agents"));
@@ -61,5 +50,5 @@ if (!fs.existsSync(sourceMcpConfig)) {
 fs.copyFileSync(sourceMcpConfig, path.join(packageRoot, "mcp.json"));
 
 console.log(
-  `bundle-harness-assets: synced skills/commands/agents -> harness-* + root mirrors, assets -> assets, plugin.json, mcp.json`,
+  `bundle-harness-assets: synced skills/commands/agents -> root mirrors, assets -> assets, plugin.json, mcp.json`,
 );

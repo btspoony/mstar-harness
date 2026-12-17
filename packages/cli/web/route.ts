@@ -2,7 +2,6 @@ import { parseIssueQuery, type IssueQuery } from "@mstar-harness/ui";
 
 /** The four primary destinations, in navigation order. */
 export const PRIMARY_DESTINATIONS = ["overview", "issues", "milestones", "runtime"] as const;
-export type PrimaryDestination = (typeof PRIMARY_DESTINATIONS)[number];
 
 /**
  * The two list browsers nested under Runtime, in navigation order.

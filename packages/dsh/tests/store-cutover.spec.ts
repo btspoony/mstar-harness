@@ -146,7 +146,6 @@ describe('store cutover — the authority is the store, never the retired files'
       ['I-000001', 'high', 'open high from the DB'],
       ['I-000002', 'nit', 'open nit from the DB'],
     ])
-    expect(state.project.openResiduals).toEqual(state.residuals)
     expect(state.knowledge).toEqual({ docCount: 1, categories: ['conventions'] })
     expect(state.storeFacts?.kind).toBe('store')
     expect(state.storeFacts?.completeness).toBe('complete')

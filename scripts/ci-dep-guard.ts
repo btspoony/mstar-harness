@@ -46,7 +46,7 @@ function readStdin(): Promise<string> {
 }
 
 async function main(): Promise<void> {
-  const packageName = process.argv[2] ?? "@mstar-harness/opencode";
+  const packageName = process.argv[2] ?? "@mstar-harness/opencode-v2";
   const hits = findForbiddenDeps(await readStdin());
   if (hits.length > 0) {
     console.error(`${packageName} dep tree must not contain commander or inquirer:`);

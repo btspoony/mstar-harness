@@ -192,8 +192,7 @@ async function runInit(options: InitOptions) {
     : "Step 3/4 - Fast setup (schema + plugin; OpenCode default models)");
   logStep("Step 4/4 - Update config");
   const latest = options.dryRun || options.noGlobalCli ? null : detectPublishedLatest();
-  const generationOpts = {
-    generation: options.opencodeGeneration,
+  const initOpts = {
     dryRun: !!options.dryRun,
     pluginVersion: chooseCliVersion(packageVersion, latest),
   };
@@ -207,13 +206,13 @@ async function runInit(options: InitOptions) {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  const updated = await adapter.mutateConfigForInit?.(readJson(configPath), assignments, generationOpts);
+  const updated = await adapter.mutateConfigForInit?.(readJson(configPath), assignments, initOpts);
   if (!updated) throw new Error(`Adapter ${target} does not implement init mutation.`);
-  const checkErrors = adapter.validateConfig?.(updated, generationOpts) || [];
+  const checkErrors = adapter.validateConfig?.(updated, initOpts) || [];
   if (checkErrors.length) throw new Error(`Configuration verification failed:\n- ${checkErrors.join("\n- ")}`);
   if (!options.dryRun) {
     writeJson(configPath, updated);
-    const persistedErrors = adapter.validateConfig?.(readJson(configPath), generationOpts) || [];
+    const persistedErrors = adapter.validateConfig?.(readJson(configPath), initOpts) || [];
     if (persistedErrors.length) throw new Error(`Post-write verification failed:\n- ${persistedErrors.join("\n- ")}`);
   }
   console.log(pc.green(`Status: ${options.dryRun ? "ready (dry-run)" : "configured"} (${scope})`));
@@ -249,12 +248,6 @@ program
   .option("--dry-run", "Preview result without writing config")
   .option("--no-fallbacks", "Skip installing the dsh-llm-fallbacks plugin (dsh target only)")
   .option("--no-global-cli", "Skip installing the matching-version @mstar-harness/cli globally after init")
-  .addOption(
-    new Option(
-      "--opencode-generation <generation>",
-      "OpenCode config generation: v1|v2 (default: probe the installed opencode version on real installs; config markers under --dry-run)",
-    ).choices(["v1", "v2"]),
-  )
   .option("--pm-model <model>", "Optional: model for project-manager (advanced override)")
   .option("--strategic-models <a,b,c>", "Optional: models for architect/prompt-engineer")
   .option("--dev-models <a,b,c>", "Optional: models for fullstack-dev/fullstack-dev-2/frontend-dev")

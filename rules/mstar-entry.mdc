@@ -1,10 +1,12 @@
 ---
-description: Ensure Morning Star core skill is loaded first in Cursor plugin usage
+description: Ensure Morning Star entries follow the entry contract and load what their Entry declares
 alwaysApply: true
 ---
 
-When this plugin is active, always load skill **`mstar-harness-core`** first (`SKILL.md` and relevant `references/`) before non-trivial tasks. Resolve it from the loaded plugin skill root — **not** as a consumer-project path `skills/mstar-harness-core/…`.
+When this plugin is active, resolve the request's entry through the Morning Star entry contract (`mstar-harness-core/references/entry-contract.md`): load the matched entry first — `pm`, `pm-iteration`, `mgr`, `drt`, `orche`, or the standalone task pack — then follow its declared Boot chain.
 
-`mstar-harness-core` is the single source of truth for lifecycle gates, routing, host entry behavior, skill loading order, and execution invariants across all `mstar-*` skills.
+Lead entries (`pm`, `pm-iteration`) boot `mstar-harness-core` → `mstar-harness-core/references/entry-contract.md` → `mstar-roles` → the resolved role reference. Middle-lead (`mgr`) and direct entries load only what their Entry block declares; a direct entry or standalone pack loads neither core, roles nor host unless the request escalates to a lead.
+
+`mstar-harness-core` is the single source of truth for lifecycle gates, routing, host entry behavior, skill loading order, and execution invariants across all `mstar-*` skills. Resolve plugin assets from the loaded plugin skill root — not as a consumer-project path `skills/mstar-harness-core/…`.
 
 Use this plugin as a Cursor-native entrypoint for Morning Star harness workflows.

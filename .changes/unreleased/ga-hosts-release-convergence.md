@@ -1,0 +1,17 @@
+---
+category: Breaking
+packages: root, cli, opencode-v2, dsh, omp
+---
+
+- **Removed OpenCode V1 (`packages/opencode`) and `--opencode-generation`.** `mstar init --target opencode` / `doctor` no longer accept the generation flag; the opencode adapter writes only the V2 config surface (`plugins`, `agents.<role>.model`, `mcp.servers`). The `@mstar-harness/opencode-v2` package name is unchanged and its SDK references align to `2.5.1`; its `project-manager` shell is now a one-line `Use the pm skill.` entry that boots through `entry-contract.md`, and the dead `Work mode: lead` asset-loader branch is gone.
+- **Engine peer range for dsh tracks the release version.** `packages/dsh/package.json` `peerDependencies["@mstar-harness/engine"]` is validated and bumped with every release alongside the root dependency.
+- **Qoder plugin packaging is self-contained.** `mstar workflow resume --workflow <id>` replaces the retired `mstar plan bind` projection, `.qoder-plugin/mcp.json` launches `npx -y @mstar-harness/cli@<version> mcp` and is tracked by the release surface gate, and the orphan `skills/orche/references/channel.md` is no longer shipped (packaged skill projections carry Qoder's channel boundary inline).
+- **dsh and omp seam cleanup.** dsh PR seats name `mstar review budget`, dispatch residency enforces `Main worktree branch` without a `branch.base` fallback, the engine-status catalog drops the stale `MstarHarnessProject` wrapper, tool admission records the current `workflow.resume` primary interface, and stale comments/manifest wording are corrected. omp drops the 108-line §2.0.2 lazy dispatch-gate shim, duplicate `harness-*` mirrors and `dist/` copies, and retired tool citations.
+- **Agent and rule permissions align with the 6.0 entry contract.** `agents/code-reviewer.md` gains `.mstar/reviews/**` write access, `agents/qc-specialist*.md` and `agents/code-reviewer.md` drop retired `.agents/` and `.worktrees/` paths, the agy read-only seats expose only `read_file`, Cursor rules follow the entry contract without `/pm`, `store upgrade` import or blanket core-first loading, and `hooks/hooks.json` describes the current authority refusals.
+
+<!-- CN -->
+- **移除 OpenCode V1（`packages/opencode`）与 `--opencode-generation`。** `mstar init --target opencode` / `doctor` 不再接受代际参数；OpenCode 适配器只写入 V2 配置面（`plugins`、`agents.<role>.model`、`mcp.servers`）。`@mstar-harness/opencode-v2` 包名保持不变，其 SDK 引用对齐到 `2.5.1`；`project-manager` shell 精简为一行 `Use the pm skill.` 并通过 `entry-contract.md` 启动，同时删除失效的 `Work mode: lead` 资产加载分支。
+- **dsh 的引擎 peer 依赖随发布版本同步。** `packages/dsh/package.json` 的 `peerDependencies["@mstar-harness/engine"]` 与根依赖一同纳入发布版本校验和提升。
+- **Qoder 插件打包自包含。** 以 `mstar workflow resume --workflow <id>` 替换已退役的 `mstar plan bind` 投影；`.qoder-plugin/mcp.json` 改为 `npx -y @mstar-harness/cli@<version> mcp` 并纳入发布 surface 校验；不再打包孤立的 `skills/orche/references/channel.md`（各技能投影内联 Qoder 的通道边界）。
+- **dsh 与 omp 接缝清理。** dsh PR 席位提示改为 `mstar review budget`，派发驻留校验只认 `Main worktree branch`、不再回退 `branch.base`，engine-status catalog 移除陈旧的 `MstarHarnessProject` 包装，工具准入记录更新为当前 `workflow.resume` 主接口，并修正过时注释与清单措辞。omp 删除 108 行 §2.0.2 懒加载 dispatch 门禁兼容层、重复的 `harness-*` 镜像与 `dist/` 副本，以及已退役工具引用。
+- **Agent 与规则权限对齐 6.0 入口契约。** `agents/code-reviewer.md` 增加 `.mstar/reviews/**` 写权限，`agents/qc-specialist*.md` 与 `agents/code-reviewer.md` 移除退役的 `.agents/`、`.worktrees/` 路径，agy 只读席位仅保留 `read_file`，Cursor 规则移除 `/pm`、`store upgrade` 导入与一律 core-first 加载，`hooks/hooks.json` 描述现行权威拒绝语义。

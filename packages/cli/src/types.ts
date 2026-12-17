@@ -1,6 +1,3 @@
-import type { OpencodeGeneration } from "@mstar-harness/commands/lazy";
-
-export type { OpencodeGeneration };
 export const SUPPORTED_TARGETS = ["opencode", "cursor", "codex", "zcode", "omp", "dsh", "kimi", "agy"] as const;
 export type Target = (typeof SUPPORTED_TARGETS)[number];
 export type Scope = "global" | "project";
@@ -15,8 +12,6 @@ export type InitOptions = {
   noFallbacks?: boolean;
   /** Skip installing the matching-version @mstar-harness/cli globally after init. */
   noGlobalCli?: boolean;
-  /** OpenCode config generation override (opencode target only). */
-  opencodeGeneration?: OpencodeGeneration;
   pmModel?: string;
   strategicModels?: string;
   devModels?: string;
@@ -39,17 +34,12 @@ export type ProbeCommandRunner = (
   opts: { timeoutMs: number },
 ) => Promise<string>;
 
-/** Optional generation-selection opts for the opencode config-mode adapter. */
+/** Optional write-set opts for the opencode config-mode adapter. */
 export type MutateConfigForInitOptions = {
   pluginVersion?: string;
-  /** Explicit `--opencode-generation` selection; always wins over probe and markers. */
-  generation?: OpencodeGeneration;
-  /** `--dry-run`: presence/generation probes never run — pure preview. */
   dryRun?: boolean;
   /** Test seam overriding executable-PATH lookup; absent in production. */
   presenceRunner?: ProbeCommandRunner;
-  /** Test seam overriding the OpenCode generation subprocess runner. */
-  probeRunner?: ProbeCommandRunner;
 };
 
 export type ModelSelections = {

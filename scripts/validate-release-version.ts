@@ -21,6 +21,7 @@ import {
   DEFAULT_VERSION_PATH,
   RELEASE_VERSION_RE,
   VERSION_SURFACES,
+  ENGINE_RANGE_SURFACES,
   MCP_LAUNCHERS,
   pinMcpLauncher,
   lockfileReleaseGate,
@@ -71,24 +72,25 @@ for (const { label, path, versionPath } of VERSION_SURFACES) {
   }
 }
 
-// The root manifest is what git/hosted installs (`omp plugin install
-// github:…`, `bun add github:…`) resolve, so its runtime engine dependency
-// must be the plain semver range `^<version>` — never `workspace:*`, which is
-// unresolvable outside the declaring workspace. The engine version itself is
-// a VERSION_SURFACES entry (packages/engine/package.json) checked above, so
-// the root range must track the release tag.
-const rootPkg = (await Bun.file("package.json").json()) as {
-  dependencies?: Record<string, string>;
-};
-const engineSpec = rootPkg.dependencies?.["@mstar-harness/engine"];
+// see scripts/release-surfaces.ts (ENGINE_RANGE_SURFACES)
 const expectedSpec = `^${version}`;
-if (engineSpec !== expectedSpec) {
-  console.error(
-    `MISMATCH root engine dependency (package.json): expected dependencies["@mstar-harness/engine"] = "${expectedSpec}", found ${engineSpec ?? "<missing>"}`,
-  );
-  failed = true;
-} else {
-  console.log(`OK root engine dependency: ${engineSpec}`);
+for (const surface of ENGINE_RANGE_SURFACES) {
+  const file = Bun.file(surface.path);
+  if (!(await file.exists())) {
+    console.error(`MISSING ${surface.path}`);
+    failed = true;
+    continue;
+  }
+  const pkg = (await file.json()) as Record<string, Record<string, string> | undefined>;
+  const actual = pkg[surface.section]?.[surface.name];
+  if (actual !== expectedSpec) {
+    console.error(
+      `MISMATCH ${surface.label} (${surface.path}): expected ${surface.section}["${surface.name}"] = "${expectedSpec}", found ${actual ?? "<missing>"}`,
+    );
+    failed = true;
+  } else {
+    console.log(`OK ${surface.label} engine range: ${actual}`);
+  }
 }
 
 // The lockfile records each bumped workspace's version, so a release that skipped

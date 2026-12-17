@@ -10,6 +10,7 @@ import {
   createMilestoneDraftStore,
   milestoneDraftTargetKey,
   milestonesArm,
+  requiredCollaborationRefusal,
   type AssignableIssuesRead,
   type Copy,
   type MilestoneWriteSurface,
@@ -18,7 +19,7 @@ import {
   type Resolved,
 } from "@mstar-harness/ui";
 
-import { UNREACHABLE, asEnvelope, refusalMessage, requiredCollaborationRefusal } from "./read-envelope";
+import { UNREACHABLE, asEnvelope, refusalMessage } from "./read-envelope";
 
 /** The repository milestone read: the milestone body's own source, execution-free. */
 export const MILESTONES_PATH = "/api/milestones";

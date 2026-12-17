@@ -156,7 +156,7 @@ async function activeSnapshotRows(harnessDir: string, hint?: SessionHint, active
  * the repo containing `{HARNESS_DIR}`; null is a failure row, never a
  * skip), the recorded residency expectation (the Assignment header's
  * `Main worktree branch` — the recorded value only, never the observed
- * branch — with the explicit `branch.base` fallback), the snapshot's
+ * branch and never a snapshot `branch.base` fallback), the snapshot's
  * canonical delivery topology (`delivery_worktree_path` + `delivery.head_ref`),
  * and the lifecycle-owned branches collected from
  * all active workflow snapshots (the governing one plus every sibling in
@@ -199,8 +199,7 @@ export async function worktreeL1Violations(
   const snapshot = read.snapshot
   try {
     const lifecycleBranches = collectActiveLifecycleBranches(await readActiveLifecycleBranchDocs({ harnessDir }))
-    const expectedMainBranch = assignmentEntriesValue(entries, 'Main worktree branch')
-      ?? (typeof snapshot.branch?.base === 'string' ? snapshot.branch.base : '')
+    const expectedMainBranch = assignmentEntriesValue(entries, 'Main worktree branch') ?? ''
     const delivery = asRecord(snapshot.delivery)
     return l1PreDispatchCheck({
       workflowType: snapshot.type,

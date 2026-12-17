@@ -431,24 +431,10 @@ select.ctl { cursor: pointer; max-width: 180px; }
 
 /* --- workflows / iterations ---------------------------------------------- */
 .compass-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 2px 28px; align-items: start; }
-@media (max-width: 900px) { .compass-body { grid-template-columns: minmax(0, 1fr); } }
 .detail-top { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 12px 16px; align-items: start; margin-bottom: 12px; }
 .panel .fields { padding: 2px 0; }
 
-/* --- roadmap -------------------------------------------------------------- */
-.rm-project-row { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 12px; border-bottom: 1px solid var(--ms-border-hairline); cursor: pointer; }
-.rm-project-row:last-child { border-bottom: 0; }
-.rm-project-row:hover { background: var(--ms-bg-hover); }
-.rm-project-row .dot { flex: none; }
-.rm-project-name { font-size: var(--ms-fs-13); font-weight: 500; flex: none; }
-.rm-project-row .rm-project-desc { flex: 1 1 auto; }
-@container pane (max-width: 619px) {
-  .rm-project-row { height: auto; padding-top: 6px; padding-bottom: 6px; flex-wrap: wrap; row-gap: 1px; }
-  .rm-project-row .rm-project-desc { flex: 1 1 100%; padding-left: 12px; }
-}
-.rm-project-id { font-family: var(--ms-font-mono); font-size: var(--ms-fs-11); color: var(--ms-text-muted); }
-.rm-project-open { margin-left: auto; font-family: var(--ms-font-mono); font-size: var(--ms-fs-12); color: var(--ms-text-secondary); }
-.rm-project-go { color: var(--ms-text-muted); font-size: 11px; width: 14px; text-align: right; }
+/* --- milestones ----------------------------------------------------------- */
 .timeline { display: flex; gap: 10px; position: relative; margin: 6px 0 4px; padding: 4px 0 16px; }
 .timeline::before { content: ""; position: absolute; left: 0; right: 0; top: 22px; height: 2px; background: var(--ms-border-hairline); }
 .tl-node { position: relative; flex: 1 1 0; min-width: 0; padding-top: 26px; }
@@ -621,8 +607,6 @@ select.ctl { cursor: pointer; max-width: 180px; }
   padding: 6px 0 8px; border-bottom: 1px solid var(--ms-border-hairline);
   font-size: var(--ms-fs-11); color: var(--ms-text-muted);
 }
-.rm-project-desc { color: var(--ms-text-muted); font-size: var(--ms-fs-11); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-
 /* --- design tokens panel -------------------------------------------------- */
 .tk-wrap { padding: 16px 20px 32px; max-width: 1180px; margin: 0 auto; }
 .tk-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; align-items: start; }
@@ -1883,14 +1867,13 @@ select.ctl { cursor: pointer; max-width: 180px; }
         </div>
         <div class="table-wrap">
           <table class="table" data-narrow-cols="2">
-            <colgroup><col style="width:310px"><col><col style="width:110px"><col style="width:210px"><col style="width:150px"><col style="width:90px"><col style="width:110px"></colgroup>
+            <colgroup><col style="width:310px"><col><col style="width:110px"><col style="width:210px"><col style="width:90px"><col style="width:110px"></colgroup>
             <thead>
               <tr>
                 <th data-t="it.thId">Iteration</th>
                 <th data-t="it.thTitle">Catalog title</th>
                 <th data-t="f.lifecycle">Lifecycle</th>
                 <th data-t="it.thExecution">Projected execution</th>
-                <th data-t="it.thProjects">Projects</th>
                 <th class="t-num" data-t="it.thPlans">Plans</th>
                 <th class="t-num" data-t="it.thDocs">Documents</th>
               </tr>
@@ -1901,7 +1884,6 @@ select.ctl { cursor: pointer; max-width: 180px; }
                 <td class="t-title">Unified frontend, one implementation</td>
                 <td><span class="status tone-running"><span class="dot"></span><span class="label mono">active</span></span></td>
                 <td><span class="status tone-running"><span class="dot"></span><span class="label mono">running</span></span> <span class="muted" aria-hidden="true">·</span> <span class="mono t-11 secondary">phase-2-execute</span></td>
-                <td class="mono t-11">engine · dsh-integration</td>
                 <td class="t-num">3</td><td class="t-num">5</td>
               </tr>
               <tr class="is-link" tabindex="0" data-go-screen="iteration-detail">
@@ -1909,7 +1891,6 @@ select.ctl { cursor: pointer; max-width: 180px; }
                 <td class="t-title">Authorization recovery, second pass</td>
                 <td><span class="chip">completed</span></td>
                 <td><span class="status tone-terminal"><span class="dot"></span><span class="label mono">completed</span></span> <span class="muted" aria-hidden="true">·</span> <span class="mono t-11 secondary">completed</span></td>
-                <td class="mono t-11">engine</td>
                 <td class="t-num">4</td><td class="t-num">7</td>
               </tr>
               <tr class="is-link" tabindex="0" data-go-screen="iteration-detail">
@@ -1917,7 +1898,6 @@ select.ctl { cursor: pointer; max-width: 180px; }
                 <td class="t-title">dsh channel adoption</td>
                 <td><span class="chip">completed</span></td>
                 <td><span class="status tone-terminal"><span class="dot"></span><span class="label mono">completed</span></span> <span class="muted" aria-hidden="true">·</span> <span class="mono t-11 secondary">completed</span></td>
-                <td class="mono t-11">dsh-integration</td>
                 <td class="t-num">2</td><td class="t-num">3</td>
               </tr>
               <tr class="is-link" tabindex="0" data-go-screen="iteration-detail">
@@ -1925,7 +1905,6 @@ select.ctl { cursor: pointer; max-width: 180px; }
                 <td class="t-title">Dashboard roadmap UX</td>
                 <td><span class="chip">completed</span></td>
                 <td><span class="status tone-terminal"><span class="dot"></span><span class="label mono">completed</span></span> <span class="muted" aria-hidden="true">·</span> <span class="mono t-11 secondary">completed</span></td>
-                <td class="mono t-11">engine · dsh-integration</td>
                 <td class="t-num">3</td><td class="t-num">4</td>
               </tr>
             </tbody>

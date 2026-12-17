@@ -2,9 +2,9 @@
   "records": [
     {
       "id": "mstar_coordinator",
-      "primaryInterface": "session.bind",
-      "distinction": "creating bind: derives this session's identity and control root itself and commits the ACTIVE DB compare-and-set for a workflow with no holder",
-      "complements": "the `mstar` CLI and the folded `mstar_session` / `mstar_plan` MCP command families (session bind, recover and plan bind)",
+      "primaryInterface": "workflow.resume",
+      "distinction": "host-derived coordinator identity entry (bind, show-recovery and recover) under the ACTIVE DB compare-and-set; accepts no caller-declared identity or control root",
+      "complements": "the `mstar workflow resume` CLI and the folded `mstar_workflow` MCP command family",
       "specialization": "boundary",
       "justification": "Only the host process derives the native session id, cwd and control root. Publishing those facts to a generic command would let any caller assert another session's coordinator identity; this tool accepts no caller-declared authority and keeps ACTIVE-DB CAS resolution inside the engine.",
       "protectedControls": [
@@ -24,11 +24,11 @@
     },
     {
       "id": "mstar_plan_bind",
-      "primaryInterface": "plan.bind",
-      "distinction": "writes the dsh plugin-local `executionBinding` slot and in-process adoption receipt that the MCP `mstar_plan` bind cannot reach",
-      "complements": "the folded `mstar_plan` MCP family action `bind`, which binds the engine coordinator row only",
+      "primaryInterface": "workflow.resume",
+      "distinction": "writes the dsh plugin-local `executionBinding` slot and in-process adoption receipt that the shared `workflow.resume` command cannot reach",
+      "complements": "`mstar workflow resume` (folded `mstar_workflow` MCP action `resume`), which binds the engine coordinator row only",
       "specialization": "boundary",
-      "justification": "Only the dsh host process can write its plugin-local `executionBinding` slot and in-process adoption receipt, and it derives the session id from `exec.agent.id` before admission. The MCP `mstar_plan` bind reaches the engine row only, and a generic command would have to accept a caller-declared identity.",
+      "justification": "Only the dsh host process can write its plugin-local `executionBinding` slot and in-process adoption receipt, and it derives the session id from `exec.agent.id` before admission. The shared `workflow.resume` command reaches the engine row only, and a generic command would have to accept a caller-declared identity.",
       "protectedControls": [
         "host-proven identity from `exec.agent.id`; a model-supplied `sessionId` is stripped before admission",
         "known leaf seat is refused fail-closed before admission",
@@ -45,7 +45,7 @@
     {
       "id": "mstar_execution_clear",
       "primaryInterface": "execution.clear",
-      "complements": "the folded `mstar_plan` MCP family; no shared `execution.clear` command exists",
+      "complements": "the folded `mstar_workflow` MCP family; no shared `execution.clear` command exists",
       "specialization": "boundary",
       "justification": "Only the dsh host process holds the plugin-local `executionBinding` slot and the session identity `exec.agent.id`; clearing that slot without accepting a caller-declared identity or touching the user's workflow selection cannot be served by a generic command.",
       "protectedControls": [

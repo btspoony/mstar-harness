@@ -1,7 +1,7 @@
 {
   "name": "@mstar-harness/omp",
   "version": "6.0.0-rc.2",
-  "description": "Morning Star harness omp (Oh My Pi) plugin \u2014 engine-backed runtime gates (status/dispatch/lease) + mstar-* skills, commands, and agents for omp.",
+  "description": "Morning Star harness omp (Oh My Pi) plugin \u2014 engine-backed runtime gates (status-write/task-dispatch) + mstar-* skills, commands, and agents for omp.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -10,11 +10,7 @@
   },
   "type": "module",
   "files": [
-    "dist",
     "extensions",
-    "harness-skills",
-    "harness-commands",
-    "harness-agents",
     "hooks",
     "skills",
     "commands",
@@ -26,7 +22,7 @@
   ],
   "scripts": {
     "bundle-assets": "bun run scripts/bundle-harness-assets.ts",
-    "build": "bun run bundle-assets && rm -rf dist hooks tools extensions && bun build src/hooks/pre/mstar-gates.ts --target node --outfile dist/hooks/pre/mstar-gates.js && bun build src/extensions/coordinator.ts --target node --external '@oh-my-pi/*' --outfile dist/extensions/coordinator.js && bun build src/extensions/goal-verification.ts --target node --external '@oh-my-pi/*' --outfile dist/extensions/goal-verification.js && bun build src/extensions/mcp-identity.ts --target node --external '@oh-my-pi/*' --outfile dist/extensions/mcp-identity.js && bunx tsc && cp -R dist/hooks hooks && cp -R dist/extensions extensions",
+    "build": "bun run bundle-assets && rm -rf hooks tools extensions && bun build src/hooks/pre/mstar-gates.ts --target node --outfile hooks/pre/mstar-gates.js && bun build src/extensions/coordinator.ts --target node --external '@oh-my-pi/*' --outfile extensions/coordinator.js && bun build src/extensions/goal-verification.ts --target node --external '@oh-my-pi/*' --outfile extensions/goal-verification.js && bun build src/extensions/mcp-identity.ts --target node --external '@oh-my-pi/*' --outfile extensions/mcp-identity.js && bunx tsc",
     "test": "bun test",
     "prepublishOnly": "bun run build"
   },

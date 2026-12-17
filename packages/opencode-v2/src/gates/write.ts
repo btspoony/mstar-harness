@@ -2,9 +2,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 /** Native tool.execute.before coverage is limited to write/edit; patch, shell,
  * and Code Mode remain outside this gate. SDK pin receipt: the installed
- * @opencode/plugin@2.4.2/dist/effect/tool.d.ts:1 imports Tool from
+ * @opencode/plugin@2.5.1/dist/effect/tool.d.ts:1 imports Tool from
  * @opencode/schema/tool, whose pinned dist/tool.d.ts:76 declares Tool.Error.
- * https://github.com/anomalyco/opencode/blob/v2.4.2/packages/plugin/src/effect/tool.ts */
+ * https://github.com/anomalyco/opencode/blob/v2.5.1/packages/plugin/src/effect/tool.ts */
 import type { ToolHooks } from "@opencode/plugin/effect/tool";
 import { Tool } from "@opencode/schema/tool";
 import { Effect } from "effect";
@@ -68,7 +68,7 @@ function refusal(code: string, message: string): Tool.Error {
 function malformedPath(field: "filePath" | "path"): Tool.Error {
  return refusal(
  "write.input-path-invalid",
- `input.${field} must be a non-empty string. Align the OpenCode 2.4.2 tool input schema and retry; no write was authorized.`,
+ `input.${field} must be a non-empty string. Align the OpenCode 2.5.1 tool input schema and retry; no write was authorized.`,
  );
 }
 
