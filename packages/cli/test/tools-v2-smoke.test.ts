@@ -215,13 +215,12 @@ async function setupCustomLayoutRepo(): Promise<SmokeRepo> {
   const root = mkdtempSync(join(tmpdir(), "tools-smoke-custom-"));
   const harness = join(root, ".mstar");
   mkdirSync(join(harness, "cw-wf", "wf-custom"), { recursive: true });
-  mkdirSync(join(harness, "cw-pj", "_custom"), { recursive: true });
   mkdirSync(join(harness, "iterations", "iter-custom"), { recursive: true });
   writeFileSync(
     join(harness, "status.json"),
     JSON.stringify({ version: 2, updated_at: "2026-08-19", workflows: [] }, null, 2),
   );
-  writeFileSync(join(harness, ".mstarc"), "[config]\nworkflow_dir=cw-wf\nproject_dir=cw-pj\n", "utf8");
+  writeFileSync(join(harness, ".mstarc"), "[config]\nworkflow_dir=cw-wf\nnotes_dir=cw-notes\n", "utf8");
   writeFileSync(
     join(harness, "iterations", "iter-custom", "delivery-compass.md"),
     [
@@ -279,7 +278,6 @@ async function setupCustomLayoutRepo(): Promise<SmokeRepo> {
       2,
     ),
   );
-  writeFileSync(join(harness, "cw-pj", "_custom", "residuals.json"), JSON.stringify({ entries: {} }, null, 2));
   git(["init", "-q"], root);
   git(["config", "user.email", "tools-smoke@example.com"], root);
   git(["config", "user.name", "Tools Smoke"], root);
@@ -688,14 +686,14 @@ describe("nested harness never adopted (W-REV-3)", () => {
   });
 });
 
-describe("custom workflow_dir/project_dir layout (Phase-5 F1)", () => {
-  // Regression: `harnessDocKindOfTarget` classified snapshot/register by
-  // the hardcoded `workflows/` / `projects/` rel prefixes and the marker
-  // probe checked the default names only — under a `.mstarc` custom layout
-  // every coordination doc fell outside the canonical set and was silently
-  // UNGATED (and the CLI/tools read/wrote different locations). The fix
-  // resolves `{WORKFLOW_DIR}` / `{PROJECT_DIR}` through the engine
-  // resolvers in BOTH the probe and the classify.
+describe("custom workflow_dir/notes_dir layout (Phase-5 F1)", () => {
+  // Regression: `harnessDocKindOfTarget` classified snapshots by the
+  // hardcoded `workflows/` rel prefix and the marker probe checked the
+  // default names only — under a `.mstarc` custom layout every coordination
+  // doc fell outside the canonical set and was silently UNGATED (and the
+  // CLI/tools read/wrote different locations). The fix resolves
+  // `{WORKFLOW_DIR}` / `{NOTES_DIR}` through the engine resolvers in BOTH
+  // the probe and the classify. see packages/engine/src/domains/workflow/host-gate-paths.ts
   let customRepo: SmokeRepo | undefined;
 
   beforeAll(async () => {

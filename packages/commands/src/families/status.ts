@@ -299,7 +299,6 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
           return ok("status.tech-debt", {
             total_open: envelope.data.totalOpen,
             by_severity: envelope.data.bySeverity,
-            by_project: envelope.data.byProject,
             collaboration: envelope.collaboration,
           });
         } catch (error) {

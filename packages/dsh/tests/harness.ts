@@ -1126,29 +1126,6 @@ export function v2SnapshotWithPlans(id: string, plans: unknown[], overrides: Rec
   return v2Snapshot(id, { plans, ...overrides })
 }
 
-/** A minimal project register doc (`projects/<id>/residuals.json` — entries keyed by plan id). */
-export function v2Register(entries: Record<string, unknown[]>): string {
-  return JSON.stringify({ entries })
-}
-
-/** One register residual entry (the v1 residual entry verbatim + register provenance). */
-export function v2ResidualEntry(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    id,
-    title: 't',
-    severity: 'medium',
-    source: 'qc',
-    scope: 'plan',
-    decision: 'defer',
-    owner: 'qa',
-    target: 'n',
-    tracking: null,
-    source_plan: 'p1',
-    registered_at: '2026-08-19',
-    ...overrides,
-  }
-}
-
 /**
  * Create the ACTIVE execution-store fixture used by host adapters and gates.
  * It writes no status.json or workflow snapshot; plan metadata enters through
@@ -1333,10 +1310,9 @@ export function collaborationDbPathAt(harnessDir: string): string {
  */
 export async function seedOpenIssue(
   harnessDir: string,
-  options: { title: string; severity: CaptureInput['severity']; planId?: string; projectId?: string; operationId: string },
+  options: { title: string; severity: CaptureInput['severity']; planId?: string; operationId: string },
 ): Promise<string> {
   const input: CaptureInput = {
-    projectId: options.projectId ?? '_default',
     title: options.title,
     kind: 'bug',
     severity: options.severity,

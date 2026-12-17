@@ -13,7 +13,6 @@ import { getStoreCommandDefinitions } from "./families/store.js";
 import { getIssueCommandDefinitions } from "./families/issue.js";
 import { getMilestoneCommandDefinitions } from "./families/milestone.js";
 import { getPlanboardCommandDefinitions } from "./families/planboard.js";
-import { getProjectCommandDefinitions } from "./families/project.js";
 import { getIssueSyncCommandDefinitions } from "./families/issue-sync.js";
 import { getSddCommandDefinitions } from "./families/sdd.js";
 import { getValidationCommandDefinitions } from "./families/validation.js";
@@ -58,7 +57,6 @@ const catalogWithoutSchema: CommandDefinition[] = [
   ...getIssueCommandDefinitions(),
   ...getMilestoneCommandDefinitions(),
   ...getPlanboardCommandDefinitions(),
-  ...getProjectCommandDefinitions(),
   ...getIssueSyncCommandDefinitions(),
   ...getStoreCommandDefinitions(),
   ...getExecutionLedgerCommandDefinitions(),

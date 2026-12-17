@@ -4,7 +4,7 @@
 
 ## Load Order
 
-After `mstar-harness-core`, read **`mstar-project-governance`** as the sole owner of project milestone/issue read/write rules; this reference only defines when Phase 1 consumes them.
+After `mstar-harness-core`, read **`mstar-project-governance`** as the sole owner of repository milestone/issue read/write rules; this reference only defines when Phase 1 consumes them.
 
 PM runs **`mstar-prepare`** once for the shared outcome: §1.1 supplies research, §1.2 settles direction, §1.2.5 makes the proposal inspectable and challenges it before §1.3. Each plan inherits applicable decisions and addresses its own gaps; §1.6 still checks each plan. The steps below add iteration-specific duties.
 
@@ -13,8 +13,8 @@ PM runs **`mstar-prepare`** once for the shared outcome: §1.1 supplies research
 1. 从 `{ITERATION_DIR}` 下的迭代 package 读历史迭代：每个 `<iteration-id>/delivery-compass.md` 的 frontmatter 就是该迭代的身份，无需登记行（`{ITERATION_DIR}/README.md` 若存在只是散文导览，**不**是登记表；目录缺失即 absence，**不**读作「没有迭代」）
 2. 读 `STRATEGY.md`（若存在），对齐战略方向（创建/维护 → `mstar-knowledge` `mstar-knowledge/references/strategy-document.md`）
 3. 取 Research 候选：直接在 `{KNOWLEDGE_DIR}` 下发现 knowledge 正文，按路径与 frontmatter 的 document kind / lifecycle 取 `active` 项（无需注册或索引行；**不**要求阅读全部 knowledge 正文；README 表格不是权威）
-4. 确定所选项目（collaboration 的 project 身份；未归属使用 `_default`），分三处读取候选来源：
-   - **项目目标**：`mstar milestone list --project <id>` 读结构化目标。
+4. 分三处读取仓库级候选来源（仓库是唯一 collaboration scope，无 project 层级）：
+   - **Milestone 目标**：`mstar milestone list` 读仓库结构化目标。
    - **本地指针板**：先 `mstar planboard check` 取漂移报告，**再直接读 `{HARNESS_DIR}/planboard.md` 本身取指针**。`check` 只回答哪些行有问题（`malformed` / `stale` / `missing` / `overdue` / `unverified`），返回的 `captured` / `candidates` 也是同一份文件的内容；干净的板在 `findings` 为空时仍列出它的指针，但 PM 判断「按什么顺序取什么」读的是文件正文，不是报告。planboard 缺失或无指针行时按 absence 记录。
    - **上一迭代投影**：读上一迭代 compass 的 `## Roadmap Position`（迭代 package 已持有的文件），取其中记录的 next iteration 内容、触发条件和 owner。
 
@@ -22,9 +22,9 @@ PM runs **`mstar-prepare`** once for the shared outcome: §1.1 supplies research
 
    **候选转为已捕获时的改写方式**：候选行（`- ? …`）不能在原位改成 issue 行（`## Candidates` 只接受候选）。捕获成功后，**删除该候选行**；若仍要在板上保留指针，就在 `## Captured` 下**新增**一行 `- <id> — <ordering reason>`。id 的写法由 `.mstarc` 的 `[collaboration] mode` 决定：`local` / `mirror` 用 display id `I-xxxxxx`；`remote` 用 stable reference `mstar:issue:<uuid>`（remote 选择只按该引用解析，display id 在那里永远 `unverified`）。两种写法都合法，`check` 按当前模式解析。
 
-   已知项目缺少 milestone 时明确记录 absence；`check` 报 `unverified` 时先分辨原因：`storeCode` 指向 store/lane 打不开（`collaboration.*` / `store.*`）就是本机 issue store 未作答，不读作 open；`issue.scope-refused` 则表示该行 id 形态与当前模式不符（见上），不是快照过期。上一迭代 compass 缺失或无 `## Roadmap Position` 同样明确记录 absence，不从 milestone 数据推断 handoff；绝不从项目文件或 README 索引行回退读取路线内容。`planboard check` 在控制 harness 无法解析时以 `planboard.harness-unresolved` 拒绝，而不是读 cwd 下的同名文件。issue/milestone 读写规则 → **`mstar-project-governance`**。
+   仓库缺少 milestone 时明确记录 absence；`check` 报 `unverified` 时先分辨原因：`storeCode` 指向 store/lane 打不开（`collaboration.*` / `store.*`）就是本机 issue store 未作答，不读作 open；`issue.scope-refused` 则表示该行 id 形态与当前模式不符（见上），不是快照过期。上一迭代 compass 缺失或无 `## Roadmap Position` 同样明确记录 absence，不从 milestone 数据推断 handoff；绝不从本地 notes 或 README 索引行回退读取路线内容。`planboard check` 在控制 harness 无法解析时以 `planboard.harness-unresolved` 拒绝，而不是读 cwd 下的同名文件。issue/milestone 读写规则 → **`mstar-project-governance`**。
 5. 读 ADR proposals：先用 `mstar harness paths` 解析 `{ADR_DIR}`，按记录层列出 `{ADR_DIR}/proposed/*/*.md`（`proposed/TEMPLATE.md` 骨架不是候选），逐份读 `Problem` / `Proposal` / `Acceptance criteria` 作为范围与验收种子。只有 `proposed/` 供给候选；ADR 不经任何登记行或索引读取（树内禁建索引）；无记录（`proposed/` 缺失、为空或只剩骨架）明确记录 absence。方向锁定后（§1.2），入选但不在本迭代实施的大改动**写回** `{ADR_DIR}/proposed/<class>/`（已存在则复用，不建第二份），供后续迭代读取。桶语义与记录形态 → **`{ADR_DIR}/README.md`**，不复述。
-6. 读 open issues：`mstar status tech-debt` 取汇总，`mstar issue list --disposition open`（可选 `--project <id>`）取条目 —— 这些是 collaboration lane 的 open-issue SSOT（`local` / `mirror` 读 `collaboration.db`，`remote` 读 bound provider 的已校验 observation cache），按 severity 排序纳入候选。列表默认分页 50 行（上限 200），更晚的 issue 须用 `--limit` / `--offset` 翻页，或用 `--severity` / `--project` 收窄，不把首页读作全集。lane 未初始化 / 未激活时查询拒绝 —— `collaboration.not-initialized` / `collaboration.not-active`，**不**读作「没有 open issue」。契约 → **`mstar-project-governance`**「Issue capture」，不复述；项目 register（`residuals.json`）只是迁移历史，**不**是来源。
+6. 读 open issues：`mstar status tech-debt` 取汇总，`mstar issue list --disposition open` 取条目 —— 这些是 collaboration lane 的 open-issue SSOT（`local` / `mirror` 读 `collaboration.db`，`remote` 读 bound provider 的已校验 observation cache），按 severity 排序纳入候选。列表默认分页 50 行（上限 200），更晚的 issue 须用 `--limit` / `--offset` 翻页，或用 `--severity` / `--query` 收窄，不把首页读作全集。lane 未初始化 / 未激活时查询拒绝 —— `collaboration.not-initialized` / `collaboration.not-active`，**不**读作「没有 open issue」。契约 → **`mstar-project-governance`**「Issue capture」，不复述；历史 project register 不是来源（6.0 候选版 rc.2 无 reader，升级前用 5.0 版本线或 6.0 候选版 rc.1 的 `mstar store migrate` 迁移）。
 
 **Direct skill entry** uses interactive direction lock by default; explicit caller opt-in may select autonomous mode without a command. Command-only helpers are not runtime dependencies.
 
@@ -40,7 +40,7 @@ PM runs **`mstar-prepare`** once for the shared outcome: §1.1 supplies research
 | **里程碑** | 关键节点与日期 |
 | **验收标准** | 迭代级别的 Done 定义 |
 | **非目标** | 明确排除在本次迭代外的事项 |
-| **Roadmap 上下文** | 从 store envelope 的 Direction + project milestones 确定 current / next iteration 位置，引用 milestone ID + 关联 issue 证据；缺失明确记录。compass `## Milestones` 是迭代交付节点，区别于 store 的项目 `project_milestones`，互不替代。 |
+| **Roadmap 上下文** | 从 store envelope 的 Direction + repository milestones 确定 current / next iteration 位置，引用 milestone ID + 关联 issue 证据；缺失明确记录。compass `## Milestones` 是迭代交付节点，区别于 store 的仓库 `milestones`，互不替代。 |
 | **Delivery branch policy** | `iteration_base_branch`（delivery 线的起点，同时是注册 `branch.base`）、`target_branch`（最终 PR 目标） |
 | **PR merge policy** | 三选一，适用于本迭代链中的每个 PR：`reviewed-auto` — 本地 `mstar-pr-loop` 提供 PR 级 review；`reviewed-bot` — 挂载的外部 review bot 提供 review，不跑本地 loop；`owner-gated` — 不起 review loop，等人类 owner 对当前 PR head 的 merge 批准。授权谓词与证据读取 → `mstar-roles/references/project-manager/pr-delivery.md`「Merge authorization」。`interactive` 下与用户显式确认；`autonomous` 下按 `references/autonomous-direction-lock.md`「Autonomous policy resolve」推荐并落盘 rationale，不询问用户。任何模式都不得静默默认。记入 compass frontmatter `pr_merge_policy`，并在 `## Decisions` 中带 `source` 记录。 |
 | **Scale budget**（可选） | 仅当 caller **显式**给出或选用 **autonomous** 时适用：`S` = 1 **业务** plan；`M` = 2–3；`L` = 3–4（上限 4）；`XL` = **>4**（5+）。**只计实际业务交付 plan**，不计 harness 流程性工作（Review 链 / QC / PM Acceptance / compound / close / PR 等）。**interactive 默认不强制** S/M/L/XL。计数细则 → **`references/autonomous-direction-lock.md`** § Scale budget |
@@ -174,7 +174,7 @@ Allowed owners are `architect`, `writing-specialist` or `PM` (a decision requiri
 
 ## 1.4 迭代身份载体（execution + collaboration）
 
-迭代 identity、compass 位置与 project/iteration 归属分别是 **`{HARNESS_DIR}/store.db`** 的 execution workflow 行与 collaboration 记录；compass 是 `{ITERATION_DIR}` 下的文件，store 只存其 harness 相对指针。**不**在 `{ITERATION_DIR}/README.md` 维护「一行 = 一次迭代」的登记行（README 只作散文导览），也**没有**第二份文档登记表 —— knowledge / specs / ADR 直接由文档根发现（Git 是唯一文档权威），不欠任何注册行。
+迭代 identity、compass 位置与仓库/iteration 归属分别是 **`{HARNESS_DIR}/store.db`** 的 execution workflow 行与 collaboration 记录；compass 是 `{ITERATION_DIR}` 下的文件，store 只存其 harness 相对指针。**不**在 `{ITERATION_DIR}/README.md` 维护「一行 = 一次迭代」的登记行（README 只作散文导览），也**没有**第二份文档登记表 —— knowledge / specs / ADR 直接由文档根发现（Git 是唯一文档权威），不欠任何注册行。
 
 - **登记**：唯一入口是 §1.5 的 `mstar iteration run`；它在一次事务里写 workflow 行、Todo plan 行与 compass ref 并发布 receipt，不单独登记 document。
 - **限制**：`store.db` 本地且默认 gitignored —— execution 行可丢弃，长期事实只在 compass 文件与 collaboration 记录里。

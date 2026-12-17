@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { REPOSITORY_BINDING_ID } from "../../kernel/contracts.js";
 import { withCollaborationWrite, type CollaborationAuthority, type CollaborationStamp } from "../../kernel/collaboration-store.js";
 import type { StoreContext, StoreDb } from "../../kernel/store-db.js";
 
@@ -62,7 +63,6 @@ export type SyncItem = {
 };
 
 export type PlanItemInput = {
-  bindingId: string;
   direction: SyncDirection;
   localId: string;
   externalId?: string | null;
@@ -111,7 +111,7 @@ export type MarkItemInput = {
    * see `requireRunLease`. Absent for a caller with no lease (import).
    */
   runId?: string;
-  bindingId: string; direction: SyncDirection; localId: string; operationId: string };
+  direction: SyncDirection; localId: string; operationId: string };
 export type MarkFailedInput = MarkItemInput & { error: string };
 export type MarkSkippedInput = MarkItemInput & { reason: string };
 /**
@@ -119,7 +119,6 @@ export type MarkSkippedInput = MarkItemInput & { reason: string };
  * loses the payload proof that write established.
  */
 export type MarkUnconfirmedInput = {
-  bindingId: string;
   direction: SyncDirection;
   localId: string;
   operationId: string;
@@ -132,8 +131,8 @@ export type MarkUnconfirmedInput = {
   /** see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - The run lease this write belongs to; see `requireRunLease`. */
   runId?: string;
 };
-export type ReadItemInput = { bindingId: string; direction: SyncDirection; localId: string };
-export type CursorInput = { bindingId: string; direction: SyncDirection };
+export type ReadItemInput = { direction: SyncDirection; localId: string };
+export type CursorInput = { direction: SyncDirection };
 export type WriteCursorInput = CursorInput & { cursor: string; operationId: string };
 
 const DIRECTIONS: Record<SyncDirection, true> = { import: true, push: true };
@@ -419,7 +418,6 @@ export type RunLease = {
 };
 
 export type AcquireRunInput = {
-  bindingId: string;
   direction: SyncDirection;
   /** see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - The holder facts a refusal reports, so an operator can judge liveness. */
   holderPid: number;
@@ -456,7 +454,7 @@ function toLease(row: RunRow): RunLease {
 }
 
 export function readRun(db: StoreDb, input: CursorInput): RunLease | null {
-  const bindingId = requireNonblank("bindingId", input.bindingId);
+  const bindingId = REPOSITORY_BINDING_ID;
   const direction = requireDirection(input.direction);
   const row = db.prepare("select * from sync_runs where binding_id = ? and direction = ?").get(bindingId, direction) as
     | RunRow
@@ -480,7 +478,7 @@ export function readRun(db: StoreDb, input: CursorInput): RunLease | null {
  * the replacement is not two runs writing the same rows.
  */
 export function acquireRun(db: StoreDb, input: AcquireRunInput): RunLease {
-  const bindingId = requireNonblank("bindingId", input.bindingId);
+  const bindingId = REPOSITORY_BINDING_ID;
   const direction = requireDirection(input.direction);
   const holderHost = requireNonblank("holderHost", input.holderHost);
   const reason = requireNonblank("reason", input.reason);
@@ -502,18 +500,18 @@ export function acquireRun(db: StoreDb, input: AcquireRunInput): RunLease {
     )
     .run(bindingId, direction, runId, input.holderPid, holderHost, now, reason) as { changes: number };
   if (result.changes === 0) {
-    const held = readRun(db, { bindingId, direction })!;
+    const held = readRun(db, { direction })!;
     throw new SyncError(
       "sync.run-held",
       `another ${direction} run holds ${bindingId}: run ${held.runId} started at ${held.startedAt} as pid ` +
         `${held.holderPid} on host ${JSON.stringify(held.holderHost)}. Nothing was written by this run. Wait for that holder to ` +
-        `finish, then re-run \`mstar issue-sync pending --project <project-id>\`; or, after confirming that holder is dead, take the ` +
-        `run over with \`mstar issue-sync apply --project <project-id> --results <file|-> --take-run\` and an EMPTY result list, then ` +
-        `record the results under the run id that takeover returns.`,
+        `finish, then re-run \`mstar issue-sync pending\`; or, after confirming that holder is dead, take the ` +
+        `run over with \`mstar issue-sync apply --results <file|-> --take-run\` and an EMPTY result list, then ` +
+        `record the results under the run id that takeover returns. If this repository has no Linear mirror binding, ` +
+        `record one with \`mstar store collaboration bind --provider linear --remote-project <name-or-id> --operation <id>\`.`,
     );
   }
-  return readRun(db, { bindingId, direction })!;
-
+  return readRun(db, { direction })!;
 }
 
 /**
@@ -535,15 +533,15 @@ export function acquireRun(db: StoreDb, input: AcquireRunInput): RunLease {
  * a takeover that lands while the request is in flight cannot be recorded as
  * this run's apply).
  */
-export function requireRunLease(db: StoreDb, input: { bindingId: string; direction: string; runId: string | undefined }): void {
+export function requireRunLease(db: StoreDb, input: { direction: string; runId: string | undefined }): void {
   if (input.runId === undefined) return;
-  const row = db.prepare("select run_id from sync_runs where binding_id = ? and direction = ?").get(input.bindingId, input.direction) as
+  const row = db.prepare("select run_id from sync_runs where binding_id = ? and direction = ?").get(REPOSITORY_BINDING_ID, input.direction) as
     | { run_id: string }
     | undefined;
   if (row?.run_id === input.runId) return;
   throw new SyncError(
     "sync.run-taken",
-    `run ${input.runId} no longer holds ${input.direction} of ${input.bindingId}` +
+    `run ${input.runId} no longer holds ${input.direction} of ${REPOSITORY_BINDING_ID}` +
       (row === undefined ? ": its run row is gone" : `: ${row.run_id} holds it now`) +
       "; this write is refused instead of applied, because a taken-over run never writes",
   );
@@ -555,7 +553,7 @@ export function requireRunLease(db: StoreDb, input: { bindingId: string; directi
  * delete simply matches nothing.
  */
 export function releaseRun(db: StoreDb, input: CursorInput & { runId: string }): boolean {
-  const bindingId = requireNonblank("bindingId", input.bindingId);
+  const bindingId = REPOSITORY_BINDING_ID;
   const direction = requireDirection(input.direction);
   const runId = requireNonblank("runId", input.runId);
   const result = db
@@ -569,14 +567,14 @@ function writePlan(
   input: PlanItemInput,
   mode: "replay" | "claim",
 ): { claimed: boolean; item: SyncItem } {
-  const bindingId = requireNonblank("bindingId", input.bindingId);
+  const bindingId = REPOSITORY_BINDING_ID;
   const direction = requireDirection(input.direction);
   const localId = requireNonblank("localId", input.localId);
   const externalId = input.externalId == null ? null : requireNonblank("externalId", input.externalId);
   const remoteUpdatedAt = input.remoteUpdatedAt == null ? null : requireNonblank("remoteUpdatedAt", input.remoteUpdatedAt);
   const operationId = requireNonblank("operationId", input.operationId);
   const hash = syncRequestHash("planItem", { bindingId, direction, localId, externalId, remoteUpdatedAt });
-  requireRunLease(db, { bindingId, direction, runId: input.runId });
+  requireRunLease(db, { direction, runId: input.runId });
   const replayed = replayOrRefuse<SyncItem>(db, operationId, hash);
   if (replayed !== undefined) {
     if (mode === "replay") return { claimed: false, item: replayed };
@@ -657,14 +655,14 @@ export function isNewerInstant(candidate: string, recorded: string | null): bool
  * replay rules as every other mutation here.
  */
 export function replanItem(db: StoreDb, input: PlanItemInput): SyncItem {
-  const bindingId = requireNonblank("bindingId", input.bindingId);
+  const bindingId = REPOSITORY_BINDING_ID;
   const direction = requireDirection(input.direction);
   const localId = requireNonblank("localId", input.localId);
   const externalId = input.externalId == null ? null : requireNonblank("externalId", input.externalId);
   const remoteUpdatedAt = input.remoteUpdatedAt == null ? null : requireNonblank("remoteUpdatedAt", input.remoteUpdatedAt);
   const operationId = requireNonblank("operationId", input.operationId);
   const hash = syncRequestHash("replanItem", { bindingId, direction, localId, externalId, remoteUpdatedAt });
-  requireRunLease(db, { bindingId, direction, runId: input.runId });
+  requireRunLease(db, { direction, runId: input.runId });
   const replayed = replayOrRefuse<SyncItem>(db, operationId, hash);
   if (replayed !== undefined) return replayed;
   const now = new Date().toISOString();
@@ -716,13 +714,13 @@ export function markFailed(db: StoreDb, input: MarkFailedInput): SyncItem {
  * watermark, cycle target, payload proof and label ownership all survive.
  */
 export function recordRefusal(db: StoreDb, input: MarkFailedInput): SyncItem {
-  const bindingId = requireNonblank("bindingId", input.bindingId);
+  const bindingId = REPOSITORY_BINDING_ID;
   const direction = requireDirection(input.direction);
   const localId = requireNonblank("localId", input.localId);
   const operationId = requireNonblank("operationId", input.operationId);
   const error = requireNonblank("error", input.error);
   const hash = syncRequestHash("recordRefusal", { bindingId, direction, localId, error });
-  requireRunLease(db, { bindingId, direction, runId: input.runId });
+  requireRunLease(db, { direction, runId: input.runId });
   const replayed = replayOrRefuse<SyncItem>(db, operationId, hash);
   if (replayed !== undefined) return replayed;
   const now = new Date().toISOString();
@@ -771,13 +769,13 @@ export function markSkipped(db: StoreDb, input: MarkSkippedInput): SyncItem {
  * adoption) owns.
  */
 export function markUnconfirmed(db: StoreDb, input: MarkUnconfirmedInput): SyncItem {
-  const bindingId = requireNonblank("bindingId", input.bindingId);
+  const bindingId = REPOSITORY_BINDING_ID;
   const direction = requireDirection(input.direction);
   const localId = requireNonblank("localId", input.localId);
   const operationId = requireNonblank("operationId", input.operationId);
   const kindLabel = input.kindLabel == null ? null : requireNonblank("kindLabel", input.kindLabel);
   const hash = syncRequestHash("markUnconfirmed", { bindingId, direction, localId, kindLabel });
-  requireRunLease(db, { bindingId, direction, runId: input.runId });
+  requireRunLease(db, { direction, runId: input.runId });
   const replayed = replayOrRefuse<SyncItem>(db, operationId, hash);
   if (replayed !== undefined) return replayed;
   const now = new Date().toISOString();
@@ -805,7 +803,7 @@ function markItem(
   target: "applied" | "failed" | "skipped",
   text: string | undefined,
 ): SyncItem {
-  const bindingId = requireNonblank("bindingId", input.bindingId);
+  const bindingId = REPOSITORY_BINDING_ID;
   const direction = requireDirection(input.direction);
   const localId = requireNonblank("localId", input.localId);
   const operationId = requireNonblank("operationId", input.operationId);
@@ -825,7 +823,7 @@ function markItem(
     ...(input.kindLabel == null ? {} : { kindLabel: input.kindLabel }),
     ...(input.clearProof === true ? { clearProof: true } : {}),
   });
-  requireRunLease(db, { bindingId, direction, runId: input.runId });
+  requireRunLease(db, { direction, runId: input.runId });
   const replayed = replayOrRefuse<SyncItem>(db, operationId, hash);
   if (replayed !== undefined) return replayed;
   const now = new Date().toISOString();
@@ -860,7 +858,7 @@ function markItem(
 }
 
 export function readItem(db: StoreDb, input: ReadItemInput): SyncItem | null {
-  const bindingId = requireNonblank("bindingId", input.bindingId);
+  const bindingId = REPOSITORY_BINDING_ID;
   const direction = requireDirection(input.direction);
   const localId = requireNonblank("localId", input.localId);
   const row = selectRow(db, bindingId, direction, localId);
@@ -868,7 +866,7 @@ export function readItem(db: StoreDb, input: ReadItemInput): SyncItem | null {
 }
 
 export function readCursor(db: StoreDb, input: CursorInput): string | null {
-  const bindingId = requireNonblank("bindingId", input.bindingId);
+  const bindingId = REPOSITORY_BINDING_ID;
   const direction = requireDirection(input.direction);
   const row = db.prepare("select cursor from sync_cursor where binding_id = ? and direction = ?").get(bindingId, direction) as
     | { cursor: string }
@@ -883,13 +881,13 @@ export function readCursor(db: StoreDb, input: CursorInput): string | null {
  * replaying its operationId is likewise a no-op rather than a conflict.)
  */
 export function writeCursor(db: StoreDb, input: WriteCursorInput): void {
-  const bindingId = requireNonblank("bindingId", input.bindingId);
+  const bindingId = REPOSITORY_BINDING_ID;
   const direction = requireDirection(input.direction);
   const cursor = requireNonblank("cursor", input.cursor);
   const operationId = requireNonblank("operationId", input.operationId);
   const hash = syncRequestHash("writeCursor", { bindingId, direction, cursor });
   if (replayOrRefuse<unknown>(db, operationId, hash) !== undefined) return;
-  if (readCursor(db, { bindingId, direction }) === cursor) return;
+  if (readCursor(db, { direction }) === cursor) return;
   const now = new Date().toISOString();
   db.prepare(
     "insert into sync_cursor(binding_id, direction, cursor, updated_at) values (?, ?, ?, ?)" +
@@ -909,7 +907,7 @@ export function writeCursor(db: StoreDb, input: WriteCursorInput): void {
  * on every run and lose the position that made progress possible.
  */
 export function resetCursor(db: StoreDb, input: CursorInput & { operationId: string }): void {
-  const bindingId = requireNonblank("bindingId", input.bindingId);
+  const bindingId = REPOSITORY_BINDING_ID;
   const direction = requireDirection(input.direction);
   const operationId = requireNonblank("operationId", input.operationId);
   const hash = syncRequestHash("resetCursor", { bindingId, direction });
@@ -932,7 +930,7 @@ export type LedgerSummary = {
  * here. No write statement exists on this path.
  */
 export function readLedgerSummary(db: StoreDb, input: CursorInput): LedgerSummary {
-  const bindingId = requireNonblank("bindingId", input.bindingId);
+  const bindingId = REPOSITORY_BINDING_ID;
   const direction = requireDirection(input.direction);
   const counts: Record<SyncItemState, number> = { unbound: 0, pending: 0, applied: 0, failed: 0, skipped: 0 };
   for (const row of db

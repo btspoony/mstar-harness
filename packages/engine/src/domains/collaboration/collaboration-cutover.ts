@@ -8,10 +8,11 @@ import {
 } from "../../kernel/collaboration-identity.js";
 import {
   COLLABORATION_COLUMNS,
+  COLLABORATION_CURRENT_COLUMNS,
   COLLABORATION_CUTOVER_TABLES,
   COLLABORATION_SOURCE_DROP_TABLES,
+  ISSUE_REF_PREFIX,
   initializeCollaborationStore,
-  mintIssueRef,
   readCollaborationStage,
   beginBindingClaim,
   withCollaborationLockFile,
@@ -20,6 +21,9 @@ import {
   type CollaborationAuthority,
   type CollaborationStamp,
 } from "../../kernel/collaboration-store.js";
+import { REPOSITORY_BINDING_ID } from "../../kernel/contracts.js";
+import { derivedOperationUuid } from "../../kernel/composite-identity.js";
+import { planRepositoryIdentities, planRepositoryMilestones } from "../../kernel/collaboration-repository-scope.js";
 import {
   MIGRATIONS,
   StoreError,
@@ -321,10 +325,12 @@ function readRows(
   table: string,
   columns: readonly string[],
   filter = "",
+  selectColumns: readonly string[] = columns,
 ): unknown[][] {
-  const list = columns.join(", ");
+  const selectList = selectColumns.join(", ");
+  const orderList = columns.join(", ");
   const rows = db
-    .prepare(`select ${list} from ${table} ${filter} order by ${list}`)
+    .prepare(`select ${selectList} from ${table} ${filter} order by ${orderList}`)
     .all() as Array<Record<string, unknown>>;
   return rows.map((row) => columns.map((column) => (typeof row[column] === "bigint" ? String(row[column]) : row[column])));
 }
@@ -349,11 +355,38 @@ function readSourceProjects(db: StoreDb): unknown[][] {
   );
 }
 
-function readCutoverRows(db: StoreDb, role: "source" | "target"): Record<string, unknown[][]> {
+/** see packages/engine/src/kernel/collaboration-store.ts - The v12 repository-scoped tables a staged cutover target carries, in foreign-key insertion order. */
+const CUTOVER_TARGET_TABLES: readonly string[] = [
+  "milestones",
+  "issues",
+  "occurrences",
+  "relations",
+  "provenance",
+  "issue_transitions",
+  "issue_sync_state",
+  "sync_cursor",
+  "sync_runs",
+  "repository_binding",
+  "issue_counter",
+];
+
+const RELATION_SOURCE_COLUMNS = ["from_issue", "relation", "to_issue", "to_ref"] as const;
+
+function legacyRecords(
+  legacyRows: Record<string, unknown[][]>,
+  table: string,
+  columns: readonly string[] = table === "relations" ? RELATION_SOURCE_COLUMNS : COLLABORATION_COLUMNS[table]!,
+): Array<Record<string, unknown>> {
+  return (legacyRows[table] ?? []).map((row) =>
+    Object.fromEntries(columns.map((column, index) => [column, row[index]])),
+  );
+}
+
+function readLegacySourceRows(db: StoreDb): Record<string, unknown[][]> {
   const rows: Record<string, unknown[][]> = {};
   for (const table of COLLABORATION_CUTOVER_TABLES) {
     if (table === "projects") {
-      rows.projects = role === "target" ? readRows(db, "projects", COLLABORATION_COLUMNS.projects!) : readSourceProjects(db);
+      rows.projects = readSourceProjects(db);
       continue;
     }
     if (!tableExists(db, table)) {
@@ -363,11 +396,13 @@ function readCutoverRows(db: StoreDb, role: "source" | "target"): Record<string,
           `an earlier combined source: run the cutover with the release that wrote that store, then re-plan here. Nothing was written.`,
       );
     }
-    const columns = COLLABORATION_COLUMNS[table]!;
+    const columns =
+      table === "relations" ? RELATION_SOURCE_COLUMNS : COLLABORATION_COLUMNS[table]!;
     const present = new Set(
       (db.prepare(`pragma table_info(${table})`).all() as Array<{ name?: unknown }>).map((column) => column.name),
     );
-    const missing = columns.filter((column) => !present.has(column));
+    const required = table === "relations" ? columns.filter((column) => column !== "to_ref") : columns;
+    const missing = required.filter((column) => !present.has(column));
     if (missing.length > 0) {
       throw new StoreError(
         "collaboration.cutover-required",
@@ -376,21 +411,241 @@ function readCutoverRows(db: StoreDb, role: "source" | "target"): Record<string,
           `then re-plan here. Nothing was written.`,
       );
     }
-    rows[table] = readRows(db, table, columns);
+    const selectColumns = columns.map((column) =>
+      column === "to_ref" && !present.has("to_ref") ? "null as to_ref" : column,
+    );
+    rows[table] = readRows(db, table, columns, "", selectColumns);
   }
   return rows;
 }
 
+function readStagedTargetRows(db: StoreDb): Record<string, unknown[][]> {
+  const rows: Record<string, unknown[][]> = {};
+  for (const table of CUTOVER_TARGET_TABLES) {
+    if (!tableExists(db, table)) {
+      throw new StoreError(
+        "store.corrupt",
+        `The staged target has no ${table} table, so it cannot hold the v12 repository-scope projection. Restore the ` +
+          `target from its verified image and restage; nothing was fenced.`,
+      );
+    }
+    rows[table] = readRows(db, table, COLLABORATION_CURRENT_COLUMNS[table]!);
+  }
+  return rows;
+}
+
+function copyTargetTable(
+  legacyRows: Record<string, unknown[][]>,
+  table: string,
+  overrides: Readonly<Record<string, unknown>> = {},
+): unknown[][] {
+  const targetColumns = COLLABORATION_CURRENT_COLUMNS[table]!;
+  return legacyRecords(legacyRows, table).map((row) =>
+    targetColumns.map((column) => (Object.hasOwn(overrides, column) ? overrides[column] : row[column] ?? null)),
+  );
+}
+
+function projectCutoverRows(
+  source: CutoverSource,
+  legacyRows: Record<string, unknown[][]>,
+): Record<string, unknown[][]> {
+  const projects = legacyRecords(legacyRows, "projects", SOURCE_PROJECT_COLUMNS);
+  const projectIds = new Set(projects.map((row) => String(row.id)));
+  const effectiveBindings = legacyRecords(legacyRows, "project_bindings").filter((row) =>
+    projectIds.has(String(row.project_id)),
+  );
+  if (effectiveBindings.length > 1) {
+    throw new StoreError(
+      "collaboration.unreadable",
+      `The combined source holds ${effectiveBindings.length} effective Linear project bindings ` +
+        `(${effectiveBindings.map((row) => String(row.project_id)).join(", ")}); v12 keeps at most one repository ` +
+        `binding and never guesses. Unbind every project except the one this repository mirrors, then re-plan. ` +
+        `Nothing was written.`,
+    );
+  }
+  const effectiveBinding = effectiveBindings[0];
+  if (effectiveBinding !== undefined) {
+    if (effectiveBinding.provider !== "linear") {
+      throw new StoreError(
+        "collaboration.unreadable",
+        `The combined source binds project ${String(effectiveBinding.project_id)} to unsupported provider ` +
+          `${JSON.stringify(effectiveBinding.provider)}; v12 mirrors only Linear. Remove the unsupported binding or ` +
+          `restore a verified backup pair, then re-plan. Nothing was written.`,
+      );
+    }
+    if (!Number.isSafeInteger(effectiveBinding.revision) || Number(effectiveBinding.revision) <= 0) {
+      throw new StoreError(
+        "collaboration.unreadable",
+        `The combined source binds project ${String(effectiveBinding.project_id)} at revision ` +
+          `${JSON.stringify(effectiveBinding.revision)}; a v12 repository binding records a positive revision. ` +
+          `Re-confirm the binding or restore a verified backup pair, then re-plan. Nothing was written.`,
+      );
+    }
+  }
+
+  const milestonePlan = planRepositoryMilestones(
+    legacyRecords(legacyRows, "project_milestones")
+      .map((row) => ({
+        milestone_id: String(row.milestone_id),
+        project_id: String(row.project_id),
+        name: String(row.name),
+        effort_sessions: typeof row.effort_sessions === "number" ? row.effort_sessions : null,
+        status: String(row.status),
+        ordinal: Number(row.ordinal),
+        revision: Number(row.revision),
+        created_at: String(row.created_at),
+        updated_at: String(row.updated_at),
+      }))
+      .sort((left, right) => {
+        const order = (a: typeof left, b: typeof left): number => {
+          if (a.project_id !== b.project_id) return a.project_id < b.project_id ? -1 : 1;
+          if (a.ordinal !== b.ordinal) return a.ordinal - b.ordinal;
+          return a.milestone_id < b.milestone_id ? -1 : a.milestone_id > b.milestone_id ? 1 : 0;
+        };
+        return order(left, right);
+      }),
+  );
+  const milestoneColumns = COLLABORATION_CURRENT_COLUMNS.milestones!;
+  const milestones = milestonePlan.ordered.map((row) => {
+    const mapped = milestonePlan.byId[row.milestone_id]!;
+    const record: Record<string, unknown> = {
+      milestone_id: row.milestone_id,
+      name: mapped.new_name,
+      effort_sessions: row.effort_sessions,
+      status: row.status,
+      ordinal: mapped.new_ordinal,
+      revision: row.revision,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+    };
+    return milestoneColumns.map((column) => record[column] ?? null);
+  });
+
+  const issueRecords = legacyRecords(legacyRows, "issues");
+  const occurrenceRecords = legacyRecords(legacyRows, "occurrences");
+  const issueRefs = new Map(
+    issueRecords.map((row) => [
+      String(row.id),
+      `${ISSUE_REF_PREFIX}${derivedOperationUuid(`collaboration-cutover:${source.storeId}:${String(row.id)}`)}`,
+    ]),
+  );
+  const identityPlan = planRepositoryIdentities(
+    issueRecords.map((row) => ({
+      id: String(row.id),
+      project_id: String(row.project_id),
+      issue_ref: issueRefs.get(String(row.id))!,
+      identity_key: String(row.identity_key),
+    })),
+    occurrenceRecords.map((row) => ({
+      id: Number(row.id),
+      issue_id: String(row.issue_id),
+      source_identity: String(row.source_identity),
+      root_cause_key: String(row.root_cause_key),
+      acceptance_key: String(row.acceptance_key),
+    })),
+  );
+  const issueColumns = COLLABORATION_CURRENT_COLUMNS.issues!;
+  const issues = issueRecords.map((row) => {
+    const id = String(row.id);
+    const composed: Record<string, unknown> = {
+      ...row,
+      identity_key: identityPlan.byId[id]!.newIdentityKey,
+      issue_ref: issueRefs.get(id)!,
+    };
+    return issueColumns.map((column) => composed[column] ?? null);
+  });
+
+  const syncState = legacyRecords(legacyRows, "issue_sync_state");
+  const syncCursors = legacyRecords(legacyRows, "sync_cursor");
+  const syncRuns = legacyRecords(legacyRows, "sync_runs");
+  const duplicateLocal = new Set<string>();
+  const duplicateExternal = new Set<string>();
+  for (const row of syncState) {
+    const local = `${String(row.direction)}\u0000${String(row.local_id)}`;
+    if (duplicateLocal.has(local)) {
+      throw new StoreError(
+        "collaboration.unreadable",
+        "The combined source cannot fold its sync ledger onto the singleton linear:repository binding: " +
+          "issue_sync_state holds duplicate (direction, local_id) rows. Resolve the duplicate ledger rows, then re-plan. " +
+          "Nothing was written.",
+      );
+    }
+    duplicateLocal.add(local);
+    if (row.external_id !== null && row.external_id !== undefined) {
+      const external = `${String(row.direction)}\u0000${String(row.external_id)}`;
+      if (duplicateExternal.has(external)) {
+        throw new StoreError(
+          "collaboration.unreadable",
+          "The combined source cannot fold its sync ledger onto the singleton linear:repository binding: " +
+            "issue_sync_state holds duplicate (direction, external_id) rows. Resolve the duplicate ledger rows, then " +
+            "re-plan. Nothing was written.",
+        );
+      }
+      duplicateExternal.add(external);
+    }
+  }
+  const uniqueBy = (rows: Array<Record<string, unknown>>, column: string, detail: string): void => {
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const key = String(row[column]);
+      if (seen.has(key)) {
+        throw new StoreError(
+          "collaboration.unreadable",
+          `The combined source cannot fold its sync ledger onto the singleton linear:repository binding: ${detail}. ` +
+            "Resolve the duplicate ledger rows, then re-plan. Nothing was written.",
+        );
+      }
+      seen.add(key);
+    }
+  };
+  uniqueBy(syncCursors, "direction", "sync_cursor holds duplicate direction rows");
+  uniqueBy(syncRuns, "direction", "sync_runs holds duplicate direction rows");
+
+  const bindingColumns = COLLABORATION_CURRENT_COLUMNS.repository_binding!;
+  const repositoryBinding =
+    effectiveBinding === undefined
+      ? []
+      : [
+          bindingColumns.map(
+            (column) =>
+              ({
+                id: 1,
+                provider: effectiveBinding.provider,
+                workspace: effectiveBinding.workspace,
+                team: effectiveBinding.team,
+                remote_project: effectiveBinding.remote_project,
+                revision: effectiveBinding.revision,
+                updated_at: effectiveBinding.updated_at,
+              })[column] ?? null,
+          ),
+        ];
+  const bindingOverride = { binding_id: REPOSITORY_BINDING_ID };
+
+  return {
+    milestones,
+    issues,
+    occurrences: copyTargetTable(legacyRows, "occurrences"),
+    relations: copyTargetTable(legacyRows, "relations"),
+    provenance: copyTargetTable(legacyRows, "provenance"),
+    issue_transitions: copyTargetTable(legacyRows, "issue_transitions"),
+    issue_sync_state: copyTargetTable(legacyRows, "issue_sync_state", bindingOverride),
+    sync_cursor: copyTargetTable(legacyRows, "sync_cursor", bindingOverride),
+    sync_runs: copyTargetTable(legacyRows, "sync_runs", bindingOverride),
+    repository_binding: repositoryBinding,
+    issue_counter: copyTargetTable(legacyRows, "issue_counter"),
+  };
+}
+
 function countsOf(rows: Record<string, unknown[][]>, ledger: unknown[][]): Record<string, number> {
   const counts: Record<string, number> = {};
-  for (const table of COLLABORATION_CUTOVER_TABLES) counts[table] = rows[table]?.length ?? 0;
+  for (const table of CUTOVER_TARGET_TABLES) counts[table] = rows[table]?.length ?? 0;
   counts.store_operations = ledger.length;
   return counts;
 }
 
 function digestOfRows(rows: Record<string, unknown[][]>, ledger: unknown[][]): string {
   const hash = createHash("sha256");
-  for (const table of COLLABORATION_CUTOVER_TABLES) {
+  for (const table of CUTOVER_TARGET_TABLES) {
     hash.update(`${table}\n`);
     for (const row of rows[table] ?? []) hash.update(`${JSON.stringify(row)}\n`);
   }
@@ -662,14 +917,14 @@ function readSourceSnapshot(db: StoreDb): SourceSnapshot {
   // suits a reviewed local database.
   // upgrade: stream the rows when a reviewed source can approach hundreds of
   // megabytes or the snapshot no longer fits the process budget.
-  const rows = readCutoverRows(db, "source");
-  const ledger = readSourceLedger(db);
   const source: CutoverSource = {
     storeId: authority.storeId,
     epoch: authority.epoch,
     schemaVersion,
     revision: authority.revision,
   };
+  const rows = projectCutoverRows(source, readLegacySourceRows(db));
+  const ledger = readSourceLedger(db);
   return { source, counts: countsOf(rows, ledger), rows, ledger, digest: digestOfSource(source, rows, ledger) };
 }
 
@@ -757,7 +1012,7 @@ function assertManifest(manifest: CutoverManifest): string {
   if (manifest.counts === null || typeof manifest.counts !== "object") {
     throw conflict("The supplied manifest carries no row counts. Re-run `store collaboration plan` and review its output.");
   }
-  for (const table of [...COLLABORATION_CUTOVER_TABLES, "store_operations"]) {
+  for (const table of [...CUTOVER_TARGET_TABLES, "store_operations"]) {
     if (!integer(manifest.counts[table])) {
       throw conflict(`The supplied manifest has no row count for ${table}. Re-run \`store collaboration plan\` and review its output.`);
     }
@@ -968,7 +1223,7 @@ function verifyStagedEvidence(db: StoreDb, manifest: CutoverManifest): void {
         `${manifest.source.revision}. Restage from the reviewed manifest; nothing was fenced.`,
     );
   }
-  const rows = readCutoverRows(db, "target");
+  const rows = readStagedTargetRows(db);
   const ledger = readStagedLedger(db);
   if (
     !sameCounts(countsOf(rows, ledger), manifest.counts) ||
@@ -990,16 +1245,13 @@ function verifyStagedEvidence(db: StoreDb, manifest: CutoverManifest): void {
 }
 
 function replaceStagedRows(db: StoreDb, rows: Record<string, unknown[][]>, ledger: unknown[][]): void {
-  for (const table of [...COLLABORATION_CUTOVER_TABLES].reverse()) db.prepare(`delete from ${table}`).run();
-  for (const table of COLLABORATION_CUTOVER_TABLES) {
-    const columns = table === "issues" ? [...COLLABORATION_COLUMNS[table]!, "issue_ref"] : COLLABORATION_COLUMNS[table]!;
+  for (const table of [...CUTOVER_TARGET_TABLES].reverse()) db.prepare(`delete from ${table}`).run();
+  for (const table of CUTOVER_TARGET_TABLES) {
+    const columns = COLLABORATION_CURRENT_COLUMNS[table]!;
     const statement = db.prepare(
       `insert into ${table}(${columns.join(", ")}) values (${columns.map(() => "?").join(", ")})`,
     );
-    for (const row of rows[table] ?? []) {
-      if (table === "issues") statement.run(...row, mintIssueRef());
-      else statement.run(...row);
-    }
+    for (const row of rows[table] ?? []) statement.run(...row);
   }
   db.prepare("delete from collaboration_operations where key_space = 'standalone'").run();
   const receipt = db.prepare(
@@ -1512,14 +1764,24 @@ async function verifyBackupRows(path: string, manifest: CutoverManifest): Promis
         { cause: "reviewed-rows-mismatch", recovery: BACKUP_ROWS_RECOVERY },
       );
     }
-    rows = readCutoverRows(db, "source");
+    rows = readLegacySourceRows(db);
     ledger = readSourceLedger(db);
   } finally {
     db.close();
   }
-  const counts = countsOf(rows, ledger);
+  let projected: Record<string, unknown[][]>;
+  try {
+    projected = projectCutoverRows(manifest.source, rows);
+  } catch (error) {
+    throw backupIncomplete(
+      `The retained recovery point at ${path} cannot be projected to the reviewed repository scope ` +
+        `(${error instanceof Error ? error.message : String(error)}), so it does not hold the reviewed rows.`,
+      { cause: "reviewed-rows-mismatch", recovery: BACKUP_ROWS_RECOVERY },
+    );
+  }
+  const counts = countsOf(projected, ledger);
   // hash-gate: authorized — Fence only on a recovery image whose rows digest to the reviewed manifest's source digest; an image holding other bytes does not preserve the reviewed history.
-  if (!sameCounts(counts, manifest.counts) || digestOfSource(manifest.source, rows, ledger) !== manifest.sourceDigest) {
+  if (!sameCounts(counts, manifest.counts) || digestOfSource(manifest.source, projected, ledger) !== manifest.sourceDigest) {
     throw backupIncomplete(
       `The retained recovery point at ${path} does not hold the reviewed rows (it records ` +
         `${counts.store_operations} legacy receipts and ${counts.issues} issues, and its row digest differs from the ` +

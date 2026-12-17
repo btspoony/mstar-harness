@@ -74,11 +74,14 @@ describe("Qoder release package", () => {
       expect(JSON.parse(result.stdout).hookSpecificOutput.permissionDecision).toBe("deny");
       const harness = join(cwd, ".mstar");
       mkdirSync(join(harness, "workflows"), { recursive: true });
-      mkdirSync(join(harness, "projects", "example"), { recursive: true });
       writeFileSync(join(harness, "status.json"), JSON.stringify({ workflows: [] }));
       const preload = join(temp, "older-node.cjs");
       writeFileSync(preload, 'Object.defineProperty(process.versions, "node", { value: "0.0.0" });');
-      const writeInput = JSON.stringify({ cwd, tool_name: "Write", tool_input: { file_path: join(harness, "projects", "example", "residuals.json"), content: "{}" } });
+      const writeInput = JSON.stringify({
+        cwd,
+        tool_name: "Write",
+        tool_input: { file_path: join(harness, "status.json"), content: JSON.stringify({ version: 2, updated_at: "2026-12-17", workflows: [] }) },
+      });
       const writeGroup = hooks.hooks.PreToolUse.find((group: { matcher?: string }) => group.matcher === "Write|Edit");
       const writeHook = writeGroup.hooks[0].command;
       const nodeEnv = { ...process.env, QODER_PLUGIN_ROOT: unpacked };

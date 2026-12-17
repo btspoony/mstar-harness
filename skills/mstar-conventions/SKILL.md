@@ -1,6 +1,6 @@
 ---
 name: mstar-conventions
-description: harness 路径约定：`{HARNESS_DIR}`/`{PLAN_DIR}`/`{SDD_DIR}`/`{ASSIGNMENT_DIR}`/`{ITERATION_DIR}`/`{KNOWLEDGE_DIR}`/`{SPECS_DIR}`/`{ADR_DIR}`/`{REVIEW_DIR}` 等符号的发现与初始化、docs 与 harness 子树边界、Spec 分支模型。读写 `.mstar/` 或开 plan 前必读。
+description: harness 路径约定：`{HARNESS_DIR}`/`{PLAN_DIR}`/`{SDD_DIR}`/`{ASSIGNMENT_DIR}`/`{ITERATION_DIR}`/`{NOTES_DIR}`/`{KNOWLEDGE_DIR}`/`{SPECS_DIR}`/`{ADR_DIR}`/`{REVIEW_DIR}` 等符号的发现与初始化、docs 与 harness 子树边界、Spec 分支模型。读写 `.mstar/` 或开 plan 前必读。
 ---
 
 ## Load order（必读顺序）
@@ -27,12 +27,12 @@ Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit lo
 | `{SPECS_DIR}` | `.agents/specs/`（声明/候选链见下） |
 | `{ADR_DIR}` | `.agents/adr/`（声明/候选链见下） |
 | `{WORKFLOW_DIR}` | `{HARNESS_DIR}/workflows/` |
-| `{PROJECT_DIR}` | `{HARNESS_DIR}/projects/` |
+| `{NOTES_DIR}` | `{HARNESS_DIR}/notes/`（`.mstarc` `notes_dir`；gitignored，无 DB、无 schema、无 gate） |
 | `{REVIEW_DIR}` | `{HARNESS_DIR}/reviews/` |
-| `{HARNESS_DIR}/store.db` | execution authority；document/issue/project 分界 → `mstar-artifacts` / `mstar-project-governance` |
+| `{HARNESS_DIR}/store.db` | execution authority；document/issue/milestone 分界 → `mstar-artifacts` / `mstar-project-governance` |
 | `{HARNESS_DIR}/planboard.md` | 本地指针板；语法与读写 → `mstar-iteration` Phase 1 §1.1 / Phase 3 §3.3；漂移 → `mstar planboard check` |
 
-> **Engine check:** engine `resolveHarnessDir` / `resolvePlanDir` / `resolveSddDir` / `resolveIterationDir` / `resolveKnowledgeDir` / `resolveSpecsDir` / `resolveAdrDir` / `resolveWorkflowDir` / `resolveProjectDir` / `resolveReviewDir` — or run `mstar harness paths [path]`, whose JSON envelope prints the resolved dirs (including `specsDir`, `knowledgeDir`, `adrDir`) — to confirm the resolution below. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** engine `resolveHarnessDir` / `resolvePlanDir` / `resolveSddDir` / `resolveIterationDir` / `resolveKnowledgeDir` / `resolveSpecsDir` / `resolveAdrDir` / `resolveWorkflowDir` / `resolveNotesDir` / `resolveReviewDir` — or run `mstar harness paths [path]`, whose JSON envelope prints the resolved dirs (including `specsDir`, `knowledgeDir`, `adrDir`) — to confirm the resolution below. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ### `{HARNESS_DIR}` 解析
 
@@ -58,7 +58,7 @@ INI 子集、目录键、`enforcement` 优先级与相邻配置查找 → **`ref
 
 ## Execution / issue store 路径与权威分界
 
-四条 authority lane：Git documents（knowledge/specs/ADR/changelog）、collaboration/provider work items（issues/milestones/project identity）、`planboard.md`（短期指针，无状态权威）、disposable execution store。字段权威与 registration transaction → **`mstar-artifacts`**；missing store 拒绝 `store.not-initialized` → **`mstar-use-cli/references/checks-and-lints.md`**；staged store 拒绝 ordinary mutations 与 authority-shaped reads（`store.not-active`），仅展示 authority state → **`mstar-use-cli/references/status-and-registers.md`**；issue/milestone/project 规则 → **`mstar-project-governance`**。
+四条 authority lane：Git documents（knowledge/specs/ADR/changelog）、collaboration/provider work items（repository issues/milestones 与 0..1 Linear binding）、`planboard.md`（短期指针，无状态权威）、disposable execution store。字段权威与 registration transaction → **`mstar-artifacts`**；missing store 拒绝 `store.not-initialized` → **`mstar-use-cli/references/checks-and-lints.md`**；staged store 拒绝 ordinary mutations 与 authority-shaped reads（`store.not-active`），仅展示 authority state → **`mstar-use-cli/references/status-and-registers.md`**；issue/milestone 仓库级规则 → **`mstar-project-governance`**。
 
 ### Markdown 索引退役（contract §4）
 

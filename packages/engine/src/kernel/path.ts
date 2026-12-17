@@ -1,6 +1,6 @@
 /**
  * see skills/mstar-conventions/SKILL.md — pure harness directory resolution,
- * spec/plan/sdd/iteration/workflow/project/review path composition,
+ * spec/plan/sdd/iteration/workflow/notes/review path composition,
  * `resolveProcessHarnessDir`, `storeDbPath`, canonical `.gitignore` snippet,
  * and plan-writing path gate.
  */
@@ -374,12 +374,12 @@ export function resolveWorkflowDir(
   return resolveHarnessSubdir(startDir, opts, "workflowDir", "workflows");
 }
 
-/** Resolve `{PROJECT_DIR}` — default `{HARNESS_DIR}/projects/`. */
-export function resolveProjectDir(
+/** Resolve `{NOTES_DIR}` — default `{HARNESS_DIR}/notes/` without creating it. */
+export function resolveNotesDir(
   startDir: string = process.cwd(),
   opts: ResolveHarnessDirOptions = {},
 ): string {
-  return resolveHarnessSubdir(startDir, opts, "projectDir", "projects");
+  return resolveHarnessSubdir(startDir, opts, "notesDir", "notes");
 }
 
 /** Resolve `{REVIEW_DIR}` — default `{HARNESS_DIR}/reviews/`. */
@@ -546,7 +546,7 @@ export type ScaffoldOptions = {
 export function resolveScaffoldDirs(
   root: string,
   options: ScaffoldOptions = {},
-): { harnessDir: string; projectDir: string } {
+): { harnessDir: string; notesDir: string } {
   const start = resolve(root);
   const checkout = checkoutRootOrFailure(start);
   if (checkout.failed) {
@@ -562,9 +562,9 @@ export function resolveScaffoldDirs(
       { code: "harness-dir-override", actual: supplied, expected: harnessDir },
     );
   }
-  const declaredProjectDir = mstarcDirOverride(harnessDir, "projectDir");
-  const projectDir = declaredProjectDir !== null ? declaredProjectDir : join(harnessDir, "projects");
-  return { harnessDir, projectDir };
+  const declaredNotesDir = mstarcDirOverride(harnessDir, "notesDir");
+  const notesDir = declaredNotesDir !== null ? declaredNotesDir : join(harnessDir, "notes");
+  return { harnessDir, notesDir };
 }
 
 const GITIGNORE_SNIPPET = `# Morning Star harness: the process root stays local.

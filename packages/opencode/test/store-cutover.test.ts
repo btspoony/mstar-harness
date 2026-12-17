@@ -4,12 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  initializeCollaborationStore,
-  initializeStore,
-  probeCollaborationAuthority,
-  resolveCollaborationLocation,
-} from "@mstar-harness/engine/kernel";
+import { initializeStore } from "@mstar-harness/engine/kernel";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import {
   MorningStarHarnessPlugin,
@@ -46,18 +41,15 @@ afterEach(() => {
 });
 
 const validStatus = { version: 2, updated_at: "2026-09-08", workflows: [] };
-const validRegister = { entries: {} };
-const invalidRegister = { entries: { "plan-a": { id: "R1" } } };
 
 /** Temp project rooted in a real git work tree (harness resolution boundary),
  * with the default `.mstar` layout. */
-function makeHarnessProject(enforcement?: "hard" | "soft"): { project: string; harness: string; statusPath: string; registerPath: string; storeDb: string } {
+function makeHarnessProject(enforcement?: "hard" | "soft"): { project: string; harness: string; statusPath: string; storeDb: string } {
   const project = mkdtempSync(join(tmpdir(), "mstar-opencode-g4b-"));
   projects.push(project);
   execFileSync("git", ["init", "-q", project], { stdio: "ignore" });
   const harness = join(project, ".mstar");
   mkdirSync(join(harness, "workflows"), { recursive: true });
-  mkdirSync(join(harness, "projects", "_default"), { recursive: true });
   const statusPath = join(harness, "status.json");
   writeFileSync(statusPath, JSON.stringify(validStatus, null, 2));
   const repoId = `opencode-${project.split(/[\\/]/).pop()!.toLowerCase().replace(/[^a-z0-9._-]+/g, "-")}`;
@@ -69,7 +61,6 @@ function makeHarnessProject(enforcement?: "hard" | "soft"): { project: string; h
     project,
     harness,
     statusPath,
-    registerPath: join(harness, "projects", "_default", "residuals.json"),
     storeDb: join(harness, "store.db"),
   };
 }
@@ -80,69 +71,13 @@ async function seedActiveStore(harness: string): Promise<void> {
   handle.close();
 }
 
-async function seedStagedStore(harness: string): Promise<void> {
-  await initializeCollaborationStore(resolveCollaborationLocation({ harnessDir: harness }));
-}
-
-function corruptCollaboration(harness: string): void {
-  const dbPath = resolveCollaborationLocation({ harnessDir: harness }).dbPath;
-  rmSync(dbPath, { force: true });
-  mkdirSync(dbPath, { recursive: true });
-}
-
 /** Capture `[mstar-harness]` log lines by level. */
 function capture(): { entries: Array<[string, string]>; log: StatusLogger } {
   const entries: Array<[string, string]> = [];
   return { entries, log: (level, message) => entries.push([level, message]) };
 }
 
-describe("opencode authority boundary — store/retired-register direct writes (G4b)", () => {
-  test("an ACTIVE store retires the register: refused unconditionally, no enforcement flag involved", async () => {
-    const fixture = makeHarnessProject(); // no compass, no `.mstarc` — soft by default
-    await seedActiveStore(fixture.harness);
-    const { entries, log } = capture();
-
-    // Document-VALID register bytes prove the refusal is the authority route.
-    const result = await validateStatusWrite(fixture.registerPath, { doc: validRegister, log });
-    expect(result?.ok).toBe(false);
-    expect(result?.hardBlocked).toBe(true);
-    expect(result?.violations.map((violation) => violation.code)).toEqual(["project.register.retired"]);
-    expect(entries.filter(([level]) => level === "error").length).toBe(1);
-    expect(entries[0]![1]).toContain("project.register.retired");
-  });
-
-  test("an unreadable collaboration authority refuses fail-closed with the engine refusal", async () => {
-    const fixture = makeHarnessProject();
-    await seedActiveStore(fixture.harness);
-    corruptCollaboration(fixture.harness);
-    const { entries, log } = capture();
-
-    const result = await validateStatusWrite(fixture.registerPath, { doc: validRegister, log });
-    expect(result?.hardBlocked).toBe(true);
-    expect(result?.violations[0]!.code).toBe("store.authority-unavailable");
-    expect(result?.violations[0]!.message).toContain("collaboration.unreadable");
-    expect(entries.some(([level]) => level === "error")).toBe(true);
-  });
-
-  test("without an ACTIVE collaboration lane the register is refused by authority in both enforcement modes", async () => {
-    for (const state of ["missing", "staged"] as const) {
-      for (const enforcement of ["hard", "soft"] as const) {
-        const fixture = makeHarnessProject(enforcement);
-        if (state === "staged") await seedStagedStore(fixture.harness);
-        const { entries, log } = capture();
-
-        const result = await validateStatusWrite(fixture.registerPath, { doc: invalidRegister, log });
-        expect(result?.ok).toBe(false);
-        expect(result?.hardBlocked).toBe(true);
-        expect(result?.violations[0]!.code).toBe("store.authority-unavailable");
-        expect(result?.violations[0]!.message).toContain(
-          state === "staged" ? "collaboration.not-active" : "collaboration.not-initialized",
-        );
-        expect(entries.some(([level]) => level === "error")).toBe(true);
-      }
-    }
-  });
-
+describe("opencode authority boundary — store direct writes (G4b)", () => {
   test("the authority database is never hand-writable (store.db / -wal / -shm)", async () => {
     const fixture = makeHarnessProject();
     await seedActiveStore(fixture.harness);
@@ -180,36 +115,7 @@ describe("opencode authority boundary — store/retired-register direct writes (
     ).toBe(true);
   });
 
-  test("a CASE-VARIANT register (RESIDUALS.json) takes the authority route (qc2-F-004)", async () => {
-    const fixture = makeHarnessProject();
-    await seedActiveStore(fixture.harness);
-    const { entries, log } = capture();
-
-    const result = await validateStatusWrite(join(fixture.harness, "projects", "_default", "RESIDUALS.json"), {
-      doc: validRegister,
-      log,
-    });
-    expect(result?.hardBlocked).toBe(true);
-    expect(result?.violations[0]!.code).toBe("project.register.retired");
-    expect(entries.some(([level]) => level === "error")).toBe(true);
-  });
-
-  test("a CASE-VARIANT register without an ACTIVE lane still refuses by authority (qc2-F-004)", async () => {
-    for (const state of ["missing", "staged"] as const) {
-      const fixture = makeHarnessProject();
-      if (state === "staged") await seedStagedStore(fixture.harness);
-      const { entries, log } = capture();
-      const caseVariant = join(fixture.harness, "projects", "_default", "RESIDUALS.json");
-
-      const result = await validateStatusWrite(caseVariant, { doc: invalidRegister, log });
-      expect(result?.ok).toBe(false);
-      expect(result?.hardBlocked).toBe(true);
-      expect(result?.violations[0]!.code).toBe("store.authority-unavailable");
-      expect(entries.some(([level]) => level === "error")).toBe(true);
-    }
-  });
-
-  test("unrelated writes bypass the authority route; a missing lane still refuses the register (plan S4)", async () => {
+  test("unrelated writes bypass the authority route", async () => {
     const fixture = makeHarnessProject();
     const { log } = capture();
 
@@ -226,42 +132,21 @@ describe("opencode authority boundary — store/retired-register direct writes (
     const snapshot = await validateStatusWrite(snapshotPath, { log });
     expect(snapshot?.ok).toBe(false);
     expect(snapshot?.violations[0]?.code).toBe("workflow.snapshot.missing-status");
-
-    const register = await validateStatusWrite(fixture.registerPath, { doc: validRegister, log });
-    expect(register?.hardBlocked).toBe(true);
-    expect(register?.violations[0]!.code).toBe("store.authority-unavailable");
-    expect(register?.violations[0]!.message).toContain("collaboration.not-initialized");
-  })
-
-  test("collaboration-only: the register is retired without an execution store", async () => {
-    const fixture = makeHarnessProject();
-    await ensureCollaborationAuthority({ harnessDir: fixture.harness });
-    expect(await probeCollaborationAuthority({ harnessDir: fixture.harness })).toMatchObject({ kind: "active" });
-    const result = await validateStatusWrite(fixture.registerPath, { doc: validRegister });
-    expect(result?.hardBlocked).toBe(true);
-    expect(result?.violations[0]!.code).toBe("project.register.retired");
   })
 
   test("a symlink alias that resolves into the harness is the authority itself (S-G4b-03)", async () => {
     const fixture = makeHarnessProject(); // no compass — soft by default
     await seedActiveStore(fixture.harness);
-    writeFileSync(fixture.registerPath, JSON.stringify(validRegister));
     const aliases = join(fixture.project, "aliases");
     mkdirSync(aliases, { recursive: true });
     const storeAlias = join(aliases, "cache.db");
     symlinkSync(fixture.storeDb, storeAlias);
-    const registerAlias = join(aliases, "carry-over.json");
-    symlinkSync(fixture.registerPath, registerAlias);
 
-    // Both aliases land on authority files: refused unconditionally, as the
-    // files themselves are (document-valid register bytes prove the route).
+    // An alias landing on the authority file is refused unconditionally, as
+    // the file itself is. see docs/specs/architecture/store-authority.md
     const store = await validateStatusWrite(storeAlias, { doc: "not a database" });
     expect(store?.hardBlocked).toBe(true);
     expect(store?.violations[0]!.code).toBe("store.direct-write-refused");
-
-    const register = await validateStatusWrite(registerAlias, { doc: validRegister });
-    expect(register?.hardBlocked).toBe(true);
-    expect(register?.violations[0]!.code).toBe("project.register.retired");
 
     // Non-authority behaviour is unchanged: an unrelated alias stays ungated,
     // and the canonical status.json keeps its document validator.
@@ -292,26 +177,6 @@ describe("opencode authority boundary — store/retired-register direct writes (
     const store = await validateStatusWrite(join(outside, "link", "store.db"), { doc: "not a database" });
     expect(store?.hardBlocked).toBe(true);
     expect(store?.violations[0]!.code).toBe("store.direct-write-refused");
-
-    // A case-variant register name under the symlinked parent takes the same
-    // landed route (the folded shape walk runs on the canonicalized path); an
-    // ACTIVE store makes the landed route retire the register.
-    await seedActiveStore(fixture.harness);
-    const register = await validateStatusWrite(join(outside, "link", "projects", "_default", "RESIDUALS.json"), {
-      doc: validRegister,
-    });
-    expect(register?.hardBlocked).toBe(true);
-    expect(register?.violations[0]!.code).toBe("project.register.retired");
-
-    // The shape the textual probes CANNOT see: the link points INTO the
-    // harness at a non-root directory, so no harness marker is stat-reachable
-    // on the textual path — only the canonicalized landed path classifies.
-    // The linked project dir holds no register file, so the target is absent.
-    mkdirSync(join(fixture.harness, "projects", "other"), { recursive: true });
-    symlinkSync(join(fixture.harness, "projects", "other"), join(outside, "into-link"));
-    const into = await validateStatusWrite(join(outside, "into-link", "residuals.json"), { doc: validRegister });
-    expect(into?.hardBlocked).toBe(true);
-    expect(into?.violations[0]!.code).toBe("project.register.retired");
 
     // A plain fresh file with NO symlinked ancestor stays ungated — the walk
     // only canonicalizes when an ancestor actually exists.
@@ -353,25 +218,4 @@ describe("opencode authority boundary — store/retired-register direct writes (
     expect(errors.some((line) => line.includes("hard-gate blocked (hardBlocked=true)"))).toBe(true);
   });
 
-  test("plugin wiring: an edit touching a retired register is refused too (not only writes)", async () => {
-    const fixture = makeHarnessProject();
-    await seedActiveStore(fixture.harness);
-    writeFileSync(fixture.registerPath, JSON.stringify(validRegister));
-    const plugin = await MorningStarHarnessPlugin();
-    const beforeWrite = plugin["tool.execute.before"];
-    const errors: string[] = [];
-    const original = console.error;
-    console.error = (message?: unknown) => {
-      errors.push(String(message));
-    };
-    try {
-      await beforeWrite!(
-        { tool: "edit", sessionID: "s1", callID: "c1" },
-        { args: { filePath: fixture.registerPath, oldString: "{}", newString: '{"plan-a":[{"id":"R1"}]}' } },
-      );
-    } finally {
-      console.error = original;
-    }
-    expect(errors.some((line) => line.includes("project.register.retired"))).toBe(true);
-  });
 });

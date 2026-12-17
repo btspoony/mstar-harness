@@ -1,9 +1,9 @@
 /**
- * `Issues` — the list (IA §8.2).
+ * `Issues` — the list (IA §8.2). see packages/ui/design-system/prototype.html
  *
- * Facts: id, title, severity, disposition, kind, project, milestone, last
- * activity; the existing filters (disposition, project, kind, severity, query,
- * paging). **No counters in a footer** — the totals that matter are the pager's
+ * Facts: id, title, severity, disposition, kind, milestone, last activity;
+ * the existing filters (disposition, kind, severity, query, paging). **No
+ * counters in a footer** — the totals that matter are the pager's
  * range and the filtered result line, both of which say what they count.
  *
  * The four absence states are the list's own state machine, and the two empty
@@ -51,13 +51,11 @@ export type IssuesCopy = {
     severity: string;
     disposition: string;
     kind: string;
-    project: string;
     milestone: string;
     lastActivity: string;
   };
   filters: {
     disposition: string;
-    project: string;
     kind: string;
     severity: string;
     search: string;
@@ -68,12 +66,10 @@ export type IssuesCopy = {
   /** The filter panel's head (`Filters`). */
   filtersHeading: string;
   /**
-   * The result line in the screen head: `<disposition> across 4 projects`, or the
-   * disposition alone when the page does not hold the whole set (see
-   * `projectCount`). The disposition is the SELECTED one, so `resolved` is not
-   * described as `open`.
+   * The result line in the screen head (see packages/ui/design-system/prototype.html): the SELECTED disposition, so `resolved`
+   * is not described as `open`.
    */
-  scope: (disposition: string, projects: number | null) => string;
+  scope: (disposition: string) => string;
   /** The read's own ordering, stated so a reader knows what "first" means. */
   order: string;
   /** The result line: `26 issues`. */
@@ -92,7 +88,7 @@ export type IssuesProps = {
   query: IssueQuery;
   copy: IssuesCopy;
   /** The value vocabularies the filter offers, in display order. */
-  options: { disposition: readonly string[]; project: readonly string[]; kind: readonly string[]; severity: readonly string[] };
+  options: { disposition: readonly string[]; kind: readonly string[]; severity: readonly string[] };
   /** Report a whole query change; the caller owns the address bar. */
   onQueryChange: (query: IssueQuery) => void;
   /** Open one issue; the caller owns routing. */
@@ -126,15 +122,14 @@ export type IssuesTrendCopy = {
 
 /** The filter fields, in the order the bar shows them. */
 function filterFields(copy: IssuesCopy, options: IssuesProps["options"], filters: IssueFilters) {
-  const build = (key: "disposition" | "project" | "kind" | "severity", values: readonly string[]) => ({
+  const build = (key: "disposition" | "kind" | "severity", values: readonly string[]) => ({
     key,
     label: copy.filters[key],
     value: filters[key],
     options: [{ value: "", label: copy.anyOption }, ...values.map((value) => ({ value, label: value }))],
   });
-  // The prototype's order on the row: Project | Disposition | Kind | Severity.
+  // The prototype's order on the row: Disposition | Kind | Severity. see packages/ui/design-system/prototype.html
   return [
-    build("project", options.project),
     build("disposition", options.disposition),
     build("kind", options.kind),
     build("severity", options.severity),
@@ -149,17 +144,14 @@ export function Issues(props: IssuesProps) {
     text: `${copy.filters[entry.field === "q" ? "search" : entry.field]}: ${entry.value}`,
   }));
 
-  // The prototype's sequence (`prototype.html:1199-1207`): ID, Title, Project, Kind,
-  // Severity, Disposition, Last activity. The milestone is a product-only fact and
-  // follows the project it belongs to; it is wide-only, so the 720px pane renders the
-  // prototype's seven columns in the prototype's order.
+  // The prototype's sequence (`packages/ui/design-system/prototype.html:1199-1207`), without the retired
+  // project tier: ID, Title, Kind, Severity, Disposition, Last activity.
   const columns: DataTableColumn<IssueRow>[] = [
         // The prototype sets the id cell with `.t-id` (mono, 12px, secondary tone, tight
     // tracking). `mono t-12` renders the same size in the primary tone — close enough to
     // look right and wrong by one colour role.
     { key: "id", header: copy.columns.id, width: "86px", cellClass: "t-id", render: (row) => <span>{row.id}</span> },
     { key: "title", header: copy.columns.title, cellClass: "t-title t-strong", render: (row) => <TruncatedText text={row.title} /> },
-    { key: "project", header: copy.columns.project, width: "128px", secondary: true, cellClass: "muted", render: (row) => <span>{row.projectId}</span> },
     { key: "kind", header: copy.columns.kind, width: "112px", secondary: true, cellClass: "secondary", render: (row) => <span>{row.kind}</span> },
     {
       key: "severity",
@@ -189,7 +181,7 @@ export function Issues(props: IssuesProps) {
 
   /** The second line of a collapsed row: the facts the hidden columns carried. */
   const meta = (row: IssueRow) =>
-    [row.projectId, row.kind, row.severity, row.disposition, row.milestoneId, row.lastActivity]
+    [row.kind, row.severity, row.disposition, row.milestoneId, row.lastActivity]
       .filter((part): part is string => part !== null && part !== "")
       .join(" · ");
 
@@ -208,7 +200,7 @@ export function Issues(props: IssuesProps) {
           <span className={"t-num"} data-ms-count={model.total}>
             {model.total}
           </span>
-          <span data-ms-scope="">{copy.scope(filters.disposition, model.projectCount)}</span>
+          <span data-ms-scope="">{copy.scope(filters.disposition)}</span>
           <span aria-hidden="true">·</span>
           <span data-ms-order="">
             {copy.order}

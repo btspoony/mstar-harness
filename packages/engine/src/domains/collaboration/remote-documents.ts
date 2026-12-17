@@ -45,7 +45,6 @@ const scopeOutcome = z.union([
 ]);
 
 const scopeCheck = z.object({
-  projectId: z.string(),
   scope: providerScope,
   journalIssueId: providerId,
   checkedAt: rfc3339,
@@ -211,22 +210,14 @@ const milestoneDocument = z.object({
 }).strict();
 
 
-const projectIdentityDocument = z.object({
-  title: z.string(),
-  description: z.string().nullable(),
-  lifecycle: z.enum(["active", "archived", "superseded"]),
-}).strict();
 
 const projectDocument = z.object({
-  projectId: z.string(),
   milestones: z.array(milestoneDocument),
 }).strict();
 
-const snapshotProjectDocument = projectDocument
-  .extend({ identity: projectIdentityDocument })
-  .strict();
+const snapshotProjectDocument = projectDocument;
 
-/** One whole-project observation snapshot: the shape every stored observation must still satisfy. */
+/** One repository observation snapshot: the shape every stored observation must still satisfy. */
 export const remoteSnapshotSchema = z
   .object({
     asOf: rfc3339,
@@ -248,11 +239,10 @@ const frozenEvent = z
   .object({
     version: z.literal(1),
     repoKey: z.string(),
-    projectId: z.string(),
     operationId: providerId,
     parents: z.array(sha256Digest).describe("sorted unique content digests of the heads this event replaces"),
     change: z.union([
-      z.object({ kind: z.literal("project-replace"), project: projectDocument }).strict(),
+      z.object({ kind: z.literal("repository-replace"), project: projectDocument }).strict(),
       z
         .object({
           kind: z.enum(["issue-create", "issue-adopt", "issue-replace"]),
@@ -272,7 +262,8 @@ export const remoteBindDocumentSchema = z
     generation: z.number().int().positive(),
     checks: z.array(scopeCheck),
   })
-  .strict();
+  .strict()
+  .refine((batch) => batch.checks.length === 1, "exactly one check is required");
 
 /** `remote observe --input`: one verification plus at most one whole-project snapshot. */
 export const remoteObserveDocumentSchema = z
@@ -348,7 +339,6 @@ const receiptEnvelopeFields = {
   version: z.literal(1),
   selectorCommit: gitObjectId,
   generation: z.number().int().positive(),
-  projectId: z.string(),
   operationId: providerId,
   attemptId: providerId,
   requestHash: sha256Digest,
@@ -388,7 +378,6 @@ export const remoteMigrationManifestSchema = z
   .object({
     version: z.literal(1),
     migrationId: providerId,
-    projectId: z.string(),
     source: z
       .object({
         repoKey: z.string(),
@@ -430,7 +419,6 @@ export const remoteForkObservationDocumentSchema = z
     version: z.literal(1),
     selectorCommit: gitObjectId,
     generation: z.number().int().positive(),
-    projectId: z.string(),
     conflictOperationId: providerId,
     asOf: rfc3339,
     coverage: z.literal("complete"),

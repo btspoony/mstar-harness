@@ -1,5 +1,5 @@
 /**
- * Issues list + detail transforms.
+ * Issues list + detail transforms. see packages/ui/design-system/prototype.html
  *
  * The address-bar pair (`parseIssueQuery` / `issueQuery`) and the default filters
  * are preserved **behaviour for behaviour** from the dashboard that worked: an
@@ -8,11 +8,11 @@
  * emitted in a fixed field order so a URL is stable.
  *
  * IA §8.2 fixes the fact sets: a row carries id, title, severity, disposition,
- * kind, project, milestone and last activity; the detail page carries one fact
- * block plus the two long-text fields. Occurrences, disposition history,
- * provenance, relations, external links and revision metadata are **not**
- * produced here — the DTO still carries them (carried-but-never-drawn) and a
- * screen must not resurrect them.
+ * kind, milestone and last activity; the detail page carries one fact block
+ * plus the two long-text fields. Occurrences, disposition history, provenance,
+ * relations, external links and revision metadata are **not** produced here —
+ * the DTO still carries them (carried-but-never-drawn) and a screen must not
+ * resurrect them.
  */
 import type { IssueDetail, IssuePage } from "@mstar-harness/engine/kernel";
 
@@ -34,7 +34,6 @@ export const PAGE_SIZE = 50;
 
 /** The filters the list carries. Empty string means "any". */
 export type IssueFilters = {
-  project: string;
   disposition: string;
   kind: string;
   severity: string;
@@ -45,11 +44,11 @@ export type IssueFilters = {
 export type IssueQuery = { filters: IssueFilters; offset: number };
 
 /**
- * List defaults: open-only, all projects. The dashboard's `D17` ordering (open
- * across all projects) is what makes the landing list answer "what is wrong".
+ * List defaults: open-only across the repository. The dashboard's `D17`
+ * ordering (open across the repository) is what makes the landing list answer
+ * "what is wrong".
  */
 export const DEFAULT_ISSUE_FILTERS: Readonly<IssueFilters> = Object.freeze({
-  project: "",
   disposition: "open",
   kind: "",
   severity: "",
@@ -76,8 +75,6 @@ const ACCEPTED: Record<"disposition" | "kind" | "severity", readonly string[]> =
 export function parseIssueQuery(search: string): IssueQuery {
   const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   const filters: IssueFilters = { ...DEFAULT_ISSUE_FILTERS };
-  const project = params.get("project");
-  if (project !== null) filters.project = project;
   for (const field of ["disposition", "kind", "severity"] as const) {
     const value = params.get(field);
     // An empty value is the "Any" option: it clears the filter rather than being an
@@ -97,7 +94,6 @@ export function parseIssueQuery(search: string): IssueQuery {
 export function issueQuery(query: IssueQuery): string {
   const params = new URLSearchParams();
   params.set("disposition", query.filters.disposition);
-  if (query.filters.project !== "") params.set("project", query.filters.project);
   if (query.filters.kind !== "") params.set("kind", query.filters.kind);
   if (query.filters.severity !== "") params.set("severity", query.filters.severity);
   if (query.filters.q !== "") params.set("q", query.filters.q);
@@ -109,7 +105,6 @@ export function issueQuery(query: IssueQuery): string {
 /** Whether the default filters are still applied (drives the "clear" affordance). */
 export function isDefaultIssueFilters(filters: IssueFilters): boolean {
   return (
-    filters.project === DEFAULT_ISSUE_FILTERS.project &&
     filters.disposition === DEFAULT_ISSUE_FILTERS.disposition &&
     filters.kind === DEFAULT_ISSUE_FILTERS.kind &&
     filters.severity === DEFAULT_ISSUE_FILTERS.severity &&
@@ -120,7 +115,7 @@ export function isDefaultIssueFilters(filters: IssueFilters): boolean {
 /** The filters that are actually narrowing the list, as filter chips. */
 export function activeIssueFilters(filters: IssueFilters): Array<{ field: keyof IssueFilters; value: string }> {
   const active: Array<{ field: keyof IssueFilters; value: string }> = [];
-  for (const field of ["project", "kind", "severity", "q"] as const) {
+  for (const field of ["kind", "severity", "q"] as const) {
     if (filters[field] !== "") active.push({ field, value: filters[field] });
   }
   // The default disposition is "open", so it is not a narrowing chip; any other
@@ -140,7 +135,6 @@ export function clearIssueFilter(filters: IssueFilters, field: keyof IssueFilter
 export type IssueRow = {
   id: string;
   title: string;
-  projectId: string;
   kind: string;
   severity: string;
   severityTone: Tone;
@@ -158,7 +152,6 @@ export function issueRow(issue: IssuePage["items"][number]): IssueRow {
   return {
     id: issue.id,
     title: issue.title,
-    projectId: issue.projectId,
     kind: issue.kind,
     severity: issue.severity,
     severityTone: severityTone(issue.severity),
@@ -174,12 +167,6 @@ export function issueRow(issue: IssuePage["items"][number]): IssueRow {
 export type IssueListModel = {
   rows: Resolved<readonly IssueRow[]>;
   total: number;
-  /**
-   * How many projects this result set spans, or `null` when the page holds only
-   * part of it: a partial page cannot count the projects it never saw, and a
-   * guessed span would be the kind of invented figure the read rules forbid.
-   */
-  projectCount: number | null;
   offset: number;
   pageSize: number;
   /** 1-based page number, for the pager. */
@@ -207,17 +194,9 @@ export function issueListModel(
     rows.kind === "populated" ? { kind: "populated", value: rows.value.map(issueRow) } : rows;
   const total = read.data.total;
   const offset = query.offset;
-  const complete = read.data.items.length === total;
   return {
     rows: mapped,
     total,
-    projectCount:
-      // A project filter pins the result set to that one project. Otherwise the read states
-      // the span itself: deriving it from the page's own rows understated it whenever the
-      // list was paged, and the head fell back to `134 open` with no `across N projects`.
-      query.filters.project !== ""
-        ? 1
-        : (read.data.projectCount ?? (complete ? new Set(read.data.items.map((item) => item.projectId)).size : null)),
     offset,
     pageSize: PAGE_SIZE,
     page: Math.floor(offset / PAGE_SIZE) + 1,
@@ -227,7 +206,7 @@ export function issueListModel(
 }
 
 /**
- * One issue's fact block. IA §8.2: id, title, project, milestone, kind, severity,
+ * One issue's fact block. IA §8.2: id, title, milestone, kind, severity,
  * disposition, owner, the occurrence **count**, registered date, closed date —
  * then the two long-text fields, and the closure note only when closed.
  *
@@ -239,7 +218,6 @@ export function issueListModel(
 export type IssueDetailModel = {
   id: string;
   title: string;
-  projectId: string;
   milestoneId: string | null;
   kind: string;
   severity: string;
@@ -314,7 +292,6 @@ export function issueDetailModel(detail: IssueDetail): IssueDetailModel {
   return {
     id: detail.id,
     title: detail.title,
-    projectId: detail.projectId,
     milestoneId: detail.milestoneId,
     kind: detail.kind,
     severity: detail.severity,

@@ -12,14 +12,13 @@ import type { MilestoneRead } from "@mstar-harness/engine/kernel";
 import type {
   IterationDTO,
   IterationListDTO,
-  ProjectListDTO,
   WorkflowDTO,
   WorkflowListDTO,
 } from "@mstar-harness/engine/application";
 
 import { branchAnchors, workflowDetailModel, workflowListModel, workflowRow } from "./workflows.ts";
 import { iterationDetailModel, iterationListModel, iterationRow } from "./iterations.ts";
-import { milestonesArm, projectIdentity, projectListModel, projectRow } from "./projects.ts";
+import { milestonesArm } from "./milestones.ts";
 
 const projection = (generation: number | null) => ({
   generation,
@@ -226,72 +225,17 @@ describe("iterations", () => {
   });
 });
 
-describe("projects", () => {
-  const listItem = (id: string, openIssues: number, description: string | null): ProjectListDTO["items"][number] => ({
-    projectId: id,
-    project: { id, title: id, lifecycle: "active", description },
-    openIssues,
-  });
-
-  test("a list row carries id, title, description, lifecycle and the open count", () => {
-    const row = projectRow(listItem("engine", 14, "Store, projection and gates"));
-    expect(row).toEqual({
-      projectId: "engine",
-      title: "engine",
-      description: "Store, projection and gates",
-      lifecycle: "active",
-      lifecycleTone: "neutral",
-      openIssues: 14,
-      openIssuesText: "14 open issues",
-    });
-  });
-
-  test("the count is singular-aware", () => {
-    expect(projectRow(listItem("_default", 1, null)).openIssuesText).toBe("1 open issue");
-  });
-
-  test("an issue-only project has a count but no claimed project lifecycle", () => {
-    const row = projectRow({ projectId: "default", project: null, openIssues: 2 });
-    expect(row.projectId).toBe("default");
-    expect(row.title).toBe("default");
-    expect(row.openIssues).toBe(2);
-    expect(row.lifecycle).toBe("");
-    expect(row.lifecycleTone).toBe("neutral");
-  });
-
-  test("the identity block carries exactly the list row's facts", () => {
-    const identity = projectIdentity(projectRow(listItem("engine", 14, null)));
-    expect(identity).toEqual({
-      projectId: "engine",
-      title: "engine",
-      description: null,
-      lifecycle: "active",
-      lifecycleTone: "neutral",
-    });
-    // see packages/ui/src/view-model/lists.test.ts - // The source hash and the churn metadata stay out — the screen has no place for them.
-    expect(Object.keys(identity)).not.toContain("sourceHash");
-    expect(Object.keys(identity)).not.toContain("revision");
-  });
-
-  test("the list resolves empty vs unavailable distinctly", () => {
-    const data = { items: [], total: 0 } as ProjectListDTO;
-    expect(projectListModel({ data, projection: projection(3) }).rows).toEqual({ kind: "empty" });
-    // Projects are store-backed: no published generation is not a failure.
-    expect(projectListModel({ data, projection: projection(null) }).rows).toEqual({ kind: "empty" });
-  });
-
+describe("milestones", () => {
   test("an empty milestone rollup is the empty arm, not an absence", () => {
-    const read: MilestoneRead = { projectId: "om", milestones: [], issues: [], unassignedIssues: 0 };
+    const read: MilestoneRead = { milestones: [], issues: [], unassignedIssues: 0 };
     expect(milestonesArm({ state: "read", data: read })).toEqual({ kind: "empty" });
   });
 
   test("a rollup carrying milestone work is populated", () => {
     const read: MilestoneRead = {
-      projectId: "engine",
       milestones: [
         {
           milestoneId: "m-1",
-          projectId: "engine",
           name: "First",
           effortSessions: null,
           status: "planned",

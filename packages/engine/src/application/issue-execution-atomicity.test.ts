@@ -241,7 +241,6 @@ async function executionPlanFixture(
 
 function baseInput(overrides: Partial<CaptureInput> = {}): CaptureInput {
   return {
-    projectId: "_default",
     title: "residual finding",
     kind: "bug",
     severity: "high",
@@ -424,8 +423,8 @@ describe("execution-issue-atomicity: the composers of one collaboration effect",
   });
   test("indexed validation retains field causes, accepted values, safe facts, and refuses before store mutation", async () => {
     const context = await activeStore("invalid-residual-facts");
-    const derived = deriveResidualEntries([baseInput({ projectId: "caller-project", occurrenceKey: "event-17" })], "plan-project");
-    expect(derived[0]).toMatchObject({ projectId: "plan-project", occurrenceKey: "event-17" });
+    const derived = deriveResidualEntries([baseInput({ occurrenceKey: "event-17" })]);
+    expect(derived[0]).toMatchObject({ occurrenceKey: "event-17" });
     const before = await issueFacts(context);
     const secret = `sk_live_${"b".repeat(24)}`;
     let failure: unknown;
@@ -436,7 +435,6 @@ describe("execution-issue-atomicity: the composers of one collaboration effect",
           baseInput({ occurrenceKey: "event-bad-both", kind: secret as never, severity: { token: secret } as never }),
           baseInput({ occurrenceKey: "event-mixed-cause", title: "", kind: secret as never }),
         ],
-        "_default",
       );
     } catch (error) {
       failure = error;
@@ -468,7 +466,6 @@ describe("execution-issue-atomicity: the composers of one collaboration effect",
         baseInput({ occurrenceKey: "event-corrected-kind", kind: "improvement" }),
         baseInput({ occurrenceKey: "event-corrected-both", kind: "request", severity: "low" }),
       ],
-      "_default",
     );
     expect(corrected.map(({ kind, severity }) => [kind, severity])).toEqual([
       ["improvement", "high"],
@@ -481,7 +478,6 @@ describe("execution-issue-atomicity: the composers of one collaboration effect",
     try {
       deriveResidualEntries(
         [baseInput({ occurrenceKey: "event-18" }), , baseInput({ occurrenceKey: "event-20" })],
-        "plan-project",
       );
     } catch (error) {
       mixedFailure = error;
@@ -493,7 +489,7 @@ describe("execution-issue-atomicity: the composers of one collaboration effect",
 
     let allHolesFailure: unknown;
     try {
-      deriveResidualEntries([, ,], "plan-project");
+      deriveResidualEntries([, ,]);
     } catch (error) {
       allHolesFailure = error;
     }

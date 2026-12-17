@@ -1,6 +1,6 @@
 # Migration-source shapes
 
-Every mention below describes a historical file shape, never a command to run: no execution route, importer or live writer exists for these files, and the removed execution upgrade/import is not coming back. **ACTIVE execution belongs to the active-only `{HARNESS_DIR}/store.db`; open findings are collaboration issues.** Project-register import uses the separate reviewed `mstar store migrate` flow. This reference is the migration map a reviewer reads to understand the retired shapes.
+Every mention below describes a historical file shape, never a command to run: no execution route, importer or live writer exists for these files, and the removed execution upgrade/import is not coming back. **ACTIVE execution belongs to the active-only `{HARNESS_DIR}/store.db`; open findings are repository-scoped collaboration issues.** Legacy file-era residual registers are not auto-discovered or read by the 6.0 release candidate rc.2; a repository still holding them runs `mstar store migrate` on the 5.0 release line or the 6.0 release candidate rc.1 before upgrading to the 6.0 release candidate rc.2. This reference is the migration map a reviewer reads to understand the retired shapes.
 
 ## v1 root `status.json`
 
@@ -80,7 +80,7 @@ The v2 file transport itself is retired: these facts now live in `{HARNESS_DIR}/
 | root `metadata.iteration_base_branch` / `target_branch` / `spec_integration_branch` / `merge_target` | snapshot top-level `branch.{base,integration,target}` |
 | root `metadata.plan_parallelism` / `worktree_mode` / `push_policy` | snapshot `execution_policy` |
 | root `metadata.notes` / legacy row `notes` | `{WORKFLOW_DIR}/<id>/notes.jsonl` (runtime ledger; row `notes` kept verbatim as legacy copy) |
-| root `residual_findings` | `{PROJECT_DIR}/<id>/residuals.json` → `entries[<plan-id>]` (array semantics preserved) |
+| root `residual_findings` | `projects/<id>/residuals.json` → `entries[<plan-id>]` (array semantics preserved) |
 | `archived/residuals/<plan-id>.json` | register **close in place** (lifecycle/closed_at/closure_note on the entry) |
 | `metadata.tech_debt_summary` | derived `mstar status tech-debt <project-dir>` rollup (v1 stored drift path dead) |
 | root `version: 1` | root `version: 2` + `workflows[]` (active-only registry; terminal rows removed after snapshot write) |
@@ -152,11 +152,11 @@ Migration history only: entries are keyed by plan id and each value is an **arra
 
 - `entries[<plan-id>]` preserves v1 `residual_findings[plan-id]` multi-finding semantics verbatim: a plan may hold two or more open residuals.
 - Each entry is the v1 residual entry verbatim plus provenance: required non-empty `source_plan` equals its entries key; required `registered_at` is `YYYY-MM-DD`; optional non-empty `lifecycle_id` identifies the owning workflow when an iteration owns the plan. Mismatched provenance is a violation.
-- Project-less flows use `_default` (`projects/_default/`). Optional `detail_doc` is repo-relative under `{PLAN_DIR}/residuals/<plan-id>/`, matching `id` (for example `R1`); omit it when the prose layer is unused.
+- Historical file-era project-less flows used the `_default` project directory. Optional `detail_doc` is repo-relative under `{PLAN_DIR}/residuals/<plan-id>/`, matching `id` (for example `R1`); omit it when the prose layer is unused.
 
 ### Document validation and severity history
 
-`validateResidual(entry)` validates each entry and `validateProjectRegister(doc)` validates the register. The v2 root and migration-source snapshot use `validateStatus` / `validateWorkflowSnapshot` in engine validation, not a file-path argument to `mstar status validate` (which reads ACTIVE authority only).
+`validateResidual(entry)` validates each entry; historical register documents have no live reader or register-level validator in the 6.0 release candidate rc.2. The v2 root and migration-source snapshot use `validateStatus` / `validateWorkflowSnapshot` in engine validation, not a file-path argument to `mstar status validate` (which reads ACTIVE authority only).
 
 The nine required entry fields mirror `RESIDUAL_REQUIRED_FIELDS`: `id`, `title`, `severity`, `source`, `scope`, `decision`, `owner`, `target`, `tracking`. Non-object entries, missing required fields, or values outside the severity/decision enums are rejected (`ok:false` + violation; `status.residual.invalid-severity` / `status.residual.invalid-decision`), never silently passed through, downgraded or written then patched. A lifecycle value such as `resolved` in `decision` invalidates the whole register. dsh-derived finding keys were mapped before validation; they never entered the schema.
 
@@ -182,4 +182,4 @@ Historical readers accepted `id` or `plan_id` in v1 rows and entries. Historical
 
 ## Retired register-walking tech-debt rollup
 
-The removed `techDebtRollup` walked `{PROJECT_DIR}/<id>/residuals.json` and produced register-era `by_target` / `by_plan` aggregates. It is no longer exported, and the v1 stored-summary drift check (`metadata.tech_debt_summary`) is a dead path. Current `mstar status tech-debt` reads open issues through `readIssueRollup` (`total_open` / `by_severity` / `by_project`), without writing anything; migrated registers are mapping history only.
+The removed `techDebtRollup` walked `projects/<id>/residuals.json` and produced register-era `by_target` / `by_plan` aggregates. It is no longer exported, and the v1 stored-summary drift check (`metadata.tech_debt_summary`) is a dead path. Current `mstar status tech-debt` reads repository open issues through `readIssueRollup` (`total_open` / `by_severity`), without writing anything; migrated registers are mapping history only.

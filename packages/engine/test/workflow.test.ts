@@ -444,12 +444,11 @@ describe("validateWorkflowSnapshot — terminal invariants (integration mutex re
 
 
 describe("validateWorkflowSnapshot — registration-declared fields (contract §1)", () => {
-  test("valid delivery_kind / project / completion_policy pass on any snapshot type", () => {
+  test("valid delivery_kind / completion_policy pass on any snapshot type", () => {
     for (const type of ["plan", "iteration"] as const) {
       const snapshot = validSnapshot({
         type,
         delivery_kind: "development",
-        project: "engine",
         completion_policy: "acceptance report at plans/x/report.md",
       });
       expect(validateWorkflowSnapshot(snapshot).ok).toBe(true);
@@ -462,8 +461,7 @@ describe("validateWorkflowSnapshot — registration-declared fields (contract §
     expectViolations(validateWorkflowSnapshot(validSnapshot({ delivery_kind: 7 })), "workflow.snapshot.invalid-delivery-kind");
   });
 
-  test("empty project / completion_policy are refused", () => {
-    expectViolations(validateWorkflowSnapshot(validSnapshot({ project: "" })), "workflow.snapshot.invalid-project");
+  test("empty completion_policy is refused", () => {
     expectViolations(validateWorkflowSnapshot(validSnapshot({ completion_policy: "" })), "workflow.snapshot.invalid-completion-policy");
   });
 });

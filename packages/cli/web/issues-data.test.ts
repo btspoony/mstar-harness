@@ -27,7 +27,6 @@ import {
   readAssignableIssues,
   readIssueDetail,
   readIssues,
-  scopedFilters,
 } from "./issues-data";
 import { ASSIGNABLE_ISSUE_LIMIT, DEFAULT_ISSUE_FILTERS, DISPOSITIONS, ISSUE_KINDS, SEVERITIES } from "@mstar-harness/ui";
 
@@ -42,7 +41,6 @@ const projection = {
 
 const summary = (over: Partial<IssuePage["items"][number]> = {}): IssuePage["items"][number] => ({
   id: "I-000870",
-  projectId: "engine",
   title: "The dashboard and the panel disagree about tone",
   kind: "bug",
   severity: "critical",
@@ -64,7 +62,6 @@ const listEnvelope = (items: IssuePage["items"], total = items.length, projectio
 
 const detail = (over: Partial<IssueDetail> = {}): IssueDetail => ({
   id: "I-000870",
-  projectId: "engine",
   title: "The dashboard and the panel disagree about tone",
   kind: "bug",
   severity: "critical",
@@ -116,7 +113,6 @@ const detail = (over: Partial<IssueDetail> = {}): IssueDetail => ({
   transitions: [],
   relations: [],
   provenance: [],
-  projectMoves: [],
   ...over,
 });
 
@@ -139,9 +135,7 @@ const renderList = (items: IssuePage["items"], total = items.length, projectionB
       model: outcome.model,
       query: applied,
       copy: issuesCopy(copyFor("en")),
-      // The project list is data the host supplies after its own read; the enums
-      // are the contract's.
-      options: { ...ISSUE_FILTER_OPTIONS, project: ["engine"] },
+      options: ISSUE_FILTER_OPTIONS,
       onQueryChange: () => {},
     }),
   );
@@ -237,11 +231,6 @@ describe("the list read", () => {
     expect(search).toContain("offset=100");
   });
 
-  test("a project page's scope is applied to the request, not to the URL twice", () => {
-    const scoped = scopedFilters({ ...DEFAULT_ISSUE_FILTERS, project: "" }, "engine");
-    expect(scoped.project).toBe("engine");
-    expect(scopedFilters(DEFAULT_ISSUE_FILTERS, null).project).toBe("");
-  });
 
   test("the filter vocabularies are the contract's", () => {
     expect(ISSUE_FILTER_OPTIONS.disposition).toContain("open");
@@ -262,9 +251,10 @@ describe("the detail read", () => {
 
   test("outcome 1 — identity, impact, acceptance and the occurrence COUNT", () => {
     const html = renderDetail(detail());
-    for (const expected of ["I-000870", "engine", "frontend-dev", "critical", "open"]) {
+    for (const expected of ["I-000870", "frontend-dev", "critical", "open"]) {
       expect(html).toContain(expected);
     }
+    expect(html).not.toContain("engine");
     expect(html).toContain('data-ms-impact=""');
     expect(html).toContain("Two hosts render the same status");
     expect(html).toContain('data-ms-acceptance=""');
@@ -348,7 +338,7 @@ describe("the detail read", () => {
 });
 
 describe("the assign picker's read", () => {
-  test("pages the whole OPEN set of the project, ignoring the address bar's filters", async () => {
+  test("pages the whole OPEN set of the repository, ignoring the address bar's filters", async () => {
     // see packages/cli/web/issues-data.test.ts - // The page is the address bar's: a severity filter and a second page. The picker
     // must not inherit either — it asks its own query and follows every page.
     const requested: string[] = [];
@@ -363,7 +353,7 @@ describe("the assign picker's read", () => {
           // see packages/cli/web/issues-data.test.ts - // The list's own page bounds ride the collaboration scope key; the pager
           // treats the two pages as one list when the logical scope matches.
           collaboration: {
-            scope: { kind: "query", key: `issues:open:engine:50:${offset}` },
+            scope: { kind: "query", key: `issues:open:50:${offset}` },
             completeness: "complete",
             asOf: "2026-11-21T00:00:00.000Z",
             authority: { repoKey: "github.com/acme/repo", mode: "local", storeId: "store-a", epoch: 1 },
@@ -375,16 +365,16 @@ describe("the assign picker's read", () => {
       );
     }) as unknown as typeof fetch;
 
-    const result = await readAssignableIssues(fetchImpl, "engine");
+    const result = await readAssignableIssues(fetchImpl);
     expect(result.status).toBe("ready");
     if (result.status !== "ready") return;
     expect(result.envelope.data.items).toHaveLength(51);
-    // see packages/cli/web/issues-data.test.ts - // Every request is the picker's own: disposition=open + the project, no
-    // severity/search/kind filter, and the two page offsets.
+    // see packages/cli/web/issues-data.test.ts - // Every request is the picker's own: disposition=open, no
+    // severity/search/kind/project filter, and the two page offsets.
     for (const search of requested) {
       const params = new URLSearchParams(search);
       expect(params.get("disposition")).toBe("open");
-      expect(params.get("project")).toBe("engine");
+      expect(params.get("project")).toBeNull();
       expect(params.get("severity")).toBeNull();
       expect(params.get("q")).toBeNull();
       expect(params.get("kind")).toBeNull();
@@ -398,7 +388,7 @@ describe("the assign picker's read", () => {
         status: 200,
         headers: { "content-type": "application/json" },
       })) as unknown as typeof fetch;
-    const result = await readAssignableIssues(gapped, "engine");
+    const result = await readAssignableIssues(gapped);
     expect(result.status).toBe("error");
   });
 });

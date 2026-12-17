@@ -159,7 +159,6 @@ function scaffoldWorkspaces(): {
 }
 
 const CAPTURE_INPUT = {
-  projectId: "_default",
   title: "Finding from the harness-root fixture",
   kind: "bug",
   severity: "high",
@@ -604,18 +603,19 @@ describe("MCP harness root", () => {
       // `<path>/.mstar` is scaffolded there, never under the launch directory.
       const envelope = await toolEnvelope(client, "mstar_harness", withAction("harness.init", { path: fixture.target }));
       expect(envelope).toMatchObject({ status: "ok", code: "harness.init.ok" });
-      const scaffolded = envelope.data as { harnessDir: string; projectDir: string; created: string[] };
+      const scaffolded = envelope.data as { harnessDir: string; notesDir: string; created: string[] };
       const targetHarness = path.join(fixture.target, ".mstar");
       expect(path.resolve(scaffolded.harnessDir)).toBe(path.resolve(targetHarness));
-      expect(path.resolve(scaffolded.projectDir)).toBe(path.resolve(targetHarness, "projects"));
-      expect(existsSync(path.join(targetHarness, "projects", "_default"))).toBe(true);
+      expect(path.resolve(scaffolded.notesDir)).toBe(path.resolve(targetHarness, "notes"));
+      expect(existsSync(path.join(targetHarness, "notes"))).toBe(true);
+      expect(existsSync(path.join(targetHarness, "projects"))).toBe(false);
       expect(scaffolded.created).toContain(".agents/AGENTS.md");
 
       // The launch workspace is untouched: no scaffold content lands in its
       // own `.mstar`, and its `.gitignore` keeps its bytes (a cwd-derived
       // scaffold would append the canonical snippet here).
       expect(readFileSync(fixture.launchGitignore)).toEqual(launchGitignoreBefore);
-      expect(existsSync(path.join(fixture.launchHarness, "projects"))).toBe(false);
+      expect(existsSync(path.join(fixture.launchHarness, "notes"))).toBe(false);
       expect(existsSync(path.join(fixture.launchHarness, "AGENTS.md"))).toBe(false);
     } finally {
       await client.close();
@@ -648,10 +648,11 @@ describe("MCP harness root", () => {
       expect(envelope).toMatchObject({ status: "ok", code: "harness.init.ok" });
       const scaffolded = envelope.data as { harnessDir: string };
       expect(path.resolve(scaffolded.harnessDir)).toBe(path.resolve(fixture.target, ".mstar"));
-      expect(existsSync(path.join(fixture.target, ".mstar", "projects", "_default"))).toBe(true);
+      expect(existsSync(path.join(fixture.target, ".mstar", "notes"))).toBe(true);
+      expect(existsSync(path.join(fixture.target, ".mstar", "projects"))).toBe(false);
       // why: The inherited value is ignored: the directory it named never appears.
       expect(existsSync(envHarness)).toBe(false);
-      expect(existsSync(path.join(fixture.launchHarness, "projects"))).toBe(false);
+      expect(existsSync(path.join(fixture.launchHarness, "notes"))).toBe(false);
     } finally {
       await client.close();
       await server.close();
@@ -955,10 +956,6 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "milestone.list": "root",
   "milestone.status": "root",
   "planboard.check": "root",
-  "project.bind": "root",
-  "project.register": "root",
-  "project.update": "root",
-  "project.show": "root",
   "issue-sync.pending": "root",
   "issue-sync.apply": "root",
   "issue-sync.ingest": "root",
@@ -974,6 +971,8 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "store.collaboration.activate": "none",
   "store.collaboration.restore": "none",
   "store.collaboration.adopt": "none",
+  "store.collaboration.bind": "none",
+  "store.collaboration.show": "none",
   "store.collaboration.migrate-export": "root",
   "store.collaboration.withdraw": "none",
   "store.collaboration.remote.status": "root",
@@ -1063,6 +1062,8 @@ const LAUNCH_CWD_DEFAULT: Readonly<Record<string, null | { readonly args: Record
   "store.collaboration.activate": null,
   "store.collaboration.restore": null,
   "store.collaboration.adopt": null,
+  "store.collaboration.bind": null,
+  "store.collaboration.show": null,
   "store.collaboration.withdraw": null,
   "sdd.checkpoint": null,
   "sdd.resume": null,

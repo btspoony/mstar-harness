@@ -42,7 +42,6 @@ const series: IssueFlowSeries = {
 const model: IssueListModel = {
   rows: { kind: "empty" },
   total: 0,
-  projectCount: 0,
   offset: 0,
   pageSize: 25,
   page: 1,
@@ -50,7 +49,7 @@ const model: IssueListModel = {
   hasPrevious: false,
 };
 
-const query = { filters: { project: "", disposition: "open", kind: "", severity: "", q: "" }, offset: 0 };
+const query = { filters: { disposition: "open", kind: "", severity: "", q: "" }, offset: 0 };
 
 function headerCells(locale: Locale): string[] {
   const copy = copyFor(locale);
@@ -62,7 +61,7 @@ function headerCells(locale: Locale): string[] {
         model,
         query,
         copy: issuesCopy(copy),
-        options: { disposition: ["open"], project: [], kind: [], severity: [] },
+        options: { disposition: ["open"], kind: [], severity: [] },
         onQueryChange: () => {},
         trend: series,
         trendCopy: issuesTrendCopy(copy),

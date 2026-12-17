@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { ISSUE_REF_PATTERN, type CompleteCollaborationObservation } from "../kernel/collaboration-store.js";
+import type { CompleteCollaborationObservation } from "../kernel/collaboration-store.js";
 import { resolveCollaborationLocation } from "../kernel/collaboration-identity.js";
 import {
   IssueError,
@@ -55,7 +55,6 @@ import {
   linkIssueScopedLocal,
   linkedSubject,
   listIssuesLocal,
-  moveIssueLocal,
   observedIssue,
   observedPlanTargets,
   occurrenceSubject,
@@ -111,14 +110,14 @@ function confirmedIssueReceipt(intent: RemoteIntent, occurrenceKey?: string): Is
   }
   const change = confirmed.event.change;
   const occurrence =
-    occurrenceKey === undefined || change.kind === "project-replace"
+    occurrenceKey === undefined || change.kind === "repository-replace"
       ? undefined
       : ((change.mstar.occurrences as ReadonlyArray<Record<string, unknown>>) ?? []).find(
           (row) => row.occurrenceKey === occurrenceKey,
         );
   return {
     issueId: confirmed.identity.issueId,
-    revision: change.kind === "project-replace" ? 0 : Number((change.mstar.fields as Record<string, unknown>).revision ?? 0),
+    revision: change.kind === "repository-replace" ? 0 : Number((change.mstar.fields as Record<string, unknown>).revision ?? 0),
     storeRevision: 0,
     created: change.kind === "issue-create",
     ...(occurrence !== undefined && typeof occurrence.eventId === "string" ? { occurrenceId: occurrence.eventId } : {}),
@@ -160,7 +159,6 @@ async function captureIssueRemote(
   const appendToIssue = (issueRef: string): Promise<IssueReceipt> => {
     const at = nowRfc3339();
     return queueRemoteIssueWrite(context, {
-      projectId: input.projectId,
       operationId: mutation.operationId,
       kind: "issue-replace",
       issueId: issueRef,
@@ -224,7 +222,6 @@ async function captureIssueRemote(
   };
   const createIssue = (): Promise<IssueReceipt> =>
     queueRemoteIssueWrite(context, {
-      projectId: input.projectId,
       operationId: mutation.operationId,
       kind: "issue-create",
       occurrenceKey: cols.occurrenceKey,
@@ -271,13 +268,13 @@ async function captureIssueRemote(
       return frozen.settled.kind === "issue-create" ? createIssue() : appendToIssue(frozen.settled.issueRef);
     }
     const change = frozen.event!.change;
-    return change.kind === "issue-create" || change.kind === "project-replace"
+    return change.kind === "issue-create" || change.kind === "repository-replace"
       ? createIssue()
       : appendToIssue(change.issueRef);
   } catch (error) {
     if (!(error instanceof StoreError && error.code === "remote.intent-not-found")) throw error;
   }
-  const issues = await readRemoteObservedIssues(context, input.projectId);
+  const issues = await readRemoteObservedIssues(context);
   for (const issue of issues) {
     const mstar = issue.mstar;
     if (mstar === null) continue;
@@ -380,14 +377,12 @@ export async function listIssues(
     throw new IssueError("issue.scope-refused", "limit must be 1..200 and offset must be nonnegative");
   }
   if (resolveCollaborationLocation(context).mode === "remote") {
-    const { openRemoteReadView, remoteCollaborationObservation, remoteIssuePage, requireRemoteProjects } = await import(
+    const { openRemoteReadView, remoteCollaborationObservation, remoteIssuePage } = await import(
       "../domains/collaboration/collaboration-remote-read.js"
     );
-    const view = await openRemoteReadView(context, filter.projectId === undefined ? undefined : [filter.projectId]);
-    const projects = filter.projectId === undefined ? view.projectIds : [filter.projectId];
-    requireRemoteProjects(view, projects);
+    const view = await openRemoteReadView(context);
     const collaboration = requiredObservation(
-      remoteCollaborationObservation(view, issuePageScope(filter, limit, offset), projects),
+      remoteCollaborationObservation(view, issuePageScope(filter, limit, offset)),
       "The remote observation for this issue page",
     );
     return { ...remoteIssuePage(view, filter), collaboration };
@@ -408,11 +403,11 @@ export async function getIssue(
       throw new IssueError(
         "issue.scope-refused",
         `Issue ${id} is an unmarked native provider issue, so it has no MStar detail. Read it by its exact provider id ` +
-          "with `mstar issue show --id <provider-issue-id> --project <local-project-id>`.",
+          "with `mstar issue show --id <provider-issue-id>`.",
       );
     }
     const collaboration = requiredObservation(
-      remoteCollaborationObservation(view, { kind: "query", key: `issue:${id}` }, view.projectIds),
+      remoteCollaborationObservation(view, { kind: "query", key: `issue:${id}` }),
       `The remote observation for issue ${id}`,
     );
     return { ...read.detail, collaboration };
@@ -421,24 +416,17 @@ export async function getIssue(
 }
 
 /** Show one issue by local id, portable `mstar:issue:<uuid>` ref, or remote provider id. */
-export async function showIssue(context: StoreContext, id: string, projectId?: string): Promise<IssueShow> {
+export async function showIssue(context: StoreContext, id: string): Promise<IssueShow> {
   const target = requireNonblank("id", id);
   if (resolveCollaborationLocation(context).mode !== "remote") {
-    return showIssueLocal(context, target, projectId);
+    return showIssueLocal(context, target);
   }
-  if (!ISSUE_REF_PATTERN.test(target) && projectId === undefined) {
-    throw new IssueError(
-      "issue.scope-refused",
-      `Issue ${JSON.stringify(target)} must be the stable mstar:issue:<uuid> reference, or an exact provider issue id with ` +
-        "`--project <local-project-id>`. A project is never guessed in remote mode.",
-    );
-  }
-  const { openRemoteReadView, remoteCollaborationObservation, remoteIssueRead } = await import("../domains/collaboration/collaboration-remote-read.js");
-  const nativeProject = ISSUE_REF_PATTERN.test(target) ? undefined : projectId;
-  const view = await openRemoteReadView(context, nativeProject === undefined ? undefined : [nativeProject]);
-  const read = remoteIssueRead(view, target, projectId);
-  const projects = nativeProject === undefined ? view.projectIds : [nativeProject];
-  const collaboration = remoteCollaborationObservation(view, { kind: "query", key: `issue:${target}` }, projects);
+  const { openRemoteReadView, remoteCollaborationObservation, remoteIssueRead } = await import(
+    "../domains/collaboration/collaboration-remote-read.js"
+  );
+  const view = await openRemoteReadView(context);
+  const read = remoteIssueRead(view, target);
+  const collaboration = remoteCollaborationObservation(view, { kind: "query", key: `issue:${target}` });
   return { ...read.detail, collaboration };
 }
 
@@ -503,7 +491,7 @@ export async function closeIssue(
         const fields = subject.fields as Record<string, unknown>;
         requireExpectedRevision(mutation, Number(fields.revision));
         if (fields.disposition !== "open") {
-          throw terminalTransitionRefusal(String(fields.disposition), disposition, { issueId, projectId: observed.projectId });
+          throw terminalTransitionRefusal(String(fields.disposition), disposition, { issueId });
         }
         const canonicalRef = resolveObservedCanonicalTarget(observed, issueId, disposition, evidence);
         if (disposition === "resolved") {
@@ -595,50 +583,46 @@ export async function reopenIssue(
   return reopenIssueLocal(context, issueId, payload, mutation);
 }
 
-/** Move an issue to another project or across collaboration authorities. */
+/** Move an issue across collaboration authorities. */
 export function moveIssue(
   context: StoreContext,
   issueId: string,
   input: IssueMove & { toAuthority: string },
   mutation: MutationContext & { expectedStoreRevision: number },
 ): Promise<MoveReceipt>;
-export function moveIssue(
-  context: StoreContext,
-  issueId: string,
-  input: IssueMove,
-  mutation: MutationContext & { expectedStoreRevision: number },
-): Promise<IssueReceipt>;
 export async function moveIssue(
   context: StoreContext,
   issueId: string,
-  input: IssueMove,
+  input: IssueMove & { toAuthority: string },
   mutation: MutationContext & { expectedStoreRevision: number },
-): Promise<IssueReceipt | MoveReceipt> {
+): Promise<MoveReceipt> {
   assertIssueWriteSeat(mutation.actor);
   parseIssuePayload("IssueMove", input);
-  if (input.toAuthority !== undefined) {
-    if (input.stage !== undefined) {
-      throw new IssueError(
-        "issue.scope-refused",
-        `--stage is not an operator input; a move runs to completion and resumes from whatever phase its ledger holds.`,
-      );
-    }
-    const { moveAcrossAuthorities } = await import("./cross-authority-move.js");
-    return moveAcrossAuthorities(context, {
-      operationId: mutation.operationId,
-      actor: mutation.actor,
-      sourceIssueId: issueId,
-      destinationAuthority: input.toAuthority.trim(),
-      destinationProject: input.projectId.trim(),
-      reason: input.reason.trim(),
-      expectedRevision: mutation.expectedRevision,
-      expectedStoreRevision: mutation.expectedStoreRevision,
-    });
+  if (input.toAuthority === undefined) {
+    throw new IssueError(
+      "issue.scope-refused",
+      "An issue move requires --to-authority; intra-repository project moves are removed. Nothing was changed.",
+    );
   }
-  return moveIssueLocal(context, issueId, input, mutation);
+  if (input.stage !== undefined) {
+    throw new IssueError(
+      "issue.scope-refused",
+      `--stage is not an operator input; a move runs to completion and resumes from whatever phase its ledger holds.`,
+    );
+  }
+  const { moveAcrossAuthorities } = await import("./cross-authority-move.js");
+  return moveAcrossAuthorities(context, {
+    operationId: mutation.operationId,
+    actor: mutation.actor,
+    sourceIssueId: issueId,
+    destinationAuthority: input.toAuthority.trim(),
+    reason: input.reason.trim(),
+    expectedRevision: mutation.expectedRevision,
+    expectedStoreRevision: mutation.expectedStoreRevision,
+  });
 }
 
-/** Assign or clear an issue's project milestone. */
+/** Assign or clear an issue's milestone. */
 export async function assignIssueMilestone(
   context: StoreContext,
   issueId: string,
@@ -647,7 +631,6 @@ export async function assignIssueMilestone(
 ): Promise<IssueReceipt> {
   assertIssueWriteSeat(mutation.actor);
   parseIssuePayload("MilestoneAssignment", input);
-  const projectId = input.projectId.trim();
   const reason = input.reason.trim();
   if (!mutation.operationId?.trim() || !Number.isSafeInteger(mutation.expectedStoreRevision) || mutation.expectedStoreRevision < 0) {
     throw new IssueError("issue.scope-refused", "operationId and expectedStoreRevision are required");
@@ -655,7 +638,6 @@ export async function assignIssueMilestone(
   if (resolveCollaborationLocation(context).mode === "remote") {
     const at = nowRfc3339();
     return queueRemoteIssueWrite(context, {
-      projectId,
       operationId: mutation.operationId,
       kind: "issue-replace",
       issueId,
@@ -663,13 +645,10 @@ export async function assignIssueMilestone(
         const subject = current!;
         const fields = subject.fields as Record<string, unknown>;
         requireExpectedRevision(mutation, Number(fields.revision));
-        if (observedIssue(observed, issueId) === undefined) {
-          throw new IssueError("milestone.project-mismatch", "Issue does not belong to the requested project");
-        }
         if (input.milestoneId !== null) {
           const milestone = observed.project.milestones.find((entry) => entry.milestoneId === input.milestoneId);
           if (milestone === undefined) {
-            throw new IssueError("milestone.not-found", `Milestone ${input.milestoneId} is not observed in project ${projectId}`);
+            throw new IssueError("milestone.not-found", `Milestone ${input.milestoneId} is not observed.`);
           }
           if (milestone.status === "delivered" || milestone.status === "dropped") {
             throw new IssueError("milestone.terminal", "Reopen the target milestone before assigning an issue to it");
@@ -694,9 +673,9 @@ export async function assignIssueMilestone(
         stale.details = {
           observationRevision,
           recovery:
-            `Read this project's current observation revision with \`mstar store collaboration remote status ` +
-            `--harness <abs> --project ${projectId}\`, pass that revision in --expect-store, and rerun the same write ` +
-            `under a fresh --operation; nothing was enqueued by this attempt.`,
+            `Read the repository's current observation revision with \`mstar store collaboration remote status ` +
+            `--harness <abs>\`, pass that revision in --expect-store, and rerun the same write under a fresh ` +
+            `--operation; nothing was enqueued by this attempt.`,
         };
         throw stale;
       },
@@ -704,7 +683,6 @@ export async function assignIssueMilestone(
         verb: "assignIssueMilestone",
         request: {
           issueId,
-          projectId,
           milestoneId: input.milestoneId,
           reason,
           actor: mutation.actor,
@@ -813,7 +791,7 @@ function milestoneWriteResult(
   };
 }
 
-function confirmedMilestoneReceipt(intent: RemoteIntent, projectId: string, milestoneId: string): MilestoneReceipt {
+function confirmedMilestoneReceipt(intent: RemoteIntent, milestoneId: string): MilestoneReceipt {
   if (intent.confirmed === null) {
     throw new MilestoneError(
       "milestone.operation-conflict",
@@ -830,7 +808,6 @@ function confirmedMilestoneReceipt(intent: RemoteIntent, projectId: string, mile
     );
   }
   return {
-    projectId,
     milestoneId,
     revision: result.revision,
     storeRevision: 0,
@@ -840,7 +817,6 @@ function confirmedMilestoneReceipt(intent: RemoteIntent, projectId: string, mile
 
 async function queueMilestoneWrite(
   context: StoreContext,
-  projectId: string,
   operationId: string,
   milestoneId: string,
   expectedStoreRevision: number,
@@ -852,7 +828,6 @@ async function queueMilestoneWrite(
   }
   const { prepareRemoteProjectWrite, pendingRemoteEffect } = await import("../domains/collaboration/collaboration-remote.js");
   const intent = await prepareRemoteProjectWrite(context, {
-    projectId,
     operationId,
     origin,
     next,
@@ -861,15 +836,15 @@ async function queueMilestoneWrite(
       if (observationRevision === expectedStoreRevision) return;
       failMilestone(
         "milestone.revision-conflict",
-        `Project ${projectId}'s observed base is revision ${String(observationRevision)}, not the ` +
+        `The repository's observed base is revision ${String(observationRevision)}, not the ` +
           `${String(expectedStoreRevision)} this write was planned against; another write or observation moved it. ` +
-          `Read this project's current observation revision with ` +
-          `\`mstar store collaboration remote status --harness <abs> --project ${projectId}\`, pass it as ` +
+          `Read the repository's current observation revision with ` +
+          `\`mstar store collaboration remote status --harness <abs>\`, pass it as ` +
           `--expect-store, then retry with a fresh --operation. Nothing was enqueued.`,
       );
     },
   });
-  if (intent.confirmed !== null) return confirmedMilestoneReceipt(intent, projectId, milestoneId);
+  if (intent.confirmed !== null) return confirmedMilestoneReceipt(intent, milestoneId);
   throw pendingRemoteEffect(intent);
 }
 
@@ -903,14 +878,12 @@ export async function addMilestone(
     const milestoneId = milestoneIdForOperation(mutation.operationId);
     return queueMilestoneWrite(
       context,
-      input.projectId,
       mutation.operationId,
       milestoneId,
       mutation.expectedStoreRevision,
       {
         verb: "milestone-add",
         request: {
-          projectId: input.projectId,
           name: input.name.trim(),
           effortSessions: input.effortSessions,
           ordinal: input.ordinal,
@@ -941,7 +914,6 @@ export async function addMilestone(
 /** Update a milestone in local/mirror or remote collaboration mode. */
 export async function updateMilestone(
   context: StoreContext,
-  projectId: string,
   milestoneId: string,
   patch: MilestonePatch,
   mutation: MilestoneMutation,
@@ -969,15 +941,14 @@ export async function updateMilestone(
     const at = new Date().toISOString();
     return queueMilestoneWrite(
       context,
-      projectId,
       mutation.operationId,
       milestoneId,
       mutation.expectedStoreRevision,
-      { verb: "milestone-update", request: { projectId, milestoneId, patch, expectedStoreRevision: mutation.expectedStoreRevision } },
+      { verb: "milestone-update", request: { milestoneId, patch, expectedStoreRevision: mutation.expectedStoreRevision } },
       (current, issues) => {
         const rows = observedMilestones(current);
         const row = rows.find((entry) => entry.milestoneId === milestoneId);
-        if (row === undefined) throw new MilestoneError("milestone.not-found", `Milestone ${milestoneId} is not observed in project ${projectId}.`);
+        if (row === undefined) throw new MilestoneError("milestone.not-found", `Milestone ${milestoneId} is not observed.`);
         const nextStatus = (patch.status ?? row.status) as ProjectMilestoneStatus;
         if (!Object.hasOwn(MILESTONE_TRANSITIONS, nextStatus)) failMilestone("milestone.invalid-input", "Milestone status is invalid.");
         if (!MILESTONE_TRANSITIONS[row.status as ProjectMilestoneStatus].includes(nextStatus)) {
@@ -1009,13 +980,12 @@ export async function updateMilestone(
       },
     );
   }
-  return updateMilestoneLocal(context, projectId, milestoneId, patch, mutation);
+  return updateMilestoneLocal(context, milestoneId, patch, mutation);
 }
 
 /** Remove an empty milestone (idempotent via the shared operation ledger; refuses `milestone.not-empty` while issues remain). */
 export async function removeMilestone(
   context: StoreContext,
-  projectId: string,
   milestoneId: string,
   mutation: MilestoneMutation,
 ): Promise<MilestoneReceipt> {
@@ -1025,15 +995,14 @@ export async function removeMilestone(
     }
     return queueMilestoneWrite(
       context,
-      projectId,
       mutation.operationId,
       milestoneId,
       mutation.expectedStoreRevision,
-      { verb: "milestone-remove", request: { projectId, milestoneId, expectedStoreRevision: mutation.expectedStoreRevision } },
+      { verb: "milestone-remove", request: { milestoneId, expectedStoreRevision: mutation.expectedStoreRevision } },
       (current, issues) => {
         const rows = observedMilestones(current);
         if (!rows.some((entry) => entry.milestoneId === milestoneId)) {
-          throw new MilestoneError("milestone.not-found", `Milestone ${milestoneId} is not observed in project ${projectId}.`);
+          throw new MilestoneError("milestone.not-found", `Milestone ${milestoneId} is not observed.`);
         }
         const held = assignedIssuesOf(issues, milestoneId);
         if (held > 0) {
@@ -1046,25 +1015,31 @@ export async function removeMilestone(
       },
     );
   }
-  return removeMilestoneLocal(context, projectId, milestoneId, mutation);
+  return removeMilestoneLocal(context, milestoneId, mutation);
 }
 
 type MilestoneQuerySources = StoreReadSourcesShape<unknown, { db: StoreDb }, RemoteReadView>;
 
 /** Build a mode-routing milestone read query descriptor. */
-export function queryMilestones(projectId: string, milestoneId?: string): StoreReadQuery<MilestoneRead, MilestoneQuerySources> {
+export function queryMilestones(milestoneId?: string): StoreReadQuery<MilestoneRead, MilestoneQuerySources> {
   return {
     view: milestoneId ? "milestone-status" : "milestones",
     needsProjection: false,
     documents: "not-requested",
-    collaboration: { scope: { kind: "milestone", key: milestoneId === undefined ? projectId : `${projectId}:${milestoneId}` }, required: true, projectIds: [projectId] },
+    collaboration: {
+      scope: {
+        kind: "milestone",
+        key: milestoneId === undefined ? "milestones:repository" : `milestone:${milestoneId}`,
+      },
+      required: true,
+    },
     execution: "not-requested",
     run: (sources) => {
-      if (sources.remote !== null) return { data: remoteMilestones(sources.remote, projectId, milestoneId) };
+      if (sources.remote !== null) return { data: remoteMilestones(sources.remote, milestoneId) };
       if (sources.collaboration === null) {
         throw new MilestoneError("store.not-active", "This milestone read requires the collaboration authority, which was not opened for this request.");
       }
-      return { data: readMilestonesOn(sources.collaboration.db, projectId, milestoneId) };
+      return { data: readMilestonesOn(sources.collaboration.db, milestoneId) };
     },
   };
 }

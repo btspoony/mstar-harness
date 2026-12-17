@@ -16,11 +16,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { addMilestone, captureIssue, closeIssue, listIssues, updateMilestone } from "@mstar-harness/engine/application/issue";
+import { addMilestone, captureIssue, closeIssue, listIssues, queryMilestones, updateMilestone } from "@mstar-harness/engine/application/issue";
 import { createExecutionWorkflow, readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { initializeCollaborationStore, initializeStore, openStore, resolveCollaborationLocation, writeCollaborationBinding, type CaptureInput, type StoreContext } from "@mstar-harness/engine/kernel";
 import { refreshProjections, withStoreRead } from "@mstar-harness/engine/application";
-import { registerProject } from "@mstar-harness/engine/collaboration";
 import { startDashboard, type RunningDashboard } from "@mstar-harness/commands/dashboard";
 import { dashboardCss, dashboardHtml, dashboardJs } from "../../commands/src/dashboard/assets.generated";
 
@@ -87,7 +86,7 @@ function activateCollaboration(context: StoreContext): void {
 
 async function seedIssue(context: StoreContext, title: string, severity: CaptureInput["severity"], resolved = false): Promise<void> {
   const captured = await captureIssue(context, {
-    projectId: "proj-a", title, severity, kind: "bug",
+    title, severity, kind: "bug",
     impact: "Dashboard consumer observes this issue", acceptance: "Dashboard returns its stored disposition",
     sourceIdentity: title, rootCauseKey: title, acceptanceKey: title, occurrenceKey: title,
     sourceKind: "test", location: "dashboard-server.test.ts", observedBehavior: title,
@@ -153,11 +152,8 @@ function raw(
   });
 }
 
-async function start(
-  dir: string,
-  options: { port?: number; project?: string } = {},
-): Promise<RunningDashboard> {
-  return remember(await startDashboard({ harnessDir: join(dir, ".mstar"), port: options.port, projectId: options.project }));
+async function start(dir: string, options: { port?: number } = {}): Promise<RunningDashboard> {
+  return remember(await startDashboard({ harnessDir: join(dir, ".mstar"), port: options.port }));
 }
 describe("static shell and inlined assets", () => {
   let server: RunningDashboard;
@@ -275,24 +271,10 @@ describe("API over a real store", () => {
   });
   afterAll(() => server.close());
 
-  test("GET /api/projects answers the unpaged project list envelope", async () => {
-    await registerProject(context, {
-      projectId: "proj-dashboard", title: "Dashboard project", relativePath: "proj-dashboard",
-    }, { operationId: "register-dashboard-project" });
+  test("GET /api/projects is retired and answers the not-found envelope", async () => {
     const response = await raw(new URL("/api/projects", server.url).href);
-    expect(response.status).toBe(200);
-    const envelope = JSON.parse(response.body) as {
-      data: { items: Array<{ project: { id: string; title: string }; openIssues: number }>; total: number };
-      storeRevision: number;
-      projection: { freshness: string; diagnostics: unknown[] };
-    };
-    expect(envelope.data.items).toContainEqual(expect.objectContaining({
-      project: expect.objectContaining({ id: "proj-dashboard", title: "Dashboard project" }),
-      openIssues: 0,
-    }));
-    expect(envelope.data.total).toBe(envelope.data.items.length);
-    expect(typeof envelope.storeRevision).toBe("number");
-    expect(envelope.projection).toEqual(expect.objectContaining({ freshness: expect.any(String), diagnostics: expect.any(Array) }));
+    expect(response.status).toBe(404);
+    expect((JSON.parse(response.body) as { error: { code: string } }).error.code).toBe("not-found");
   });
 
   test("GET /api/issues answers the P6 envelope matching the authoritative rows", async () => {
@@ -332,7 +314,7 @@ describe("API over a real store", () => {
     expect(retired.status).toBe(404);
     expect((JSON.parse(retired.body) as { error: { code: string } }).error.code).toBe("not-found");
     // The local `store.db` views the dashboard keeps are untouched by that removal.
-    for (const pathname of ["/api/overview", "/api/issues", "/api/projects"]) {
+    for (const pathname of ["/api/overview", "/api/issues"]) {
       const res = await raw(new URL(pathname, server.url).href);
       expect([pathname, res.status]).toEqual([pathname, 200]);
     }
@@ -576,58 +558,14 @@ describe("dashboard runtime view", () => {
   });
 });
 
-describe("dashboard --project selector", () => {
-  test("refuses an id that only an issue names, and accepts a registered project item", async () => {
-    const { dir, context } = await workspace("project-selector-catalog-");
-    // see packages/cli/test/dashboard-server.test.ts - // note: An issue-only project id is listed by the `projects` view with a synthesized item, but no
-    // catalog row backs it.
-    await captureIssue(context, {
-      projectId: "issue-only-project",
-      title: "captured against an unregistered project",
-      severity: "low",
-      kind: "bug",
-      impact: "i",
-      acceptance: "a",
-      sourceIdentity: "dashboard/selector",
-      rootCauseKey: "dashboard.selector",
-      acceptanceKey: "dashboard.selector.accepted",
-      occurrenceKey: "dashboard-selector-occurrence",
-      sourceKind: "review",
-      location: "packages/cli/test/dashboard-server.test.ts",
-      observedBehavior: "the selector accepted an issue-only id",
-      evidence: ["fixture"],
-      discoveredAt: RECORDED_AT,
-    }, { actor: "project-manager", operationId: "capture-issue-only-project" });
-    await expect(start(dir, { project: "issue-only-project" })).rejects.toThrow(/no project row exists/);
-
-    // see packages/cli/test/dashboard-server.test.ts - // invariant: A registered project row is the accepted selector.
-    await registerProject(
-      context,
-      { projectId: "registered-project", title: "Registered", relativePath: "registered-project" },
-      { operationId: "dashboard-selector-project" },
-    );
-    const server = await start(dir, { project: "registered-project" });
-    await server.close();
-  });
-});
-
 describe("the milestone write route", () => {
   /** see packages/cli/test/dashboard-server.test.ts - The store revision the page would have observed from its overview read. */
-  async function observedRevision(context: StoreContext, projectId: string): Promise<number> {
-    const envelope = await withStoreRead(context, {
-      view: "milestones",
-      needsProjection: false,
-      documents: "not-requested",
-      collaboration: { scope: { kind: "milestone", key: projectId }, required: true, projectIds: [projectId] },
-      execution: "not-requested",
-      run: () => ({ data: null }),
-    } as never);
+  async function observedRevision(context: StoreContext): Promise<number> {
     const lane = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
     try {
       return (lane.prepare("select revision from collaboration_meta where id = 1").get() as { revision: number }).revision;
     } finally {
       lane.close();
-      void envelope;
     }
   }
 
@@ -646,16 +584,10 @@ describe("the milestone write route", () => {
 
   test("creates and updates a milestone under the observed revision, refusing a stale one", async () => {
     const { dir, context } = await workspace("milestone-write-");
-    await registerProject(
-      context,
-      { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
-      { operationId: "milestone-write-project" },
-    );
-    const revision = await observedRevision(context, "proj-a");
+    const revision = await observedRevision(context);
 
     const created = await post(dir, {
       verb: "create",
-      projectId: "proj-a",
       input: { name: "First", effortSessions: 3, ordinal: 0 },
       operationId: "op-create",
       expectedStoreRevision: revision,
@@ -669,7 +601,6 @@ describe("the milestone write route", () => {
     // own conflict code — never applied, never silently retried.
     const stale = await post(dir, {
       verb: "update",
-      projectId: "proj-a",
       milestoneId: receipt.data.milestoneId,
       patch: { name: "Renamed" },
       operationId: "op-stale",
@@ -682,7 +613,6 @@ describe("the milestone write route", () => {
 
     const updated = await post(dir, {
       verb: "update",
-      projectId: "proj-a",
       milestoneId: receipt.data.milestoneId,
       patch: { name: "Renamed" },
       operationId: "op-update",
@@ -692,27 +622,102 @@ describe("the milestone write route", () => {
     expect((JSON.parse(updated.body) as { data: { revision: number } }).data.revision).toBe(2);
   });
 
-  test("a project-scoped start and a milestone write survive an unreadable corpus", async () => {
-    const { dir, context } = await workspace("milestone-write-broken-corpus-");
-    await registerProject(
+  test("refuses every retired project selector before mutating the repository store", async () => {
+    const { dir, context } = await workspace("milestone-retired-selector-");
+    await seedIssue(context, "Selector refusal issue", "low");
+    const initialRevision = await observedRevision(context);
+    const created = await addMilestone(
       context,
-      { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
-      { operationId: "broken-corpus-project" },
+      { name: "Baseline", effortSessions: null, ordinal: 0 },
+      { operationId: "op-retired-baseline", expectedStoreRevision: initialRevision },
     );
-    // see packages/commands/src/dashboard/server.ts - the project check reads no document fact.
+    const issues = await listIssues(context, { disposition: "open", limit: 50, offset: 0 });
+    const issue = issues.items.find((item) => item.title === "Selector refusal issue");
+    if (issue === undefined) throw new Error("the seeded issue must exist");
+    const beforeRevision = await observedRevision(context);
+    const milestonesBefore = (await withStoreRead(context, queryMilestones())).data;
+    const issuesBefore = await listIssues(context, { disposition: "open", limit: 50, offset: 0 });
+    const retiredBodies = [
+      {
+        verb: "create",
+        projectId: "project-retired",
+        input: { name: "Refused", effortSessions: null, ordinal: 1 },
+        operationId: "op-retired-create",
+        expectedStoreRevision: beforeRevision,
+      },
+      {
+        verb: "create",
+        project: "project-retired",
+        input: { name: "Refused", effortSessions: null, ordinal: 1 },
+        operationId: "op-retired-create-project",
+        expectedStoreRevision: beforeRevision,
+      },
+      {
+        verb: "update",
+        projectId: "project-retired",
+        milestoneId: created.milestoneId,
+        patch: { name: "Renamed" },
+        operationId: "op-retired-update",
+        expectedStoreRevision: beforeRevision,
+      },
+      {
+        verb: "remove",
+        projectId: "project-retired",
+        milestoneId: created.milestoneId,
+        operationId: "op-retired-remove",
+        expectedStoreRevision: beforeRevision,
+      },
+      {
+        verb: "assign",
+        projectId: "project-retired",
+        issueId: issue.id,
+        milestoneId: created.milestoneId,
+        issueRevision: issue.revision,
+        operationId: "op-retired-assign",
+        expectedStoreRevision: beforeRevision,
+      },
+    ];
+    for (const body of retiredBodies) {
+      const response = await post(dir, body);
+      expect(response.status).toBe(400);
+      const parsed: unknown = JSON.parse(response.body);
+      if (typeof parsed !== "object" || parsed === null || !("error" in parsed)) throw new Error("expected an error envelope");
+      const failure = parsed.error;
+      if (typeof failure !== "object" || failure === null || !("code" in failure) || !("message" in failure)) {
+        throw new Error("expected a structured error envelope");
+      }
+      expect(failure.code).toBe("usage");
+      expect(typeof failure.message === "string" && failure.message.includes("omit")).toBe(true);
+      expect(typeof failure.message === "string" && failure.message.includes("repository-scoped")).toBe(true);
+    }
+    expect(await observedRevision(context)).toBe(beforeRevision);
+    expect((await withStoreRead(context, queryMilestones())).data).toEqual(milestonesBefore);
+    expect((await listIssues(context, { disposition: "open", limit: 50, offset: 0 })).items).toEqual(issuesBefore.items);
+
+    const accepted = await post(dir, {
+      verb: "create",
+      input: { name: "Repository scoped", effortSessions: null, ordinal: 1 },
+      operationId: "op-selector-free",
+      expectedStoreRevision: beforeRevision,
+    });
+    expect(accepted.status).toBe(200);
+    expect(await observedRevision(context)).toBe(beforeRevision + 1);
+  });
+
+  test("a milestone write survives an unreadable corpus without a project selector", async () => {
+    const { dir, context } = await workspace("milestone-write-broken-corpus-");
     mkdirSync(join(dir, "docs"), { recursive: true });
     writeFileSync(join(dir, ".mstarc"), "[collaboration]\nmode=local\n[config]\nknowledge_dir=docs/knowledge\n");
     symlinkSync(join(dir, "docs"), join(dir, "docs", "knowledge"));
-    const revision = await observedRevision(context, "proj-a");
+    const revision = await observedRevision(context);
 
-    const server = await start(dir, { project: "proj-a" });
+    const server = await start(dir);
     try {
       const created = await raw(new URL("/api/milestones", server.url).href, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           verb: "create",
-          projectId: "proj-a",
           input: { name: "Survivor", effortSessions: null, ordinal: 0 },
           operationId: "op-broken-corpus",
           expectedStoreRevision: revision,
@@ -726,17 +731,11 @@ describe("the milestone write route", () => {
 
   test("assigns an issue to a milestone and retires it under the observed revision", async () => {
     const { dir, context } = await workspace("milestone-assign-retire-");
-    await registerProject(
-      context,
-      { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
-      { operationId: "milestone-assign-project" },
-    );
     await seedIssue(context, "Assignable offer", "low");
-    const projectRevision = await observedRevision(context, "proj-a");
+    const projectRevision = await observedRevision(context);
 
     const created = await post(dir, {
       verb: "create",
-      projectId: "proj-a",
       input: { name: "Sprint", effortSessions: null, ordinal: 0 },
       operationId: "op-assign-create",
       expectedStoreRevision: projectRevision,
@@ -746,13 +745,12 @@ describe("the milestone write route", () => {
 
     // see packages/cli/test/dashboard-server.test.ts - // The offer the picker renders is the project's OPEN issue page: the issue and
     // the revision the assignment must hash come from the SAME read the page makes.
-    const issues = await listIssues(context, { disposition: "open", projectId: "proj-a", limit: 50, offset: 0 });
+    const issues = await listIssues(context, { disposition: "open", limit: 50, offset: 0 });
     const offered = issues.items.find((item) => item.title === "Assignable offer");
     if (offered === undefined) throw new Error("the seeded issue must be offered");
 
     const assigned = await post(dir, {
       verb: "assign",
-      projectId: "proj-a",
       issueId: offered.id,
       milestoneId: milestone.milestoneId,
       issueRevision: offered.revision,
@@ -761,7 +759,7 @@ describe("the milestone write route", () => {
     });
     expect(assigned.status).toBe(200);
     const afterAssign = (JSON.parse(assigned.body) as { data: { storeRevision: number } }).data;
-    const after = await listIssues(context, { disposition: "open", projectId: "proj-a", limit: 50, offset: 0 });
+    const after = await listIssues(context, { disposition: "open", limit: 50, offset: 0 });
     const assignedRow = after.items.find((item) => item.id === offered.id);
     expect(assignedRow?.milestoneId).toBe(milestone.milestoneId);
     // see packages/cli/test/dashboard-server.test.ts - // The assignment moved the issue's own revision, so the picker's next observation differs.
@@ -771,7 +769,6 @@ describe("the milestone write route", () => {
     // route passes the refusal through, and the message names the real cause.
     const retire = await post(dir, {
       verb: "remove",
-      projectId: "proj-a",
       milestoneId: milestone.milestoneId,
       operationId: "op-retire",
       expectedStoreRevision: afterAssign.storeRevision,
@@ -782,15 +779,9 @@ describe("the milestone write route", () => {
 
   test("retires an EMPTY milestone successfully, and the overview read no longer carries it", async () => {
     const { dir, context } = await workspace("milestone-retire-");
-    await registerProject(
-      context,
-      { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
-      { operationId: "milestone-retire-project" },
-    );
-    const revision = await observedRevision(context, "proj-a");
+    const revision = await observedRevision(context);
     const created = await post(dir, {
       verb: "create",
-      projectId: "proj-a",
       input: { name: "Empty sprint", effortSessions: null, ordinal: 0 },
       operationId: "op-retire-create",
       expectedStoreRevision: revision,
@@ -798,7 +789,7 @@ describe("the milestone write route", () => {
     const milestone = (JSON.parse(created.body) as { data: { milestoneId: string; storeRevision: number } }).data;
     const server = await start(dir);
     try {
-      const before = await raw(new URL("/api/overview?project=proj-a", server.url).href);
+      const before = await raw(new URL("/api/overview", server.url).href);
       expect(before.status).toBe(200);
       const beforeMilestones = (JSON.parse(before.body) as { data: { milestones: { data: { milestones: Array<{ milestoneId: string }> } } } })
         .data.milestones.data.milestones;
@@ -806,7 +797,6 @@ describe("the milestone write route", () => {
 
       const retired = await post(dir, {
         verb: "remove",
-        projectId: "proj-a",
         milestoneId: milestone.milestoneId,
         operationId: "op-retire",
         expectedStoreRevision: milestone.storeRevision,
@@ -815,7 +805,7 @@ describe("the milestone write route", () => {
       expect((JSON.parse(retired.body) as { data: { changed: boolean } }).data.changed).toBe(true);
 
       // see packages/cli/test/dashboard-server.test.ts - // The re-read the page performs no longer carries it.
-      const after = await raw(new URL("/api/overview?project=proj-a", server.url).href);
+      const after = await raw(new URL("/api/overview", server.url).href);
       const afterMilestones = (JSON.parse(after.body) as { data: { milestones: { data: { milestones: Array<{ milestoneId: string }> } } } })
         .data.milestones.data.milestones;
       expect(afterMilestones).toHaveLength(0);
@@ -824,109 +814,11 @@ describe("the milestone write route", () => {
     }
   });
 
-  test("the dashboard host's own read/write loop re-reads after a conflict and keeps the typed draft", async () => {
-    // see packages/cli/test/dashboard-server.test.ts - // Drives the SHIPPED host pair — `readProjectMilestones` + `writeMilestone` —
-    // exactly as `ProjectDetailDestination` does, over the real loopback server:
-    // the read that renders the forms supplies the revision, the write carries it,
-    // a conflict triggers the host's re-read, and the draft kept outside the read's
-    // subtree survives that re-read and lands on the retry.
-    const { createMilestoneDraftStore, milestoneDraftTargetKey, readProjectMilestones, writeMilestone } = await import(
-      "../web/projects-data.ts"
-    );
-    const { dir, context } = await workspace("milestone-host-loop-");
-    await registerProject(
-      context,
-      { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
-      { operationId: "milestone-host-project" },
-    );
-    const server = await start(dir);
-    try {
-      // see packages/cli/test/dashboard-server.test.ts - // The page's first action is a create; the milestone must exist for the forms.
-      const projectRevision = await observedRevision(context, "proj-a");
-      const created = await post(dir, {
-        verb: "create",
-        projectId: "proj-a",
-        input: { name: "Original", effortSessions: null, ordinal: 0 },
-        operationId: "op-host-create",
-        expectedStoreRevision: projectRevision,
-      });
-      const milestone = (JSON.parse(created.body) as { data: { milestoneId: string } }).data;
-
-      // see packages/cli/test/dashboard-server.test.ts - // The browser's `fetch`, against the real server and its token boundary.
-      const token = new URL(server.url).searchParams.get("token")!;
-      const origin = `http://127.0.0.1:${new URL(server.url).port}`;
-      const fetchImpl = ((input: string | URL | Request, init?: RequestInit) => {
-        const raw = String(input);
-        const url = raw.startsWith("/") ? `${origin}${raw}${raw.includes("?") ? "&" : "?"}token=${token}` : raw;
-        return fetch(url, init);
-      }) as unknown as typeof fetch;
-
-      // see packages/cli/test/dashboard-server.test.ts - // The read that renders the forms: the observed revision rides its envelope.
-      const first = await readProjectMilestones(fetchImpl, "proj-a");
-      expect(first.status).toBe("ready");
-      if (first.status !== "ready") return;
-
-      // see packages/cli/test/dashboard-server.test.ts - // Another writer moves the store between the read and the write.
-      await updateMilestone(context, "proj-a", milestone.milestoneId, { name: "Moved elsewhere" }, {
-        operationId: "op-host-other",
-        expectedStoreRevision: first.storeRevision as number,
-      });
-
-      // see packages/cli/test/dashboard-server.test.ts - // The operator's draft lives OUTSIDE the read's subtree — the host's store.
-      const drafts = createMilestoneDraftStore();
-      const target = milestoneDraftTargetKey("proj-a", milestone.milestoneId);
-      drafts.write(target, { name: "Typed in the editor", effort: "4" });
-
-      const stale = await writeMilestone(fetchImpl, {
-        verb: "update",
-        projectId: "proj-a",
-        milestoneId: milestone.milestoneId,
-        patch: { name: "Typed in the editor" },
-        operationId: "op-host-stale",
-        expectedStoreRevision: first.storeRevision as number,
-      });
-      expect(stale).toMatchObject({ status: "refused", code: "milestone.revision-conflict" });
-
-      // see packages/cli/test/dashboard-server.test.ts - // The host's re-read (the conflict's own follow-up) answers the FRESH revision.
-      const second = await readProjectMilestones(fetchImpl, "proj-a");
-      expect(second.status).toBe("ready");
-      if (second.status !== "ready") return;
-      expect(second.storeRevision).not.toBe(first.storeRevision);
-      // see packages/cli/test/dashboard-server.test.ts - // ...and the draft the operator typed survived that re-read untouched.
-      expect(drafts.read(target)).toMatchObject({ name: "Typed in the editor", effort: "4" });
-
-      // see packages/cli/test/dashboard-server.test.ts - // The retry at the fresh revision carries the draft's text and lands.
-      const retried = await writeMilestone(fetchImpl, {
-        verb: "update",
-        projectId: "proj-a",
-        milestoneId: milestone.milestoneId,
-        patch: { name: drafts.read(target)!.name },
-        operationId: "op-host-retry",
-        expectedStoreRevision: second.storeRevision as number,
-      });
-      expect(retried.status).toBe("ok");
-      const settled = await readProjectMilestones(fetchImpl, "proj-a");
-      expect(settled.status).toBe("ready");
-      if (settled.status !== "ready") return;
-      expect(settled.milestones.kind).toBe("populated");
-      if (settled.milestones.kind !== "populated") return;
-      expect(settled.milestones.value.milestones.map((row) => row.name)).toEqual(["Typed in the editor"]);
-    } finally {
-      await server.close();
-    }
-  });
-
   test("a conflict re-read re-arms the write and the operator's draft survives it", async () => {
     const { dir, context } = await workspace("milestone-conflict-draft-");
-    await registerProject(
-      context,
-      { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
-      { operationId: "milestone-conflict-project" },
-    );
-    const staleRevision = await observedRevision(context, "proj-a");
+    const staleRevision = await observedRevision(context);
     const created = await post(dir, {
       verb: "create",
-      projectId: "proj-a",
       input: { name: "Original", effortSessions: null, ordinal: 0 },
       operationId: "op-conflict-create",
       expectedStoreRevision: staleRevision,
@@ -934,14 +826,13 @@ describe("the milestone write route", () => {
     const milestone = (JSON.parse(created.body) as { data: { milestoneId: string; storeRevision: number } }).data;
 
     // see packages/cli/test/dashboard-server.test.ts - // Another writer moves the store between the page's read and its write.
-    await updateMilestone(context, "proj-a", milestone.milestoneId, { name: "Moved by another writer" }, {
+    await updateMilestone(context, milestone.milestoneId, { name: "Moved by another writer" }, {
       operationId: "op-other-writer",
       expectedStoreRevision: milestone.storeRevision,
     });
 
     const stale = await post(dir, {
       verb: "update",
-      projectId: "proj-a",
       milestoneId: milestone.milestoneId,
       patch: { name: "Typed before the conflict" },
       operationId: "op-conflict",
@@ -953,60 +844,40 @@ describe("the milestone write route", () => {
     // see packages/cli/test/dashboard-server.test.ts - // The re-read the page performs answers the FRESH revision; the retained draft
     // (what the operator typed) is a pure value the host keeps, so the retry sends
     // exactly it at the new revision and lands.
-    const fresh = await observedRevision(context, "proj-a");
+    const fresh = await observedRevision(context);
     expect(fresh).not.toBe(milestone.storeRevision);
     const retry = await post(dir, {
       verb: "update",
-      projectId: "proj-a",
       milestoneId: milestone.milestoneId,
       patch: { name: "Typed before the conflict" },
       operationId: "op-conflict-retry",
       expectedStoreRevision: fresh,
     });
     expect(retry.status).toBe(200);
-    const reread = await observedRevision(context, "proj-a");
+    const reread = await observedRevision(context);
     expect(reread).toBeGreaterThan(fresh);
   });
 
   test("the milestone read answers without an execution store", async () => {
     // see packages/engine/src/application/store-read.ts - the milestone body renders with no execution store.
     const { dir, context } = await workspace("milestone-read-no-execution-");
-    await registerProject(
-      context,
-      { projectId: "proj-solo", title: "Solo", relativePath: "proj-solo" },
-      { operationId: "milestone-read-solo" },
-    );
-    const revision = await observedRevision(context, "proj-solo");
+    const revision = await observedRevision(context);
     await addMilestone(
       context,
-      { projectId: "proj-solo", name: "Ships alone", effortSessions: null, ordinal: 0 },
+      { name: "Ships alone", effortSessions: null, ordinal: 0 },
       { operationId: "solo-milestone", expectedStoreRevision: revision },
     );
     // see packages/engine/src/application/store-read.ts - nothing about the milestone body may depend on the execution authority.
     rmSync(join(dir, ".mstar", "store.db"), { force: true });
     const server = await start(dir);
     try {
-      const read = await raw(new URL("/api/milestones?project=proj-solo", server.url).href);
+      const read = await raw(new URL("/api/milestones", server.url).href);
       expect(read.status).toBe(200);
       const body = JSON.parse(read.body) as { data: { milestones: Array<{ name: string }> } };
       expect(body.data.milestones.map((row) => row.name)).toEqual(["Ships alone"]);
     } finally {
       await server.close();
     }
-  });
-
-  test("a project selector is checked against its own row, not the whole list", async () => {
-    const { dir, context } = await workspace("milestone-selector-scope-");
-    await registerProject(
-      context,
-      { projectId: "proj-wanted", title: "Wanted", relativePath: "proj-wanted" },
-      { operationId: "selector-scope-wanted" },
-    );
-    // see packages/commands/src/dashboard/server.ts - the selector check reads only the requested project's own row.
-    const server = await start(dir, { project: "proj-wanted" });
-    await server.close();
-    // see packages/commands/src/dashboard/server.ts - an id with no project row is still refused.
-    await expect(start(dir, { project: "proj-never-registered" })).rejects.toThrow(/no project row exists/);
   });
 
   test("a slow upload does not hold the queue unrelated reads share", async () => {
@@ -1028,7 +899,7 @@ describe("the milestone write route", () => {
     try {
       // see packages/commands/src/dashboard/server.ts - an unrelated read answers while that upload is unfinished.
       const read = await Promise.race([
-        raw(new URL("/api/projects", server.url).href),
+        raw(new URL("/api/issues", server.url).href),
         new Promise<{ status: number }>((resolve) => setTimeout(() => resolve({ status: 0 }), 4_000)),
       ]);
       expect(read.status).toBe(200);
@@ -1047,18 +918,13 @@ describe("the milestone write route", () => {
 
   test("milestone reads answer GET while every API write is refused", async () => {
     const { dir, context } = await workspace("milestone-write-get-");
-    await registerProject(
-      context,
-      { projectId: "proj", title: "Project", relativePath: "proj" },
-      { operationId: "milestone-get-project" },
-    );
     const server = await start(dir);
     try {
       // see packages/engine/src/application/store-read.ts - GET on the milestone path is the read half and needs no execution store.
-      const read = await raw(new URL("/api/milestones?project=proj", server.url).href);
-      const body = JSON.parse(read.body) as { data?: { projectId?: string } };
-      expect([read.status, body.data?.projectId]).toEqual([200, "proj"]);
-      for (const path of ["/api/issues", "/api/projects", "/api/overview"]) {
+      const read = await raw(new URL("/api/milestones", server.url).href);
+      const body = JSON.parse(read.body) as { data?: { milestones?: unknown[] } };
+      expect([read.status, Array.isArray(body.data?.milestones)]).toEqual([200, true]);
+      for (const path of ["/api/issues", "/api/overview"]) {
         const res = await raw(new URL(path, server.url).href, { method: "POST" });
         expect([path, res.status]).toEqual([path, 405]);
       }
@@ -1200,12 +1066,7 @@ describe("boundary and lifecycle", () => {
     }
   });
 
-  test("an unknown project fails before the server starts", async () => {
-    const { dir } = await workspace("project-");
-    await expect(startDashboard({ harnessDir: join(dir, ".mstar"), projectId: "no-such-project" })).rejects.toThrow(/Unknown project/);
-  });
-
-  test("without --project the served URL carries no selector", async () => {
+  test("the served URL carries only the launch token with no project selector", async () => {
     const { dir } = await workspace("unscoped-");
     const server = await start(dir);
     try {
@@ -1216,22 +1077,15 @@ describe("boundary and lifecycle", () => {
     }
   });
 
-  test("a known project starts, seeds the served URL and scopes the issue list", async () => {
-    const { context } = await workspace("scoped-");
-    await registerProject(context, {
-      projectId: "proj-a", title: "Project A", relativePath: "proj-a",
-    }, { operationId: "register-scoped-project" });
-    await seedIssue(context, "scoped", "high");
-    const server = remember(await startDashboard({ harnessDir: context.harnessDir, projectId: "proj-a" }));
+  test("the repository issue list answers without any project selector", async () => {
+    const { dir, context } = await workspace("repository-issues-");
+    await seedIssue(context, "repository-scoped", "high");
+    const server = await start(dir);
     try {
-      // The selector travels in the served URL: the shell parses
-      // `location.search` as its initial Issues filter, and `--open` opens
-      // exactly this URL, so the seeded filter is the one the browser applies.
-      expect(new URL(server.url).searchParams.get("project")).toBe("proj-a");
       const shell = await raw(server.url);
       expect(shell.status).toBe(200);
       expect(withoutHarnessDirectory(shell.body)).toBe(dashboardHtml);
-      const res = await raw(new URL("/api/issues?project=proj-a", server.url).href);
+      const res = await raw(new URL("/api/issues", server.url).href);
       expect(res.status).toBe(200);
       expect((JSON.parse(res.body) as { data: { total: number } }).data.total).toBe(1);
     } finally {

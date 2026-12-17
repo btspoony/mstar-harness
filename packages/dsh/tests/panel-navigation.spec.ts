@@ -123,10 +123,8 @@ function destinationRead(id: ReadId): unknown {
   switch (id) {
     case 'overview':
       return envelope({
-        projectId: null,
-        projects: { state: 'read', data: { items: [], total: 0 } },
         residuals: { state: 'read', data: { open: 0, bySeverity: { critical: 0, high: 0, medium: 0, low: 0, nit: 0 } } },
-        milestones: { state: 'not-applicable', reason: 'no project' },
+        milestones: { state: 'read', data: { milestones: [], issues: [], unassignedIssues: 0 } },
         issueFlow: { state: 'read', data: { buckets: [], unknownCaptureDates: 0, unknownClosureDates: 0, currentOpen: 0, incompleteHistory: false } },
       })
     case 'issues':
@@ -135,8 +133,8 @@ function destinationRead(id: ReadId): unknown {
       return envelope({ items: [], total: 0 })
     case 'iterations':
       return envelope({ items: [], total: 0, attribution: 'absent' })
-    case 'projects':
-      return envelope({ items: [], total: 0 })
+    case 'milestones':
+      return envelope({ milestones: [], issues: [], unassignedIssues: 0 })
     case 'runtime':
       return envelope({ items: [], total: 0, terminalUnregistered: [], terminalAdoptions: [] })
   }
@@ -291,7 +289,7 @@ describe('sidebar shell — four destinations, the lists nested under Runtime', 
     const ids = Array.from(markup.matchAll(/data-ms-nav-item="([a-z]+)"/g), (match) => match[1])
     expect(ids).toEqual(['focus', ...PANEL_DESTINATIONS])
     // see packages/cli/web/route.ts - four primaries, no retired list entry.
-    expect(PANEL_DESTINATIONS).toEqual(['overview', 'issues', 'projects', 'runtime'])
+    expect(PANEL_DESTINATIONS).toEqual(['overview', 'issues', 'milestones', 'runtime'])
     // Labels come from the shared dictionary, never from host-local strings.
     for (const id of PANEL_DESTINATIONS) expect(markup).toContain(`>${uiEn[id].pageTitle}<`)
   })
@@ -299,7 +297,7 @@ describe('sidebar shell — four destinations, the lists nested under Runtime', 
   it('marks the landing as current and moves the marker with the destination', () => {
     expect(currentItem(shell())).toBe('focus')
     expect(currentItem(shell(snapshot(), 'issues'))).toBe('issues')
-    expect(currentItem(shell(snapshot(), 'projects'))).toBe('projects')
+    expect(currentItem(shell(snapshot(), 'milestones'))).toBe('milestones')
     // Every destination renders its own shared screen: no nav target is an
     // empty landmark (Task 8).
     for (const id of PANEL_DESTINATIONS) {
@@ -603,7 +601,7 @@ describe('the shell holds the open record and the project detail mounts', () => 
     const detail = {
       view: 'issue-detail',
       id: 'I-1',
-      state: envelope({ id: 'I-1', title: 'a record', acceptance: 'x', impact: 'y', projectId: null, milestoneId: null, kind: 'bug', severity: 'low', disposition: 'open', owner: null, registeredAt: null, closedAt: null, occurrenceCount: 0, occurrences: [], closureNote: null }),
+      state: envelope({ id: 'I-1', title: 'a record', acceptance: 'x', impact: 'y', milestoneId: null, kind: 'bug', severity: 'low', disposition: 'open', owner: null, registeredAt: null, closedAt: null, occurrenceCount: 0, occurrences: [], closureNote: null }),
     }
     const open = render(detail)
     expect(open).toContain('data-ms-screen="issue-detail"')
@@ -614,39 +612,38 @@ describe('the shell holds the open record and the project detail mounts', () => 
     expect(back).not.toContain('data-ms-screen="issue-detail"')
   })
 
-  it('project detail mounts the milestone body and two tabs with Issues default', () => {
-    // see packages/engine/src/application/store-read.ts - the project-detail read answers the milestone view.
-    const milestones = { projectId: 'proj-1', milestones: [], issues: [], unassignedIssues: 0 }
-    const markup = render({ view: 'project-detail', id: 'proj-1', state: envelope(milestones) })
-    expect(markup).toContain('data-ms-screen="project-detail"')
-    expect(markup).toContain(uiEn.projectDetail.milestones.milestonesHeading)
-    expect(markup).toContain(uiEn.projectDetail.features.issues)
-    expect(markup).not.toContain('Roadmap')
+  it('milestones destination mounts the repository milestone board', () => {
+    const milestones = { milestones: [], issues: [], unassignedIssues: 0 }
+    const markup = render(null, { destination: 'milestones', body: envelope(milestones) })
+    expect(markup).toContain('data-ms-screen="milestones"')
+    expect(markup).toContain(uiEn.milestones.milestonesHeading)
     expect(markup).not.toContain('data-ms-screen="projects"')
     expect(markup.length).toBeGreaterThan(200)
   })
 
-  it('the milestone write channel reaches the project screen (Greptile 1)', () => {
-    // see packages/dsh/tests/panel-navigation.spec.ts - // The adapter chain dropped `writes` once, so every project page rendered its
+  it('the milestone write channel reaches the milestones screen (Greptile 1)', () => {
+    // see packages/dsh/tests/panel-navigation.spec.ts - // The adapter chain dropped `writes` once, so the milestones screen rendered its
     // read-only shape even when the seat supplied a channel. This proves the
     // props arrive: with a channel the controls are there, without one they are not.
-    // The project-detail read answers the milestone grouping directly (the
-    // `milestones` view), not an aggregated overview.
-    const milestones = { projectId: 'proj-1', milestones: [], issues: [], unassignedIssues: 0 }
+    const milestones = { milestones: [], issues: [], unassignedIssues: 0 }
     const writes = { busy: false, refusal: null, create: () => {}, update: () => {}, assign: () => {}, remove: () => {} }
-    const withWrites = render(
-      { view: 'project-detail', id: 'proj-1', state: envelope(milestones) },
-      { writes, assignableIssues: [] },
-    )
+    const withWrites = render(null, {
+      destination: 'milestones',
+      body: envelope(milestones),
+      writes,
+      assignableIssues: [],
+    })
     expect(withWrites).toContain('data-ms-milestone-create=""')
     // The refusal line is the channel's, and it appears only when the store refused.
-    const refused = render(
-      { view: 'project-detail', id: 'proj-1', state: envelope(milestones) },
-      { writes: { ...writes, refusal: '[milestone.not-empty] Milestone still holds issues.' }, assignableIssues: [] },
-    )
+    const refused = render(null, {
+      destination: 'milestones',
+      body: envelope(milestones),
+      writes: { ...writes, refusal: '[milestone.not-empty] Milestone still holds issues.' },
+      assignableIssues: [],
+    })
     expect(refused).toContain('data-ms-write-refusal=""')
     expect(refused).toContain('[milestone.not-empty] Milestone still holds issues.')
-    const readOnly = render({ view: 'project-detail', id: 'proj-1', state: envelope(milestones) })
+    const readOnly = render(null, { destination: 'milestones', body: envelope(milestones) })
     expect(readOnly).not.toContain('data-ms-milestone-create')
   })
 })
@@ -654,12 +651,10 @@ describe('the shell holds the open record and the project detail mounts', () => 
 describe('the dsh assign picker — pending reads show loading, only a refusal is failed', () => {
   const projection = { generation: 1, freshness: 'current', builtAt: null, checkedAt: '', diagnostics: [] }
   const envelope = (data: unknown) => ({ kind: 'ok' as const, envelope: { data, projection } })
-  // see packages/engine/src/application/store-read.ts - the project-detail read answers the milestone view.
   const OVERVIEW = {
-    projectId: 'proj-1',
     milestones: [
       {
-        milestoneId: 'm-1', projectId: 'proj-1', name: 'Release', effortSessions: null, status: 'planned', ordinal: 0,
+        milestoneId: 'm-1', name: 'Release', effortSessions: null, status: 'planned', ordinal: 0,
         revision: 1, createdAt: '2026-10-01T00:00:00.000Z', updatedAt: '2026-10-01T00:00:00.000Z',
         totalIssues: 0, openIssues: 0, resolvedIssues: 0, otherRetiredIssues: 0,
       },
@@ -672,13 +667,13 @@ describe('the dsh assign picker — pending reads show loading, only a refusal i
     renderToStaticMarkup(createElement(PanelShell, {
       snapshot: snapshot(),
       workflow: { state: 'read', data: WORKFLOW } as never,
-      destination: 'issues',
+      destination: 'milestones',
       locale: 'en',
       navLabel: 'Morning Star Workflow',
       onSelect: () => {},
       select: null,
-      body: envelope({ items: [], total: 0, storeRevision: 1 }) as never,
-      detail: { view: 'project-detail', id: 'proj-1', state: envelope(OVERVIEW) },
+      body: envelope(OVERVIEW) as never,
+      detail: null,
       onOpen: () => {},
       onBack: () => {},
       writes,
@@ -708,7 +703,7 @@ describe('the dsh assign picker — pending reads show loading, only a refusal i
     const gapped = {
       kind: 'ok' as const,
       envelope: {
-        data: { items: [], total: 0, projectCount: 1 },
+        data: { items: [], total: 0 },
         projection,
         collaboration: { completeness: 'partial' as const, code: 'test.partial-catalog' },
       },
@@ -727,7 +722,7 @@ describe('the dsh assign picker — pending reads show loading, only a refusal i
     expect(markup).toContain('data-ms-assign-error=""')
     expect(markup).toContain('test.partial-catalog')
     expect(markup).toContain('data-ms-assign-retry=""')
-    // see packages/ui/src/screens/ProjectDetail.tsx - a partial observation offers none
+    // see packages/ui/src/screens/Milestones.tsx - a partial observation offers none
     // of these rows, so the failed arm carries no offer list at all.
     expect(markup).not.toContain('data-ms-assign-issue')
   })

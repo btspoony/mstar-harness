@@ -19,19 +19,17 @@ export const MAX_DASHBOARD_SEARCH_LENGTH = 200;
 
 /** see docs/adr/implemented/feature/2026-10-06-dashboard-projects-view.md - Accepted query fields per view; anything else is a usage refusal. */
 const VIEW_QUERY_FIELDS: Record<DashboardView, readonly string[]> = {
-  issues: ["project", "disposition", "kind", "severity", "q", "limit", "offset"],
-  "issue-detail": ["project"],
+  issues: ["disposition", "kind", "severity", "q", "limit", "offset"],
+  "issue-detail": [],
   workflows: ["limit", "offset"],
   "workflow-detail": [],
   iterations: ["limit", "offset"],
   "iteration-detail": [],
   // see docs/specs/architecture/store-authority.md - the runtime view pages the current execution graph and takes no other selector.
   runtime: ["limit", "offset"],
-  "issue-flow": ["project"],
-  projects: [],
-  overview: ["project"],
-  // see packages/engine/src/application/dashboard-view.ts - the milestone read takes the same project selector.
-  milestones: ["project"],
+  "issue-flow": [],
+  overview: [],
+  milestones: [],
 };
 
 const DISPOSITIONS: Record<Disposition, true> = vocabularyMap(ISSUE_DISPOSITIONS);
@@ -86,8 +84,6 @@ export function dashboardFilters(
 
   const limit = parsePageInteger(queryValue(params, "limit"), "limit", 200);
   const offset = parsePageInteger(queryValue(params, "offset"), "offset");
-  const project = queryValue(params, "project");
-  const scoped = project === undefined ? undefined : requireSafeId("project", project);
 
   if (view === "issues") {
     const disposition = queryValue(params, "disposition");
@@ -105,7 +101,6 @@ export function dashboardFilters(
       refuse(`q must be at most ${MAX_DASHBOARD_SEARCH_LENGTH} characters`);
     }
     const issue: IssueFilter = {
-      ...(scoped === undefined ? {} : { projectId: scoped }),
       ...(disposition === undefined ? {} : { disposition: disposition as IssueFilter["disposition"] }),
       ...(kind === undefined ? {} : { kind: kind as IssueFilter["kind"] }),
       ...(severity === undefined ? {} : { severity: severity as IssueFilter["severity"] }),
@@ -118,7 +113,7 @@ export function dashboardFilters(
 
   if (view === "issue-detail") {
     if (id === undefined) refuse(`the ${view} route requires an id`);
-    return { id: requireSafeId(`${view} id`, id), ...(scoped === undefined ? {} : { projectId: scoped }) };
+    return { id: requireSafeId(`${view} id`, id) };
   }
 
   if (view === "workflow-detail" || view === "iteration-detail") {
@@ -127,7 +122,6 @@ export function dashboardFilters(
   }
 
   return {
-    ...(scoped === undefined ? {} : { projectId: scoped }),
     ...(limit === undefined ? {} : { limit }),
     ...(offset === undefined ? {} : { offset }),
   };

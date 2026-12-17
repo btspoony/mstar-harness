@@ -35,7 +35,6 @@ import { LEAF_SIGNAL_ABSENT_REASON, LEAF_SIGNAL_RECOVERY } from '../src/panel/pa
 import { MSTAR_PANEL_SNAPSHOT_METHOD, MSTAR_PANEL_SNAPSHOT_NAMESPACE } from '../src/engine-status-wire.ts'
 import type { PanelSnapshotRead } from '../src/panel/panel-snapshot.ts'
 import { readWorkflowSessionBinding } from '../src/engine-status-store.ts'
-import { registerProject } from '@mstar-harness/engine/collaboration'
 
 let booted: BootResult | undefined
 const extraRoots: string[] = []
@@ -79,7 +78,6 @@ interface EndpointView {
     cwd: unknown,
     workflowId?: unknown,
     iterationId?: unknown,
-    projectId?: unknown,
   ): Promise<PanelSnapshotRead>
 
   dashboardView(
@@ -155,7 +153,6 @@ describe('panelSnapshot endpoint — registration on the shared /api gateway', (
       'cwd',
       'workflowId',
       'iterationId',
-      'projectId',
     ])
     // The neighbour is unchanged: same service, same namespace, same result
     // mode. The retired read method is NOT there any more.
@@ -198,10 +195,6 @@ describe('panelSnapshot endpoint — argument shape precedes every store access'
     expect(await endpoint.panelSnapshot('ses_alpha', app.root, 'wf-1', '')).toEqual({
       kind: 'unavailable',
       reason: 'invalid-iteration-id',
-    })
-    expect(await endpoint.panelSnapshot('ses_alpha', app.root, undefined, undefined, 'a/b')).toEqual({
-      kind: 'unavailable',
-      reason: 'project-id-refused',
     })
     // Nothing above reached the store: the fixture never had one.
     expect(existsSync(join(app.harnessDir, 'store.db'))).toBe(false)
@@ -441,25 +434,15 @@ describe('panelSnapshot endpoint — install', () => {
 })
 
 describe('panelSnapshot endpoint — server-side target resolution (F1)', () => {
-  /** Register the catalog rows a real workspace carries (project + iteration). */
-  async function seedCatalog(app: BootResult): Promise<void> {
-    await registerProject(
-      { harnessDir: app.harnessDir },
-      { projectId: '_default', title: '_default title', relativePath: 'projects/_default' },
-      { operationId: 'op-seed-_default' },
-    )
-  }
-
   it('answers readable workflow/iteration members from { sessionId, cwd } alone', async () => {
     const app = (booted = await bootApp({ sessionsService: 'fake' }))
     await seedStore(app.harnessDir)
     await seedActiveWorkflow(app.harnessDir, 'wf-solo', [{ id: 'plan-solo', status: 'Todo' }])
-    await seedCatalog(app)
     liveSession(app, 'ses_solo', app.root)
 
-    // This is the ENTIRE seat set the browser has: no workflow/iteration/project
-    // id crosses the wire. The three members were permanently `not-applicable`
-    // while resolution was left to the client.
+    // This is the ENTIRE seat set the browser has: no workflow/iteration id
+    // crosses the wire. The two members were permanently `not-applicable`
+    // while resolution was left to the client. see packages/dsh/src/panel/panel-snapshot-endpoint.ts
     const result = await endpointOf(app).panelSnapshot('ses_solo', app.root)
     expect(result.kind).toBe('ok')
     if (result.kind !== 'ok') throw new Error('unreachable')
@@ -529,12 +512,11 @@ describe('panelSnapshot endpoint — an explicit null id is an ABSENT id', () =>
     // site must agree: forwarding it would hand the service the literal string
     // "null", and the whole server-side resolution branch would read a workflow
     // id that cannot exist — turning a resolution miss into a fake store failure.
-    const result = await endpointOf(app).panelSnapshot('ses_null', app.root, null, null, null)
+    const result = await endpointOf(app).panelSnapshot('ses_null', app.root, null, null)
     expect(result.kind).toBe('ok')
     if (result.kind !== 'ok') throw new Error('unreachable')
 
-    // Same observable result as omitting all three (the F1 case above).
-    // Same observable result as omitting all three (the F1 case above).
+    // Same observable result as omitting both (the F1 case above). see packages/dsh/src/panel/panel-snapshot-endpoint.ts
     expect(['ok', 'not-applicable']).toContain(result.snapshot.iteration.state)
   })
 

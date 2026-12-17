@@ -1,75 +1,39 @@
-/** see packages/ui/src/screens/projects-screens.test.tsx - `Projects` and `ProjectDetail` — the only place the product hierarchy is expressed. The load-bearing assertions: - the milestone rollup is the screen's default body, read from the project-scoped `overview` read's `milestones` member; - the list feature set is the fixed two, in order, and `Issues` is the default; - an empty milestone set renders the `empty` arm with the create form still offered — there is no `absent` arm and no tab, route or label named roadmap; - the scoped lists carry a chip naming the project, and clearing it is a model operation (the screen does not own the scope); - no envelope counter reaches either page. */
+/**
+ * `Milestones` — the repository milestone screen. The load-bearing assertions:
+ * see packages/ui/design-system/prototype.html
+ * - the milestone rollup is the screen's body, read from the repository milestone read;
+ * - an empty milestone set renders the `empty` arm with the create form still offered;
+ * - the draft store, C1 write surface and accessible forms keep their behaviour;
+ * - no project identity head, scope chip or feature tab exists.
+ */
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { MilestoneRead } from "@mstar-harness/engine/kernel";
-import type { OverviewMember, ProjectListDTO } from "@mstar-harness/engine/application";
+import type { OverviewMember } from "@mstar-harness/engine/application";
 
-import {
-  DEFAULT_PROJECT_FEATURE,
-  PROJECT_FEATURES,
-  milestonesArm,
-  milestonesModel,
-  projectIdentity,
-  projectListModel,
-} from "../view-model/projects.ts";
+import { milestonesArm, milestonesModel } from "../view-model/milestones.ts";
 import type { Resolved } from "../view-model/state.ts";
-import type { MilestonesModel, ProjectIdentity } from "../view-model/projects.ts";
-import { Projects, type ProjectsCopy } from "./Projects.tsx";
+import type { MilestonesModel } from "../view-model/milestones.ts";
 import {
   ASSIGNABLE_ISSUE_LIMIT,
+  Milestones,
   createMilestoneDraftStore,
   draftAfterWrite,
   effortInput,
   milestoneCreateInput,
   milestoneDraft,
+  milestoneDraftTargetKey,
   milestonePatch,
   withTouched,
   nextMilestoneOrdinal,
-  ProjectDetail as ProjectDetailScreen,
-  type ProjectDetailCopy,
-  type ProjectDetailProps,
-} from "./ProjectDetail.tsx";
-
-const projection = {
-  generation: 7,
-  freshness: "current" as const,
-  builtAt: "2026-10-25T05:00:00.000Z",
-  checkedAt: "2026-10-25T05:01:00.000Z",
-  diagnostics: [],
-};
-
-const catalogEntry = (over: Record<string, unknown> = {}) =>
-  ({
-    kind: "project",
-    id: "engine",
-    title: "Engine",
-    description: "Store, projection and gates",
-    rootKind: "projects",
-    relativePath: "engine",
-    documentKind: null,
-    lifecycle: "active",
-    revision: 12,
-    registeredAt: "2026-08-09T02:00:00.000Z",
-    updatedAt: "2026-10-23T09:42:00.000Z",
-    ...over,
-  }) as ProjectListDTO["items"][number]["project"];
-
-const identityRow = (over: Record<string, unknown> = {}) => {
-  const project = catalogEntry(over);
-  const model = projectListModel({
-    data: { items: [{ projectId: project.id, project, openIssues: 4 }], total: 1 },
-    projection,
-  });
-  if (model.rows.kind !== "populated") throw new Error("the list fixture must populate");
-  return model.rows.value[0]!;
-};
+  type MilestonesCopy,
+  type MilestonesProps,
+} from "./Milestones.tsx";
 
 const milestoneRead = (over: Partial<MilestoneRead> = {}): MilestoneRead => ({
-  projectId: "engine",
   milestones: [
     {
       milestoneId: "9f2c4a10",
-      projectId: "engine",
       name: "Release the shared layer",
       effortSessions: 12,
       status: "active",
@@ -95,7 +59,6 @@ const milestoneRow = (
   over: Partial<MilestoneRead["milestones"][number]> = {},
 ): MilestoneRead["milestones"][number] => ({
   milestoneId: "9f2c4a10",
-  projectId: "engine",
   name: "Release the shared layer",
   effortSessions: 12,
   status: "active",
@@ -110,7 +73,7 @@ const milestoneRow = (
   ...over,
 });
 
-/** see packages/ui/src/screens/projects-screens.test.tsx - The arm the screen renders for one rollup read. */
+/** The arm the screen renders for one rollup read. see packages/ui/design-system/prototype.html */
 const armOf = (read: MilestoneRead): Resolved<MilestonesModel> => milestonesArm({ state: "read", data: read });
 
 const boardBlockOf = (html: string, milestoneId: string): string => {
@@ -126,175 +89,80 @@ const timelineNodeOf = (html: string, nodeId: string): string => {
   return html.slice(start, end === -1 ? undefined : end);
 };
 
-const projectsCopy: ProjectsCopy = {
-  pageTitle: "Projects",
-  totalMeta: (n) => `${n} ${n === 1 ? "project" : "projects"}`,
-  openIssuesMeta: (n) => `${n} open ${n === 1 ? "issue" : "issues"}`,
-  headNote: "a project owns its milestones and its issues",
-  tableCaption: "Projects",
-  listHeading: "Catalog projects",
-  listMeta: "Select a project to open its milestones and issues",
-  lifecycleNote: "Lifecycle is the catalog lifecycle, never the execution state.",
-  noLifecycle: "no lifecycle",
-  openIssues: (count) => `${count} open`,
-  noDescription: "—",
-  empty: { labelWord: "empty", heading: "No projects", body: "none registered", hint: "register one" },
-  unavailable: { labelWord: "unavailable", heading: "Projects", body: "the read failed" },
-  absent: { labelWord: "absent", heading: "Projects", body: "not declared", pointer: "see the store" },
-};
-
-const renderList = (items: ProjectListDTO["items"], total = items.length, generation: number | null = 7): string =>
-  renderToStaticMarkup(
-    <Projects
-      model={projectListModel({ data: { items, total }, projection: { ...projection, generation } })}
-      copy={projectsCopy}
-    />,
-  );
-
-const detailCopy: ProjectDetailCopy = {
-  openIssuesUnit: "open issues",
-  breadcrumb: { label: "Breadcrumb", trail: "Projects" },
-  tabLabel: "Features",
-  features: { issues: "Issues" },
-  milestones: {
-    milestonesHeading: "Milestones",
-    milestonesUnit: "milestones",
-    unassignedUnit: "unassigned issues",
-    milestoneOpen: (open) => `${open} open`,
-    countLabels: { open: "open", resolved: "resolved", retired: "retired without resolution", total: "total" },
-    effort: (sessions) => `${sessions} sessions`,
-    unestimated: "unestimated",
-    unassigned: (count) => `${count} unassigned`,
-    writes: {
-      create: "Create",
-      nameLabel: "Milestone name",
-      effortLabel: "Sessions",
-      effortInvalid: "The session count must be a whole number of at least 1, or left empty.",
-      statusLabel: "Status",
-      edit: "Edit",
-      save: "Save",
-      cancel: "Cancel",
-      assign: "Assign issues",
-      unassign: "Unassign",
-      assignCap: "Showing the first 50 unassigned open issues.",
-      assignLoading: "Loading assignable issues…",
-      assignFailed: "The assignable issues could not be read:",
-      assignRetry: "Retry",
-      remove: "Remove",
-      removeConfirm: "Remove this milestone?",
-      refusalLead: "The store refused the change:",
-    },
-    timelineUnassigned: "unassigned",
-    timelineUnassignedIssues: (count) => `${count} issues`,
+const copy: MilestonesCopy = {
+  pageTitle: "Milestones",
+  milestonesHeading: "Milestones",
+  milestonesUnit: "milestones",
+  unassignedUnit: "unassigned issues",
+  milestoneOpen: (open) => `${open} open`,
+  countLabels: { open: "open", resolved: "resolved", retired: "retired without resolution", total: "total" },
+  effort: (sessions) => `${sessions} sessions`,
+  unestimated: "unestimated",
+  unassigned: (count) => `${count} unassigned`,
+  writes: {
+    create: "Create",
+    nameLabel: "Milestone name",
+    effortLabel: "Sessions",
+    effortInvalid: "The session count must be a whole number of at least 1, or left empty.",
+    statusLabel: "Status",
+    edit: "Edit",
+    save: "Save",
+    cancel: "Cancel",
+    assign: "Assign issues",
+    unassign: "Unassign",
+    assignCap: "Showing the first 50 unassigned open issues.",
+    assignLoading: "Loading assignable issues…",
+    assignFailed: "The assignable issues could not be read:",
+    assignRetry: "Retry",
+    remove: "Remove",
+    removeConfirm: "Remove this milestone?",
+    refusalLead: "The store refused the change:",
   },
-  scope: { label: (id) => `project: ${id}`, clear: "Clear the project scope" },
+  timelineUnassigned: "unassigned",
+  timelineUnassignedIssues: (count) => `${count} issues`,
   absence: {
     empty: { labelWord: "empty", heading: "Milestones", body: "no milestones yet", hint: "add one" },
     unavailable: { labelWord: "unavailable", heading: "Milestones", body: "the read failed" },
-    "not-applicable": { labelWord: "n/a", heading: "Milestones", body: "no project resolves" },
+    "not-applicable": { labelWord: "n/a", heading: "Milestones", body: "no subject resolves" },
   },
 };
 
-const renderDetail = (
+const renderMilestones = (
   input: {
     milestones?: Resolved<MilestonesModel>;
-    feature?: "issues";
-    identity?: ProjectIdentity;
-    writes?: ProjectDetailProps["writes"];
-    assignableIssues?: ProjectDetailProps["assignableIssues"];
-    drafts?: ProjectDetailProps["drafts"];
-    onRetryAssignable?: ProjectDetailProps["onRetryAssignable"];
-  },
-  onClearScope?: () => void,
+    writes?: MilestonesProps["writes"];
+    assignableIssues?: MilestonesProps["assignableIssues"];
+    drafts?: MilestonesProps["drafts"];
+    onRetryAssignable?: MilestonesProps["onRetryAssignable"];
+  } = {},
 ): string =>
   renderToStaticMarkup(
-    <ProjectDetailScreen
-      identity={input.identity ?? projectIdentity(identityRow())}
-      feature={input.feature ?? DEFAULT_PROJECT_FEATURE}
-      onFeatureChange={() => {}}
+    <Milestones
       milestones={input.milestones ?? armOf(milestoneRead())}
-      issues={<div data-ms-scoped-list="issues" />}
-      copy={detailCopy}
+      copy={copy}
       {...(input.writes === undefined ? {} : { writes: input.writes })}
       {...(input.assignableIssues === undefined ? {} : { assignableIssues: input.assignableIssues })}
       {...(input.drafts === undefined ? {} : { drafts: input.drafts })}
       {...(input.onRetryAssignable === undefined ? {} : { onRetryAssignable: input.onRetryAssignable })}
-      onBack={() => {}}
-      onClearScope={onClearScope}
     />,
   );
 
-describe("Projects list — the facts of §8.2", () => {
-  const items = [
-    { projectId: "engine", project: catalogEntry(), openIssues: 14 },
-    { projectId: "_default", project: catalogEntry({ id: "_default", title: "_default", description: null, lifecycle: "active" }), openIssues: 0 },
-  ];
-  const html = renderList(items);
+describe("Milestones — the repository screen", () => {
+  const html = renderMilestones();
 
-  test("title, id, lifecycle, open count and description", () => {
-    for (const expected of ["Engine", "engine", "active", "14 open", "Store, projection and gates"]) {
-      expect(html).toContain(expected);
+  test("the screen head is the Milestones title, with no project identity or feature tabs", () => {
+    expect(html).toContain('data-ms-screen="milestones"');
+    expect(html).toContain(">Milestones</h1>");
+    expect(html).not.toContain("role=\"tab\"");
+    expect(html).not.toContain("data-ms-feature=");
+    expect(html).not.toContain("data-ms-scope-chip");
+    expect(html).not.toContain("data-ms-scope-clear");
+  });
+
+  test("NEGATIVE: no project or roadmap vocabulary reaches the screen", () => {
+    for (const removed of ["Project", "project:", "Roadmap", "roadmap"]) {
+      expect(html).not.toContain(removed);
     }
-  });
-
-  test("a project without a description says so rather than rendering an empty cell", () => {
-    expect(html).toContain("_default");
-    expect(html).toContain("—");
-  });
-
-  test("_default is a real row, not a hidden one", () => {
-    // It is the store's bucket for unattributed records (D12). Hiding it would
-    // hide that the harness keeps one at all.
-    // The list is the prototype's row list now, not a DataTable: the same hook rides
-    // the row element rather than a `data-ms-row-key`.
-    expect(html).toContain('data-ms-project="_default"');
-  });
-
-  test("NEGATIVE: no counter from the read envelope", () => {
-    for (const counter of ["storeRevision", "catalogRevision", "builtAt", "checkedAt", "revision", "sourceHash"]) {
-      expect(html).not.toContain(counter);
-    }
-  });
-});
-
-describe("ProjectDetail — the milestone body and the fixed feature set", () => {
-  const html = renderDetail({});
-
-  test("the fixed feature set renders, in order", () => {
-    expect(html).toContain("Issues");
-    // see packages/ui/src/screens/projects-screens.test.tsx - Iterations carry no project relation, so no scoped iteration tab exists.
-    expect(html).not.toContain("Iterations");
-    expect(html.match(/role="tab"/g)?.length).toBe(1);
-  });
-
-  test("Issues is the default for every project, by constant not by content", () => {
-    expect(DEFAULT_PROJECT_FEATURE).toBe("issues");
-    expect(PROJECT_FEATURES).toEqual(["issues"]);
-    expect(html).toContain('data-ms-feature="issues"');
-    expect(html).toContain('aria-selected="true"');
-  });
-
-  test("NEGATIVE: no tab, route or label named roadmap survives", () => {
-    expect(html).not.toContain("Roadmap");
-    expect(html).not.toContain("roadmap");
-  });
-
-  test("the milestone rollup is the default body", () => {
-    expect(html).toContain('data-ms-milestones=""');
-    expect(html).toContain('data-ms-milestone-timeline=""');
-  });
-
-  test("it never auto-selects a feature that has content", () => {
-    const empty = renderDetail({ milestones: armOf(milestoneRead({ milestones: [], issues: [], unassignedIssues: 0 })) });
-    // see packages/ui/src/screens/projects-screens.test.tsx - // The milestone set is empty and Issues would have content — the tab must not move.
-    expect(empty).toContain('data-ms-absence="empty"');
-    expect(empty).toContain('data-ms-feature="issues"');
-  });
-
-  test("the identity head carries id, lifecycle and the list's own title", () => {
-    expect(html).toContain("Engine");
-    expect(html).toContain("active");
-    expect(html).toContain('aria-current="page"');
   });
 
   test("NEGATIVE: no counter from the read envelope", () => {
@@ -304,27 +172,11 @@ describe("ProjectDetail — the milestone body and the fixed feature set", () =>
   });
 });
 
-describe("ProjectDetail — the header description", () => {
-  const html = renderDetail({});
-
-  test("the project's description sits in the header, above the identity meta", () => {
-    expect(html).toContain('data-ms-direction=""');
-    expect(html).toContain("Store, projection and gates");
-    // see packages/ui/src/screens/projects-screens.test.tsx - // Above the identity meta line: the description precedes the head's meta.
-    expect(html.indexOf("Store, projection and gates")).toBeLessThan(html.indexOf("detail-meta"));
-    expect(html).not.toContain("<details");
-  });
-
-  test("no description renders nothing, not a dash", () => {
-    const bare = renderDetail({ identity: projectIdentity(identityRow({ description: null })) });
-    expect(bare).not.toContain('data-ms-direction=""');
-  });
-});
-
-describe("ProjectDetail — the milestone timeline", () => {
-  const html = renderDetail({});
+describe("Milestones — the milestone timeline", () => {
+  const html = renderMilestones();
 
   test("one node per milestone plus the trailing unassigned node", () => {
+    expect(html).toContain('data-ms-milestones=""');
     expect(html).toContain('data-ms-milestone-timeline=""');
     expect(html).toContain('data-ms-timeline-node="9f2c4a10"');
     expect(html).toContain('data-ms-timeline-node="unassigned"');
@@ -338,7 +190,7 @@ describe("ProjectDetail — the milestone timeline", () => {
   });
 
   test("nodes follow the store's ordinal order, then the unassigned node", () => {
-    const ordered = renderDetail({
+    const ordered = renderMilestones({
       milestones: armOf(
         milestoneRead({
           milestones: [
@@ -395,10 +247,10 @@ describe("ProjectDetail — the milestone timeline", () => {
   });
 
   test("an unestimated milestone says so in its own node", () => {
-    const page = renderDetail({
+    const page = renderMilestones({
       milestones: armOf(
         milestoneRead({
-          milestones: [milestoneRow({ milestoneId: "never", name: "Never estimated", effortSessions: null, status: null, totalIssues: 0 })],
+          milestones: [milestoneRow({ milestoneId: "never", name: "Never estimated", effortSessions: null, status: "planned", totalIssues: 0 })],
           issues: [],
           unassignedIssues: 0,
         }),
@@ -410,8 +262,8 @@ describe("ProjectDetail — the milestone timeline", () => {
   });
 });
 
-describe("ProjectDetail — the milestone board", () => {
-  const html = renderDetail({});
+describe("Milestones — the milestone board", () => {
+  const html = renderMilestones();
 
   test("the board carries status, effort sessions, the four tallies and its issues", () => {
     const block = boardBlockOf(html, "9f2c4a10");
@@ -425,10 +277,6 @@ describe("ProjectDetail — the milestone board", () => {
     const effortClose = block.indexOf("</span>", effortAt) + "</span>".length;
     expect(block.slice(effortAt, effortClose)).toContain(String(effortSessions));
     expect(block).toContain("I-000870");
-    // The prototype's row states four tallies, each its own number-and-label pair. Assert
-    // the numbers through their own hooks: labels alone would pass even if every count
-    // rendered as zero, and `retired without resolution` contains `resolved`.
-    // The fixture's milestone: 10 total, 4 open, 6 resolved, 0 otherwise retired.
     for (const [key, value] of [
       ["open", "4"],
       ["resolved", "6"],
@@ -440,11 +288,11 @@ describe("ProjectDetail — the milestone board", () => {
   });
 
   test("an unestimated milestone says so on the board row, and the estimate never leaks to another row", () => {
-    const page = renderDetail({
+    const page = renderMilestones({
       milestones: armOf(
         milestoneRead({
           milestones: [
-            milestoneRow({ milestoneId: "never", name: "Never estimated", effortSessions: null, status: null, totalIssues: 0 }),
+            milestoneRow({ milestoneId: "never", name: "Never estimated", effortSessions: null, status: "planned", totalIssues: 0 }),
             milestoneRow({ milestoneId: "estimated", name: "Estimated", effortSessions: 4, totalIssues: 0, openIssues: 0, resolvedIssues: 0 }),
           ],
           issues: [],
@@ -463,37 +311,34 @@ describe("ProjectDetail — the milestone board", () => {
   });
 });
 
-describe("ProjectDetail — the milestone body's arms", () => {
+describe("Milestones — the milestone body's arms", () => {
   test("an empty milestone set is the empty arm — no board, no zero-width bar", () => {
-    const html = renderDetail({
+    const html = renderMilestones({
       milestones: armOf(milestoneRead({ milestones: [], issues: [], unassignedIssues: 0 })),
     });
     expect(html).toContain('data-ms-absence="empty"');
     expect(html).not.toContain('data-ms-milestones=""');
     expect(html).not.toContain("progressbar");
-    // see packages/ui/src/screens/projects-screens.test.tsx - // The header still states the catalog description.
-    expect(html).toContain('data-ms-direction=""');
-    expect(html).toContain("Store, projection and gates");
   });
 
   test("unassigned issues alone populate the body", () => {
-    const html = renderDetail({
+    const html = renderMilestones({
       milestones: armOf(milestoneRead({ milestones: [], issues: [], unassignedIssues: 4 })),
     });
     expect(html).not.toContain('data-ms-absence="empty"');
     expect(html).toContain('data-ms-unassigned="4"');
   });
 
-  test("a not-applicable member renders its own arm with the store's reason", () => {
-    const html = renderDetail({
-      milestones: milestonesArm({ state: "not-applicable", reason: "no project resolves for this read" }),
+  test("a not-applicable arm renders its own copy with the reason", () => {
+    const html = renderMilestones({
+      milestones: { kind: "not-applicable", reason: "no subject resolves for this read" },
     });
     expect(html).toContain('data-ms-absence="not-applicable"');
-    expect(html).toContain("no project resolves for this read");
+    expect(html).toContain("no subject resolves for this read");
   });
 
   test("an unavailable member renders its own arm, carrying the store's message", () => {
-    const html = renderDetail({
+    const html = renderMilestones({
       milestones: milestonesArm({ state: "unavailable", reason: "the milestone read could not be completed" }),
     });
     expect(html).toContain('data-ms-absence="unavailable"');
@@ -501,41 +346,14 @@ describe("ProjectDetail — the milestone body's arms", () => {
   });
 
   test("a pending read renders no arm", () => {
-    const html = renderDetail({ milestones: { kind: "loading" } });
+    const html = renderMilestones({ milestones: { kind: "loading" } });
     expect(html).not.toContain('data-ms-absence=');
     expect(html).not.toContain('data-ms-milestones=""');
   });
 });
 
-describe("ProjectDetail — the scoped features carry a removable scope chip", () => {
-  test("the chip's × only exists when the host can handle it", () => {
-    // It was rendered with no handler and no prop to attach one: a control that looks
-    // removable and does nothing.
-    const withHandler = renderDetail({ feature: "issues" }, () => {});
-    expect(withHandler).toContain('data-ms-scope-clear="engine"');
-    const withoutHandler = renderDetail({ feature: "issues" });
-    expect(withoutHandler).toContain('data-ms-scope-chip="engine"');
-    expect(withoutHandler).not.toContain("data-ms-scope-clear");
-  });
-  test("the Issues feature shows the project chip and the scoped list", () => {
-    const html = renderDetail({ feature: "issues" }, () => {});
-    expect(html).toContain('data-ms-scope-chip="engine"');
-    expect(html).toContain("project: engine");
-    expect(html).toContain('data-ms-scope-clear="engine"');
-    expect(html).toContain('data-ms-scoped-list="issues"');
-  });
-
-  test("clearing the scope is reported to the model, not handled in the screen", () => {
-    // The clear affordance is a labelled button carrying the project id; the host
-    // turns it into a store-wide list. Asserting the hook is what keeps the
-    // screen from owning the scope.
-    const html = renderDetail({ feature: "issues" }, () => {});
-    expect(html).toContain('aria-label="Clear the project scope"');
-  });
-});
-
-describe("ProjectDetail — the milestone write controls (plan Task 4, minus remove)", () => {
-  const writes = (over: Partial<NonNullable<ProjectDetailProps["writes"]>> = {}): NonNullable<ProjectDetailProps["writes"]> => ({
+describe("Milestones — the milestone write controls", () => {
+  const writes = (over: Partial<NonNullable<MilestonesProps["writes"]>> = {}): NonNullable<MilestonesProps["writes"]> => ({
     busy: false,
     refusal: null,
     create: () => {},
@@ -546,7 +364,7 @@ describe("ProjectDetail — the milestone write controls (plan Task 4, minus rem
   });
 
   test("the create form, edit controls, assign picker and unassign buttons render", () => {
-    const html = renderDetail({
+    const html = renderMilestones({
       writes: writes(),
       assignableIssues: [{ id: "I-000900", title: "Loose end", severity: "low", revision: 3 }],
     });
@@ -564,17 +382,15 @@ describe("ProjectDetail — the milestone write controls (plan Task 4, minus rem
   });
 
   test("the assign picker's summary is the control, and the cap is stated when it applies", () => {
-    const html = renderDetail({
+    const html = renderMilestones({
       writes: writes(),
       assignableIssues: [{ id: "I-000900", title: "Loose end", severity: "low", revision: 3 }],
     });
-    // The summary itself carries the label and the list's only interactive role: a
-    // nested button swallowed activation, which left the visible trigger inert.
     expect(html).toContain('<summary class="link" data-ms-milestone-assign-toggle="9f2c4a10">Assign issues</summary>');
     expect(html).not.toMatch(/<summary[^>]*>\s*<button/);
     expect(html).not.toContain('tabindex="-1"');
 
-    const capped = renderDetail({
+    const capped = renderMilestones({
       writes: writes(),
       assignableIssues: Array.from({ length: ASSIGNABLE_ISSUE_LIMIT }, (_, index) => ({
         id: `I-0009${String(index).padStart(2, "0")}`,
@@ -588,33 +404,32 @@ describe("ProjectDetail — the milestone write controls (plan Task 4, minus rem
   });
 
   test("no write surface, no controls: the read-only page stays read-only", () => {
-    const html = renderDetail({});
+    const html = renderMilestones();
     expect(html).not.toContain('data-ms-milestone-create=""');
     expect(html).not.toContain("data-ms-unassign-issue");
   });
 
   test("a refusal is surfaced verbatim and a busy write disables the controls", () => {
-    const refused = renderDetail({ writes: writes({ refusal: "[milestone.revision-conflict] Store revision changed since it was observed." }) });
+    const refused = renderMilestones({ writes: writes({ refusal: "[milestone.revision-conflict] Store revision changed since it was observed." }) });
     expect(refused).toContain('data-ms-write-refusal=""');
     expect(refused).toContain("[milestone.revision-conflict] Store revision changed since it was observed.");
-    const busy = renderDetail({ writes: writes({ busy: true }) });
+    const busy = renderMilestones({ writes: writes({ busy: true }) });
     expect((busy.match(/disabled=""/g) ?? []).length).toBeGreaterThan(2);
   });
 
   test("the remove control arms a two-step confirm, not a direct delete", () => {
-    const html = renderDetail({ writes: writes(), assignableIssues: [] });
-    // The first render arms the confirm; the removal itself is a separate click.
+    const html = renderMilestones({ writes: writes(), assignableIssues: [] });
     expect((html.match(/data-ms-milestone-remove=""/g) ?? []).length).toBe(1);
     expect(html).not.toContain('data-ms-milestone-remove="9f2c4a10"');
   });
 
   test("NEGATIVE: no write surface, no remove control", () => {
-    const html = renderDetail({});
+    const html = renderMilestones();
     expect(html).not.toContain("data-ms-milestone-remove");
   });
 });
 
-describe("ProjectDetail — the edit form's draft and patch contract", () => {
+describe("Milestones — the edit form's draft and patch contract", () => {
   const stored = (): MilestonesModel["milestones"][number] => {
     const arm = armOf(milestoneRead());
     if (arm.kind !== "populated") throw new Error("the milestone fixture must read as populated");
@@ -711,7 +526,7 @@ describe("ProjectDetail — the edit form's draft and patch contract", () => {
   });
 
   test("the rendered timeline places the gap-created milestone last", () => {
-    const html = renderDetail({
+    const html = renderMilestones({
       milestones: armOf(
         milestoneRead({
           milestones: [
@@ -739,10 +554,6 @@ describe("ProjectDetail — the edit form's draft and patch contract", () => {
   });
 
   test("the host's keepDraft verdict WINS over the refusal string (a conflict keeps the draft)", () => {
-    // see packages/ui/src/screens/projects-screens.test.tsx - // A revision conflict carries a refusal message AND must keep the draft; an
-    // accepted write carries neither and clears it. These two inputs agree with the
-    // refusal string, so they pin the ordinary path — the divergent cases below pin
-    // that the FIELD is the one being read.
     const typed = { name: "Typed before the conflict", effort: "4" };
     const conflict = { refusal: "[milestone.revision-conflict] the store moved", keepDraft: true };
     expect(draftAfterWrite(typed, conflict)).toEqual(typed);
@@ -751,28 +562,20 @@ describe("ProjectDetail — the edit form's draft and patch contract", () => {
   });
 
   test("keepDraft:true with NO refusal keeps the draft — the field is read, not derived", () => {
-    // see packages/ui/src/screens/projects-screens.test.tsx - // Divergent input 1: the refusal string says nothing, yet the host states the
-    // draft survives. A consumer that dropped the `keepDraft` read would fall back to
-    // `refusal !== null` → `false` → clear, and this fails.
     const typed = { name: "Still mine", effort: "9", status: "active" };
     expect(draftAfterWrite(typed, { refusal: null, keepDraft: true })).toEqual(typed);
   });
 
   test("keepDraft:false WITH a terminal refusal clears the draft — keepDraft beats refusal !== null", () => {
-    // see packages/ui/src/screens/projects-screens.test.tsx - // Divergent input 2: a terminal refusal string is present (which the old rule read
-    // as "keep") while the host states the draft does not survive. Reading the refusal
-    // string would keep it; reading `keepDraft` clears it — so this fails if the field
-    // is ignored.
     const typed = { name: "Typed", effort: "4" };
     expect(
       draftAfterWrite(typed, { refusal: "[milestone.invalid-input] Name must not be blank.", keepDraft: false }),
     ).toBeNull();
   });
-
 });
 
-describe("ProjectDetail — the write controls reach every answered arm", () => {
-  const writes: NonNullable<ProjectDetailProps["writes"]> = {
+describe("Milestones — the write controls reach every answered arm", () => {
+  const writes: NonNullable<MilestonesProps["writes"]> = {
     busy: false,
     refusal: null,
     create: () => {},
@@ -782,34 +585,30 @@ describe("ProjectDetail — the write controls reach every answered arm", () => 
   };
 
   test("an EMPTY milestone set still renders the create form, so the first one is creatable", () => {
-    const html = renderDetail({
+    const html = renderMilestones({
       milestones: armOf(milestoneRead({ milestones: [], issues: [], unassignedIssues: 0 })),
       writes,
     });
-    // The empty arm is what a project with no milestones reads as — and the create
-    // control must be there, or the first milestone can never be added.
     expect(html).toContain('data-ms-absence="empty"');
     expect(html).toContain('data-ms-milestone-create=""');
   });
 
   test("a populated board renders the create form beside it", () => {
-    const html = renderDetail({ writes });
+    const html = renderMilestones({ writes });
     expect(html).toContain('data-ms-milestones-arm="populated"');
     expect(html).toContain('data-ms-milestone-create=""');
   });
 
   test("no write surface, no create form, whatever the arm", () => {
-    const empty = renderDetail({
+    const empty = renderMilestones({
       milestones: armOf(milestoneRead({ milestones: [], issues: [], unassignedIssues: 0 })),
     });
     expect(empty).not.toContain("data-ms-milestone-create");
-    expect(renderDetail({})).not.toContain("data-ms-milestone-create");
+    expect(renderMilestones()).not.toContain("data-ms-milestone-create");
   });
 });
 
-describe("ProjectDetail — the host-owned draft store", () => {
-  // see packages/ui/src/screens/projects-screens.test.tsx - // why: the forms live under the milestone read, so a refresh unmounts them — the draft must
-  // be the host's, keyed per target, or the operator's typed text dies with the subtree.
+describe("Milestones — the host-owned draft store", () => {
   test("the store keeps one draft per target, and clear drops only that target", () => {
     const store = createMilestoneDraftStore();
     expect(store.read("create")).toBeUndefined();
@@ -824,15 +623,20 @@ describe("ProjectDetail — the host-owned draft store", () => {
     expect(store.read("m-1")).toEqual({ name: "Renamed", effort: "9", status: "active" });
   });
 
+  test("the repository draft key is the target itself, callable with an undefined scope", () => {
+    expect(milestoneDraftTargetKey(undefined, "create")).toBe("create");
+    expect(milestoneDraftTargetKey(undefined, "9f2c4a10")).toBe("9f2c4a10");
+  });
+
   test("a re-mounted form seeds from the store: the draft survives the refresh", () => {
     const store = createMilestoneDraftStore();
-    store.write("engine:create", { name: "Typed before the conflict", effort: "4" });
+    store.write(milestoneDraftTargetKey(undefined, "create"), { name: "Typed before the conflict", effort: "4" });
     const writes = { busy: false, refusal: null, create: () => {}, update: () => {}, assign: () => {}, remove: () => {} };
-    const html = renderDetail({ writes, drafts: store });
+    const html = renderMilestones({ writes, drafts: store });
     expect(html).toContain('value="Typed before the conflict"');
     expect(html).toContain('value="4"');
-    store.clear("engine:create");
-    const empty = renderDetail({ writes, drafts: store });
+    store.clear(milestoneDraftTargetKey(undefined, "create"));
+    const empty = renderMilestones({ writes, drafts: store });
     expect(empty).toContain('data-ms-milestone-create=""');
     expect(empty).not.toContain('value="Typed before the conflict"');
   });
@@ -874,10 +678,8 @@ describe("milestonesArm — the one absence authority for the milestone body", (
     expect(armOf(milestoneRead({ milestones: [], issues: [], unassignedIssues: 0 })).kind).toBe("empty");
   });
 
-  test("the member's own not-applicable and unavailable states pass through", () => {
-    const notApplicable: OverviewMember<MilestoneRead> = { state: "not-applicable", reason: "no project resolves" };
+  test("the member's unavailable state passes through", () => {
     const unavailable: OverviewMember<MilestoneRead> = { state: "unavailable", reason: "store refused" };
-    expect(milestonesArm(notApplicable)).toEqual({ kind: "not-applicable", reason: "no project resolves" });
     expect(milestonesArm(unavailable)).toEqual({ kind: "unavailable", reason: "store refused" });
   });
 
@@ -893,8 +695,8 @@ describe("milestonesArm — the one absence authority for the milestone body", (
   });
 });
 
-describe("ProjectDetail — the assign picker's three arms", () => {
-  const writes: NonNullable<ProjectDetailProps["writes"]> = {
+describe("Milestones — the assign picker's three arms", () => {
+  const writes: NonNullable<MilestonesProps["writes"]> = {
     busy: false,
     refusal: null,
     create: () => {},
@@ -905,23 +707,21 @@ describe("ProjectDetail — the assign picker's three arms", () => {
   const offered = [{ id: "I-000900", title: "Loose end", severity: "low", revision: 3 }];
 
   test("a ready read offers the issues behind the control", () => {
-    const html = renderDetail({ writes, assignableIssues: offered });
+    const html = renderMilestones({ writes, assignableIssues: offered });
     expect(html).toContain('data-ms-milestone-assign=""');
     expect(html).toContain('data-ms-assign-issue="I-000900"');
     expect(html).not.toContain("data-ms-assign-error");
   });
 
   test("a pending read says so instead of pretending the set is empty", () => {
-    const html = renderDetail({ writes, assignableIssues: { kind: "loading" } });
+    const html = renderMilestones({ writes, assignableIssues: { kind: "loading" } });
     expect(html).toContain('data-ms-assign-loading=""');
     expect(html).toContain("Loading assignable issues");
     expect(html).not.toContain("data-ms-assign-error");
   });
 
   test("a failed read states the cause in place and offers the retry", () => {
-    // see packages/ui/src/screens/projects-screens.test.tsx - // The picker must not vanish (an entry the operator cannot find reads as
-    // "nothing to assign") and it must not spin forever.
-    const html = renderDetail({
+    const html = renderMilestones({
       writes,
       assignableIssues: { kind: "failed", reason: "the store could not be read" },
       onRetryAssignable: () => {},
@@ -931,12 +731,11 @@ describe("ProjectDetail — the assign picker's three arms", () => {
     expect(html).toContain("the store could not be read");
     expect(html).toContain('data-ms-assign-retry=""');
     expect(html).toContain("Retry");
-    // see packages/ui/src/screens/projects-screens.test.tsx - // The control is rendered at the milestone's own actions, not above the board.
     expect(boardBlockOf(html, "9f2c4a10")).toContain('data-ms-assign-error=""');
   });
 
   test("without a host retry the failure still states the cause, without a dead button", () => {
-    const html = renderDetail({ writes, assignableIssues: { kind: "failed", reason: "timeout" } });
+    const html = renderMilestones({ writes, assignableIssues: { kind: "failed", reason: "timeout" } });
     expect(html).toContain('data-ms-assign-error=""');
     expect(html).toContain("timeout");
     expect(html).not.toContain("data-ms-assign-retry");

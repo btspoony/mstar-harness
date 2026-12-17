@@ -223,8 +223,10 @@ create table occurrences(
 create table relations(
   from_issue text not null references issues(id),
   relation text not null,
-  to_issue text not null references issues(id),
-  primary key (from_issue, relation, to_issue)
+  to_issue text references issues(id),
+  to_ref text,
+  primary key (from_issue, relation, to_issue),
+  check ((to_issue is null) <> (to_ref is null))
 );
 create table provenance(
   id integer primary key,
@@ -364,11 +366,14 @@ insert into issues(id, project_id, title, kind, severity, disposition, impact, a
 values ('I-000002', 'p-one', 'Second finding', 'risk', 'medium', 'resolved', 'Risk', 'Mitigated', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'identity-two');
 insert into occurrences(issue_id, occurrence_key, source_kind, source_identity, root_cause_key, acceptance_key, location, observed_behavior, evidence_json, discovered_at, recorded_at)
 values ('I-000001', 'occ-one', 'test', 'suite/one', 'root-one', 'accept-one', 'packages/engine', 'observed', '{}', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
+insert into occurrences(issue_id, occurrence_key, source_kind, source_identity, root_cause_key, acceptance_key, location, observed_behavior, evidence_json, discovered_at, recorded_at)
+values ('I-000002', 'occ-two', 'test', 'suite/two', 'root-two', 'accept-two', 'packages/engine', 'observed', '{}', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
 insert into issue_transitions(issue_id, from_disposition, to_disposition, actor, occurred_at, recorded_at, reason, evidence_json, issue_revision)
 values ('I-000002', 'open', 'resolved', 'tester', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'fixed', '{}', 2);
 insert into provenance(issue_id, kind, target, source_hash, origin)
 values ('I-000001', 'plan', 'plan-one', 'hash-one', 'scoped');
 insert into relations(from_issue, relation, to_issue) values ('I-000001', 'related', 'I-000002');
+insert into relations(from_issue, relation, to_issue, to_ref) values ('I-000001', 'blocks', null, 'external:issue-9');
 insert into project_bindings(project_id, provider, workspace, team, remote_project, revision, updated_at)
 values ('p-one', 'linear', 'acme', 'ENG', 'acme/eng', 1, '2026-11-21T00:00:00.000Z');
 insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at)
@@ -433,15 +438,14 @@ async function stagedRows(location: CollaborationLocation): Promise<StagedRows> 
   return readCollaborationStage(location, ({ db, authority }) => {
     const rows: Record<string, Array<Record<string, unknown>>> = {};
     for (const table of [
-      "projects",
+      "milestones",
       "issues",
       "issue_counter",
       "occurrences",
       "issue_transitions",
       "provenance",
       "relations",
-      "project_bindings",
-      "project_milestones",
+      "repository_binding",
     ]) {
       rows[table] = db.prepare(`select * from ${table}`).all() as Array<Record<string, unknown>>;
     }
@@ -522,7 +526,7 @@ describe("collaboration cutover", () => {
     const manifest = await planCollaborationCutover(source.context);
     expect(manifest.blockers).toEqual([]);
     expect(manifest.source).toMatchObject({ storeId: source.storeId, epoch: 1, schemaVersion: MIGRATIONS.length, revision: 7 });
-    expect(manifest.counts).toMatchObject({ issues: 2, occurrences: 1, relations: 1, provenance: 1, issue_counter: 1 });
+    expect(manifest.counts).toMatchObject({ issues: 2, occurrences: 2, relations: 2, provenance: 1, issue_counter: 1 });
 
     const receipt = await applyCollaborationCutover(source.context, manifest);
     expect(receipt).toMatchObject({ manifestId: manifest.manifestId, phase: "verified", replayed: false });
@@ -534,11 +538,19 @@ describe("collaboration cutover", () => {
     expect(ids(staged.rows.issues!, "id")).toEqual(["I-000001", "I-000002"]);
     expect(staged.rows.issues!.find((row) => row.id === "I-000001")?.milestone_id).toBe("m-one");
     expect(staged.rows.issues!.find((row) => row.id === "I-000002")?.disposition).toBe("resolved");
+    expect(staged.rows.issues!.every((row) => !("project_id" in row))).toBe(true);
+    expect(staged.rows.issues!.every((row) => typeof row.issue_ref === "string" && row.issue_ref.startsWith("mstar:issue:"))).toBe(true);
     expect(staged.rows.issue_counter![0]?.next_value).toBe(3);
-    expect(ids(staged.rows.projects!, "project_id")).toEqual(["p-one"]);
-    expect(staged.rows.projects![0]).toMatchObject({ title: "Project One", relative_path: "p-one/roadmap.md" });
+    expect(ids(staged.rows.milestones!, "milestone_id")).toEqual(["m-one"]);
+    expect(staged.rows.milestones![0]).toMatchObject({ name: "Milestone One", ordinal: 0, effort_sessions: null });
     expect(ids(staged.rows.issue_transitions!, "to_disposition")).toEqual(["resolved"]);
-    expect(staged.rows.project_bindings![0]?.remote_project).toBe("acme/eng");
+    expect(staged.rows.repository_binding![0]).toMatchObject({ id: 1, remote_project: "acme/eng" });
+    expect(staged.rows.relations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ from_issue: "I-000001", relation: "related", to_issue: "I-000002", to_ref: null }),
+        expect.objectContaining({ from_issue: "I-000001", relation: "blocks", to_issue: null, to_ref: "external:issue-9" }),
+      ]),
+    );
     expect(staged.foreignKeyViolations).toEqual([]);
 
     await expect(readCollaborationAuthority(source.context)).rejects.toMatchObject({ code: "collaboration.not-active" });
@@ -588,10 +600,10 @@ values ('document', 'doc-one', 'Doc One', 'knowledge', 'notes/one.md', 'knowledg
     expect((await applyCollaborationCutover(source.context, manifest)).phase).toBe("verified");
 
     const staged = await stagedRows(location);
-    expect(staged.rows.projects).toEqual([
-      expect.objectContaining({ project_id: "p-one", title: "Project One", relative_path: "p-one/roadmap.md" }),
+    expect(staged.rows.milestones).toEqual([
+      expect.objectContaining({ milestone_id: "m-one", name: "Milestone One", ordinal: 0 }),
     ]);
-    expect(staged.rows.project_milestones![0]).toMatchObject({ milestone_id: "m-one", project_id: "p-one" });
+    expect(staged.rows.repository_binding![0]).toMatchObject({ id: 1, provider: "linear", remote_project: "acme/eng" });
     expect(staged.rows.issues!.find((row) => row.id === "I-000001")?.milestone_id).toBe("m-one");
     expect(staged.foreignKeyViolations).toEqual([]);
 
@@ -628,7 +640,8 @@ values ('p-one', '# Roadmap', 'roadmap-hash', 1, '2026-11-21T00:00:00.000Z');
     expect(manifest.blockers).toEqual([]);
     expect((await applyCollaborationCutover(source.context, manifest)).phase).toBe("verified");
     const staged = await stagedRows(location);
-    expect(staged.rows.projects!.map((row) => row.project_id)).toEqual(["p-one"]);
+    expect(staged.rows.milestones!.map((row) => row.milestone_id)).toEqual(["m-one"]);
+    expect(staged.rows.repository_binding![0]?.remote_project).toBe("acme/eng");
     expect(staged.foreignKeyViolations).toEqual([]);
 
     expect((await activateCollaborationCutover(source.context, manifest, cutoverOptions(source.context, manifest.source))).phase).toBe("active");
@@ -718,6 +731,8 @@ values ('p-one:linear', 'pull', 'run-9', 42, 'host-a', '2026-11-21T00:00:00.000Z
       drifted.db.exec(`
 insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, identity_key)
 values ('I-000003', 'p-one', 'Late finding', 'bug', 'low', 'open', 'late', 'stays fixed', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'identity-three');
+insert into occurrences(issue_id, occurrence_key, source_kind, source_identity, root_cause_key, acceptance_key, location, observed_behavior, evidence_json, discovered_at, recorded_at)
+values ('I-000003', 'occ-three', 'test', 'suite/three', 'root-three', 'accept-three', 'packages/engine', 'observed', '{}', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
 `);
     } finally {
       drifted.close();
@@ -939,6 +954,8 @@ values ('I-000003', 'p-one', 'Late finding', 'bug', 'low', 'open', 'late', 'stay
       drifted.db.exec(`
 insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, identity_key)
 values ('I-000003', 'p-one', 'Late finding', 'bug', 'low', 'open', 'late', 'stays fixed', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'identity-three');
+insert into occurrences(issue_id, occurrence_key, source_kind, source_identity, root_cause_key, acceptance_key, location, observed_behavior, evidence_json, discovered_at, recorded_at)
+values ('I-000003', 'occ-three', 'test', 'suite/three', 'root-three', 'accept-three', 'packages/engine', 'observed', '{}', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
 `);
     } finally {
       drifted.close();
@@ -1052,6 +1069,8 @@ values ('I-000003', 'p-one', 'Late finding', 'bug', 'low', 'open', 'late', 'stay
       drifted.db.exec(`
 insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, identity_key)
 values ('I-000009', 'p-one', 'Unannounced finding', 'bug', 'low', 'open', 'late', 'stays fixed', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'identity-nine');
+insert into occurrences(issue_id, occurrence_key, source_kind, source_identity, root_cause_key, acceptance_key, location, observed_behavior, evidence_json, discovered_at, recorded_at)
+values ('I-000009', 'occ-nine', 'test', 'suite/nine', 'root-nine', 'accept-nine', 'packages/engine', 'observed', '{}', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
 `);
     } finally {
       drifted.close();
@@ -1060,7 +1079,9 @@ values ('I-000009', 'p-one', 'Unannounced finding', 'bug', 'low', 'open', 'late'
     await backupStore(source.context, { out: backupPath });
     const restored = await openStore(source.context, "write");
     try {
-      restored.db.exec("delete from issues where id = 'I-000009'");
+      restored.db.exec(
+        "delete from occurrences where issue_id = 'I-000009'; delete from issues where id = 'I-000009'",
+      );
     } finally {
       restored.close();
     }
@@ -1460,6 +1481,8 @@ values ('I-000009', 'p-one', 'Unannounced finding', 'bug', 'low', 'open', 'late'
       image.exec(`
 insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key, milestone_id)
 values ('I-000010', 'p-one', 'Orphaned finding', 'bug', 'low', 'i', 'a', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'identity-orphan', 'missing-milestone');
+insert into occurrences(issue_id, occurrence_key, source_kind, source_identity, root_cause_key, acceptance_key, location, observed_behavior, evidence_json, discovered_at, recorded_at)
+values ('I-000010', 'occ-ten', 'test', 'suite/ten', 'root-ten', 'accept-ten', 'packages/engine', 'observed', '{}', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
 `);
     } finally {
       image.close();
@@ -1723,6 +1746,8 @@ values ('I-000010', 'p-one', 'Orphaned finding', 'bug', 'low', 'i', 'a', '2026-1
       drifted.db.exec(`
 insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, identity_key)
 values ('I-000004', 'p-one', 'Racing finding', 'bug', 'low', 'open', 'race', 'stays fixed', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'identity-four');
+insert into occurrences(issue_id, occurrence_key, source_kind, source_identity, root_cause_key, acceptance_key, location, observed_behavior, evidence_json, discovered_at, recorded_at)
+values ('I-000004', 'occ-four', 'test', 'suite/four', 'root-four', 'accept-four', 'packages/engine', 'observed', '{}', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
 `);
     } finally {
       drifted.close();
@@ -2208,7 +2233,7 @@ values ('incomplete-op', 'incomplete-hash', '{"verdict":"upgraded","importedIds"
       historyBefore,
     );
     expect(staged.rows.issue_transitions).toHaveLength(1);
-    expect(staged.rows.project_bindings![0]?.remote_project).toBe("acme/eng");
+    expect(staged.rows.repository_binding![0]?.remote_project).toBe("acme/eng");
     expect((await cutoverState(location)).receipts.map((row) => row.operation_id)).toEqual([
       "issue-op-legacy",
       "restore-attempt:customer-request",

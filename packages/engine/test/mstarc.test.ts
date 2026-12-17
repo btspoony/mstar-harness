@@ -25,7 +25,7 @@ describe("parseMstarc — minimal INI subset ([config] harness_dir)", () => {
       "knowledge_dir=knowledge",
       "specs_dir=specs/custom",
       "workflow_dir=process/workflows",
-      "project_dir=projects/archive",
+      "notes_dir=notes",
     ].join("\n");
     expect(parseMstarc(text)).toEqual({
       planDir: "planning",
@@ -34,16 +34,20 @@ describe("parseMstarc — minimal INI subset ([config] harness_dir)", () => {
       knowledgeDir: "knowledge",
       specsDir: "specs/custom",
       workflowDir: "process/workflows",
-      projectDir: "projects/archive",
+      notesDir: "notes",
     });
   });
 
-  test("parses the workflow_dir / project_dir keys (v3 workflow layout)", () => {
-    expect(parseMstarc("[config]\nworkflow_dir=workflows\nproject_dir=projects\n")).toEqual({
+  test("parses the workflow_dir / notes_dir keys (v3 workflow layout)", () => {
+    expect(parseMstarc("[config]\nworkflow_dir=workflows\nnotes_dir=notes\n")).toEqual({
       workflowDir: "workflows",
-      projectDir: "projects",
+      notesDir: "notes",
     });
-    expect(parseMstarc("[config]\nworkflow_dir=\nproject_dir=\n")).toEqual({});
+    expect(parseMstarc("[config]\nworkflow_dir=\nnotes_dir=\n")).toEqual({});
+  });
+
+  test("a retired project_dir key refuses with the notes_dir recovery", () => {
+    expect(() => parseMstarc("[config]\nproject_dir=projects\n")).toThrow(/notes_dir/);
   });
 
   test("parses the enforcement policy key (hard / soft; invalid ignored)", () => {

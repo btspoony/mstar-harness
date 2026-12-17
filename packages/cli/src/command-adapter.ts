@@ -106,9 +106,24 @@ export function commandIdFromArgv(argv: readonly string[], definitions: readonly
   return commandTokens.length === 0 ? "mstar" : commandTokens.join(".");
 }
 
+const RETIRED_FAMILY_RECOVERY: Readonly<Record<string, string>> = {
+  project:
+    "The `mstar project` family was removed: bind this repository's Linear Project with " +
+    "`mstar store collaboration bind --harness <abs> --provider linear --remote-project <name-or-id> --operation <id>`, " +
+    "or inspect the current binding with `mstar store collaboration show --harness <abs>`.",
+};
+
+function retiredFamilyRecovery(argv: readonly string[], definitions: readonly CommandDefinition[]): string | undefined {
+  const token = invokedCommandToken(argv);
+  if (token === undefined || !Object.hasOwn(RETIRED_FAMILY_RECOVERY, token)) return undefined;
+  if (definitions.some((definition) => definition.cli.path[0] === token)) return undefined;
+  return RETIRED_FAMILY_RECOVERY[token];
+}
+
 export function mapParserError(error: unknown, argv: readonly string[], definitions: readonly CommandDefinition[]): CommandEnvelope | null {
   if (!(error instanceof CommanderError) || error.exitCode === 0) return null;
   const command = commandIdFromArgv(argv, definitions);
+  const retiredRecovery = error.code === "commander.unknownCommand" ? retiredFamilyRecovery(argv, definitions) : undefined;
   // why: a parse refusal carries the same `defaults` an executed refusal does,
   // so a caller reading only this envelope still sees the safe default.
   // see packages/commands/src/families/schema.ts `commandSchemaDescriptor`
@@ -168,7 +183,7 @@ export function mapParserError(error: unknown, argv: readonly string[], definiti
   return usageEnvelope(command, error.message, {
     diagnostics: [diagnostic],
     ...defaultsDetails,
-  });
+  }, retiredRecovery);
 }
 
 /**
@@ -564,9 +579,9 @@ function decodeCliOptions(definition: CommandDefinition, input: Record<string, u
         decoded[option.key] = [value];
         continue;
       }
-      // A scalar-or-list union (the registration entries share the same
-      // repeatable --project schema but records ONE id) admits one bare id:
-      // keep the string verbatim, never fabricate a one-element list.
+      // A scalar-or-list union (a repeatable option schema that records ONE id)
+      // admits one bare id: keep the string verbatim, never fabricate a
+      // one-element list.
       // see packages/commands/src/types.ts (PayloadDescriptor)
       if (hasType(schema, "string")) continue;
       decoded[option.key] = value.split(",").map((entry) => entry.trim()).filter(Boolean);

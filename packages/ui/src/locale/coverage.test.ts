@@ -20,8 +20,7 @@ import type { WorkflowsCopy } from "../screens/Workflows.tsx";
 import type { WorkflowDetailCopy } from "../screens/WorkflowDetail.tsx";
 import type { IterationsCopy } from "../screens/Iterations.tsx";
 import type { IterationDetailCopy } from "../screens/IterationDetail.tsx";
-import type { ProjectsCopy } from "../screens/Projects.tsx";
-import type { ProjectDetailCopy } from "../screens/ProjectDetail.tsx";
+import type { MilestonesCopy } from "../screens/Milestones.tsx";
 import type { RuntimeCopy } from "../screens/Runtime.tsx";
 import { en, zh, type Copy } from "./index.ts";
 
@@ -95,19 +94,12 @@ function screens(copy: Copy) {
     unavailable: { ...copy.state.unavailable, heading: copy.iterationDetail.documentHeading },
     absent: { ...copy.state.absent, heading: copy.iterationDetail.documentHeading },
   };
-  const projects: ProjectsCopy = {
-    ...copy.projects,
-    empty: { ...copy.state.empty, heading: copy.projects.pageTitle },
-    unavailable: { ...copy.state.unavailable, heading: copy.projects.pageTitle },
-    absent: { ...copy.state.absent, heading: copy.projects.pageTitle },
-  };
-  const projectDetail: ProjectDetailCopy = {
-    ...copy.projectDetail,
-    // see packages/ui/src/locale/coverage.test.ts - // The panel heading is the milestone body's own name.
+  const milestones: MilestonesCopy = {
+    ...copy.milestones,
     absence: {
-      empty: { ...copy.state.empty, heading: copy.projectDetail.milestones.milestonesHeading },
-      unavailable: { ...copy.state.unavailable, heading: copy.projectDetail.milestones.milestonesHeading },
-      "not-applicable": { ...copy.state["not-applicable"], heading: copy.projectDetail.milestones.milestonesHeading },
+      empty: { ...copy.state.empty, heading: copy.milestones.milestonesHeading },
+      unavailable: { ...copy.state.unavailable, heading: copy.milestones.milestonesHeading },
+      "not-applicable": { ...copy.state["not-applicable"], heading: copy.milestones.milestonesHeading },
     },
   };
   const runtime: RuntimeCopy = {
@@ -116,7 +108,7 @@ function screens(copy: Copy) {
     unavailable: { ...copy.state.unavailable, heading: copy.runtime.pageTitle },
     absent: { ...copy.state.absent, heading: copy.runtime.pageTitle },
   };
-  return { overview, focus, runtime, issues, issueDetail, workflows, workflowDetail, iterations, iterationDetail, projects, projectDetail };
+  return { overview, focus, runtime, issues, issueDetail, workflows, workflowDetail, iterations, iterationDetail, milestones };
 }
 
 describe("every screen's copy contract is satisfied by both locales", () => {

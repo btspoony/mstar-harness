@@ -259,7 +259,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     prose: "The supplied cutover manifest was not written by this build, so re-planning it here reproduces the same conflict. Run mstar store collaboration plan --harness <abs> --out <abs-manifest> with the release that wrote the combined source, review its output, then apply and activate that manifest.",
   }),
   "sync.apply-run": () => ({
-    argv: [["mstar", "issue-sync", "apply", "--project", "<project-id>", "--results", "<results-file>", "--run", "<run-id>", "--harness", "<harness>"]],
+    argv: [["mstar", "issue-sync", "apply", "--results", "<results-file>", "--run", "<run-id>", "--harness", "<harness>"]],
     prose: "Apply the settled sync run so the cutover is quiescent, then retry the refused command.",
   }),
   // The combined store carries no project identity, so `plan` refuses with this SAME
@@ -288,21 +288,16 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     prose: "Adopt the published collaboration authority binding with the absolute harness and published store id, then rerun the refused command.",
   }),
   "remote.adopt-issue": () => ({
-    argv: [["mstar", "store", "collaboration", "remote", "adopt-issue", "--project", "<project-id>", "--issue", "<provider-issue-id>", "--operation", "<operation-id>", "--input", "<input>", "--harness", "<harness>"]],
+    argv: [["mstar", "store", "collaboration", "remote", "adopt-issue", "--issue", "<provider-issue-id>", "--operation", "<operation-id>", "--input", "<input>", "--harness", "<harness>"]],
     prose: "Adopt the provider issue through its recorded intent, then rerun the refused command.",
   }),
   "remote.retry-verb": ({ details }) => {
     // The refusal names the verb it refused; the corrected input is resubmitted
     // with the SAME verb and only the operands that verb's own CLI grammar
-    // requires (outbox-pending needs --project; outbox-receipt/reconcile take no
-    // --operation; reconcile/resolve need --input; abandon needs --reason).
+    // requires (outbox-receipt/reconcile take no --operation; reconcile/resolve
+    // need --input; abandon needs --reason).
     // see packages/commands/src/families/store-remote-outbox.ts (outboxDefinition)
     const verb = typeof details?.refused_verb === "string" && details.refused_verb !== "" ? details.refused_verb : "bind";
-    // A scope-mismatch rejected the requested project, so reusing it would refuse
-    // again: the retry names the placeholder and the operator picks the selected one.
-    // see packages/commands/src/families/store-remote-outbox.ts (refused)
-    const scopeMismatch = details?.refused_code === "remote.scope-mismatch";
-    const project = scopeMismatch ? "<project-id>" : text(details?.project, "<project-id>");
     const operation = text(details?.operation, "<operation-id>");
     // The REFUSED input is what made it refuse, so the resubmission names the see docs/specs/architecture/agent-navigation.md
     // placeholder the operator replaces with the corrected document.
@@ -310,21 +305,21 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     const reason = text(details?.reason, "<text>");
     const issue = text(details?.issue, "<provider-issue-id>");
     // Every verb in store.ts remoteVerbs must publish ITS OWN option set: a default
-    // `--input` argv is grammar-invalid for status (--harness/--project only) and for the
+    // `--input` argv is grammar-invalid for status (--harness only) and for the
     // migrate verbs (--operation/--batch/--next). see packages/commands/src/families/store.ts (remoteDefinition)
     const argsByVerb: Readonly<Record<string, readonly string[]>> = {
-      "status": ["--project", project],
+      "status": [],
       "bind": ["--input", input],
       "observe": ["--input", input],
-      "adopt-issue": ["--project", project, "--issue", issue, "--operation", operation, "--input", input],
-      "outbox-pending": ["--project", project],
+      "adopt-issue": ["--issue", issue, "--operation", operation, "--input", input],
+      "outbox-pending": [],
       "outbox-show": ["--operation", operation],
       "outbox-dispatch": ["--operation", operation, "--input", input],
       "outbox-receipt": ["--input", input],
       "outbox-reconcile": ["--input", input],
       "outbox-resolve": ["--operation", operation, "--input", input],
       "outbox-abandon": ["--operation", operation, "--reason", reason],
-      "migrate-admit": ["--project", project, "--input", input],
+      "migrate-admit": ["--input", input],
       "migrate-dispatch": ["--operation", operation],
       "migrate-receipt": ["--input", input],
     };
@@ -344,7 +339,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     // durable intents, then inspect and settle the operation they name.
     // see packages/commands/src/families/store-remote-outbox.ts (recoveryFor)
     action: { kind: "terminal", reason: "remote-intent-not-found" },
-    prose: "No outbox intent is recorded for that operation id, so there is nothing to show, dispatch or settle under it. List this project's durable intents with mstar store collaboration remote outbox-pending --project <project-id> --harness <harness>, inspect the operation id that lists with outbox-show --operation <operation-id>, and settle it with outbox-reconcile or outbox-resolve; an unknown id is never regenerated and never adopted.",
+    prose: "No outbox intent is recorded for that operation id, so there is nothing to show, dispatch or settle under it. List this repository's durable intents with mstar store collaboration remote outbox-pending --harness <harness>, inspect the operation id that lists with outbox-show --operation <operation-id>, and settle it with outbox-reconcile or outbox-resolve; an unknown id is never regenerated and never adopted.",
   }),
   "remote.bind": ({ details }) => {
     const verb = typeof details?.read_verb === "string" && details.read_verb !== "" ? details.read_verb : undefined;
@@ -487,11 +482,11 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     prose: "Repair the repository .mstarc provider binding, then rerun the refused command.",
   }),
   "sync.apply-adopt": () => ({
-    argv: [["mstar", "issue-sync", "apply", "--project", "<project-id>", "--results", "<results-file>", "--adopt", "<adopt-pair>", "--harness", "<harness>"]],
+    argv: [["mstar", "issue-sync", "apply", "--results", "<results-file>", "--adopt", "<adopt-pair>", "--harness", "<harness>"]],
     prose: "Adopt the matching external issue identity, then rerun the refused command.",
   }),
   "sync.apply-take-run": () => ({
-    argv: [["mstar", "issue-sync", "apply", "--project", "<project-id>", "--results", "<results-file>", "--take-run", "--harness", "<harness>"]],
+    argv: [["mstar", "issue-sync", "apply", "--results", "<results-file>", "--take-run", "--harness", "<harness>"]],
     prose: "Take the held sync run, then rerun the refused command.",
   }),
   // Re-running the gate with the same unresolved threads reproduces the refusal;
@@ -501,12 +496,9 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     action: { kind: "terminal", reason: "merge-threads-unresolved" },
     prose: "The listed review threads are still unresolved, so rerunning the gate reproduces this refusal. Resolve every thread the refusal names, or record a two-confirmation per-thread waiver in {head, confirmations: 2, threads: [...], digest} and rerun mstar pr merge-gate --pr <n> with that confirmation.",
   }),
-  "linear.rebind-own-project": () => ({
-    argv: [
-      ["mstar", "project", "register", "--project", "<new-project-id>", "--title", "<title>", "--operation", "<register-operation-id>", "--harness", "<harness>"],
-      ["mstar", "project", "bind", "--project", "<new-project-id>", "--provider", "linear", "--remote-project", "<remote-project>", "--operation", "<bind-operation-id>", "--harness", "<harness>"],
-    ],
-    prose: "A store project mirrors one external project. Bind the intended remote project to its own store project instead of re-pointing this one; check which project already holds the remote id with mstar project show --project <project-id>.",
+  "collaboration.repository-binding": ({ details }) => ({
+    argv: [["mstar", "store", "collaboration", "show", "--harness", text(details?.harness, "<harness>")]],
+    prose: "A repository mirrors one external Linear project. Inspect the recorded binding with the shown command; a different remote project needs a repository configured for that project.",
   }),
   "pr.review.post": () => ({
     argv: [["mstar", "pr", "review", "post", "--pr", "<pr>", "--body-file", "<body-file>"]],
@@ -588,24 +580,9 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     argv: [["mstar", "store", "collaboration", "plan", "--harness", text(details?.harness, "<harness>")]],
     prose: "Bring this store's collaboration lane to the state the refusal names, then rerun the refused command.",
   }),
-  "project.update": ({ details }) => ({
-    argv: [[
-      "mstar", "project", "update",
-      "--project", text(details?.project_id, "<project-id>"),
-      "--title", text(details?.title, "<title>"),
-      "--expect", text(details?.expect, "<expect>"),
-      "--operation", text(details?.operation, "<operation-id>"),
-      "--harness", text(details?.harness, "<harness>"),
-    ]],
-    prose: "Change the registered identity behind its revision guard, or register a different project id, then rerun the refused command.",
-  }),
   "persist.delete": ({ details }) => ({
     argv: [["mstar", "persist", "delete", "review", "--key", text(details?.key, "<key>"), "--harness", text(details?.harness, "<harness>")]],
     prose: "Correct the store or key the message names, then rerun the delete.",
-  }),
-  "project.bind": ({ details }) => ({
-    argv: [["mstar", "project", "bind", "--project", text(details?.project, "<project>"), "--provider", text(details?.provider, "<provider>")]],
-    prose: "Bind the project to its provider identity, then rerun the refused command.",
   }),
   "remote.dispatch": ({ details }) => ({
     argv: [["mstar", "store", "collaboration", "remote", "outbox-dispatch", "--operation", text(details?.operation, "<operation-id>"), "--harness", text(details?.harness, "<harness>")]],

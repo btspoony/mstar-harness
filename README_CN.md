@@ -145,13 +145,13 @@ Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支�
 
 ## Dashboard：本地看板
 
-只在本机 `127.0.0.1` 上提供的只读页面：在同一个界面里查看项目进展、未解决问题和路线图，对应你启动它时所在的仓库。页面有 Issues、Workflows、Iterations 和 Roadmap；在 Issues 中可以搜索和筛选、打开单条 issue 的已记录历史，并查看 issue 走势 —— 捕获与退役（captured vs retired）的累计趋势。页面本身不写入；修改通过 CLI 完成。
+在本机 `127.0.0.1` 上提供的本地页面：在同一个界面里查看未解决问题、仓库 milestone、issue 走势与执行进展，对应你启动它时所在的仓库。页面有 Issues、Workflows、Iterations、Milestones 和 Overview；在 Issues 中可以搜索和筛选、打开单条 issue 的已记录历史，并查看 issue 走势 —— 捕获与退役（captured vs retired）的累计趋势。读取不产生副作用；milestone 修改通过页面上唯一一条带 revision 守卫的写入路径完成。
 
 ```text
 mstar-harness dashboard
 ```
 
-命令打印一行 JSON。打开其中的 `data.url`（`http://127.0.0.1:` 加上它实际绑定的端口），按 Ctrl-C 停止。`--port` 和 `--project <projectId>` 都是可选的；省略 `--port` 时由操作系统选择端口。页面不会推送实时更新。
+命令打印一行 JSON。打开其中的 `data.url`（`http://127.0.0.1:` 加上它实际绑定的端口），按 Ctrl-C 停止。`--port` 和 `--open` 都是可选的；省略 `--port` 时由操作系统选择端口。页面不会推送实时更新。
 
 细节见 [`docs/runtime-reference.md`](docs/runtime-reference.md#cli-contract)。
 

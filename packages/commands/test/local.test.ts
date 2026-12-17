@@ -130,7 +130,7 @@ describe("shared host-health helpers", () => {
         // `.agents/specs/`, never a sibling of the harness (issue #714).
         specsDir: path.join(root, ".agents", "specs"),
         workflowDir: path.join(root, ".mstar", "workflows"),
-        projectDir: path.join(root, ".mstar", "projects"),
+        notesDir: path.join(root, ".mstar", "notes"),
         // The override points outside the harness: the default would be
         // <root>/.mstar/reviews, so this proves the declaration is honored.
         reviewDir: path.join(root, "process", "reviews"),
@@ -198,7 +198,7 @@ describe("shared host-health helpers", () => {
         knowledgeDir: path.join(realpathSync(linked), "docs", "knowledge"),
         adrDir: path.join(realpathSync(linked), "docs", "adr"),
         workflowDir: path.join(controlHarness, "workflows"),
-        projectDir: path.join(controlHarness, "projects"),
+        notesDir: path.join(controlHarness, "notes"),
         reviewDir: path.join(controlHarness, "reviews"),
         // why: The linked checkout carries `.agents/plugins/` only: `.agents/` is a
         // retired harness candidate, so its own probe resolves no harness.
@@ -217,7 +217,7 @@ describe("shared host-health helpers", () => {
       knowledgeDir: path.join(main, "docs", "knowledge"),
       adrDir: path.join(main, "docs", "adr"),
       workflowDir: path.join(controlHarness, "workflows"),
-      projectDir: path.join(controlHarness, "projects"),
+      notesDir: path.join(controlHarness, "notes"),
       reviewDir: path.join(controlHarness, "reviews"),
       controlRoot: main,
       controlHarnessDir: controlHarness,

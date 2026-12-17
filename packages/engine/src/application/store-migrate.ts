@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, readdirSync, type Dirent } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { resolveCollaborationLocation } from "../kernel/collaboration-identity.js";
 import { initializeCollaborationStore, mintIssueRef, readCollaborationStage, writeCollaborationStage } from "../kernel/collaboration-store.js";
-import { resolveProjectDir } from "../kernel/path.js";
 import { heldCollaborationSourceTables, openStore, readCollaborationFence, storeDbPath, StoreError, type StoreContext, type StoreDb } from "../kernel/store-db.js";
 import { computeIdentityKey, type Disposition, type IssueKind, type Severity } from "./issue-use-cases.js";
 import { isOpenResidual, normalizeSeverity } from "../domains/workflow/status.js";
@@ -16,6 +15,7 @@ const LEGACY_ISSUE_KIND: IssueKind = "review-obligation";
 
 /** Stable refusal codes for the migration transport (§7 + Task G1b). */
 export type StoreMigrationErrorCode =
+  | "store.migration-retired"
   | "store.migration-duplicate-entry"
   | "store.migration-manifest-invalid"
   | "store.migration-unresolved"
@@ -25,11 +25,13 @@ export type StoreMigrationErrorCode =
 
 export class StoreMigrationError extends Error {
   readonly code: StoreMigrationErrorCode;
+  readonly recovery?: string;
 
-  constructor(code: StoreMigrationErrorCode, message: string) {
+  constructor(code: StoreMigrationErrorCode, message: string, recovery?: string) {
     super(`[${code}] ${message}`);
     this.name = "StoreMigrationError";
     this.code = code;
+    this.recovery = recovery;
   }
 }
 
@@ -158,311 +160,20 @@ function sha256Bytes(bytes: Buffer): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-/** see docs/specs/architecture/store-authority.md
- * Enumerate the live legacy registers through the configured project resolver:
- * every directory under the resolved projects root that holds a
- * `residuals.json` regular file (symlinks never followed). This is all four
- * live projects by construction — never `_default` alone and never a
- * hard-coded `.mstar` path.
- */
-function registerSources(context: StoreContext): { project: string; absolutePath: string; relativePath: string }[] {
-  const harness = dirname(storeDbPath(context));
-  const projectsRoot = resolveProjectDir(harness, { harnessDir: harness });
-  let entries: Dirent[];
-  try {
-    entries = readdirSync(projectsRoot, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-  const sources: { project: string; absolutePath: string; relativePath: string }[] = [];
-  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-    if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
-    const registerPath = join(projectsRoot, entry.name, "residuals.json");
-    let info;
-    try {
-      info = lstatSync(registerPath);
-    } catch {
-      continue; // see docs/specs/architecture/store-authority.md - a project directory without a register has nothing to migrate
-    }
-    if (info.isSymbolicLink() || !info.isFile()) continue;
-    sources.push({ project: entry.name, absolutePath: registerPath, relativePath: `${entry.name}/residuals.json` });
-  }
-  return sources;
-}
-
-type BucketRows = { bucket: string; rows: { entryId: string; entry: Record<string, unknown> }[] };
-
-/** see docs/specs/architecture/store-authority.md
- * Parse one register document into per-bucket rows. Structural failures land
- * in `unresolved` (blocking) instead of being skipped silently; a duplicate
- * entry id WITHIN one bucket refuses the whole preview (§3 — an error, not a
- * row), while the same id in different buckets stays distinct.
- */
-function parseRegister(
-  text: string,
-  source: { project: string; relativePath: string },
-  unresolved: MigrationUnknown[],
-): BucketRows[] {
-  let doc: unknown;
-  try {
-    doc = JSON.parse(text);
-  } catch (error) {
-    unresolved.push({
-      code: "register-unreadable",
-      source: null,
-      detail: `${source.relativePath} is not valid JSON: ${(error as Error).message}`,
-    });
-    return [];
-  }
-  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) {
-    unresolved.push({ code: "invalid-register", source: null, detail: `${source.relativePath} is not a register object` });
-    return [];
-  }
-  const entries = (doc as { entries?: unknown }).entries;
-  if (entries !== undefined && (entries === null || typeof entries !== "object" || Array.isArray(entries))) {
-    unresolved.push({ code: "invalid-register", source: null, detail: `${source.relativePath} entries must be an object keyed by plan id` });
-    return [];
-  }
-  const buckets: BucketRows[] = [];
-  for (const bucket of Object.keys(entries as Record<string, unknown>).sort()) {
-    const value = (entries as Record<string, unknown>)[bucket];
-    if (!Array.isArray(value)) {
-      unresolved.push({
-        code: "invalid-register",
-        source: null,
-        detail: `${source.relativePath} entries[${JSON.stringify(bucket)}] must be an array of residual entries`,
-      });
-      continue;
-    }
-    const rows: BucketRows["rows"] = [];
-    const seen = new Set<string>();
-    let refused = false;
-    for (const raw of value) {
-      if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-        unresolved.push({
-          code: "invalid-register",
-          source: null,
-          detail: `${source.relativePath} entries[${JSON.stringify(bucket)}] holds a non-object entry`,
-        });
-        refused = true;
-        continue;
-      }
-      const entry = raw as Record<string, unknown>;
-      const entryId = typeof entry.id === "string" ? entry.id : "";
-      if (entryId === "") {
-        unresolved.push({
-          code: "missing-field",
-          source: { registerPath: source.relativePath, project: source.project, bucket, entryId: "" },
-          detail: `${source.relativePath} entries[${JSON.stringify(bucket)}] holds an entry without a string id`,
-        });
-        refused = true;
-        continue;
-      }
-      if (seen.has(entryId)) {
-        throw new StoreMigrationError(
-          "store.migration-duplicate-entry",
-          `${source.relativePath} bucket ${JSON.stringify(bucket)} holds duplicate entry id ${JSON.stringify(entryId)}; ` +
-            "the source must be repaired before a manifest can be planned",
-        );
-      }
-      seen.add(entryId);
-      rows.push({ entryId, entry });
-    }
-    if (!refused) buckets.push({ bucket, rows });
-  }
-  return buckets;
-}
-
-/** see docs/specs/architecture/store-authority.md
- * Classify one source row against the declared vocabulary (§3). A row whose
- * lifecycle/severity the vocabulary does not define — or whose required
- * finding evidence is missing beyond the history-only fields — becomes an
- * UNRESOLVED mapping that blocks apply; nothing is synthesized. A row whose
- * ONLY absent required evidence is `tracking`/`target` classifies as
- * reviewed HISTORY (plan QC fix wave FW-2).
- */
-/** see docs/specs/architecture/store-authority.md - The legacy required finding fields (status.ts `RESIDUAL_REQUIRED_FIELDS` vocabulary). */
-const LEGACY_REQUIRED_FIELDS = [
-  "id",
-  "title",
-  "severity",
-  "source",
-  "scope",
-  "decision",
-  "owner",
-  "target",
-  "tracking",
-] as const;
-
-/** see docs/specs/architecture/store-authority.md
- * The required fields whose ABSENCE the reviewed 2026-09-19 disposition maps
- * to history-only instead of an unresolved blocking row: a row carrying
- * everything but `tracking`/`target` cannot become an actionable issue, and
- * the missing evidence is never synthesized (§3), so the row migrates as
- * reviewed history — verbatim fields, retained vocabulary mapping, no issue.
- * Absence of ANY other required field stays unresolved and blocks apply.
- */
-const HISTORY_ONLY_ABSENT_FIELDS: readonly string[] = ["tracking", "target"];
-
-type EntryClassification =
-  | { classification: "issue"; disposition: Disposition; severity: Severity }
-  | { classification: "history"; disposition: Disposition; severity: Severity; rationale: string };
-
-function classifyEntry(
-  source: MigrationSourceIdentity,
-  entry: Record<string, unknown>,
-  vocabulary: MigrationVocabulary,
-  unresolved: MigrationUnknown[],
-): EntryClassification | null {
-  // see docs/specs/architecture/store-authority.md - Required finding evidence is checked for PRESENCE, not with the new-entry
-  // validator: legal legacy labels such as `wont-fix` and `warning` never
-  // satisfy the new-entry enum and must map through the reviewed vocabulary,
-  // not refuse the preview (§3).
-  const missing = LEGACY_REQUIRED_FIELDS.filter((field) => {
-    const value = entry[field];
-    return typeof value !== "string" || value.trim() === "";
-  });
-  const historyOnly = missing.length > 0 && missing.every((field) => HISTORY_ONLY_ABSENT_FIELDS.includes(field));
-  if (missing.length > 0 && !historyOnly) {
-    unresolved.push({
-      code: "missing-field",
-      source,
-      detail: `entry ${JSON.stringify(source.entryId)} is missing required finding evidence: ${missing.map((field) => JSON.stringify(field)).join(", ")}`,
-    });
-    return null;
-  }
-  // see docs/specs/architecture/store-authority.md - jq semantics: an absent (or null/false) lifecycle is open (isOpenResidual).
-  const effectiveLifecycle = isOpenResidual(entry) ? "open" : String(entry.lifecycle);
-  const disposition = vocabulary.lifecycle[effectiveLifecycle];
-  if (disposition === undefined) {
-    unresolved.push({
-      code: "unknown-lifecycle",
-      source,
-      detail: `entry ${JSON.stringify(source.entryId)} carries lifecycle ${JSON.stringify(String(entry.lifecycle))}, which the reviewed vocabulary does not define; a per-row decision is required`,
-    });
-    return null;
-  }
-  const normalized = normalizeSeverity(entry.severity);
-  const severity = typeof normalized === "string" ? vocabulary.severity[normalized] : undefined;
-  if (severity === undefined) {
-    unresolved.push({
-      code: "unknown-severity",
-      source,
-      detail: `entry ${JSON.stringify(source.entryId)} carries severity ${JSON.stringify(entry.severity)}, which the reviewed vocabulary does not define; a per-row decision is required`,
-    });
-    return null;
-  }
-  if (historyOnly) {
-    // see docs/specs/architecture/store-authority.md - Reviewed disposition (2026-09-19, plan QC fix wave FW-2): the row is
-    // imported as history only — every original field stays verbatim in
-    // `legacyJson`, the lifecycle mapping is retained (a legacy `wont-fix`
-    // stays mapped to `waived`, never relabelled `resolved`), no issue is
-    // allocated and no missing evidence is synthesized (§3).
-    return {
-      classification: "history",
-      disposition,
-      severity,
-      rationale:
-        `entry is missing required finding evidence: ${missing.map((field) => JSON.stringify(field)).join(", ")} \u2014 ` +
-        "the reviewed disposition imports this row as history only: verbatim fields and lifecycle mapping retained, " +
-        "no issue allocated, nothing synthesized (issue contract \u00a73)",
-    };
-  }
-  return { classification: "issue", disposition, severity };
-}
+const MIGRATION_RETIRED_RECOVERY =
+  "Migrate file-era residual registers with 5.x or 6.0.0-rc.1 by running `mstar store migrate` before upgrading to 6.0.0-rc.2. To apply an already reviewed manifest on this build, run `mstar store migrate --apply --manifest <path>`.";
 
 /**
- * `planStoreMigration(context)` -- the read-only migration planner (§7):
- * enumerate every legacy register through the configured project resolver,
- * classify every row, and return the reviewable manifest with byte digests, a
- * source-set digest and retirement sources. Creates no database and writes
- * nothing. A duplicate entry id within one bucket refuses the preview;
- * unresolved mappings surface in the manifest and block apply.
+ * `planStoreMigration(context)` -- file-era residual-register auto-discovery is
+ * retired in 6.0: it reads no legacy register and returns no manifest. The
+ * refusal names the supported pre-upgrade bridge.
  */
-export async function planStoreMigration(context: StoreContext): Promise<MigrationManifest> {
-  const unresolved: MigrationUnknown[] = [];
-  const sources: MigrationSourceFile[] = [];
-  const rows: { source: MigrationSourceIdentity; entry: Record<string, unknown> }[] = [];
-
-  for (const source of registerSources(context)) {
-    const bytes = readFileSync(source.absolutePath);
-    const buckets = parseRegister(bytes.toString("utf8"), source, unresolved);
-    let openCount = 0;
-    let closedCount = 0;
-    for (const { bucket, rows: entries } of buckets) {
-      for (const { entryId, entry } of entries) {
-        if (isOpenResidual(entry)) openCount += 1;
-        else closedCount += 1;
-        rows.push({ source: { registerPath: source.relativePath, project: source.project, bucket, entryId }, entry });
-      }
-    }
-    sources.push({
-      project: source.project,
-      relativePath: source.relativePath,
-      sha256: sha256Bytes(bytes),
-      bytes: bytes.length,
-      entryCount: openCount + closedCount,
-      openCount,
-      closedCount,
-    });
-  }
-
-  // see docs/specs/architecture/store-authority.md - Deterministic first-allocation order (§3): project / path / bucket / entry id.
-  rows.sort(
-    (a, b) =>
-      a.source.project.localeCompare(b.source.project) ||
-      a.source.registerPath.localeCompare(b.source.registerPath) ||
-      a.source.bucket.localeCompare(b.source.bucket) ||
-      a.source.entryId.localeCompare(b.source.entryId),
+export async function planStoreMigration(_context: StoreContext): Promise<MigrationManifest> {
+  throw new StoreMigrationError(
+    "store.migration-retired",
+    "file-era residual register auto-discovery is retired in 6.0; no legacy register was read or changed.",
+    MIGRATION_RETIRED_RECOVERY,
   );
-
-  const mappings: MigrationEntryMapping[] = [];
-  for (const [index, row] of rows.entries()) {
-    const classified = classifyEntry(row.source, row.entry, MIGRATION_VOCABULARY, unresolved);
-    if (classified === null) continue;
-    mappings.push({
-      source: row.source,
-      classification: classified.classification,
-      rationale: classified.classification === "issue" ? null : classified.rationale,
-      disposition: classified.disposition,
-      severity: classified.severity,
-      kind: MIGRATION_VOCABULARY.kind,
-      // see docs/specs/architecture/store-authority.md - Only an issue-classified row proposes an issue id; the deterministic
-      // §3 sort order keeps existing proposals stable across re-previews.
-      proposedIssueId: classified.classification === "issue" ? `I-${String(index + 1).padStart(6, "0")}` : "",
-      legacy: {
-        lifecycle: typeof row.entry.lifecycle === "string" ? row.entry.lifecycle : null,
-        decision: typeof row.entry.decision === "string" ? row.entry.decision : null,
-        severity: typeof row.entry.severity === "string" ? row.entry.severity : null,
-        closedAt: typeof row.entry.closed_at === "string" ? row.entry.closed_at : null,
-      },
-      legacyJson: JSON.stringify(row.entry),
-    });
-  }
-
-  const sourceSetDigest = sha256Bytes(
-    Buffer.from(
-      sources
-        .map((source) => `${source.relativePath}\u0000${source.sha256}\n`)
-        .sort()
-        .join(""),
-      "utf8",
-    ),
-  );
-
-  return {
-    version: MIGRATION_MANIFEST_VERSION,
-    controlRoot: context.harnessDir,
-    sources,
-    sourceSetDigest,
-    mappings,
-    unresolved,
-    vocabulary: MIGRATION_VOCABULARY,
-    retirement: {
-      registers: sources.map((source) => ({ project: source.project, relativePath: source.relativePath, sha256: source.sha256 })),
-    },
-    blocksApply: unresolved.length > 0,
-  };
 }
 
 // see docs/specs/architecture/store-authority.md - ---------------------------------------------------------------------------
@@ -649,23 +360,19 @@ export function receiptOfStoredApply(stored: StoredApply, manifestHash: string, 
 }
 
 /** see docs/specs/architecture/store-authority.md
- * Re-enumerate the legacy registers and compare the source PATH SET against
- * the reviewed manifest (§7). Added or missing registers refuse
+ * Verify the reviewed manifest carries one consistent source/retirement set
+ * without enumerating or reading legacy residual registers. A mismatch refuses
  * `store.migration-source-changed` before the database is opened — no writes.
- * The recorded byte digests are provenance and are never re-compared: a
- * register whose bytes changed since review is described by the manifest, not
- * refused.
  */
-async function assertSourcesUnchanged(context: StoreContext, manifest: MigrationManifest): Promise<void> {
-  const current = registerSources(context);
-  const currentPaths = current.map((source) => source.relativePath).sort();
+async function assertSourcesUnchanged(_context: StoreContext, manifest: MigrationManifest): Promise<void> {
   const manifestPaths = manifest.sources.map((source) => source.relativePath).sort();
-  if (currentPaths.length !== manifestPaths.length || currentPaths.some((path, index) => path !== manifestPaths[index])) {
+  const retiredPaths = manifest.retirement.registers.map((register) => register.relativePath).sort();
+  if (manifestPaths.length !== retiredPaths.length || manifestPaths.some((path, index) => path !== retiredPaths[index])) {
     throw new StoreMigrationError(
       "store.migration-source-changed",
-      `the legacy register set changed since the manifest was reviewed ` +
-        `(manifest: ${manifestPaths.length} registers, current: ${currentPaths.length}); ` +
-        "re-run the preview and have the new manifest reviewed. Nothing was written.",
+      `the reviewed manifest source set and its retirement set disagree ` +
+        `(sources: ${manifestPaths.length}, retirement: ${retiredPaths.length}); ` +
+        "re-run the preview on 5.x or 6.0.0-rc.1 and have the manifest reviewed. Nothing was written.",
     );
   }
 }
@@ -760,7 +467,7 @@ function insertMigratedIssue(db: StoreDb, row: ImportRow, issueId: string, at: s
   const { mapping, entry } = row;
   const source = mapping.source;
   const identity = migrationSourceIdentity("legacy", source.project, source.bucket, source.entryId);
-  const identityKey = computeIdentityKey(source.project, identity, "legacy-register", mapping.legacy.decision ?? "open");
+  const identityKey = computeIdentityKey(identity, "legacy-register", mapping.legacy.decision ?? "open");
   const registeredAt = typeof entry.registered_at === "string" && entry.registered_at.trim() !== "" ? entry.registered_at : null;
   const closed = mapping.disposition !== "open";
   const closedAt = closed ? mapping.legacy.closedAt : null;
@@ -770,11 +477,10 @@ function insertMigratedIssue(db: StoreDb, row: ImportRow, issueId: string, at: s
   const impact = verbatimString(entry, "impact", "scope");
   const acceptance = verbatimString(entry, "acceptance", "decision");
   db.prepare(
-    "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, closed_at, closure_note, created_at, updated_at, revision, identity_key, issue_ref) " +
-      "values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+    "insert into issues(id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, closed_at, closure_note, created_at, updated_at, revision, identity_key, issue_ref) " +
+      "values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
   ).run(
     issueId,
-    source.project,
     verbatimString(entry, "title"),
     mapping.kind,
     mapping.severity,

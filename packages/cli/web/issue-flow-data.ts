@@ -13,19 +13,13 @@ import { flowModel, type IssueFlowSeries } from "@mstar-harness/ui";
 /** Where the dated history answers. */
 export const ISSUE_FLOW_PATH = "/api/issue-flow";
 
-/** The path for one scope: a project's own flow, or every project's. */
-export function issueFlowPath(projectId: string | null): string {
-  return projectId === null ? ISSUE_FLOW_PATH : `${ISSUE_FLOW_PATH}?project=${encodeURIComponent(projectId)}`;
-}
-
-/** One read of the series. */
+/** One read of the repository's series. */
 export async function readIssueFlow(
   fetchImpl: typeof fetch,
-  projectId: string | null,
   signal?: AbortSignal,
 ): Promise<{ status: "ready"; envelope: ReadEnvelope<IssueFlow> } | { status: "error"; message: string }> {
   try {
-    const response = await fetchImpl(issueFlowPath(projectId), {
+    const response = await fetchImpl(ISSUE_FLOW_PATH, {
       headers: { accept: "application/json" },
       ...(signal === undefined ? {} : { signal }),
     });

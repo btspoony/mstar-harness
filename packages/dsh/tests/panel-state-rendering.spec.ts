@@ -140,15 +140,14 @@ describe('the digest gates Focus alone', () => {
     switch (view) {
       case 'overview':
         return {
-          projectId: null,
-          projects: { state: 'read', data: { items: [], total: 0 } },
           residuals: { state: 'read', data: { open: 0, bySeverity: { critical: 0, high: 0, medium: 0, low: 0, nit: 0 } } },
-          milestones: { state: 'not-applicable', reason: 'no project resolves' },
-          issueFlow: { state: 'not-applicable', reason: 'no dated history' },
+          milestones: { state: 'read', data: { milestones: [], issues: [], unassignedIssues: 0 } },
+          issueFlow: { state: 'read', data: { buckets: [], unknownCaptureDates: 0, unknownClosureDates: 0, currentOpen: 0, incompleteHistory: false } },
         }
       case 'issues':
-        return { items: [], total: 0, projectCount: 0 }
-      case 'projects':
+        return { items: [], total: 0, storeRevision: 1 }
+      case 'milestones':
+        return { milestones: [], issues: [], unassignedIssues: 0 }
       case 'workflows':
         return { items: [], total: 0 }
       case 'iterations':
@@ -160,7 +159,7 @@ describe('the digest gates Focus alone', () => {
 
   /** see packages/dsh/tests/gateway-stub.ts - settle one destination's render while the digest answers `digest` and every view read answers. */
   async function renderDestination(
-    destination: 'overview' | 'issues' | 'projects' | 'runtime',
+    destination: 'overview' | 'issues' | 'milestones' | 'runtime',
     browser: 'workflows' | null,
     digest: unknown,
   ): Promise<string> {
@@ -201,7 +200,7 @@ describe('the digest gates Focus alone', () => {
   const DESTINATIONS = [
     ['overview', 'overview', null],
     ['issues', 'issues', null],
-    ['projects', 'projects', null],
+    ['milestones', 'milestones', null],
     ['runtime', 'workflows', 'workflows'],
   ] as const
 

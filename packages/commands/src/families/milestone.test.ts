@@ -32,7 +32,7 @@ describe("milestone family navigation", () => {
   test("milestone.list refusal on an uninitialized store carries navigation", async () => {
     const root = mkdtempSync(join(tmpdir(), "nav-milestone-"));
     roots.push(root);
-    const result = await executeCommand("milestone.list", { project: "p1", harness: root }, context(root));
+    const result = await executeCommand("milestone.list", { harness: root }, context(root));
     expect(["ok", "refused"]).toContain(result.status);
     assertClassifiedEnvelope(result);
   });

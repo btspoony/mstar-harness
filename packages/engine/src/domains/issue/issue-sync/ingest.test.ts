@@ -29,8 +29,6 @@ afterAll(() => {
   rmSync(ROOT, { recursive: true, force: true });
 });
 
-const PROJECT = "p-ingest";
-const BINDING = "linear:" + PROJECT;
 const REPO = "acme/widgets";
 const AUTHOR = "Ada Lovelace <ada@example.com>";
 const UPDATED = "2026-11-19T12:00:00.000Z";
@@ -63,9 +61,6 @@ async function openedStore(name: string): Promise<{ db: StoreDb; close: () => vo
   }
   const db = await connect(location.dbPath, "write", busyTimeoutMs(), { noCreate: true, keepJournalMode: true });
   db.exec("begin immediate");
-  db.prepare(
-    "insert into projects(project_id, title, relative_path, registered_at, updated_at) values (?, 'Ingest', ?, 'now', 'now')",
-  ).run(PROJECT, PROJECT + "/roadmap.md");
   return {
     db,
     close: () => {
@@ -82,19 +77,19 @@ function fixtureIssueRef(id: string): string {
   return `mstar:issue:00000000-0000-4000-8000-${id.replace(/\D/g, "").padStart(12, "0").slice(-12)}`;
 }
 
-function addIssue(db: StoreDb, id: string, projectId: string = PROJECT): void {
+function addIssue(db: StoreDb, id: string): void {
   db.prepare(
-    "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, identity_key, issue_ref)" +
-      " values (?, ?, ?, 'bug', 'high', 'open', 'impact body', 'acceptance body', 'now', 'now', ?, ?)",
-  ).run(id, projectId, "Issue " + id, "sync-issue-" + id, fixtureIssueRef(id));
+    "insert into issues(id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, identity_key, issue_ref)" +
+      " values (?, ?, 'bug', 'high', 'open', 'impact body', 'acceptance body', 'now', 'now', ?, ?)",
+  ).run(id, "Issue " + id, "sync-issue-" + id, fixtureIssueRef(id));
 }
 
 function ingestContext(overrides: Partial<IngestContext> = {}): IngestContext {
-  return { bindingId: BINDING, identity: { repo: REPO, author: AUTHOR }, ...overrides };
+  return { identity: { repo: REPO, author: AUTHOR }, ...overrides };
 }
 
 function pushContext(): PushContext {
-  return { bindingId: BINDING, identity: { repo: REPO, author: AUTHOR } };
+  return { identity: { repo: REPO, author: AUTHOR } };
 }
 
 function marker(localId: string, overrides: { repo?: string; author?: string } = {}): string {
@@ -116,7 +111,7 @@ function record(externalId: string, description: string, overrides: Partial<Prov
 }
 
 function pushRow(db: StoreDb, localId: string) {
-  return readItem(db, { bindingId: BINDING, direction: "push", localId });
+  return readItem(db, { direction: "push", localId });
 }
 
 function pushAndRecord(
@@ -126,7 +121,7 @@ function pushAndRecord(
   mapping?: IngestMapping,
 ): ProviderItem {
   const push = { ...pushContext(), ...(mapping === undefined ? {} : { mapping }) };
-  const candidate = selectPushCandidates(db, BINDING).find((entry) => entry.localId === localId)!;
+  const candidate = selectPushCandidates(db).find((entry) => entry.localId === localId)!;
   const outcome = planItem(db, push, candidate);
   if (outcome.outcome !== "planned") throw new Error("expected a plan for " + localId);
   recordResults(db, push, [{ localId, outcome: "confirmed", externalId }]);
@@ -310,15 +305,14 @@ describe("ingestRecords", () => {
     }
   });
 
-  test("a marker naming an issue of ANOTHER project is an orphan, never associated here", async () => {
-    const { db, close } = await openedStore("ingest-other-project");
+  test("a marker naming an existing repository issue associates in repository scope", async () => {
+    const { db, close } = await openedStore("ingest-repository-scope");
     try {
-      addIssue(db, "I-000872", "p-other");
+      addIssue(db, "I-000872");
       const report = ingestRecords(db, ingestContext(), [record("LIN-82", "body\n\n" + marker("I-000872"))]);
-      expect(report.associated).toEqual([]);
-      expect(report.orphan).toHaveLength(1);
-      expect(report.orphan[0]!.cause).toContain("DIFFERENT project");
-      expect(pushRow(db, "I-000872")).toBeNull();
+      expect(report.associated.map((entry) => entry.localId)).toEqual(["I-000872"]);
+      expect(report.orphan).toEqual([]);
+      expect(pushRow(db, "I-000872")).toMatchObject({ itemState: "applied", externalId: "LIN-82" });
     } finally {
       close();
     }
@@ -333,7 +327,7 @@ describe("ingestRecords", () => {
       addIssue(db, "I-000873");
       addIssue(db, "I-000874");
       const push = pushContext();
-      const candidate = selectPushCandidates(db, BINDING).find((entry) => entry.localId === "I-000873")!;
+      const candidate = selectPushCandidates(db).find((entry) => entry.localId === "I-000873")!;
       planItem(db, push, candidate);
       recordResults(db, push, [{ localId: "I-000873", outcome: "ambiguous", cause: "connection closed" }]);
       reconcileWith(db, push, [], { release: new Set(["I-000873"]) });
@@ -501,9 +495,9 @@ describe("ingestRecords", () => {
     const { db, close } = await openedStore("owned-labels-stale");
     try {
       db.prepare(
-        "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, identity_key, issue_ref)" +
-          " values (?, ?, ?, 'risk', 'high', 'open', 'impact body', 'acceptance body', 'now', 'now', ?, ?)",
-      ).run("I-000887", PROJECT, "Issue I-000887", "sync-issue-I-000887", fixtureIssueRef("I-000887"));
+        "insert into issues(id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, identity_key, issue_ref)" +
+          " values (?, ?, 'risk', 'high', 'open', 'impact body', 'acceptance body', 'now', 'now', ?, ?)",
+      ).run("I-000887", "Issue I-000887", "sync-issue-I-000887", fixtureIssueRef("I-000887"));
       const pushed = pushAndRecord(db, "I-000887", "LIN-77");
       expect(pushed.labels).toEqual(["risk"]);
 

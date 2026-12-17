@@ -14,6 +14,8 @@
  * Module boundary: no barrel — the entry imports by explicit relative path;
  * public exports (`DshHostAdapter`, `DshHostAdapterOptions`) are re-exported
  * verbatim by the entry.
+ *
+ * see docs/specs/architecture/store-authority.md
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -112,7 +114,7 @@ export interface DshHostAdapterOptions {
  *   convention for this engine hook), else the current on-disk document at
  *   `path` via the gate's single-read `validateStatusDoc` semantics (missing
  *   file = first create = pass). The path is classified against the resolved
- *   harness dir (v2 root / workflow snapshot / project register — the
+ *   harness dir (v2 root / workflow snapshot — the
  *   P2-fixed `harnessDocKindOfTarget` shape) and validated with the MATCHING
  *   engine validator; non-coordination paths pass. Both inputs flow through
  *   `validateStatusValue` — the same pipeline the fs-intent gate runs, so
@@ -181,9 +183,9 @@ export class DshHostAdapter extends Service implements HostAdapter {
 
   /**
    * Shared status-gate core (plugin-internal): the fs-intent listeners and
-   * the `beforeStatusWrite` on-disk fallback route through this method —
+   * the `beforeStatusWrite` on-disk fallback route through this method — see docs/specs/architecture/store-authority.md
    * ONE validation code path, kind-dispatched (v2 root / workflow snapshot
-   * / project register — the matching engine validator per
+   *   — the matching engine validator per
    * {@link validateStatusValue}). Missing file = first create = pass (the
    * intent waterfall carries no incoming content, so the vetoable signal is
    * the pre-write on-disk state). ASYNC: the snapshot kind's findings-cleanup
@@ -410,17 +412,16 @@ export class DshHostAdapter extends Service implements HostAdapter {
 
   /**
    * `HostAdapter.beforeStatusWrite` — see the class doc for the doc-first /
-   * on-disk-fallback semantics, now KIND-DISPATCHED: the path is classified
+   * on-disk-fallback semantics, now KIND-DISPATCHED: the path is classified see docs/specs/architecture/store-authority.md
    * against the resolved harness dir (`harnessDocKindOfTarget` — root
-   * status.json / workflow snapshot / project register, the P2-fixed shape)
+   * status.json / workflow snapshot, the P2-fixed shape)
    * and validated with the matching engine validator
    * (`validateStatusValue`). FW-1/G4b: the store-authority paths are decided
    * BEFORE that classification and refuse in BOTH enforcement modes — a hand
    * write of the store database (`store.direct-write-refused`) or of a
-   * retired/unreadable-authority register (`project.register.retired` /
+   * retired/unreadable coordination document (`execution.direct-write-refused` /
    * `store.authority-unavailable`) is an authority invariant, not a document
-   * judgment; the pre-activation legacy register route keeps the document
-   * validator. Other non-coordination paths (unclassifiable) still pass.
+   * judgment. Other non-coordination paths (unclassifiable) still pass.
    * Never throws; a failing gate maps to its FIRST violation
    * (severity/code/message/fix/aliases preserved — failing gates always
    * carry ≥1 violation), a passing gate to

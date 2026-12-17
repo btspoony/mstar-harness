@@ -12,9 +12,8 @@ export const TRACKED_BRANCH = "fixture-main";
 /** note: The verification subject is the built artifact; the TS source entry would not prove it. */
 export const BUILT_CLI_ENTRY: string = join(CLI_ROOT, "dist/mstar-harness.js");
 
-/** note: One selected project: the local id plus the exact provider tuple it binds. */
+/** note: The one repository binding every fixture sandbox observes. */
 export type FixtureProject = Readonly<{
-  localProjectId: string;
   provider: "linear";
   workspaceId: string;
   teamId: string;
@@ -23,9 +22,8 @@ export type FixtureProject = Readonly<{
   writerId: string;
 }>;
 
-/** note: The one selected project every fixture sandbox binds. */
+/** note: The one repository binding every fixture sandbox observes. */
 export const REMOTE_PROJECT: FixtureProject = {
-  localProjectId: "fixture-project",
   provider: "linear",
   workspaceId: "11111111-1111-4111-8111-111111111111",
   teamId: "22222222-2222-4222-8222-222222222222",
@@ -40,7 +38,6 @@ export type FixtureIssue = Readonly<{ issueId: string; title: string; status: st
 export const FIXTURE_ISSUE_ID = "77777777-7777-4777-8777-777777777777";
 
 export type ScopeCheckDocument = Readonly<{
-  projectId: string;
   scope: Readonly<{ provider: "linear"; workspaceId: string; teamId: string; projectId: string }>;
   journalIssueId: string;
   checkedAt: string;
@@ -108,7 +105,6 @@ export type OutboxPermit = Readonly<{
   requestHash: string;
   binding: Readonly<{
     generation: number;
-    projectKey: string;
     selectorCommit: string;
     provider: "linear";
     workspaceId: string;
@@ -123,7 +119,6 @@ export type OutboxPermit = Readonly<{
 /** note: One intent as `outbox-show` discloses it; a lookup runs under that original binding. */
 export type OutboxIntent = Readonly<{
   operationId: string;
-  projectId: string;
   generation: number;
   attemptId: string;
   requestHash: string;
@@ -135,7 +130,6 @@ export type OutboxReceiptDocument = Readonly<{
   version: 1;
   selectorCommit: string;
   generation: number;
-  projectId: string;
   operationId: string;
   attemptId: string;
   requestHash: string;
@@ -398,12 +392,19 @@ export class RemoteCollaborationFixture {
   publish(generation: number, overrides: Readonly<Record<string, unknown>> = {}): PublishedSelector {
     const previous = this.published;
     const payload = {
-      version: 1,
+      version: 2,
       repoKey: this.repoKey,
       generation,
       mode: "remote",
       phase: "active",
-      projects: [REMOTE_PROJECT],
+      binding: {
+        provider: REMOTE_PROJECT.provider,
+        workspaceId: REMOTE_PROJECT.workspaceId,
+        teamId: REMOTE_PROJECT.teamId,
+        projectId: REMOTE_PROJECT.projectId,
+        journalIssueId: REMOTE_PROJECT.journalIssueId,
+        writerId: REMOTE_PROJECT.writerId,
+      },
       previous:
         previous === null
           ? null
@@ -442,8 +443,8 @@ export class RemoteCollaborationFixture {
   conflict(permit: OutboxPermit): OutboxReceiptDocument {
     this.providerCalls.push({ kind: "send", operationId: permit.operationId });
     const frozen = permit.frozenRequest.event as RemoteEvent;
-    if (frozen.change.kind === "project-replace") {
-      throw new Error("fixture: a project replacement has no issue record to fork");
+    if (frozen.change.kind === "repository-replace") {
+      throw new Error("fixture: a repository replacement has no issue record to fork");
     }
     const observedRecords = [1, 2].map((index) => {
       const event: RemoteEvent = {
@@ -485,7 +486,6 @@ export class RemoteCollaborationFixture {
       version: 1,
       selectorCommit: permit.binding.selectorCommit,
       generation: permit.binding.generation,
-      projectId: permit.binding.projectKey,
       operationId: permit.operationId,
       attemptId: permit.attemptId,
       requestHash: permit.requestHash,
@@ -565,7 +565,6 @@ export class RemoteCollaborationFixture {
       version: 1,
       selectorCommit: permit.binding.selectorCommit,
       generation: permit.binding.generation,
-      projectId: permit.binding.projectKey,
       operationId: permit.operationId,
       attemptId: permit.attemptId,
       requestHash: permit.requestHash,
@@ -583,7 +582,6 @@ export class RemoteCollaborationFixture {
       version: 1 as const,
       selectorCommit: intent.binding.selectorCommit,
       generation: intent.generation,
-      projectId: intent.projectId,
       operationId: intent.operationId,
       attemptId: intent.attemptId,
       requestHash: intent.requestHash,
@@ -599,7 +597,6 @@ export class RemoteCollaborationFixture {
 
   verify(project: FixtureProject = REMOTE_PROJECT): ScopeCheckDocument {
     return {
-      projectId: project.localProjectId,
       scope: {
         provider: "linear",
         workspaceId: project.workspaceId,
@@ -636,11 +633,9 @@ export class RemoteCollaborationFixture {
         asOf: new Date(Date.parse(check.checkedAt) - 5_000).toISOString(),
         coverage: { kind: "complete" },
         project: {
-          projectId: project.localProjectId,
           head: ["1".repeat(64)],
           binding: check.scope,
           milestones: [],
-          identity: { title: "Fixture project", description: null, lifecycle: "active" },
           ...this.projectDocument,
         },
         issues: this.issues.map((issue) => {

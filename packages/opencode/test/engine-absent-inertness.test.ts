@@ -36,11 +36,8 @@ const ENGINE_STUB = `const unavailable = () => {
 };
 export class SymlinkResolutionError extends Error {}
 export const applyEnforcement = unavailable;
-export const assertStoreRuntimeSupported = unavailable;
 export const assignmentFrontmatterEntries = unavailable;
-export const caseFoldedRegisterRoot = unavailable;
 export const composeDispatchGate = unavailable;
-export const detectStoreRuntime = unavailable;
 export const extractFrontmatterAndBody = unavailable;
 export const harnessDocKindOfTarget = unavailable;
 export const isReadOnlyAssignmentRole = unavailable;
@@ -48,13 +45,11 @@ export const isStoreAuthorityTarget = unavailable;
 export const landedPathOf = unavailable;
 export const parseAssignmentFieldsFromFrontmatter = unavailable;
 export const parseSimpleFrontmatter = unavailable;
-export const probeCollaborationAuthority = unavailable;
 export const readAssignmentSource = unavailable;
 export const readJson = unavailable;
 export const resolveExecutionReadRoute = unavailable;
 export const resolveHarnessDir = unavailable;
 export const resolveRepoEnforcement = unavailable;
-export const validateProjectRegister = unavailable;
 export const validateStatus = unavailable;
 export const validateWorkflowSnapshot = unavailable;
 `;

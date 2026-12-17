@@ -5,7 +5,6 @@
  * see packages/engine/src/kernel/index.ts
  */
 import { createHash, randomUUID } from "node:crypto";
-import { readdirSync, type Dirent } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { SEVERITY_ORDER, type GateResult, type Severity, type ValidationResult } from "./core.js";
@@ -550,8 +549,6 @@ export type WorkflowSnapshot = {
   compass_ref?: string;
   coordination?: SnapshotCoordination;
   delivery_kind?: WorkflowDeliveryKind;
-  project?: string;
-  projects?: string[];
   completion_policy?: string;
   delivery?: WorkflowDeliveryEvidence;
 };
@@ -943,7 +940,6 @@ export type IssueErrorCode =
   | "issue.invalid-payload"
   | "milestone.schema-outdated"
   | "issue.schema-outdated"
-  | "milestone.project-mismatch"
   | "milestone.invalid-input"
   | "milestone.not-found"
   | "milestone.revision-conflict"
@@ -987,7 +983,7 @@ export type IssueRef = string;
 
 /** Scope addressed by a collaboration read or observation. */
 export type CollaborationScope = Readonly<{
-  kind: "repository" | "project" | "plan" | "milestone" | "query";
+  kind: "repository" | "plan" | "milestone" | "query";
   key: string;
 }>;
 
@@ -1110,7 +1106,6 @@ export type MutationContext = {
 };
 
 export type CaptureInput = {
-  projectId: string;
   title: string;
   kind: IssueKind;
   severity: Severity;
@@ -1141,7 +1136,6 @@ export type OccurrenceInput = {
 };
 
 export type MilestoneAssignment = {
-  projectId: string;
   milestoneId: string | null;
   reason: string;
 };
@@ -1167,7 +1161,6 @@ export type ClosureEvidence = {
 export type IssueReopen = { reason: string };
 
 export type IssueMove = {
-  projectId: string;
   reason: string;
   toAuthority?: string;
   stage?: string;
@@ -1191,14 +1184,10 @@ export type IssueReceipt = {
   revision: number;
   storeRevision: number;
   created: boolean;
-  fromProject?: string;
-  toProject?: string;
-  clearedMilestoneId?: string | null;
 };
 
 export type IssueFilter = {
-  projectId?: string;
-  disposition?: Disposition;
+  disposition?: Disposition,
   kind?: IssueKind;
   severity?: Severity;
   query?: string;
@@ -1208,8 +1197,7 @@ export type IssueFilter = {
 
 export type IssueSummary = {
   id: string;
-  projectId: string;
-  title: string;
+  title: string,
   kind: IssueKind;
   severity: Severity;
   disposition: Disposition;
@@ -1224,8 +1212,7 @@ export type IssueSummary = {
 export type ProviderOnlyIssue = {
   kind: "provider-only";
   issueRef: null;
-  projectId: string;
-  title: string;
+  title: string,
   nativeStatus: string;
   providerUpdatedAt: string;
   identity: ProviderIssueIdentity;
@@ -1234,8 +1221,7 @@ export type ProviderOnlyIssue = {
 export type IssuePage = {
   items: IssueSummary[];
   total: number;
-  projectCount: number;
-  storeRevision: number;
+  storeRevision: number,
   providerIssues?: ProviderOnlyIssue[];
 };
 
@@ -1291,19 +1277,9 @@ export type IssueProvenance = {
   importedAt: string | null;
 };
 
-export type IssueProjectMove = {
-  fromProject: string;
-  toProject: string;
-  actor: string;
-  reason: string;
-  occurredAt: string;
-  issueRevision: number;
-};
-
 export type IssueDetail = {
   id: string;
-  projectId: string;
-  title: string;
+  title: string,
   kind: IssueKind;
   severity: Severity;
   disposition: Disposition;
@@ -1325,7 +1301,6 @@ export type IssueDetail = {
   transitions: IssueTransition[];
   relations: IssueRelation[];
   provenance: IssueProvenance[];
-  projectMoves: IssueProjectMove[];
   issueRef?: string;
   nativeTitle?: string;
   nativeStatus?: string;
@@ -1363,7 +1338,6 @@ export function payloadForms(spec: IssuePayloadSpec): readonly PayloadForm[] {
 
 export const ISSUE_PAYLOAD_SCHEMAS = {
   CaptureInput: {
-    projectId: { required: true, type: "string", description: "Project identifier", nonblankWhenPresent: true },
     title: { required: true, type: "string", description: "Finding title", nonblankWhenPresent: true },
     kind: { required: true, type: "string", description: "Issue kind", values: ISSUE_KINDS },
     severity: { required: true, type: "string", description: "Severity", values: ISSUE_SEVERITIES },
@@ -1432,16 +1406,9 @@ export const ISSUE_PAYLOAD_SCHEMAS = {
     reason: { required: true, type: "string", description: "Reason for reopening; nonblank", nonblankWhenPresent: true },
   },
   IssueMove: {
-    projectId: {
-      required: true,
-      type: "string",
-      description: "Target project; must be a registered collaboration project",
-      nonblankWhenPresent: true,
-    },
     reason: { required: true, type: "string", description: "Reason for moving the issue; nonblank", nonblankWhenPresent: true },
   },
   MilestoneAssignment: {
-    projectId: { required: true, type: "string", description: "Project that holds the issue", nonblankWhenPresent: true },
     milestoneId: { required: true, type: "string | null", description: "Milestone to assign, or null to clear", nullable: true, nonblankWhenPresent: true },
     reason: { required: true, type: "string", description: "Reason for the assignment or clearing", nonblankWhenPresent: true },
   },
@@ -1592,7 +1559,7 @@ function valueAt(root: unknown, path: readonly (string | number)[]): unknown {
   return current;
 }
 
-const SIMPLE_OP_NAMES = ["add", "occurrence", "triage", "reopen", "move", "link", "assign-milestone"] as const;
+const SIMPLE_OP_NAMES = ["add", "occurrence", "triage", "reopen", "link", "assign-milestone"] as const;
 
 function fewestBranch(branches: readonly (readonly z.core.$ZodIssue[])[]): readonly z.core.$ZodIssue[] {
   return branches.reduce((best, branch) => (branch.length < best.length ? branch : best), branches[0] ?? []);
@@ -1779,7 +1746,6 @@ export const ISSUE_BATCH_OPS = [
   "triage",
   "close",
   "reopen",
-  "move",
   "link",
   "assign-milestone",
 ] as const;
@@ -1791,12 +1757,10 @@ export type IssueBatchOperation =
   | { op: "triage"; id: string; triage: IssueTriage; expect: number }
   | { op: "close"; id: string; disposition: TerminalDisposition; evidence: ClosureEvidence; expect: number }
   | { op: "reopen"; id: string; reason: string; expect: number }
-  | { op: "move"; id: string; projectId: string; reason: string; expect: number }
   | { op: "link"; id: string; link: IssueLink; expect: number }
   | {
       op: "assign-milestone";
       id: string;
-      projectId: string;
       milestoneId: string | null;
       reason: string;
       expect: number;
@@ -1809,7 +1773,7 @@ const batchIdSchema = z.string().min(1);
 const expectStoreSchema = revisionSchema
   .optional()
   .describe(
-    "The collaboration store revision the batch was planned against. Required when the manifest contains a move or assign-milestone operation, and CAS-checked whenever supplied.",
+    "The collaboration store revision the batch was planned against. Required when the manifest contains an assign-milestone operation, and CAS-checked whenever supplied.",
   );
 
 const addOperation = z.object({ op: z.literal("add"), capture: issuePayloadSchema("CaptureInput") });
@@ -1827,11 +1791,6 @@ const triageOperation = z.object({
 });
 const reopenOperation = issuePayloadSchema("IssueReopen").extend({
   op: z.literal("reopen"),
-  id: batchIdSchema,
-  expect: revisionSchema,
-});
-const moveOperation = issuePayloadSchema("IssueMove").extend({
-  op: z.literal("move"),
   id: batchIdSchema,
   expect: revisionSchema,
 });
@@ -1860,7 +1819,6 @@ const operationSchemas = [
   occurrenceOperation,
   triageOperation,
   reopenOperation,
-  moveOperation,
   linkOperation,
   assignMilestoneOperation,
   ...closeOperations,
@@ -1876,13 +1834,13 @@ export const ISSUE_BATCH_SCHEMA = z
   .superRefine((manifest, ctx) => {
     if (manifest.expectStore !== undefined) return;
     const requiresStore = (manifest.operations as Array<{ op: string }>).some(
-      (operation) => operation.op === "move" || operation.op === "assign-milestone",
+      (operation) => operation.op === "assign-milestone",
     );
     if (requiresStore) {
       ctx.addIssue({
         code: "custom",
         path: ["expectStore"],
-        message: "expectStore is required when the manifest moves an issue or assigns a milestone",
+        message: "expectStore is required when the manifest assigns a milestone",
       });
     }
   });
@@ -1917,7 +1875,7 @@ export const ISSUE_BATCH_JSON_SCHEMA: Record<string, unknown> = {
             contains: {
               type: "object",
               required: ["op"],
-              properties: { op: { enum: ["move", "assign-milestone"] } },
+              properties: { op: { enum: ["assign-milestone"] } },
             },
           },
         },
@@ -2003,15 +1961,32 @@ export function lengthDelimited(parts: readonly string[]): string {
   return parts.map((part) => `${Buffer.byteLength(part, "utf8")}:${part}`).join("\n");
 }
 
-/** Compute canonical SHA-256 identity key for an issue occurrence triple. */
+/** Compute canonical SHA-256 repo-scoped identity key for an issue occurrence triple. */
 export function computeIdentityKey(
-  projectId: string,
   sourceIdentity: string,
   rootCauseKey: string,
   acceptanceKey: string,
 ): string {
   const normalized = sourceIdentity.normalize("NFC").trim();
-  return createHash("sha256").update(lengthDelimited([projectId, normalized, rootCauseKey, acceptanceKey]), "utf8").digest("hex");
+  return createHash("sha256")
+    .update(lengthDelimited(["mstar:issue:v1", normalized, rootCauseKey, acceptanceKey]), "utf8")
+    .digest("hex");
+}
+
+/** Compute the collision-disambiguated identity key for an issue whose canonical key repeats. */
+export function collisionIdentityKey(
+  issueRef: string,
+  sourceIdentity: string,
+  rootCauseKey: string,
+  acceptanceKey: string,
+): string {
+  const normalized = sourceIdentity.normalize("NFC").trim();
+  return createHash("sha256")
+    .update(
+      lengthDelimited(["mstar:issue:v1:collision", issueRef, normalized, rootCauseKey, acceptanceKey]),
+      "utf8",
+    )
+    .digest("hex");
 }
 
 /** Normalized occurrence identity columns. */
@@ -2070,11 +2045,10 @@ export function terminalReopenRoute(showId: string): string {
 
 export type IssueMoveRole = "source" | "destination";
 export type IssueMovePhase = "staged" | "verified" | "switched" | "published" | "discarded";
-export type IssueMoveRoute = "local-local" | "local-remote" | "remote-local" | "remote-unknown";
+export type IssueMoveRoute = "local-remote" | "remote-local" | "remote-unknown";
 
 /** Closed route vocabulary shared by the ledger CHECK and published schema. */
 export const ISSUE_MOVE_ROUTES: readonly IssueMoveRoute[] = [
-  "local-local",
   "local-remote",
   "remote-local",
   "remote-unknown",
@@ -2098,7 +2072,6 @@ export type IssueMoveRecord = Readonly<{
   destinationIssueId: string | null;
   sourceAuthority: string;
   destinationAuthority: string;
-  destinationProject: string;
   actor: string;
   reason: string;
   phase: IssueMovePhase;
@@ -2117,7 +2090,6 @@ export type MoveRequest = Readonly<{
   actor: string;
   sourceIssueId: string;
   destinationAuthority: string;
-  destinationProject: string;
   reason: string;
   expectedRevision?: number;
   expectedStoreRevision?: number;
@@ -2139,7 +2111,6 @@ export type MoveReceipt = Readonly<{
   sourceIssueId: string;
   destinationIssueId: string | null;
   destinationAuthority: string;
-  destinationProject: string;
   resumedFrom: IssueMovePhase | null;
 }>;
 
@@ -2211,7 +2182,7 @@ export function moveRouteOf(value: unknown): IssueMoveRoute {
 
 export const MOVE_COLUMNS =
   "operation_id, role, route, request_hash, issue_ref, source_issue_id, destination_issue_id, source_authority, " +
-  "destination_authority, destination_project, actor, reason, phase, payload_json, payload_digest, staged_counts, " +
+  "destination_authority, actor, reason, phase, payload_json, payload_digest, staged_counts, " +
   "source_store_id, source_epoch, removed_sync_rows, created_at, updated_at";
 
 function moveRowToRecord(row: Record<string, unknown>): IssueMoveRecord {
@@ -2225,7 +2196,6 @@ function moveRowToRecord(row: Record<string, unknown>): IssueMoveRecord {
     destinationIssueId: moveNullableText(row.destination_issue_id, "destination_issue_id"),
     sourceAuthority: moveText(row.source_authority, "source_authority"),
     destinationAuthority: moveText(row.destination_authority, "destination_authority"),
-    destinationProject: moveText(row.destination_project, "destination_project"),
     actor: moveText(row.actor, "actor"),
     reason: moveText(row.reason, "reason"),
     phase: movePhaseOf(row.phase),
@@ -2327,7 +2297,6 @@ export function recordIssueMove(db: StoreDb, record: Omit<IssueMoveRecord, "crea
     record.destinationIssueId,
     record.sourceAuthority,
     record.destinationAuthority,
-    record.destinationProject,
     record.actor,
     record.reason,
     record.phase,
@@ -2384,7 +2353,7 @@ function moveResumeCommand(db: StoreDb, row: IssueMoveRecord): string {
   const store = db.prepare("select revision from collaboration_meta where id = 1").get() as { revision?: unknown } | undefined;
   const issueRevision = typeof issue?.revision === "number" ? issue.revision : 0;
   const storeRevision = typeof store?.revision === "number" ? store.revision : 0;
-  const payload = JSON.stringify({ projectId: row.destinationProject, reason: row.reason });
+  const payload = JSON.stringify({ reason: row.reason });
   return [
     "mstar issue move",
     "--id",
@@ -2407,7 +2376,7 @@ function moveResumeCommand(db: StoreDb, row: IssueMoveRecord): string {
 function moveDiscardCommand(db: StoreDb, row: IssueMoveRecord): string {
   const issue = db.prepare("select revision from issues where id = ?").get(row.sourceIssueId) as { revision?: unknown } | undefined;
   const issueRevision = typeof issue?.revision === "number" ? issue.revision : 0;
-  const payload = JSON.stringify({ projectId: row.destinationProject, reason: row.reason });
+  const payload = JSON.stringify({ reason: row.reason });
   return [
     "mstar issue move",
     "--id",
@@ -2493,114 +2462,6 @@ export function assertPresented(db: StoreDb, issueId: string): void {
 export const SWITCHED_NOT_PRESENTED_SQL =
   "not exists (select 1 from issue_moves m where m.role = 'source' and m.phase = 'switched' and m.source_issue_id = issues.id)";
 
-export const PROJECT_REFERENCES_DIR = "references";
-export const PROJECT_REGISTER_FILE = "residuals.json";
-export const _DEFAULT_PROJECT = "_default";
-
-export type ProjectRegisterEntry = ResidualEntry & {
-  source_plan: string;
-  registered_at: string;
-  lifecycle_id?: string;
-};
-
-export type ProjectRegisterDoc = {
-  entries?: Record<string, ProjectRegisterEntry[]>;
-  [key: string]: unknown;
-};
-
-/** Validate a legacy project register document (`projects/<id>/residuals.json`). */
-export function validateProjectRegister(doc: unknown): GateResult {
-  const violations: ValidationResult[] = [];
-  if (!isPlainObject(doc)) {
-    return {
-      ok: false,
-      violations: [contractViolation("high", "project.register.invalid", "project register must be an object")],
-    };
-  }
-
-  if (doc.entries === undefined) {
-    violations.push(contractViolation("high", "project.register.missing-entries", "missing required field: entries"));
-  } else if (!isPlainObject(doc.entries)) {
-    violations.push(contractViolation("high", "project.register.invalid-entries", "entries must be an object keyed by plan id"));
-  } else {
-    for (const [key, entries] of Object.entries(doc.entries)) {
-      if (key.trim() === "") {
-        violations.push(contractViolation("medium", "project.register.invalid-key", "entries keys must be non-empty plan ids"));
-      }
-      if (!Array.isArray(entries)) {
-        violations.push(
-          contractViolation(
-            "high",
-            "project.register.invalid-entry-list",
-            `entries[${JSON.stringify(key)}] must be an array of residual entries (one entry per residual; v1 multi-finding semantics)`,
-          ),
-        );
-        continue;
-      }
-      for (const entry of entries) {
-        violations.push(...validateResidual(entry).violations);
-        if (!isPlainObject(entry)) continue;
-
-        validateContractNonEmptyString(
-          violations,
-          entry.source_plan,
-          "source_plan",
-          "project.register.missing-source-plan",
-          "project.register.invalid-source-plan",
-        );
-        if (entry.registered_at === undefined) {
-          violations.push(contractViolation("high", "project.register.missing-registered-at", "missing required field: registered_at"));
-        } else if (typeof entry.registered_at !== "string" || !DATE_RE.test(entry.registered_at)) {
-          violations.push(contractViolation("medium", "project.register.invalid-registered-at", "registered_at must be YYYY-MM-DD"));
-        }
-        if (entry.lifecycle_id !== undefined && (typeof entry.lifecycle_id !== "string" || entry.lifecycle_id.trim() === "")) {
-          violations.push(contractViolation("medium", "project.register.invalid-lifecycle-id", "lifecycle_id must be a non-empty string"));
-        }
-        if (typeof entry.source_plan === "string" && entry.source_plan.trim() !== "" && entry.source_plan !== key) {
-          violations.push(
-            contractViolation(
-              "medium",
-              "project.register.mismatched-source-plan",
-              `source_plan ${JSON.stringify(entry.source_plan)} does not match the entries key ${JSON.stringify(key)} \u2014 entries are keyed by plan id`,
-            ),
-          );
-        }
-      }
-    }
-  }
-
-  return { ok: violations.length === 0, violations };
-}
-
-/** List theme-scoped research files under `<projectDir>/references/`. */
-export function listProjectReferenceFiles(projectDir: string): string[] {
-  const root = join(projectDir, PROJECT_REFERENCES_DIR);
-  let entries: Dirent[];
-  try {
-    entries = readdirSync(root, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-  const files: string[] = [];
-  for (const entry of entries) {
-    if (entry.name === PROJECT_REGISTER_FILE) continue;
-    if (entry.isFile()) {
-      files.push(entry.name);
-    } else if (entry.isDirectory()) {
-      let nested: Dirent[];
-      try {
-        nested = readdirSync(join(root, entry.name), { withFileTypes: true });
-      } catch {
-        continue;
-      }
-      for (const child of nested) {
-        if (child.isFile()) files.push(`${entry.name}/${child.name}`);
-      }
-    }
-  }
-  return files.sort();
-}
-
 export type FindingsEvidenceCode = "collaboration.observation-incomplete" | "collaboration.observation-stale";
 
 export class FindingsEvidenceError extends Error {
@@ -2615,13 +2476,13 @@ export class FindingsEvidenceError extends Error {
   }
 }
 
+export const REPOSITORY_BINDING_ID = "linear:repository";
+
 export type BindingErrorCode =
-  | "linear.project-unregistered"
   | "linear.rebind-refused"
   | "linear.binding-invalid"
   | "linear.binding-absent"
   | "linear.revision-conflict"
-  | "linear.binding-conflict"
   | "store.operation-conflict"
   | "store.not-active"
   | "store.corrupt";
@@ -2636,9 +2497,8 @@ export class BindingError extends Error {
   }
 }
 
-export type ProjectBinding = {
-  projectId: string;
-  provider: string;
+export type RepositoryBinding = {
+  provider: "linear";
   workspace: string;
   team: string;
   remoteProject: string;
@@ -2646,83 +2506,32 @@ export type ProjectBinding = {
   updatedAt: string;
 };
 
-export type ProjectBindingTarget = {
-  provider: string;
+export type RepositoryBindingTarget = {
+  provider: "linear";
   workspace: string;
   team: string;
   remoteProject: string;
 };
 
-export type ProjectBindingMutation = { operationId: string; expectedStoreRevision?: number };
+export type RepositoryBindingMutation = { operationId: string; expectedStoreRevision?: number };
 
-export type ProjectBindingRead =
-  | { kind: "bound"; binding: ProjectBinding }
+export type RepositoryBindingRead =
+  | { kind: "bound"; binding: RepositoryBinding }
   | { kind: "absent"; code: "linear.binding-absent"; message: string };
 
-export type ProjectBindingReceipt = {
-  projectId: string;
-  provider: string;
+export type RepositoryBindingReceipt = {
+  provider: "linear";
   remoteProject: string;
   revision: number;
   changed: boolean;
   storeRevision: number;
 };
 
-export type ProjectIdentityLifecycle = "active" | "archived" | "superseded";
-
-export type ProjectIdentity = {
-  projectId: string;
-  title: string;
-  description: string | null;
-  relativePath: string | null;
-  lifecycle: ProjectIdentityLifecycle;
-  revision: number;
-  registeredAt: string | null;
-  updatedAt: string | null;
-  sourceHash: string | null;
-};
-
-export type ProjectRegisterInput = {
-  projectId: string;
-  title: string;
-  description?: string | null;
-  relativePath?: string;
-};
-
-export type ProjectPatch = {
-  title?: string;
-  description?: string | null;
-  lifecycle?: ProjectIdentityLifecycle;
-};
-
-export type ProjectMutation = { operationId: string; expectedStoreRevision?: number };
-export type ProjectReceipt = { projectId: string; revision: number; changed: boolean; storeRevision: number };
-
-export type ProjectErrorCode =
-  | "project.invalid-input"
-  | "project.conflict"
-  | "project.not-found"
-  | "project.revision-conflict"
-  | "store.not-active"
-  | "store.corrupt"
-  | "store.operation-conflict";
-
-export class ProjectError extends Error {
-  readonly code: ProjectErrorCode;
-
-  constructor(code: ProjectErrorCode, message: string) {
-    super(`[${code}] ${message}`);
-    this.name = "ProjectError";
-    this.code = code;
-  }
-}
-
 export type ProjectMilestoneStatus = "planned" | "active" | "delivered" | "dropped";
 
 export type ProjectMilestoneDTO = {
   milestoneId: string;
-  projectId: string;
-  name: string;
+  name: string,
   effortSessions: number | null;
   status: ProjectMilestoneStatus;
   ordinal: number;
@@ -2735,27 +2544,26 @@ export type ProjectMilestoneDTO = {
   otherRetiredIssues: number;
 };
 
-export type MilestoneAdd = { projectId: string; name: string; effortSessions: number | null; ordinal: number };
+export type MilestoneAdd = { name: string; effortSessions: number | null; ordinal: number };
 export type MilestonePatch = { name?: string; effortSessions?: number | null; ordinal?: number; status?: ProjectMilestoneStatus };
 export type MilestoneMutation = { operationId: string; expectedStoreRevision: number };
-export type MilestoneReceipt = { projectId: string; milestoneId: string; revision: number; storeRevision: number; changed: boolean };
+export type MilestoneReceipt = { milestoneId: string; revision: number; storeRevision: number; changed: boolean };
 export type MilestoneIssueDTO = { id: string; title: string; acceptance: string; disposition: Disposition; revision: number };
 export type MilestoneRead = {
-  projectId: string;
-  milestones: ProjectMilestoneDTO[];
+  milestones: ProjectMilestoneDTO[],
   issues: Array<MilestoneIssueDTO & { milestoneId: string }>;
   unassignedIssues: number;
 };
-export type MilestoneNamesRead = { milestones: Array<{ projectId: string; name: string }> };
+export type MilestoneNamesRead = { milestones: Array<{ name: string }> };
 
 export type MilestoneErrorCode =
   | "milestone.schema-outdated"
   | "store.not-active"
   | "store.corrupt"
-  | "milestone.project-not-found"
   | "milestone.not-found"
-  | "milestone.project-mismatch"
   | "milestone.invalid-input"
+  | "milestone.ordinal-conflict"
+  | "milestone.name-conflict"
   | "milestone.revision-conflict"
   | "milestone.operation-conflict"
   | "store.operation-conflict"
@@ -2800,7 +2608,6 @@ export type RemoteMigrationIssue = Readonly<{
 export type RemoteMigrationManifest = Readonly<{
   version: 1;
   migrationId: string;
-  projectId: string;
   source: Readonly<{ repoKey: string; storeId: string; epoch: number; revision: number }>;
   milestones: readonly RemoteMilestone[];
   issues: readonly RemoteMigrationIssue[];
@@ -2808,12 +2615,11 @@ export type RemoteMigrationManifest = Readonly<{
 
 export type CoordinationRole = "coordinator";
 export type CoordinationSeat = { role: CoordinationRole; sessionId: string };
-export type ResidualInput = Omit<CaptureInput, "projectId">;
 
 export type PlanCoordinationOperation =
   | { kind: "prepare"; config?: PlanPrepareConfig }
   | { kind: "progress"; progress: PlanProgress }
-  | { kind: "residual-add"; entries: ResidualInput[] }
+  | { kind: "residual-add"; entries: CaptureInput[] }
   | { kind: "residual-close"; issueId: string; disposition: TerminalDisposition; evidence: ClosureEvidence; expectedIssueRevision: number }
   | { kind: "complete"; evidence: CompletionEvidence; delivery?: DeliveryResultInput; evidence_file?: string };
 
@@ -2856,7 +2662,7 @@ export type StoreReadQuery<T, TSources = StoreReadSourcesShape> = {
   view: string;
   needsProjection: boolean;
   documents: "required" | "not-requested";
-  collaboration: { scope: CollaborationScope; required: boolean; projectIds?: readonly string[] } | null;
+  collaboration: { scope: CollaborationScope; required: boolean } | null;
   execution: "not-requested" | "required" | "optional";
   run(sources: TSources): { data: T; collaborationGap?: string };
 };

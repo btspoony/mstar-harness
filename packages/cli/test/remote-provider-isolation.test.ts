@@ -522,7 +522,6 @@ describe("provider isolation: the built CLI under the deny-and-record guard", ()
       const operation = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
       const adopted = cli([
         ...REMOTE, "adopt-issue", "--harness", harness,
-        "--project", REMOTE_PROJECT.localProjectId,
         "--issue", FIXTURE_ISSUE_ID,
         "--operation", operation,
         "--input", sandbox.writeJson("adopt", adoptionDocument(operation)),
@@ -544,7 +543,7 @@ describe("provider isolation: the built CLI under the deny-and-record guard", ()
       const status = cli([...REMOTE, "status", "--harness", harness]);
       expect(status.data).toMatchObject({
         available: false,
-        projects: [expect.objectContaining({ completeness: "unavailable", code: "remote.effect-confirmed" })],
+        project: expect.objectContaining({ completeness: "unavailable", code: "remote.effect-confirmed" }),
       });
       const listed = cli(["issue", "list", "--harness", harness]);
       expect(listed.exitCode).toBe(1);
@@ -623,7 +622,6 @@ describe("remote refusals at the CLI boundary", () => {
     const operation = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
     const adopted = sandbox.runJson([
       ...REMOTE, "adopt-issue", "--harness", harness,
-      "--project", REMOTE_PROJECT.localProjectId,
       "--issue", FIXTURE_ISSUE_ID,
       "--operation", operation,
       "--input", sandbox.writeJson("adopt", adoptionDocument(operation)),
@@ -645,9 +643,7 @@ describe("remote refusals at the CLI boundary", () => {
 
       const status = sandbox.status();
       expect(status.data.available).toBe(false);
-      expect(status.data.projects).toEqual([
-        expect.objectContaining({ revision, completeness: "unavailable", code }),
-      ]);
+      expect(status.data.project).toEqual(expect.objectContaining({ revision, completeness: "unavailable", code }));
       const listed = sandbox.runJson(["issue", "list", "--harness", harness]);
       expect(listed.exitCode).toBe(1);
       expect(listed.code).toBe("remote.unavailable");
@@ -725,9 +721,9 @@ describe("remote refusals at the CLI boundary", () => {
     revision += 1;
     const invalidated = sandbox.status();
     expect(invalidated.data.available).toBe(false);
-    expect(invalidated.data.projects).toEqual([
+    expect(invalidated.data.project).toEqual(
       expect.objectContaining({ revision, completeness: "unavailable", code: "remote.unsafe-fidelity" }),
-    ]);
+    );
     const blockedRead = sandbox.runJson(["issue", "list", "--harness", harness]);
     expect(blockedRead.exitCode).toBe(1);
     expect(blockedRead.code).toBe("remote.unavailable");
@@ -751,7 +747,6 @@ describe("remote refusals at the CLI boundary", () => {
     const adopt = (operation: string, issueId: string): SandboxCommand =>
       cli([
         ...REMOTE, "adopt-issue", "--harness", harness,
-        "--project", REMOTE_PROJECT.localProjectId,
         "--issue", issueId,
         "--operation", operation,
         "--input", sandbox.writeJson("adopt", adoptionDocument(operation)),
@@ -789,7 +784,6 @@ describe("remote refusals at the CLI boundary", () => {
       version: 1,
       selectorCommit: published.commit,
       generation: published.generation,
-      projectId: REMOTE_PROJECT.localProjectId,
       operationId: refusedOperation,
       attemptId: permitOne.attemptId,
       requestHash: permitOne.requestHash,
@@ -837,12 +831,16 @@ describe("remote refusals at the CLI boundary", () => {
     expect(reconciled.data.state).toBe("confirmed");
     expect(cli([...REMOTE, "status", "--harness", harness]).data).toMatchObject({
       available: false,
-      projects: [expect.objectContaining({ completeness: "unavailable", code: "remote.effect-confirmed" })],
+      project: expect.objectContaining({ completeness: "unavailable", code: "remote.effect-confirmed" }),
     });
     expect(cli(["issue", "list", "--harness", harness]).code).toBe("remote.unavailable");
 
     const status = cli([...REMOTE, "status", "--harness", harness]);
-    const revision = (status.data.projects as Array<Record<string, unknown>>)[0]!.revision as number;
+    const project = status.data.project;
+    const revision = typeof project === "object" && project !== null && "revision" in project
+      ? project.revision
+      : undefined;
+    if (typeof revision !== "number") throw new Error("provider isolation: status reported no revision");
     fixture.setIssues([
       { issueId: FIXTURE_ISSUE_ID, title: "Observed native issue", status: "Todo", updatedAt: "2026-11-20T00:00:00.000Z" },
       { issueId: SECOND_ISSUE_ID, title: "Second native issue", status: "Todo", updatedAt: "2026-11-20T00:00:00.000Z" },

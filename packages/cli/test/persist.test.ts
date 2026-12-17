@@ -193,7 +193,7 @@ describe("mstar persist — FsStore round-trip in a fixed <git root>/.mstar harn
       // resolved project dir is not a register (the guard is boundary-scoped).
       const get = runCli(["persist", "get", "json", "--key", registerPath], harnessOpts(dir));
       expect(get.exitCode).toBe(1);
-      const outside = join(dir, "elsewhere", "residuals.json");
+      const outside = join(dirname(dir), "elsewhere", "residuals.json");
       const allowed = runCli(["persist", "write", "json", "--key", outside, "--file", payloadFile], {
         ...harnessOpts(dir),
       });

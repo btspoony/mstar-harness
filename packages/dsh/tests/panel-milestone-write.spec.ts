@@ -11,7 +11,7 @@ import {
 import type { ConnectionRpcResult } from '@deepseek-ai/dsh-client-connection/client'
 import { assignableWalkOffset, assignableWalkStep, createMilestoneWrites, initialAssignableWalk, writeOperationIds } from '../src/client/panel/panel-shell.tsx'
 import { withCollaborationWrite } from '@mstar-harness/engine/kernel'
-import { registerProject } from '@mstar-harness/engine/collaboration'
+import { createMilestoneDraftStore, milestoneDraftTargetKey } from '@mstar-harness/ui'
 import {
   PANEL_SNAPSHOT_SERVICE,
   mstarMilestoneAddInvocation,
@@ -46,14 +46,12 @@ interface WriteEndpoint {
   milestoneAdd(
     sessionId: string,
     cwd: string,
-    projectId: string,
     input: { name: string; effortSessions: number | null; ordinal: number },
     mutation: { operationId: string; expectedStoreRevision: number },
   ): Promise<MilestoneWriteResult>
   milestoneUpdate(
     sessionId: string,
     cwd: string,
-    projectId: string,
     milestoneId: string,
     patch: { name?: string; effortSessions?: number | null; status?: string },
     mutation: { operationId: string; expectedStoreRevision: number },
@@ -61,7 +59,6 @@ interface WriteEndpoint {
   milestoneRemove(
     sessionId: string,
     cwd: string,
-    projectId: string,
     milestoneId: string,
     mutation: { operationId: string; expectedStoreRevision: number },
   ): Promise<MilestoneWriteResult>
@@ -69,7 +66,7 @@ interface WriteEndpoint {
     sessionId: string,
     cwd: string,
     issueId: string,
-    input: { projectId: string; milestoneId: string | null; reason: string },
+    input: { milestoneId: string | null; reason: string },
     mutation: { operationId: string; actor: string; expectedRevision: number; expectedStoreRevision: number },
   ): Promise<MilestoneWriteResult>
   dashboardView(
@@ -85,15 +82,6 @@ function endpointOf(app: BootResult): WriteEndpoint {
   const service = app.ctx.get(PANEL_SNAPSHOT_SERVICE) as WriteEndpoint | undefined
   if (service === undefined) throw new Error('panel-snapshot service not registered')
   return service
-}
-
-/** Register the `_default` project the milestone verbs address. */
-async function seedProject(harnessDir: string): Promise<void> {
-  await registerProject(
-    { harnessDir },
-    { projectId: '_default', title: 'Default project', relativePath: '_default' },
-    { operationId: `seed-project-${harnessDir}` },
-  )
 }
 
 /**
@@ -114,7 +102,7 @@ function liveSession(app: BootResult, id: string, cwd: string): void {
 
 /** The observed store revision, read the way the panel reads it (contract C2). */
 async function observedRevision(endpoint: WriteEndpoint, sessionId: string, cwd: string): Promise<number> {
-  const read = await endpoint.dashboardView(sessionId, cwd, 'overview', { project: '_default' })
+  const read = await endpoint.dashboardView(sessionId, cwd, 'overview')
   if (read.kind !== 'ok' || read.envelope === undefined) throw new Error('overview read failed in fixture')
   return read.envelope.storeRevision
 }
@@ -127,7 +115,7 @@ interface RollupMilestone {
 }
 
 async function milestoneRollup(endpoint: WriteEndpoint, sessionId: string, cwd: string): Promise<RollupMilestone[]> {
-  const read = await endpoint.dashboardView(sessionId, cwd, 'overview', { project: '_default' })
+  const read = await endpoint.dashboardView(sessionId, cwd, 'overview')
   if (read.envelope === undefined) throw new Error('overview read failed in fixture')
   return (read.envelope.data as { milestones: { data: { milestones: RollupMilestone[] } } }).milestones.data.milestones
 }
@@ -139,17 +127,16 @@ function serviceConnection(service: WriteEndpoint): MstarPanelSnapshotConnection
         const args = (payload as { args: Record<string, unknown> }).args
         const sessionId = String(args.sessionId)
         const cwd = String(args.cwd)
-        const projectId = String(args.projectId)
         const mutation = args.mutation as { operationId: string; expectedStoreRevision: number }
         if (endpoint === MILESTONE_ADD_ENDPOINT) {
           const input = args.input as { name: string; effortSessions: number | null; ordinal: number }
-          return { ok: true, value: await service.milestoneAdd(sessionId, cwd, projectId, input, mutation) }
+          return { ok: true, value: await service.milestoneAdd(sessionId, cwd, input, mutation) }
         }
         if (endpoint === MILESTONE_UPDATE_ENDPOINT) {
           const patch = args.patch as { name?: string; effortSessions?: number | null; status?: string }
           return {
             ok: true,
-            value: await service.milestoneUpdate(sessionId, cwd, projectId, String(args.milestoneId), patch, mutation),
+            value: await service.milestoneUpdate(sessionId, cwd, String(args.milestoneId), patch, mutation),
           }
         }
         return {
@@ -234,7 +221,6 @@ describe('the write CHANNEL retries a transport-ambiguous write with the SAME op
       client,
       sessionId: 's-1',
       cwd: '/proj',
-      projectId: '_default',
       expectedStoreRevision: 7,
       reload: () => reloads.push(reloads.length + 1),
       onState: (state) => refusals.push(state.refusal),
@@ -287,13 +273,11 @@ describe('milestoneAdd / milestoneUpdate — engine verbs with the observed revi
     await seedStore(app.harnessDir)
     liveSession(app, 'ses_ms', app.root)
     const endpoint = endpointOf(app)
-    await seedProject(app.harnessDir)
 
     const before = await observedRevision(endpoint, 'ses_ms', app.root)
     const created = await endpoint.milestoneAdd(
       'ses_ms',
       app.root,
-      '_default',
       { name: 'Milestone one', effortSessions: 12, ordinal: 0 },
       { operationId: 'op-create-1', expectedStoreRevision: before },
     )
@@ -309,7 +293,6 @@ describe('milestoneAdd / milestoneUpdate — engine verbs with the observed revi
     const stale = await endpoint.milestoneUpdate(
       'ses_ms',
       app.root,
-      '_default',
       receipt.milestoneId,
       { name: 'Renamed' },
       { operationId: 'op-update-stale', expectedStoreRevision: before },
@@ -325,13 +308,11 @@ describe('milestoneAdd / milestoneUpdate — engine verbs with the observed revi
     await seedStore(app.harnessDir)
     liveSession(app, 'ses_ms2', app.root)
     const endpoint = endpointOf(app)
-    await seedProject(app.harnessDir)
     const milestonesOf = () => milestoneRollup(endpoint, 'ses_ms2', app.root)
 
     const created = await endpoint.milestoneAdd(
       'ses_ms2',
       app.root,
-      '_default',
       { name: 'Rename me', effortSessions: 12, ordinal: 0 },
       { operationId: 'op-create-2', expectedStoreRevision: await observedRevision(endpoint, 'ses_ms2', app.root) },
     )
@@ -343,7 +324,6 @@ describe('milestoneAdd / milestoneUpdate — engine verbs with the observed revi
     const updated = await endpoint.milestoneUpdate(
       'ses_ms2',
       app.root,
-      '_default',
       milestoneId,
       { name: 'Renamed', effortSessions: 20, status: 'active' },
       { operationId: 'op-update-2', expectedStoreRevision: await observedRevision(endpoint, 'ses_ms2', app.root) },
@@ -358,7 +338,6 @@ describe('milestoneAdd / milestoneUpdate — engine verbs with the observed revi
     const cleared = await endpoint.milestoneUpdate(
       'ses_ms2',
       app.root,
-      '_default',
       milestoneId,
       { effortSessions: null },
       { operationId: 'op-update-clear', expectedStoreRevision: await observedRevision(endpoint, 'ses_ms2', app.root) },
@@ -372,7 +351,6 @@ describe('milestoneAdd / milestoneUpdate — engine verbs with the observed revi
     await seedStore(app.harnessDir)
     liveSession(app, 'ses_ms_chain', app.root)
     const endpoint = endpointOf(app)
-    await seedProject(app.harnessDir)
 
     const channelAt = (expectedStoreRevision: number) => {
       const states: { busy: boolean; refusal: string | null }[] = []
@@ -380,7 +358,6 @@ describe('milestoneAdd / milestoneUpdate — engine verbs with the observed revi
         client: new MstarPanelSnapshotClient(serviceConnection(endpoint)),
         sessionId: 'ses_ms_chain',
         cwd: app.root,
-        projectId: '_default',
         expectedStoreRevision,
         reload: () => {},
         onState: (state) => states.push(state),
@@ -420,12 +397,10 @@ describe('milestoneAdd / milestoneUpdate — engine verbs with the observed revi
     await seedStore(app.harnessDir)
     liveSession(app, 'ses_eff', app.root)
     const endpoint = endpointOf(app)
-    await seedProject(app.harnessDir)
 
     const created = await endpoint.milestoneAdd(
       'ses_eff',
       app.root,
-      '_default',
       { name: 'Estimated', effortSessions: null, ordinal: 0 },
       { operationId: 'op-effort-create', expectedStoreRevision: await observedRevision(endpoint, 'ses_eff', app.root) },
     )
@@ -436,13 +411,12 @@ describe('milestoneAdd / milestoneUpdate — engine verbs with the observed revi
     const set = await endpoint.milestoneUpdate(
       'ses_eff',
       app.root,
-      '_default',
       milestoneId,
       { effortSessions: 12 },
       { operationId: 'op-effort-set', expectedStoreRevision: await observedRevision(endpoint, 'ses_eff', app.root) },
     )
     expect(set.ok).toBe(true)
-    const setRead = await endpoint.dashboardView('ses_eff', app.root, 'overview', { project: '_default' })
+    const setRead = await endpoint.dashboardView('ses_eff', app.root, 'overview')
     const afterSet = (setRead.envelope?.data as { milestones: { data: { milestones: Array<{ effortSessions: number | null }> } } })
       .milestones.data.milestones
     expect(afterSet).toHaveLength(1)
@@ -451,13 +425,12 @@ describe('milestoneAdd / milestoneUpdate — engine verbs with the observed revi
     const cleared = await endpoint.milestoneUpdate(
       'ses_eff',
       app.root,
-      '_default',
       milestoneId,
       { effortSessions: null },
       { operationId: 'op-effort-clear', expectedStoreRevision: await observedRevision(endpoint, 'ses_eff', app.root) },
     )
     expect(cleared.ok).toBe(true)
-    const clearRead = await endpoint.dashboardView('ses_eff', app.root, 'overview', { project: '_default' })
+    const clearRead = await endpoint.dashboardView('ses_eff', app.root, 'overview')
     const afterClear = (clearRead.envelope?.data as { milestones: { data: { milestones: Array<{ effortSessions: number | null }> } } })
       .milestones.data.milestones
     expect(afterClear).toHaveLength(1)
@@ -469,18 +442,15 @@ describe('milestoneAdd / milestoneUpdate — engine verbs with the observed revi
     await seedStore(app.harnessDir)
     liveSession(app, 'ses_rm', app.root)
     const endpoint = endpointOf(app)
-    await seedProject(app.harnessDir)
     const issueId = await seedOpenIssue(app.harnessDir, {
       title: 'Sticky issue',
       severity: 'low',
-      projectId: '_default',
       operationId: 'op-rm-seed',
     })
 
     const created = await endpoint.milestoneAdd(
       'ses_rm',
       app.root,
-      '_default',
       { name: 'Doomed', effortSessions: null, ordinal: 0 },
       { operationId: 'op-rm-create', expectedStoreRevision: await observedRevision(endpoint, 'ses_rm', app.root) },
     )
@@ -494,7 +464,6 @@ describe('milestoneAdd / milestoneUpdate — engine verbs with the observed revi
     const nonEmpty = await endpoint.milestoneRemove(
       'ses_rm',
       app.root,
-      '_default',
       milestoneId,
       { operationId: 'op-rm-nonempty', expectedStoreRevision: await observedRevision(endpoint, 'ses_rm', app.root) },
     )
@@ -505,7 +474,6 @@ describe('milestoneAdd / milestoneUpdate — engine verbs with the observed revi
     const stale = await endpoint.milestoneRemove(
       'ses_rm',
       app.root,
-      '_default',
       milestoneId,
       { operationId: 'op-rm-stale', expectedStoreRevision: 0 },
     )
@@ -516,14 +484,13 @@ describe('milestoneAdd / milestoneUpdate — engine verbs with the observed revi
     const removed = await endpoint.milestoneRemove(
       'ses_rm',
       app.root,
-      '_default',
       milestoneId,
       { operationId: 'op-rm-go', expectedStoreRevision: await observedRevision(endpoint, 'ses_rm', app.root) },
     )
     expect(removed.ok).toBe(true)
     if (!removed.ok) return
     expect((removed.receipt as { changed: boolean }).changed).toBe(true)
-    const read = await endpoint.dashboardView('ses_rm', app.root, 'overview', { project: '_default' })
+    const read = await endpoint.dashboardView('ses_rm', app.root, 'overview')
     const milestones = (read.envelope?.data as { milestones: { data: { milestones: unknown[] } } }).milestones.data.milestones
     expect(milestones).toHaveLength(0)
   })
@@ -533,12 +500,10 @@ describe('milestoneAdd / milestoneUpdate — engine verbs with the observed revi
     await seedStore(app.harnessDir)
     liveSession(app, 'ses_ms4', app.root)
     const endpoint = endpointOf(app)
-    await seedProject(app.harnessDir)
 
     const first = await endpoint.milestoneAdd(
       'ses_ms4',
       app.root,
-      '_default',
       { name: 'First', effortSessions: null, ordinal: 0 },
       { operationId: 'op-ordinal-1', expectedStoreRevision: await observedRevision(endpoint, 'ses_ms4', app.root) },
     )
@@ -549,13 +514,12 @@ describe('milestoneAdd / milestoneUpdate — engine verbs with the observed revi
     const second = await endpoint.milestoneAdd(
       'ses_ms4',
       app.root,
-      '_default',
       { name: 'Second', effortSessions: null, ordinal: 1 },
       { operationId: 'op-ordinal-2', expectedStoreRevision: await observedRevision(endpoint, 'ses_ms4', app.root) },
     )
     expect(second.ok).toBe(true)
 
-    const read = await endpoint.dashboardView('ses_ms4', app.root, 'overview', { project: '_default' })
+    const read = await endpoint.dashboardView('ses_ms4', app.root, 'overview')
     const milestones = (read.envelope?.data as { milestones: { data: { milestones: Array<{ name: string; ordinal: number }> } } })
       .milestones.data.milestones
     expect(milestones.map((row) => [row.name, row.ordinal])).toEqual([
@@ -569,20 +533,19 @@ describe('milestoneAdd / milestoneUpdate — engine verbs with the observed revi
     await seedStore(app.harnessDir)
     liveSession(app, 'ses_ms3', app.root)
     const endpoint = endpointOf(app)
-    await seedProject(app.harnessDir)
     const revision = await observedRevision(endpoint, 'ses_ms3', app.root)
     const mutation = { operationId: 'op-replay-1', expectedStoreRevision: revision }
-    const first = await endpoint.milestoneAdd('ses_ms3', app.root, '_default', { name: 'Once', effortSessions: null, ordinal: 0 }, mutation)
-    const second = await endpoint.milestoneAdd('ses_ms3', app.root, '_default', { name: 'Once', effortSessions: null, ordinal: 0 }, mutation)
+    const first = await endpoint.milestoneAdd('ses_ms3', app.root, { name: 'Once', effortSessions: null, ordinal: 0 }, mutation)
+    const second = await endpoint.milestoneAdd('ses_ms3', app.root, { name: 'Once', effortSessions: null, ordinal: 0 }, mutation)
     expect(first.ok).toBe(true)
     expect(second).toEqual(first)
     // The retry replayed the recorded receipt: the store holds ONE milestone, which
     // is the whole point of reusing the id across an ambiguous attempt (C1).
-    const read = await endpoint.dashboardView('ses_ms3', app.root, 'overview', { project: '_default' })
+    const read = await endpoint.dashboardView('ses_ms3', app.root, 'overview')
     const held = (read.envelope?.data as { milestones: { data: { milestones: unknown[] } } }).milestones.data.milestones
     expect(held).toHaveLength(1)
     // And a DIFFERENT request reusing the id is refused, per the engine's rule.
-    const conflict = await endpoint.milestoneAdd('ses_ms3', app.root, '_default', { name: 'Other', effortSessions: null, ordinal: 1 }, mutation)
+    const conflict = await endpoint.milestoneAdd('ses_ms3', app.root, { name: 'Other', effortSessions: null, ordinal: 1 }, mutation)
     expect(conflict.ok).toBe(false)
     if (conflict.ok) return
     expect(conflict.code).toBe('store.operation-conflict')
@@ -596,7 +559,6 @@ describe('the client surface — one request per write, arguments intact', () =>
     const result = await client.milestoneAdd({
       sessionId: 's-1',
       cwd: '/proj',
-      projectId: '_default',
       input: { name: 'Second', effortSessions: 12, ordinal: 1 },
       mutation: { operationId: 'op-client-1', expectedStoreRevision: 7 },
     })
@@ -608,7 +570,6 @@ describe('the client surface — one request per write, arguments intact', () =>
       args: {
         sessionId: 's-1',
         cwd: '/proj',
-        projectId: '_default',
         input: { name: 'Second', effortSessions: 12, ordinal: 1 },
         mutation: { operationId: 'op-client-1', expectedStoreRevision: 7 },
       },
@@ -624,7 +585,6 @@ describe('the client surface — one request per write, arguments intact', () =>
     const result = await client.milestoneUpdate({
       sessionId: 's-1',
       cwd: '/proj',
-      projectId: '_default',
       milestoneId: 'm-1',
       patch: { name: 'Renamed' },
       mutation: { operationId: 'op-client-2', expectedStoreRevision: 7 },
@@ -647,7 +607,6 @@ describe('the client surface — one request per write, arguments intact', () =>
     const transport = await client.milestoneAdd({
       sessionId: 's-1',
       cwd: '/proj',
-      projectId: '_default',
       input: { name: '', effortSessions: null, ordinal: 0 },
       mutation: { operationId: 'op-client-3', expectedStoreRevision: 7 },
     })
@@ -655,7 +614,6 @@ describe('the client surface — one request per write, arguments intact', () =>
     const noCode = await client.milestoneAdd({
       sessionId: 's-1',
       cwd: '/proj',
-      projectId: '_default',
       input: { name: 'Third', effortSessions: null, ordinal: 2 },
       mutation: { operationId: 'op-client-4', expectedStoreRevision: 7 },
     })
@@ -665,7 +623,6 @@ describe('the client surface — one request per write, arguments intact', () =>
     const foreign = await client.milestoneAdd({
       sessionId: 's-1',
       cwd: '/proj',
-      projectId: '_default',
       input: { name: 'Fourth', effortSessions: null, ordinal: 3 },
       mutation: { operationId: 'op-client-5', expectedStoreRevision: 7 },
     })
@@ -683,7 +640,6 @@ describe('milestoneAssign — the requested seat authorizes the write, not a ses
     await seedStore(app.harnessDir)
     liveSession(app, 'ses_assign', app.root)
     const endpoint = endpointOf(app)
-    await seedProject(app.harnessDir)
     const issueId = await seedOpenIssue(app.harnessDir, {
       title: 'Unassigned fixture issue',
       severity: 'low',
@@ -692,7 +648,6 @@ describe('milestoneAssign — the requested seat authorizes the write, not a ses
     const created = await endpoint.milestoneAdd(
       'ses_assign',
       app.root,
-      '_default',
       { name: 'Assign me', effortSessions: null, ordinal: 0 },
       { operationId: 'op-assign-create', expectedStoreRevision: await observedRevision(endpoint, 'ses_assign', app.root) },
     )
@@ -706,7 +661,7 @@ describe('milestoneAssign — the requested seat authorizes the write, not a ses
       'ses_assign',
       app.root,
       issueId,
-      { projectId: '_default', milestoneId, reason: 'fixture assign' },
+      { milestoneId, reason: 'fixture assign' },
       {
         operationId: 'op-assign-1',
         actor: 'project-manager',
@@ -723,7 +678,7 @@ describe('milestoneAssign — the requested seat authorizes the write, not a ses
       'ses_assign',
       app.root,
       issueId,
-      { projectId: '_default', milestoneId: null, reason: 'leaf attempt' },
+      { milestoneId: null, reason: 'leaf attempt' },
       {
         operationId: 'op-assign-leaf',
         actor: 'fullstack-dev',
@@ -745,7 +700,7 @@ describe('milestoneAssign — the requested seat authorizes the write, not a ses
       'ses_unknown',
       app.root,
       'I-000001',
-      { projectId: '_default', milestoneId: null, reason: 'no target' },
+      { milestoneId: null, reason: 'no target' },
       { operationId: 'op-assign-no-target', actor: 'project-manager', expectedRevision: 1, expectedStoreRevision: 0 },
     )
     expect(result).toMatchObject({ ok: false, code: 'store.not-active' })
@@ -767,7 +722,6 @@ describe('a refused write never reloads the read — the operator\'s draft survi
     await seedStore(app.harnessDir)
     liveSession(app, sessionId, app.root)
     const endpoint = endpointOf(app)
-    await seedProject(app.harnessDir)
     return { app, endpoint }
   }
 
@@ -778,7 +732,6 @@ describe('a refused write never reloads the read — the operator\'s draft survi
       client: new MstarPanelSnapshotClient(serviceConnection(endpoint)),
       sessionId,
       cwd,
-      projectId: '_default',
       expectedStoreRevision: revision,
       reload: () => reloads.push(1),
       onState: (state) => states.push(state),
@@ -814,7 +767,6 @@ describe('a refused write never reloads the read — the operator\'s draft survi
     const created = await endpoint.milestoneAdd(
       'ses_draft_update',
       app.root,
-      '_default',
       { name: 'Existing', effortSessions: 12, ordinal: 0 },
       { operationId: 'op-draft-seed', expectedStoreRevision: await observedRevision(endpoint, 'ses_draft_update', app.root) },
     )
@@ -868,7 +820,6 @@ describe('a revision conflict refreshes the read, the draft survives, and the re
     await seedStore(app.harnessDir)
     liveSession(app, sessionId, app.root)
     const endpoint = endpointOf(app)
-    await seedProject(app.harnessDir)
     return { app, endpoint }
   }
 
@@ -879,12 +830,10 @@ describe('a revision conflict refreshes the read, the draft survives, and the re
       client: new MstarPanelSnapshotClient(serviceConnection(endpoint)),
       sessionId,
       cwd,
-      projectId: '_default',
       expectedStoreRevision: revision,
       reload: () => reloads.push(1),
       onState: (state) => states.push(state),
       ids: writeOperationIds<{ expectedStoreRevision: number }>(),
-      draftsProject: '_default',
       ...(seats.onAccepted === undefined ? {} : { onAccepted: seats.onAccepted }),
     })
     return {
@@ -909,7 +858,6 @@ describe('a revision conflict refreshes the read, the draft survives, and the re
     const other = await endpoint.milestoneAdd(
       'ses_conflict',
       app.root,
-      '_default',
       { name: 'Someone else wrote', effortSessions: null, ordinal: 0 },
       { operationId: 'op-other-writer', expectedStoreRevision: armed },
     )
@@ -949,7 +897,7 @@ describe('a revision conflict refreshes the read, the draft survives, and the re
     accepted.channel.create({ name: 'Accepted draft', effortSessions: 2, ordinal: 0 })
     await accepted.settle()
     expect(accepted.channel.refusal).toBeNull()
-    expect(cleared).toEqual(['_default:create'])
+    expect(cleared).toEqual(['create'])
   })
 
   it('an accepted UPDATE clears the milestone-keyed entry, not the create one', async () => {
@@ -957,7 +905,6 @@ describe('a revision conflict refreshes the read, the draft survives, and the re
     const created = await endpoint.milestoneAdd(
       'ses_update_clear',
       app.root,
-      '_default',
       { name: 'Edited target', effortSessions: 3, ordinal: 0 },
       { operationId: 'op-update-target-seed', expectedStoreRevision: await observedRevision(endpoint, 'ses_update_clear', app.root) },
     )
@@ -972,26 +919,17 @@ describe('a revision conflict refreshes the read, the draft survives, and the re
     seat.channel.update(milestoneId, { name: 'Renamed' })
     await seat.settle()
     expect(seat.channel.refusal).toBeNull()
-    expect(cleared).toEqual([`_default:${milestoneId}`])
+    expect(cleared).toEqual([milestoneId])
   })
 
-  it('the create draft is keyed by the project the form was opened over — a project switch never re-seeds', async () => {
-    // see packages/dsh/tests/panel-milestone-write.spec.ts - // invariant: the draft store is one per seat and survives navigation, so the key must carry
-    // the identity the form belongs to. Seed project A's create slot through the SAME key the
-    // production form computes (the page's project identity plus the create target), switch
-    // to project B, and B's form must read empty; back on A the typed text is still there.
-    const { createMilestoneDraftStore, milestoneDraftTargetKey } = await import('@mstar-harness/ui')
+  it('the create draft is keyed by the target alone — repository milestones have one scope', async () => {
     const drafts = createMilestoneDraftStore()
-    const projectA = 'project-alpha'
-    const projectB = 'project-beta'
-
-    drafts.write(milestoneDraftTargetKey(projectA, 'create'), { name: 'Typed in project A', effort: '3' })
-
-    expect(drafts.read(milestoneDraftTargetKey(projectB, 'create'))).toBeUndefined()
-    expect(drafts.read(milestoneDraftTargetKey(projectA, 'create'))).toEqual({ name: 'Typed in project A', effort: '3' })
+    const key = milestoneDraftTargetKey(undefined, 'create')
+    expect(key).toBe('create')
+    drafts.write(key, { name: 'Typed in the repository', effort: '3' })
+    expect(drafts.read('create')).toEqual({ name: 'Typed in the repository', effort: '3' })
 
     const { app, endpoint } = await harness('ses_draft_isolation')
-    drafts.write(milestoneDraftTargetKey(projectB, 'create'), { name: 'Typed in project B', effort: '1' })
     const cleared: string[] = []
     const seat = channelFor(endpoint, 'ses_draft_isolation', app.root, await observedRevision(endpoint, 'ses_draft_isolation', app.root), {
       onAccepted: (target) => {
@@ -999,11 +937,11 @@ describe('a revision conflict refreshes the read, the draft survives, and the re
         drafts.clear(target)
       },
     })
-    seat.channel.create({ name: 'Accepted in A', effortSessions: 2, ordinal: 0 })
+    seat.channel.create({ name: 'Accepted draft', effortSessions: 2, ordinal: 0 })
     await seat.settle()
     expect(seat.channel.refusal).toBeNull()
-    expect(cleared).toEqual([milestoneDraftTargetKey('_default', 'create')])
-    expect(drafts.read(milestoneDraftTargetKey(projectB, 'create'))).toEqual({ name: 'Typed in project B', effort: '1' })
+    expect(cleared).toEqual(['create'])
+    expect(drafts.read('create')).toBeUndefined()
   })
 })
 
@@ -1021,7 +959,6 @@ describe('the assign walk — fail-closed at any page, restarted by a write', ()
         revision: 1,
       })),
       total,
-      projectCount: 1,
       storeRevision: 3,
     },
   })
@@ -1053,7 +990,6 @@ describe('the assign walk — fail-closed at any page, restarted by a write', ()
     await seedStore(app.harnessDir)
     liveSession(app, 'ses_walk_restart', app.root)
     const endpoint = endpointOf(app)
-    await seedProject(app.harnessDir)
     const revisions: number[] = []
     // see packages/dsh/tests/panel-milestone-write.spec.ts - // note: The reload restarts the walk at offset 0. Record each restart in an array rather than
     // assigning a `let` from inside the closure, so the assertion reads a value the compiler can
@@ -1063,13 +999,11 @@ describe('the assign walk — fail-closed at any page, restarted by a write', ()
       client: new MstarPanelSnapshotClient(serviceConnection(endpoint)),
       sessionId: 'ses_walk_restart',
       cwd: app.root,
-      projectId: '_default',
       expectedStoreRevision: await observedRevision(endpoint, 'ses_walk_restart', app.root),
       // see packages/dsh/tests/panel-milestone-write.spec.ts - // What the seat's reload does for the walk: restart from page 0.
       reload: () => { restartOffsets.push(0); revisions.push(revisions.length + 1) },
       onState: () => {},
       ids: writeOperationIds<{ expectedStoreRevision: number }>(),
-      draftsProject: '_default',
     })
     channel.create({ name: 'Walk restart', effortSessions: null, ordinal: 0 })
     for (let i = 0; i < 100 && channel.busy; i++) await new Promise((resolve) => setTimeout(resolve, 0))

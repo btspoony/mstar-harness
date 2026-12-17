@@ -97,14 +97,11 @@ describe("truncation is reachable without a mouse", () => {
 });
 
 describe("the header controls are the prototype's, not form widgets", () => {
-  test("the shell carries exactly one native select, the prototype's project scope", () => {
-    // `design-v1.html:179-196` has a segmented group and an icon button *beside* a native
-    // project-scope select (`:800`, `<select class="ctl" aria-label="Project scope">`). This
-    // test used to forbid every `<select>` in the shell, which forbade the prototype's own
-    // control — the deviation the owner saw was the two native *selects standing in for*
-    // the segmented group and the icon button, not the scope select.
-    expect(mainSource.match(/<select/g)?.length).toBe(1);
-    expect(mainSource).toContain('aria-label={copy.shell.scope.label}');
+  test("the shell carries no project-scope select", () => {
+    // see packages/cli/web/shell-a11y.test.ts - The repository is the collaboration scope; the header keeps only the language
+    // group and the theme button.
+    expect(mainSource.match(/<select/g)).toBeNull();
+    expect(mainSource).not.toContain("copy.shell.scope");
   });
 
   test("both controls are buttons, labelled, and labelled from the dictionary", () => {

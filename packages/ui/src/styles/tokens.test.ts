@@ -361,7 +361,7 @@ describe("forced colors: the status dot stops depending on colour", () => {
     // generated sheet, so the only way to re-declare the frame is to write a `.screen`
     // or `.screen-head` rule outside `product.css`.
     const offenders: string[] = [];
-    for (const name of ["Issues", "Overview", "Workflows", "Iterations", "Projects", "Focus", "IssueDetail", "WorkflowDetail", "IterationDetail", "ProjectDetail"]) {
+    for (const name of ["Issues", "Overview", "Workflows", "Iterations", "Milestones", "Focus", "IssueDetail", "WorkflowDetail", "IterationDetail"]) {
       const tsx = read(join(SRC, "screens", `${name}.tsx`));
       if (/className="screen".*style=|style=\{\{[^}]*padding/.test(tsx)) {
         offenders.push(`${name} inline padding`);

@@ -87,7 +87,8 @@ describe("command definitions", () => {
   test("keeps payload schema query shape and reuses the engine registry for command schemas", () => {
     const payload = getPayloadSchema("CaptureInput");
     expect(payload.type).toBe("CaptureInput");
-    expect(payload.fields.find((field) => field.name === "projectId")).toMatchObject({ required: true, type: "string" });
+    expect(payload.fields.find((field) => field.name === "projectId")).toBeUndefined();
+    expect(payload.fields.find((field) => field.name === "title")).toMatchObject({ required: true, type: "string" });
     expect(() => getPayloadSchema("NotAPayload")).toThrow("Unknown payload type");
     const commandSchemas = getCommandSchemas([definition("greet", ["greet"])]);
     expect(commandSchemas).toHaveLength(1);
@@ -541,15 +542,15 @@ describe("family handler failures", () => {
   });
 
   const typedRefusals = [
-    ["project.show", "collaboration.repo-identity-unresolved"],
-    ["milestone.list", "collaboration.repo-identity-unresolved"],
-    ["issue-sync.pending", "linear.binding-absent"],
+    ["store.collaboration.show", "collaboration.repo-identity-unresolved", (repo: string) => ({ harness: path.join(repo, ".mstar") })],
+    ["milestone.list", "collaboration.repo-identity-unresolved", () => ({})],
+    ["issue-sync.pending", "linear.binding-absent", () => ({})],
   ] as const;
 
-  for (const [id, code] of typedRefusals) {
+  for (const [id, code, input] of typedRefusals) {
     test(`${id} keeps its typed refusal code and recovery`, async () => {
       const repo = tempRepo();
-      const envelope = await executeCommand(id, { project: "missing" }, { ...context(), cwd: repo });
+      const envelope = await executeCommand(id, input(repo), { ...context(), cwd: repo });
       expect(envelope).toMatchObject({ status: "refused", code });
       const details = envelope.details ?? {};
       expect(details.recovery).toEqual(expect.any(String));

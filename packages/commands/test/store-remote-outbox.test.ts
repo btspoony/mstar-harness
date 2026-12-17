@@ -81,20 +81,19 @@ function remoteFixture(label: string): Fixture {
   git(publisher, ["config", "user.name", "Selector"]);
   git(publisher, ["config", "user.email", "selector@example.test"]);
   writeFileSync(join(publisher, "authority.json"), `${JSON.stringify({
-    version: 1,
+    version: 2,
     repoKey,
     generation: 3,
     mode: "remote",
     phase: "active",
-    projects: [{
-      localProjectId: IDS.projectId,
+    binding: {
       provider: "linear",
       workspaceId: IDS.workspaceId,
       teamId: IDS.teamId,
       projectId: IDS.providerProjectId,
       journalIssueId: IDS.journalIssueId,
       writerId: IDS.writerId,
-    }],
+    },
     previous: null,
     cutover: null,
   })}\n`);
@@ -110,7 +109,6 @@ function remoteFixture(label: string): Fixture {
     projectId: IDS.providerProjectId,
   };
   const check = {
-    projectId: IDS.projectId,
     scope,
     journalIssueId: IDS.journalIssueId,
     checkedAt: new Date(Date.now() - 1_000).toISOString(),
@@ -125,11 +123,9 @@ function remoteFixture(label: string): Fixture {
     asOf: new Date(Date.now() - 5_000).toISOString(),
     coverage: { kind: "complete" },
     project: {
-      projectId: IDS.projectId,
       head: ["1".repeat(64)],
       binding: scope,
       milestones: [],
-      identity: { title: "Fixture", description: null, lifecycle: "active" },
     },
     issues: [
       {
@@ -244,7 +240,6 @@ const adoption = {
 };
 
 const capturePayload = {
-  projectId: IDS.projectId,
   title: "A captured finding",
   kind: "bug",
   severity: "high",
@@ -264,7 +259,6 @@ const capturePayload = {
 const RECEIPT_SCOPE = {
   selectorCommit: "",
   generation: 3,
-  projectId: IDS.projectId,
 };
 
 async function adoptAndDispatch(label: string) {
@@ -274,7 +268,6 @@ async function adoptAndDispatch(label: string) {
   const adoptInput = fixture.path("adopt", adoption);
   const adopted = await invoke("store.collaboration.remote.adopt-issue", {
     harness: fixture.harness,
-    project: IDS.projectId,
     issue: IDS.providerIssueId,
     operation: OPERATIONS.adopt,
     input: adoptInput,
@@ -303,36 +296,23 @@ function receiptOf(permit: Record<string, any>, outcome: unknown, overrides: Rec
 }
 
 describe("remote outbox commands", () => {
-  test("a scope-mismatch pending refusal retry names the selected-project placeholder, not the rejected project", async () => {
-    const fixture = remoteFixture("scope-mismatch-pending");
+  test("outbox-pending lists this repository's durable intents without a project selector", async () => {
+    const fixture = remoteFixture("pending-repository-scope");
     await fixture.bind();
     await fixture.observe(0);
-    const rejected = "other-project";
-    const refused = await invoke("store.collaboration.remote.outbox-pending", {
+    const pending = await invoke("store.collaboration.remote.outbox-pending", {
       harness: fixture.harness,
-      project: rejected,
     }, fixture.repo);
-    expect(refused).toMatchObject({ status: "refused", code: "remote.scope-mismatch" });
-    const next = refused.next?.[0] ?? [];
-    expect(next).toContain("outbox-pending");
-    expect(next).not.toContain(rejected);
-    expect(next[next.indexOf("--project") + 1]).toBe("<project-id>");
-    // Reaching ok with the fixture's own selected project proves the placeholder see docs/specs/architecture/agent-navigation.md
-    // names a reachable operand, not the rejected one.
-    const selected = await invoke("store.collaboration.remote.outbox-pending", {
-      harness: fixture.harness,
-      project: IDS.projectId,
-    }, fixture.repo);
-    expect(selected).toMatchObject({ status: "ok" });
+    expect(pending).toMatchObject({ status: "ok" });
+    expect(dataOf(pending)).toMatchObject({ version: 1, generation: 3, intents: [] });
   });
 
   test("adopt-issue freezes one durable intent and outbox-pending|show disclose it without a permit", async () => {
     const { fixture, intent, permit } = await adoptAndDispatch("lifecycle");
-    expect(intent).toMatchObject({ operationId: OPERATIONS.adopt, state: "enqueued", replayed: false, projectId: IDS.projectId });
+    expect(intent).toMatchObject({ operationId: OPERATIONS.adopt, state: "enqueued", replayed: false });
 
     const replay = await invoke("store.collaboration.remote.adopt-issue", {
       harness: fixture.harness,
-      project: IDS.projectId,
       issue: IDS.providerIssueId,
       operation: OPERATIONS.adopt,
       input: fixture.path("adopt-replay", adoption),
@@ -354,11 +334,9 @@ describe("remote outbox commands", () => {
 
     const pending = dataOf(await invoke("store.collaboration.remote.outbox-pending", {
       harness: fixture.harness,
-      project: IDS.projectId,
     }, fixture.repo));
     expect(pending).toMatchObject({
       version: 1,
-      projectId: IDS.projectId,
       intents: [{ operationId: OPERATIONS.adopt, state: "unconfirmed", target: IDS.providerIssueId }],
     });
 
@@ -494,7 +472,6 @@ describe("remote outbox commands", () => {
     const { fixture, permit } = await adoptAndDispatch("blocking");
     const queued = await invoke("store.collaboration.remote.adopt-issue", {
       harness: fixture.harness,
-      project: IDS.projectId,
       issue: IDS.providerIssueId,
       operation: "13131313-1313-4313-8313-131313131313",
       input: fixture.path("adopt-second", adoption),
@@ -504,13 +481,12 @@ describe("remote outbox commands", () => {
     const waiting = dataOf(await invoke("store.collaboration.remote.outbox-show", {
       harness: fixture.harness,
       operation: "13131313-1313-4313-8313-131313131313",
-    }, fixture.repo)) as { projectId: string; generation: number; requestHash: string; binding: { selectorCommit: string } };
+    }, fixture.repo)) as { generation: number; requestHash: string; binding: { selectorCommit: string } };
     const unsent = await invoke("store.collaboration.remote.outbox-receipt", {
       harness: fixture.harness,
       input: fixture.path("unsent-receipt", {
         version: 1,
         generation: waiting.generation,
-        projectId: waiting.projectId,
         selectorCommit: waiting.binding.selectorCommit,
         operationId: "13131313-1313-4313-8313-131313131313",
         attemptId: "18181818-1818-4818-8818-181818181818",
@@ -538,7 +514,6 @@ describe("remote outbox commands", () => {
       input: fixture.path("reconcile-undispatched", {
         version: 1,
         generation: waiting.generation,
-        projectId: waiting.projectId,
         selectorCommit: waiting.binding.selectorCommit,
         operationId: "13131313-1313-4313-8313-131313131313",
         attemptId: "19191919-1919-4919-8919-191919191919",
@@ -607,7 +582,7 @@ describe("remote outbox commands", () => {
     expect(resend).toMatchObject({ status: "refused", code: "remote.dispatch-refused" });
 
     const adopted = frozen.change;
-    if (adopted.kind === "project-replace") throw new Error("the fixture adoption freezes an issue event");
+    if (adopted.kind === "repository-replace") throw new Error("the fixture adoption freezes an issue event");
     const reviewedRepair = (operationId: string) => ({
       ...frozen,
       operationId,
@@ -658,13 +633,12 @@ describe("remote outbox commands", () => {
         version: 1,
         selectorCommit: permit.binding.selectorCommit,
         generation: 3,
-        projectId: IDS.projectId,
         conflictOperationId: OPERATIONS.adopt,
         asOf: new Date(Date.now() + 2_000).toISOString(),
         coverage: "complete",
         heads: [{
           recordId,
-          issueRef: competing.change.kind === "project-replace" ? "mstar:issue:00000000-0000-4000-8000-000000000000" : competing.change.issueRef,
+          issueRef: competing.change.kind === "repository-replace" ? "mstar:issue:00000000-0000-4000-8000-000000000000" : competing.change.issueRef,
           head,
         }],
       }),
@@ -679,7 +653,7 @@ describe("remote outbox commands", () => {
 
     const cases: Array<[string, Record<string, unknown>]> = [
       ["issue.add", { harness: fixture.harness, operationId: OPERATIONS.capture, actor: "project-manager", payload: capturePayload }],
-      ["milestone.add", { harness: fixture.harness, project: IDS.projectId, name: "Outbox milestone", ordinal: 1, expectStore: 1, operation: OPERATIONS.milestone }],
+      ["milestone.add", { harness: fixture.harness, name: "Outbox milestone", ordinal: 1, expectStore: 1, operation: OPERATIONS.milestone }],
     ];
     for (const [id, input] of cases) {
       const result = await invoke(id, input, fixture.repo);
@@ -688,13 +662,12 @@ describe("remote outbox commands", () => {
       expect(result.details?.recovery).toContain("outbox-show");
     }
 
-    const sync = await invoke("issue-sync.pending", { harness: fixture.harness, project: IDS.projectId }, fixture.repo);
+    const sync = await invoke("issue-sync.pending", { harness: fixture.harness }, fixture.repo);
     expect(sync).toMatchObject({ status: "refused", exitCode: 1 });
     expect(String(sync.code)).toMatch(/^(linear|collaboration)\./);
     // see packages/commands/test/store-remote-outbox.test.ts - // invariant: That refusal records nothing: every domain write stays durably pending.
     const stillPending = dataOf(await invoke("store.collaboration.remote.outbox-pending", {
       harness: fixture.harness,
-      project: IDS.projectId,
     }, fixture.repo));
     const intents = stillPending.intents;
     expect(Array.isArray(intents) ? intents.length : -1).toBe(cases.length);
@@ -777,7 +750,7 @@ describe("remote outbox commands", () => {
     expect(String(atPath(issueChange, "properties", "mstar", "properties", "fields", "properties", "kind", "enum"))).toContain("bug");
 
     const frozen = permit.frozenRequest.event as RemoteEvent;
-    if (frozen.change.kind === "project-replace") throw new Error("the fixture adoption freezes an issue event");
+    if (frozen.change.kind === "repository-replace") throw new Error("the fixture adoption freezes an issue event");
     const accepted = receiptOf(permit, {
       kind: "confirmed",
       identity: { ...fixture.scope, issueId: IDS.providerIssueId },
@@ -813,7 +786,6 @@ describe("remote outbox commands", () => {
         version: 2,
         selectorCommit: "not-a-git-object",
         generation: -1,
-        projectId: 7,
         operationId: "not-a-uuid",
         attemptId: "also-not",
         requestHash: "short",
@@ -833,7 +805,6 @@ describe("remote outbox commands", () => {
       "receipt.version",
       "receipt.selectorCommit",
       "receipt.generation",
-      "receipt.projectId",
       "receipt.operationId",
       "receipt.attemptId",
       "receipt.requestHash",
@@ -855,7 +826,6 @@ describe("remote outbox commands", () => {
     const fixture = remoteFixture("published-marked-observation");
     await fixture.bind();
     const check = {
-      projectId: IDS.projectId,
       scope: fixture.scope,
       journalIssueId: IDS.journalIssueId,
       checkedAt: new Date(Date.now() - 1_000).toISOString(),
@@ -878,11 +848,9 @@ describe("remote outbox commands", () => {
         asOf: observedAt,
         coverage: { kind: "complete" },
         project: {
-          projectId: IDS.projectId,
           head: ["1".repeat(64)],
           binding: fixture.scope,
           milestones: [],
-          identity: { title: "Fixture", description: null, lifecycle: "active" },
         },
         issues: [
           {
@@ -937,7 +905,6 @@ describe("remote outbox commands", () => {
         version: 1,
         selectorCommit: fixture.commit,
         generation: 3,
-        projectId: IDS.projectId,
         operationId: "00000000-0000-4000-8000-0000000000d1",
         attemptId: "00000000-0000-4000-8000-0000000000d2",
         requestHash: "a".repeat(64),
@@ -949,7 +916,6 @@ describe("remote outbox commands", () => {
           event: {
             version: 1,
             repoKey: 7,
-            projectId: "",
             operationId: "also-not",
             parents: "not-a-list",
             change: { kind: "issue-create", issueRef: "not-a-reference", mstar: {} },
@@ -965,7 +931,6 @@ describe("remote outbox commands", () => {
       "receipt.outcome.identity.teamId",
       "receipt.outcome.identity.issueId",
       "receipt.outcome.event.repoKey",
-      "receipt.outcome.event.projectId",
       "receipt.outcome.event.operationId",
       "receipt.outcome.event.parents",
       "receipt.outcome.event.change.issueRef",
@@ -982,7 +947,6 @@ describe("remote outbox commands", () => {
       version: 1,
       selectorCommit: fixture.commit,
       generation: 3,
-      projectId: IDS.projectId,
       operationId: "00000000-0000-4000-8000-0000000000d4",
       attemptId: "00000000-0000-4000-8000-0000000000d5",
       requestHash: "b".repeat(64),
@@ -994,7 +958,6 @@ describe("remote outbox commands", () => {
         event: {
           version: 1,
           repoKey: "fixture-repo",
-          projectId: IDS.projectId,
           operationId: "00000000-0000-4000-8000-0000000000d7",
           parents: ["c".repeat(64)],
           change: {
@@ -1089,7 +1052,6 @@ describe("remote outbox commands", () => {
         version: 2,
         selectorCommit: "not-a-git-object",
         generation: -1,
-        projectId: 7,
         operationId: "not-a-uuid",
         attemptId: "also-not",
         requestHash: "short",
@@ -1103,7 +1065,6 @@ describe("remote outbox commands", () => {
       "receipt.version",
       "receipt.selectorCommit",
       "receipt.generation",
-      "receipt.projectId",
       "receipt.operationId",
       "receipt.attemptId",
       "receipt.requestHash",

@@ -28,7 +28,6 @@ import {
   entryStoreRevisionOf,
   linkIssueOn,
   lookupOperation,
-  moveIssueOn,
   recordOperation,
   replayOrConflict,
   reopenIssueOn,
@@ -114,7 +113,7 @@ function pinnedStoreRevision(manifest: IssueBatchManifest): number {
   if (manifest.expectStore === undefined) {
     throw new IssueError(
       "issue.invalid-payload",
-      "expectStore is required when the manifest moves an issue or assigns a milestone",
+      "expectStore is required when the manifest assigns a milestone",
     );
   }
   return manifest.expectStore;
@@ -156,18 +155,6 @@ function runBatchOperation(
         };
       case "reopen":
         return { index, op: operation.op, ...reopenIssueOn(db, id, { reason: operation.reason }, mutation, composed) };
-      case "move":
-        return {
-          index,
-          op: operation.op,
-          ...moveIssueOn(
-            db,
-            id,
-            { projectId: operation.projectId, reason: operation.reason },
-            { ...mutation, expectedStoreRevision: pinnedStoreRevision(manifest) },
-            composed,
-          ),
-        };
       case "link":
         return { index, op: operation.op, ...linkIssueOn(db, id, operation.link, mutation, composed) };
       case "assign-milestone":
@@ -177,7 +164,7 @@ function runBatchOperation(
           ...assignIssueMilestoneOn(
             db,
             id,
-            { projectId: operation.projectId, milestoneId: operation.milestoneId, reason: operation.reason },
+            { milestoneId: operation.milestoneId, reason: operation.reason },
             { ...mutation, expectedStoreRevision: pinnedStoreRevision(manifest) },
             composed,
           ),

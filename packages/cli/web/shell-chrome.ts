@@ -1,4 +1,4 @@
-import { issueQuery, type Copy, type IssueQuery } from "@mstar-harness/ui";
+import type { Copy } from "@mstar-harness/ui";
 
 import { PRIMARY_DESTINATIONS, RUNTIME, type Route } from "./route";
 
@@ -48,10 +48,8 @@ export function returnLabel(copy: Copy, route: Route): string {
     case "issues":
     case "issue":
       return copy.issues.pageTitle;
-    case "projects":
-      return copy.projects.pageTitle;
-    case "project":
-      return copy.shell.nav.projects;
+    case "milestones":
+      return copy.shell.nav.milestones;
     case "workflow":
       return copy.workflowDetail.breadcrumb.current;
     case "iteration":
@@ -89,7 +87,7 @@ export function skipToMain(
 const NAV_ROUTE: Record<NavDestination, Route> = {
   overview: { name: "overview" },
   issues: { name: "issues" },
-  projects: { name: "projects" },
+  milestones: { name: "milestones" },
   runtime: RUNTIME,
 };
 
@@ -115,32 +113,10 @@ export function navItemFor(route: Route | { name: string }): NavDestination | nu
     case "iteration":
     case "runtime":
       return "runtime";
-    case "project":
-      return "projects";
     case "issues":
-    case "projects":
+    case "milestones":
       return route.name;
     default:
       return null;
   }
-}
-
-/**
- * Where a project's Issues feature reports a change to.
- *
- * The address bar is how that feature keeps state, so a filter or page change has to
- * become a route with a query — not a callback into nothing. `project` is dropped
- * because the page owns the scope: it forces `project=<id>` on the request, and a
- * second copy in the URL would scope the page twice.
- */
-export function scopedIssuesTarget(
-  projectId: string,
-  query: IssueQuery,
-): { route: Extract<Route, { name: "project" }>; query: string } {
-  return {
-    route: { name: "project", id: projectId, feature: "issues" },
-    // Cleared, not deleted: the query pair skips an empty value but would serialise a
-    // *missing* key as the literal string `undefined`.
-    query: issueQuery({ filters: { ...query.filters, project: "" }, offset: query.offset }),
-  };
 }

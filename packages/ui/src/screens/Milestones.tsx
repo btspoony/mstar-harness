@@ -1,16 +1,16 @@
-/** see packages/ui/src/screens/ProjectDetail.tsx - `ProjectDetail` — identity head, the milestone rollup, and the project's issue feature (IA §4). The milestone timeline and its write forms are the screen's default body, read from the project-scoped milestone rollup. The list feature set is **fixed**: Issues, the only feature — iterations carry no project relation, so a scoped iteration list would answer a question the store cannot — with **Issues the default**. It does not grow, it is not configurable, and it never opens "the first feature that has content": a fixed default keeps every project page the same shape so a reader's memory of the layout transfers between projects, and auto-selection would quietly hide an absence — which is itself a fact (§4). The feature is scoped to this project. A feature whose attribution is missing renders the not-applicable / absent arm; it must never fall back to the store-wide list, which would be a wrong answer presented as a right one. Not rendered anywhere here: `storeRevision`, `builtAt`, `checkedAt`, the project `revision`, `sourceHash`. */
+/**
+ * `Milestones` — the repository's milestone board and its write forms. see packages/ui/design-system/prototype.html
+ *
+ * The timeline and board read the repository milestone rollup directly; there is
+ * no project identity head or feature tab. The screen owns only its control
+ * state: the host owns the write channel, the draft store (kept outside the
+ * read's subtree so a refresh cannot lose typed text), the read reload, and the
+ * C1 operation-id policy.
+ */
 import { useEffect, useState } from "react";
 import { EmptyState } from "../components/EmptyState.tsx";
 import { StatusDot } from "../components/StatusDot.tsx";
-import { Tabs, type TabItem } from "../components/Tabs.tsx";
-import { TruncatedText } from "../components/TruncatedText.tsx";
-import {
-  PROJECT_FEATURES,
-  type Milestone,
-  type MilestonesModel,
-  type ProjectFeature,
-  type ProjectIdentity,
-} from "../view-model/projects.ts";
+import type { Milestone, MilestonesModel } from "../view-model/milestones.ts";
 import type { Resolved } from "../view-model/state.ts";
 import { milestoneStatusTone } from "../view-model/status.ts";
 
@@ -23,7 +23,7 @@ export type AssignableIssue = { id: string; title: string; severity: string; rev
 /**
  * The picker's read state. A list is the answered set; the two other arms say
  * why there is no set yet — a read that cannot answer must never look like a
- * project with nothing to assign, and it must not disappear or spin forever.
+ * repository with nothing to assign, and it must not disappear or spin forever.
  */
 export type AssignableIssuesRead =
   | readonly AssignableIssue[]
@@ -130,17 +130,12 @@ export type MilestoneDraftStore = {
 };
 
 /**
- * The draft-store key one form targets: the identity the form was opened over
- * (its project, when the host supplies one) plus its own target — the create
- * slot, or a milestone id. The project belongs IN the key because milestones
- * are globally unique but the create draft is not: a bare `create` re-seeds
- * every project's create form with what was typed in one of them. The key is
- * computed once on the render that receives the identity, never re-derived from
- * the host's CURRENT selection — a late re-read of the selection would relabel
- * an existing draft under a different project and lose the typed text.
+ * The draft-store key one form targets: an optional host prefix plus the form's
+ * own target — the create slot, or a milestone id. Repository milestones have a
+ * single scope, so the host passes no prefix and the key is the target itself.
  */
-export function milestoneDraftTargetKey(projectId: string | undefined, target: string): string {
-  return projectId === undefined ? target : `${projectId}:${target}`;
+export function milestoneDraftTargetKey(scope: string | undefined, target: string): string {
+  return scope === undefined ? target : `${scope}:${target}`;
 }
 
 /** The store's plain implementation: one record keyed per target. */
@@ -218,19 +213,25 @@ export function draftAfterWrite<T>(
 
 /**
  * The milestone write surface, declared structurally so this screen stays
- * transport-agnostic (the dashboard alignment change, Task 4). Every action
- * is one engine verb — add, update, assign/unassign and remove — and the
- * surface owns the busy/refusal state and the read reload; the screen owns
- * only its control state. Removal is always offered: a milestone that still
- * holds issues is ATTEMPTED and the store's own `milestone.not-empty` refusal
- * surfaces verbatim, rather than being pre-empted by a disabled control.
+ * transport-agnostic. Every action is one engine verb — add, update,
+ * assign/unassign and remove — and the surface owns the busy/refusal state and
+ * the read reload; the screen owns only its control state. Removal is always
+ * offered: a milestone that still holds issues is ATTEMPTED and the store's
+ * own `milestone.not-empty` refusal surfaces verbatim, rather than being
+ * pre-empted by a disabled control.
  */
 export type MilestoneWriteSurface = {
   /** True while one write is in flight; every control is disabled. */
   busy: boolean;
   /** The store's own refusal message, verbatim, or `null`. */
   refusal: string | null;
-  /** see packages/ui/src/screens/ProjectDetail.tsx - Whether the operator's typed draft survives the write that just settled. The HOST decides this (its conflict policy), not the refusal string: an accepted write clears the draft, while a revision conflict — whose refusal text is present too — keeps it, so the retry still carries the typed text. Omitted, the surface falls back to `refusal === null`, which is the pre-conflict behaviour for a host that cannot distinguish the two. */
+  /**
+   * Whether the operator's typed draft survives the write that just settled. see packages/ui/design-system/prototype.html
+   * The HOST decides this (its conflict policy), not the refusal string: an
+   * accepted write clears the draft, while a revision conflict — whose refusal
+   * text is present too — keeps it, so the retry still carries the typed text.
+   * Omitted, the surface falls back to `refusal === null`.
+   */
   keepDraft?: boolean;
   create: (input: { name: string; effortSessions: number | null; ordinal: number }) => void;
   update: (milestoneId: string, patch: { name?: string; effortSessions?: number | null; status?: string }) => void;
@@ -240,55 +241,46 @@ export type MilestoneWriteSurface = {
   remove: (milestoneId: string) => void;
 };
 
-/** Every visible string this screen needs. Task 5 supplies them. */
-export type ProjectDetailCopy = {
-  breadcrumb: { label: string; trail: string };
-  /** The noun after the project's open-issue count. */
-  openIssuesUnit: string;
-  tabLabel: string;
-  /** see packages/ui/src/screens/ProjectDetail.tsx - The fixed list features, in order. `PROJECT_FEATURES` is the id list. */
-  features: Record<ProjectFeature, string>;
-  milestones: {
-    milestonesHeading: string;
-    /** The board head's two nouns, which the prototype prints after each count. */
-    milestonesUnit: string;
-    unassignedUnit: string;
-    milestoneOpen: (open: number) => string;
-    effort: (sessions: number) => string;
-    unestimated: string;
-    /** The four tallies of the prototype's board row. */
-    countLabels: { open: string; resolved: string; retired: string; total: string };
-    unassigned: (count: number) => string;
-    /** The trailing timeline node's name for issues with no milestone. */
-    timelineUnassigned: string;
-    timelineUnassignedIssues: (count: number) => string;
-    /** The milestone write controls (plan Task 4). */
-    writes: {
-      create: string;
-      nameLabel: string;
-      effortLabel: string;
-      effortInvalid: string;
-      statusLabel: string;
-      edit: string;
-      save: string;
-      cancel: string;
-      assign: string;
-      unassign: string;
-      /** Said when the picker hit the cap, so the truncation is never silent. */
-      assignCap: string;
-      /** see packages/ui/src/screens/ProjectDetail.tsx - The picker's read is pending. */
-      assignLoading: string;
-      /** see packages/ui/src/screens/ProjectDetail.tsx - The picker's read failed; the store's own reason follows. */
-      assignFailed: string;
-      /** see packages/ui/src/screens/ProjectDetail.tsx - The retry control's word, beside the failure reason. */
-      assignRetry: string;
-      remove: string;
-      removeConfirm: string;
-      refusalLead: string;
-    };
+/** Every visible string this screen needs. */
+export type MilestonesCopy = {
+  pageTitle: string;
+  milestonesHeading: string;
+  /** The board head's two nouns, which the prototype prints after each count. see packages/ui/design-system/prototype.html */
+  milestonesUnit: string;
+  unassignedUnit: string;
+  milestoneOpen: (open: number) => string;
+  effort: (sessions: number) => string;
+  unestimated: string;
+  /** The four tallies of the prototype's board row. see packages/ui/design-system/prototype.html */
+  countLabels: { open: string; resolved: string; retired: string; total: string };
+  unassigned: (count: number) => string;
+  /** The trailing timeline node's name for issues with no milestone. see packages/ui/design-system/prototype.html */
+  timelineUnassigned: string;
+  timelineUnassignedIssues: (count: number) => string;
+  /** The milestone write controls. see packages/ui/design-system/prototype.html */
+  writes: {
+    create: string;
+    nameLabel: string;
+    effortLabel: string;
+    effortInvalid: string;
+    statusLabel: string;
+    edit: string;
+    save: string;
+    cancel: string;
+    assign: string;
+    unassign: string;
+    /** Said when the picker hit the cap, so the truncation is never silent. see packages/ui/design-system/prototype.html */
+    assignCap: string;
+    /** The picker's read is pending. see packages/ui/design-system/prototype.html */
+    assignLoading: string;
+    /** The picker's read failed; the store's own reason follows. see packages/ui/design-system/prototype.html */
+    assignFailed: string;
+    /** The retry control's word, beside the failure reason. see packages/ui/design-system/prototype.html */
+    assignRetry: string;
+    remove: string;
+    removeConfirm: string;
+    refusalLead: string;
   };
-  /** The scope chip a scoped feature list carries. */
-  scope: { label: (projectId: string) => string; clear: string };
   absence: {
     empty: { labelWord: string; heading: string; body: string; hint: string };
     unavailable: { labelWord: string; heading: string; body: string };
@@ -296,53 +288,35 @@ export type ProjectDetailCopy = {
   };
 };
 
-export type ProjectDetailProps = {
-  identity: ProjectIdentity;
-  /** The selected feature; the host owns the address bar (compass D27). */
-  feature: ProjectFeature;
-  onFeatureChange: (feature: ProjectFeature) => void;
-  /** see packages/ui/src/screens/ProjectDetail.tsx - The milestone body's arm, resolved by `state.ts`/`milestonesArm`. */
+export type MilestonesProps = {
+  /** The milestone body's arm, resolved by `state.ts`/`milestonesArm`. see packages/ui/design-system/prototype.html */
   milestones: Resolved<MilestonesModel>;
-  /**
-   * see packages/ui/src/screens/ProjectDetail.tsx - The scoped issue list, rendered by its own screen. Passing the element keeps
-   * this screen out of its state machine and out of a second table.
-   */
-  issues: React.ReactNode;
-  /**
-   * see packages/ui/src/screens/ProjectDetail.tsx - How many rows the scoped list holds, for the tab's own count. A rendered node
-   * has no length, so the host states it, and an absent count renders no number
-   * rather than a wrong one.
-   */
-  issuesCount?: number;
-  copy: ProjectDetailCopy;
-  /** The milestone write channel, when the host can write (plan Task 4). */
+  copy: MilestonesCopy;
+  /** The milestone write channel, when the host can write. see packages/ui/design-system/prototype.html */
   writes?: MilestoneWriteSurface;
   drafts?: MilestoneDraftStore;
-  /** see packages/ui/src/screens/ProjectDetail.tsx - The assign picker's read: the offer list, or the loading/failed arm. */
+  /** The assign picker's read: the offer list, or the loading/failed arm. see packages/ui/design-system/prototype.html */
   assignableIssues?: AssignableIssuesRead;
-  /** see packages/ui/src/screens/ProjectDetail.tsx - Re-issue the picker's read after a failure; absent means the host cannot retry. */
+  /** Re-issue the picker's read after a failure; absent means the host cannot retry. see packages/ui/design-system/prototype.html */
   onRetryAssignable?: () => void;
-  onBack?: () => void;
-  /** Leaving the project's scope — the chip's own affordance. Omitted, there is no chip button. */
-  onClearScope?: () => void;
 };
 
-/** see packages/ui/src/screens/ProjectDetail.tsx - The assignment picker for one milestone: a native `<details>` whose summary is the control (natively focusable, toggles on Enter/Space and pointer), with one chip per offered issue and the stated cap. */
+/** The assignment picker for one milestone: a native `<details>` whose summary is the control see packages/ui/design-system/prototype.html (natively focusable, toggles on Enter/Space and pointer), with one chip per offered issue and the stated cap. */
 function AssignPicker(props: {
   milestone: Milestone;
   writes: MilestoneWriteSurface;
   assignable: readonly AssignableIssue[];
-  copy: ProjectDetailCopy;
+  copy: MilestonesCopy;
 }) {
   const { milestone, writes, assignable, copy } = props;
   return (
     <details data-ms-milestone-assign="">
       <summary className={"link"} data-ms-milestone-assign-toggle={milestone.milestoneId}>
-        {copy.milestones.writes.assign}
+        {copy.writes.assign}
       </summary>
       {assignable.length >= ASSIGNABLE_ISSUE_LIMIT ? (
         <span className="muted t-11" data-ms-assign-cap={ASSIGNABLE_ISSUE_LIMIT}>
-          {copy.milestones.writes.assignCap}
+          {copy.writes.assignCap}
         </span>
       ) : null}
       {assignable.map((issue) => (
@@ -363,20 +337,19 @@ function AssignPicker(props: {
   );
 }
 
-/** The milestone board's inline write controls for one milestone (plan Task 4). */
+/** The milestone board's inline write controls for one milestone. see packages/ui/design-system/prototype.html */
 function MilestoneActions(props: {
   milestone: Milestone;
   writes: MilestoneWriteSurface;
-  /** see packages/ui/src/screens/ProjectDetail.tsx - The picker's read; absent means this host offers no picker here. */
+  /** The picker's read; absent means this host offers no picker here. see packages/ui/design-system/prototype.html */
   assignable: AssignableIssuesRead | undefined;
-  /** see packages/ui/src/screens/ProjectDetail.tsx - Re-issue the picker's read; absent means this host cannot retry. */
+  /** Re-issue the picker's read; absent means this host cannot retry. see packages/ui/design-system/prototype.html */
   onRetryAssignable?: () => void;
-  copy: ProjectDetailCopy;
+  copy: MilestonesCopy;
   drafts?: MilestoneDraftStore;
-  draftsProject?: string;
 }) {
   const { milestone, writes, assignable, copy } = props;
-  const targetKey = milestoneDraftTargetKey(props.draftsProject, milestone.milestoneId);
+  const targetKey = milestoneDraftTargetKey(undefined, milestone.milestoneId);
   const [draft, setDraftState] = useState<MilestoneDraft | null>(() => {
     const kept = props.drafts?.read(targetKey);
     if (kept === undefined) return null;
@@ -403,7 +376,7 @@ function MilestoneActions(props: {
   const setDraft = setDraftState;
   const [removing, setRemoving] = useState(false);
   const [effortError, setEffortError] = useState(false);
-  // see packages/ui/src/screens/ProjectDetail.tsx - // why: the surface's keepDraft verdict (its host's conflict policy), not the submit itself,
+  // why: the surface's keepDraft verdict (its host's conflict policy), not the submit itself, see packages/ui/design-system/prototype.html
   // decides whether the draft closes — an accepted write clears it, a revision conflict keeps it.
   const [writeInFlight, setWriteInFlight] = useState(false);
   useEffect(() => {
@@ -424,13 +397,13 @@ function MilestoneActions(props: {
             setDraft(milestoneDraft(milestone));
           }}
         >
-          {copy.milestones.writes.edit}
+          {copy.writes.edit}
         </button>
         {removing ? (
-          // A two-step inline confirm: the attempt is real, so a non-empty
-          // milestone's refusal surfaces verbatim after it (plan Task 4 round 2).
+          // A two-step inline confirm: the attempt is real, so a non-empty see packages/ui/design-system/prototype.html
+          // milestone's refusal surfaces verbatim after it.
           <span data-ms-milestone-remove-confirm={milestone.milestoneId}>
-            <span className="muted t-11">{copy.milestones.writes.removeConfirm}</span>
+            <span className="muted t-11">{copy.writes.removeConfirm}</span>
             <button
               type="button"
               className={"link"}
@@ -441,15 +414,15 @@ function MilestoneActions(props: {
                 writes.remove(milestone.milestoneId);
               }}
             >
-              {copy.milestones.writes.remove}
+              {copy.writes.remove}
             </button>
             <button type="button" className={"link"} disabled={writes.busy} onClick={() => setRemoving(false)}>
-              {copy.milestones.writes.cancel}
+              {copy.writes.cancel}
             </button>
           </span>
         ) : (
           <button type="button" className={"link"} disabled={writes.busy} data-ms-milestone-remove="" onClick={() => setRemoving(true)}>
-            {copy.milestones.writes.remove}
+            {copy.writes.remove}
           </button>
         )}
         {assignable === undefined ? null : isAssignableList(assignable) ? (
@@ -457,22 +430,22 @@ function MilestoneActions(props: {
             <AssignPicker milestone={milestone} writes={writes} assignable={assignable} copy={copy} />
           )
         ) : assignable.kind === "failed" ? (
-          // see packages/ui/src/screens/ProjectDetail.tsx - // A failed read is stated IN PLACE: the picker must not vanish (an entry the
+          // A failed read is stated IN PLACE: the picker must not vanish (an entry the see packages/ui/design-system/prototype.html
           // operator cannot find reads as "nothing to assign") and a retry must exist.
           <span role="alert" data-ms-assign-error="">
             <span className="muted t-11">
-              {copy.milestones.writes.assignFailed} {assignable.reason}
+              {copy.writes.assignFailed} {assignable.reason}
             </span>
             {props.onRetryAssignable === undefined ? null : (
               <button type="button" className={"link"} disabled={writes.busy} data-ms-assign-retry="" onClick={props.onRetryAssignable}>
-                {copy.milestones.writes.assignRetry}
+                {copy.writes.assignRetry}
               </button>
             )}
           </span>
         ) : (
-          // see packages/ui/src/screens/ProjectDetail.tsx - // A pending read says so instead of pretending the set is empty.
+          // A pending read says so instead of pretending the set is empty. see packages/ui/design-system/prototype.html
           <span className="muted t-11" data-ms-assign-loading="">
-            {copy.milestones.writes.assignLoading}
+            {copy.writes.assignLoading}
           </span>
         )}
       </span>
@@ -499,11 +472,11 @@ function MilestoneActions(props: {
       }}
     >
       <label>
-        {copy.milestones.writes.nameLabel}
+        {copy.writes.nameLabel}
         <input value={draft.name} disabled={writes.busy} onChange={(event) => setDraft({ ...draft, name: event.target.value, touched: withTouched(draft.touched, "name") })} />
       </label>
       <label>
-        {copy.milestones.writes.effortLabel}
+        {copy.writes.effortLabel}
         <input
           type="text"
           inputMode="numeric"
@@ -513,12 +486,12 @@ function MilestoneActions(props: {
         />
         {effortError ? (
           <span className="muted t-11" role="alert" data-ms-effort-invalid="">
-            {copy.milestones.writes.effortInvalid}
+            {copy.writes.effortInvalid}
           </span>
         ) : null}
       </label>
       <label>
-        {copy.milestones.writes.statusLabel}
+        {copy.writes.statusLabel}
         <select value={draft.status} disabled={writes.busy} onChange={(event) => setDraft({ ...draft, status: event.target.value, touched: withTouched(draft.touched, "status") })}>
           {MILESTONE_STATUSES.map((option) => (
             <option key={option} value={option}>
@@ -528,7 +501,7 @@ function MilestoneActions(props: {
         </select>
       </label>
       <button type="submit" className={"link"} disabled={writes.busy}>
-        {copy.milestones.writes.save}
+        {copy.writes.save}
       </button>
       <button
         type="button"
@@ -539,7 +512,7 @@ function MilestoneActions(props: {
           setDraft(null);
         }}
       >
-        {copy.milestones.writes.cancel}
+        {copy.writes.cancel}
       </button>
     </form>
   );
@@ -547,12 +520,11 @@ function MilestoneActions(props: {
 
 function MilestoneBlock(props: {
   milestone: Milestone;
-  copy: ProjectDetailCopy;
+  copy: MilestonesCopy;
   writes?: MilestoneWriteSurface;
   assignable?: AssignableIssuesRead;
   onRetryAssignable?: () => void;
   drafts?: MilestoneDraftStore;
-  draftsProject?: string;
 }) {
   const { milestone, copy } = props;
   const writes = props.writes;
@@ -569,15 +541,15 @@ function MilestoneBlock(props: {
         </span>
         {milestone.status === null ? null : <StatusDot label={milestone.status} tone={milestoneStatusTone(milestone.status)} mono />}
         <span className={"detail-meta"} data-ms-effort={milestone.effortSessions ?? ""}>
-          {milestone.effortSessions === null ? copy.milestones.unestimated : copy.milestones.effort(milestone.effortSessions)}
+          {milestone.effortSessions === null ? copy.unestimated : copy.effort(milestone.effortSessions)}
         </span>
         {/* The prototype prints four tallies, each a number over its label. */}
         <span className={"milestone-block-counts"}>
           {[
-            ["open", milestone.counts.open, copy.milestones.countLabels.open],
-            ["resolved", milestone.counts.resolved, copy.milestones.countLabels.resolved],
-            ["retired", milestone.counts.retired, copy.milestones.countLabels.retired],
-            ["total", milestone.counts.total, copy.milestones.countLabels.total],
+            ["open", milestone.counts.open, copy.countLabels.open],
+            ["resolved", milestone.counts.resolved, copy.countLabels.resolved],
+            ["retired", milestone.counts.retired, copy.countLabels.retired],
+            ["total", milestone.counts.total, copy.countLabels.total],
           ].map(([key, count, label]) => (
             <span key={String(key)} data-ms-count={key} data-ms-count-value={count}>
               <span className="num">{count}</span>
@@ -613,7 +585,7 @@ function MilestoneBlock(props: {
                 type="button"
                 className={`status tone-${dispositionTone(issue.disposition)}`}
                 disabled={writes.busy}
-                aria-label={`${copy.milestones.writes.unassign} ${issue.id}`}
+                aria-label={`${copy.writes.unassign} ${issue.id}`}
                 data-ms-unassign-issue={issue.id}
                 onClick={() => unassign(issue.id, issue.revision)}
               >
@@ -637,16 +609,15 @@ function MilestoneBlock(props: {
           {...(props.onRetryAssignable === undefined ? {} : { onRetryAssignable: props.onRetryAssignable })}
           copy={copy}
           {...(props.drafts === undefined ? {} : { drafts: props.drafts })}
-          {...(props.draftsProject === undefined ? {} : { draftsProject: props.draftsProject })}
         />
       )}
     </section>
   );
 }
 
-function MilestoneCreateForm(props: { writes: MilestoneWriteSurface; nextOrdinal: number; copy: ProjectDetailCopy; drafts?: MilestoneDraftStore; draftsProject?: string }) {
+function MilestoneCreateForm(props: { writes: MilestoneWriteSurface; nextOrdinal: number; copy: MilestonesCopy; drafts?: MilestoneDraftStore }) {
   const { writes, copy } = props;
-  const targetKey = milestoneDraftTargetKey(props.draftsProject, "create");
+  const targetKey = milestoneDraftTargetKey(undefined, "create");
   const [name, setName] = useState(() => props.drafts?.read(targetKey)?.name ?? "");
   const [effort, setEffort] = useState(() => props.drafts?.read(targetKey)?.effort ?? "");
   const [effortError, setEffortError] = useState(false);
@@ -654,7 +625,7 @@ function MilestoneCreateForm(props: { writes: MilestoneWriteSurface; nextOrdinal
     if (name === "" && effort === "") props.drafts?.clear(targetKey);
     else props.drafts?.write(targetKey, { name, effort });
   }, [name, effort, props.drafts, targetKey]);
-  // see packages/ui/src/screens/ProjectDetail.tsx - // why: same rule as the editor — the surface's keepDraft verdict clears the form only on an
+  // why: same rule as the editor — the surface's keepDraft verdict clears the form only on an see packages/ui/design-system/prototype.html
   // accepted write, so a conflict (whose refusal text is present) keeps the typed values.
   const [writeInFlight, setWriteInFlight] = useState(false);
   useEffect(() => {
@@ -681,11 +652,11 @@ function MilestoneCreateForm(props: { writes: MilestoneWriteSurface; nextOrdinal
       }}
     >
       <label>
-        {copy.milestones.writes.nameLabel}
+        {copy.writes.nameLabel}
         <input value={name} disabled={writes.busy} onChange={(event) => setName(event.target.value)} />
       </label>
       <label>
-        {copy.milestones.writes.effortLabel}
+        {copy.writes.effortLabel}
         <input
           type="text"
           inputMode="numeric"
@@ -695,12 +666,12 @@ function MilestoneCreateForm(props: { writes: MilestoneWriteSurface; nextOrdinal
         />
         {effortError ? (
           <span className="muted t-11" role="alert" data-ms-effort-invalid="">
-            {copy.milestones.writes.effortInvalid}
+            {copy.writes.effortInvalid}
           </span>
         ) : null}
       </label>
       <button type="submit" className={"link"} disabled={writes.busy || name.trim() === ""}>
-        {copy.milestones.writes.create}
+        {copy.writes.create}
       </button>
     </form>
   );
@@ -738,7 +709,7 @@ function dispositionTone(disposition: string): string {
   return disposition === "resolved" || disposition === "open" ? disposition : "neutral";
 }
 
-function MilestoneTimeline(props: { model: MilestonesModel; copy: ProjectDetailCopy }) {
+function MilestoneTimeline(props: { model: MilestonesModel; copy: MilestonesCopy }) {
   const { model, copy } = props;
   const ordered = [...model.milestones].sort(
     (a, b) => a.ordinal - b.ordinal || (a.milestoneId < b.milestoneId ? -1 : a.milestoneId > b.milestoneId ? 1 : 0),
@@ -760,50 +731,49 @@ function MilestoneTimeline(props: { model: MilestonesModel; copy: ProjectDetailC
         >
           <div className="tl-name">{milestone.name}</div>
           <div className="tl-date">
-            {milestone.effortSessions === null ? copy.milestones.unestimated : copy.milestones.effort(milestone.effortSessions)}
+            {milestone.effortSessions === null ? copy.unestimated : copy.effort(milestone.effortSessions)}
             {milestone.status === null ? "" : ` · ${milestone.status}`}
           </div>
           <div className="tl-counts" data-ms-timeline-counts="">
             {milestone.counts.total - milestone.counts.open}/{milestone.counts.total} ·{" "}
-            {copy.milestones.milestoneOpen(milestone.counts.open)}
+            {copy.milestoneOpen(milestone.counts.open)}
           </div>
         </div>
       ))}
       <div className="tl-node" role="listitem" data-ms-timeline-node="unassigned">
-        <div className="tl-name muted">{copy.milestones.timelineUnassigned}</div>
-        <div className="tl-counts">{copy.milestones.timelineUnassignedIssues(model.unassignedIssues)}</div>
+        <div className="tl-name muted">{copy.timelineUnassigned}</div>
+        <div className="tl-counts">{copy.timelineUnassignedIssues(model.unassignedIssues)}</div>
       </div>
     </div>
   );
 }
 
-/** see packages/ui/src/screens/ProjectDetail.tsx - The milestone body: the timeline, then the board. */
+/** The milestone body: the timeline, then the board. see packages/ui/design-system/prototype.html */
 function MilestoneBoard(props: {
   model: MilestonesModel;
-  copy: ProjectDetailCopy;
+  copy: MilestonesCopy;
   writes?: MilestoneWriteSurface;
   assignable?: AssignableIssuesRead;
   onRetryAssignable?: () => void;
   drafts?: MilestoneDraftStore;
-  draftsProject?: string;
 }) {
   const { model, copy } = props;
   return (
     <div className={"feature-body"}>
       {model.milestones.length === 0 && model.unassignedIssues === 0 ? null : (
-        <section className={"panel"} data-ms-milestones="">
+        <section className={"panel"} data-ms-panel="" data-ms-milestones="">
           <div className="panel-head">
-            <h2 className={"panel-title"}>{copy.milestones.milestonesHeading}</h2>
+            <h2 className={"panel-title"}>{copy.milestonesHeading}</h2>
             <span className="panel-meta">
               <span className="num mono">{model.milestones.length}</span>{" "}
-              {copy.milestones.milestonesUnit}
+              {copy.milestonesUnit}
               {model.unassignedIssues === 0 ? null : (
                 <>
                   <span aria-hidden="true" className="sep">
                     ·
                   </span>
                   <span className="num mono">{model.unassignedIssues}</span>{" "}
-                  {copy.milestones.unassignedUnit}
+                  {copy.unassignedUnit}
                 </>
               )}
             </span>
@@ -816,15 +786,14 @@ function MilestoneBoard(props: {
               copy={copy}
               {...(props.writes === undefined ? {} : { writes: props.writes })}
               {...(props.assignable === undefined ? {} : { assignable: props.assignable })}
-          {...(props.onRetryAssignable === undefined ? {} : { onRetryAssignable: props.onRetryAssignable })}
+              {...(props.onRetryAssignable === undefined ? {} : { onRetryAssignable: props.onRetryAssignable })}
               {...(props.drafts === undefined ? {} : { drafts: props.drafts })}
-          {...(props.draftsProject === undefined ? {} : { draftsProject: props.draftsProject })}
             />
           ))}
           {model.unassignedIssues === 0 ? null : (
             <div className={"panel-foot"}>
               <span data-ms-unassigned={model.unassignedIssues}>
-                {copy.milestones.unassigned(model.unassignedIssues)}
+                {copy.unassigned(model.unassignedIssues)}
               </span>
             </div>
           )}
@@ -834,8 +803,8 @@ function MilestoneBoard(props: {
   );
 }
 
-/** see packages/ui/src/screens/ProjectDetail.tsx - The write controls, outside the populated arm: a project whose milestone set is empty still needs a way to create the FIRST one. The store is the authority on whether the write lands, so the form is offered and a refusal is surfaced. */
-function MilestoneWrites(props: { writes?: MilestoneWriteSurface; nextOrdinal: number; copy: ProjectDetailCopy; drafts?: MilestoneDraftStore; draftsProject?: string }) {
+/** The write controls, outside the populated arm: a repository whose milestone set is empty still needs a way to create the FIRST one. see packages/ui/design-system/prototype.html The store is the authority on whether the write lands, so the form is offered and a refusal is surfaced. */
+function MilestoneWrites(props: { writes?: MilestoneWriteSurface; nextOrdinal: number; copy: MilestonesCopy; drafts?: MilestoneDraftStore }) {
   if (props.writes === undefined) return null;
   const writes = props.writes;
   return (
@@ -844,7 +813,7 @@ function MilestoneWrites(props: { writes?: MilestoneWriteSurface; nextOrdinal: n
           replaces it (contract C1: the client rewords nothing). */}
       {writes.refusal === null ? null : (
         <p className="muted t-12" role="alert" data-ms-write-refusal="">
-          {props.copy.milestones.writes.refusalLead} {writes.refusal}
+          {props.copy.writes.refusalLead} {writes.refusal}
         </p>
       )}
       <MilestoneCreateForm
@@ -852,24 +821,22 @@ function MilestoneWrites(props: { writes?: MilestoneWriteSurface; nextOrdinal: n
         nextOrdinal={props.nextOrdinal}
         copy={props.copy}
         {...(props.drafts === undefined ? {} : { drafts: props.drafts })}
-          {...(props.draftsProject === undefined ? {} : { draftsProject: props.draftsProject })}
       />
     </>
   );
 }
 
-/** see packages/ui/src/screens/ProjectDetail.tsx - The milestone body's arms. `empty` is a project whose milestone set holds nothing yet — no board, no zero-width bar — while the create form stays offered, so the first milestone is always creatable. `not-applicable` means no project resolved for the read; `unavailable` carries the store's own reason. */
+/** The milestone body's arms. `empty` is a repository whose milestone set holds nothing yet — no board, no zero-width bar — while the create form stays offered, see packages/ui/design-system/prototype.html so the first milestone is always creatable. `unavailable` carries the store's own reason. */
 function MilestonesArm(props: {
   milestones: Resolved<MilestonesModel>;
-  copy: ProjectDetailCopy;
+  copy: MilestonesCopy;
   writes?: MilestoneWriteSurface;
   assignable?: AssignableIssuesRead;
   onRetryAssignable?: () => void;
   drafts?: MilestoneDraftStore;
-  draftsProject?: string;
 }) {
   const { milestones, copy } = props;
-  // see packages/ui/src/screens/ProjectDetail.tsx - // The write controls sit OUTSIDE the arm: a project with no milestone still
+  // The write controls sit OUTSIDE the arm: a repository with no milestone still see packages/ui/design-system/prototype.html
   // needs a way to create the first one, so the form renders for every state
   // where the read answered and the host can write.
   const writes =
@@ -879,7 +846,6 @@ function MilestonesArm(props: {
         nextOrdinal={milestones.kind === "populated" ? nextMilestoneOrdinal(milestones.value.milestones) : 0}
         copy={copy}
         {...(props.drafts === undefined ? {} : { drafts: props.drafts })}
-          {...(props.draftsProject === undefined ? {} : { draftsProject: props.draftsProject })}
       />
     );
   switch (milestones.kind) {
@@ -892,9 +858,8 @@ function MilestonesArm(props: {
             copy={copy}
             {...(props.writes === undefined ? {} : { writes: props.writes })}
             {...(props.assignable === undefined ? {} : { assignable: props.assignable })}
-          {...(props.onRetryAssignable === undefined ? {} : { onRetryAssignable: props.onRetryAssignable })}
+            {...(props.onRetryAssignable === undefined ? {} : { onRetryAssignable: props.onRetryAssignable })}
             {...(props.drafts === undefined ? {} : { drafts: props.drafts })}
-          {...(props.draftsProject === undefined ? {} : { draftsProject: props.draftsProject })}
           />
         </div>
       );
@@ -938,110 +903,21 @@ function MilestonesArm(props: {
   }
 }
 
-export function ProjectDetail(props: ProjectDetailProps) {
-  const { identity, copy, feature } = props;
-  // see packages/ui/src/screens/ProjectDetail.tsx - // The header line is the project's own description — the only thing the list
-  // read says about what the project is. None renders nothing, not a dash.
-  const direction = identity.description;
-  // see packages/ui/src/screens/ProjectDetail.tsx - // The head's `N open issues` is the project's open-issue total, which the scoped Issues
-  // read already answers under its default `open` disposition. The milestone
-  // tallies cannot answer it: `unassignedIssues` counts every unassigned issue, retired
-  // ones included (`MilestoneRead` documents the row that way).
-  const openIssues = props.issuesCount ?? null;
-  // see packages/ui/src/screens/ProjectDetail.tsx - // The prototype's tabs each carry their own count: the scoped lists' lengths,
-  // which only the host knows.
-  const counts: Record<ProjectFeature, number | undefined> = {
-    issues: props.issuesCount,
-  };
-  const tabs: TabItem[] = PROJECT_FEATURES.map((id) => ({
-    id,
-    label: copy.features[id],
-    ...(counts[id] === undefined ? {} : { count: counts[id] }),
-  }));
-
+export function Milestones(props: MilestonesProps) {
+  const { milestones, copy } = props;
   return (
-    <article className={"screen"} data-ms-screen="project-detail">
-      <nav className={"breadcrumb"} aria-label={copy.breadcrumb.label}>
-        {props.onBack === undefined ? null : (
-          <button type="button" className={"link"} onClick={props.onBack}>
-            {copy.breadcrumb.trail}
-          </button>
-        )}
-        <span className={""} aria-hidden="true">
-          /
-        </span>
-        <span className={""} aria-current="page">
-          {identity.projectId}
-        </span>
-      </nav>
-
-      <header className="detail-head">
-        <div className="detail-head-main">
-          <h1 className="detail-title">
-            <TruncatedText text={identity.title} />
-          </h1>
-          {/* see packages/ui/src/screens/ProjectDetail.tsx - The description above the identity meta line, as the confirmed baseline has it. */}
-          {direction === null ? null : (
-            <p className="prose t-12 secondary" data-ms-direction="">
-              {direction}
-            </p>
-          )}
-          <div className="detail-meta">
-            <span className="mono">{identity.projectId}</span>
-            <span aria-hidden="true">·</span>
-            <span className="mono">{identity.lifecycle}</span>
-            {openIssues === null ? null : (
-              <>
-                <span aria-hidden="true">·</span>
-                <span>
-                  <span className="num">{openIssues}</span> {copy.openIssuesUnit}
-                </span>
-              </>
-            )}
-          </div>
-        </div>
-      </header>
-
-      {/* see packages/ui/src/screens/ProjectDetail.tsx - The screen's default body: the milestone rollup, then its write forms. */}
+    <article className={"screen"} data-ms-screen="milestones">
+      <div className={"screen-head"}>
+        <h1>{copy.pageTitle}</h1>
+      </div>
       <MilestonesArm
-        milestones={props.milestones}
+        milestones={milestones}
         copy={copy}
         {...(props.writes === undefined ? {} : { writes: props.writes })}
         {...(props.assignableIssues === undefined ? {} : { assignable: props.assignableIssues })}
         {...(props.onRetryAssignable === undefined ? {} : { onRetryAssignable: props.onRetryAssignable })}
         {...(props.drafts === undefined ? {} : { drafts: props.drafts })}
-        draftsProject={identity.projectId}
       />
-
-      {/* see packages/ui/src/screens/ProjectDetail.tsx - The fixed list-feature set. `Issues` is always the default. */}
-      <Tabs
-        tabs={tabs}
-        activeId={feature}
-        onSelect={(id) => props.onFeatureChange(id as ProjectFeature)}
-        label={copy.tabLabel}
-      />
-
-      <div className={"feature-body"} data-ms-feature={feature}>
-        {/* see packages/ui/src/screens/ProjectDetail.tsx - The scope chip: this list is this project's, and the scope is removable so the reader can say what they are looking at. */}
-        <div className={"chips"}>
-          <span className={"chip"} data-ms-scope-chip={identity.projectId}>
-            {copy.scope.label(identity.projectId)}
-            {/* see packages/ui/src/screens/ProjectDetail.tsx - No callback, no button: a control that looks removable and is not is worse than a chip that simply states the scope. */}
-            {props.onClearScope === undefined ? null : (
-              <button
-                type="button"
-                className={"chip-x"}
-                aria-label={copy.scope.clear}
-                data-ms-scope-clear={identity.projectId}
-                onClick={props.onClearScope}
-              >
-                ×
-              </button>
-            )}
-          </span>
-        </div>
-        {props.issues}
-      </div>
     </article>
   );
 }

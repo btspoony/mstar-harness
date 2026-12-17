@@ -73,7 +73,6 @@ export interface PanelSnapshotTarget {
   readonly cwd: string
   readonly workflowId?: string
   readonly iterationId?: string
-  readonly projectId?: string
 }
 
 /**
@@ -168,7 +167,6 @@ export class MstarPanelSnapshotClient {
     const args: Record<string, string> = { sessionId: target.sessionId, cwd: target.cwd }
     if (target.workflowId !== undefined) args.workflowId = target.workflowId
     if (target.iterationId !== undefined) args.iterationId = target.iterationId
-    if (target.projectId !== undefined) args.projectId = target.projectId
     const controller = new AbortController()
     const deadline = setTimeout(() => controller.abort(), PANEL_READ_DEADLINE_MS)
     try {
@@ -270,7 +268,6 @@ export class MstarPanelSnapshotClient {
   milestoneAdd(args: {
     sessionId: string
     cwd: string
-    projectId: string
     input: { name: string; effortSessions: number | null; ordinal: number }
     mutation: { operationId: string; expectedStoreRevision: number }
   }): Promise<MilestoneWriteResult> {
@@ -281,7 +278,6 @@ export class MstarPanelSnapshotClient {
   milestoneUpdate(args: {
     sessionId: string
     cwd: string
-    projectId: string
     milestoneId: string
     patch: { name?: string; effortSessions?: number | null; ordinal?: number; status?: string }
     mutation: { operationId: string; expectedStoreRevision: number }
@@ -293,7 +289,6 @@ export class MstarPanelSnapshotClient {
   milestoneRemove(args: {
     sessionId: string
     cwd: string
-    projectId: string
     milestoneId: string
     mutation: { operationId: string; expectedStoreRevision: number }
   }): Promise<MilestoneWriteResult> {
@@ -305,7 +300,7 @@ export class MstarPanelSnapshotClient {
     sessionId: string
     cwd: string
     issueId: string
-    input: { projectId: string; milestoneId: string | null; reason: string }
+    input: { milestoneId: string | null; reason: string }
     mutation: { operationId: string; actor: string; expectedRevision: number; expectedStoreRevision: number }
   }): Promise<MilestoneWriteResult> {
     return this.milestoneWrite(MILESTONE_ASSIGN_ENDPOINT, args as Record<string, unknown>)

@@ -35,24 +35,6 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     testSelector: "packages/commands/test/pr.test.ts::refuses unresolved threads and accepts a matching two-confirmation record",
   },
   {
-    id: "project.bind",
-    risk: "destructive-or-privileged",
-    owner: "project-manager",
-    trigger: "binds a local project to an external provider project",
-    protectedRisk: "a rebind that repoints already-mirrored issues at a different remote project",
-    recovery: { registrationId: "linear.rebind-refused" },
-    testSelector: "packages/commands/test/project.test.ts::linear.rebind-refused — the project already mirrors a different remote project",
-  },
-  {
-    id: "project.register",
-    risk: "destructive-or-privileged",
-    owner: "project-manager",
-    trigger: "registers a project's collaboration identity",
-    protectedRisk: "a project identity recorded against the wrong remote repository or workspace",
-    recovery: { registrationId: "project.conflict" },
-    testSelector: "packages/commands/test/project.test.ts::project.conflict — registering an existing project id with a different identity is refused",
-  },
-  {
     id: "issue-sync.apply",
     risk: "destructive-or-privileged",
     owner: "project-manager",
@@ -168,6 +150,15 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     protectedRisk: "a binding adopted while the observed remote state is stale or foreign",
     recovery: { registrationId: "collaboration.stale-binding" },
     testSelector: "packages/cli/test/store-read.test.ts::remote bootstrap: an unbound checkout refuses and creates no execution state",
+  },
+  {
+    id: "store.collaboration.bind",
+    risk: "destructive-or-privileged",
+    owner: "project-manager",
+    trigger: "records the repository's external Linear project mirror binding",
+    protectedRisk: "a rebind that repoints already-mirrored issues at a different remote project",
+    recovery: { registrationId: "linear.rebind-refused" },
+    testSelector: "packages/commands/test/store-execution.test.ts::store collaboration bind records the repository Linear binding and refuses a rebind",
   },
   {
     id: "store.collaboration.withdraw",
@@ -419,7 +410,6 @@ const REVERSIBLE_WRITES: readonly (readonly [string, "execution_operations" | "c
   ["milestone.add", "collaboration_operations"],
   ["milestone.update", "collaboration_operations"],
   ["milestone.assign", "collaboration_operations"],
-  ["project.update", "collaboration_operations"],
   ["issue-sync.pending", "collaboration_operations"],
 ];
 
@@ -451,7 +441,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "creates the store file and its ACTIVE authority",
     protectedRisk: "a second store created over an existing workspace, discarding the authority the checkout already holds",
     recovery: { registrationId: "store.already-exists" },
-    testSelector: "packages/commands/test/store-execution.test.ts::store init refuses catalog migration inputs",
+    testSelector: "packages/commands/test/store-execution.test.ts::store init ignores retired project residuals and refuses catalog migration inputs",
   },
   {
     id: "store.backup",
@@ -567,7 +557,7 @@ const READS: readonly string[] = [
   "milestone.list",
   "milestone.status",
   "planboard.check",
-  "project.show",
+  "store.collaboration.show",
   "store.collaboration.remote.status",
   "store.collaboration.remote.outbox-pending",
   "store.collaboration.remote.outbox-show",

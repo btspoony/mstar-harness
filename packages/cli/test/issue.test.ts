@@ -85,7 +85,6 @@ function advertisedInvocation(recovery: string): string[] {
 
 function capturePayload(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    projectId: "proj-a",
     title: "Unscoped finding",
     kind: "bug",
     severity: "high",
@@ -128,7 +127,8 @@ describe("mstar issue CLI bundle", () => {
     expect(schema.exitCode).toBe(0);
     const parsed = jsonOf(schema).data as { type: string; fields: Array<{ name: string; required: boolean; type: string }> };
     expect(parsed.type).toBe("CaptureInput");
-    expect(parsed.fields).toContainEqual(expect.objectContaining({ name: "projectId", required: true, type: "string" }));
+    expect(parsed.fields.find((field) => field.name === "projectId")).toBeUndefined();
+    expect(parsed.fields).toContainEqual(expect.objectContaining({ name: "title", required: true, type: "string" }));
     const closureSchema = runBundle("shebang", ["schema", "ClosureEvidence"], process.cwd());
     expect(closureSchema.exitCode).toBe(0);
     const closurePayload = jsonOf(closureSchema).data as {
@@ -424,7 +424,7 @@ describe("mstar issue CLI bundle", () => {
     expect(body.status).toBe("refused");
     const errors = (body.details as { paths?: string[] } | undefined)?.paths ?? [];
     for (const field of [
-      "projectId", "kind", "severity", "impact", "acceptance", "sourceIdentity", "rootCauseKey", "acceptanceKey",
+      "kind", "severity", "impact", "acceptance", "sourceIdentity", "rootCauseKey", "acceptanceKey",
       "occurrenceKey", "sourceKind", "location", "observedBehavior", "evidence", "discoveredAt",
     ]) {
       expect(errors).toContain(`payload.${field}`);

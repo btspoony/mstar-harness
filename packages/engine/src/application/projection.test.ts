@@ -5,7 +5,6 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { registerProject as registerProjectIdentity } from "../domains/collaboration/project.js";
 import { adoptTerminalWorkflow, createExecutionWorkflow, readExecutionState } from "../domains/workflow/execution-store.js";
 import { queryDashboard, withStoreRead } from "./store-read.js";
 import type { ExecutionCaller } from "../domains/workflow/execution-store.js";
@@ -244,11 +243,6 @@ Narrative summary of the iteration.
 `;
 
 async function seedStandard(f: Fixture): Promise<void> {
-  await registerProjectIdentity(
-    f.context,
-    { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
-    { operationId: "cat-proj" },
-  );
   write(join(f.iterationsDir, "iter-a/delivery-compass.md"), COMPASS);
 }
 
@@ -314,7 +308,6 @@ async function authorityFacts(f: Fixture): Promise<Record<string, unknown>> {
 
 function issueInput(occurrenceKey: string) {
   return {
-    projectId: "proj-a",
     title: "Finding from the projection suite",
     kind: "bug" as const,
     severity: "medium" as const,

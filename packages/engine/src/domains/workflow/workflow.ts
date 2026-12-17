@@ -613,7 +613,7 @@ export function validateWorkflowSnapshot(doc: unknown): GateResult {
   }
 
   // see skills/mstar-harness-core/SKILL.md - Registration-declared fields (mstar-artifacts/references/plan-workflow-lifecycle-contract.md §1/§3):
-  // delivery kind is an enum, project/completion_policy are non-empty
+  // delivery kind is an enum, completion_policy is non-empty
   // strings. All optional at the schema level (iteration snapshots and
   // pre-contract snapshots carry none); the registration producer enforces
   // the per-kind requirements at registration time.
@@ -650,20 +650,6 @@ export function validateWorkflowSnapshot(doc: unknown): GateResult {
           `delivery_kind must be one of ${WORKFLOW_DELIVERY_KINDS.join(" | ")} \u2014 got ${JSON.stringify(doc.delivery_kind)}`,
         ),
       );
-    }
-  }
-  if (doc.project !== undefined) {
-    validateNonEmptyString(violations, doc.project, "project", "workflow.snapshot.missing-project", "workflow.snapshot.invalid-project");
-  }
-  if (doc.projects !== undefined) {
-    if (!Array.isArray(doc.projects) || doc.projects.length === 0) {
-      violations.push(
-        violation("medium", "workflow.snapshot.invalid-projects", "projects must be a non-empty array of project register ids"),
-      );
-    } else {
-      for (const projectId of doc.projects) {
-        validateNonEmptyString(violations, projectId, "projects[]", "workflow.snapshot.missing-project", "workflow.snapshot.invalid-project");
-      }
     }
   }
   if (doc.completion_policy !== undefined) {
@@ -1034,8 +1020,7 @@ export type RegisterPlanWorkflowOptions = {
   plan: { file: string; id?: string; title?: string };
   /** see skills/mstar-harness-core/SKILL.md - Delivery kind declared at registration (contract §1). Required - never inferred. */
   deliveryKind: WorkflowDeliveryKind;
-  /** see skills/mstar-harness-core/SKILL.md - Project register id recorded on the snapshot (contract §3 register row). */
-  project?: string;
+
   /** see skills/mstar-harness-core/SKILL.md - The branch the workflow was created from, recorded as `branch.base` (the merge anchor; also L1's explicit main-worktree residency fallback). Optional. */
   branchBase?: string;
   /** see skills/mstar-harness-core/SKILL.md - The delivery branch of the plan, recorded as `branch.work`: the PR head, normally the plan's own feature branch. Required together with `branchTarget` for `development`. */
@@ -1082,7 +1067,7 @@ export function planWorkflowSnapshot(
     plans: [planRow],
     delivery_kind: options.deliveryKind,
   };
-  if (options.project !== undefined) snapshot.project = options.project;
+
   if (options.completionPolicy !== undefined) snapshot.completion_policy = options.completionPolicy;
   if (options.branchBase !== undefined || options.branchWork !== undefined || options.branchTarget !== undefined) {
     // see skills/mstar-harness-core/SKILL.md - `branchBase` is the branch the plan was created from (`branch.base`) -
@@ -1114,9 +1099,7 @@ export type RegisterIterationWorkflowOptions = {
   branch: { base: string; target: string };
   /** see skills/mstar-harness-core/SKILL.md - Initial plan rows. At least one. Every row is written `status: "Todo"`. */
   rows: Array<{ id: string; title: string; file: string }>;
-  /** see skills/mstar-harness-core/SKILL.md - Project register id recorded on the snapshot (the first of `projects`). */
-  project?: string;
-  projects?: string[];
+
   /** see skills/mstar-harness-core/SKILL.md - Registration timestamp (YYYY-MM-DD or RFC3339). Default: now. */
   startedAt?: string;
   /** see skills/mstar-harness-core/SKILL.md - Optional execution policy recorded on the snapshot (accepted-but-opaque keys). */
@@ -1257,9 +1240,5 @@ export function iterationWorkflowSnapshot(
       },
     })),
   };
-  const projectSet = [...new Set([...(options.projects ?? []), ...(options.project === undefined ? [] : [options.project])])];
-  const firstProject = projectSet[0];
-  if (firstProject !== undefined) snapshot.project = firstProject;
-  if (projectSet.length > 0) snapshot.projects = projectSet;
   return snapshot;
 }

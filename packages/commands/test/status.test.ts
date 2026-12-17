@@ -154,7 +154,7 @@ describe("status command family", () => {
       const store = await initializeStore({ harnessDir: dir });
       store.close();
       const result = await statusDefinition("status.tech-debt").execute({ harness: dir }, context(dir));
-      expect(result).toMatchObject({ status: "ok", code: "status.ok", data: { total_open: 0, by_severity: { critical: 0, high: 0, medium: 0, low: 0, nit: 0 }, by_project: {} } });
+      expect(result).toMatchObject({ status: "ok", code: "status.ok", data: { total_open: 0, by_severity: { critical: 0, high: 0, medium: 0, low: 0, nit: 0 } } });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -169,7 +169,7 @@ describe("status command family", () => {
       const store = await initializeStore({ harnessDir: dir });
       store.close();
       const result = await statusDefinition("status.tech-debt").execute({ harness: dir }, context(dir));
-      expect(result).toMatchObject({ status: "ok", code: "status.ok", data: { total_open: 0, by_severity: { critical: 0, high: 0, medium: 0, low: 0, nit: 0 }, by_project: {} } });
+      expect(result).toMatchObject({ status: "ok", code: "status.ok", data: { total_open: 0, by_severity: { critical: 0, high: 0, medium: 0, low: 0, nit: 0 } } });
       if (result.status !== "ok") return;
       const data = result.data as {
         collaboration?: { scope?: { kind?: string; key?: string }; completeness?: string; asOf?: string; revision?: number };

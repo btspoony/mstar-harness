@@ -36,10 +36,8 @@ afterAll(() => {
   rmSync(ROOT, { recursive: true, force: true });
 });
 
-const PROJECT = "p-mirror";
 const REPO_PREFIX = "acme/widgets";
 const AUTHOR = "Ada Lovelace <ada@example.com>";
-const BINDING = "linear:" + PROJECT;
 const LOCAL_IDS = ["I-000101", "I-000102", "I-000103"];
 
 const UNUSED_EFFECTS = {
@@ -110,22 +108,19 @@ async function fixture(
   writeCollaborationBinding({ harnessDir }, await readCollaborationAuthority({ harnessDir }));
   await withCollaborationWrite({ harnessDir }, ({ db }) => {
     db.prepare(
-      "insert into projects(project_id, title, relative_path, registered_at, updated_at) values (?, 'Mirror', ?, 'now', 'now')",
-    ).run(PROJECT, PROJECT + "/roadmap.md");
-    db.prepare(
-      "insert into project_bindings(project_id, provider, workspace, team, remote_project, revision, updated_at)" +
-        " values (?, 'linear', 'acme', 'ENG', 'Remote', 1, ?)",
-    ).run(PROJECT, new Date().toISOString());
+      "insert into repository_binding(id, provider, workspace, team, remote_project, revision, updated_at)" +
+        " values (1, 'linear', 'acme', 'ENG', 'Remote', 1, ?)",
+    ).run(new Date().toISOString());
     for (const [index, localId] of (options.localIds ?? LOCAL_IDS).entries()) {
       db.prepare(
-        "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, identity_key, issue_ref)" +
-          " values (?, ?, ?, ?, 'high', 'open', 'impact body', 'acceptance body', 'now', 'now', ?, ?)",
-      ).run(localId, PROJECT, "Issue " + localId, index === 1 ? "risk" : "bug", "sync-issue-" + localId, `mstar:issue:00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`);
+        "insert into issues(id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, identity_key, issue_ref)" +
+          " values (?, ?, ?, 'high', 'open', 'impact body', 'acceptance body', 'now', 'now', ?, ?)",
+      ).run(localId, "Issue " + localId, index === 1 ? "risk" : "bug", "sync-issue-" + localId, `mstar:issue:00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`);
     }
   });
   if (options.bind === false) {
     await withCollaborationWrite({ harnessDir }, ({ db }) => {
-      db.prepare("delete from project_bindings where project_id = ?").run(PROJECT);
+      db.prepare("delete from repository_binding where id = 1").run();
     });
   }
   const base = {
@@ -175,7 +170,7 @@ function record(f: Fixture, externalId: string, localId: string, overrides: Part
 type Result = { status: string; code: string; message?: string; details?: Record<string, unknown>; data?: any };
 
 function run(verb: string, input: Record<string, unknown>, context: InvocationContext): Promise<Result> {
-  return executeCommand("issue-sync." + verb, { project: PROJECT, ...input }, context) as Promise<Result>;
+  return executeCommand("issue-sync." + verb, input, context) as Promise<Result>;
 }
 
 /** note:  Write a JSON body inside the fixture, for the file-path route. */
@@ -186,7 +181,7 @@ function bodyFile(f: Fixture, name: string, body: unknown): string {
 }
 
 function rowOf(f: Fixture, localId: string) {
-  return f.read((db) => readItem(db, { bindingId: BINDING, direction: PUSH_DIRECTION, localId }));
+  return f.read((db) => readItem(db, { direction: PUSH_DIRECTION, localId }));
 }
 
 describe("pending", () => {
@@ -224,7 +219,7 @@ describe("pending", () => {
     expect(refusedRun.details?.recovery).toContain("--take-run");
   });
 
-  test("refuses a disabled mirror, an unbound project and a checkout with no git author", async () => {
+  test("refuses a disabled mirror, an unbound repository and a checkout with no git author", async () => {
     const disabled = await fixture("pending-disabled", { enabled: false });
     const disabledResult = await run("pending", {}, disabled.context);
     expect(disabledResult.code).toBe("linear.provider-disabled");
@@ -233,7 +228,7 @@ describe("pending", () => {
     const unbound = await fixture("pending-unbound", { bind: false });
     const unboundResult = await run("pending", {}, unbound.context);
     expect(unboundResult.code).toBe("linear.binding-absent");
-    expect(unboundResult.message).toContain("project bind");
+    expect(unboundResult.message).toContain("store collaboration bind");
 
     const anonymous = await fixture("pending-anonymous", { email: "" });
     const anonymousResult = await run("pending", {}, anonymous.context);
@@ -300,7 +295,7 @@ describe("apply", () => {
     expect(await rowOf(f, "I-000102")).toMatchObject({ itemState: "failed", externalId: null });
     expect(await rowOf(f, "I-000103")).toMatchObject({ itemState: "pending", externalId: null });
     // why: The run ended with this verb: the next pending may claim it again.
-    expect(await f.read((db) => readRun(db, { bindingId: BINDING, direction: PUSH_DIRECTION }))).toBeNull();
+    expect(await f.read((db) => readRun(db, { direction: PUSH_DIRECTION }))).toBeNull();
     expect((await run("pending", {}, f.context)).status).toBe("ok");
   });
 
@@ -327,7 +322,7 @@ describe("apply", () => {
 
   test("results that name no run are refused as unattributed, with the reconciliation recovery", async () => {
     const f = await fixture("apply-unattributed");
-    expect(await f.read((db) => readRun(db, { bindingId: BINDING, direction: PUSH_DIRECTION }))).toBeNull();
+    expect(await f.read((db) => readRun(db, { direction: PUSH_DIRECTION }))).toBeNull();
     const result = await run(
       "apply",
       { results: bodyFile(f, "orphan.json", [{ localId: "I-000101", outcome: "confirmed", externalId: "LIN-81" }]) },
@@ -340,7 +335,7 @@ describe("apply", () => {
     expect(result.message).toContain("issue-sync ingest");
     expect(result.message).toContain("--adopt");
     expect(await rowOf(f, "I-000101")).toBeNull();
-    expect(await f.read((db) => readRun(db, { bindingId: BINDING, direction: PUSH_DIRECTION }))).toBeNull();
+    expect(await f.read((db) => readRun(db, { direction: PUSH_DIRECTION }))).toBeNull();
   });
 
   test("--take-run refuses to record results: a takeover only replaces a dead holder", async () => {
@@ -358,7 +353,7 @@ describe("apply", () => {
     expect(takeover.code).toBe("sync.run-held");
     expect(takeover.message).toContain("takeover records no results");
     expect(await rowOf(f, "I-000101")).toMatchObject({ itemState: "pending", externalId: null });
-    const held = await f.read((db) => readRun(db, { bindingId: BINDING, direction: PUSH_DIRECTION }));
+    const held = await f.read((db) => readRun(db, { direction: PUSH_DIRECTION }));
     expect(held?.runId).toBe(pending.data.runId);
   });
   test("--take-run ends a dead holder's run and the next pending works", async () => {
@@ -368,7 +363,7 @@ describe("apply", () => {
     const takeover = await run("apply", { results: "-", takeRun: true }, f.withStdin("[]"));
     expect(takeover.status).toBe("ok");
     expect(takeover.data.counts).toEqual({ applied: 0, unconfirmed: 0, refused: 0 });
-    expect(await f.read((db) => readRun(db, { bindingId: BINDING, direction: PUSH_DIRECTION }))).toBeNull();
+    expect(await f.read((db) => readRun(db, { direction: PUSH_DIRECTION }))).toBeNull();
     expect((await run("pending", {}, f.context)).status).toBe("ok");
   });
 
@@ -380,7 +375,7 @@ describe("apply", () => {
     await run("pending", {}, f.context);
     // why: Ends the planning run without recording the item: its create stays a residue.
     await run("apply", { results: "-", takeRun: true }, f.withStdin("[]"));
-    expect((await f.read((db) => readRun(db, { bindingId: BINDING, direction: PUSH_DIRECTION })))).toBeNull();
+    expect((await f.read((db) => readRun(db, { direction: PUSH_DIRECTION })))).toBeNull();
     await Bun.sleep(2);
     const later = await run("pending", {}, f.context);
     expect(later.status).toBe("ok");
@@ -403,7 +398,7 @@ describe("apply", () => {
     expect(String(stale.details?.recovery)).toContain("not the repair here");
     // why: Nothing was recorded, and the newer holder still owns the direction.
     expect((await rowOf(f, "I-000101"))!.externalId).toBeNull();
-    const held = await f.read((db) => readRun(db, { bindingId: BINDING, direction: PUSH_DIRECTION }));
+    const held = await f.read((db) => readRun(db, { direction: PUSH_DIRECTION }));
     expect(held?.runId).toBe(later.data.runId);
   });
 
@@ -436,7 +431,7 @@ describe("apply", () => {
     expect(await rowOf(f, "I-000101")).toMatchObject({ itemState: "applied", externalId: "LIN-9" });
     expect(result.data.lease).toBe("released");
     expect(result.data.runId).toBe(later.data.runId);
-    expect(await f.read((db) => readRun(db, { bindingId: BINDING, direction: PUSH_DIRECTION }))).toBeNull();
+    expect(await f.read((db) => readRun(db, { direction: PUSH_DIRECTION }))).toBeNull();
   });
 
   test("an adoption naming the issue URL covers a result naming its identifier", async () => {
@@ -552,7 +547,7 @@ describe("mirror stale run", () => {
     expect(accepted.data.runId).toBe(pending.data.runId);
     expect(accepted.data.counts.applied).toBe(1);
     expect(await rowOf(f, "I-000101")).toMatchObject({ itemState: "applied", externalId: "LIN-51" });
-    expect(await f.read((db) => readRun(db, { bindingId: BINDING, direction: PUSH_DIRECTION }))).toBeNull();
+    expect(await f.read((db) => readRun(db, { direction: PUSH_DIRECTION }))).toBeNull();
   });
 
   test("results naming an earlier or foreign run are refused, and nothing is recorded", async () => {
@@ -570,7 +565,7 @@ describe("mirror stale run", () => {
     expect(stale.code).toBe("sync.run-held");
     expect(stale.message).toContain(pending.data.runId);
     expect(await rowOf(f, "I-000101")).toMatchObject({ itemState: "pending", externalId: null });
-    const held = await f.read((db) => readRun(db, { bindingId: BINDING, direction: PUSH_DIRECTION }));
+    const held = await f.read((db) => readRun(db, { direction: PUSH_DIRECTION }));
     expect(held?.runId).toBe(pending.data.runId);
   });
 
@@ -579,8 +574,8 @@ describe("mirror stale run", () => {
     const pending = await run("pending", {}, f.context);
     await withCollaborationWrite({ harnessDir: f.harnessDir }, ({ db }) => {
       db.prepare(
-        "update project_bindings set team = ?, revision = revision + 1, updated_at = ? where project_id = ?",
-      ).run("ENG-OPS", new Date().toISOString(), PROJECT);
+        "update repository_binding set team = ?, revision = revision + 1, updated_at = ? where id = 1",
+      ).run("ENG-OPS", new Date().toISOString());
     });
     const stale = await run(
       "apply",
@@ -664,7 +659,7 @@ describe("mirror stale run", () => {
     expect(stale.status).toBe("refused");
     expect(stale.code).toBe("sync.run-held");
     expect((await rowOf(f, "I-000101"))!.lastRequestHash).toBe(provenHash);
-    expect((await f.read((db) => readRun(db, { bindingId: BINDING, direction: PUSH_DIRECTION })))?.runId).toBe(
+    expect((await f.read((db) => readRun(db, { direction: PUSH_DIRECTION })))?.runId).toBe(
       second.data.runId,
     );
   });
@@ -723,7 +718,7 @@ describe("mirror stale run", () => {
     expect(await rowOf(f, "I-000101")).toMatchObject({ itemState: "pending", externalId: null });
   });
 
-  test("an empty project completes its own run with an empty result list", async () => {
+  test("an empty repository completes its own run with an empty result list", async () => {
     const f = await fixture("run-empty-project", { localIds: [] });
     const pending = await run("pending", {}, f.context);
     expect(pending.status).toBe("ok");
@@ -736,7 +731,7 @@ describe("mirror stale run", () => {
     expect(completed.status).toBe("ok");
     expect(completed.data.counts).toEqual({ applied: 0, unconfirmed: 0, refused: 0 });
     expect(completed.data.lease).toBe("released");
-    expect(await f.read((db) => readRun(db, { bindingId: BINDING, direction: PUSH_DIRECTION }))).toBeNull();
+    expect(await f.read((db) => readRun(db, { direction: PUSH_DIRECTION }))).toBeNull();
     expect((await run("pending", {}, f.context)).status).toBe("ok");
   });
 
@@ -761,7 +756,7 @@ describe("mirror stale run", () => {
     );
     expect(completed.status).toBe("ok");
     expect(completed.data.lease).toBe("released");
-    expect(await f.read((db) => readRun(db, { bindingId: BINDING, direction: PUSH_DIRECTION }))).toBeNull();
+    expect(await f.read((db) => readRun(db, { direction: PUSH_DIRECTION }))).toBeNull();
   });
 
   test("a changed [linear] connection between pending and apply refuses", async () => {
@@ -824,7 +819,7 @@ describe("mirror stale run", () => {
     );
     expect(invalid.status).toBe("refused");
     expect(invalid.code).toBe("sync.run-held");
-    expect((await f.read((db) => readRun(db, { bindingId: BINDING, direction: PUSH_DIRECTION })))?.runId).toBe(
+    expect((await f.read((db) => readRun(db, { direction: PUSH_DIRECTION })))?.runId).toBe(
       pending.data.runId,
     );
   });
@@ -835,7 +830,7 @@ describe("mirror stale run", () => {
     const adopted = await run("apply", { results: "-", adopt: ["I-000102=LIN-77"] }, f.withStdin("[]"));
     expect(adopted.status).toBe("ok");
     expect(adopted.data.lease).toBe("left-to-the-holder");
-    expect((await f.read((db) => readRun(db, { bindingId: BINDING, direction: PUSH_DIRECTION })))?.runId).toBe(
+    expect((await f.read((db) => readRun(db, { direction: PUSH_DIRECTION })))?.runId).toBe(
       pending.data.runId,
     );
   });
@@ -955,9 +950,18 @@ describe("issue-sync family navigation", () => {
     for (const id of ids) assertWrapperOutcome(id);
   });
 
+  test("every issue-sync verb omits and rejects the retired project selector", () => {
+    for (const verb of ["pending", "apply", "ingest"]) {
+      const definition = getCommandDefinitions().find((entry) => entry.id === `issue-sync.${verb}`);
+      if (definition === undefined) throw new Error(`missing issue-sync.${verb}`);
+      expect(definition.cli.options.map((option) => option.key)).not.toContain("project");
+      expect(definition.input.safeParse({ project: "proj-a" }).success).toBe(false);
+    }
+  });
+
   test("issue-sync.pending carries readable navigation in a refusal", async () => {
     const f = await fixture("navigation-pending");
-    const result = await executeCommand("issue-sync.pending", { project: PROJECT }, f.context);
+    const result = await executeCommand("issue-sync.pending", {}, f.context);
     expect(["ok", "refused"]).toContain(result.status);
     assertClassifiedEnvelope(result);
   });

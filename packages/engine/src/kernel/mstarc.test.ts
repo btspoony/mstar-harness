@@ -7,7 +7,9 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  HarnessLayoutKeyRetiredError,
   LINEAR_SECTION,
+  MSTARC_NOTES_DIR_KEY,
   parseLinearBinding,
   parseMstarc,
   readRepoLinearBinding,
@@ -96,6 +98,30 @@ describe("parseLinearBinding", () => {
 
   test(`section constant stays "${LINEAR_SECTION}"`, () => {
     expect(LINEAR_SECTION).toBe("linear");
+  });
+
+  test("notes_dir parses as the notes directory key", () => {
+    expect(MSTARC_NOTES_DIR_KEY).toBe("notes_dir");
+    expect(parseMstarc("[config]\nnotes_dir=local/notes\n")).toEqual({ notesDir: "local/notes" });
+    expect(parseMstarc("[config]\nnotes_dir=\n")).toEqual({});
+  });
+
+  test("a leftover project_dir key refuses harness.layout-key-retired with the bridge recovery", () => {
+    let caught: unknown;
+    try {
+      parseMstarc("[config]\nproject_dir=legacy/projects\n");
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(HarnessLayoutKeyRetiredError);
+    const error = caught as HarnessLayoutKeyRetiredError;
+    expect(error.code).toBe("harness.layout-key-retired");
+    expect(error.message).toContain("project_dir");
+    expect(error.message).toContain("notes_dir");
+    expect(error.message).toContain("6.0.0-rc.1");
+    expect(error.message).toContain("6.0.0-rc.2");
+    expect(error.recovery).toContain("mstar store migrate");
+    expect(error.recovery).toContain("notes_dir");
   });
 
   test("a harness inside repo B reads B's .mstarc even when the CLI runs from repo A", async () => {

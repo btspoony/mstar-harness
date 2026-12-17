@@ -14,7 +14,6 @@ import { resolveCollaborationLocation } from "../../kernel/collaboration-identit
 import { openCollaborationStore, type IssueRef } from "../../kernel/collaboration-store.js";
 import { manifestCanonicalText, manifestDigestOf, type RemoteMilestone } from "./collaboration-manifest.js";
 import { portableSubjectOfCopy, StoreError, type MoveCopy, type StoreContext, type StoreDb } from "../../kernel/contracts.js";
-import { ProjectError, readProjectIdentity } from "./project.js";
 
 /**
  * note: One admission is one receipt document and one transaction, so the provider append window
@@ -36,14 +35,13 @@ export type RemoteMigrationIssue = Readonly<{
 }>;
 
 /**
- * note: One `migrate-export` document: every issue of a project as a portable subject and every
+ * note: One `migrate-export` document: every repository issue as a portable subject and every
  * milestone with its source identity. It carries no operation ids: each item's id is derived from
  * `(migrationId, issueRef)` (and `:milestones`), so an edit to one item never re-keys the rest.
  */
 export type RemoteMigrationManifest = Readonly<{
   version: 1;
   migrationId: string;
-  projectId: string;
   source: Readonly<{ repoKey: string; storeId: string; epoch: number; revision: number }>;
   milestones: readonly RemoteMilestone[];
   issues: readonly RemoteMigrationIssue[];
@@ -52,11 +50,11 @@ export type RemoteMigrationManifest = Readonly<{
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const ISSUE_COLUMNS =
-  "id, project_id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, closed_at, " +
+  "id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, closed_at, " +
   "closure_note, created_at, updated_at, revision, milestone_id, issue_ref";
 
-function historyOf(db: StoreDb, projectId: string): Map<string, Omit<MoveCopy, "issue">> {
-  const rows = (sql: string): Array<Record<string, unknown>> => db.prepare(sql).all(projectId) as Array<Record<string, unknown>>;
+function historyOf(db: StoreDb): Map<string, Omit<MoveCopy, "issue">> {
+  const rows = (sql: string): Array<Record<string, unknown>> => db.prepare(sql).all() as Array<Record<string, unknown>>;
   const byIssue = new Map<string, Omit<MoveCopy, "issue">>();
   const target = (issueId: unknown): Omit<MoveCopy, "issue"> => {
     const id = String(issueId);
@@ -68,46 +66,38 @@ function historyOf(db: StoreDb, projectId: string): Map<string, Omit<MoveCopy, "
   };
   for (const row of rows(
     "select issue_id, occurrence_key, source_kind, source_identity, root_cause_key, acceptance_key, location, " +
-      "observed_behavior, evidence_json, discovered_at, recorded_at, imported from occurrences " +
-      "where issue_id in (select id from issues where project_id = ?) order by id asc",
+      "observed_behavior, evidence_json, discovered_at, recorded_at, imported from occurrences order by id asc",
   )) {
     target(row.issue_id).occurrences.push(row);
   }
   for (const row of rows(
     "select issue_id, from_disposition, to_disposition, actor, occurred_at, recorded_at, reason, evidence_json, imported, " +
-      "issue_revision from issue_transitions " +
-      "where issue_id in (select id from issues where project_id = ?) order by id asc",
+      "issue_revision from issue_transitions order by id asc",
   )) {
     target(row.issue_id).transitions.push(row);
   }
   for (const row of rows(
     "select issue_id, kind, target, source_hash, legacy_project, legacy_bucket, legacy_entry_id, legacy_json, imported_at, " +
-      "origin from provenance where issue_id in (select id from issues where project_id = ?) order by id asc",
+      "origin from provenance order by id asc",
   )) {
     target(row.issue_id).provenance.push(row);
   }
   for (const row of rows(
-    "select issue_id, from_project_id, to_project_id, actor, reason, occurred_at, recorded_at, issue_revision " +
-      "from issue_project_moves where issue_id in (select id from issues where project_id = ?) order by id asc",
-  )) {
-    target(row.issue_id).projectMoves.push(row);
-  }
-  for (const row of rows(
     "select from_issue as issue_id, relation, coalesce(to_ref, (select i.issue_ref from issues i where i.id = to_issue)) as toRef " +
-      "from relations where from_issue in (select id from issues where project_id = ?) order by relation asc, toRef asc",
+      "from relations order by relation asc, toRef asc",
   )) {
     target(row.issue_id).relations.push({ relation: String(row.relation), toRef: String(row.toRef) });
   }
   return byIssue;
 }
 
-function milestonesOf(db: StoreDb, projectId: string): RemoteMilestone[] {
+function milestonesOf(db: StoreDb): RemoteMilestone[] {
   const rows = db
     .prepare(
-      "select milestone_id, name, effort_sessions, status, ordinal, revision, created_at, updated_at from project_milestones " +
-        "where project_id = ? order by ordinal asc, milestone_id asc",
+      "select milestone_id, name, effort_sessions, status, ordinal, revision, created_at, updated_at from milestones " +
+        "order by ordinal asc, milestone_id asc",
     )
-    .all(projectId) as Array<Record<string, unknown>>;
+    .all() as Array<Record<string, unknown>>;
   return rows.map((row) => ({
     milestoneId: String(row.milestone_id),
     name: String(row.name),
@@ -121,7 +111,7 @@ function milestonesOf(db: StoreDb, projectId: string): RemoteMilestone[] {
 }
 
 /**
- * `store collaboration migrate-export`: read one project out of a local/mirror lane in ONE deferred
+ * `store collaboration migrate-export`: read one repository out of a local/mirror lane in ONE deferred
  * read transaction, then publish the manifest create-only. Identity, timestamps, revision and every
  * history member are preserved; `source.revision` names the exact lane snapshot the export read.
  * Exit-success facts are produced only after the publish; a failure leaves any existing `--out`
@@ -129,16 +119,15 @@ function milestonesOf(db: StoreDb, projectId: string): RemoteMilestone[] {
  */
 export async function exportRemoteMigration(
   context: StoreContext,
-  request: Readonly<{ projectId: string; migrationId: string; out: string }>,
+  request: Readonly<{ migrationId: string; out: string }>,
 ): Promise<
   Readonly<{ manifestDigest: string; issues: number; milestones: number; sourceRevision: number; manifestFile: string }>
 > {
-  const projectId = typeof request?.projectId === "string" ? request.projectId.trim() : "";
   const migrationId = typeof request?.migrationId === "string" ? request.migrationId.trim() : "";
-  if (projectId === "" || !UUID.test(migrationId)) {
+  if (!UUID.test(migrationId)) {
     throw new StoreError(
       "remote.input-invalid",
-      `${projectId === "" ? "--project" : "--migration-id"} is missing or malformed (a lowercase UUID for ` +
+      "--migration-id is missing or malformed (a lowercase UUID for " +
         "--migration-id). Nothing was read or written. Run `mstar schema --command store.collaboration.migrate-export` " +
         "for this verb's options.",
     );
@@ -158,13 +147,6 @@ export async function exportRemoteMigration(
         "export. Run `migrate-export` in the local or mirror checkout BEFORE its remote bind retires the lane; nothing was read.",
     );
   }
-  if ((await readProjectIdentity(context, projectId)) === null) {
-    throw new ProjectError(
-      "project.not-found",
-      `Project ${projectId} is not registered in this checkout, so there is nothing to export. Register it with ` +
-        "`mstar project register`; nothing was read.",
-    );
-  }
   const handle = await openCollaborationStore(context, "read");
   try {
     const db = handle.db;
@@ -182,8 +164,8 @@ export async function exportRemoteMigration(
         );
       }
       sourceRevision = revision.revision;
-      const history = historyOf(db, projectId);
-      const issues = (db.prepare(`select ${ISSUE_COLUMNS} from issues where project_id = ? order by id asc`).all(projectId) as Array<
+      const history = historyOf(db);
+      const issues = (db.prepare(`select ${ISSUE_COLUMNS} from issues order by id asc`).all() as Array<
         Record<string, unknown>
       >).map((row): RemoteMigrationIssue => {
         const issueRef = row.issue_ref;
@@ -216,14 +198,13 @@ export async function exportRemoteMigration(
       manifest = {
         version: 1,
         migrationId,
-        projectId,
         source: {
           repoKey: location.repoKey,
           storeId: handle.authority.storeId,
           epoch: handle.authority.epoch,
           revision: sourceRevision,
         },
-        milestones: milestonesOf(db, projectId),
+        milestones: milestonesOf(db),
         issues,
       };
       db.exec("commit");

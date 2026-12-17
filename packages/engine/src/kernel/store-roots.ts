@@ -1,11 +1,10 @@
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import type { StoreContext } from "./contracts.js";
 import { mainWorktreeRoot, realpathNearest } from "./git-probe.js";
 import {
   resolveIterationDir,
   resolveKnowledgeDir,
   resolvePlanDir,
-  resolveProjectDir,
   resolveSpecsDir,
   resolveTrackedResultDir,
   storeDbPath,
@@ -52,6 +51,7 @@ export function storeRootDir(context: StoreContext, rootKind: StoreRootKind): st
         ? resolveKnowledgeDir(harness, { create: false, repoRoot })
         : resolveTrackedResultDir(context.checkoutRoot, harness, "knowledgeDir");
     case "projects":
-      return resolveProjectDir(harness, { harnessDir: harness });
+      // Legacy v1-v11 migration-source root; the live project layout is retired. see docs/migration-6.0.md
+      return join(harness, "projects");
   }
 }

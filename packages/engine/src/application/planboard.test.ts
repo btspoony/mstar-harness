@@ -19,11 +19,9 @@ import { bindRemoteAuthority, ingestRemoteObservation } from "../domains/collabo
 import {
   completeSnapshot,
   createRemoteScope,
+  partialSnapshot,
   positiveCheck,
   REMOTE_IDS,
-  SECOND_IDS,
-  secondCheck,
-  secondSnapshot,
   submission,
 } from "../remote-scope.fixture.js";
 import { IssueError, captureIssue, closeIssue, type CaptureInput, type MutationContext } from "./issue-use-cases.js";
@@ -494,43 +492,18 @@ describe("planboard findings against a store", () => {
 
   test("a remote per-id refusal answers only its own line and the loop keeps resolving", async () => {
     const fixture = createRemoteScope(ROOT, "planboard-remote-per-id");
-    const commit = fixture.publish({
-      projects: [
-        {
-          localProjectId: REMOTE_IDS.projectId,
-          provider: "linear",
-          workspaceId: REMOTE_IDS.workspaceId,
-          teamId: REMOTE_IDS.teamId,
-          projectId: REMOTE_IDS.providerProjectId,
-          journalIssueId: REMOTE_IDS.journalIssueId,
-          writerId: REMOTE_IDS.writerId,
-        },
-        {
-          localProjectId: SECOND_IDS.projectId,
-          provider: "linear",
-          workspaceId: REMOTE_IDS.workspaceId,
-          teamId: REMOTE_IDS.teamId,
-          projectId: SECOND_IDS.providerProjectId,
-          journalIssueId: SECOND_IDS.journalIssueId,
-          writerId: REMOTE_IDS.writerId,
-        },
-      ],
-    });
+    const commit = fixture.publish();
     const context = fixture.context();
-    await bindRemoteAuthority(context, fixture.batch(commit, 3, [secondCheck()]));
-    const checkA = positiveCheck();
-    await ingestRemoteObservation(context, submission(commit, checkA, completeSnapshot(checkA), 0));
-    // see packages/engine/src/application/planboard.test.ts - // note: Project B declares a stream gap, so a reference that must read every
-    // selected project refuses for its own line only; a display id refuses on its own rule.
-    const checkB = secondCheck();
-    await ingestRemoteObservation(context, submission(commit, checkB, secondSnapshot(checkB, "partial"), 0));
+    await bindRemoteAuthority(context, fixture.batch(commit));
+    const check = positiveCheck();
+    await ingestRemoteObservation(context, submission(commit, check, partialSnapshot(check), 0));
 
     board(
       context.harnessDir,
       [
         "review_after: 2099-01-01",
         "## Captured",
-        `- ${REMOTE_IDS.issueRef} \u2014 blocks on the second project's declared gap`,
+        `- ${REMOTE_IDS.issueRef} \u2014 blocks on the declared stream gap`,
         "- I-000001 \u2014 a display id no remote snapshot addresses",
       ].join("\n"),
     );
@@ -583,42 +556,18 @@ describe("planboard findings against a store", () => {
 
   test("a lane-level refusal raised inside the per-id loop answers the remaining lines", async () => {
     const fixture = createRemoteScope(ROOT, "planboard-remote-lane-in-loop");
-    const commit = fixture.publish({
-      projects: [
-        {
-          localProjectId: REMOTE_IDS.projectId,
-          provider: "linear",
-          workspaceId: REMOTE_IDS.workspaceId,
-          teamId: REMOTE_IDS.teamId,
-          projectId: REMOTE_IDS.providerProjectId,
-          journalIssueId: REMOTE_IDS.journalIssueId,
-          writerId: REMOTE_IDS.writerId,
-        },
-        {
-          localProjectId: SECOND_IDS.projectId,
-          provider: "linear",
-          workspaceId: REMOTE_IDS.workspaceId,
-          teamId: REMOTE_IDS.teamId,
-          projectId: SECOND_IDS.providerProjectId,
-          journalIssueId: SECOND_IDS.journalIssueId,
-          writerId: REMOTE_IDS.writerId,
-        },
-      ],
-    });
+    const commit = fixture.publish();
     const context = fixture.context();
-    await bindRemoteAuthority(context, fixture.batch(commit, 3, [secondCheck()]));
-    const checkA = positiveCheck();
-    await ingestRemoteObservation(context, submission(commit, checkA, completeSnapshot(checkA), 0));
-    // see packages/engine/src/application/planboard.test.ts - // note: The second selected project is bound but no observation was ever
-    // admitted for it, so the view opens and a reference read refuses the whole lane from
-    // inside the loop (that read spans every selected project, and one has no snapshot).
+    await bindRemoteAuthority(context, fixture.batch(commit));
+    // see packages/engine/src/application/planboard.test.ts - // note: The binding is current but no observation was ever admitted, so the
+    // view opens and a reference read refuses the whole lane from inside the loop.
     board(
       context.harnessDir,
       [
         "review_after: 2099-01-01",
         "## Captured",
         "- I-000001 \u2014 a display id, answered on its own line before the lane refusal",
-        `- ${REMOTE_IDS.issueRef} \u2014 spans both selected projects`,
+        `- ${REMOTE_IDS.issueRef} \u2014 a reference read that requires an observation`,
         "- I-000002 \u2014 a display id, which would refuse on its own rule if it were read",
       ].join("\n"),
     );
@@ -637,7 +586,6 @@ describe("planboard findings against a store", () => {
 
 function captureInput(rootCauseKey: string): CaptureInput {
   return {
-    projectId: "proj-a",
     title: "Planboard fixture issue",
     kind: "bug",
     severity: "medium",

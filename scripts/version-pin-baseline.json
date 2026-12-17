@@ -25,7 +25,7 @@
   {"file":"docs/knowledge/architecture-patterns/bundled-dist-interop-non-node-runtimes.md","line":38,"claim":"bun 1.4.0","category":"toolchain-floor"},
   {"file":"docs/knowledge/architecture-patterns/bundled-dist-interop-non-node-runtimes.md","line":38,"claim":"debug@4.4.3","category":"exact-pin"},
   {"file":"docs/knowledge/architecture-patterns/bundled-dist-interop-non-node-runtimes.md","line":38,"claim":"micromark@4.0.2","category":"exact-pin"},
-  {"file":"docs/knowledge/architecture-patterns/collaboration-authority-boundary.md","line":198,"claim":"5.0.0","category":"resolved-patch"},
+
   {"file":"docs/knowledge/architecture-patterns/committed-bundle-freshness-gate.md","line":23,"claim":"1.4.0","category":"resolved-patch"},
   {"file":"docs/knowledge/architecture-patterns/committed-bundle-freshness-gate.md","line":23,"claim":"1.4.4","category":"resolved-patch"},
   {"file":"docs/knowledge/architecture-patterns/dsh-corridor-upgrade-adaptation-seams.md","line":27,"claim":"0.2.3","category":"resolved-patch"},
@@ -68,8 +68,6 @@
   {"file":"docs/knowledge/architecture-patterns/dsh-workflow-composition-gate-coverage.md","line":35,"claim":"0.2.1","category":"resolved-patch"},
   {"file":"docs/knowledge/architecture-patterns/engineizing-prompt-workflows.md","line":28,"claim":"v2.0.0","category":"resolved-patch"},
   {"file":"docs/knowledge/architecture-patterns/named-role-authoring.md","line":28,"claim":"v2.1.0","category":"resolved-patch"},
-  {"file":"docs/knowledge/architecture-patterns/project-scoped-research-corpus.md","line":24,"claim":"v3.0.0","category":"resolved-patch"},
-  {"file":"docs/knowledge/architecture-patterns/project-scoped-research-corpus.md","line":24,"claim":"v3.1.0","category":"resolved-patch"},
   {"file":"docs/knowledge/best-practices/host-tool-call-revision-idempotency.md","line":36,"claim":"18.3.0","category":"resolved-patch"},
   {"file":"docs/knowledge/best-practices/host-tool-call-revision-idempotency.md","line":89,"claim":"18.x","category":"cohort"},
   {"file":"docs/knowledge/conventions/skill-thinning-sink-convention.md","line":30,"claim":"v3.0.0","category":"resolved-patch"},

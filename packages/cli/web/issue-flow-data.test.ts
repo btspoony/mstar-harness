@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import type { IssueFlow, ReadEnvelope } from "@mstar-harness/engine/application";
 
-import { ISSUE_FLOW_PATH, issueFlowPath, issueFlowSeries, readIssueFlow } from "./issue-flow-data";
+import { ISSUE_FLOW_PATH, issueFlowSeries, readIssueFlow } from "./issue-flow-data";
 
 const projection = {
   observed: true,
@@ -36,25 +36,18 @@ const envelope = (data: IssueFlow): ReadEnvelope<IssueFlow> => ({
 });
 
 describe("the path names this page's scope and nothing else", () => {
-  test("an unscoped read is the bare view", () => {
-    expect(issueFlowPath(null)).toBe(ISSUE_FLOW_PATH);
-    expect(new URL(issueFlowPath(null), "http://localhost").searchParams.has("project")).toBe(false);
+  test("the read is the bare repository view", () => {
+    expect(new URL(ISSUE_FLOW_PATH, "http://localhost").searchParams.has("project")).toBe(false);
   });
 
-  test("a project's read carries that project, encoded", () => {
-    const url = new URL(issueFlowPath("a b"), "http://localhost");
-    expect(url.pathname).toBe(ISSUE_FLOW_PATH);
-    expect(url.searchParams.get("project")).toBe("a b");
-  });
-
-  test("the read asks for the scope it was given", async () => {
+  test("the read asks for the repository view", async () => {
     const seen: string[] = [];
     const impl = (async (input: RequestInfo | URL) => {
       seen.push(String(input));
       return new Response(JSON.stringify({ error: { code: "x", message: "refused" } }), { status: 409 });
     }) as unknown as typeof fetch;
-    await readIssueFlow(impl, "engine");
-    expect(seen).toEqual([issueFlowPath("engine")]);
+    await readIssueFlow(impl);
+    expect(seen).toEqual([ISSUE_FLOW_PATH]);
   });
 
   test("a refusal carries the server's own message", async () => {
@@ -63,7 +56,7 @@ describe("the path names this page's scope and nothing else", () => {
         status: 409,
         headers: { "content-type": "application/json" },
       })) as unknown as typeof fetch;
-    expect(await readIssueFlow(impl, null)).toEqual({ status: "error", message: "the store is staged" });
+    expect(await readIssueFlow(impl)).toEqual({ status: "error", message: "the store is staged" });
   });
 });
 

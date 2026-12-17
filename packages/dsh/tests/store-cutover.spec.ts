@@ -19,7 +19,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { readDshStatusEmission } from '@mstar-harness/engine/workflow'
 import { buildCatalogPayloadWithStore } from '../src/gates/catalog.ts'
 import { StatusVetoError, validateStatusValue } from '../src/gates/status.ts'
-import { bootApp, collaborationDbPathAt, seedActiveWorkflow, seedHarness, seedKnowledgeDoc, seedOpenIssue, seedStagedCollaboration, seedStore, v2Register, v2ResidualEntry, v2Root, v2SnapshotWithPlans, v2WorkflowEntry, type BootResult } from './harness.ts'
+import { bootApp, collaborationDbPathAt, seedActiveWorkflow, seedHarness, seedKnowledgeDoc, seedOpenIssue, seedStagedCollaboration, seedStore, v2Root, v2SnapshotWithPlans, v2WorkflowEntry, type BootResult } from './harness.ts'
 import type { StatusGateAdvisory } from '../src/index.ts'
 
 let booted: BootResult | undefined
@@ -436,21 +436,12 @@ describe('store authority — fs-intent and adapter refuse authority bytes (FW-1
     const path = join(harnessDir, `store.db${suffix}`)
     return { targetKey: path as FsTarget['targetKey'], displayPath: path }
   }
-  /** FsTarget for a project register under the harness root. */
-  const registerTarget = (harnessDir: string): FsTarget => {
-    const path = join(harnessDir, 'projects', '_default', 'residuals.json')
-    return { targetKey: path as FsTarget['targetKey'], displayPath: path }
-  }
-
   it('a hand write of store.db is VETOED with store.direct-write-refused in WARN mode too (unconditional)', async () => {
     const { app, harnessDir } = await storeApp()
     await sealStoreForReaders(harnessDir)
-    // The register seed completes the harness-root markers (status.json +
-    // workflows/ + projects/) the authority classification requires.
     await seedHarness(harnessDir, {
       'status.json': v2Root([v2WorkflowEntry('wf-store')]),
       'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-      'projects/_default/residuals.json': v2Register({ 'plan-a': [v2ResidualEntry('R1', { severity: 'low', source_plan: 'plan-a' })] }),
     })
     const advisories = captureStatusAdvisories(app.ctx)
     let reached = 0
@@ -478,7 +469,6 @@ describe('store authority — fs-intent and adapter refuse authority bytes (FW-1
     await seedHarness(harnessDir, {
       'status.json': v2Root([v2WorkflowEntry('wf-store')]),
       'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-      'projects/_default/residuals.json': v2Register({ 'plan-a': [v2ResidualEntry('R1', { severity: 'low', source_plan: 'plan-a' })] }),
     })
     for (const suffix of ['', '-wal', '-shm']) {
       const outcome = await app.ctx
@@ -489,100 +479,21 @@ describe('store authority — fs-intent and adapter refuse authority bytes (FW-1
     }
   })
 
-  it('a register write while the store is ACTIVE is vetoed with project.register.retired in WARN mode too', async () => {
-    const { app, harnessDir } = await storeApp()
-    await sealStoreForReaders(harnessDir)
-    await seedHarness(harnessDir, {
-      'status.json': v2Root([v2WorkflowEntry('wf-store')]),
-      'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-      'projects/_default/residuals.json': v2Register({ 'plan-a': [v2ResidualEntry('R1', { severity: 'low', source_plan: 'plan-a' })] }),
-    })
-    const advisories = captureStatusAdvisories(app.ctx)
-
-    const outcome = await app.ctx
-      .waterfall('fs/write-intent', registerTarget(harnessDir), {}, async () => ({ kind: 'createIfAbsent' as const }))
-      .then(() => undefined, (error: unknown) => error)
-
-    expect(outcome).toBeInstanceOf(StatusVetoError)
-    expect((outcome as StatusVetoError).violations.map((violation) => violation.code)).toEqual(['project.register.retired'])
-    expect(advisories).toHaveLength(1)
-    expect(advisories[0]!.hard).toBe(false)
-    expect(advisories[0]!.result.violations.map((violation) => violation.code)).toEqual(['project.register.retired'])
-  })
-
-  it('a register write while the collaboration authority is UNREADABLE is vetoed with store.authority-unavailable (fail-closed)', async () => {
-    const { app, harnessDir } = await storeApp()
-    await seedHarness(harnessDir, {
-      'status.json': v2Root([v2WorkflowEntry('wf-store')]),
-      'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-      'projects/_default/residuals.json': v2Register({ 'plan-a': [v2ResidualEntry('R1', { severity: 'low', source_plan: 'plan-a' })] }),
-    })
-    await corruptCollaboration(harnessDir)
-
-    const outcome = await app.ctx
-      .waterfall('fs/write-intent', registerTarget(harnessDir), {}, async () => ({ kind: 'createIfAbsent' as const }))
-      .then(() => undefined, (error: unknown) => error)
-
-    expect(outcome).toBeInstanceOf(StatusVetoError)
-    const refusal = (outcome as StatusVetoError).violations[0]!
-    expect(refusal.code).toBe('store.authority-unavailable')
-    expect(refusal.message).toContain('collaboration.unreadable')
-  })
-
-  it('a register write without an ACTIVE collaboration lane is refused by authority (never a legacy permission)', async () => {
-    const { app, harnessDir } = await appWithRoot('store-authority-absent')
-    await seedHarness(harnessDir, {
-      'status.json': v2Root([v2WorkflowEntry('wf-store')]),
-      'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-      'projects/_default/residuals.json': v2Register({ 'plan-a': [v2ResidualEntry('R1', { severity: 'low', source_plan: 'plan-a' })] }),
-    })
-
-    const outcome = await app.ctx
-      .waterfall('fs/write-intent', registerTarget(harnessDir), {}, async () => ({ kind: 'createIfAbsent' as const }))
-      .then(() => undefined, (error: unknown) => error)
-
-    expect(outcome).toBeInstanceOf(StatusVetoError)
-    const refusal = (outcome as StatusVetoError).violations[0]!
-    expect(refusal.code).toBe('store.authority-unavailable')
-    expect(refusal.message).toContain('collaboration.not-initialized')
-  })
-
   it('the host hook refuses the same class: beforeStatusWrite maps the authority refusals to a structured code', async () => {
     const { app, harnessDir } = await storeApp()
     await sealStoreForReaders(harnessDir)
     await seedHarness(harnessDir, {
       'status.json': v2Root([v2WorkflowEntry('wf-store')]),
       'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-      'projects/_default/residuals.json': v2Register({ 'plan-a': [v2ResidualEntry('R1', { severity: 'low', source_plan: 'plan-a' })] }),
     })
 
     const storeWrite = await app.ctx.dshHostAdapter.beforeStatusWrite(join(harnessDir, 'store.db'), undefined)
     expect(storeWrite.ok).toBe(false)
     expect(storeWrite.code).toBe('store.direct-write-refused')
 
-    const registerWrite = await app.ctx.dshHostAdapter.beforeStatusWrite(join(harnessDir, 'projects', '_default', 'residuals.json'), undefined)
-    expect(registerWrite.ok).toBe(false)
-    expect(registerWrite.code).toBe('project.register.retired')
-
     // A non-authority, non-coordination target keeps passing the hook.
     const other = await app.ctx.dshHostAdapter.beforeStatusWrite(join(harnessDir, 'other.json'), undefined)
     expect(other.ok).toBe(true)
-  })
-
-  it('a workspace without an ACTIVE collaboration lane keeps the hook refusing the register by authority', async () => {
-    const { app, harnessDir } = await appWithRoot('store-authority-hook-absent')
-    await seedHarness(harnessDir, {
-      'status.json': v2Root([v2WorkflowEntry('wf-store')]),
-      'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-      'projects/_default/residuals.json': v2Register({ 'plan-a': [v2ResidualEntry('R1', { severity: 'low', source_plan: 'plan-a' })] }),
-    })
-
-    const hook = await app.ctx.dshHostAdapter.beforeStatusWrite(
-      join(harnessDir, 'projects', '_default', 'residuals.json'),
-      JSON.parse(v2Register({})) as Record<string, unknown>,
-    )
-    expect(hook.ok).toBe(false)
-    expect(hook.code).toBe('store.authority-unavailable')
   })
 
   it('a CASE-VARIANT store.db basename (Store.db) is vetoed like the file itself (FW-3)', async () => {
@@ -591,7 +502,6 @@ describe('store authority — fs-intent and adapter refuse authority bytes (FW-1
     await seedHarness(harnessDir, {
       'status.json': v2Root([v2WorkflowEntry('wf-store')]),
       'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-      'projects/_default/residuals.json': v2Register({ 'plan-a': [v2ResidualEntry('R1', { severity: 'low', source_plan: 'plan-a' })] }),
     })
     const advisories = captureStatusAdvisories(app.ctx)
 
@@ -614,96 +524,11 @@ describe('store authority — fs-intent and adapter refuse authority bytes (FW-1
     expect(hook.code).toBe('store.direct-write-refused')
   })
 
-  it('a CASE-VARIANT register (RESIDUALS.json) takes the authority route (FW-3)', async () => {
-    const { app, harnessDir } = await storeApp()
-    await sealStoreForReaders(harnessDir)
-    await seedHarness(harnessDir, {
-      'status.json': v2Root([v2WorkflowEntry('wf-store')]),
-      'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-      'projects/_default/residuals.json': v2Register({ 'plan-a': [v2ResidualEntry('R1', { severity: 'low', source_plan: 'plan-a' })] }),
-    })
-
-    const path = join(harnessDir, 'projects', '_default', 'RESIDUALS.json')
-    const outcome = await app.ctx
-      .waterfall('fs/write-intent', { targetKey: path as FsTarget['targetKey'], displayPath: path }, {}, async () => ({ kind: 'createIfAbsent' as const }))
-      .then(() => undefined, (error: unknown) => error)
-
-    expect(outcome).toBeInstanceOf(StatusVetoError)
-    expect((outcome as StatusVetoError).violations.map((violation) => violation.code)).toEqual(['project.register.retired'])
-
-    const hook = await app.ctx.dshHostAdapter.beforeStatusWrite(path, undefined)
-    expect(hook.ok).toBe(false)
-    expect(hook.code).toBe('project.register.retired')
-  })
-
-  it('a pre-activation register whose alias lands on an ACTIVE harness register is vetoed (stricter-wins, RV-2)', async () => {
-    const { app, harnessDir } = await appWithRoot('store-authority-cross-legacy')
-    // The DESTINATION harness: marker-complete, ACTIVE store, real register.
-    const destHarness = join(dirname(harnessDir), 'dest-workspace', '.mstar')
-    await seedHarness(destHarness, {
-      'status.json': v2Root([]),
-      'workflows/.keep': '',
-      'projects/_default/residuals.json': v2Register({}),
-    })
-    await seedStore(destHarness)
-    await sealStoreForReaders(destHarness)
-    // The SOURCE harness (the app's own, pre-activation): its register is a
-    // symlink to the destination's register — a write lands there with only
-    // the source authority checked, so the landed context must veto.
-    await seedHarness(harnessDir, {
-      'status.json': v2Root([v2WorkflowEntry('wf-store')]),
-      'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-    })
-    await mkdir(join(harnessDir, 'projects', '_default'), { recursive: true })
-    const sourceRegister = join(harnessDir, 'projects', '_default', 'residuals.json')
-    await symlink(join(destHarness, 'projects', '_default', 'residuals.json'), sourceRegister)
-
-    const outcome = await app.ctx
-      .waterfall('fs/write-intent', registerTarget(harnessDir), {}, async () => ({ kind: 'createIfAbsent' as const }))
-      .then(() => undefined, (error: unknown) => error)
-    expect(outcome).toBeInstanceOf(StatusVetoError)
-    expect((outcome as StatusVetoError).violations.map((violation) => violation.code)).toEqual(['project.register.retired'])
-
-    const hook = await app.ctx.dshHostAdapter.beforeStatusWrite(sourceRegister, undefined)
-    expect(hook.ok).toBe(false)
-    expect(hook.code).toBe('project.register.retired')
-  })
-
-  it('a register alias landing on ANOTHER register without an ACTIVE lane is refused by authority (RV-2)', async () => {
-    const { app, harnessDir } = await appWithRoot('store-authority-cross-absent')
-    const destHarness = join(dirname(harnessDir), 'dest-workspace', '.mstar')
-    await seedHarness(destHarness, {
-      'status.json': v2Root([]),
-      'workflows/.keep': '',
-      'projects/_default/residuals.json': v2Register({ 'plan-a': [v2ResidualEntry('R1', { severity: 'low', source_plan: 'plan-a' })] }),
-    })
-    await seedHarness(harnessDir, {
-      'status.json': v2Root([v2WorkflowEntry('wf-store')]),
-      'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-    })
-    await mkdir(join(harnessDir, 'projects', '_default'), { recursive: true })
-    const sourceRegister = join(harnessDir, 'projects', '_default', 'residuals.json')
-    await symlink(join(destHarness, 'projects', '_default', 'residuals.json'), sourceRegister)
-
-    const outcome = await app.ctx
-      .waterfall('fs/write-intent', registerTarget(harnessDir), {}, async () => ({ kind: 'createIfAbsent' as const }))
-      .then(() => undefined, (error: unknown) => error)
-    expect(outcome).toBeInstanceOf(StatusVetoError)
-    expect((outcome as StatusVetoError).violations.map((violation) => violation.code)).toEqual([
-      'store.authority-unavailable',
-    ])
-
-    const hook = await app.ctx.dshHostAdapter.beforeStatusWrite(sourceRegister, JSON.parse(v2Register({})) as Record<string, unknown>)
-    expect(hook.ok).toBe(false)
-    expect(hook.code).toBe('store.authority-unavailable')
-  })
-
   it('a fresh authority write through a SYMLINKED PARENT is refused by the landed classification (S-G4b-03)', async () => {
     const { app, harnessDir } = await appWithRoot('store-authority-fresh-parent')
     await seedHarness(harnessDir, {
       'status.json': v2Root([v2WorkflowEntry('wf-store')]),
       'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-      'projects/_default/residuals.json': v2Register({ 'plan-a': [v2ResidualEntry('R1', { severity: 'low', source_plan: 'plan-a' })] }),
     })
     // The final component is simply ABSENT: realpath fails and the target is
     // not itself a link, but an ANCESTOR directory is a symlink INTO the
@@ -726,31 +551,6 @@ describe('store authority — fs-intent and adapter refuse authority bytes (FW-1
     expect(storeHook.ok).toBe(false)
     expect(storeHook.code).toBe('store.direct-write-refused')
 
-    // A case-variant register name under the symlinked parent takes the same
-    // landed route (the folded shape walk runs on the canonicalized path); an
-    // ACTIVE store makes the landed route retire the register.
-    await seedStore(harnessDir)
-    await sealStoreForReaders(harnessDir)
-    const caseVariant = join(outside, 'link', 'projects', '_default', 'RESIDUALS.json')
-    const register = await app.ctx
-      .waterfall('fs/write-intent', { targetKey: caseVariant as FsTarget['targetKey'], displayPath: caseVariant }, {}, async () => ({ kind: 'createIfAbsent' as const }))
-      .then(() => undefined, (error: unknown) => error)
-    expect(register).toBeInstanceOf(StatusVetoError)
-    expect((register as StatusVetoError).violations.map((violation) => violation.code)).toEqual(['project.register.retired'])
-
-    // The shape the textual probes CANNOT see: the link points INTO the
-    // harness at a non-root directory, so no harness marker is stat-reachable
-    // on the textual path — only the canonicalized landed path classifies.
-    // The linked project dir holds no register file, so the target is absent.
-    await mkdir(join(harnessDir, 'projects', 'other'), { recursive: true })
-    await symlink(join(harnessDir, 'projects', 'other'), join(outside, 'into-link'))
-    const into = join(outside, 'into-link', 'residuals.json')
-    const intoOutcome = await app.ctx
-      .waterfall('fs/write-intent', { targetKey: into as FsTarget['targetKey'], displayPath: into }, {}, async () => ({ kind: 'createIfAbsent' as const }))
-      .then(() => undefined, (error: unknown) => error)
-    expect(intoOutcome).toBeInstanceOf(StatusVetoError)
-    expect((intoOutcome as StatusVetoError).violations.map((violation) => violation.code)).toEqual(['project.register.retired'])
-
     // A plain fresh file with NO symlinked ancestor keeps the legacy pass —
     // the walk only canonicalizes when an ancestor actually exists.
     const advisories = captureStatusAdvisories(app.ctx)
@@ -771,17 +571,12 @@ describe('collaboration host authority — source combinations and diagnostics',
       .then(() => undefined, (error: unknown) => error)
   }
 
-  it('both authorities active: registers retired, execution documents refused, aggregate complete with asOf', async () => {
+  it('both authorities active: execution documents refused, aggregate complete with asOf', async () => {
     const { app, harnessDir } = await storeApp()
     await seedHarness(harnessDir, {
       'status.json': v2Root([v2WorkflowEntry('wf-store')]),
       'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-      'projects/_default/residuals.json': v2Register({ 'plan-a': [v2ResidualEntry('R1', { severity: 'low', source_plan: 'plan-a' })] }),
     })
-
-    const register = await intentOf(app, join(harnessDir, 'projects', '_default', 'residuals.json'))
-    expect(register).toBeInstanceOf(StatusVetoError)
-    expect((register as StatusVetoError).violations.map((violation) => violation.code)).toEqual(['project.register.retired'])
 
     const status = await intentOf(app, join(harnessDir, 'status.json'))
     expect(status).toBeInstanceOf(StatusVetoError)
@@ -793,26 +588,19 @@ describe('collaboration host authority — source combinations and diagnostics',
     expect(state?.storeFacts?.storeRevision).not.toBeNull()
   })
 
-  it('execution-only: registers are unavailable (never a legacy write) while execution documents stay retired', async () => {
+  it('execution-only: execution documents stay retired and the aggregate is unavailable', async () => {
     const { app, harnessDir } = await appWithRoot('collaboration-host-execution-only')
     const handle = await initializeStore({ harnessDir })
     handle.close()
     await seedHarness(harnessDir, {
       'status.json': v2Root([v2WorkflowEntry('wf-store')]),
       'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-      'projects/_default/residuals.json': v2Register({}),
     })
 
     expect(await probeCollaborationAuthority({ harnessDir })).toMatchObject({
       kind: 'absent',
       code: 'collaboration.not-initialized',
     })
-
-    const register = await intentOf(app, join(harnessDir, 'projects', '_default', 'residuals.json'))
-    expect(register).toBeInstanceOf(StatusVetoError)
-    const refusal = (register as StatusVetoError).violations[0]!
-    expect(refusal.code).toBe('store.authority-unavailable')
-    expect(refusal.message).toContain('collaboration.not-initialized')
 
     const status = await intentOf(app, join(harnessDir, 'status.json'))
     expect(status).toBeInstanceOf(StatusVetoError)
@@ -824,41 +612,19 @@ describe('collaboration host authority — source combinations and diagnostics',
     expect(state?.residualFindings).toBeNull()
   })
 
-  it('collaboration-only: registers retired and the issue rollup reads without an execution verdict', async () => {
+  it('collaboration-only: the issue rollup reads without an execution verdict', async () => {
     const { app, harnessDir } = await appWithRoot('collaboration-host-collaboration-only')
     await ensureCollaborationAuthority({ harnessDir })
     await seedHarness(harnessDir, {
       'status.json': v2Root([v2WorkflowEntry('wf-store')]),
       'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-      'projects/_default/residuals.json': v2Register({}),
     })
 
     expect(existsSync(join(harnessDir, 'store.db'))).toBe(false)
-    const register = await intentOf(app, join(harnessDir, 'projects', '_default', 'residuals.json'))
-    expect(register).toBeInstanceOf(StatusVetoError)
-    expect((register as StatusVetoError).violations.map((violation) => violation.code)).toEqual(['project.register.retired'])
 
     const state = (await buildCatalogPayloadWithStore(app.ctx, harnessDir)).state
     expect(state?.storeFacts).toMatchObject({ kind: 'store', completeness: 'complete', projection: null, diagnostic: null })
     expect(state?.storeFacts?.storeRevision).not.toBeNull()
-  })
-
-  it('hard and soft enforcement refuse a staged collaboration lane identically', async () => {
-    for (const enforcement of ['hard', 'soft'] as const) {
-      const { app, harnessDir } = await appWithRoot(`collaboration-host-staged-${enforcement}`, enforcement)
-      await seedStagedCollaboration(harnessDir)
-      await seedHarness(harnessDir, {
-        'status.json': v2Root([v2WorkflowEntry('wf-store')]),
-        'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-        'projects/_default/residuals.json': v2Register({}),
-      })
-
-      const outcome = await intentOf(app, join(harnessDir, 'projects', '_default', 'residuals.json'))
-      expect(outcome, enforcement).toBeInstanceOf(StatusVetoError)
-      const refusal = (outcome as StatusVetoError).violations[0]!
-      expect(refusal.code).toBe('store.authority-unavailable')
-      expect(refusal.message).toContain('collaboration.not-active')
-    }
   })
 
   it('an unreadable collaboration lane is unavailable with its own cause, and says nothing about zero findings', async () => {
@@ -866,15 +632,8 @@ describe('collaboration host authority — source combinations and diagnostics',
     await seedHarness(harnessDir, {
       'status.json': v2Root([v2WorkflowEntry('wf-store')]),
       'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-      'projects/_default/residuals.json': v2Register({}),
     })
     await corruptCollaboration(harnessDir)
-
-    const register = await intentOf(app, join(harnessDir, 'projects', '_default', 'residuals.json'))
-    expect(register).toBeInstanceOf(StatusVetoError)
-    const refusal = (register as StatusVetoError).violations[0]!
-    expect(refusal.code).toBe('store.authority-unavailable')
-    expect(refusal.message).toContain('collaboration.unreadable')
 
     const state = (await buildCatalogPayloadWithStore(app.ctx, harnessDir)).state
     expect(state?.storeFacts).toMatchObject({ kind: 'unavailable', completeness: 'unavailable', asOf: null })

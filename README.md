@@ -144,13 +144,13 @@ The engine checks the mechanically checkable parts: state transitions, branch/wo
 
 ## Dashboard
 
-A read-only page on `127.0.0.1`, for this machine only, that brings project progress, open issues, and the roadmap into one view for the repository you start it from. It has Issues, Workflows, Iterations, and Roadmap; on Issues you can search and filter, open an issue's recorded history, and read the issue flow — a cumulative trend of issues captured versus retired. Nothing on the page writes; changes go through the CLI.
+A local page on `127.0.0.1` that brings open issues, repository milestones, issue flow, and execution progress into one view for the repository you start it from. It has Issues, Workflows, Iterations, Milestones, and Overview; on Issues you can search and filter, open an issue's recorded history, and read the issue flow — a cumulative trend of issues captured versus retired. Reads are side-effect free; milestone changes use the page's one revision-guarded write route.
 
 ```text
 mstar-harness dashboard
 ```
 
-The command prints a one-line JSON result. Open `data.url` (`http://127.0.0.1:` plus the port it actually bound) and press Ctrl-C to stop. `--port` and `--project <projectId>` are optional; omit `--port` and the OS chooses. The page does not push live updates.
+The command prints a one-line JSON result. Open `data.url` (`http://127.0.0.1:` plus the port it actually bound) and press Ctrl-C to stop. `--port` and `--open` are optional; omit `--port` and the OS chooses. The page does not push live updates.
 
 Details: [`docs/runtime-reference.md`](docs/runtime-reference.md#cli-contract).
 

@@ -1,6 +1,7 @@
 /**
  * Host half of the panel-snapshot channel: the `mstar/panelSnapshot` endpoint
  * on the host's SHARED `/api` typert gateway.
+ * see docs/knowledge/architecture-patterns/dsh-panel-store-backed-snapshot.md
  *
  * WHY its own service: the panel's read is the store-backed one, while the
  * `mstar` engine-status gateway serves the last MODEL EMISSION (retired as a
@@ -12,7 +13,7 @@
  * VALIDATION CHAIN — mirrored from `engine-status-endpoint.ts` (the single
  * source of this order), answered entirely BEFORE any store read:
  *  1. argument shape (non-empty session id, an absolute traversal-free `cwd`,
- *     and, when present, single-safe workflow/iteration/project ids);
+ *     and, when present, single-safe workflow/iteration ids);
  *  2. the session is resolved SERVER-side — the live `ctx.sessions.get(id)`
  *     first, then the session controller's persisted `inspect(id)` fallback;
  *  3. the `{HARNESS_DIR}` comes from the SERVER-side session cwd (or the
@@ -23,11 +24,11 @@
  * store that refuses.
  *
  * TARGETS ARE NOT THE CLIENT'S JOB: the browser holds `{ sessionId, cwd }` and
- * nothing else, so an omitted `workflowId` / `iterationId` / `projectId` is
- * RESOLVED server-side inside `readPanelSnapshot` (the session's durable pick,
- * then the harness catalog). An asserted id is still shape-validated here and
- * still read against the server-resolved harness root — a client claim can
- * never redirect the read to another workspace.
+ * nothing else, so an omitted `workflowId` / `iterationId` is RESOLVED
+ * server-side inside `readPanelSnapshot` (the session's durable pick, then the
+ * harness catalog). An asserted id is still shape-validated here and still read
+ * against the server-resolved harness root — a client claim can never redirect
+ * the read to another workspace.
  *
  * A WORKSPACE WITH NO HARNESS ANSWERS `no-harness`: that is a state of the
  * workspace, not a failed read, so it travels as its own kind instead of an
@@ -260,8 +261,6 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
    *   durable pick when omitted (the browser never supplies one).
    * @param iterationId - an asserted iteration id; resolved from the harness
    *   catalog when omitted.
-   * @param projectId - an asserted project id; resolved from the harness catalog
-   *   (`_default`, else the single project) when omitted.
    * @returns the snapshot, the `no-harness` kind, or the explicit unavailable
    *   state with a reason (`aborted` when the carrier cancelled).
    */
@@ -270,10 +269,9 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
     cwd: string,
     workflowId?: string,
     iterationId?: string,
-    projectId?: string,
   ): Promise<PanelSnapshotRead> {
     try {
-      return await this.serve(sessionId, cwd, workflowId, iterationId, projectId)
+      return await this.serve(sessionId, cwd, workflowId, iterationId)
     } catch (error) {
       // Never a transport error: an unexpected fault is a degraded answer the
       // panel already knows how to render.
@@ -332,7 +330,6 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
   async milestoneAdd(
     sessionId: string,
     cwd: string,
-    projectId: string,
     input: { name: string; effortSessions: number | null; ordinal: number },
     mutation: { operationId: string; expectedStoreRevision: number },
   ): Promise<MilestoneWriteResult> {
@@ -347,7 +344,7 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
       }
       const receipt = await addMilestone(
         { harnessDir: target.harnessDir },
-        { projectId, name: input.name, effortSessions: input.effortSessions ?? null, ordinal: input.ordinal },
+        { name: input.name, effortSessions: input.effortSessions ?? null, ordinal: input.ordinal },
         mutation,
       )
       return { ok: true, receipt }
@@ -359,7 +356,6 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
   async milestoneUpdate(
     sessionId: string,
     cwd: string,
-    projectId: string,
     milestoneId: string,
     patch: MilestonePatch,
     mutation: { operationId: string; expectedStoreRevision: number },
@@ -373,7 +369,7 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
           message: "write refused: " + (target.kind === 'no-harness' ? 'no harness root resolves for this workspace' : target.reason),
         }
       }
-      const receipt = await updateMilestone({ harnessDir: target.harnessDir }, projectId, milestoneId, patch, mutation)
+      const receipt = await updateMilestone({ harnessDir: target.harnessDir }, milestoneId, patch, mutation)
       return { ok: true, receipt }
     } catch (error) {
       return refused(error)
@@ -393,7 +389,7 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
     sessionId: string,
     cwd: string,
     issueId: string,
-    input: { projectId: string; milestoneId: string | null; reason: string },
+    input: { milestoneId: string | null; reason: string },
     mutation: { operationId: string; actor: string; expectedRevision: number; expectedStoreRevision: number },
   ): Promise<MilestoneWriteResult> {
     try {
@@ -421,7 +417,6 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
   async milestoneRemove(
     sessionId: string,
     cwd: string,
-    projectId: string,
     milestoneId: string,
     mutation: { operationId: string; expectedStoreRevision: number },
   ): Promise<MilestoneWriteResult> {
@@ -434,7 +429,7 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
           message: "write refused: " + (target.kind === 'no-harness' ? 'no harness root resolves for this workspace' : target.reason),
         }
       }
-      const receipt = await removeMilestone({ harnessDir: target.harnessDir }, projectId, milestoneId, mutation)
+      const receipt = await removeMilestone({ harnessDir: target.harnessDir }, milestoneId, mutation)
       return { ok: true, receipt }
     } catch (error) {
       return refused(error)
@@ -509,7 +504,6 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
     cwd: unknown,
     workflowId: unknown,
     iterationId: unknown,
-    projectId: unknown,
   ): Promise<PanelSnapshotRead> {
     const signal = this.carrierSignal()
     // (1) Argument shape — before anything reads the store.
@@ -518,11 +512,7 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
     const claimed = nonEmptyString(cwd)
     if (claimed === undefined) return unavailable('invalid-cwd')
     if (isRefusedPath(claimed)) return unavailable('cwd-refused')
-    for (const refused of [
-      refusedId(workflowId, 'workflow'),
-      refusedId(iterationId, 'iteration'),
-      refusedId(projectId, 'project'),
-    ]) {
+    for (const refused of [refusedId(workflowId, 'workflow'), refusedId(iterationId, 'iteration')]) {
       if (refused !== undefined) return unavailable(refused)
     }
 
@@ -548,7 +538,6 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
     // the normalizer the validation used, so the two cannot drift apart.
     const assertedWorkflowId = nonEmptyString(workflowId)
     const assertedIterationId = nonEmptyString(iterationId)
-    const assertedProjectId = nonEmptyString(projectId)
 
     return readPanelSnapshot({
       harnessDir,
@@ -564,7 +553,6 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
       cwd: session.cwd,
       ...(assertedWorkflowId === undefined ? {} : { workflowId: assertedWorkflowId }),
       ...(assertedIterationId === undefined ? {} : { iterationId: assertedIterationId }),
-      ...(assertedProjectId === undefined ? {} : { projectId: assertedProjectId }),
       ...(this.readRetained === undefined ? {} : { retained: this.readRetained }),
     })
   }
@@ -611,7 +599,6 @@ export function mstarPanelSnapshotInvocation(): TypertContribution['invocations'
       { name: 'cwd', wire: 'cwd', source: 'json', codec: { mode: 'src-json' } },
       { name: 'workflowId', wire: 'workflowId', source: 'json', codec: { mode: 'src-json' } },
       { name: 'iterationId', wire: 'iterationId', source: 'json', codec: { mode: 'src-json' } },
-      { name: 'projectId', wire: 'projectId', source: 'json', codec: { mode: 'src-json' } },
     ],
     result: { mode: 'src-json' },
   }
@@ -657,7 +644,6 @@ export function mstarMilestoneAddInvocation(): TypertContribution['invocations']
     parameters: [
       { name: 'sessionId', wire: 'sessionId', source: 'json', codec: { mode: 'src-json' } },
       { name: 'cwd', wire: 'cwd', source: 'json', codec: { mode: 'src-json' } },
-      { name: 'projectId', wire: 'projectId', source: 'json', codec: { mode: 'src-json' } },
       { name: 'input', wire: 'input', source: 'json', codec: { mode: 'src-json' } },
       { name: 'mutation', wire: 'mutation', source: 'json', codec: { mode: 'src-json' } },
     ],
@@ -675,7 +661,6 @@ export function mstarMilestoneUpdateInvocation(): TypertContribution['invocation
     parameters: [
       { name: 'sessionId', wire: 'sessionId', source: 'json', codec: { mode: 'src-json' } },
       { name: 'cwd', wire: 'cwd', source: 'json', codec: { mode: 'src-json' } },
-      { name: 'projectId', wire: 'projectId', source: 'json', codec: { mode: 'src-json' } },
       { name: 'milestoneId', wire: 'milestoneId', source: 'json', codec: { mode: 'src-json' } },
       { name: 'patch', wire: 'patch', source: 'json', codec: { mode: 'src-json' } },
       { name: 'mutation', wire: 'mutation', source: 'json', codec: { mode: 'src-json' } },
@@ -713,7 +698,6 @@ export function mstarMilestoneRemoveInvocation(): TypertContribution['invocation
     parameters: [
       { name: 'sessionId', wire: 'sessionId', source: 'json', codec: { mode: 'src-json' } },
       { name: 'cwd', wire: 'cwd', source: 'json', codec: { mode: 'src-json' } },
-      { name: 'projectId', wire: 'projectId', source: 'json', codec: { mode: 'src-json' } },
       { name: 'milestoneId', wire: 'milestoneId', source: 'json', codec: { mode: 'src-json' } },
       { name: 'mutation', wire: 'mutation', source: 'json', codec: { mode: 'src-json' } },
     ],

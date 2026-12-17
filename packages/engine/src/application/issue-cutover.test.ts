@@ -7,7 +7,7 @@ import { basename, dirname, join, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { withProtectedWrite } from "../kernel/coordination-primitives.js";
 import { captureIssue, getIssue, listIssues, linkIssue, linkIssueScoped, type CaptureInput } from "./issue-use-cases.js";
-import { assertPlanFindingsCurrent, findingsCleanupGate, observePlanFindings } from "../domains/collaboration/project.js";
+import { assertPlanFindingsCurrent, findingsCleanupGate, observePlanFindings } from "../domains/collaboration/collaboration-findings.js";
 import { createFsStore, resolveArtifactPath, type ArtifactStore } from "../domains/workflow/store.js";
 import { type StoreContext } from "../kernel/store-db.js";
 import { resolveCollaborationLocation } from "../kernel/collaboration-identity.js";
@@ -100,7 +100,6 @@ async function activeLane(context: StoreContext): Promise<void> {
  */
 function finding(occurrenceKey: string, overrides: Partial<CaptureInput> = {}): CaptureInput {
   return {
-    projectId: "proj-a",
     title: `Finding ${occurrenceKey}`,
     kind: "review-obligation",
     severity: "medium",
@@ -191,12 +190,12 @@ describe("retired register persist \u2014 the raw store cannot recreate a projec
     );
   });
 
-  test("issue authority: the same file name outside the resolved project dir stays an ordinary json target", async () => {
+  test("issue authority: the same file name outside the harness root stays an ordinary json target", async () => {
     const { store } = workspaceWithRegister("retired-alias-control");
-    const loosePath = join(store.root, "loose", "residuals.json");
-    // The guard keys on the resolved PROJECT dir, not on the file name: an
-    // unrelated document with the same name stays readable and writable, so the
-    // refusal is a boundary, not a blanket basename ban.
+    const loosePath = join(dirname(store.root), "loose", "residuals.json");
+    // The guard keys on the harness root, not on the file name: an unrelated
+    // document with the same name outside it stays readable and writable, so
+    // the refusal is a boundary, not a blanket basename ban. see packages/engine/src/domains/workflow/store.ts
     await store.put({ kind: "json", key: loosePath, payload: { note: "ordinary" } });
     expect(existsSync(loosePath)).toBe(true);
     // Assign first, then assert: a nested `expect(await store.get(...))` lets
@@ -226,8 +225,8 @@ async function insertForeignIssue(context: StoreContext, issueId: string, planId
   await withCollaborationWrite(context, (handle) => {
     handle.db
       .prepare(
-        "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, provider, external_id, identity_key, issue_ref) " +
-          "values (?, 'proj-a', 'mirrored row', 'bug', 'critical', 'open', 'imported', 'unchanged', ?, ?, 'linear', ?, ?, ?)",
+        "insert into issues(id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, provider, external_id, identity_key, issue_ref) " +
+          "values (?, 'mirrored row', 'bug', 'critical', 'open', 'imported', 'unchanged', ?, ?, 'linear', ?, ?, ?)",
       )
       .run(issueId, "2026-11-21T00:00:00.000Z", "2026-11-21T00:00:00.000Z", `EXT-${issueId}`, `mirror:${issueId}`, `mstar:issue:${crypto.randomUUID()}`);
     handle.db
@@ -447,7 +446,7 @@ describe("collaboration gate evidence", () => {
     await activeLane(context);
     const observed = await observePlanFindings(context, "plan-a");
 
-    await expect(assertPlanFindingsCurrent(context, { ...observed, scope: { kind: "project", key: "plan-a" } }))
+    await expect(assertPlanFindingsCurrent(context, { ...observed, scope: { kind: "milestone", key: "plan-a" } }))
       .rejects.toMatchObject({ code: "collaboration.observation-incomplete" });
 
     const issue = await captureIssue(context, finding("gate-evidence-drift"), {

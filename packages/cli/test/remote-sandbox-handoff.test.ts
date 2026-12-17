@@ -142,7 +142,6 @@ function handoffFromA(fixture: RemoteCollaborationFixture): HandoffSource {
 
   const adopted = a.runJson([
     ...REMOTE, "adopt-issue", "--harness", a.harness,
-    "--project", REMOTE_PROJECT.localProjectId,
     "--issue", FIXTURE_ISSUE_ID,
     "--operation", OPERATION,
     "--input", a.writeJson("adopt", adoptionDocument(OPERATION)),
@@ -216,7 +215,6 @@ function reconstruct(source: HandoffSource): Readonly<{ b: RemoteSandbox; shown:
     store.close();
   }
   expect(b.observe(source.fixture.observe(REMOTE_PROJECT, 0)).data).toMatchObject({
-    projectId: REMOTE_PROJECT.localProjectId,
     revision: 1,
     completeness: "complete",
   });
@@ -322,7 +320,6 @@ describe("remote handoff", () => {
     expect(shown.data).toMatchObject({
       id: source.record.issueRef,
       issueRef: source.record.issueRef,
-      projectId: REMOTE_PROJECT.localProjectId,
       title: OBSERVED_NATIVE_TITLE,
       kind: fields.kind,
       severity: fields.severity,

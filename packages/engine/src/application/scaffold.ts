@@ -1,8 +1,5 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { projectExists, registerProject } from "../domains/collaboration/project.js";
-import { CollaborationIdentityError } from "../kernel/collaboration-identity.js";
-import { _DEFAULT_PROJECT, type StoreContext } from "../kernel/contracts.js";
 import { checkoutRootOrFailure, mainWorktreeRoot } from "../kernel/git-probe.js";
 import { findMstarc, MSTARC_FILE } from "../kernel/mstarc.js";
 import {
@@ -14,11 +11,11 @@ import {
 const SCAFFOLD_DIRS = ["plans", "iterations", "sdd", "reviews"] as const;
 
 /**
- * Initialize harness directories, the tracked result corpora and the
- * `_default` project without creating an execution-status file.
+ * Initialize harness directories, the tracked result corpora and the local
+ * notes directory without creating an execution-status file.
  */
 export async function scaffoldHarness(root: string, options: ScaffoldOptions = {}): Promise<string> {
-  const { harnessDir, projectDir } = resolveScaffoldDirs(root, options);
+  const { harnessDir, notesDir } = resolveScaffoldDirs(root, options);
   const harness = resolve(harnessDir);
   const checkout = checkoutRootOrFailure(resolve(root));
   if (checkout.failed) {
@@ -30,12 +27,10 @@ export async function scaffoldHarness(root: string, options: ScaffoldOptions = {
   const adrDir = mstarcDirOverride(harness, "adrDir") ?? join(repoRoot, ".agents", "adr");
   writeBootstrapMstarc(repoRoot, { knowledge: knowledgeDir, specs: specsDir, adr: adrDir });
   for (const dir of SCAFFOLD_DIRS) mkdirSync(join(harness, dir), { recursive: true });
-  const defaultProjectDir = join(projectDir, _DEFAULT_PROJECT);
-  mkdirSync(defaultProjectDir, { recursive: true });
+  mkdirSync(notesDir, { recursive: true });
   for (const dir of [knowledgeDir, specsDir, adrDir]) mkdirSync(dir, { recursive: true });
   seedAdrTree(adrDir);
   seedCorpusDiscoverySkill(repoRoot);
-  await registerScaffoldProject(harness);
   return harnessDir;
 }
 
@@ -197,37 +192,3 @@ Date: <yyyy-mm-dd>
 
 <What this commits the project to, what it costs, and how each risk is mitigated.>
 `;
-
-async function registerScaffoldProject(harnessDir: string): Promise<void> {
-  const context: StoreContext = { harnessDir };
-  try {
-    if (await projectExists(context, _DEFAULT_PROJECT)) return;
-    await registerProject(
-      context,
-      {
-        projectId: _DEFAULT_PROJECT,
-        title: "Default Project",
-        description: "Fallback project for project-less harness flows.",
-        relativePath: _DEFAULT_PROJECT,
-      },
-      { operationId: `scaffold:project:${_DEFAULT_PROJECT}` },
-    );
-  } catch (error) {
-    if (projectRegistrationUnavailable(error)) return;
-    throw error;
-  }
-}
-
-function projectRegistrationUnavailable(error: unknown): boolean {
-  if (error instanceof CollaborationIdentityError && error.code === "collaboration.repo-identity-unresolved") return true;
-  if (error === null || typeof error !== "object" || !("code" in error)) return false;
-  const code = error.code;
-  return (
-    typeof code === "string" &&
-    (code === "collaboration.not-initialized" ||
-      code === "collaboration.not-active" ||
-      code === "store.not-initialized" ||
-      code === "store.not-active" ||
-      code === "collaboration.mode-unavailable")
-  );
-}

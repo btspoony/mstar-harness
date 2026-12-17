@@ -15,20 +15,16 @@ import { escapeTarget, parentAddress, parseRoute } from "./route";
 const mainSource = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "main.tsx"), "utf8");
 
 describe("F4: the breadcrumb and Escape are the same move", () => {
-  test("from a project page both leave the project the same way", () => {
+  test("a retired project route lands on Overview and has no step out", () => {
     const address = parseRoute("#project/engine?severity=high");
-    const escape = escapeTarget(address);
-    const breadcrumb = parentAddress(address);
-    expect(escape).not.toBeNull();
-    expect(escape).toEqual(breadcrumb);
-    expect(escape?.route).toEqual({ name: "projects" });
+    expect(address.route).toEqual({ name: "overview" });
+    expect(escapeTarget(address)).toBeNull();
+    expect(parentAddress(address)).toBeNull();
   });
 
-  test("the project detail's back handler uses that same function", () => {
-    // The behaviour test above passes even if the component keeps its own hardcoded
-    // target; this is the half that fails when it does.
-    expect(mainSource).not.toContain('navigate({ name: "projects" }, "", "push")');
-    expect(mainSource).toContain("const parent = parentAddress(props.address)");
+  test("the shell has no project detail back handler", () => {
+    expect(mainSource).not.toContain('navigate({ name: "projects" }');
+    expect(mainSource).not.toContain('name: "project"');
   });
 });
 

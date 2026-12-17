@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getCommandDefinitions } from "@mstar-harness/commands";
+import { MIGRATION_MANIFEST_VERSION, MIGRATION_VOCABULARY, type MigrationManifest } from "@mstar-harness/engine/application";
 import { remoteEventHead, type RemoteEvent } from "@mstar-harness/engine/collaboration";
 import {
   COLLABORATION_COLUMNS,
@@ -53,6 +54,8 @@ export const GROUP_IDS = [
   "store.collaboration.activate",
   "store.collaboration.restore",
   "store.collaboration.adopt",
+  "store.collaboration.bind",
+  "store.collaboration.show",
   "store.collaboration.migrate-export",
   "store.collaboration.withdraw",
   "store.collaboration.remote.status",
@@ -80,7 +83,6 @@ const NODE_FLOOR = (JSON.parse(
 const NODE_RUNTIME_VERSION = `${Number.parseInt(NODE_FLOOR.replace(/^>=\s*/, "").split(".")[0]!, 10) + 1}.0.0`;
 
 const REMOTE_IDS = {
-  projectId: "fixture-project",
   workspaceId: "11111111-1111-4111-8111-111111111111",
   teamId: "22222222-2222-4222-8222-222222222222",
   providerProjectId: "33333333-3333-4333-8333-333333333333",
@@ -90,7 +92,6 @@ const REMOTE_IDS = {
 } as const;
 
 const REMOTE_PROJECT = {
-  localProjectId: REMOTE_IDS.projectId,
   provider: "linear",
   workspaceId: REMOTE_IDS.workspaceId,
   teamId: REMOTE_IDS.teamId,
@@ -432,14 +433,52 @@ function makeLegacyMigrationFixture(prefix: string): MigrationFixture {
   };
 }
 
-function previewMigration(fixture: MigrationFixture): void {
-  const preview = fixture.run(["store", "migrate", "--harness", fixture.harness, "--out", fixture.manifestPath]);
-  const output = envelope(preview.stdout);
-  if (output.status !== "ok") throw new Error(`fixture migration preview refused: ${JSON.stringify(output)}`);
+function writeMigrationManifest(fixture: MigrationFixture): void {
+  const relativePath = "_default/residuals.json";
+  const register = JSON.parse(
+    readFileSync(path.join(fixture.harness, "projects", relativePath), "utf8"),
+  ) as { entries?: Record<string, Array<Record<string, unknown>>> };
+  const entry = register.entries?.["plan-legacy"]?.[0] ?? {};
+  const legacyJson = JSON.stringify(entry);
+  const manifest: MigrationManifest = {
+    version: MIGRATION_MANIFEST_VERSION,
+    controlRoot: fixture.harness,
+    sources: [{
+      project: "_default",
+      relativePath,
+      sha256: "synthetic-source-input",
+      bytes: Buffer.byteLength(legacyJson, "utf8"),
+      entryCount: 1,
+      openCount: 1,
+      closedCount: 0,
+    }],
+    sourceSetDigest: "synthetic-source-set-input",
+    mappings: [{
+      source: { registerPath: relativePath, project: "_default", bucket: "plan-legacy", entryId: "R1" },
+      classification: "issue",
+      rationale: null,
+      disposition: "open",
+      severity: "high",
+      kind: MIGRATION_VOCABULARY.kind,
+      proposedIssueId: "I-000001",
+      legacy: {
+        lifecycle: null,
+        decision: typeof entry.decision === "string" ? entry.decision : null,
+        severity: typeof entry.severity === "string" ? entry.severity : null,
+        closedAt: null,
+      },
+      legacyJson,
+    }],
+    unresolved: [],
+    vocabulary: MIGRATION_VOCABULARY,
+    retirement: { registers: [{ project: "_default", relativePath, sha256: "synthetic-source-input" }] },
+    blocksApply: false,
+  };
+  writeJsonFile(fixture.manifestPath, manifest);
 }
 
 function applyMigration(fixture: MigrationFixture): void {
-  previewMigration(fixture);
+  writeMigrationManifest(fixture);
   const applied = fixture.run(["store", "migrate", "--apply", "--manifest", fixture.manifestPath, "--harness", fixture.harness]);
   const output = envelope(applied.stdout);
   if (output.status !== "ok") throw new Error(`fixture migration apply refused: ${JSON.stringify(output)}`);
@@ -465,15 +504,9 @@ function makeExportFixture(prefix: string): ExportFixture {
   const fixture = makeEmptyLocalFixture(prefix);
   const initialized = fixture.run(["store", "init", "--harness", fixture.harness]);
   if (envelope(initialized.stdout).status !== "ok") throw new Error(`fixture store init refused: ${initialized.stdout}`);
-  const registered = fixture.run([
-    "project", "register", "--project", REMOTE_IDS.projectId, "--title", "Fixture project",
-    "--operation", "op-register", "--harness", fixture.harness,
-  ]);
-  if (envelope(registered.stdout).status !== "ok") throw new Error(`fixture project register refused: ${registered.stdout}`);
   const added = fixture.run([
     "issue", "add",
     "--payload", JSON.stringify({
-      projectId: REMOTE_IDS.projectId,
       title: "Migrated issue",
       kind: "bug",
       severity: "high",
@@ -501,7 +534,6 @@ function exportManifest(fixture: ExportFixture): string {
   const exported = fixture.run([
     "store", "collaboration", "migrate-export",
     "--harness", fixture.harness,
-    "--project", REMOTE_IDS.projectId,
     "--migration-id", randomUUID(),
     "--out", fixture.outPath,
   ]);
@@ -526,8 +558,8 @@ function makeWithdrawFixture(prefix: string) {
   git(publisher, ["config", "user.name", "Selector Test"]);
   git(publisher, ["config", "user.email", "selector@example.test"]);
   writeJsonFile(path.join(publisher, "authority.json"), {
-    version: 1, repoKey, generation: 3, mode: "local", phase: "active",
-    projects: [], previous: null, cutover: null,
+    version: 2, repoKey, generation: 3, mode: "local", phase: "active",
+    binding: null, previous: null, cutover: null,
   });
   git(publisher, ["add", "authority.json"]);
   git(publisher, ["commit", "-q", "-m", "publish selector"]);
@@ -553,7 +585,7 @@ function makeWithdrawFixture(prefix: string) {
   };
 }
 
-function makeIssueSyncFixture(prefix: string): NavigationFixture {
+function makeIssueSyncFixture(prefix: string, options: { bound?: boolean } = {}): NavigationFixture {
   const fixture = makeEmptyLocalFixture(prefix);
   const slug = safeSlug(prefix);
   git(fixture.root, ["config", "user.name", "Ada Lovelace"]);
@@ -565,16 +597,13 @@ function makeIssueSyncFixture(prefix: string): NavigationFixture {
   );
   const initialized = fixture.run(["store", "init", "--harness", fixture.harness]);
   if (envelope(initialized.stdout).status !== "ok") throw new Error(`fixture mirror init refused: ${initialized.stdout}`);
-  const registered = fixture.run([
-    "project", "register", "--project", "p-sync", "--title", "Sync project",
-    "--operation", "op-register", "--harness", fixture.harness,
-  ]);
-  if (envelope(registered.stdout).status !== "ok") throw new Error(`fixture project register refused: ${registered.stdout}`);
-  const bound = fixture.run([
-    "project", "bind", "--project", "p-sync", "--provider", "linear",
-    "--remote-project", "Remote", "--operation", "op-bind", "--harness", fixture.harness,
-  ]);
-  if (envelope(bound.stdout).status !== "ok") throw new Error(`fixture project bind refused: ${bound.stdout}`);
+  if (options.bound !== false) {
+    const bound = fixture.run([
+      "store", "collaboration", "bind", "--provider", "linear",
+      "--remote-project", "Remote", "--operation", "op-bind", "--harness", fixture.harness,
+    ]);
+    if (envelope(bound.stdout).status !== "ok") throw new Error(`fixture repository bind refused: ${bound.stdout}`);
+  }
   writeFileSync(path.join(fixture.root, "empty.json"), "[]\n");
   return fixture;
 }
@@ -635,8 +664,8 @@ function makeRemoteFixture(prefix: string, options: { publish?: boolean } = {}):
   git(publisher, ["config", "user.name", "Selector"]);
   git(publisher, ["config", "user.email", "selector@example.test"]);
   writeJsonFile(path.join(publisher, "authority.json"), {
-    version: 1, repoKey, generation, mode: "remote", phase: "active",
-    projects: [REMOTE_PROJECT], previous: null, cutover: null,
+    version: 2, repoKey, generation, mode: "remote", phase: "active",
+    binding: REMOTE_PROJECT, previous: null, cutover: null,
   });
   git(publisher, ["add", "authority.json"]);
   git(publisher, ["commit", "-q", "-m", "selector"]);
@@ -651,7 +680,6 @@ function makeRemoteFixture(prefix: string, options: { publish?: boolean } = {}):
     projectId: REMOTE_IDS.providerProjectId,
   };
   const check = {
-    projectId: REMOTE_IDS.projectId,
     scope,
     journalIssueId: REMOTE_IDS.journalIssueId,
     checkedAt: new Date(Date.now() - 1_000).toISOString(),
@@ -670,11 +698,9 @@ function makeRemoteFixture(prefix: string, options: { publish?: boolean } = {}):
     asOf: new Date(Date.now() - 5_000).toISOString(),
     coverage: { kind: "complete" },
     project: {
-      projectId: REMOTE_IDS.projectId,
       head: ["1".repeat(64)],
       binding: scope,
       milestones: [],
-      identity: { title: "Fixture project", description: null, lifecycle: "active" },
     },
     issues: [{
       identity: { ...scope, issueId: REMOTE_IDS.providerIssueId },
@@ -711,8 +737,10 @@ function makeRemoteFixture(prefix: string, options: { publish?: boolean } = {}):
         if (kind === "bind") return { version: 1, selectorCommit: commit, generation, checks: [freshCheck] };
         if (kind === "observe") {
           const live = envelope(fixture.remote(["status", "--harness", harness]).stdout);
-          const projects = live.data?.projects as Array<{ projectId?: string; revision?: number }> | undefined;
-          const revision = projects?.find((entry) => entry.projectId === REMOTE_IDS.projectId)?.revision;
+          const project = live.data?.project;
+          const revision = typeof project === "object" && project !== null && "revision" in project
+            ? project.revision
+            : undefined;
           return {
             version: 1,
             selectorCommit: commit,
@@ -733,7 +761,6 @@ function makeRemoteFixture(prefix: string, options: { publish?: boolean } = {}):
         "<input>": writeJson(`recovery-${kind}`, document),
         "<harness>": harness,
         "<store-id>": typeof binding.storeId === "string" ? binding.storeId : "",
-        "<project-id>": REMOTE_IDS.projectId,
         "<provider-issue-id>": REMOTE_IDS.providerIssueId,
         "<operation-id>": context.operation ?? randomUUID(),
       };
@@ -778,7 +805,6 @@ function adoptEnqueue(fixture: RemoteFixture, operation: string): Envelope {
   const input = fixture.writeJson("adopt", ADOPTION_DOCUMENT(new Date(Date.now() - 10_000).toISOString()));
   return envelope(fixture.remote([
     "adopt-issue",
-    "--project", REMOTE_IDS.projectId,
     "--issue", REMOTE_IDS.providerIssueId,
     "--operation", operation,
     "--input", input,
@@ -804,7 +830,6 @@ function receiptDocument(
     version: 1,
     selectorCommit: permit.binding.selectorCommit,
     generation: permit.binding.generation,
-    projectId: permit.binding.projectKey,
     operationId: permit.operationId,
     attemptId: permit.attemptId,
     requestHash: permit.requestHash,
@@ -831,7 +856,7 @@ const PROOFS: readonly CommandProof[] = [
       const fixture = makeIssueSyncFixture("nav-issue-pending-ok-");
       try {
         proveOutcome(fixture, "issue-sync.pending", [
-          "issue-sync", "pending", "--project", "p-sync", "--harness", fixture.harness,
+          "issue-sync", "pending", "--harness", fixture.harness,
         ], "ok", {
           evidence: (out) => {
             expect(typeof out.data.runId).toBe("string");
@@ -843,10 +868,10 @@ const PROOFS: readonly CommandProof[] = [
       }
     },
     refused: () => {
-      const fixture = makeIssueSyncFixture("nav-issue-pending-ref-");
+      const fixture = makeIssueSyncFixture("nav-issue-pending-ref-", { bound: false });
       try {
         proveOutcome(fixture, "issue-sync.pending", [
-          "issue-sync", "pending", "--project", "missing-project", "--harness", fixture.harness,
+          "issue-sync", "pending", "--harness", fixture.harness,
         ], "refused", { code: "linear.binding-absent" });
       } finally {
         fixture.cleanup();
@@ -859,11 +884,11 @@ const PROOFS: readonly CommandProof[] = [
       const fixture = makeIssueSyncFixture("nav-issue-apply-ok-");
       try {
         const planned = proveOutcome(fixture, "issue-sync.pending", [
-          "issue-sync", "pending", "--project", "p-sync", "--harness", fixture.harness,
+          "issue-sync", "pending", "--harness", fixture.harness,
         ], "ok");
         const runId = String(planned.data.runId);
         proveOutcome(fixture, "issue-sync.apply", [
-          "issue-sync", "apply", "--project", "p-sync",
+          "issue-sync", "apply",
           "--results", path.join(fixture.root, "empty.json"),
           "--run", runId, "--harness", fixture.harness,
         ], "ok", { evidence: (out) => expect(out.data.counts).toBeDefined() });
@@ -872,10 +897,10 @@ const PROOFS: readonly CommandProof[] = [
       }
     },
     refused: () => {
-      const fixture = makeIssueSyncFixture("nav-issue-apply-ref-");
+      const fixture = makeIssueSyncFixture("nav-issue-apply-ref-", { bound: false });
       try {
         proveOutcome(fixture, "issue-sync.apply", [
-          "issue-sync", "apply", "--project", "missing-project",
+          "issue-sync", "apply",
           "--results", path.join(fixture.root, "empty.json"), "--harness", fixture.harness,
         ], "refused", { code: "linear.binding-absent" });
       } finally {
@@ -889,7 +914,7 @@ const PROOFS: readonly CommandProof[] = [
       const fixture = makeIssueSyncFixture("nav-issue-ingest-ok-");
       try {
         proveOutcome(fixture, "issue-sync.ingest", [
-          "issue-sync", "ingest", "--project", "p-sync",
+          "issue-sync", "ingest",
           "--records", path.join(fixture.root, "empty.json"), "--harness", fixture.harness,
         ], "ok", { evidence: (out) => expect(out.data.counts).toBeDefined() });
       } finally {
@@ -897,10 +922,10 @@ const PROOFS: readonly CommandProof[] = [
       }
     },
     refused: () => {
-      const fixture = makeIssueSyncFixture("nav-issue-ingest-ref-");
+      const fixture = makeIssueSyncFixture("nav-issue-ingest-ref-", { bound: false });
       try {
         proveOutcome(fixture, "issue-sync.ingest", [
-          "issue-sync", "ingest", "--project", "missing-project",
+          "issue-sync", "ingest",
           "--records", path.join(fixture.root, "empty.json"), "--harness", fixture.harness,
         ], "refused", { code: "linear.binding-absent" });
       } finally {
@@ -958,11 +983,12 @@ const PROOFS: readonly CommandProof[] = [
   {
     id: "store.migrate",
     ok: () => {
-      const fixture = makeLocalFixture("nav-store-migrate-ok-");
+      const fixture = makeLegacyMigrationFixture("nav-store-migrate-ok-");
       try {
-        proveOutcome(fixture, "store.migrate", ["store", "migrate", "--harness", fixture.harness], "ok", {
-          evidence: (out) => expect(out.data.blocksApply).toBe(false),
-        });
+        writeMigrationManifest(fixture);
+        proveOutcome(fixture, "store.migrate", [
+          "store", "migrate", "--apply", "--manifest", fixture.manifestPath, "--harness", fixture.harness,
+        ], "ok", { evidence: (out) => expect(out.data.phase).toBe("applied") });
       } finally {
         fixture.cleanup();
       }
@@ -970,12 +996,9 @@ const PROOFS: readonly CommandProof[] = [
     refused: () => {
       const fixture = makeLocalFixture("nav-store-migrate-ref-");
       try {
-        const manifest = path.join(fixture.root, "migration.json");
-        const preview = fixture.run(["store", "migrate", "--harness", fixture.harness, "--out", manifest]);
-        expect(envelope(preview.stdout).status).toBe("ok");
-        proveOutcome(fixture, "store.migrate", [
-          "store", "migrate", "--apply", "--manifest", manifest, "--harness", fixture.harness,
-        ], "refused", { code: "store.migration-active-store" });
+        proveOutcome(fixture, "store.migrate", ["store", "migrate", "--harness", fixture.harness], "refused", {
+          code: "store.migration-retired",
+        });
       } finally {
         fixture.cleanup();
       }
@@ -1028,7 +1051,7 @@ const PROOFS: readonly CommandProof[] = [
     refused: () => {
       const fixture = makeLegacyMigrationFixture("nav-store-activate-ref-");
       try {
-        previewMigration(fixture);
+        writeMigrationManifest(fixture);
         writeJsonFile(fixture.attestationPath, activationAttestation());
         proveOutcome(fixture, "store.activate", [
           "store", "activate",
@@ -1064,7 +1087,7 @@ const PROOFS: readonly CommandProof[] = [
     refused: () => {
       const fixture = makeLegacyMigrationFixture("nav-store-retire-ref-");
       try {
-        previewMigration(fixture);
+        writeMigrationManifest(fixture);
         proveOutcome(fixture, "store.retire", [
           "store", "retire", "--manifest", fixture.manifestPath, "--out", path.join(fixture.root, "retire.json"),
           "--harness", fixture.harness,
@@ -1311,6 +1334,60 @@ const PROOFS: readonly CommandProof[] = [
     },
   },
   {
+    id: "store.collaboration.bind",
+    ok: () => {
+      const fixture = makeIssueSyncFixture("nav-collab-bind-ok-", { bound: false });
+      try {
+        proveOutcome(fixture, "store.collaboration.bind", [
+          "store", "collaboration", "bind",
+          "--provider", "linear",
+          "--remote-project", "Remote",
+          "--operation", "op-bind-ok",
+          "--harness", fixture.harness,
+        ], "ok", { evidence: (out) => expect(out.data).toMatchObject({ provider: "linear", changed: true }) });
+      } finally {
+        fixture.cleanup();
+      }
+    },
+    refused: () => {
+      const fixture = makeLocalFixture("nav-collab-bind-ref-");
+      try {
+        proveOutcome(fixture, "store.collaboration.bind", [
+          "store", "collaboration", "bind",
+          "--provider", "linear",
+          "--remote-project", "Remote",
+          "--operation", "op-bind-ref",
+          "--harness", fixture.harness,
+        ], "refused", { code: "linear.provider-disabled" });
+      } finally {
+        fixture.cleanup();
+      }
+    },
+  },
+  {
+    id: "store.collaboration.show",
+    ok: () => {
+      const fixture = makeLocalFixture("nav-collab-show-ok-");
+      try {
+        proveOutcome(fixture, "store.collaboration.show", [
+          "store", "collaboration", "show", "--harness", fixture.harness,
+        ], "ok", { evidence: (out) => expect(out.data.mode).toBe("local") });
+      } finally {
+        fixture.cleanup();
+      }
+    },
+    refused: () => {
+      const fixture = makeRemoteFixture("nav-collab-show-ref-", { publish: false });
+      try {
+        proveOutcome(fixture, "store.collaboration.show", [
+          "store", "collaboration", "show", "--harness", fixture.harness,
+        ], "refused", { slots: (argv) => fixture.recoveryFacts(recoveryDocumentKind(argv)) });
+      } finally {
+        fixture.cleanup();
+      }
+    },
+  },
+  {
     id: "store.collaboration.migrate-export",
     ok: () => {
       const fixture = makeExportFixture("nav-migrate-export-ok-");
@@ -1318,7 +1395,6 @@ const PROOFS: readonly CommandProof[] = [
         proveOutcome(fixture, "store.collaboration.migrate-export", [
           "store", "collaboration", "migrate-export",
           "--harness", fixture.harness,
-          "--project", REMOTE_IDS.projectId,
           "--migration-id", randomUUID(),
           "--out", fixture.outPath,
         ], "ok", {
@@ -1332,15 +1408,15 @@ const PROOFS: readonly CommandProof[] = [
       }
     },
     refused: () => {
-      const fixture = makeLocalFixture("nav-migrate-export-ref-");
+      const fixture = makeExportFixture("nav-migrate-export-ref-");
       try {
+        writeFileSync(fixture.outPath, "already present\n");
         proveOutcome(fixture, "store.collaboration.migrate-export", [
           "store", "collaboration", "migrate-export",
           "--harness", fixture.harness,
-          "--project", "missing-project",
           "--migration-id", randomUUID(),
-          "--out", path.join(fixture.root, "missing-export.json"),
-        ], "refused", { code: "project.not-found" });
+          "--out", fixture.outPath,
+        ], "refused", { code: "migration.output-exists" });
       } finally {
         fixture.cleanup();
       }
@@ -1456,11 +1532,9 @@ const PROOFS: readonly CommandProof[] = [
             asOf: new Date(Date.now() - 5_000).toISOString(),
             coverage: { kind: "complete" },
             project: {
-              projectId: REMOTE_IDS.projectId,
               head: ["1".repeat(64)],
               binding: fixture.scope,
               milestones: [],
-              identity: { title: "Fixture project", description: null, lifecycle: "active" },
             },
             issues: [],
           },
@@ -1502,7 +1576,6 @@ const PROOFS: readonly CommandProof[] = [
         proveOutcome(fixture, "store.collaboration.remote.adopt-issue", [
           "store", "collaboration", "remote", "adopt-issue",
           "--harness", fixture.harness,
-          "--project", REMOTE_IDS.projectId,
           "--issue", REMOTE_IDS.providerIssueId,
           "--operation", operation,
           "--input", input,
@@ -1518,7 +1591,6 @@ const PROOFS: readonly CommandProof[] = [
         proveOutcome(fixture, "store.collaboration.remote.adopt-issue", [
           "store", "collaboration", "remote", "adopt-issue",
           "--harness", fixture.harness,
-          "--project", REMOTE_IDS.projectId,
           "--issue", "88888888-8888-4888-8888-888888888888",
           "--operation", randomUUID(),
           "--input", input,
@@ -1538,7 +1610,6 @@ const PROOFS: readonly CommandProof[] = [
         proveOutcome(remote, "store.collaboration.remote.migrate-admit", [
           "store", "collaboration", "remote", "migrate-admit",
           "--harness", remote.harness,
-          "--project", REMOTE_IDS.projectId,
           "--input", manifest,
           "--from", "0",
         ], "ok", { evidence: (out) => expect(out.data.kind).toBe("admitted") });
@@ -1553,18 +1624,16 @@ const PROOFS: readonly CommandProof[] = [
       try {
         const manifest = exportManifest(local);
         const document = JSON.parse(readFileSync(manifest, "utf8")) as Record<string, any>;
-        document.projectId = "other-project";
+        document.migrationId = "not-a-uuid";
         const changed = writeJsonFile(path.join(remote.root, "changed-manifest.json"), document);
         proveOutcome(remote, "store.collaboration.remote.migrate-admit", [
           "store", "collaboration", "remote", "migrate-admit",
           "--harness", remote.harness,
-          "--project", REMOTE_IDS.projectId,
           "--input", changed,
           "--from", "0",
         ], "refused", { code: "remote.input-invalid", slots: (argv) => ({
           ...remote.recoveryFacts(recoveryDocumentKind(argv)),
           "<input>": manifest,
-          "<project-id>": REMOTE_IDS.projectId,
         }) });
       } finally {
         remote.cleanup();
@@ -1582,7 +1651,6 @@ const PROOFS: readonly CommandProof[] = [
         const admitted = proveOutcome(remote, "store.collaboration.remote.migrate-admit", [
           "store", "collaboration", "remote", "migrate-admit",
           "--harness", remote.harness,
-          "--project", REMOTE_IDS.projectId,
           "--input", manifest,
           "--from", "0",
         ], "ok");
@@ -1620,7 +1688,6 @@ const PROOFS: readonly CommandProof[] = [
         const admitted = proveOutcome(remote, "store.collaboration.remote.migrate-admit", [
           "store", "collaboration", "remote", "migrate-admit",
           "--harness", remote.harness,
-          "--project", REMOTE_IDS.projectId,
           "--input", manifest,
           "--from", "0",
         ], "ok");
@@ -1640,7 +1707,6 @@ const PROOFS: readonly CommandProof[] = [
           version: 1,
           selectorCommit: binding.selectorCommit,
           generation: binding.generation,
-          projectId: binding.projectKey,
           operationId: permit.operationId,
           attemptId: permit.attemptId,
           requestHash: permit.requestHash,
@@ -1682,7 +1748,6 @@ const PROOFS: readonly CommandProof[] = [
         const admitted = proveOutcome(remote, "store.collaboration.remote.migrate-admit", [
           "store", "collaboration", "remote", "migrate-admit",
           "--harness", remote.harness,
-          "--project", REMOTE_IDS.projectId,
           "--input", manifest,
           "--from", "0",
         ], "ok");
@@ -1704,7 +1769,6 @@ const PROOFS: readonly CommandProof[] = [
             version: 1,
             selectorCommit: binding.selectorCommit,
             generation: binding.generation,
-            projectId: binding.projectKey,
             operationId: permit.operationId,
             attemptId: permit.attemptId,
             requestHash: "0".repeat(64),
@@ -1734,7 +1798,6 @@ const PROOFS: readonly CommandProof[] = [
         proveOutcome(fixture, "store.collaboration.remote.outbox-pending", [
           "store", "collaboration", "remote", "outbox-pending",
           "--harness", fixture.harness,
-          "--project", REMOTE_IDS.projectId,
         ], "ok", {
           evidence: (out) => {
             const intents = out.data.intents as Array<{ operationId: string }>;
@@ -1746,12 +1809,11 @@ const PROOFS: readonly CommandProof[] = [
       }
     },
     refused: () => {
-      const fixture = boundObservedRemote("nav-outbox-pending-ref-");
+      const fixture = makeRemoteFixture("nav-outbox-pending-ref-", { publish: false });
       try {
         proveOutcome(fixture, "store.collaboration.remote.outbox-pending", [
           "store", "collaboration", "remote", "outbox-pending",
           "--harness", fixture.harness,
-          "--project", "other-project",
         ], "refused", { slots: (argv) => fixture.recoveryFacts(recoveryDocumentKind(argv)) });
       } finally {
         fixture.cleanup();
@@ -1886,7 +1948,6 @@ const PROOFS: readonly CommandProof[] = [
           version: 1,
           selectorCommit: waiting.binding.selectorCommit,
           generation: waiting.generation,
-          projectId: waiting.projectId,
           operationId: waitingOp,
           attemptId: randomUUID(),
           requestHash: waiting.requestHash,
@@ -1928,8 +1989,8 @@ const PROOFS: readonly CommandProof[] = [
           "outbox-receipt", "--harness", fixture.harness, "--input", conflictInput,
         ]);
         expect(envelope(conflictedReceipt.stdout).data).toMatchObject({ state: "conflict" });
-        if (frozen.change.kind === "project-replace") {
-          throw new Error("fixture: an issue adoption does not freeze a project replacement");
+        if (frozen.change.kind === "repository-replace") {
+          throw new Error("fixture: an issue adoption does not freeze a repository replacement");
         }
         const resolutionOp = randomUUID();
         const resolutionInput = fixture.writeJson("resolution", {

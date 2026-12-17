@@ -166,6 +166,12 @@ describe("registry-generated refusal recovery text", () => {
     expect(prepared.message.split("\n").filter((line) => line.startsWith("Recovery: "))).toHaveLength(1);
   });
 
+  test("the repository rebind refusal recovers through store collaboration show", () => {
+    const text = renderRecovery("linear.rebind-refused", { harness: "/repo/.mstar" });
+    expect(text).toContain("mstar store collaboration show --harness /repo/.mstar");
+    expect(text).not.toContain("mstar project");
+  });
+
   test("a refused envelope publishes the registry text, and keeps an uncovered code's own", () => {
     const details = { workflow_id: "wf-e", plan_id: "plan-e", status: "paused" };
     const generated = refusalEnvelope({

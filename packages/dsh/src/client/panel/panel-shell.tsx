@@ -36,7 +36,6 @@ import {
   type FocusOverviewInput,
   type IssueFlowSeries,
   createMilestoneDraftStore,
-  milestoneDraftTargetKey,
   type AssignableIssuesRead,
   type Locale,
   type MilestoneDraftStore,
@@ -61,8 +60,8 @@ import {
   type DetailView,
   IssuesDestination,
   IterationsDestination,
+  MilestonesDestination,
   OverviewDestination,
-  ProjectsDestination,
   RuntimeDestination,
   WorkflowsDestination,
 } from './destinations.tsx'
@@ -84,7 +83,7 @@ export type HostLocaleFace = {
 }
 
 /** The four product destinations, in navigation order; `focus` is this host's landing. */
-export const PANEL_DESTINATIONS = ['overview', 'issues', 'projects', 'runtime'] as const
+export const PANEL_DESTINATIONS = ['overview', 'issues', 'milestones', 'runtime'] as const
 
 /** The full nav: the session landing, then the four destinations. */
 export const SHELL_DESTINATIONS: readonly PanelDestination[] = ['focus', ...PANEL_DESTINATIONS]
@@ -118,13 +117,8 @@ function focusCopy(copy: Copy): FocusCopy {
     // The gate step names live in the iteration detail's block; the focus track prints the
     // same five words.
     gateStepLabels: copy.iterationDetail.gateStepLabels,
-    // The two project panels reuse the Overview screen's strings: one fact, one copy.
+    // The two repository panels reuse the Overview screen's strings: one fact, one copy. see packages/ui/src/locale/en.ts
     residualsHeading: copy.overview.residualsHeading,
-    // The Focus-only scope labels live beside those strings; the adapter must carry
-    // them or the typed copy contract is unsatisfied (a required mapping, not a
-    // product decision).
-    residualsScope: copy.overview.residualsScope,
-    milestoneProjectUnattributed: copy.overview.milestoneProjectUnattributed,
     milestonesHeading: copy.overview.milestonesHeading,
     milestoneProgress: copy.overview.milestoneProgress,
     milestoneOpenCount: copy.overview.milestoneOpenCount,
@@ -183,7 +177,7 @@ export function workflowMemberOf(state: MstarDashboardViewState): {
 }
 
 /**
- * Map one per-view read of `overview` onto the member Focus's three project
+ * Map one per-view read of `overview` onto the member Focus's two repository
  * panels take (the dashboard alignment change, contract C3).
  *
  * The payload goes through the same downgrade the Overview destination applies
@@ -210,25 +204,6 @@ export function overviewMemberOf(state: MstarDashboardViewState): {
     case 'loading':
       return { member: { state: 'not-applicable', reason: 'no overview read yet' }, phase: 'loading' }
   }
-}
-
-/**
- * The project scope the Focus overview read must carry (Greptile 3): the engine's
- * `readOverview` answers `not-applicable` for milestones and latestIteration with
- * no `project` filter, so the panel resolves one from the catalog project list —
- * the same source the Projects destination renders. `_default` wins when it is
- * registered (it is the store's bucket for unattributed records), else the single
- * project, else the first row. `null` = no project to scope by, and the read stays
- * unscoped rather than inventing an id.
- */
-export function focusOverviewProject(data: unknown): string | null {
-  const items = (data as { items?: ReadonlyArray<{ project?: { id?: unknown } }> } | null | undefined)?.items
-  if (!Array.isArray(items) || items.length === 0) return null
-  const ids = items
-    .map((item) => item?.project?.id)
-    .filter((id): id is string => typeof id === 'string' && id !== '')
-  if (ids.includes('_default')) return '_default'
-  return ids[0] ?? null
 }
 
 /**
@@ -272,9 +247,9 @@ export function PanelShell(props: {
    * `undefined` means the envelope's own member is the only evidence.
    */
   delivery?: { iterationId: string; gateStep: IterationGateStep | null } | null
-  /** The shared `overview` read behind Focus's three project panels. */
+  /** The shared `overview` read behind Focus's two repository panels. see packages/ui/src/view-model/overview.ts */
   overview?: FocusOverviewInput
-  /** A pending overview read: the project panels render no arm for an unread fact. */
+  /** A pending overview read: the repository panels render no arm for an unread fact. see packages/ui/src/view-model/overview.ts */
   overviewPhase?: 'loading' | 'loaded'
   destination: PanelDestination
   browser?: RuntimeBrowser | null
@@ -300,16 +275,13 @@ export function PanelShell(props: {
   onBack?: () => void
   /** Open one record from its destination's list (the shell owns the open record). */
   onOpen?: (view: DetailView, id: string) => void
-  /** A project detail's scoped Issues read. */
-  projectIssues?: MstarDashboardViewState
-  projectsList?: MstarDashboardViewState
-  /** The milestone write channel, alive only while a project page is open. */
+  /** The milestone write channel, alive only while the Milestones destination is active. see packages/ui/src/view-model/milestones.ts */
   writes?: MilestoneWriteChannel
   assignableIssues?: AssignableIssuesRead
   onRetryAssignable?: () => void
   /**
-   * see packages/ui/src/screens/ProjectDetail.tsx - the seat-owned draft store. The forms live
-   * under the overview read, so a refresh unmounts them, and the drafts must outlive that subtree.
+   * see packages/ui/src/screens/Milestones.tsx - the seat-owned draft store. The forms live
+   * under the milestones read, so a refresh unmounts them, and the drafts must outlive that subtree.
    */
   drafts?: MilestoneDraftStore
 }): React.ReactElement {
@@ -364,12 +336,6 @@ export function PanelShell(props: {
               state={props.detail.state}
               locale={props.locale}
               onBack={props.onBack ?? (() => {})}
-              {...(props.projectIssues === undefined ? {} : { projectIssues: props.projectIssues })}
-              {...(props.projectsList === undefined ? {} : { projects: props.projectsList })}
-              {...(props.writes === undefined ? {} : { writes: props.writes })}
-              {...(props.assignableIssues === undefined ? {} : { assignableIssues: props.assignableIssues })}
-              {...(props.onRetryAssignable === undefined ? {} : { onRetryAssignable: props.onRetryAssignable })}
-              {...(props.drafts === undefined ? {} : { drafts: props.drafts })}
               {...(props.onOpen === undefined ? {} : { onOpenWorkflow: (id: string) => props.onOpen?.('workflow-detail', id) })}
             />
           )}
@@ -396,6 +362,10 @@ export function PanelShell(props: {
               runtimePageSize={props.runtimePageSize ?? RUNTIME_PAGE_SIZE}
               onRuntimeOffsetChange={props.onRuntimeOffsetChange}
               onOpen={props.onOpen}
+              {...(props.writes === undefined ? {} : { writes: props.writes })}
+              {...(props.assignableIssues === undefined ? {} : { assignableIssues: props.assignableIssues })}
+              {...(props.onRetryAssignable === undefined ? {} : { onRetryAssignable: props.onRetryAssignable })}
+              {...(props.drafts === undefined ? {} : { drafts: props.drafts })}
             />
           )}
         </div>
@@ -473,6 +443,10 @@ function DestinationBody(props: {
   onRuntimeOffsetChange?: (offset: number) => void
   /** Open one record from its destination's list (the shell owns the open record). */
   onOpen?: (view: DetailView, id: string) => void
+  writes?: MilestoneWriteChannel
+  assignableIssues?: AssignableIssuesRead
+  onRetryAssignable?: () => void
+  drafts?: MilestoneDraftStore
 }): React.ReactElement {
   const shared = { state: props.state, locale: props.locale }
   const open = props.onOpen
@@ -489,8 +463,16 @@ function DestinationBody(props: {
           trend={props.issueTrend ?? null}
         />
       )
-    case 'projects':
-      return <ProjectsDestination {...shared} {...(open === undefined ? {} : { onOpen: (id: string) => open('project-detail', id) })} />
+    case 'milestones':
+      return (
+        <MilestonesDestination
+          {...shared}
+          {...(props.writes === undefined ? {} : { writes: props.writes })}
+          {...(props.assignableIssues === undefined ? {} : { assignableIssues: props.assignableIssues })}
+          {...(props.onRetryAssignable === undefined ? {} : { onRetryAssignable: props.onRetryAssignable })}
+          {...(props.drafts === undefined ? {} : { drafts: props.drafts })}
+        />
+      )
     case 'runtime':
       return (
         <div data-ms-destination-body="runtime">
@@ -631,19 +613,12 @@ export function assignableWalkStep(
   return done ? { kind: 'complete', pages } : { kind: 'walking', pages }
 }
 
-/**
- * The read target for an open detail. The engine has NO `project-detail` view:
- * a project's page is composed from the views that exist. The project open reads
- * its `milestones` view scoped to the project — collaboration data only, so a
- * checkout with no execution store still renders the milestone body (the
- * `overview` it used before joins projected execution rows and needs one).
- * Every other detail is its own view.
- */
+/** The read target for an open detail: every detail view is its own view. */
 export function detailReadTarget(
   view: DetailView,
   id: string,
-): { view: string; params?: Record<string, string>; id?: string } {
-  return view === 'project-detail' ? { view: 'milestones', params: { project: id } } : { view, id }
+): { view: string; id: string } {
+  return { view, id }
 }
 
 /**
@@ -710,7 +685,7 @@ function sessionCwd(useSessions: UseSessions | undefined, sessionId: SessionId |
   return typeof cwd === 'string' && cwd !== '' ? cwd : null
 }
 
-/** see packages/dsh/src/client/panel/panel-shell.tsx - the milestone write channel the seat hands the project page (plan Task 4). The UI owns no optimistic state: a refused write only sets the refusal copy. An ACCEPTED write and a revision-conflict refusal re-issue the overview read (the store moved, so the open read is stale); an input refusal does not — nothing moved, and a refresh would destroy the form mid-edit for no fact. Either way the operator's draft survives in the seat-owned store. */
+/** see packages/dsh/src/client/panel/panel-shell.tsx - the milestone write channel the seat hands the milestones screen (plan Task 4). The UI owns no optimistic state: a refused write only sets the refusal copy. An ACCEPTED write and a revision-conflict refusal re-issue the overview read (the store moved, so the open read is stale); an input refusal does not — nothing moved, and a refresh would destroy the form mid-edit for no fact. Either way the operator's draft survives in the seat-owned store. */
 /**
  * The one refusal class a milestone write can carry that means the OBSERVED STORE MOVED:
  * the engine's own CAS verdict, gated on its code — never the message text. Only this class
@@ -781,17 +756,15 @@ export function createMilestoneWrites(seats: {
   client: MstarPanelSnapshotClient
   sessionId: string
   cwd: string
-  projectId: string
   expectedStoreRevision: number
   reload: () => void
   /** The channel's busy/refusal mirror — React state in the seat, recorded in a spec. */
   onState: (state: { busy: boolean; refusal: string | null; keepDraft?: boolean }) => void
   /** The id policy; the seat owns one instance for its lifetime. */
   ids: ReturnType<typeof writeOperationIds<{ expectedStoreRevision: number }>>
-  draftsProject?: string
   onAccepted?: (target: string) => void
 }): MilestoneWriteChannel {
-  const { client, sessionId, cwd, projectId, expectedStoreRevision: revision, reload, onState, ids, onAccepted, draftsProject } = seats
+  const { client, sessionId, cwd, expectedStoreRevision: revision, reload, onState, ids, onAccepted } = seats
   // The factory's own mirror of the busy/refusal state; the hook overrides both
   // members with its React state, but a direct caller (a spec) reads these.
   let busy = false
@@ -823,7 +796,7 @@ export function createMilestoneWrites(seats: {
       // conflict KEEPS the typed text even though its refusal message is present.
       keepDraft = !result.ok
       onState({ busy, refusal, keepDraft })
-      if (!ambiguous && result.ok && draftTarget !== undefined) onAccepted?.(milestoneDraftTargetKey(draftsProject, draftTarget))
+      if (!ambiguous && result.ok && draftTarget !== undefined) onAccepted?.(draftTarget)
       if (!ambiguous && result.ok) reload()
       if (!ambiguous && !result.ok && isRevisionConflictCode(result.code)) reload()
     })()
@@ -846,7 +819,6 @@ export function createMilestoneWrites(seats: {
           client.milestoneAdd({
             sessionId,
             cwd,
-            projectId,
             input: { name: input.name, effortSessions: input.effortSessions, ordinal: input.ordinal },
             mutation: { operationId, expectedStoreRevision },
           }),
@@ -864,7 +836,6 @@ export function createMilestoneWrites(seats: {
           client.milestoneUpdate({
             sessionId,
             cwd,
-            projectId,
             milestoneId,
             patch,
             mutation: { operationId, expectedStoreRevision },
@@ -880,7 +851,6 @@ export function createMilestoneWrites(seats: {
           client.milestoneRemove({
             sessionId,
             cwd,
-            projectId,
             milestoneId,
             mutation: { operationId, expectedStoreRevision },
           }),
@@ -895,7 +865,7 @@ export function createMilestoneWrites(seats: {
             sessionId,
             cwd,
             issueId,
-            input: { projectId, milestoneId, reason: 'assigned from the project page' },
+            input: { milestoneId, reason: 'assigned from the milestones page' },
             mutation: { operationId, actor: 'project-manager', expectedRevision: issueRevision, expectedStoreRevision },
           }),
       )
@@ -912,12 +882,11 @@ function useMilestoneWrites(seats: {
   client: MstarPanelSnapshotClient | undefined
   sessionId: string | null
   cwd: string | null
-  projectId: string | null
   expectedStoreRevision: number | null
   reload: () => void
   drafts?: MilestoneDraftStore
 }): MilestoneWriteChannel | undefined {
-  const { client, sessionId, cwd, projectId, expectedStoreRevision, reload, drafts } = seats
+  const { client, sessionId, cwd, expectedStoreRevision, reload, drafts } = seats
   const [state, setState] = React.useState<{ busy: boolean; refusal: string | null; keepDraft?: boolean }>({
     busy: false,
     refusal: null,
@@ -929,7 +898,6 @@ function useMilestoneWrites(seats: {
     client === undefined ||
     sessionId === null ||
     cwd === null ||
-    projectId === null ||
     !Number.isInteger(expectedStoreRevision)
   ) {
     return undefined
@@ -938,12 +906,10 @@ function useMilestoneWrites(seats: {
     client,
     sessionId,
     cwd,
-    projectId,
     expectedStoreRevision: expectedStoreRevision as number,
     reload,
     onState: setState,
     ids: ids.current,
-    ...(projectId === null ? {} : { draftsProject: projectId }),
     ...(drafts === undefined ? {} : { onAccepted: (target: string) => drafts.clear(target) }),
   })
   // The factory's own busy flag is per-call-site state; the mirror the screen
@@ -1007,7 +973,7 @@ export function PanelSeat(props: PanelSeatProps): React.ReactElement | null {
     params: { limit: '200' },
   })
   // see packages/cli/web/main.tsx - the ACTIVE destination's own read, one per
-  // shown view. Focus reads the shared `overview` view once: its project panels
+  // shown view. Focus reads the shared `overview` view once: its repository panels
   // are members of that one read, never three calls.
   const [issueQueryState, setIssueQueryState] = React.useState<IssueQuery>(() => parseIssueQuery(''))
   const [milestoneDrafts] = React.useState(() => createMilestoneDraftStore())
@@ -1017,9 +983,6 @@ export function PanelSeat(props: PanelSeatProps): React.ReactElement | null {
     () => Object.fromEntries(new URLSearchParams(serializeIssueQuery(issueQueryState)).entries()),
     [issueQueryState],
   )
-  // see packages/cli/web/main.tsx - the panel takes the effective query's
-  // project and no other filter key: the flow endpoint scopes by `project` alone.
-  const trendProject = issueQueryState.filters.project === '' ? null : issueQueryState.filters.project
   const [runtimePage, setRuntimePage] = React.useState<{ key: string; offset: number }>({ key: '', offset: 0 })
   const runtimePageKey = `${destination}\u0000${browser === null ? 'graph' : browser}`
   const runtimeOffset = runtimePage.key === runtimePageKey ? runtimePage.offset : 0
@@ -1043,51 +1006,28 @@ export function PanelSeat(props: PanelSeatProps): React.ReactElement | null {
     sessionId: wireSession,
     cwd,
     view: destination === 'issues' ? 'issue-flow' : null,
-    ...(trendProject === null ? {} : { params: { project: trendProject } }),
   })
-  // Focus's three project panels are members of ONE `overview` read, and that
-  // read answers `not-applicable` for milestones/iteration with no `project`
-  // filter — so the seat resolves the scope from the catalog project list first.
-  const focusProjectsView = useMstarDashboardView({
-    client: panelSnapshot,
-    sessionId: wireSession,
-    cwd,
-    view: snapshot !== null && destination === 'focus' ? 'projects' : null,
-  })
-  const focusProject =
-    focusProjectsView.state.kind === 'ok' ? focusOverviewProject(focusProjectsView.state.envelope.data) : null
+  // Focus's two repository panels are members of ONE repository-scoped see packages/ui/src/view-model/overview.ts
+  // `overview` read.
   const focusOverviewView = useMstarDashboardView({
     client: panelSnapshot,
     sessionId: wireSession,
     cwd,
     view: snapshot !== null && destination === 'focus' ? 'overview' : null,
-    ...(focusProject === null ? {} : { params: { project: focusProject } }),
   })
   const focusOverview = overviewMemberOf(focusOverviewView.state)
   // The open record (list → detail), and its own read.
   const [detail, setDetail] = React.useState<{ view: DetailView; id: string } | null>(null)
   React.useEffect(() => { setDetail(null) }, [destination])
-  // see packages/dsh/src/client/panel/panel-shell.tsx - // The engine has no `project-detail` view: a project's page is composed from
-  // the views that exist — its `overview` (project-scoped, the milestone body's
-  // source), plus the scoped `issues` / `iterations` reads below.
+  const detailTarget = detail === null ? null : detailReadTarget(detail.view, detail.id)
   const detailView = useMstarDashboardView({
     client: panelSnapshot,
     sessionId: wireSession,
     cwd,
-    view: detail === null ? null : detailReadTarget(detail.view, detail.id).view,
-    ...(detail === null ? {} : (() => {
-      const target = detailReadTarget(detail.view, detail.id)
-      return { ...(target.params === undefined ? {} : { params: target.params }), ...(target.id === undefined ? {} : { id: target.id }) }
-    })()),
+    view: detailTarget === null ? null : detailTarget.view,
+    ...(detailTarget === null ? {} : { id: detailTarget.id }),
   })
-  const projectIssuesView = useMstarDashboardView({
-    client: panelSnapshot,
-    sessionId: wireSession,
-    cwd,
-    view: detail !== null && detail.view === 'project-detail' ? 'issues' : null,
-    ...(detail !== null && detail.view === 'project-detail' ? { params: { project: detail.id, limit: '200' } } : {}),
-  })
-  // see packages/dsh/src/client/panel/panel-shell.tsx - // The assign picker's OWN read: the project's OPEN issues, one page at a time
+  // see packages/dsh/src/client/panel/panel-shell.tsx - // The assign picker's OWN read: the repository's OPEN issues, one page at a time
   // (`disposition=open`, offset-walked by re-keying the read between answers) so
   // the address-bar filters and the first page's 200 rows cannot hide an offer.
   const [walk, setWalk] = React.useState<AssignableWalk>(initialAssignableWalk)
@@ -1099,45 +1039,43 @@ export function PanelSeat(props: PanelSeatProps): React.ReactElement | null {
     cwd,
     // see docs/specs/architecture/overview.md - only a WALKING walk has a next page: a complete
     // walk's offset already equals the rows read, and a failed walk has its own retry control.
-    view: detail !== null && detail.view === 'project-detail' && walk.kind === 'walking' ? 'issues' : null,
-    ...(detail !== null && detail.view === 'project-detail'
-      ? { params: { project: detail.id, disposition: 'open', limit: '200', ...(assignableOffset === 0 ? {} : { offset: String(assignableOffset) }) } }
+    view: destination === 'milestones' && walk.kind === 'walking' ? 'issues' : null,
+    ...(destination === 'milestones'
+      ? { params: { disposition: 'open', limit: '200', ...(assignableOffset === 0 ? {} : { offset: String(assignableOffset) }) } }
       : {}),
   })
-  // see packages/dsh/src/client/panel/panel-shell.tsx - // A new project, an explicit retry, and the post-write reload all restart the
+  // see packages/dsh/src/client/panel/panel-shell.tsx - // A new destination, an explicit retry, and the post-write reload all restart the
   // WHOLE walk from page 0 (a re-read of only the current page would leave the
   // earlier pages of another observation behind).
   React.useEffect(() => {
     setWalk(initialAssignableWalk())
-  }, [detail, walkNonce])
+  }, [destination, walkNonce])
   React.useEffect(() => {
-    if (detail === null || detail.view !== 'project-detail') return
+    if (destination !== 'milestones') return
     // see packages/cli/web/issues-data.ts - `readAssignableIssues` refuses on a gap: the
     // picker offers collaboration rows, so an incomplete observation ends the walk as a
     // stated refusal rather than as an offer list.
     setWalk((current) => assignableWalkStep(current, refusalState(assignableView.state)))
-  }, [assignableView.state, detail])
+  }, [assignableView.state, destination])
   const restartAssignableWalk = () => {
     setWalkNonce((nonce) => nonce + 1)
     assignableView.reload()
-    projectIssuesView.reload()
   }
 
   // see packages/dsh/src/client/panel/panel-shell.tsx - // The milestone write channel (plan Task 4): one write at a time, driven by
-  // the overview read's own store revision (contract C2). Only alive while a
-  // project page is open.
+  // the milestones read's own store revision (contract C2). Only alive while
+  // the Milestones destination is shown.
   const expectedStoreRevision =
-    detailView.state.kind === 'ok' && Number.isInteger(detailView.state.envelope.storeRevision)
-      ? (detailView.state.envelope.storeRevision as number)
+    destination === 'milestones' && destinationRead.kind === 'ok' && Number.isInteger(destinationRead.envelope.storeRevision)
+      ? (destinationRead.envelope.storeRevision as number)
       : null
   const milestoneWrites = useMilestoneWrites({
     client: panelSnapshot,
     sessionId: wireSession,
     cwd,
-    projectId: detail !== null && detail.view === 'project-detail' ? detail.id : null,
     expectedStoreRevision,
     reload: () => {
-      detailView.reload()
+      destinationView.reload()
       // see packages/dsh/src/client/panel/panel-shell.tsx - // The accepted write (or conflict re-read) moved the store: the picker's
       // offer must be walked again from page 0, not resumed at the old offset.
       restartAssignableWalk()
@@ -1148,7 +1086,7 @@ export function PanelSeat(props: PanelSeatProps): React.ReactElement | null {
   // or a page not yet answered) says loading; a refusal at ANY page is `failed`
   // with the store's reason and the retry that restarts the walk.
   const assignableIssues: AssignableIssuesRead | undefined =
-    detail === null || detail.view !== 'project-detail'
+    destination !== 'milestones'
       ? undefined
       : walk.kind === 'failed'
         ? { kind: 'failed', reason: walk.reason }
@@ -1170,7 +1108,6 @@ export function PanelSeat(props: PanelSeatProps): React.ReactElement | null {
     iterationsView.reload()
     destinationView.reload()
     issueFlowView.reload()
-    focusProjectsView.reload()
     focusOverviewView.reload()
     // A new commit is a new key; the first mount is not a commit.
   }, [pickReloadKey])
@@ -1178,7 +1115,7 @@ export function PanelSeat(props: PanelSeatProps): React.ReactElement | null {
   // Every hook runs before the early returns (hooks rule).
   if (!visible) return null
   // see packages/cli/web/main.tsx - the digest gates Focus alone: it is the one
-  // destination whose subject IS the bound workflow. Overview, Issues, Projects
+  // destination whose subject IS the bound workflow. Overview, Issues, Milestones
   // and Runtime read the store directly, so a missing, failed or unbound digest
   // must not take them down with it.
   if (destination === 'focus') {
@@ -1250,11 +1187,9 @@ export function PanelSeat(props: PanelSeatProps): React.ReactElement | null {
       detail={detail === null ? null : { ...detail, state: detailView.state }}
       onOpen={(view, id) => setDetail({ view, id })}
       onBack={() => setDetail(null)}
-      projectIssues={projectIssuesView.state}
-      {...(destination === 'projects' ? { projectsList: destinationView.state } : {})}
       {...(milestoneWrites === undefined ? {} : { writes: milestoneWrites })}
       {...(assignableIssues === undefined ? {} : { assignableIssues })}
-      {...(detail !== null && detail.view === 'project-detail' ? { onRetryAssignable: restartAssignableWalk } : {})}
+      {...(destination === 'milestones' ? { onRetryAssignable: restartAssignableWalk } : {})}
       drafts={milestoneDrafts}
       destination={destination}
       locale={locale}

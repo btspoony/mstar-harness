@@ -4,17 +4,23 @@ import * as nodeOs from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { randomUUID } from "node:crypto";
 import { resolveCollaborationLocation } from "../../kernel/collaboration-identity.js";
-import { bindRemoteAuthority, ingestRemoteObservation } from "./collaboration-remote.js";
-import { completeSnapshot, createRemoteScope, positiveCheck, REMOTE_IDS, SECOND_IDS, submission } from "../../remote-scope.fixture.js";
-import { initializeCollaborationStore, openCollaborationStore, writeCollaborationBinding } from "../../kernel/collaboration-store.js";
-import { captureIssue, listIssues } from "../../application/issue-use-cases.js";
-import { addMilestone } from "../../application/issue-use-cases.js";
-import { bindProject, BindingError, projectExists, readProjectBinding, readProjectIdentity, registerProject, updateProject } from "./project.js";
-import { initializeStore, openStore, type StoreContext } from "../../kernel/store-db.js";
+import {
+  initializeCollaborationStore,
+  openCollaborationStore,
+  withCollaborationWrite,
+  writeCollaborationBinding,
+} from "../../kernel/collaboration-store.js";
+import { initializeStore, type StoreContext } from "../../kernel/store-db.js";
+import {
+  BindingError,
+  REPOSITORY_BINDING_ID,
+  bindRepositoryBinding,
+  readRepositoryBinding,
+} from "./repository-binding.js";
+import { assertPlanFindingsCurrent, findingsCleanupGate, observePlanFindings } from "./collaboration-findings.js";
 
-const ROOT = mkdtempSync(join(nodeOs.tmpdir(), "tmp-project-bindings-"));
+const ROOT = mkdtempSync(join(nodeOs.tmpdir(), "tmp-repository-binding-"));
 const HOME = join(ROOT, "home");
 mkdirSync(HOME);
 let homeSpy: { mockRestore(): void } | undefined;
@@ -28,7 +34,7 @@ afterAll(() => {
   rmSync(ROOT, { recursive: true, force: true });
 });
 
-const TARGET = { provider: "linear", workspace: "acme", team: "eng", remoteProject: "Team Roadmap" };
+const TARGET = { provider: "linear" as const, workspace: "acme", team: "eng", remoteProject: "Team Roadmap" };
 
 function checkout(name: string): { root: string; context: StoreContext } {
   const root = mkdtempSync(join(ROOT, name));
@@ -54,7 +60,9 @@ function activate(context: StoreContext): void {
   let storeId = "";
   let epoch = 0;
   try {
-    db.prepare("update collaboration_meta set authority_state = 'active', activated_at = ? where id = 1").run(new Date().toISOString());
+    db.prepare("update collaboration_meta set authority_state = 'active', activated_at = ? where id = 1").run(
+      new Date().toISOString(),
+    );
     const row = db.prepare("select store_id, authority_epoch from collaboration_meta where id = 1").get() as
       | { store_id?: unknown; authority_epoch?: unknown }
       | undefined;
@@ -66,14 +74,11 @@ function activate(context: StoreContext): void {
   writeCollaborationBinding(context, { repoKey: location.repoKey, mode: location.mode, storeId, epoch, binding: "active" });
 }
 
-async function workspace(name: string, projects: string[] = ["proj-a"]): Promise<StoreContext> {
+async function workspace(name: string, active = true): Promise<StoreContext> {
   const { context } = checkout(name);
   (await initializeStore(context)).close();
   await initializeCollaborationStore(resolveCollaborationLocation(context));
-  activate(context);
-  for (const id of projects) {
-    await registerProject(context, { projectId: id, title: `Project ${id}` }, { operationId: `register-${id}` });
-  }
+  if (active) activate(context);
   return context;
 }
 
@@ -90,218 +95,12 @@ async function collaborationRevision(context: StoreContext): Promise<number> {
   }
 }
 
-describe("bindProject / readProjectBinding", () => {
-  test("bind then read returns the recorded correspondence", async () => {
-    const context = await workspace("bound");
-    const receipt = await bindProject(context, "proj-a", TARGET, { operationId: nextOperation() });
-    expect(receipt).toMatchObject({ projectId: "proj-a", provider: "linear", remoteProject: "Team Roadmap", revision: 1, changed: true });
-
-    const read = await readProjectBinding(context, "proj-a");
-    expect(read.kind).toBe("bound");
-    if (read.kind === "bound") {
-      expect(read.binding).toMatchObject({ projectId: "proj-a", provider: "linear", workspace: "acme", team: "eng", remoteProject: "Team Roadmap" });
-    }
-  });
-
-  test("an unbound project answers the NAMED absence, not a silent null", async () => {
-    const context = await workspace("absent");
-    const read = await readProjectBinding(context, "proj-a");
-    expect(read).toMatchObject({ kind: "absent", code: "linear.binding-absent" });
-    if (read.kind === "absent") expect(read.message).toContain("mstar project bind --project proj-a");
-  });
-
-  test("re-binding the identical pair is a no-op success, never a refusal", async () => {
-    const context = await workspace("rebind-same");
-    const first = await bindProject(context, "proj-a", TARGET, { operationId: nextOperation() });
-    const second = await bindProject(context, "proj-a", TARGET, { operationId: nextOperation() });
-    expect(second.changed).toBe(false);
-    expect(second.revision).toBe(first.revision);
-    expect(second.storeRevision).toBe(first.storeRevision);
-  });
-
-  test("a retried operationId replays the receipt instead of double-writing", async () => {
-    const context = await workspace("replay");
-    const operationId = nextOperation();
-    const first = await bindProject(context, "proj-a", TARGET, { operationId });
-    const replay = await bindProject(context, "proj-a", TARGET, { operationId });
-    expect(replay).toEqual(first);
-    const mismatched = bindProject(context, "proj-a", { ...TARGET, remoteProject: "Other" }, { operationId });
-    await expect(mismatched).rejects.toThrow(/\[store\.operation-conflict\]/);
-  });
-
-  test("re-binding a project to a DIFFERENT remote project is refused by name", async () => {
-    const context = await workspace("rebind-different");
-    await bindProject(context, "proj-a", TARGET, { operationId: nextOperation() });
-    const refusal = bindProject(context, "proj-a", { ...TARGET, remoteProject: "Another Roadmap" }, { operationId: nextOperation() });
-    await expect(refusal).rejects.toThrow(/\[linear\.rebind-refused\] Project proj-a already mirrors linear project Team Roadmap/);
-    const read = await readProjectBinding(context, "proj-a");
-    expect(read.kind === "bound" ? read.binding.remoteProject : null).toBe("Team Roadmap");
-  });
-
-  test("binding an unregistered project is refused by name", async () => {
-    const context = await workspace("unregistered", []);
-    const refusal = bindProject(context, "ghost", TARGET, { operationId: nextOperation() });
-    await expect(refusal).rejects.toThrow(/\[linear\.project-unregistered\] Project ghost is not registered in the collaboration projects authority/);
-    await expect(refusal).rejects.toBeInstanceOf(BindingError);
-  });
-
-  test("one external project can back only one store project", async () => {
-    const context = await workspace("remote-taken", ["proj-a", "proj-b"]);
-    await bindProject(context, "proj-a", TARGET, { operationId: nextOperation() });
-    const refusal = bindProject(context, "proj-b", TARGET, { operationId: nextOperation() });
-    await expect(refusal).rejects.toThrow(/\[linear\.binding-conflict\] linear project Team Roadmap in workspace acme already backs store project proj-a/);
-  });
-
-  test("the verb writes only the binding row and never touches issue rows", async () => {
-    const context = await workspace("issue-untouched");
-    const before = await snapshotIssueTables(context);
-    await bindProject(context, "proj-a", TARGET, { operationId: nextOperation() });
-    expect(await snapshotIssueTables(context)).toEqual(before);
-  });
-});
-
-describe("project identity verbs", () => {
-  test("register and update write the collaboration projects table", async () => {
-    const context = await workspace("project-identity-verbs", []);
-    const created = await registerProject(context, { projectId: "proj-x", title: "X" }, { operationId: "project-reg" });
-    expect(created).toMatchObject({ projectId: "proj-x", revision: 1, changed: true });
-    expect(await projectExists(context, "proj-x")).toBe(true);
-    expect(await projectExists(context, "ghost")).toBe(false);
-    expect(await readProjectIdentity(context, "proj-x")).toMatchObject({ title: "X", lifecycle: "active", revision: 1 });
-
-    const updated = await updateProject(context, "proj-x", { title: "Y", lifecycle: "archived" }, 1, {
-      operationId: "project-upd",
-    });
-    expect(updated).toMatchObject({ projectId: "proj-x", revision: 2, changed: true });
-    expect(await readProjectIdentity(context, "proj-x")).toMatchObject({ title: "Y", lifecycle: "archived", revision: 2 });
-
-    const lane = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
-    let projectRows: { n: number };
-    try {
-      projectRows = lane.prepare("select count(*) as n from projects where project_id = 'proj-x'").get() as { n: number };
-    } finally {
-      lane.close();
-    }
-    expect(projectRows.n).toBe(1);
-  });
-});
-
-describe("collaboration governance", () => {
-  test("stable keys: a project identity move keeps the binding identity and moves only the lane revision", async () => {
-    const context = await workspace("governance-stable");
-    const beforeBind = await collaborationRevision(context);
-    const receipt = await bindProject(context, "proj-a", TARGET, { operationId: nextOperation() });
-    const laneBefore = await collaborationRevision(context);
-
-    const moved = await updateProject(context, "proj-a", { description: "moved" }, 1, { operationId: nextOperation() });
-    expect(moved).toMatchObject({ projectId: "proj-a", revision: 2, changed: true });
-    expect(await collaborationRevision(context)).toBe(laneBefore + 1);
-    expect(receipt.storeRevision).toBe(beforeBind + 1);
-
-    const read = await readProjectBinding(context, "proj-a");
-    expect(read.kind).toBe("bound");
-    if (read.kind === "bound") {
-      expect(read.binding).toMatchObject({ projectId: "proj-a", revision: 1, remoteProject: "Team Roadmap" });
-    }
-    expect(await readProjectIdentity(context, "proj-a")).toMatchObject({ title: "Project proj-a", description: "moved", revision: 2 });
-  });
-
-  test("source absence stays a named absence and is never adopted implicitly", async () => {
-    const context = await workspace("governance-absence", ["proj-a", "_default"]);
-    expect(await readProjectBinding(context, "_default")).toMatchObject({ kind: "absent", code: "linear.binding-absent" });
-    expect(await readProjectBinding(context, "ghost")).toMatchObject({ kind: "absent", code: "linear.binding-absent" });
-
-    await bindProject(context, "proj-a", TARGET, { operationId: nextOperation() });
-    expect(await readProjectBinding(context, "_default")).toMatchObject({ kind: "absent" });
-    await expect(bindProject(context, "ghost", TARGET, { operationId: nextOperation() })).rejects.toMatchObject({
-      code: "linear.project-unregistered",
-    });
-    await expect(bindProject(context, "_default", TARGET, { operationId: nextOperation() })).rejects.toMatchObject({
-      code: "linear.binding-conflict",
-    });
-  });
-
-  test("stale lane revisions: the execution store revision is never the collaboration CAS", async () => {
-    const context = await workspace("governance-cas", ["proj-a", "proj-b"]);
-    const execution = await openStore(context, "read");
-    let executionRevision: number;
-    try {
-      const row = execution.db.prepare("select revision from store_meta where id = 1").get() as { revision: number };
-      executionRevision = row.revision;
-    } finally {
-      execution.close();
-    }
-    const first = await bindProject(context, "proj-a", TARGET, { operationId: nextOperation() });
-    expect(first.storeRevision).not.toBe(executionRevision);
-
-    await expect(
-      bindProject(context, "proj-b", { ...TARGET, remoteProject: "Second Roadmap" }, { operationId: nextOperation(), expectedStoreRevision: executionRevision }),
-    ).rejects.toMatchObject({ code: "linear.revision-conflict" });
-
-    const accepted = await bindProject(context, "proj-b", { ...TARGET, remoteProject: "Second Roadmap" }, {
-      operationId: nextOperation(),
-      expectedStoreRevision: first.storeRevision,
-    });
-    expect(accepted.storeRevision).toBe(first.storeRevision + 1);
-    await expect(
-      bindProject(context, "proj-b", { ...TARGET, remoteProject: "Second Roadmap" }, {
-        operationId: nextOperation(),
-        expectedStoreRevision: first.storeRevision,
-      }),
-    ).rejects.toMatchObject({ code: "linear.revision-conflict" });
-  });
-
-  test("`_default` keeps its own issue scope and a missing milestone parent is refused", async () => {
-    const context = await workspace("governance-default", ["_default", "proj-a"]);
-    const captured = await captureIssue(
-      context,
-      {
-        projectId: "_default",
-        title: "Fallback scope finding",
-        kind: "bug",
-        severity: "low",
-        impact: "project-less flow records a finding",
-        acceptance: "the finding stays in _default",
-        sourceIdentity: "governance/default",
-        rootCauseKey: "default-scope",
-        acceptanceKey: "default-scope-guard",
-        occurrenceKey: "default-scope-run-1",
-        sourceKind: "test",
-        location: "project-bindings.test.ts",
-        observedBehavior: "recorded under _default",
-        evidence: [],
-        discoveredAt: "2026-11-21T00:00:00.000Z",
-      },
-      { operationId: nextOperation(), actor: "project-manager" },
-    );
-    expect((await listIssues(context, { projectId: "_default" })).items.map((issue) => issue.id)).toEqual([captured.issueId]);
-    expect((await listIssues(context, { projectId: "proj-a" })).items).toEqual([]);
-
-    const milestone = await addMilestone(
-      context,
-      { projectId: "_default", name: "Fallback milestone", effortSessions: null, ordinal: 0 },
-      { operationId: nextOperation(), expectedStoreRevision: await collaborationRevision(context) },
-    );
-    expect(milestone.storeRevision).toBe(captured.storeRevision + 1);
-
-    await expect(
-      addMilestone(context, { projectId: "missing", name: "Orphan", effortSessions: null, ordinal: 0 }, {
-        operationId: nextOperation(),
-        expectedStoreRevision: milestone.storeRevision,
-      }),
-    ).rejects.toMatchObject({ code: "milestone.project-not-found" });
-    expect(await collaborationRevision(context)).toBe(milestone.storeRevision);
-  });
-});
-
-async function snapshotIssueTables(context: StoreContext): Promise<Record<string, number>> {
+async function issueRowCounts(context: StoreContext): Promise<Record<string, number>> {
   const handle = await openCollaborationStore(context, "read");
   try {
-    const tables = ["issues", "issue_transitions", "occurrences", "issue_sync_state", "sync_cursor"];
     const out: Record<string, number> = {};
-    for (const table of tables) {
-      const row = handle.db.prepare(`select count(*) as n from ${table}`).get() as { n: number };
-      out[table] = row.n;
+    for (const table of ["issues", "provenance", "issue_sync_state", "sync_cursor"]) {
+      out[table] = (handle.db.prepare(`select count(*) as n from ${table}`).get() as { n: number }).n;
     }
     return out;
   } finally {
@@ -309,145 +108,222 @@ async function snapshotIssueTables(context: StoreContext): Promise<Record<string
   }
 }
 
-describe("remote project binding", () => {
-  test("a remote checkout reads the selected provider tuple and refuses a local binding write", async () => {
-    const fixture = createRemoteScope(ROOT, "remote-binding");
-    const commit = fixture.publish();
-    const context = fixture.context();
-    await bindRemoteAuthority(context, fixture.batch(commit));
-    const check = positiveCheck();
-    await ingestRemoteObservation(context, submission(commit, check, completeSnapshot(check), 0));
+async function insertPlanFinding(
+  context: StoreContext,
+  id: string,
+  severity: "critical" | "medium",
+  planId: string,
+): Promise<void> {
+  await withCollaborationWrite(context, (handle) => {
+    handle.db
+      .prepare(
+        "insert into issues(id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, provider, identity_key, issue_ref) " +
+          "values (?, ?, 'bug', ?, 'open', 'impact', 'acceptance', 'now', 'now', 'local', ?, ?)",
+      )
+      .run(id, `Finding ${id}`, severity, `identity:${id}`, `ref:${id}`);
+    handle.db
+      .prepare("insert into provenance(issue_id, kind, target, source_hash, origin) values (?, 'plan', ?, ?, 'scoped')")
+      .run(id, planId, `source:${id}`);
+  });
+}
 
-    const read = await readProjectBinding(context, REMOTE_IDS.projectId);
-    expect(read).toMatchObject({
-      kind: "bound",
-      binding: {
-        projectId: REMOTE_IDS.projectId,
-        provider: "linear",
-        workspace: REMOTE_IDS.workspaceId,
-        team: REMOTE_IDS.teamId,
-        remoteProject: REMOTE_IDS.providerProjectId,
-      },
-      collaboration: { source: "remote", completeness: "complete" },
-    });
-
-    await expect(readProjectBinding(context, "proj-other")).rejects.toMatchObject({ code: "remote.scope-mismatch" });
-    await expect(
-      bindProject(
-        context,
-        REMOTE_IDS.projectId,
-        { provider: "linear", workspace: "acme", team: "eng", remoteProject: "Team Roadmap" },
-        { operationId: randomUUID() },
-      ),
-    ).rejects.toMatchObject({ code: "collaboration.mode-unavailable" });
-    for (const refused of [
-      await registerProject(context, { projectId: REMOTE_IDS.projectId, title: "Provider project" }, { operationId: randomUUID() }).then(
-        () => null,
-        (error: unknown) => error as { code?: string; details?: { recovery?: string } },
-      ),
-      await updateProject(context, REMOTE_IDS.projectId, { title: "Renamed" }, 1, { operationId: randomUUID() }).then(
-        () => null,
-        (error: unknown) => error as { code?: string; details?: { recovery?: string } },
-      ),
-    ]) {
-      expect(refused?.code).toBe("collaboration.mode-unavailable");
-      const recovery = typeof refused?.details?.recovery === "string" ? refused.details.recovery : "";
-      expect(recovery.length).toBeGreaterThan(0);
-      expect(recovery.includes("provider-authoritative")).toBe(true);
-      expect(recovery.includes("local/mirror")).toBe(true);
-      expect(recovery.includes("provider-native")).toBe(true);
-      expect(recovery.includes("mstar project register")).toBe(false);
+describe("repository binding", () => {
+  test("an absent binding is the named linear.binding-absent with the supported bind recovery", async () => {
+    const context = await workspace("absent");
+    const read = await readRepositoryBinding(context);
+    expect(read).toMatchObject({ kind: "absent", code: "linear.binding-absent" });
+    if (read.kind === "absent") {
+      expect(read.message).toContain("mstar store collaboration bind");
+      expect(read.message).toContain("--provider linear");
+      expect(read.message).toContain("--remote-project");
     }
+    expect(read.collaboration.scope).toEqual({ kind: "repository", key: REPOSITORY_BINDING_ID });
+    expect(read.collaboration.completeness).toBe("complete");
   });
 
-  test("a bound project reads the provider identity a complete observation carries", async () => {
-    const fixture = createRemoteScope(ROOT, "remote-project-identity");
-    const commit = fixture.publish();
-    const context = fixture.context();
-    await bindRemoteAuthority(context, fixture.batch(commit));
-    const check = positiveCheck();
-    await ingestRemoteObservation(context, submission(commit, check, completeSnapshot(check), 0));
-
-    expect(await projectExists(context, REMOTE_IDS.projectId)).toBe(true);
-    expect(await readProjectIdentity(context, REMOTE_IDS.projectId)).toMatchObject({
-      projectId: REMOTE_IDS.projectId,
-      title: "Fixture project",
-      description: null,
-      lifecycle: "active",
+  test("single bind records one singleton row and read returns it", async () => {
+    const context = await workspace("bound");
+    const before = await collaborationRevision(context);
+    const receipt = await bindRepositoryBinding(context, TARGET, { operationId: nextOperation() });
+    expect(receipt).toMatchObject({
+      provider: "linear",
+      remoteProject: "Team Roadmap",
+      revision: 1,
+      changed: true,
+      storeRevision: before + 1,
     });
-    expect((await readProjectBinding(context, REMOTE_IDS.projectId)).kind).toBe("bound");
-  });
 
-  test("a bound project with no observation refuses its identity instead of inventing one", async () => {
-    const fixture = createRemoteScope(ROOT, "remote-project-no-observation");
-    const commit = fixture.publish();
-    const context = fixture.context();
-    await bindRemoteAuthority(context, fixture.batch(commit));
-
-    await expect(projectExists(context, REMOTE_IDS.projectId)).rejects.toMatchObject({ code: "remote.unavailable" });
-    await expect(readProjectIdentity(context, REMOTE_IDS.projectId)).rejects.toMatchObject({ code: "remote.unavailable" });
-    expect((await readProjectBinding(context, REMOTE_IDS.projectId)).kind).toBe("bound");
-  });
-
-  test("a stale observation refuses identity instead of serving the retained cache row", async () => {
-    const fixture = createRemoteScope(ROOT, "remote-project-stale-observation");
-    const commit = fixture.publish();
-    const context = fixture.context();
-    await bindRemoteAuthority(context, fixture.batch(commit));
-    const check = positiveCheck();
-    await ingestRemoteObservation(context, submission(commit, check, completeSnapshot(check), 0));
+    const read = await readRepositoryBinding(context);
+    expect(read.kind).toBe("bound");
+    if (read.kind === "bound") {
+      expect(read.binding).toMatchObject({
+        provider: "linear",
+        workspace: "acme",
+        team: "eng",
+        remoteProject: "Team Roadmap",
+        revision: 1,
+      });
+      expect(Number.isNaN(Date.parse(read.binding.updatedAt))).toBe(false);
+    }
     const lane = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
     try {
-      lane.prepare("update remote_bindings set verified_at = ? where generation = 3").run(
-        new Date(Date.now() - 3_600_000).toISOString(),
-      );
+      const rows = lane.prepare("select id, provider, remote_project from repository_binding").all();
+      expect(rows).toEqual([{ id: 1, provider: "linear", remote_project: "Team Roadmap" }]);
     } finally {
       lane.close();
     }
-
-    await expect(projectExists(context, REMOTE_IDS.projectId)).rejects.toMatchObject({
-      code: "collaboration.observation-stale",
-    });
-    expect((await readProjectBinding(context, REMOTE_IDS.projectId)).kind).toBe("bound");
   });
 
-  test("a selector advance with the old binding active refuses identity and show", async () => {
-    const fixture = createRemoteScope(ROOT, "remote-selector-advance");
-    const first = fixture.publish();
-    const context = fixture.context();
-    await bindRemoteAuthority(context, fixture.batch(first));
-    const check = positiveCheck();
-    await ingestRemoteObservation(context, submission(first, check, completeSnapshot(check), 0));
-    expect(await projectExists(context, REMOTE_IDS.projectId)).toBe(true);
+  test("the verb writes only the binding row and never touches issue tables", async () => {
+    const context = await workspace("issue-untouched");
+    await insertPlanFinding(context, "I-000001", "medium", "plan-a");
+    const before = await issueRowCounts(context);
+    await bindRepositoryBinding(context, TARGET, { operationId: nextOperation() });
+    expect(await issueRowCounts(context)).toEqual(before);
+  });
 
-    fixture.publish({
-      generation: 4,
-      projects: [
-        {
-          localProjectId: REMOTE_IDS.projectId,
-          provider: "linear",
-          workspaceId: REMOTE_IDS.workspaceId,
-          teamId: REMOTE_IDS.teamId,
-          projectId: REMOTE_IDS.providerProjectId,
-          journalIssueId: REMOTE_IDS.journalIssueId,
-          writerId: REMOTE_IDS.writerId,
-        },
-        {
-          localProjectId: SECOND_IDS.projectId,
-          provider: "linear",
-          workspaceId: REMOTE_IDS.workspaceId,
-          teamId: REMOTE_IDS.teamId,
-          projectId: SECOND_IDS.providerProjectId,
-          journalIssueId: SECOND_IDS.journalIssueId,
-          writerId: REMOTE_IDS.writerId,
-        },
-      ],
+  test("rebinding the identical pair is a no-op while a team change advances the revision once", async () => {
+    const context = await workspace("rebind-same");
+    const first = await bindRepositoryBinding(context, TARGET, { operationId: nextOperation() });
+    const revisionAfterFirst = await collaborationRevision(context);
+    const second = await bindRepositoryBinding(context, TARGET, { operationId: nextOperation() });
+    expect(second).toMatchObject({ changed: false, revision: 1, storeRevision: first.storeRevision });
+    expect(await collaborationRevision(context)).toBe(revisionAfterFirst);
+
+    const teamChange = await bindRepositoryBinding(
+      context,
+      { ...TARGET, team: "platform" },
+      { operationId: nextOperation() },
+    );
+    expect(teamChange).toMatchObject({ changed: true, revision: 2, storeRevision: first.storeRevision + 1 });
+    const read = await readRepositoryBinding(context);
+    expect(read.kind === "bound" ? read.binding.team : null).toBe("platform");
+
+    const sameAgain = await bindRepositoryBinding(
+      context,
+      { ...TARGET, team: "platform" },
+      { operationId: nextOperation() },
+    );
+    expect(sameAgain).toMatchObject({ changed: false, revision: 2, storeRevision: teamChange.storeRevision });
+  });
+
+  test("a retried operationId replays the receipt instead of double-writing", async () => {
+    const context = await workspace("replay");
+    const operationId = nextOperation();
+    const first = await bindRepositoryBinding(context, TARGET, { operationId });
+    const replay = await bindRepositoryBinding(context, TARGET, { operationId });
+    expect(replay).toEqual(first);
+    await expect(
+      bindRepositoryBinding(context, { ...TARGET, remoteProject: "Other" }, { operationId }),
+    ).rejects.toMatchObject({ code: "store.operation-conflict" });
+  });
+
+  test("binding a different remote project is refused by name and keeps the prior binding", async () => {
+    const context = await workspace("rebind-different");
+    await bindRepositoryBinding(context, TARGET, { operationId: nextOperation() });
+    const refusal = bindRepositoryBinding(
+      context,
+      { ...TARGET, remoteProject: "Another Roadmap" },
+      { operationId: nextOperation() },
+    );
+    await expect(refusal).rejects.toMatchObject({ code: "linear.rebind-refused" });
+    await expect(refusal).rejects.toBeInstanceOf(BindingError);
+    const read = await readRepositoryBinding(context);
+    expect(read.kind === "bound" ? read.binding.remoteProject : null).toBe("Team Roadmap");
+  });
+
+  test("invalid targets and operation ids are named linear.binding-invalid", async () => {
+    const context = await workspace("invalid");
+    await expect(
+      bindRepositoryBinding(context, { ...TARGET, workspace: " " }, { operationId: nextOperation() }),
+    ).rejects.toMatchObject({ code: "linear.binding-invalid" });
+    await expect(
+      bindRepositoryBinding(context, { ...TARGET, provider: "github" as never }, { operationId: nextOperation() }),
+    ).rejects.toMatchObject({ code: "linear.binding-invalid" });
+    await expect(bindRepositoryBinding(context, null as never, { operationId: nextOperation() })).rejects.toMatchObject({
+      code: "linear.binding-invalid",
     });
+    await expect(bindRepositoryBinding(context, TARGET, { operationId: " " })).rejects.toMatchObject({
+      code: "linear.binding-invalid",
+    });
+  });
 
-    for (const projectId of [REMOTE_IDS.projectId, SECOND_IDS.projectId]) {
-      await expect(projectExists(context, projectId)).rejects.toMatchObject({ code: "collaboration.stale-binding" });
-      await expect(readProjectIdentity(context, projectId)).rejects.toMatchObject({ code: "collaboration.stale-binding" });
-      await expect(readProjectBinding(context, projectId)).rejects.toMatchObject({ code: "collaboration.stale-binding" });
-    }
+  test("store revision is a CAS guard against the collaboration revision", async () => {
+    const context = await workspace("cas");
+    const first = await bindRepositoryBinding(context, TARGET, { operationId: nextOperation() });
+    await expect(
+      bindRepositoryBinding(
+        context,
+        { ...TARGET, team: "other" },
+        { operationId: nextOperation(), expectedStoreRevision: first.storeRevision - 1 },
+      ),
+    ).rejects.toMatchObject({ code: "linear.revision-conflict" });
+    const accepted = await bindRepositoryBinding(
+      context,
+      { ...TARGET, team: "other" },
+      { operationId: nextOperation(), expectedStoreRevision: first.storeRevision },
+    );
+    expect(accepted).toMatchObject({ changed: true, revision: 2, storeRevision: first.storeRevision + 1 });
+  });
+
+  test("binding a staged collaboration lane refuses collaboration.not-active", async () => {
+    const context = await workspace("staged", false);
+    await expect(bindRepositoryBinding(context, TARGET, { operationId: nextOperation() })).rejects.toMatchObject({
+      code: "collaboration.not-active",
+    });
+  });
+});
+
+describe("collaboration findings module", () => {
+  test("a missing, staged or corrupt lane refuses instead of reading as no findings", async () => {
+    const missingContext = checkout("findings-uninitialized").context;
+    await expect(observePlanFindings(missingContext, "plan-a")).rejects.toThrow(/collaboration\.not-initialized/);
+
+    const staged = await workspace("findings-staged", false);
+    await expect(observePlanFindings(staged, "plan-a")).rejects.toThrow(/collaboration\.not-active/);
+
+    const corrupt = await workspace("findings-corrupt");
+    writeFileSync(resolveCollaborationLocation(corrupt).dbPath, "not a sqlite database\n");
+    await expect(observePlanFindings(corrupt, "plan-a")).rejects.toThrow(/collaboration\.unreadable/);
+  });
+
+  test("complete observations and gate violation codes stay unchanged while stale decisions refuse", async () => {
+    const context = await workspace("findings-complete");
+    const empty = await findingsCleanupGate(context, "plan-empty", { mode: "zero-residual" });
+    expect(empty.ok).toBe(true);
+    expect(empty.violations).toEqual([]);
+    expect(empty.collaboration.completeness).toBe("complete");
+
+    await insertPlanFinding(context, "I-000001", "critical", "plan-a");
+    await insertPlanFinding(context, "I-000002", "medium", "plan-a");
+    const observed = await observePlanFindings(context, "plan-a");
+    expect(observed.scope).toEqual({ kind: "plan", key: "plan-a" });
+    expect(observed.completeness).toBe("complete");
+    expect(observed.open).toEqual([
+      { id: "I-000001", severity: "critical" },
+      { id: "I-000002", severity: "medium" },
+    ]);
+
+    const allow = await findingsCleanupGate(context, "plan-a", { mode: "allow-residual" });
+    expect(allow.ok).toBe(false);
+    expect(allow.violations.map((violation) => violation.code)).toEqual(["findings.allow-residual-critical"]);
+    const zero = await findingsCleanupGate(context, "plan-a", { mode: "zero-residual" });
+    expect(zero.ok).toBe(false);
+    expect(zero.violations.map((violation) => violation.code)).toEqual([
+      "findings.zero-residual-critical",
+      "findings.zero-residual-open-issue",
+    ]);
+
+    await expect(assertPlanFindingsCurrent(context, observed)).resolves.toBeUndefined();
+    await expect(
+      assertPlanFindingsCurrent(context, { ...observed, scope: { kind: "repository", key: "plan-a" } }),
+    ).rejects.toMatchObject({ code: "collaboration.observation-incomplete" });
+
+    await withCollaborationWrite(context, (handle) => {
+      handle.db.prepare("update collaboration_meta set revision = revision + 1 where id = 1").run();
+    });
+    await expect(assertPlanFindingsCurrent(context, observed)).rejects.toMatchObject({
+      code: "collaboration.observation-stale",
+    });
   });
 });

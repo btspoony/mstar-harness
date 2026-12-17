@@ -17,13 +17,13 @@ import { bindArgv, issueCloseArgvs, recoverArgv, scopedNext, statusRead, type Na
 
 const progressPayloadSchema = z.record(z.string(), z.unknown());
 /**
- * One `plan issue-add` entry is a plan-scoped capture: the engine derives
- * `projectId` from the addressed plan (`ResidualInput`), so the published item
- * shape is the `CaptureInput` registry without that one member. Every other
- * field, its enum values and its requiredness come from the registry — never a
- * second copy here.
+ * One `plan issue-add` entry is a plan-scoped capture: the published item shape
+ * is the repository-scoped `CaptureInput` registry. Every field, its enum values
+ * and its requiredness come from the registry — never a second copy here.
+ *
+ * see packages/engine/src/kernel/contracts.ts
  */
-const entriesPayloadSchema = z.array(issuePayloadSchema("CaptureInput").omit({ projectId: true }));
+const entriesPayloadSchema = z.array(issuePayloadSchema("CaptureInput"));
 const evidencePayloadSchema = z.record(z.string(), z.unknown());
 const inputSchema = z.object({
   sessionRef: z.string().min(1).optional(),
@@ -800,10 +800,9 @@ function optionHelpFor(verb: PlanVerb): Partial<Record<string, string>> {
     sessionRef: `optional session transport: ${SESSION_REF_SUPPLIES}`,
   };
   if (verb === "issue-add") return {
-    // The item contract is the engine's CaptureInput registry, which the schema
-    // command already publishes; the entry item is that type minus the
-    // plan-derived projectId.
-    entries: "JSON array of plan-scoped capture entries, one object per finding; read the per-entry fields with mstar schema CaptureInput (projectId is derived from the addressed plan)",
+    // The item contract is the engine's CaptureInput registry, which the schema see packages/engine/src/kernel/contracts.ts
+    // command already publishes.
+    entries: "JSON array of repository-scoped capture entries, one object per finding; read the entry fields with mstar schema CaptureInput",
     file: "Absolute path to a JSON file holding that entries array",
     expect: PLAN_EXPECT_HELP,
     sessionRef: `optional session transport: ${SESSION_REF_SUPPLIES}`,

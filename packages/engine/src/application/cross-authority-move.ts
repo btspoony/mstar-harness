@@ -129,7 +129,7 @@ function noSuchMove(operationId: string, step: string): StoreError {
       ? `Reissue this --discard from the checkout that ran the move, passing the same ` +
         `--operation-id you used.`
       : `Start the move with \`mstar issue move --id <issue-id> --to-authority <repo-key> --payload ` +
-        `'{"projectId":"<target-project>","reason":"<text>"}' --expect <issue-revision> --expect-store <store-revision> ` +
+        `'{"reason":"<text>"}' --expect <issue-revision> --expect-store <store-revision> ` +
         `--actor project-manager --operation-id ${operationId}\`, then reissue that same command to resume it.`;
   return new StoreError(
     "collaboration.move-phase-invalid",
@@ -153,7 +153,6 @@ function countOf(db: StoreDb, sql: string, ...params: unknown[]): number {
 }
 
 const CARRIED_ISSUE_COLUMNS = [
-  "project_id",
   "title",
   "kind",
   "severity",
@@ -189,10 +188,7 @@ function carriedRowsOf(db: StoreDb, issueId: string): MoveCopy {
       "select kind, target, source_hash, legacy_project, legacy_bucket, legacy_entry_id, legacy_json, imported_at, origin " +
         "from provenance where issue_id = ? order by id asc",
     ),
-    projectMoves: rows(
-      "select from_project_id, to_project_id, actor, reason, occurred_at, recorded_at, issue_revision " +
-        "from issue_project_moves where issue_id = ? order by id asc",
-    ),
+    projectMoves: [],
     relations: db
       .prepare(
         "select relation, coalesce(to_ref, (select i.issue_ref from issues i where i.id = to_issue)) as toRef " +
@@ -205,13 +201,13 @@ function carriedRowsOf(db: StoreDb, issueId: string): MoveCopy {
 function freezeMoveCopy(db: StoreDb, issueId: string): { copy: MoveCopy; counts: MoveCounts } {
   const issue = db
     .prepare(
-      "select project_id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, closed_at, " +
+      "select title, kind, severity, disposition, impact, acceptance, owner, registered_at, closed_at, " +
         "closure_note, created_at, updated_at, revision, provider, external_id, url, identity_key, issue_ref, milestone_id " +
         "from issues where id = ?",
     )
     .get(issueId) as Record<string, unknown> | undefined;
   if (issue === undefined) throw corruptMove(`${issueId} disappeared while its move was being frozen`);
-  const { occurrences, transitions, provenance, projectMoves } = carriedRowsOf(db, issueId);
+  const { occurrences, transitions, provenance } = carriedRowsOf(db, issueId);
   const outgoing = db
     .prepare(
       "select relation, coalesce(to_ref, (select i.issue_ref from issues i where i.id = to_issue)) as toRef " +
@@ -224,7 +220,7 @@ function freezeMoveCopy(db: StoreDb, issueId: string): { copy: MoveCopy; counts:
       occurrences: occurrences as Array<Record<string, unknown>>,
       transitions: transitions as Array<Record<string, unknown>>,
       provenance: provenance as Array<Record<string, unknown>>,
-      projectMoves: projectMoves as Array<Record<string, unknown>>,
+      projectMoves: [],
       relations: outgoing,
     },
     counts: {
@@ -232,7 +228,7 @@ function freezeMoveCopy(db: StoreDb, issueId: string): { copy: MoveCopy; counts:
       issueTransitions: transitions.length,
       provenance: provenance.length,
       relations: outgoing.length,
-      issueProjectMoves: projectMoves.length,
+      issueProjectMoves: 0,
       relationsLeftBehind: countOf(db, "select count(*) as n from relations where to_issue = ?", issueId),
     },
   };
@@ -309,7 +305,6 @@ async function runMoveTransition(
     phase,
     issue: request.sourceIssueId,
     destination: request.destinationAuthority,
-    project: request.destinationProject,
   });
   const operationId = `${request.operationId}:move-${phase}`;
   const prepared = await withExecutionTransaction<
@@ -496,8 +491,8 @@ function assertNoPendingIntent(db: StoreDb, issueRef: string): void {
 }
 
 function assertStageable(db: StoreDb, request: MoveRequest): void {
-  const issue = db.prepare("select id, project_id, issue_ref from issues where id = ?").get(request.sourceIssueId) as
-    | { id: string; project_id: string; issue_ref: string }
+  const issue = db.prepare("select id, issue_ref from issues where id = ?").get(request.sourceIssueId) as
+    | { id: string; issue_ref: string }
     | undefined;
   if (issue === undefined) {
     throw new IssueError("issue.not-found", `Issue ${request.sourceIssueId} does not exist in this authority`);
@@ -517,8 +512,8 @@ function assertStageable(db: StoreDb, request: MoveRequest): void {
         issue_id: request.sourceIssueId,
         pending_rows: pending,
         recovery:
-          `Settle the mirror first: run \`mstar issue-sync pending --project ${issue.project_id}\` and record the outcome with ` +
-          `\`mstar issue-sync apply --project ${issue.project_id} --results <file|->\`, then reissue this move with the same ` +
+          `Settle the mirror first: run \`mstar issue-sync pending\` and record the outcome with ` +
+          `\`mstar issue-sync apply --results <file|->\`, then reissue this move with the same ` +
           `--operation-id.`,
       },
     );
@@ -541,7 +536,7 @@ function moveResumeCommand(db: StoreDb, row: IssueMoveRecord): string {
   const store = db.prepare("select revision from collaboration_meta where id = 1").get() as { revision?: unknown } | undefined;
   const issueRevision = typeof issue?.revision === "number" ? issue.revision : 0;
   const storeRevision = typeof store?.revision === "number" ? store.revision : 0;
-  const payload = JSON.stringify({ projectId: row.destinationProject, reason: row.reason });
+  const payload = JSON.stringify({ reason: row.reason });
   return [
     "mstar issue move",
     "--id",
@@ -565,14 +560,12 @@ function assertBoundRequest(db: StoreDb, row: IssueMoveRecord, request: MoveRequ
   const recorded = {
     sourceIssueId: row.sourceIssueId ?? row.issueRef,
     destinationAuthority: row.destinationAuthority,
-    destinationProject: row.destinationProject,
     actor: row.actor,
     reason: row.reason,
   };
   const requested = {
     sourceIssueId: request.sourceIssueId,
     destinationAuthority: request.destinationAuthority,
-    destinationProject: request.destinationProject,
     actor: request.actor,
     reason: request.reason,
   };
@@ -583,7 +576,7 @@ function assertBoundRequest(db: StoreDb, row: IssueMoveRecord, request: MoveRequ
   throw issueRefusal(
     "store.operation-conflict",
     `Operation id ${JSON.stringify(row.operationId)} already records a move of ${String(row.sourceIssueId)} (${row.issueRef}) ` +
-      `to ${row.destinationAuthority}/${row.destinationProject}; this request differs in ${differing.join(", ")}. A move is never ` +
+      `to ${row.destinationAuthority}; this request differs in ${differing.join(", ")}. A move is never ` +
       `resumed from a different request, and its recorded result is never reported as another one's. Nothing was modified.`,
     {
       operation_id: row.operationId,
@@ -592,7 +585,7 @@ function assertBoundRequest(db: StoreDb, row: IssueMoveRecord, request: MoveRequ
       requested,
       recovery:
         `Reissue the recorded request: \`${moveResumeCommand(db, row)}\`. To move ${request.sourceIssueId} to ` +
-        `${request.destinationAuthority}/${request.destinationProject}, run it under a fresh --operation-id.`,
+        `${request.destinationAuthority}, run it under a fresh --operation-id.`,
     },
   );
 }
@@ -697,7 +690,7 @@ function observedStoreBase(db: StoreDb): { generation: number | null; revision: 
   const row = db
     .prepare(
       "select coalesce(sum(o.revision), 0) as n, max(b.generation) as generation " +
-        "from remote_bindings b left join remote_observations o on o.generation = b.generation and o.project_key = b.project_key " +
+        "from remote_bindings b left join remote_observations o on o.generation = b.generation " +
         "where b.generation = (select max(generation) from remote_bindings)",
     )
     .get() as { n?: unknown; generation?: unknown };
@@ -739,31 +732,22 @@ function assertRemoteStoreBase(db: StoreDb, request: MoveRequest): void {
   );
 }
 
-function carriedIssueImage(issue: Record<string, unknown>, destinationProject: string): Record<string, unknown> {
+function carriedIssueImage(issue: Record<string, unknown>): Record<string, unknown> {
   const image: Record<string, unknown> = {};
   for (const column of CARRIED_ISSUE_COLUMNS) image[column] = issue[column] ?? null;
-  image.project_id = destinationProject;
   return image;
 }
 
-function carriedDifferences(actual: MoveCopy, frozen: MoveCopy, destinationProject: string): string[] {
+function carriedDifferences(actual: MoveCopy, frozen: MoveCopy): string[] {
   // hash-gate: authorized — The destination adopts a move only when every carried row still matches the frozen record.
   const same = (left: unknown, right: unknown): boolean => JSON.stringify(left) === JSON.stringify(right);
   const differing: string[] = [];
-  const actualIssue = carriedIssueImage(actual.issue, destinationProject);
-  const frozenIssue = carriedIssueImage(frozen.issue, destinationProject);
+  const actualIssue = carriedIssueImage(actual.issue);
+  const frozenIssue = carriedIssueImage(frozen.issue);
   for (const column of CARRIED_ISSUE_COLUMNS) {
     if (!same(actualIssue[column], frozenIssue[column])) differing.push(column);
   }
-  const [membership, ...extraMoves] = actual.projectMoves.slice(frozen.projectMoves.length);
-  const membershipLanded =
-    extraMoves.length === 0 &&
-    membership !== undefined &&
-    same(membership.from_project_id, frozen.issue.project_id) &&
-    same(membership.to_project_id, destinationProject);
-  if (!membershipLanded || !same(actual.projectMoves.slice(0, frozen.projectMoves.length), frozen.projectMoves)) {
-    differing.push("project moves");
-  }
+  if (!same(actual.projectMoves, frozen.projectMoves)) differing.push("project moves");
   if (!same(actual.occurrences, frozen.occurrences)) differing.push("occurrences");
   if (!same(actual.transitions, frozen.transitions)) differing.push("transitions");
   if (!same(actual.provenance, frozen.provenance)) differing.push("provenance");
@@ -780,7 +764,7 @@ function assertAdmissible(db: StoreDb, request: MoveRequest, copy: MoveCopy, cou
   const issueRef = String(copy.issue.issue_ref);
   const existing = db.prepare("select id from issues where issue_ref = ?").get(issueRef) as { id: string } | undefined;
   if (existing !== undefined) {
-    const differing = carriedDifferences(carriedRowsOf(db, existing.id), copy, request.destinationProject);
+    const differing = carriedDifferences(carriedRowsOf(db, existing.id), copy);
     if (differing.length === 0) return;
     throw new StoreError(
       "collaboration.move-destination-occupied",
@@ -811,7 +795,7 @@ function assertAdmissible(db: StoreDb, request: MoveRequest, copy: MoveCopy, cou
   if (collidingKeys.length > 0) {
     throw issueRefusal(
       "issue.ambiguous-identity",
-      `Admitting ${issueRef} into ${request.destinationProject} would reuse occurrence key(s) ` +
+      `Admitting ${issueRef} into ${request.destinationAuthority} would reuse occurrence key(s) ` +
         `${collidingKeys.join(", ")} already held by another record; nothing was switched.`,
       {
         operation_id: request.operationId,
@@ -826,19 +810,18 @@ function assertAdmissible(db: StoreDb, request: MoveRequest, copy: MoveCopy, cou
   if (first === undefined) {
     throw issueRefusal(
       "issue.ambiguous-identity",
-      `Issue ${issueRef} carries no recorded occurrence identity, so its project-scoped identity cannot be recomputed for ` +
-        `${request.destinationProject}; nothing was switched.`,
+      `Issue ${issueRef} carries no recorded occurrence identity, so its repository-scoped identity cannot be recomputed for ` +
+        `${request.destinationAuthority}; nothing was switched.`,
       {
         operation_id: request.operationId,
         issue_ref: issueRef,
         recovery:
-          `Capture the finding in ${request.destinationProject} with \`mstar issue add\` instead of moving a record that has no ` +
+          `Capture the finding in ${request.destinationAuthority} with \`mstar issue add\` instead of moving a record that has no ` +
           `identity triple, then discard this move with the same --operation-id.`,
       },
     );
   }
   const identityKey = computeIdentityKey(
-    request.destinationProject,
     String(first.source_identity),
     String(first.root_cause_key),
     String(first.acceptance_key),
@@ -847,7 +830,7 @@ function assertAdmissible(db: StoreDb, request: MoveRequest, copy: MoveCopy, cou
   if (collision === undefined) return;
   throw issueRefusal(
     "issue.ambiguous-identity",
-    `Admitting ${issueRef} into ${request.destinationProject} would reuse the identity held by issue ${collision.id}; nothing ` +
+    `Admitting ${issueRef} into ${request.destinationAuthority} would reuse the identity held by issue ${collision.id}; nothing ` +
       `was switched.`,
     {
       operation_id: request.operationId,
@@ -881,7 +864,7 @@ function admittedDiscardRefusal(before: IssueMoveRecord, resume: string, destina
   );
 }
 
-function assertDestinationReady(authority: { state: string; repoKey: string }, db: StoreDb, request: MoveRequest): void {
+function assertDestinationReady(authority: { state: string; repoKey: string }, request: MoveRequest): void {
   if (authority.state !== "active") {
     throw new StoreError(
       "collaboration.not-active",
@@ -893,18 +876,7 @@ function assertDestinationReady(authority: { state: string; repoKey: string }, d
       },
     );
   }
-  if (db.prepare("select 1 as ok from projects where project_id = ?").get(request.destinationProject)) return;
-  throw issueRefusal(
-    "issue.not-found",
-    `Project ${request.destinationProject} is not a registered project of ${request.destinationAuthority}, so the staged ` +
-      `copy has nowhere to land. Nothing was staged there.`,
-    {
-      projectId: request.destinationProject,
-      recovery:
-        `Register it in a checkout bound to ${request.destinationAuthority} with \`mstar project register ` +
-        `--project <project-id> --title <title> --operation <operation-id>\`, then reissue this move with the same --operation-id.`,
-    },
-  );
+
 }
 
 /**
@@ -931,8 +903,7 @@ export async function stageMove(context: StoreContext, request: MoveRequest): Pr
             `a different authority. Nothing was moved.`,
           {
             recovery:
-              `A project change inside one authority is \`mstar issue move --id ${request.sourceIssueId} --payload ` +
-              `'{"projectId":"<target>","reason":"<text>"}' --expect <issue-revision> --expect-store <store-revision>\`.`,
+              `Choose a different destination repository and reissue this move with the same --operation-id.`,
           },
         );
       }
@@ -940,7 +911,7 @@ export async function stageMove(context: StoreContext, request: MoveRequest): Pr
       handle.close();
     }
   }
-  await readCollaborationStage(destination, ({ db, authority }) => assertDestinationReady(authority, db, request));
+  await readCollaborationStage(destination, ({ authority }) => assertDestinationReady(authority, request));
   await moveGapForTest?.("stage");
   if (!staged) {
     await withCollaborationWrite(context, (handle) => {
@@ -956,14 +927,13 @@ export async function stageMove(context: StoreContext, request: MoveRequest): Pr
       recordIssueMove(handle.db, {
         operationId: request.operationId,
         role: "source",
-        route: "local-local",
+        route: "local-remote",
         requestHash: digestOf(`${request.operationId}\n${request.sourceIssueId}\n${request.destinationAuthority}`),
         issueRef: String(frozen.copy.issue.issue_ref),
         sourceIssueId: request.sourceIssueId,
         destinationIssueId: null,
         sourceAuthority: handle.authority.repoKey,
         destinationAuthority: request.destinationAuthority,
-        destinationProject: request.destinationProject,
         actor: request.actor,
         reason: request.reason,
         phase: "staged",
@@ -980,7 +950,7 @@ export async function stageMove(context: StoreContext, request: MoveRequest): Pr
   const row = await moveRowIn(context, request.operationId, "source");
   if (row === null) throw corruptMove(`move ${request.operationId} staged no source row`);
   await writeCollaborationStage(destination, ({ db, authority }) => {
-    assertDestinationReady(authority, db, request);
+    assertDestinationReady(authority, request);
     if (readIssueMove(db, request.operationId, "destination") !== null) return;
     recordIssueMove(db, {
       operationId: request.operationId,
@@ -992,7 +962,6 @@ export async function stageMove(context: StoreContext, request: MoveRequest): Pr
       destinationIssueId: null,
       sourceAuthority: row.sourceAuthority,
       destinationAuthority: row.destinationAuthority,
-      destinationProject: row.destinationProject,
       actor: row.actor,
       reason: row.reason,
       phase: "staged",
@@ -1091,7 +1060,7 @@ export async function switchMove(context: StoreContext, request: MoveRequest): P
   const counts = JSON.parse(source.stagedCounts) as MoveCounts;
   const bound: MoveRequest = { ...request, actor: source.actor, reason: source.reason };
   await readCollaborationStage(destination, ({ db, authority }) => {
-    assertDestinationReady(authority, db, request);
+    assertDestinationReady(authority, request);
     assertAdmissible(db, bound, copy, counts);
   });
   await moveGapForTest?.("switch");
@@ -1132,7 +1101,6 @@ function admitMoveCopy(db: StoreDb, request: MoveRequest, copy: MoveCopy, counts
   if (issueId === null) {
     const first = copy.occurrences[0]!;
     const identityKey = computeIdentityKey(
-      request.destinationProject,
       String(first.source_identity),
       String(first.root_cause_key),
       String(first.acceptance_key),
@@ -1140,12 +1108,11 @@ function admitMoveCopy(db: StoreDb, request: MoveRequest, copy: MoveCopy, counts
     issueId = allocateIssueId(db);
     const revision = Number(issue.revision) + 1;
     db.prepare(
-      "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, " +
+      "insert into issues(id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, " +
         "closed_at, closure_note, created_at, updated_at, revision, provider, external_id, url, identity_key, milestone_id, issue_ref) " +
-        "values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'local', null, null, ?, null, ?)",
+        "values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'local', null, null, ?, null, ?)",
     ).run(
       issueId,
-      request.destinationProject,
       issue.title,
       issue.kind,
       issue.severity,
@@ -1184,13 +1151,7 @@ function admitMoveCopy(db: StoreDb, request: MoveRequest, copy: MoveCopy, counts
       ).run(issueId, row.from_disposition, row.to_disposition, row.actor, row.occurred_at, row.recorded_at, row.reason,
         row.evidence_json, row.imported, row.issue_revision);
     }
-    for (const row of copy.projectMoves) {
-      db.prepare(
-        "insert into issue_project_moves(issue_id, from_project_id, to_project_id, actor, reason, occurred_at, recorded_at, " +
-          "issue_revision) values (?, ?, ?, ?, ?, ?, ?, ?)",
-      ).run(issueId, row.from_project_id, row.to_project_id, row.actor, row.reason, row.occurred_at, row.recorded_at,
-        row.issue_revision);
-    }
+
     for (const edge of copy.relations) {
       const target = db.prepare("select id from issues where issue_ref = ?").get(edge.toRef) as { id: string } | undefined;
       if (target === undefined) {
@@ -1201,10 +1162,7 @@ function admitMoveCopy(db: StoreDb, request: MoveRequest, copy: MoveCopy, counts
         db.prepare("insert into relations(from_issue, relation, to_issue) values (?, ?, ?)").run(issueId, edge.relation, target.id);
       }
     }
-    db.prepare(
-      "insert into issue_project_moves(issue_id, from_project_id, to_project_id, actor, reason, occurred_at, recorded_at, " +
-        "issue_revision) values (?, ?, ?, ?, ?, ?, ?, ?)",
-    ).run(issueId, String(issue.project_id), request.destinationProject, request.actor, request.reason, at, at, revision);
+
   }
   for (const edge of db
     .prepare("select from_issue as fromIssue, relation from relations where to_ref = ?")
@@ -1308,7 +1266,7 @@ function removeSourceRecord(db: StoreDb, row: IssueMoveRecord, counts: MoveCount
   db.prepare("delete from occurrences where issue_id = ?").run(issueId);
   db.prepare("delete from issue_transitions where issue_id = ?").run(issueId);
   db.prepare("delete from provenance where issue_id = ?").run(issueId);
-  db.prepare("delete from issue_project_moves where issue_id = ?").run(issueId);
+
   db.prepare("delete from issues where id = ?").run(issueId);
   db.prepare("update issue_moves set removed_sync_rows = ?, updated_at = ? where operation_id = ? and role = 'source'").run(
     removedSyncRows,
@@ -1373,7 +1331,6 @@ export async function discardMove(context: StoreContext, request: MoveRequest): 
     sourceIssueId: before.sourceIssueId ?? request.sourceIssueId,
     destinationIssueId: null,
     destinationAuthority: before.destinationAuthority,
-    destinationProject: before.destinationProject,
     resumedFrom: before.phase,
   };
 }
@@ -1395,9 +1352,7 @@ export async function discardAcrossAuthorities(context: StoreContext, request: M
   }
   const row = await ownLaneRow(context, request.operationId, role);
   if (row === null) throw noSuchMove(request.operationId, "discard");
-  if (role === "source" && row.route === "local-local") {
-    return discardMove(context, request);
-  }
+
   const addressed = request.sourceIssueId === row.issueRef ? (row.sourceIssueId ?? row.issueRef) : request.sourceIssueId;
   await readOwnLane(context, (db) => assertBoundRequest(db, row, { ...request, sourceIssueId: addressed }));
   if (row.destinationIssueId !== null) throw admittedDiscardRefusal(row, "the recorded move", row.destinationIssueId);
@@ -1497,7 +1452,6 @@ export async function discardAcrossAuthorities(context: StoreContext, request: M
     sourceIssueId: row.sourceIssueId ?? request.sourceIssueId,
     destinationIssueId: null,
     destinationAuthority: row.destinationAuthority,
-    destinationProject: row.destinationProject,
     resumedFrom: row.phase,
   };
 }
@@ -1553,7 +1507,6 @@ async function receiptOf(
     sourceIssueId: source.sourceIssueId ?? request.sourceIssueId,
     destinationIssueId: destinationRow?.destinationIssueId ?? null,
     destinationAuthority: source.destinationAuthority,
-    destinationProject: source.destinationProject,
     resumedFrom,
   };
 }
@@ -1581,7 +1534,6 @@ export type IssueMoveDocument = Readonly<{
   issueRef: string;
   sourceAuthority: string;
   destinationAuthority: string;
-  destinationProject: string;
   actor: string;
   reason: string;
   payloadJson: string;
@@ -1696,7 +1648,6 @@ export function moveDocumentOf(value: unknown): IssueMoveDocument {
     route: route as IssueMoveRoute,
     sourceAuthority: text("sourceAuthority"),
     destinationAuthority: text("destinationAuthority"),
-    destinationProject: text("destinationProject"),
     actor: text("actor"),
     reason: text("reason"),
     payloadJson,
@@ -1723,7 +1674,6 @@ function documentOfRow(
     sourceAuthority: row.sourceAuthority,
     destinationAuthority: row.destinationAuthority,
     route: row.route,
-    destinationProject: row.destinationProject,
     actor: row.actor,
     reason: row.reason,
     payloadJson: row.payloadJson,
@@ -1798,8 +1748,8 @@ function assertAdmissionConfirmed(
   );
   if (differing.length > 0) {
     return refusal(
-      `confirms ${JSON.stringify(confirmation.counts)}, not the ${JSON.stringify(expected)} this move froze plus the ` +
-        `membership row admission appends (${differing.join(", ")})`,
+      `confirms ${JSON.stringify(confirmation.counts)}, not the ${JSON.stringify(expected)} this move froze ` +
+        `(${differing.join(", ")})`,
     );
   }
 }
@@ -1808,7 +1758,7 @@ function assertDocumentBound(document: IssueMoveDocument, request: MoveRequest):
   const differing: string[] = [];
   if (document.operationId !== request.operationId) differing.push("operationId");
   if (document.destinationAuthority !== request.destinationAuthority) differing.push("destinationAuthority");
-  if (document.destinationProject !== request.destinationProject) differing.push("destinationProject");
+
   if (document.actor !== request.actor) differing.push("actor");
   if (document.reason !== request.reason) differing.push("reason");
   if (document.issueRef !== request.sourceIssueId) differing.push("sourceIssueId");
@@ -1830,7 +1780,6 @@ export type ExchangeReceipt = Readonly<{
   sourceIssueId: string | null;
   destinationIssueId: string | null;
   destinationAuthority: string;
-  destinationProject: string;
   pendingOperationId: string | null;
   document: IssueMoveDocument | null;
 }>;
@@ -1849,7 +1798,6 @@ function exchangeReceipt(
     sourceIssueId: row.sourceIssueId,
     destinationIssueId: row.destinationIssueId,
     destinationAuthority: row.destinationAuthority,
-    destinationProject: row.destinationProject,
     pendingOperationId,
     document,
   };
@@ -1942,7 +1890,7 @@ function adoptCarriedCopy(row: IssueMoveRecord, document: IssueMoveDocument): Mo
   } catch {
     return null;
   }
-  for (const column of ["project_id", "issue_ref", "identity_key", "disposition", "closed_at", "closure_note"] as const) {
+  for (const column of ["issue_ref", "identity_key", "disposition", "closed_at", "closure_note"] as const) {
     // hash-gate: authorized — Canonical equality proves the carried copy keeps the record's identity and live disposition: identity columns and the tombstone's own writes must equal the staged values; every other field is the confirmed subject's own, which a reviewed repair legitimately rewrote.
     if (JSON.stringify(carried.issue[column] ?? null) !== JSON.stringify(staged.issue[column] ?? null)) return null;
   }
@@ -2022,8 +1970,7 @@ export async function exchangeLocalToRemote(
             `Nothing was moved.`,
           {
             recovery:
-              `A project change inside one authority is \`mstar issue move --id ${request.sourceIssueId} --payload ` +
-              `'{"projectId":"<target>","reason":"<text>"}' --expect <issue-revision> --expect-store <store-revision>\`.`,
+              `Choose a different destination repository and reissue this move with the same --operation-id.`,
           },
         );
       }
@@ -2039,7 +1986,6 @@ export async function exchangeLocalToRemote(
         destinationIssueId: null,
         sourceAuthority: handle.authority.repoKey,
         destinationAuthority: request.destinationAuthority,
-        destinationProject: request.destinationProject,
         actor: request.actor,
         reason: request.reason,
         phase: "staged",
@@ -2072,7 +2018,7 @@ export async function exchangeLocalToRemote(
     issueTransitions: frozenCounts.issueTransitions,
     provenance: frozenCounts.provenance,
     relations: frozenCounts.relations,
-    issueProjectMoves: frozenCounts.issueProjectMoves + 1,
+    issueProjectMoves: frozenCounts.issueProjectMoves,
   });
   if (source.phase === "published") return exchangeReceipt(source, "source", null);
   if (source.phase === "staged" || source.phase === "verified") {
@@ -2136,18 +2082,12 @@ export async function exchangeRemoteDestination(
   const next = portableSubjectOfCopy(copy, {
     revision: "advance",
     milestoneId: null,
-    appendProjectMove: {
-      project: request.destinationProject,
-      actor: request.actor,
-      reason: request.reason,
-      at: nowRfc3339(),
-    },
+    appendProjectMove: false,
   });
   const outcome = await prepareRemoteIssueWrite(context, {
     operationId,
     kind: "issue-create",
     issueRef: handoff.issueRef,
-    projectId: request.destinationProject,
     next: () => next,
     origin: {
       verb: "issue-move",
@@ -2155,7 +2095,6 @@ export async function exchangeRemoteDestination(
         operationId: request.operationId,
         issueRef: handoff.issueRef,
         destinationAuthority: request.destinationAuthority,
-        destinationProject: request.destinationProject,
       },
     },
   });
@@ -2163,7 +2102,7 @@ export async function exchangeRemoteDestination(
   const effect = intent.confirmed;
   if (effect === null) throw pendingRemoteEffect(intent);
   const confirmed = effect.event;
-  if (confirmed.change.kind === "project-replace" || confirmed.change.issueRef !== handoff.issueRef) {
+  if (confirmed.change.kind === "repository-replace" || confirmed.change.issueRef !== handoff.issueRef) {
     throw new StoreError(
       "remote.effect-mismatch",
       `The confirmed create does not carry reference ${handoff.issueRef}, so this move cannot admit it. Nothing was ` +
@@ -2257,7 +2196,6 @@ export async function exchangeRemoteSource(
         destinationIssueId: null,
         sourceAuthority: lane.repoKey,
         destinationAuthority: request.destinationAuthority,
-        destinationProject: request.destinationProject,
         actor: request.actor,
         reason: request.reason,
         phase: "staged",
@@ -2342,7 +2280,7 @@ async function observeRemoteSubject(context: StoreContext, request: MoveRequest)
   const detail = read.detail;
   return {
     issueRef: detail.issueRef ?? request.sourceIssueId,
-    projectId: detail.projectId,
+
     generation: view.generation,
     storeRevision: view.revision,
     fields: {
@@ -2365,7 +2303,7 @@ async function observeRemoteSubject(context: StoreContext, request: MoveRequest)
     transitions: detail.transitions as unknown as Array<Record<string, unknown>>,
     relations: detail.relations.map((row) => ({ relation: row.relation, target: row.toIssue })),
     provenance: detail.provenance as unknown as Array<Record<string, unknown>>,
-    projectMoves: detail.projectMoves as unknown as Array<Record<string, unknown>>,
+    projectMoves: [],
   };
 }
 
@@ -2431,7 +2369,7 @@ async function tombstoneRemoteSource(
         occurredAt: at,
         recordedAt: at,
         reason: request.reason,
-        evidence: { reason: request.reason, references: [`moved to ${request.destinationAuthority}/${request.destinationProject}`] },
+        evidence: { reason: request.reason, references: [`moved to ${request.destinationAuthority}`] },
         issueRevision: revision,
         imported: false,
       };
@@ -2439,18 +2377,6 @@ async function tombstoneRemoteSource(
         ...subject,
         fields: { ...fields, disposition: "obsolete", closedAt: at, closureNote: request.reason, revision, updatedAt: at },
         transitions: [...(subject.transitions as unknown[]), transition],
-        projectMoves: [
-          ...(subject.projectMoves as unknown[]),
-          {
-            eventId: randomUUID(),
-            fromProject: copy.issue.project_id,
-            toProject: request.destinationProject,
-            actor: request.actor,
-            reason: request.reason,
-            occurredAt: at,
-            issueRevision: revision,
-          },
-        ],
       };
     },
     origin: {
@@ -2459,7 +2385,6 @@ async function tombstoneRemoteSource(
         operationId: request.operationId,
         issueRef: source.issueRef,
         destinationAuthority: request.destinationAuthority,
-        destinationProject: request.destinationProject,
       },
     },
   });
@@ -2470,7 +2395,6 @@ async function tombstoneRemoteSource(
     const members = subject as unknown as ObservedMoveSubject;
     const fields = isRecordLike(subject.fields) ? subject.fields : {};
     const copyFromConfirmed = moveCopyOfRemoteSubject({
-      projectId: String(copy.issue.project_id),
       issueRef: source.issueRef,
       generation: 0,
       storeRevision: 0,
@@ -2543,10 +2467,10 @@ async function tombstoneRemoteSource(
   }
   if (intent.confirmed !== null) {
     const confirmed = intent.confirmed.event;
-    if (confirmed.change.kind === "project-replace") {
+    if (confirmed.change.kind === "repository-replace") {
       throw new StoreError(
         "remote.effect-mismatch",
-        `The confirmed replacement of ${source.issueRef} is a project event, not the issue tombstone this move froze. ` +
+        `The confirmed replacement of ${source.issueRef} is a repository event, not the issue tombstone this move froze. ` +
           `Nothing was switched.`,
         { operation_id: request.operationId, issueRef: source.issueRef },
       );
@@ -2626,18 +2550,6 @@ async function restoreRemoteSource(
           updatedAt: at,
         },
         transitions: [...(subject.transitions as unknown[]), transition],
-        projectMoves: [
-          ...(subject.projectMoves as unknown[]),
-          {
-            eventId: randomUUID(),
-            fromProject: request.destinationProject,
-            toProject: copy.issue.project_id,
-            actor: request.actor,
-            reason: request.reason,
-            occurredAt: at,
-            issueRevision: revision,
-          },
-        ],
       };
     },
     origin: {
@@ -2646,7 +2558,6 @@ async function restoreRemoteSource(
         operationId: request.operationId,
         issueRef: source.issueRef,
         destinationAuthority: request.destinationAuthority,
-        destinationProject: request.destinationProject,
       },
     },
   }).catch((error: unknown) => {
@@ -2840,7 +2751,6 @@ async function writeDestinationRow(
       destinationIssueId: null,
       sourceAuthority: handoff.sourceAuthority,
       destinationAuthority: handoff.destinationAuthority,
-      destinationProject: handoff.destinationProject,
       actor: handoff.actor,
       reason: handoff.reason,
       phase: "staged",
@@ -2859,7 +2769,6 @@ async function writeDestinationRow(
 
 /** note: One record as a remote source observed it: the reference it holds plus the subject's members. */
 export type ObservedMoveSubject = Readonly<{
-  projectId: string;
   issueRef: string;
   generation: number;
   storeRevision: number;
@@ -2886,7 +2795,6 @@ function observedRows(observed: ObservedMoveSubject, member: keyof ObservedMoveS
 export function moveCopyOfRemoteSubject(observed: ObservedMoveSubject): MoveCopy {
   return {
     issue: {
-      project_id: observed.projectId,
       title: observedText(observed.fields.title),
       kind: observedText(observed.fields.kind),
       severity: observedText(observed.fields.severity),

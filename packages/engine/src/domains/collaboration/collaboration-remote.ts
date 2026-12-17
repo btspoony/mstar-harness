@@ -47,7 +47,7 @@ import {
   CollaborationIdentityError,
   resolveCollaborationLocation,
   type CollaborationLocation,
-  type CollaborationSelectorProject,
+  type CollaborationSelectorBinding,
   type CollaborationSelection,
 } from "../../kernel/collaboration-identity.js";
 import { declinedReservationCause } from "../../kernel/uow.js";
@@ -98,7 +98,7 @@ export type ProviderIssueIdentity = Readonly<{
   issueId: string;
 }>;
 
-/** note: The dedicated provider project one local project is bound to. */
+/** note: The dedicated provider project the repository is bound to. */
 export type ProviderProjectScope = Readonly<{
   provider: "linear";
   workspaceId: string;
@@ -115,7 +115,7 @@ export type ScopeCapabilities = Readonly<{
   privateAudience: boolean;
 }>;
 
-/** note: What the Host Agent's live access check established for one project. */
+/** note: What the Host Agent's live access check established for the repository binding. */
 export type ScopeOutcome =
   | Readonly<{
       kind: "verified";
@@ -127,8 +127,7 @@ export type ScopeOutcome =
 
 /** note: One project's verified (or refused) access at the host's `checkedAt`. */
 export type ScopeCheck = Readonly<{
-  projectId: string;
-  scope: ProviderProjectScope;
+  scope: ProviderProjectScope,
   journalIssueId: string;
   checkedAt: string;
   outcome: ScopeOutcome;
@@ -174,15 +173,7 @@ export type RemoteIssue = Readonly<{
  * to convey what the provider says the project is; nothing here re-introduces a
  * document registry.
  */
-export type RemoteProjectIdentityRecord = Readonly<{
-  title: string;
-  description: string | null;
-  lifecycle: "active" | "archived" | "superseded";
-}>;
-
 export type RemoteSnapshotProject = Readonly<{
-  projectId: string;
-  identity: RemoteProjectIdentityRecord;
   head: readonly string[] | null;
   binding: ProviderProjectScope;
   milestones: readonly RemoteMilestone[];
@@ -509,8 +500,8 @@ const NEGATIVE_OUTCOME_CODES: Readonly<Record<Exclude<ScopeOutcome["kind"], "ver
 
 function scopeCheck(value: unknown, path: string): ScopeCheck {
   const body = record(value, path);
+  allowOnly(body, path, ["scope", "journalIssueId", "checkedAt", "outcome"]);
   return {
-    projectId: text(body.projectId, `${path}.projectId`),
     scope: projectScope(body.scope, `${path}.scope`),
     journalIssueId: linearId(body.journalIssueId, `${path}.journalIssueId`),
     checkedAt: instant(body.checkedAt, `${path}.checkedAt`),
@@ -523,21 +514,13 @@ function verificationBatch(value: unknown): VerificationBatch {
   if (body.version !== 1) invalid("batch.version", "must be 1");
   const selectorCommit = text(body.selectorCommit, "batch.selectorCommit");
   if (!GIT_OBJECT_ID.test(selectorCommit)) invalid("batch.selectorCommit", "must be a Git object id");
+  const checks = list(body.checks, "batch.checks");
+  if (checks.length !== 1) invalid("batch.checks", "must contain exactly one check");
   return {
     version: 1,
     selectorCommit,
     generation: positiveInteger(body.generation, "batch.generation"),
-    checks: list(body.checks, "batch.checks").map((entry, index) => scopeCheck(entry, `batch.checks[${index}]`)),
-  };
-}
-
-function projectIdentity(value: unknown, path: string): RemoteProjectIdentityRecord {
-  const body = record(value, path);
-  allowOnly(body, path, ["title", "description", "lifecycle"]);
-  return {
-    title: text(body.title, `${path}.title`),
-    description: optionalText(body.description, `${path}.description`),
-    lifecycle: oneOf(body.lifecycle, ["active", "archived", "superseded"], `${path}.lifecycle`),
+    checks: checks.map((entry, index) => scopeCheck(entry, `batch.checks[${index}]`)),
   };
 }
 
@@ -872,24 +855,15 @@ function snapshot(value: unknown, check: ScopeCheck): RemoteSnapshot {
     invalid("submission.snapshot.asOf", "cannot be later than the check that verified it");
   }
   const project = record(body.project, "submission.snapshot.project");
-  const projectId = text(project.projectId, "submission.snapshot.project.projectId");
-  if (projectId !== check.projectId) {
-    throw new StoreError(
-      "remote.scope-mismatch",
-      `The snapshot describes project ${projectId}, but this submission addresses ${check.projectId}. Nothing was written.`,
-    );
-  }
   // see packages/engine/src/domains/collaboration/collaboration-remote.ts - // invariant: The project document's members are the contract's own: provider identity, the
   // derived head, the verified binding and the admitted milestones. Document identity comes from Git, so
   // no catalog entry appears here, and the retired `roadmap` member stays refused by name.
-  allowOnly(project, "submission.snapshot.project", ["projectId", "identity", "head", "binding", "milestones"]);
-  const identity = projectIdentity(project.identity, "submission.snapshot.project.identity");
+  allowOnly(project, "submission.snapshot.project", ["head", "binding", "milestones"]);
   const binding = projectScope(project.binding, "submission.snapshot.project.binding");
   if (!sameScope(binding, check.scope)) {
     throw new StoreError(
       "remote.scope-mismatch",
-      `The snapshot's provider project does not equal the verified scope for ${check.projectId}; foreign tenant content is ` +
-        `never cached. Nothing was written.`,
+      "The snapshot's provider project does not equal the verified scope; foreign tenant content is never cached. Nothing was written.",
     );
   }
   const milestones = list(project.milestones, "submission.snapshot.project.milestones").map((entry, index) =>
@@ -907,8 +881,7 @@ function snapshot(value: unknown, check: ScopeCheck): RemoteSnapshot {
     if (!sameScope(issue.identity, check.scope)) {
       throw new StoreError(
         "remote.scope-mismatch",
-        `Issue ${issue.identity.issueId} belongs to another workspace, team or project than ${check.projectId}; a snapshot ` +
-          `never carries foreign scope. Nothing was written.`,
+        `Issue ${issue.identity.issueId} belongs to another workspace, team or provider project than the verified scope; a snapshot never carries foreign scope. Nothing was written.`,
       );
     }
     if (providers.has(issue.identity.issueId)) {
@@ -925,8 +898,6 @@ function snapshot(value: unknown, check: ScopeCheck): RemoteSnapshot {
     asOf,
     coverage: coverage(body.coverage, "submission.snapshot.coverage"),
     project: {
-      projectId,
-      identity,
       head: project.head === null ? null : digestHead(project.head, "submission.snapshot.project.head"),
       binding,
       milestones,
@@ -962,36 +933,30 @@ function remoteSelection(location: CollaborationLocation): CollaborationSelectio
   return location.selection;
 }
 
-function selectedProject(selection: CollaborationSelection, projectId: string): CollaborationSelectorProject {
-  const selected = selection.projects.find((project) => project.localProjectId === projectId);
-  if (selected === undefined) {
-    throw new StoreError(
-      "remote.scope-mismatch",
-      `Project ${projectId} is not selected by the checked selector generation ${String(selection.generation)}. ` +
-        `Nothing was written.`,
-    );
+function selectedBinding(selection: CollaborationSelection): CollaborationSelectorBinding {
+  if (selection.binding === null) {
+    throw new StoreError("remote.scope-mismatch", "The checked remote selector publishes no repository binding. Nothing was written.");
   }
-  return selected;
+  return selection.binding;
 }
 
-function assertCheckAddresses(check: ScopeCheck, selected: CollaborationSelectorProject): void {
+function assertCheckAddresses(check: ScopeCheck, selected: CollaborationSelectorBinding): void {
   const mismatch =
-    check.projectId !== selected.localProjectId ||
-    check.journalIssueId !== selected.journalIssueId ||
+    check.scope.provider !== selected.provider ||
     check.scope.workspaceId !== selected.workspaceId ||
     check.scope.teamId !== selected.teamId ||
-    check.scope.projectId !== selected.projectId;
+    check.scope.projectId !== selected.projectId ||
+    check.journalIssueId !== selected.journalIssueId;
   if (mismatch) {
     throw new StoreError(
       "remote.scope-mismatch",
-      `The check for ${check.projectId} does not address the selected provider project for ` +
-        `${selected.localProjectId}. Nothing was written.`,
+      "The check does not address the repository's selected provider project. Nothing was written.",
     );
   }
   if (check.outcome.kind === "verified" && check.outcome.writerId !== null && check.outcome.writerId !== selected.writerId) {
     throw new StoreError(
       "remote.scope-mismatch",
-      `The verified writer for ${check.projectId} is not the writer the checked selector names. Nothing was written.`,
+      "The verified writer is not the writer the checked selector names. Nothing was written.",
     );
   }
 }
@@ -1001,9 +966,7 @@ function assertCheckCurrent(check: ScopeCheck, now: number): void {
   if (checkedAt > now || now - checkedAt > REMOTE_SCOPE_TTL_MS) {
     throw new StoreError(
       "collaboration.observation-stale",
-      `The check for ${check.projectId} at ${check.checkedAt} is not current: a positive access check must be dated ` +
-        `within ${String(REMOTE_SCOPE_TTL_MS / 1000)} seconds of this process and never in the future. Reverify with the ` +
-        `host; nothing was written.`,
+      `The repository access check at ${check.checkedAt} is not current: it must be dated within ${String(REMOTE_SCOPE_TTL_MS / 1000)} seconds of this process and never in the future. Reverify with the host; nothing was written.`,
     );
   }
 }
@@ -1012,13 +975,12 @@ function negativeRefusal(outcome: ScopeOutcome): StoreError {
   const kind = outcome.kind === "verified" ? "unavailable" : outcome.kind;
   return new StoreError(
     NEGATIVE_OUTCOME_CODES[kind],
-    `The host's access check for this project is ${kind}. Nothing was authorized.`,
+    `The host's access check for the repository binding is ${kind}. Nothing was authorized.`,
   );
 }
 
 export type RemoteProjectStatus = Readonly<{
-  projectId: string;
-  scope: ProviderProjectScope;
+  scope: ProviderProjectScope,
   journalIssueId: string;
   writerId: string | null;
   verifiedAt: string;
@@ -1032,6 +994,7 @@ export type RemoteProjectStatus = Readonly<{
 
 export type RemoteStatus = Readonly<{
   version: 1;
+  project: RemoteProjectStatus;
   selector: Readonly<{ commit: string; generation: number; phase: "active" | "draining" }>;
   binding: Readonly<{
     state: "bound" | "unbound";
@@ -1042,11 +1005,9 @@ export type RemoteStatus = Readonly<{
   }>;
   available: boolean;
   code: string | null;
-  projects: readonly RemoteProjectStatus[];
 }>;
 
 type StoredBindingRow = {
-  project_key: string;
   selector_commit: string;
   workspace_id: string;
   team_id: string;
@@ -1058,7 +1019,6 @@ type StoredBindingRow = {
 };
 
 type StoredObservationRow = {
-  project_key: string;
   revision: number;
   as_of: string | null;
   completeness: "complete" | "partial" | "unavailable";
@@ -1068,22 +1028,22 @@ type StoredObservationRow = {
 function bindingRows(db: StoreDb, generation: number): StoredBindingRow[] {
   return db
     .prepare(
-      "select project_key, selector_commit, workspace_id, team_id, provider_project_id, journal_issue_id, writer_id, " +
-        "verified_at, verification_json from remote_bindings where generation = ? order by project_key",
+      "select selector_commit, workspace_id, team_id, provider_project_id, journal_issue_id, writer_id, " +
+        "verified_at, verification_json from remote_bindings where generation = ?",
     )
     .all(generation)
-    .filter((row): row is StoredBindingRow => row !== null && typeof row === "object" && "project_key" in row && typeof row.project_key === "string");
+    .filter((row): row is StoredBindingRow => row !== null && typeof row === "object" && "selector_commit" in row);
 }
 
 function observationRows(db: StoreDb, generation: number): StoredObservationRow[] {
   return db
     .prepare(
-      "select project_key, revision, as_of, completeness, code from remote_observations where generation = ? order by project_key",
+      "select revision, as_of, completeness, code from remote_observations where generation = ?",
     )
     .all(generation)
     .filter(
       (row): row is StoredObservationRow =>
-        row !== null && typeof row === "object" && "project_key" in row && typeof row.project_key === "string",
+        row !== null && typeof row === "object" && "revision" in row,
     );
 }
 
@@ -1101,10 +1061,10 @@ function outcomeLabel(verificationJson: string): string {
  * each bound project's latest revision, completeness, `asOf` and access verdict.
  * It creates and changes nothing and surfaces no provider content.
  */
-export async function readRemoteStatus(context: StoreContext, projectId?: string): Promise<RemoteStatus> {
+export async function readRemoteStatus(context: StoreContext): Promise<RemoteStatus> {
   const location = resolveCollaborationLocation(context);
   const selection = remoteSelection(location);
-  if (projectId !== undefined) selectedProject(selection, projectId);
+  selectedBinding(selection);
   const recorded = readCollaborationBinding(context);
   const bound = recorded !== null && recorded.version === 3 && recorded.repoKey === location.repoKey ? recorded : null;
   const binding =
@@ -1123,15 +1083,27 @@ export async function readRemoteStatus(context: StoreContext, projectId?: string
           storeId: null,
           epoch: null,
         };
-  const status = (available: boolean, code: string | null, projects: readonly RemoteProjectStatus[]): RemoteStatus => ({
+  const unavailableStatus: RemoteProjectStatus = {
+    scope: { provider: "linear", workspaceId: "", teamId: "", projectId: "" },
+    journalIssueId: "",
+    writerId: null,
+    verifiedAt: "",
+    outcome: "unavailable",
+    revision: 0,
+    completeness: "unavailable",
+    asOf: null,
+    code: null,
+    freshness: "incomplete",
+  };
+  const status = (available: boolean, code: string | null, project: RemoteProjectStatus): RemoteStatus => ({
     version: 1,
+    project,
     selector: { commit: selection.commit, generation: selection.generation, phase: selection.phase },
     binding,
     available,
     code,
-    projects: projectId === undefined ? projects : projects.filter((entry) => entry.projectId === projectId),
   });
-  if (bound === null) return status(false, "collaboration.stale-binding", []);
+  if (bound === null) return status(false, "collaboration.stale-binding", unavailableStatus);
   let handle: CollaborationStoreHandle;
   try {
     handle = await openRemoteCache(context, "read", { location, binding: bound });
@@ -1140,21 +1112,21 @@ export async function readRemoteStatus(context: StoreContext, projectId?: string
       error instanceof StoreError &&
       (error.code === "collaboration.not-initialized" || error.code === "collaboration.not-active")
     ) {
-      return status(false, error.code, []);
+      return status(false, error.code, unavailableStatus);
     }
     throw error;
   }
   try {
     const rows = bindingRows(handle.db, bound.generation);
-    const observations = new Map(observationRows(handle.db, bound.generation).map((row) => [row.project_key, row]));
+    const observation = observationRows(handle.db, bound.generation)[0];
     const now = Date.now();
     const projects = rows.map((row): RemoteProjectStatus => {
-      const observation = observations.get(row.project_key);
+
       const complete = observation?.completeness === "complete";
       const outcome = outcomeLabel(row.verification_json);
       const current = outcome === "verified" && Math.abs(now - Date.parse(row.verified_at)) <= REMOTE_SCOPE_TTL_MS;
       return {
-        projectId: row.project_key,
+
         scope: {
           provider: "linear",
           workspaceId: row.workspace_id,
@@ -1172,12 +1144,7 @@ export async function readRemoteStatus(context: StoreContext, projectId?: string
         freshness: current && complete ? "fresh" : complete ? "expired" : "incomplete",
       };
     });
-    if (projectId !== undefined && !projects.some((entry) => entry.projectId === projectId)) {
-      throw new StoreError(
-        "remote.scope-mismatch",
-        `Project ${projectId} has no binding in the cache reached by this checkout. Run the reviewed remote bind; nothing was changed.`,
-      );
-    }
+
     const unavailable = projects.find((entry) => entry.freshness !== "fresh");
     return status(
       projects.length > 0 && unavailable === undefined,
@@ -1189,7 +1156,7 @@ export async function readRemoteStatus(context: StoreContext, projectId?: string
             (unavailable.freshness === "expired"
               ? "collaboration.observation-stale"
               : "collaboration.observation-incomplete"),
-      projects,
+      projects[0] ?? unavailableStatus,
     );
   } finally {
     handle.close();
@@ -1197,8 +1164,7 @@ export async function readRemoteStatus(context: StoreContext, projectId?: string
 }
 
 export type RemoteAvailability = Readonly<{
-  projectId: string;
-  revision: number;
+  revision: number,
   completeness: "complete" | "partial" | "unavailable";
   code: string | null;
 }>;
@@ -1213,17 +1179,13 @@ export type RemoteBindResult = Readonly<{
   retiredPredecessor: Readonly<{ mode: "local" | "mirror"; storeId: string; epoch: number; path: string }> | null;
 }>;
 
-function availabilityOf(db: StoreDb, generation: number, projects: readonly string[]): readonly RemoteAvailability[] {
-  const observations = new Map(observationRows(db, generation).map((row) => [row.project_key, row]));
-  return projects.map((projectId) => {
-    const observation = observations.get(projectId);
-    return {
-      projectId,
-      revision: observation?.revision ?? 0,
-      completeness: observation?.completeness ?? ("unavailable" as const),
-      code: observation?.code ?? null,
-    };
-  });
+function availabilityOf(db: StoreDb, generation: number): readonly RemoteAvailability[] {
+  const observation = observationRows(db, generation)[0];
+  return [{
+    revision: observation?.revision ?? 0,
+    completeness: observation?.completeness ?? "unavailable",
+    code: observation?.code ?? null,
+  }];
 }
 
 function assertFreshLane(authority: CollaborationAuthority, db: StoreDb): void {
@@ -1331,30 +1293,12 @@ export async function bindRemoteAuthority(context: StoreContext, input: unknown)
     );
   }
 
-  const checks = new Map<string, ScopeCheck>();
-  const now = Date.now();
-  for (const check of batch.checks) {
-    const selected = selectedProject(selection, check.projectId);
-    if (checks.has(check.projectId)) {
-      throw new StoreError(
-        "remote.scope-mismatch",
-        `The bind carries more than one check for ${check.projectId}; exactly one is required. Nothing was changed.`,
-      );
-    }
-    assertCheckAddresses(check, selected);
-    if (check.outcome.kind !== "verified") throw negativeRefusal(check.outcome);
-    assertCheckCurrent(check, now);
-    checks.set(check.projectId, check);
-  }
-  for (const selected of selection.projects) {
-    if (!checks.has(selected.localProjectId)) {
-      throw new StoreError(
-        "remote.scope-mismatch",
-        `The bind carries no check for the selected project ${selected.localProjectId}; every selected project must be ` +
-          `verified. Nothing was changed.`,
-      );
-    }
-  }
+  const selected = selectedBinding(selection);
+  const check = batch.checks[0]!;
+  assertCheckAddresses(check, selected);
+  if (check.outcome.kind !== "verified") throw negativeRefusal(check.outcome);
+  assertCheckCurrent(check, Date.now());
+  const checks = [check];
 
   const recorded = readCollaborationBinding(context);
   if (recorded !== null && recorded.repoKey !== location.repoKey) {
@@ -1532,28 +1476,27 @@ export async function bindRemoteAuthority(context: StoreContext, input: unknown)
     }
     publishStagedLane(db, authority, selection);
     const upsert = db.prepare(
-      "insert into remote_bindings(generation, project_key, selector_commit, provider, workspace_id, team_id, " +
+      "insert into remote_bindings(generation, selector_commit, provider, workspace_id, team_id, " +
         "provider_project_id, journal_issue_id, writer_id, verified_at, verification_json) " +
-        "values (?, ?, ?, 'linear', ?, ?, ?, ?, ?, ?, ?) " +
-        "on conflict(generation, project_key) do update set selector_commit = excluded.selector_commit, " +
+        "values (?, ?, 'linear', ?, ?, ?, ?, ?, ?, ?) " +
+        "on conflict(generation) do update set selector_commit = excluded.selector_commit, " +
         "writer_id = excluded.writer_id, verified_at = excluded.verified_at, verification_json = excluded.verification_json " +
         "where remote_bindings.selector_commit = excluded.selector_commit",
     );
     const observation = db.prepare(
-      "insert or ignore into remote_observations(generation, project_key, revision, as_of, completeness, code, snapshot_json, received_at) " +
-        "values (?, ?, 0, null, 'unavailable', null, null, ?)",
+      "insert or ignore into remote_observations(generation, revision, as_of, completeness, code, snapshot_json, received_at) " +
+        "values (?, 0, null, 'unavailable', null, null, ?)",
     );
     const at = nowRfc3339();
-    for (const check of checks.values()) {
-      const selected = selectedProject(selection, check.projectId);
+    for (const check of checks) {
+      const selected = selectedBinding(selection);
       if (check.outcome.kind !== "verified") throw negativeRefusal(check.outcome);
       const previous = db
-        .prepare("select verified_at, verification_json from remote_bindings where generation = ? and project_key = ?")
-        .get(batch.generation, selected.localProjectId);
-      if (isRecord(previous)) assertCheckAdvances(selected.localProjectId, check, previous, { replayUnsafeFidelity: false });
+        .prepare("select verified_at, verification_json from remote_bindings where generation = ?")
+        .get(batch.generation);
+      if (isRecord(previous)) assertCheckAdvances("the repository binding", check, previous, { replayUnsafeFidelity: false });
       upsert.run(
         batch.generation,
-        selected.localProjectId,
         batch.selectorCommit,
         selected.workspaceId,
         selected.teamId,
@@ -1565,9 +1508,9 @@ export async function bindRemoteAuthority(context: StoreContext, input: unknown)
       );
       const existing = db
         .prepare(
-          "select selector_commit, workspace_id, team_id, provider_project_id from remote_bindings where generation = ? and project_key = ?",
+          "select selector_commit, workspace_id, team_id, provider_project_id from remote_bindings where generation = ?",
         )
-        .get(batch.generation, selected.localProjectId);
+        .get(batch.generation);
       if (
         !isRecord(existing) ||
         existing.selector_commit !== batch.selectorCommit ||
@@ -1577,15 +1520,14 @@ export async function bindRemoteAuthority(context: StoreContext, input: unknown)
       ) {
         throw new StoreError(
           "collaboration.stale-binding",
-          `The recorded binding for ${selected.localProjectId} disagrees with the checked selector; the lane is never ` +
-            `re-keyed in place. Nothing was written.`,
+          "The recorded repository binding disagrees with the checked selector; the lane is never re-keyed in place. Nothing was written.",
         );
       }
-      observation.run(batch.generation, selected.localProjectId, at);
+      observation.run(batch.generation, at);
     }
     return {
       replayed: recordedGeneration === batch.generation,
-      availability: availabilityOf(db, batch.generation, [...checks.keys()]),
+      availability: availabilityOf(db, batch.generation),
       stamp: { storeId: authority.storeId, epoch: authority.epoch },
     };
   }, context);
@@ -1677,7 +1619,6 @@ function recordedOutcome(recorded: Record<string, unknown>): string | null {
 
 function serializeCheck(check: ScopeCheck): ScopeCheck {
   return {
-    projectId: check.projectId,
     scope: { ...check.scope },
     journalIssueId: check.journalIssueId,
     checkedAt: check.checkedAt,
@@ -1694,9 +1635,8 @@ function serializeCheck(check: ScopeCheck): ScopeCheck {
 }
 
 export type RemoteObservationResult = Readonly<{
-  version: 1;
-  projectId: string;
-  generation: number;
+  version: 1,
+  generation: number,
   revision: number;
   completeness: "complete" | "partial";
   asOf: string;
@@ -1737,14 +1677,14 @@ export async function ingestRemoteObservation(
         `is not this checkout's finalized remote binding. Run the reviewed remote bind first; nothing was written.`,
     );
   }
-  const selected = selectedProject(selection, submission.check.projectId);
+  const selected = selectedBinding(selection);
   assertCheckAddresses(submission.check, selected);
   const checkedAt = Date.parse(submission.check.checkedAt);
   const now = Date.now();
   if (checkedAt > now) {
     throw new StoreError(
       "collaboration.observation-stale",
-      `The check for ${submission.check.projectId} is dated in the future (${submission.check.checkedAt}); a host time is ` +
+      `The repository check is dated in the future (${submission.check.checkedAt}); a host time is ` +
         `never accepted ahead of this process. Nothing was written.`,
     );
   }
@@ -1752,14 +1692,14 @@ export async function ingestRemoteObservation(
   if (negative === null && submission.snapshot === null) {
     throw new StoreError(
       "collaboration.observation-incomplete",
-      `A verified check for ${submission.check.projectId} must carry its complete project snapshot; a missing snapshot is ` +
+      `A verified repository check must carry its complete snapshot; a missing snapshot is ` +
         `never recorded as a current result. Nothing was written.`,
     );
   }
   if (negative === null && now - checkedAt > REMOTE_SCOPE_TTL_MS) {
     throw new StoreError(
       "collaboration.observation-stale",
-      `The verified check for ${submission.check.projectId} is older than ${String(REMOTE_SCOPE_TTL_MS / 1000)} seconds, so ` +
+      `The verified repository check is older than ${String(REMOTE_SCOPE_TTL_MS / 1000)} seconds, so ` +
         `it cannot serve a current observation. Reverify with the host and resubmit; nothing was written.`,
     );
   }
@@ -1784,6 +1724,28 @@ export async function ingestRemoteObservation(
   return outcome.recorded;
 }
 
+function legacyProjectKey(
+  db: StoreDb,
+  table: "remote_observations" | "remote_outbox",
+  column: string,
+  value: string | number,
+): string | null {
+  const present = db
+    .prepare("select 1 as found from pragma_table_info('" + table + "') where name = 'project_key'")
+    .get() as { found?: unknown } | undefined;
+  if (present === undefined) return null;
+  const row = db
+    .prepare("select project_key from " + table + " where " + column + " = ? order by project_key limit 1")
+    .get(value) as { project_key?: unknown } | undefined;
+  if (typeof row?.project_key !== "string") {
+    throw new StoreError(
+      "collaboration.unreadable",
+      `The legacy ${table} row for ${String(value)} carries no project_key; nothing was written.`,
+    );
+  }
+  return row.project_key;
+}
+
 function recordObservation(
   db: StoreDb,
   submission: ObservationHeader,
@@ -1793,33 +1755,33 @@ function recordObservation(
 ): { recorded: RemoteObservationResult } | { refused: StoreError } {
   const stored = db
     .prepare(
-      "select verified_at, verification_json, selector_commit from remote_bindings where generation = ? and project_key = ?",
+      "select verified_at, verification_json, selector_commit from remote_bindings where generation = ?",
     )
-    .get(submission.generation, submission.check.projectId);
+    .get(submission.generation);
   if (!isRecord(stored)) {
     throw new StoreError(
       "remote.scope-mismatch",
-      `Project ${submission.check.projectId} is not bound at generation ${String(submission.generation)} in this cache; ` +
+      `The repository is not bound at generation ${String(submission.generation)} in this cache; ` +
         `run the reviewed remote bind first. Nothing was written.`,
     );
   }
   if (stored.selector_commit !== submission.selectorCommit) {
     throw new StoreError(
       "collaboration.stale-binding",
-      `The cache binds ${submission.check.projectId} to another selector commit than the submission names. Nothing was written.`,
+      "The cache binds the repository to another selector commit than the submission names. Nothing was written.",
     );
   }
-  assertCheckAdvances(submission.check.projectId, submission.check, stored, {
+  assertCheckAdvances("the repository binding", submission.check, stored, {
     replayUnsafeFidelity: unsafe !== null,
   });
   const current = db
-    .prepare("select revision from remote_observations where generation = ? and project_key = ?")
-    .get(submission.generation, submission.check.projectId);
+    .prepare("select revision from remote_observations where generation = ?")
+    .get(submission.generation);
   const revision = isRecord(current) && typeof current.revision === "number" ? current.revision : undefined;
   if (revision === undefined) {
     throw new StoreError(
       "collaboration.unreadable",
-      `The cache holds no observation row for ${submission.check.projectId}; rerun the reviewed remote bind. Nothing was written.`,
+      "The cache holds no repository observation row; rerun the reviewed remote bind. Nothing was written.",
     );
   }
   const next = revision + 1;
@@ -1829,22 +1791,20 @@ function recordObservation(
     negative === null && unsafe !== null ? { ...submission.check, outcome: { kind: "unsafe-fidelity" as const } } : submission.check;
   db.prepare(
     "update remote_bindings set verified_at = ?, verification_json = ?, writer_id = ? " +
-      "where generation = ? and project_key = ?",
+      "where generation = ?",
   ).run(
     submission.check.checkedAt,
     JSON.stringify(serializeCheck(recordedCheck)),
     refusal === null && submission.check.outcome.kind === "verified" ? submission.check.outcome.writerId : null,
     submission.generation,
-    submission.check.projectId,
   );
   if (refusal !== null) {
     db.prepare(
       "update remote_observations set revision = ?, as_of = null, completeness = 'unavailable', code = ?, " +
-        "snapshot_json = null, received_at = ? where generation = ? and project_key = ?",
-    ).run(next, refusal.code, at, submission.generation, submission.check.projectId);
-    db.prepare("delete from remote_issue_identities where generation = ? and project_key = ?").run(
+        "snapshot_json = null, received_at = ? where generation = ?",
+    ).run(next, refusal.code, at, submission.generation);
+    db.prepare("delete from remote_issue_identities where generation = ?").run(
       submission.generation,
-      submission.check.projectId,
     );
     return { refused: refusal };
   }
@@ -1852,7 +1812,7 @@ function recordObservation(
     throw new StoreError(
       "collaboration.observation-stale",
       `The submission expects observation revision ${String(submission.expectRevision)}, but the cache holds ` +
-        `${String(revision)} for ${submission.check.projectId}. Re-read the scope and resubmit; nothing was written.`,
+        `${String(revision)} for the repository. Re-read the scope and resubmit; nothing was written.`,
     );
   }
   if (snapshotValue === null) {
@@ -1865,7 +1825,7 @@ function recordObservation(
   const code = snapshotValue.coverage.kind === "partial" ? snapshotValue.coverage.code : null;
   db.prepare(
     "update remote_observations set revision = ?, as_of = ?, completeness = ?, code = ?, snapshot_json = ?, received_at = ? " +
-      "where generation = ? and project_key = ?",
+      "where generation = ?",
   ).run(
     next,
     snapshotValue.asOf,
@@ -1874,27 +1834,32 @@ function recordObservation(
     JSON.stringify(snapshotValue),
     at,
     submission.generation,
-    submission.check.projectId,
   );
-  db.prepare("delete from remote_issue_identities where generation = ? and project_key = ?").run(
+  db.prepare("delete from remote_issue_identities where generation = ?").run(
     submission.generation,
-    submission.check.projectId,
   );
-  const insert = db.prepare(
-    "insert into remote_issue_identities(generation, project_key, provider_issue_id, issue_ref) values (?, ?, ?, ?)",
-  );
+  const legacyProjectKeyValue = legacyProjectKey(db, "remote_observations", "generation", submission.generation);
+  const insert =
+    legacyProjectKeyValue === null
+      ? db.prepare("insert into remote_issue_identities(generation, provider_issue_id, issue_ref) values (?, ?, ?)")
+      : db.prepare(
+          "insert into remote_issue_identities(generation, project_key, provider_issue_id, issue_ref) values (?, ?, ?, ?)",
+        );
   for (const issue of snapshotValue.issues) {
-    insert.run(
-      submission.generation,
-      submission.check.projectId,
-      issue.identity.issueId,
-      issue.mstar === null ? null : issue.mstar.issueRef,
-    );
+    if (legacyProjectKeyValue === null) {
+      insert.run(submission.generation, issue.identity.issueId, issue.mstar === null ? null : issue.mstar.issueRef);
+    } else {
+      insert.run(
+        submission.generation,
+        legacyProjectKeyValue,
+        issue.identity.issueId,
+        issue.mstar === null ? null : issue.mstar.issueRef,
+      );
+    }
   }
   return {
     recorded: {
       version: 1,
-      projectId: submission.check.projectId,
       generation: submission.generation,
       revision: next,
       completeness,
@@ -1906,8 +1871,7 @@ function recordObservation(
 
 /** note: `adopt-issue` addresses one observed, unmarked native issue by immutable identity. */
 export type RemoteAdoptionRequest = Readonly<{
-  projectId: string;
-  issueId: string;
+  issueId: string,
   operationId: string;
   adoption: unknown;
 }>;
@@ -2032,28 +1996,27 @@ function replayedOnly(outcome: RemoteIntent | RemoteNoChange, operationId: strin
  * receipt has confirmed the exact event.
  */
 export async function prepareRemoteAdoption(context: StoreContext, request: RemoteAdoptionRequest): Promise<RemoteIntent> {
-  const projectId = text(request?.projectId, "projectId");
   const issueId = linearId(request?.issueId, "issueId");
   const operationId = linearId(request?.operationId, "operationId");
   const adoption = adoptionDocument(request?.adoption);
   const issueRef = adoption.kind === "retain" ? adoption.issueRef : issueRefForOperation(operationId);
-  const replay = await replayedIntent(context, operationId, "issue-adopt", projectId, issueId, issueRef, null, {
+  const replay = await replayedIntent(context, operationId, "issue-adopt", issueId, issueRef, null, {
     verb: "issue-adopt",
-    request: { projectId, issueId, adoption },
+    request: { issueId, adoption },
   });
   if (replay !== null) return replayedOnly(replay, operationId);
-  const scope = await readWriteScope(context, projectId);
-  selectedProject(scope.selection, projectId);
+  const scope = await readWriteScope(context);
+  selectedBinding(scope.selection);
   const native = scope.snapshot.issues.find((issue) => issue.identity.issueId === issueId);
   if (native === undefined) {
-    throw new IssueError("issue.not-found", `Provider issue ${issueId} is not observed in project ${projectId}; nothing was written.`);
+    throw new IssueError("issue.not-found", `Provider issue ${issueId} is not observed in the repository binding; nothing was written.`);
   }
   if (native.mstar !== null) {
     throw new StoreError(
       "remote.scope-mismatch",
       `Provider issue ${issueId} already carries an MStar marker (${native.mstar.issueRef}); adoption addresses only an ` +
         "observed unmarked native issue, and a differing marker is never replaced. Nothing was written.",
-      { projectId, issueId },
+      { issueId },
     );
   }
   if (adoption.kind === "retain") {
@@ -2063,29 +2026,27 @@ export async function prepareRemoteAdoption(context: StoreContext, request: Remo
         "remote.scope-mismatch",
         `Issue reference ${adoption.issueRef} is already bound to provider issue ${bound.identity.issueId}; a retain never ` +
           "re-adopts a bound reference. Nothing was written.",
-        { projectId, issueRef: adoption.issueRef },
+        { issueRef: adoption.issueRef },
       );
     }
   } else {
-    parseIssuePayload("CaptureInput", { ...adoption.capture, projectId, title: native.nativeTitle });
+    parseIssuePayload("CaptureInput", { ...adoption.capture, title: native.nativeTitle });
   }
   const subject = adoptionSubject(adoption, native.nativeTitle);
   return frozenIntent(await prepareRemoteIssueWrite(context, {
-    projectId,
     operationId,
     issueRef,
     issueId,
     kind: "issue-adopt",
     next: () => subject,
-    origin: { verb: "issue-adopt", request: { projectId, issueId, adoption } },
+    origin: { verb: "issue-adopt", request: { issueId, adoption } },
   }));
 }
 
 /** note: The provider binding an intent was frozen under, exactly as the cache materialized it. */
 export type RemoteIntentBinding = Readonly<{
   generation: number;
-  projectKey: string;
-  selectorCommit: string;
+  selectorCommit: string,
   provider: "linear";
   workspaceId: string;
   teamId: string;
@@ -2100,14 +2061,13 @@ export type RemoteEventChange =
       issueRef: string;
       mstar: Record<string, unknown>;
     }>
-  | Readonly<{ kind: "project-replace"; project: Record<string, unknown> }>;
+  | Readonly<{ kind: "repository-replace"; project: Record<string, unknown> }>;
 
 /** note: The frozen provider event the Host Agent appends; its parents are content digests. */
 export type RemoteEvent = Readonly<{
   version: 1;
   repoKey: string;
-  projectId: string;
-  operationId: string;
+  operationId: string,
   parents: readonly string[];
   change: RemoteEventChange;
 }>;
@@ -2163,8 +2123,7 @@ export type RemoteConfirmedEffect = Readonly<{
 export type RemoteIntent = Readonly<{
   version: 1;
   operationId: string;
-  projectId: string;
-  generation: number;
+  generation: number,
   state: RemoteIntentState;
   requestHash: string;
   target: string | null;
@@ -2182,8 +2141,7 @@ type RemoteUnsettledState = (typeof REMOTE_UNSETTLED_STATES)[number];
 /** note: A pending summary: enough to order, select and settle an intent, never a send permit. */
 export type RemotePendingIntent = Readonly<{
   operationId: string;
-  projectId: string;
-  state: RemoteUnsettledState;
+  state: RemoteUnsettledState,
   requestHash: string;
   target: string | null;
   kind: RemoteEventChange["kind"];
@@ -2192,12 +2150,11 @@ export type RemotePendingIntent = Readonly<{
 
 export type RemotePendingIntents = Readonly<{
   version: 1;
-  projectId: string;
-  generation: number;
+  generation: number,
   intents: readonly RemotePendingIntent[];
 }>;
 
-const REMOTE_CHANGE_KINDS = ["issue-create", "issue-adopt", "issue-replace", "project-replace"] as const;
+const REMOTE_CHANGE_KINDS = ["issue-create", "issue-adopt", "issue-replace", "repository-replace"] as const;
 
 function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
@@ -2274,19 +2231,12 @@ function frozenIssueSubject(value: unknown, path: string, errors?: string[]): Re
 function frozenProjectSubject(
   value: unknown,
   path: string,
-  projectKey: string,
   errors: string[] | undefined,
 ): Record<string, unknown> {
   const body = collected(errors, () => record(value, path), {} as Record<string, unknown>);
   if ("head" in body) invalid(`${path}.head`, "is derived and is not frozen");
   if ("binding" in body) invalid(`${path}.binding`, "is supplied by the selected scope");
-  allowOnly(body, path, ["projectId", "milestones"], errors);
-  const projectId = collected(errors, () => text(body.projectId, `${path}.projectId`), "");
-  if (projectId !== "" && projectId !== projectKey) {
-    const message = `${path}.projectId: must be the event's project`;
-    if (errors === undefined) invalid(`${path}.projectId`, "must be the event's project");
-    errors.push(message);
-  }
+  allowOnly(body, path, ["milestones"], errors);
   const repeated = (member: string, keys: readonly string[], detail: string): void => {
     if (new Set(keys).size === keys.length) return;
     if (errors === undefined) invalid(`${path}.${member}`, detail);
@@ -2300,13 +2250,13 @@ function frozenProjectSubject(
     milestones.map((entry) => entry.milestoneId).filter((id): id is string => typeof id === "string" && id !== ""),
     "must not repeat a milestone id",
   );
-  return { projectId, milestones };
+  return { milestones };
 }
 
 function intentBinding(raw: unknown): RemoteIntentBinding {
   const body = record(raw, "request.binding");
   allowOnly(body, "request.binding", [
-    "generation", "projectKey", "selectorCommit", "provider", "workspaceId", "teamId", "projectId", "journalIssueId",
+    "generation", "selectorCommit", "provider", "workspaceId", "teamId", "projectId", "journalIssueId",
     "writerId",
   ]);
   const selectorCommit = text(body.selectorCommit, "request.binding.selectorCommit");
@@ -2314,7 +2264,7 @@ function intentBinding(raw: unknown): RemoteIntentBinding {
   const writerId = nullableString(body.writerId, "request.binding.writerId");
   return {
     generation: positiveInteger(body.generation, "request.binding.generation"),
-    projectKey: text(body.projectKey, "request.binding.projectKey"),
+
     selectorCommit,
     provider: oneOf(body.provider, ["linear"] as const, "request.binding.provider"),
     workspaceId: linearId(body.workspaceId, "request.binding.workspaceId"),
@@ -2344,7 +2294,7 @@ function remoteEvent(
   path = "request.event",
 ): RemoteEvent {
   const body = record(raw, path);
-  allowOnly(body, path, ["version", "repoKey", "projectId", "operationId", "parents", "change"], errors);
+  allowOnly(body, path, ["version", "repoKey", "operationId", "parents", "change"], errors);
   const versionOk = body.version === 1;
   if (!versionOk) {
     const message = `${path}.version: must be 1`;
@@ -2352,11 +2302,9 @@ function remoteEvent(
     errors.push(message);
   }
   const repoKey = collected(errors, () => text(body.repoKey, `${path}.repoKey`), "");
-  const projectId = collected(errors, () => text(body.projectId, `${path}.projectId`), "");
+
   const operationId = collected(errors, () => linearId(body.operationId, `${path}.operationId`), "");
-  if (errors === undefined && projectId !== binding.projectKey) {
-    invalid(`${path}.projectId`, "must be the binding's project");
-  }
+
   const parents = collected(errors, () => digestHead(body.parents, `${path}.parents`), []);
   const change = record(body.change, `${path}.change`);
   const kind = oneOf(change.kind, REMOTE_CHANGE_KINDS, `${path}.change.kind`);
@@ -2365,9 +2313,9 @@ function remoteEvent(
     errors.push(`${path}.parents: a replacement must cite at least one replaced head`);
   }
   let frozen: RemoteEventChange;
-  if (kind === "project-replace") {
+  if (kind === "repository-replace") {
     allowOnly(change, `${path}.change`, ["kind", "project"], errors);
-    frozen = { kind, project: frozenProjectSubject(change.project, `${path}.change.project`, projectId, errors) };
+    frozen = { kind, project: frozenProjectSubject(change.project, `${path}.change.project`, errors) };
   } else {
     allowOnly(change, `${path}.change`, ["kind", "issueRef", "mstar"], errors);
     frozen = {
@@ -2385,7 +2333,7 @@ function remoteEvent(
       mstar: frozenIssueSubject(change.mstar, `${path}.change.mstar`, errors),
     };
   }
-  return { version: 1, repoKey, projectId, operationId, parents, change: frozen };
+  return { version: 1, repoKey, operationId, parents, change: frozen };
 }
 
 function intentTarget(raw: unknown, change: RemoteEventChange, binding: RemoteIntentBinding): string | null {
@@ -2394,7 +2342,7 @@ function intentTarget(raw: unknown, change: RemoteEventChange, binding: RemoteIn
     return null;
   }
   const target = linearId(raw, "request.target");
-  if (change.kind === "project-replace" && target !== binding.journalIssueId) {
+  if (change.kind === "repository-replace" && target !== binding.journalIssueId) {
     invalid("request.target", "must be the selected journal anchor for a project event");
   }
   return target;
@@ -2420,9 +2368,9 @@ function freezeIntentOn(handle: CollaborationStoreHandle, plan: FreezeRequestPla
   const stored = db
     .prepare(
       "select selector_commit, provider, workspace_id, team_id, provider_project_id, journal_issue_id, writer_id " +
-        "from remote_bindings where generation = ? and project_key = ?",
+        "from remote_bindings where generation = ?",
     )
-    .get(binding.generation, binding.projectKey) as Record<string, unknown> | undefined;
+    .get(binding.generation) as Record<string, unknown> | undefined;
   const materialized =
     stored !== undefined &&
     stored.selector_commit === binding.selectorCommit &&
@@ -2435,13 +2383,12 @@ function freezeIntentOn(handle: CollaborationStoreHandle, plan: FreezeRequestPla
   if (!materialized) {
     throw new StoreError(
       "remote.scope-mismatch",
-      `The cache does not record this request's binding at generation ${String(binding.generation)} for ` +
-        `${binding.projectKey}; nothing was enqueued.`,
+      `The cache does not record this request's binding at generation ${String(binding.generation)}; nothing was enqueued.`,
     );
   }
   const existing = db
     .prepare(
-      "select generation, project_key, request_hash, state, created_at, updated_at, execution_key_json, request_json " +
+      "select generation, request_hash, state, created_at, updated_at, execution_key_json, request_json " +
         "from remote_outbox where operation_id = ?",
     )
     .get(event.operationId) as Record<string, unknown> | undefined;
@@ -2449,7 +2396,7 @@ function freezeIntentOn(handle: CollaborationStoreHandle, plan: FreezeRequestPla
     if (
       existing.request_hash !== requestHash ||
       existing.generation !== binding.generation ||
-      existing.project_key !== binding.projectKey ||
+
       (typeof existing.execution_key_json === "string" ? existing.execution_key_json : null) !== executionJson
     ) {
       throw new StoreError(
@@ -2473,14 +2420,13 @@ function freezeIntentOn(handle: CollaborationStoreHandle, plan: FreezeRequestPla
     );
   }
   const at = nowRfc3339();
-  guard?.({ observationRevision: observationRevisionOf(db, binding.generation, binding.projectKey) }, db);
+  guard?.({ observationRevision: observationRevisionOf(db, binding.generation) }, db);
   db.prepare(
-    "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, " +
-      "execution_key_json, state, created_at, updated_at, migration_key) values (?, ?, ?, ?, ?, ?, 'enqueued', ?, ?, ?)",
+    "insert into remote_outbox(operation_id, generation, request_hash, request_json, " +
+      "execution_key_json, state, created_at, updated_at, migration_key) values (?, ?, ?, ?, ?, 'enqueued', ?, ?, ?)",
   ).run(
     event.operationId,
     binding.generation,
-    binding.projectKey,
     requestHash,
     requestJson,
     executionJson,
@@ -2491,7 +2437,7 @@ function freezeIntentOn(handle: CollaborationStoreHandle, plan: FreezeRequestPla
   return {
     version: 1,
     operationId: event.operationId,
-    projectId: binding.projectKey,
+
     generation: binding.generation,
     state: "enqueued",
     requestHash,
@@ -2556,7 +2502,7 @@ export async function prepareRemoteIntent(
       `The event names repository ${event.repoKey}, not this checkout's ${location.repoKey}; nothing was enqueued.`,
     );
   }
-  const selected = selectedProject(selection, binding.projectKey);
+  const selected = selectedBinding(selection);
   const addresses =
     binding.generation === selection.generation &&
     binding.selectorCommit === selection.commit &&
@@ -2569,7 +2515,7 @@ export async function prepareRemoteIntent(
     throw new StoreError(
       "remote.scope-mismatch",
       `The request's binding does not address the checked selector commit ${selection.commit} generation ` +
-        `${String(selection.generation)} for project ${selected.localProjectId}; nothing was enqueued.`,
+        `${String(selection.generation)} for the repository binding; nothing was enqueued.`,
     );
   }
   const frozenRequest = { binding, event, target, expectedHeads };
@@ -2765,7 +2711,7 @@ export function readOutboxChain(db: StoreDb, operationId: string): OutboxChainTa
         tail: cursor,
         confirmed: {
           recordId: effect.recordId,
-          issueRef: effect.event.change.kind === "project-replace" ? null : effect.event.change.issueRef,
+          issueRef: effect.event.change.kind === "repository-replace" ? null : effect.event.change.issueRef,
         },
         steps,
       };
@@ -2926,7 +2872,7 @@ function intentOf(
   return {
     version: 1,
     operationId,
-    projectId: binding.projectKey,
+
     generation: binding.generation,
     state: row.state as RemoteIntentState,
     requestHash: row.request_hash,
@@ -2949,31 +2895,29 @@ function intentOf(
  * repair holding its recorded confirmed receipt. Listing such a parent would send the operator to
  * `outbox-resolve`, which refuses while that live resolution stands.
  */
-export async function readPendingIntents(context: StoreContext, projectId: string): Promise<RemotePendingIntents> {
-  const project = text(projectId, "projectId");
+export async function readPendingIntents(context: StoreContext): Promise<RemotePendingIntents> {
   const location = resolveCollaborationLocation(context);
   const selection = remoteSelection(location);
-  selectedProject(selection, project);
+  selectedBinding(selection);
   const draining = selection.phase === "draining" && selection.previous?.mode === "remote";
   const generation = draining ? selection.previous!.generation : selection.generation;
   const handle = await openRemoteCacheRecovery(context, "read", undefined, { previousDuringDraining: draining });
   try {
     const rows = handle.db
       .prepare(
-        "select operation_id, generation, project_key, state, resolved_by, request_hash, request_json, created_at " +
+        "select operation_id, generation, state, resolved_by, request_hash, request_json, created_at " +
           "from remote_outbox " +
-          `where generation = ? and project_key = ? and state in (${REMOTE_UNSETTLED_STATES.map(() => "?").join(", ")}) ` +
+          `where generation = ? and state in (${REMOTE_UNSETTLED_STATES.map(() => "?").join(", ")}) ` +
           "order by created_at, operation_id",
       )
-      .all(generation, project, ...REMOTE_UNSETTLED_STATES) as PendingOutboxRow[];
+      .all(generation, ...REMOTE_UNSETTLED_STATES) as PendingOutboxRow[];
     const receiptsPresent = hasReceiptLedger(handle.db);
     return {
       version: 1,
-      projectId: project,
       generation,
       intents: rows
         .filter((row) => !(receiptsPresent && conflictRepairSettled(handle.db, row, receiptsPresent)))
-        .map((row) => pendingIntentOf(row, project)),
+        .map((row) => pendingIntentOf(row)),
     };
   } finally {
     handle.close();
@@ -2983,19 +2927,18 @@ export async function readPendingIntents(context: StoreContext, projectId: strin
 type PendingOutboxRow = {
   operation_id: string;
   generation: unknown;
-  project_key: unknown;
-  state: string;
+  state: string,
   resolved_by: unknown;
   request_hash: string;
   request_json: string;
   created_at: string;
 };
 
-function pendingIntentOf(row: Record<string, unknown>, project: string): RemotePendingIntent {
+function pendingIntentOf(row: Record<string, unknown>): RemotePendingIntent {
   const unreadable = (): never => {
     throw new StoreError(
       "collaboration.unreadable",
-      `The stored outbox row for project ${project} is malformed; nothing was read as a pending intent.`,
+      "The stored outbox row is malformed; nothing was read as a pending intent.",
     );
   };
   if (typeof row.operation_id !== "string" || typeof row.request_hash !== "string" || typeof row.created_at !== "string") {
@@ -3015,7 +2958,6 @@ function pendingIntentOf(row: Record<string, unknown>, project: string): RemoteP
   if (typeof kind !== "string" || !REMOTE_CHANGE_KINDS.includes(kind as RemoteEventChange["kind"])) return unreadable();
   return {
     operationId: row.operation_id,
-    projectId: project,
     state: state as RemoteUnsettledState,
     requestHash: row.request_hash,
     target: isRecord(parsed) && typeof parsed.target === "string" ? parsed.target : null,
@@ -3050,10 +2992,9 @@ export type RemoteReceiptRecord = Readonly<{
  * content member (see Q2: expired/denied access exposes metadata only); it is never a send permit.
  */
 export type RemoteIntentRead = Readonly<{
-  version: 1;
-  operationId: string;
-  projectId: string;
-  generation: number;
+  version: 1,
+  operationId: string,
+  generation: number,
   state: RemoteIntentState;
   attemptId: string | null;
   requestHash: string;
@@ -3084,11 +3025,10 @@ export type RemoteIntentRead = Readonly<{
  * sorted fork-head set. The engine validates it; the provider traversal itself is the host's.
  */
 export type ForkObservation = Readonly<{
-  version: 1;
-  selectorCommit: string;
-  generation: number;
-  projectId: string;
-  conflictOperationId: string;
+  version: 1,
+  selectorCommit: string,
+  generation: number,
+  conflictOperationId: string,
   asOf: string;
   coverage: "complete";
   heads: readonly Readonly<{ recordId: string; issueRef: string; head: string }>[];
@@ -3130,8 +3070,7 @@ type StoredRequest = Readonly<{
 type OutboxIntentRow = Readonly<{
   operationId: string;
   generation: number;
-  projectKey: string;
-  requestHash: string;
+  requestHash: string,
   requestJson: string;
   executionKeyJson: string | null;
   state: RemoteIntentState;
@@ -3155,7 +3094,7 @@ function malformedIntent(operationId: string, detail: string): StoreError {
 function intentRow(db: StoreDb, operationId: string): OutboxIntentRow {
   const row = db
     .prepare(
-      "select operation_id, generation, project_key, request_hash, request_json, execution_key_json, state, attempt_id, " +
+      "select operation_id, generation, request_hash, request_json, execution_key_json, state, attempt_id, " +
         "created_at, updated_at, abandon_reason, resolves, resolved_by from remote_outbox where operation_id = ?",
     )
     .get(operationId) as Record<string, unknown> | undefined;
@@ -3170,7 +3109,7 @@ function intentRow(db: StoreDb, operationId: string): OutboxIntentRow {
   if (
     typeof row.operation_id !== "string" ||
     typeof row.generation !== "number" ||
-    typeof row.project_key !== "string" ||
+
     typeof row.request_hash !== "string" ||
     typeof row.request_json !== "string" ||
     typeof row.created_at !== "string" ||
@@ -3182,7 +3121,7 @@ function intentRow(db: StoreDb, operationId: string): OutboxIntentRow {
   return {
     operationId: row.operation_id,
     generation: row.generation,
-    projectKey: row.project_key,
+
     requestHash: row.request_hash,
     requestJson: row.request_json,
     executionKeyJson: typeof row.execution_key_json === "string" ? row.execution_key_json : null,
@@ -3330,9 +3269,9 @@ function assertFrozenBinding(db: StoreDb, binding: RemoteIntentBinding, operatio
   const stored = db
     .prepare(
       "select selector_commit, provider, workspace_id, team_id, provider_project_id, journal_issue_id " +
-        "from remote_bindings where generation = ? and project_key = ?",
+        "from remote_bindings where generation = ?",
     )
-    .get(binding.generation, binding.projectKey) as Record<string, unknown> | undefined;
+    .get(binding.generation) as Record<string, unknown> | undefined;
   if (
     stored === undefined ||
     stored.selector_commit !== binding.selectorCommit ||
@@ -3345,7 +3284,7 @@ function assertFrozenBinding(db: StoreDb, binding: RemoteIntentBinding, operatio
     throw new StoreError(
       "collaboration.stale-binding",
       `Operation ${operationId} was frozen under a binding the cache no longer records at generation ` +
-        `${String(binding.generation)} for ${binding.projectKey}; it is read only under its original binding. ` +
+        `${String(binding.generation)} for the repository binding; it is read only under its original binding. ` +
         `Nothing was changed.`,
       { operationId, generation: binding.generation },
     );
@@ -3543,7 +3482,6 @@ function frozenEvent(raw: unknown, path: string, errors?: string[]): RemoteEvent
   const body = collected(errors, () => record(raw, path), {} as Record<string, unknown>);
   const binding = intentBinding({
     generation: 1,
-    projectKey: typeof body.projectId === "string" && body.projectId !== "" ? body.projectId : "frozen-event-placeholder",
     selectorCommit: "0".repeat(40),
     provider: "linear",
     workspaceId: "00000000-0000-4000-8000-000000000000",
@@ -3648,14 +3586,14 @@ function assertConflictEvidence(outcome: RemoteReceiptOutcome, request: StoredRe
     const event = observed.event;
     if (
       event.repoKey !== frozen.event.repoKey ||
-      event.projectId !== frozen.event.projectId ||
+
       event.change.kind !== frozen.event.change.kind
     ) {
       return foreign("carries a record of another repository, project or change kind", {
         observedOperation: event.operationId,
       });
     }
-    if (event.change.kind !== "project-replace" && frozen.event.change.kind !== "project-replace") {
+    if (event.change.kind !== "repository-replace" && frozen.event.change.kind !== "repository-replace") {
       if (event.change.issueRef !== frozen.event.change.issueRef) {
         return foreign("carries a record of another portable issue", { observedIssueRef: event.change.issueRef });
       }
@@ -3685,7 +3623,7 @@ function receiptHashOf(source: "receipt" | "reconcile", receipt: RemoteReceiptEn
         observedAt: receipt.observedAt,
         operationId: receipt.operationId,
         outcome,
-        projectId: receipt.projectId,
+
         requestHash: receipt.requestHash,
         selectorCommit: receipt.selectorCommit,
       }),
@@ -3695,11 +3633,10 @@ function receiptHashOf(source: "receipt" | "reconcile", receipt: RemoteReceiptEn
 }
 
 type RemoteReceiptEnvelope = Readonly<{
-  version: 1;
-  selectorCommit: string;
-  generation: number;
-  projectId: string;
-  operationId: string;
+  version: 1,
+  selectorCommit: string,
+  generation: number,
+  operationId: string,
   attemptId: string;
   requestHash: string;
   observedAt: string;
@@ -3711,7 +3648,7 @@ function receiptEnvelope(raw: unknown, source: "receipt" | "reconcile"): RemoteR
   const errors: string[] = [];
   const body = collected(errors, () => record(raw, "receipt"), {} as Record<string, unknown>);
   allowOnly(body, "receipt", [
-    "version", "selectorCommit", "generation", "projectId", "operationId", "attemptId", "requestHash", "observedAt",
+    "version", "selectorCommit", "generation", "operationId", "attemptId", "requestHash", "observedAt",
     "outcome",
   ], errors);
   if (body.version !== 1) errors.push("receipt.version: must be 1");
@@ -3720,7 +3657,7 @@ function receiptEnvelope(raw: unknown, source: "receipt" | "reconcile"): RemoteR
     errors.push("receipt.selectorCommit: must be a Git object id");
   }
   const generation = collected(errors, () => positiveInteger(body.generation, "receipt.generation"), 0);
-  const projectId = collected(errors, () => text(body.projectId, "receipt.projectId"), "");
+
   const operationId = collected(errors, () => linearId(body.operationId, "receipt.operationId"), "");
   const attemptId = collected(errors, () => linearId(body.attemptId, "receipt.attemptId"), "");
   const requestHash = collected(errors, () => digest(body.requestHash, "receipt.requestHash"), "");
@@ -3737,7 +3674,6 @@ function receiptEnvelope(raw: unknown, source: "receipt" | "reconcile"): RemoteR
     version: 1,
     selectorCommit,
     generation,
-    projectId,
     operationId,
     attemptId,
     requestHash,
@@ -3746,13 +3682,13 @@ function receiptEnvelope(raw: unknown, source: "receipt" | "reconcile"): RemoteR
   };
 }
 
-function invalidateConfirmedBase(db: StoreDb, generation: number, projectKey: string, code = "remote.effect-confirmed"): void {
+function invalidateConfirmedBase(db: StoreDb, generation: number, code = "remote.effect-confirmed"): void {
   const at = nowRfc3339();
   db.prepare(
     "update remote_observations set revision = revision + 1, as_of = null, completeness = 'unavailable', " +
-      "code = ?, snapshot_json = null, received_at = ? where generation = ? and project_key = ?",
-  ).run(code, at, generation, projectKey);
-  db.prepare("delete from remote_issue_identities where generation = ? and project_key = ?").run(generation, projectKey);
+      "code = ?, snapshot_json = null, received_at = ? where generation = ?",
+  ).run(code, at, generation);
+  db.prepare("delete from remote_issue_identities where generation = ?").run(generation);
 }
 
 function hasConflictReceipt(db: StoreDb, operationId: string): boolean {
@@ -3791,9 +3727,9 @@ async function recordReceiptEvidence(
   return withRemoteCacheRecoveryWrite(context, (handle) => {
     const settled = settleReceiptOn(handle.db, envelope, source, admittedLane(context));
     if (settled.invalidate === "confirmed") {
-      invalidateConfirmedBase(handle.db, settled.generation, settled.projectKey);
+      invalidateConfirmedBase(handle.db, settled.generation);
     } else if (settled.invalidate === "conflict") {
-      invalidateConfirmedBase(handle.db, settled.generation, settled.projectKey, "remote.effect-conflict");
+      invalidateConfirmedBase(handle.db, settled.generation, "remote.effect-conflict");
     }
     return settled.read;
   }, { previousDuringDraining: source === "reconcile", settleOutbox: true });
@@ -3804,8 +3740,7 @@ type SettledLane = Readonly<{ generation: number; selectorCommit: string }>;
 type SettledReceipt = Readonly<{
   read: RemoteIntentRead;
   generation: number;
-  projectKey: string;
-  issueRef: string | null;
+  issueRef: string | null,
   invalidate: "confirmed" | "conflict" | null;
 }>;
 
@@ -3817,18 +3752,17 @@ function settleReceiptOn(
 ): SettledReceipt {
   const row = intentRow(db, envelope.operationId);
   noSettledClaim(row, "A receipt names what one dispatched attempt observed, and this claim was never sent.");
-  if (row.generation !== envelope.generation || row.projectKey !== envelope.projectId) {
+  if (row.generation !== envelope.generation) {
     throw new StoreError(
       "collaboration.stale-binding",
-      `Operation ${envelope.operationId} was frozen for project ${row.projectKey} at generation ` +
-        `${String(row.generation)}, not the receipt's ${envelope.projectId} at generation ` +
-        `${String(envelope.generation)}; recovery runs under the original binding. Nothing was changed.`,
+      `Operation ${envelope.operationId} was frozen at generation ${String(row.generation)}, not the receipt's ` +
+        `generation ${String(envelope.generation)}; recovery runs under the original binding. Nothing was changed.`,
       { operationId: envelope.operationId },
     );
   }
   const stored = storedRequest(row);
   const change = stored.request.event.change;
-  const issueRef = change.kind === "project-replace" ? null : change.issueRef;
+  const issueRef = change.kind === "repository-replace" ? null : change.issueRef;
   assertAdmittedLane(lane, row, stored.request.binding, envelope.operationId, `${source} of this attempt`);
   if (envelope.selectorCommit !== stored.request.binding.selectorCommit) {
     throw new StoreError(
@@ -3867,9 +3801,9 @@ function settleReceiptOn(
     .get(envelope.operationId, receiptHash) as { found?: number } | undefined;
   if (recorded !== undefined) {
     return {
-      read: intentRead(db, row, stored, readPermission(db, row.generation, row.projectKey)),
+      read: intentRead(db, row, stored, readPermission(db, row.generation)),
       generation: row.generation,
-      projectKey: row.projectKey,
+
       issueRef,
       invalidate: null,
     };
@@ -3914,7 +3848,7 @@ function settleReceiptOn(
       observedAt: envelope.observedAt,
       operationId: envelope.operationId,
       outcome,
-      projectId: envelope.projectId,
+
       requestHash: envelope.requestHash,
       selectorCommit: envelope.selectorCommit,
       source,
@@ -3938,9 +3872,9 @@ function settleReceiptOn(
     invalidate = "conflict";
   }
   return {
-    read: intentRead(db, intentRow(db, envelope.operationId), stored, readPermission(db, row.generation, row.projectKey)),
+    read: intentRead(db, intentRow(db, envelope.operationId), stored, readPermission(db, row.generation)),
     generation: row.generation,
-    projectKey: row.projectKey,
+
     issueRef,
     invalidate,
   };
@@ -4010,8 +3944,7 @@ export type RemoteBatchDispatch =
       kind: "permit";
       version: 1;
       batchId: string;
-      projectKey: string;
-      operationId: string;
+      operationId: string,
       attemptId: string;
       binding: RemoteIntentBinding;
       observation: Readonly<{ generation: number; revision: number; asOf: string | null }>;
@@ -4023,8 +3956,7 @@ export type RemoteBatchDispatch =
   | Readonly<{
       kind: "state";
       batchId: string;
-      projectKey: string;
-      operationId: string | null;
+      operationId: string | null,
       attemptId: string | null;
       state: RemoteIntentState | null;
       requestHash: string | null;
@@ -4041,15 +3973,13 @@ export type RemoteBatchReceiptItem = Readonly<{
 
 export type RemoteBatchReceiptResult = Readonly<{
   batchId: string;
-  projectKey: string;
-  items: readonly RemoteBatchReceiptItem[];
+  items: readonly RemoteBatchReceiptItem[],
   baseInvalidated: boolean;
 }>;
 
 type ParsedMigration = Readonly<{
   migrationId: string;
-  projectId: string;
-  milestones: readonly unknown[];
+  milestones: readonly unknown[],
   issues: readonly Readonly<{ issueRef: IssueRef; subject: Record<string, unknown> }>[];
 }>;
 
@@ -4068,10 +3998,10 @@ function parseManifestText(text: string): unknown {
 function migrationDocument(raw: unknown): ParsedMigration {
   const errors: string[] = [];
   const body = collected(errors, () => record(raw, "manifest"), {} as Record<string, unknown>);
-  allowOnly(body, "manifest", ["version", "migrationId", "projectId", "source", "milestones", "issues"], errors);
+  allowOnly(body, "manifest", ["version", "migrationId", "source", "milestones", "issues"], errors);
   if (body.version !== 1) errors.push("manifest.version: must be 1");
   const migrationId = collected(errors, () => linearId(body.migrationId, "manifest.migrationId"), "");
-  const projectId = collected(errors, () => text(body.projectId, "manifest.projectId"), "");
+
   const source = collected(errors, () => record(body.source, "manifest.source"), {} as Record<string, unknown>);
   collected(errors, () => text(source.repoKey, "manifest.source.repoKey"), "");
   collected(errors, () => text(source.storeId, "manifest.source.storeId"), "");
@@ -4102,7 +4032,7 @@ function migrationDocument(raw: unknown): ParsedMigration {
         "for this document's shape.",
     );
   }
-  return { migrationId, projectId, milestones, issues };
+  return { migrationId, milestones, issues };
 }
 
 function freezePlanOf(
@@ -4236,14 +4166,14 @@ function sameMilestoneSet(
 }
 
 function sameIssueContent(frozen: RemoteEvent, fresh: RemoteEvent): boolean {
-  if (frozen.change.kind === "project-replace" || fresh.change.kind === "project-replace") return false;
+  if (frozen.change.kind === "repository-replace" || fresh.change.kind === "repository-replace") return false;
   return isDeepStrictEqual(frozen.change.mstar, fresh.change.mstar);
 }
 
 /**
  * `migrate-admit` / `admitRemoteBatch`: one complete observation authorizes one bounded window. A
  * migration item is addressed by its key `(migrationId, issueRef)` — `(migrationId, "milestones")`
- * for the one project-replace — recorded in `remote_outbox.migration_key`; its operation id is
+ * for the one repository-replace — recorded in `remote_outbox.migration_key`; its operation id is
  * derived per attempt, so a re-admission after a provably-unsent attempt never reuses an id. Only the
  * requested window is validated: an observation that already carries an earlier window's real
  * effects is the expected input to the next window. The whole admission is one transaction.
@@ -4252,10 +4182,9 @@ export async function admitRemoteBatch(
   context: StoreContext,
   rawManifest: unknown,
   from?: number,
-  projectId?: string,
 ): Promise<RemoteBatchAdmission> {
   const manifest = migrationDocument(rawManifest);
-  return admitManifest(context, manifest, rawManifest as object, from, projectId);
+  return admitManifest(context, manifest, rawManifest as object, from);
 }
 
 function assertManifestTextReproducible(text: string): void {
@@ -4276,10 +4205,9 @@ export async function admitRemoteBatchDocument(
   document: unknown,
   text: string,
   from?: number,
-  projectId?: string,
 ): Promise<RemoteBatchAdmission> {
   assertManifestTextReproducible(text);
-  return admitManifest(context, migrationDocument(document), text, from, projectId);
+  return admitManifest(context, migrationDocument(document), text, from);
 }
 
 /**
@@ -4290,10 +4218,9 @@ export async function admitRemoteBatchText(
   context: StoreContext,
   text: string,
   from?: number,
-  projectId?: string,
 ): Promise<RemoteBatchAdmission> {
   assertManifestTextReproducible(text);
-  return admitRemoteBatchDocument(context, parseManifestText(text), text, from, projectId);
+  return admitRemoteBatchDocument(context, parseManifestText(text), text, from);
 }
 
 async function admitManifest(
@@ -4301,16 +4228,7 @@ async function admitManifest(
   manifest: ParsedMigration,
   manifestSource: object | string,
   from: number | undefined,
-  projectId: string | undefined,
 ): Promise<RemoteBatchAdmission> {
-  if (projectId !== undefined && projectId !== manifest.projectId) {
-    throw new StoreError(
-      "remote.input-invalid",
-      `--project names ${projectId}, but the manifest migrates ${manifest.projectId}; one admission migrates the project ` +
-        "its own document names. Nothing was admitted.",
-      { projectId, manifestProjectId: manifest.projectId },
-    );
-  }
   const index = from ?? 0;
   if (!Number.isSafeInteger(index) || index < 0) {
     throw new StoreError(
@@ -4318,7 +4236,7 @@ async function admitManifest(
       "--from must be a non-negative integer index over the manifest's issues. Nothing was admitted.",
     );
   }
-  const scope = await readWriteScope(context, manifest.projectId);
+  const scope = await readWriteScope(context);
   const milestoneWindow = index === 0;
   const withMilestonesItem = manifest.milestones.length > 0 && milestoneWindow;
   const capacity = REMOTE_MIGRATION_BATCH_LIMIT - (withMilestonesItem ? 1 : 0);
@@ -4354,7 +4272,7 @@ async function admitManifest(
     suppliedMilestoneIds.add(entry.milestoneId);
   }
   const head = scope.snapshot.project.head ?? [];
-  const guard = proveSampledBase(manifest.projectId, scope.observationRevision, undefined);
+  const guard = proveSampledBase("the repository binding", scope.observationRevision, undefined);
   const keyOf = (part: string): string => `${manifest.migrationId}:${part}`;
   const windowKeys = [...slice.map((item) => keyOf(item.issueRef)), ...(milestoneWindow ? [keyOf("milestones")] : [])];
   const originJson = canonicalJson({ migrationId: manifest.migrationId });
@@ -4363,9 +4281,9 @@ async function admitManifest(
   return withRemoteCacheWrite(context, (handle) => {
     const db = handle.db;
     const generation = scope.binding.generation;
-    const projectKey = scope.binding.projectKey;
+
     assertScopeCurrent(
-      scopeRow(db, generation, projectKey),
+      scopeRow(db, generation),
       scope.binding,
       (detail): never => {
         throw new StoreError(
@@ -4381,10 +4299,10 @@ async function admitManifest(
       db
         .prepare(
           "select operation_id, migration_key, state, attempt_id, request_hash, request_json, batch_id, created_at " +
-            `from remote_outbox where project_key = ? and migration_key in (${windowKeys.map(() => "?").join(", ")}) ` +
+            `from remote_outbox where migration_key in (${windowKeys.map(() => "?").join(", ")}) ` +
             "order by created_at, operation_id",
         )
-        .all(projectKey, ...windowKeys) as Array<Record<string, unknown>>
+        .all(...windowKeys) as Array<Record<string, unknown>>
     ).map((row): MigrationOutboxRow => {
       const state = row.state;
       if (
@@ -4440,13 +4358,11 @@ async function admitManifest(
           {
             version: 1,
             repoKey: scope.location.repoKey,
-            projectId: projectKey,
             operationId,
             parents: head,
             change: {
-              kind: "project-replace",
+              kind: "repository-replace",
               project: {
-                projectId: projectKey,
                 milestones: [...scope.snapshot.project.milestones, ...suppliedMilestones],
               },
             },
@@ -4465,7 +4381,6 @@ async function admitManifest(
         {
           version: 1,
           repoKey: scope.location.repoKey,
-          projectId: projectKey,
           operationId,
           parents: [],
           change: { kind: "issue-create", issueRef, mstar: item.subject },
@@ -4493,14 +4408,14 @@ async function admitManifest(
       );
     };
 
-    const chain = outboxChain(db, generation, projectKey);
+    const chain = outboxChain(db, generation);
     const outside = db
       .prepare(
-        "select operation_id, state from remote_outbox where generation = ? and project_key = ? " +
+        "select operation_id, state from remote_outbox where generation = ? " +
           "and state in ('enqueued','unconfirmed','conflict') " +
           "and (migration_key is null or migration_key not like ?) order by created_at, operation_id",
       )
-      .all(generation, projectKey, `${manifest.migrationId}:%`) as Array<{ operation_id?: unknown; state?: unknown }>;
+      .all(generation, `${manifest.migrationId}:%`) as Array<{ operation_id?: unknown; state?: unknown }>;
     const blocking = outside.find((entry) => {
       if (entry.state !== "conflict" || typeof entry.operation_id !== "string") return true;
       return !conflictMerged(db, chain, entry.operation_id, scope.snapshot);
@@ -4519,10 +4434,10 @@ async function admitManifest(
     const confirmedOwner = (issueRef: IssueRef): ObservedBindingOwner | null => {
       const candidates = db
         .prepare(
-          "select operation_id, request_json from remote_outbox where project_key = ? " +
+          "select operation_id, request_json from remote_outbox where generation = ? " +
             "and state = 'confirmed' and request_json like ? order by created_at, operation_id",
         )
-        .all(projectKey, `%${issueRef}%`) as Array<{ operation_id?: unknown; request_json?: unknown }>;
+        .all(generation, `%${issueRef}%`) as Array<{ operation_id?: unknown; request_json?: unknown }>;
       for (const candidate of candidates) {
         if (typeof candidate.operation_id !== "string" || typeof candidate.request_json !== "string") continue;
         try {
@@ -4583,7 +4498,7 @@ async function admitManifest(
         if (!observedMilestones.has(entry.milestoneId)) continue;
         throw new StoreError(
           "remote.scope-mismatch",
-          `Milestone ${entry.milestoneId} already exists in the observed project journal, so a project-replace would ` +
+          `Milestone ${entry.milestoneId} already exists in the observed project journal, so a repository-replace would ` +
             "repeat its identity. Nothing was admitted.",
           { milestoneId: entry.milestoneId },
         );
@@ -4793,9 +4708,9 @@ async function admitManifest(
       const batch = db
         .prepare(
           "select batch_id, attempt_id from remote_outbox_batches where kind = 'migration' and generation = ? " +
-            "and project_key = ? and from_index = ? and origin_json = ? order by admitted_at desc, batch_id desc limit 1",
+            "and from_index = ? and origin_json = ? order by admitted_at desc, batch_id desc limit 1",
         )
-        .get(generation, projectKey, index, originJson) as { batch_id?: unknown; attempt_id?: unknown } | undefined;
+        .get(generation, index, originJson) as { batch_id?: unknown; attempt_id?: unknown } | undefined;
       if (batch === undefined || typeof batch.batch_id !== "string" || typeof batch.attempt_id !== "string") {
         throw new StoreError(
           "remote.dispatch-refused",
@@ -4826,14 +4741,13 @@ async function admitManifest(
           plan.kind === "rebound",
       ).length;
       db.prepare(
-        "insert into remote_outbox_batches(batch_id, attempt_id, kind, generation, project_key, origin_json, " +
+        "insert into remote_outbox_batches(batch_id, attempt_id, kind, generation, origin_json, " +
           "observation_revision, as_of, item_count, from_index, admitted_at) " +
-          "values (?, ?, 'migration', ?, ?, ?, ?, ?, ?, ?, ?)",
+          "values (?, ?, 'migration', ?, ?, ?, ?, ?, ?, ?)",
       ).run(
         batchId,
         attemptId,
         generation,
-        projectKey,
         originJson,
         scope.observationRevision,
         scope.asOf ?? at,
@@ -4856,14 +4770,14 @@ async function admitManifest(
 
     const at = nowRfc3339();
     const attachRow = db.prepare(
-      "update remote_outbox set batch_id = ? where operation_id = ? and project_key = ? and state = 'enqueued'",
+      "update remote_outbox set batch_id = ? where operation_id = ? and state = 'enqueued'",
     );
     const abandonRow = db.prepare(
       "update remote_outbox set state = 'abandoned', abandon_reason = ?, updated_at = ? " +
-        "where operation_id = ? and project_key = ? and state = 'enqueued'",
+        "where operation_id = ? and state = 'enqueued'",
     );
     const abandon = (operationId: string, reason: string): void => {
-      const changed = abandonRow.run(reason, at, operationId, projectKey) as { changes?: number };
+      const changed = abandonRow.run(reason, at, operationId) as { changes?: number };
       if (changed.changes !== 1) {
         throw new StoreError(
           "remote.dispatch-refused",
@@ -4898,8 +4812,8 @@ async function admitManifest(
       if (plan.kind === "observed-binding") {
         db.prepare(
           "update remote_outbox set state = 'abandoned', abandon_reason = 'observed-binding', updated_at = ? " +
-            "where project_key = ? and migration_key = ? and state = 'enqueued'",
-        ).run(at, projectKey, plan.migrationKey);
+            "where generation = ? and migration_key = ? and state = 'enqueued'",
+        ).run(at, generation, plan.migrationKey);
         const stillUnsent = plan.previousState === null || plan.previousState === "enqueued";
         items.push({
           operationId: plan.previousOperationId,
@@ -4925,7 +4839,7 @@ async function admitManifest(
         continue;
       }
       if (plan.kind === "rebound") {
-        const changed = attachRow.run(admitted.batchId, plan.operationId, projectKey) as { changes?: number };
+        const changed = attachRow.run(admitted.batchId, plan.operationId) as { changes?: number };
         if (changed.changes !== 1) {
           throw new StoreError(
             "remote.dispatch-refused",
@@ -4945,7 +4859,7 @@ async function admitManifest(
       if (plan.kind === "content-changed") abandon(plan.previousOperationId, "content-changed");
       if (plan.kind === "rebased") abandon(plan.previousOperationId, "journal-head-moved");
       const operationId = derivedOperationUuid(
-        `migrate:${projectKey}:${manifest.migrationId}:${plan.keyPart}:${String(plan.attempt)}`,
+        `migrate:${manifest.migrationId}:${plan.keyPart}:${String(plan.attempt)}`,
       );
       const origin: RemoteWriteOrigin = {
         verb: "remote-migrate",
@@ -4968,7 +4882,7 @@ async function admitManifest(
         keyOf(plan.keyPart),
       );
       const intent = freezeIntentOn(handle, freezePlan);
-      const attached = attachRow.run(admitted.batchId, intent.operationId, projectKey) as { changes?: number };
+      const attached = attachRow.run(admitted.batchId, intent.operationId) as { changes?: number };
       if (attached.changes !== 1) {
         throw new StoreError(
           "remote.dispatch-refused",
@@ -4989,13 +4903,13 @@ async function admitManifest(
     const prior = new Set<string>();
     for (const row of recordedRows) if (row.batchId !== null && row.batchId !== admitted.batchId) prior.add(row.batchId);
     const supersede = db.prepare(
-      "update remote_outbox_batches set state = 'superseded' where batch_id = ? and project_key = ? and state = 'admitted'",
+      "update remote_outbox_batches set state = 'superseded' where batch_id = ? and state = 'admitted'",
     );
     for (const batchId of prior) {
       const enqueued = db
         .prepare("select count(*) as n from remote_outbox where batch_id = ? and state = 'enqueued'")
         .get(batchId) as { n?: unknown };
-      if (enqueued.n === 0) supersede.run(batchId, projectKey);
+      if (enqueued.n === 0) supersede.run(batchId);
     }
 
     return {
@@ -5063,7 +4977,7 @@ export async function dispatchRemoteBatch(
     }
     const batch = db
       .prepare(
-        "select batch_id, attempt_id, generation, project_key, observation_revision, as_of " +
+        "select batch_id, attempt_id, generation, observation_revision, as_of " +
           "from remote_outbox_batches where batch_id = ? and kind = 'migration'",
       )
       .get(batchId) as Record<string, unknown> | undefined;
@@ -5071,7 +4985,6 @@ export async function dispatchRemoteBatch(
       batch === undefined ||
       typeof batch.attempt_id !== "string" ||
       typeof batch.generation !== "number" ||
-      typeof batch.project_key !== "string" ||
       typeof batch.observation_revision !== "number"
     ) {
       throw new StoreError(
@@ -5082,7 +4995,6 @@ export async function dispatchRemoteBatch(
       );
     }
     const generation = batch.generation;
-    const projectKey = batch.project_key;
     if (generation !== selection.generation) {
       throw new StoreError(
         "collaboration.stale-binding",
@@ -5122,7 +5034,6 @@ export async function dispatchRemoteBatch(
     const emptyState = (): RemoteBatchDispatch => ({
       kind: "state",
       batchId,
-      projectKey,
       operationId: null,
       attemptId: null,
       state: null,
@@ -5132,30 +5043,28 @@ export async function dispatchRemoteBatch(
     if (addressed === null) {
       const next = db
         .prepare(
-          "select operation_id from remote_outbox where batch_id = ? and project_key = ? and state = 'enqueued' " +
+          "select operation_id from remote_outbox where batch_id = ? and state = 'enqueued' " +
             "order by rowid limit 1",
         )
-        .get(batchId, projectKey) as { operation_id?: unknown } | undefined;
+        .get(batchId) as { operation_id?: unknown } | undefined;
       if (typeof next?.operation_id !== "string") return emptyState();
       addressed = intentRow(db, next.operation_id);
     }
     const item = addressed;
     const ownedBatch = batchIdOf(db, item.operationId);
-    if (item.projectKey !== projectKey || ownedBatch !== batchId) {
+    if (ownedBatch !== batchId) {
       throw new StoreError(
         "remote.dispatch-refused",
-        `Batch ${batchId} of project ${String(projectKey)} does not contain operation ${item.operationId} ` +
-          `(its project is ${item.projectKey}, its batch ${String(ownedBatch)}); a cross-project or non-member ` +
-          "dispatch is never admitted. Nothing was sent.",
-        { batchId, operationId: item.operationId, projectKey, reason: "not-a-member" },
+        `Batch ${batchId} does not contain operation ${item.operationId} (its batch is ${String(ownedBatch)}); ` +
+          "a non-member dispatch is never admitted. Nothing was sent.",
+        { batchId, operationId: item.operationId, reason: "not-a-member" },
       );
     }
     if (item.state !== "enqueued") {
       return {
         kind: "state",
         batchId,
-        projectKey,
-        operationId: item.operationId,
+          operationId: item.operationId,
         attemptId: item.attemptId,
         state: item.state,
         requestHash: item.requestHash,
@@ -5173,11 +5082,11 @@ export async function dispatchRemoteBatch(
     const expiresAtMs = asOf === null ? Number.NaN : Date.parse(asOf) + REMOTE_SCOPE_TTL_MS;
     const expiresAt = Number.isFinite(expiresAtMs) ? new Date(expiresAtMs).toISOString() : null;
     const assertWindow = (): void => {
-      const current = observationRevisionOf(db, generation, projectKey);
+      const current = observationRevisionOf(db, generation);
       if (current !== observation.revision) {
         throw new StoreError(
           "collaboration.observation-stale",
-          `The observation of project ${projectKey} moved since batch ${batchId} was admitted (revision ` +
+          `The repository observation moved since batch ${batchId} was admitted (revision ` +
             `${String(observation.revision)} at admission, ${String(current)} now), so its items can no longer be ` +
             "dispatched. Observe the whole scope again and re-admit the window; no permit was issued and nothing changed.",
           { batchId, observation, currentRevision: current },
@@ -5201,17 +5110,17 @@ export async function dispatchRemoteBatch(
         );
       }
       const writerId = (() => {
-        const scope = scopeRow(db, generation, projectKey);
+        const scope = scopeRow(db, generation);
         return typeof scope?.writer_id === "string" ? scope.writer_id : null;
       })();
       if (
-        readPermission(db, generation, projectKey) !== "full" ||
+        readPermission(db, generation) !== "full" ||
         stored.request.binding.writerId === null ||
         writerId !== stored.request.binding.writerId
       ) {
         throw new StoreError(
           "remote.revoked",
-          `This checkout's access to project ${projectKey} is revoked or no longer current, so batch ${batchId} ` +
+          `This checkout's access to the repository binding is revoked or no longer current, so batch ${batchId} ` +
             `cannot be dispatched. Reverify the scope and resubmit an observation; no permit was issued and nothing changed.`,
           { batchId, operationId: item.operationId, reason: "access-revoked" },
         );
@@ -5221,7 +5130,6 @@ export async function dispatchRemoteBatch(
       kind: "permit",
       version: 1,
       batchId,
-      projectKey,
       operationId: item.operationId,
       attemptId,
       binding: stored.request.binding,
@@ -5291,15 +5199,15 @@ export async function recordRemoteBatchReceipt(context: StoreContext, raw: unkno
   return withRemoteCacheRecoveryWrite(context, (handle) => {
     const db = handle.db;
     const batch = db
-      .prepare("select batch_id, attempt_id, generation, project_key from remote_outbox_batches where batch_id = ?")
+      .prepare("select batch_id, attempt_id, generation from remote_outbox_batches where batch_id = ?")
       .get(document.batchId) as
-      | { batch_id?: unknown; attempt_id?: unknown; generation?: unknown; project_key?: unknown }
+      | { batch_id?: unknown; attempt_id?: unknown; generation?: unknown }
       | undefined;
     if (batch === undefined) {
       throw new StoreError(
         "remote.intent-not-found",
         `No batch ${document.batchId} is recorded in this cache, so this receipt addresses nothing. List the pending ` +
-          "intents with `mstar store collaboration remote outbox-pending --harness <abs> --project <id>`; nothing was changed.",
+          "intents with `mstar store collaboration remote outbox-pending --harness <abs>`; nothing was changed.",
         { batchId: document.batchId },
       );
     }
@@ -5316,8 +5224,8 @@ export async function recordRemoteBatchReceipt(context: StoreContext, raw: unkno
     let conflicted = false;
     for (const envelope of document.receipts) {
       const member = db
-        .prepare("select batch_id, project_key from remote_outbox where operation_id = ?")
-        .get(envelope.operationId) as { batch_id?: unknown; project_key?: unknown } | undefined;
+        .prepare("select batch_id from remote_outbox where operation_id = ?")
+        .get(envelope.operationId) as { batch_id?: unknown } | undefined;
       if (member === undefined) {
         throw new StoreError(
           "remote.intent-not-found",
@@ -5326,20 +5234,14 @@ export async function recordRemoteBatchReceipt(context: StoreContext, raw: unkno
           { operationId: envelope.operationId },
         );
       }
-      if (
-        member.batch_id !== document.batchId ||
-        member.project_key !== batch.project_key ||
-        envelope.projectId !== batch.project_key
-      ) {
+      if (member.batch_id !== document.batchId) {
         throw new StoreError(
           "remote.input-invalid",
-          `Operation ${envelope.operationId} does not belong to batch ${document.batchId} of project ` +
-            `${String(batch.project_key)}; a batch receipt settles only that project's items that admission froze. ` +
-            "Nothing was changed.",
+          `Operation ${envelope.operationId} does not belong to batch ${document.batchId}; a batch receipt settles only ` +
+            "the items that admission froze. Nothing was changed.",
           {
             operationId: envelope.operationId,
             batchId: document.batchId,
-            projectKey: batch.project_key,
             reason: "not-a-member",
           },
         );
@@ -5358,13 +5260,11 @@ export async function recordRemoteBatchReceipt(context: StoreContext, raw: unkno
       invalidateConfirmedBase(
         db,
         Number(batch.generation),
-        String(batch.project_key),
         conflicted ? "remote.effect-conflict" : "remote.effect-confirmed",
       );
     }
     return {
       batchId: document.batchId,
-      projectKey: String(batch.project_key),
       items,
       baseInvalidated: invalidated,
     } satisfies RemoteBatchReceiptResult;
@@ -5381,7 +5281,7 @@ function intentRead(
   return {
     version: 1,
     operationId: row.operationId,
-    projectId: row.projectKey,
+
     generation: row.generation,
     state: row.state,
     attemptId: row.attemptId,
@@ -5418,7 +5318,7 @@ function claimIntentRead(
   return {
     version: 1,
     operationId: row.operationId,
-    projectId: row.projectKey,
+
     generation: row.generation,
     state: row.state,
     attemptId: row.attemptId,
@@ -5445,8 +5345,8 @@ function claimIntentRead(
   };
 }
 
-function readPermission(db: StoreDb, generation: number, projectKey: string): "full" | "metadata" {
-  const scope = scopeRow(db, generation, projectKey);
+function readPermission(db: StoreDb, generation: number): "full" | "metadata" {
+  const scope = scopeRow(db, generation);
   if (
     scope === undefined ||
     typeof scope.verification_json !== "string" ||
@@ -5483,7 +5383,7 @@ export async function readRemoteIntent(context: StoreContext, operationId: strin
       frozenBinding.selectorCommit === lane.selectorCommit &&
       laneStillRecorded(context, lane) &&
       laneStillPublished(context, lane);
-    const disclosure = admitted ? readPermission(handle.db, row.generation, row.projectKey) : "metadata";
+    const disclosure = admitted ? readPermission(handle.db, row.generation) : "metadata";
     return claim === null
       ? intentRead(handle.db, row, stored!, disclosure)
       : claimIntentRead(handle.db, row, claim, disclosure);
@@ -5492,20 +5392,20 @@ export async function readRemoteIntent(context: StoreContext, operationId: strin
   }
 }
 
-function scopeRow(db: StoreDb, generation: number, projectKey: string): Record<string, unknown> | undefined {
+function scopeRow(db: StoreDb, generation: number): Record<string, unknown> | undefined {
   return (db
     .prepare(
       "select b.selector_commit, b.provider, b.workspace_id, b.team_id, b.provider_project_id, b.journal_issue_id, " +
         "b.writer_id, b.verified_at, b.verification_json, o.revision, o.as_of, o.completeness, o.snapshot_json " +
         "from remote_bindings b left join remote_observations o " +
-        "on o.generation = b.generation and o.project_key = b.project_key " +
-        "where b.generation = ? and b.project_key = ?",
+        "on o.generation = b.generation " +
+        "where b.generation = ?",
     )
-    .get(generation, projectKey)) as Record<string, unknown> | undefined;
+    .get(generation)) as Record<string, unknown> | undefined;
 }
 
 function observedHeads(snapshot: RemoteSnapshot, event: RemoteEvent, target: string | null): readonly string[] {
-  if (event.change.kind === "project-replace") return snapshot.project.head ?? [];
+  if (event.change.kind === "repository-replace") return snapshot.project.head ?? [];
   const native = snapshot.issues.find((issue) => issue.identity.issueId === target);
   if (native === undefined || native.mstar === null) return [];
   return native.mstar.head;
@@ -5531,10 +5431,10 @@ function recordedFork(db: StoreDb, conflicted: string): Extract<RemoteReceiptOut
   return recorded.outcome;
 }
 
-function observationRevisionOf(db: StoreDb, generation: number, projectKey: string): number {
+function observationRevisionOf(db: StoreDb, generation: number): number {
   const row = db
-    .prepare("select revision from remote_observations where generation = ? and project_key = ?")
-    .get(generation, projectKey) as { revision?: unknown } | undefined;
+    .prepare("select revision from remote_observations where generation = ?")
+    .get(generation) as { revision?: unknown } | undefined;
   return typeof row?.revision === "number" && Number.isSafeInteger(row.revision) ? row.revision : 0;
 }
 
@@ -5569,7 +5469,6 @@ function forkObservationOf(raw: unknown, operationId?: string): ForkObservation 
   if (typeof raw.generation !== "number" || !Number.isSafeInteger(raw.generation) || raw.generation <= 0) {
     return refuse("does not name a generation");
   }
-  if (typeof raw.projectId !== "string" || raw.projectId.length === 0) return refuse("does not name a project");
   if (typeof raw.conflictOperationId !== "string" || !LINEAR_ID.test(raw.conflictOperationId)) {
     return refuse("does not name the conflicted operation");
   }
@@ -5601,7 +5500,6 @@ function forkObservationOf(raw: unknown, operationId?: string): ForkObservation 
     version: 1,
     selectorCommit: raw.selectorCommit,
     generation: raw.generation,
-    projectId: raw.projectId,
     conflictOperationId: raw.conflictOperationId,
     asOf: raw.asOf,
     coverage: "complete",
@@ -5615,7 +5513,7 @@ function assertDispatchBase(
   stored: StoredRequest,
   observation: ForkObservation | null,
 ): void {
-  const scope = scopeRow(db, row.generation, row.projectKey);
+  const scope = scopeRow(db, row.generation);
   const refuse = (detail: string, facts: Record<string, unknown> = {}): never => {
     throw new StoreError(
       "remote.dispatch-refused",
@@ -5655,11 +5553,11 @@ function assertDispatchBase(
     try {
       snapshot = JSON.parse(scope.snapshot_json) as RemoteSnapshot;
     } catch {
-      return refuse(`The stored observation of ${row.projectKey} is unreadable.`, { requires_fresh_observation: true });
+      return refuse(`The stored observation of the repository binding is unreadable.`, { requires_fresh_observation: true });
     }
   }
   if (snapshot === null || scope?.completeness !== "complete") {
-    return refuse(`The current observation of ${row.projectKey} is not complete, so no base can be proven for it.`, { requires_fresh_observation: true });
+    return refuse(`The current observation of the repository binding is not complete, so no base can be proven for it.`, { requires_fresh_observation: true });
   }
   if (event.change.kind === "issue-create") {
     const created = event.change.issueRef;
@@ -5671,7 +5569,7 @@ function assertDispatchBase(
   }
   if (event.change.kind === "issue-adopt") {
     const native = snapshot.issues.find((issue) => issue.identity.issueId === target);
-    if (native === undefined) return refuse(`Provider issue ${String(target)} is not observed in ${row.projectKey}.`, { base_unrecoverable: true });
+    if (native === undefined) return refuse(`Provider issue ${String(target)} is not observed in the repository binding.`, { base_unrecoverable: true });
     if (native.mstar !== null) return refuse(`Provider issue ${String(target)} already carries the MStar marker ${native.mstar.issueRef}.`, { base_unrecoverable: true });
     if (expected.length !== 0) return refuse("An adoption starts from an empty base.", { base_unrecoverable: true });
     return;
@@ -5706,7 +5604,6 @@ function assertForkObservation(
   if (
     observation.selectorCommit !== binding.selectorCommit ||
     observation.generation !== row.generation ||
-    observation.projectId !== binding.projectKey ||
     observation.conflictOperationId !== row.resolves
   ) {
     return refuse(
@@ -5729,7 +5626,7 @@ function assertForkObservation(
       entry.recordId,
       {
         head: remoteEventHead(entry.event),
-        issueRef: entry.event.change.kind === "project-replace" ? null : entry.event.change.issueRef,
+        issueRef: entry.event.change.kind === "repository-replace" ? null : entry.event.change.issueRef,
       },
     ]),
   );
@@ -5769,7 +5666,7 @@ function assertScopeCurrent(
   traversal = true,
 ): void {
   if (scope === undefined) {
-    return refuse(`The cache records no binding for ${binding.projectKey} at generation ${String(binding.generation)}.`, { requires_fresh_observation: true });
+    return refuse(`The cache records no binding for the repository binding at generation ${String(binding.generation)}.`, { requires_fresh_observation: true });
   }
   const writerId = typeof scope.writer_id === "string" ? scope.writer_id : null;
   if (binding.writerId === null) {
@@ -5791,15 +5688,15 @@ function assertScopeCurrent(
     );
   }
   if (typeof scope.verification_json !== "string" || outcomeLabel(scope.verification_json) !== "verified") {
-    return refuse(`The latest access check of ${binding.projectKey} is not a verified scope.`, { requires_fresh_observation: true });
+    return refuse(`The latest access check of the repository binding is not a verified scope.`, { requires_fresh_observation: true });
   }
   const verifiedAt = typeof scope.verified_at === "string" ? scope.verified_at : "";
   if (Math.abs(Date.now() - Date.parse(verifiedAt)) > REMOTE_SCOPE_TTL_MS) {
-    return refuse(`The verified access check of ${binding.projectKey} is no longer current.`, { requires_fresh_observation: true });
+    return refuse(`The verified access check of the repository binding is no longer current.`, { requires_fresh_observation: true });
   }
   if (traversal && !traversalCurrent(scope.as_of)) {
     return refuse(
-      `The stored observation of ${binding.projectKey} began its provider traversal at ` +
+      `The stored observation of the repository binding began its provider traversal at ` +
         `${String(scope.as_of ?? "an unrecorded time")}, outside the ${String(REMOTE_SCOPE_TTL_MS / 1000)}-second freshness ` +
         `window, so its snapshot cannot prove the base even though the access check is current.`,
       { requires_fresh_observation: true },
@@ -5822,7 +5719,7 @@ function assertDispatchScope(
   };
   assertScopeCurrent(scope, stored.request.binding, refuse, !resolution);
   if (!resolution && typeof scope.snapshot_json !== "string") {
-    return refuse(`No complete observation exists to prove the base for ${stored.request.binding.projectKey}.`, { requires_fresh_observation: true });
+    return refuse(`No complete observation exists to prove the base for the repository binding.`, { requires_fresh_observation: true });
   }
 }
 
@@ -5883,9 +5780,9 @@ function repairContinued(
   if (observed === repairHead) return true;
   const rows = db
     .prepare(
-      "select operation_id from remote_outbox where generation = ? and project_key = ? and state = 'confirmed'",
+      "select operation_id from remote_outbox where generation = ? and state = 'confirmed'",
     )
-    .all(binding.generation, binding.projectKey) as Array<{ operation_id?: unknown }>;
+    .all(binding.generation) as Array<{ operation_id?: unknown }>;
   const lineage = new Map<string, RemoteEvent>();
   for (const row of rows) {
     if (typeof row.operation_id !== "string") continue;
@@ -5946,8 +5843,8 @@ export function conflictMerged(
   return repairContinued(db, repair.request.binding, remoteEventHead(repair.request.event), heads[0]);
 }
 
-function storedSnapshot(db: StoreDb, generation: number, projectKey: string): RemoteSnapshot | null {
-  const scope = scopeRow(db, generation, projectKey);
+function storedSnapshot(db: StoreDb, generation: number): RemoteSnapshot | null {
+  const scope = scopeRow(db, generation);
   if (scope === undefined || typeof scope.snapshot_json !== "string") return null;
   try {
     return JSON.parse(scope.snapshot_json) as RemoteSnapshot;
@@ -5956,10 +5853,10 @@ function storedSnapshot(db: StoreDb, generation: number, projectKey: string): Re
   }
 }
 
-function outboxChain(db: StoreDb, generation: number, projectKey: string): Map<string, ResolutionLink> {
+function outboxChain(db: StoreDb, generation: number): Map<string, ResolutionLink> {
   const rows = db
-    .prepare("select operation_id, state, resolved_by from remote_outbox where generation = ? and project_key = ?")
-    .all(generation, projectKey) as Array<{ operation_id?: unknown; state?: unknown; resolved_by?: unknown }>;
+    .prepare("select operation_id, state, resolved_by from remote_outbox where generation = ?")
+    .all(generation) as Array<{ operation_id?: unknown; state?: unknown; resolved_by?: unknown }>;
   const chain = new Map<string, ResolutionLink>();
   for (const entry of rows) {
     if (typeof entry.operation_id !== "string" || typeof entry.state !== "string") continue;
@@ -6031,7 +5928,7 @@ export async function dispatchRemoteIntent(
     noSettledClaim(row, "Only an enqueued intent is dispatched, and this claim was already carried by the observation.");
     const stored = storedRequest(row);
     assertFrozenBinding(db, stored.request.binding, target);
-    if (row.generation !== selection.generation || row.projectKey !== stored.request.binding.projectKey) {
+    if (row.generation !== selection.generation) {
       throw new StoreError(
         "collaboration.stale-binding",
         `Operation ${target} belongs to generation ${String(row.generation)}, not the checked generation ` +
@@ -6074,14 +5971,14 @@ export async function dispatchRemoteIntent(
     }
     const observation =
       resolution && forkObservation !== undefined && forkObservation !== null ? forkObservationOf(forkObservation, target) : null;
-    const chain = outboxChain(db, row.generation, row.projectKey);
-    const snapshot = storedSnapshot(db, row.generation, row.projectKey);
+    const chain = outboxChain(db, row.generation);
+    const snapshot = storedSnapshot(db, row.generation);
     const blocking = db
       .prepare(
-        "select operation_id, state from remote_outbox where generation = ? and project_key = ? " +
+        "select operation_id, state from remote_outbox where generation = ? " +
           "and operation_id <> ? and state in ('unconfirmed','conflict') order by created_at, operation_id",
       )
-      .all(row.generation, row.projectKey, target) as Array<{ operation_id?: unknown; state?: unknown }>;
+      .all(row.generation, target) as Array<{ operation_id?: unknown; state?: unknown }>;
     const repaired = repairedForks(db, target);
     const unresolved = blocking.find((entry) => {
       if (entry.state === "unconfirmed") return true;
@@ -6102,10 +5999,10 @@ export async function dispatchRemoteIntent(
     if (row.resolves === null) {
       const oldest = db
         .prepare(
-          "select operation_id from remote_outbox where generation = ? and project_key = ? and state = 'enqueued' " +
+          "select operation_id from remote_outbox where generation = ? and state = 'enqueued' " +
             "order by created_at, operation_id limit 1",
         )
-        .get(row.generation, row.projectKey) as { operation_id?: unknown } | undefined;
+        .get(row.generation) as { operation_id?: unknown } | undefined;
       if (typeof oldest?.operation_id === "string" && oldest.operation_id !== target) {
         throw new StoreError(
           "remote.dispatch-refused",
@@ -6115,11 +6012,11 @@ export async function dispatchRemoteIntent(
         );
       }
     }
-    const scope = scopeRow(db, row.generation, row.projectKey);
+    const scope = scopeRow(db, row.generation);
     if (scope === undefined) {
       throw new StoreError(
         "collaboration.stale-binding",
-        `The cache records no binding for ${row.projectKey} at generation ${String(row.generation)}; nothing was sent.`,
+        `The cache records no binding for the repository binding at generation ${String(row.generation)}; nothing was sent.`,
         { operationId: target, requires_fresh_observation: true },
       );
     }
@@ -6173,7 +6070,7 @@ function assertResolutionHistory(
   if (replacement.change.kind !== "issue-replace") return;
   const merged = replacement.change.mstar;
   for (const branch of [frozen, ...recorded.observedRecords.map((entry) => entry.event)]) {
-    if (branch.change.kind === "project-replace") continue;
+    if (branch.change.kind === "repository-replace") continue;
     for (const key of ISSUE_HISTORY_KEYS) {
       const mergedRows = merged[key];
       const kept = new Set((Array.isArray(mergedRows) ? mergedRows : []).map((row) => canonicalJson(row)));
@@ -6233,9 +6130,6 @@ export async function prepareRemoteResolution(
     if (event.operationId !== operationId) {
       invalid("resolution.event.operationId", "must name the resolution's own operation id");
     }
-    if (event.projectId !== stored.request.event.projectId) {
-      invalid("resolution.event.projectId", "must be the conflicted intent's project");
-    }
     if (event.repoKey !== stored.request.event.repoKey) {
       invalid("resolution.event.repoKey", "must be the conflicted intent's repository");
     }
@@ -6244,8 +6138,8 @@ export async function prepareRemoteResolution(
       invalid("resolution.event.change.kind", "a resolution keeps the conflicted intent's target");
     }
     const intentChange = stored.request.event.change;
-    if (intentChange.kind === "project-replace") {
-      if (event.change.kind !== "project-replace") {
+    if (intentChange.kind === "repository-replace") {
+      if (event.change.kind !== "repository-replace") {
         invalid("resolution.event.change.kind", "a project-journal conflict is resolved by a project replacement");
       }
     } else if (event.change.kind !== "issue-replace") {
@@ -6255,7 +6149,7 @@ export async function prepareRemoteResolution(
     }
     const parents = event.parents;
     const existing = db
-      .prepare("select generation, project_key, request_hash, state, created_at, updated_at from remote_outbox where operation_id = ?")
+      .prepare("select generation, request_hash, state, created_at, updated_at from remote_outbox where operation_id = ?")
       .get(operationId) as Record<string, unknown> | undefined;
     if (existing !== undefined) {
       const recorded = intentRow(db, operationId);
@@ -6277,7 +6171,6 @@ export async function prepareRemoteResolution(
         return {
           version: 1,
           operationId,
-          projectId: recorded.projectKey,
           generation: recorded.generation,
           state: recorded.state,
           requestHash: recorded.requestHash,
@@ -6314,7 +6207,7 @@ export async function prepareRemoteResolution(
         }
       })();
       if (linkedState !== "abandoned") {
-        const tail = chainTail(outboxChain(db, original.generation, original.projectKey), conflicted);
+        const tail = chainTail(outboxChain(db, original.generation), conflicted);
         const step =
           tail.kind === "actionable"
             ? tail.state === "conflict"
@@ -6371,10 +6264,18 @@ export async function prepareRemoteResolution(
     });
     const requestHash = createHash("sha256").update(requestJson, "utf8").digest("hex");
     const at = nowRfc3339();
-    db.prepare(
-      "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, execution_key_json, " +
-        "state, created_at, updated_at, resolves) values (?, ?, ?, ?, ?, null, 'enqueued', ?, ?, ?)",
-    ).run(operationId, original.generation, original.projectKey, requestHash, requestJson, at, at, conflicted);
+    const legacyProjectKeyValue = legacyProjectKey(db, "remote_outbox", "operation_id", conflicted);
+    if (legacyProjectKeyValue === null) {
+      db.prepare(
+        "insert into remote_outbox(operation_id, generation, request_hash, request_json, execution_key_json, " +
+          "state, created_at, updated_at, resolves) values (?, ?, ?, ?, null, 'enqueued', ?, ?, ?)",
+      ).run(operationId, original.generation, requestHash, requestJson, at, at, conflicted);
+    } else {
+      db.prepare(
+        "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, execution_key_json, " +
+          "state, created_at, updated_at, resolves) values (?, ?, ?, ?, ?, null, 'enqueued', ?, ?, ?)",
+      ).run(operationId, original.generation, legacyProjectKeyValue, requestHash, requestJson, at, at, conflicted);
+    }
     db.prepare("update remote_outbox set resolved_by = ?, updated_at = ? where operation_id = ?").run(
       operationId,
       at,
@@ -6383,7 +6284,6 @@ export async function prepareRemoteResolution(
     return {
       version: 1,
       operationId,
-      projectId: original.projectKey,
       generation: original.generation,
       state: "enqueued",
       requestHash,
@@ -6415,7 +6315,7 @@ export async function abandonRemoteIntent(
     noSettledClaim(row, "An abandonment names an unpublished request, and this claim was already settled by the observation.");
     const stored = storedRequest(row);
     assertAdmittedLane(admittedLane(context), row, stored.request.binding, operationId, "an abandonment");
-    const disclosure = readPermission(db, row.generation, row.projectKey);
+    const disclosure = readPermission(db, row.generation);
     if (row.state === "abandoned") {
       const retained = disclosure === "full" ? ` (${String(row.abandonReason)})` : "";
       throw new StoreError(
@@ -6471,16 +6371,15 @@ type ObservedScope = Readonly<{
   asOf: string | null;
 }>;
 
-function materializedIntentBinding(scope: Record<string, unknown>, projectKey: string): RemoteIntentBinding {
+function materializedIntentBinding(scope: Record<string, unknown>): RemoteIntentBinding {
   const text_ = (value: unknown, what: string): string => {
     if (typeof value !== "string" || value === "") {
-      throw new StoreError("collaboration.unreadable", `The cache's binding for ${projectKey} has no readable ${what}; nothing was enqueued.`);
+      throw new StoreError("collaboration.unreadable", `The cache's repository binding has no readable ${what}; nothing was enqueued.`);
     }
     return value;
   };
   return {
     generation: 0,
-    projectKey,
     selectorCommit: text_(scope.selector_commit, "selector commit"),
     provider: "linear",
     workspaceId: text_(scope.workspace_id, "workspace id"),
@@ -6499,7 +6398,7 @@ function traversalCurrent(asOf: unknown): boolean {
   );
 }
 
-async function readWriteScope(context: StoreContext, projectId: string): Promise<ObservedScope> {
+async function readWriteScope(context: StoreContext): Promise<ObservedScope> {
   const location = resolveCollaborationLocation(context);
   const selection = remoteSelection(location);
   if (selection.phase !== "active") {
@@ -6509,7 +6408,7 @@ async function readWriteScope(context: StoreContext, projectId: string): Promise
         `Nothing was enqueued.`,
     );
   }
-  selectedProject(selection, projectId);
+  selectedBinding(selection);
   const binding = readCollaborationBinding(context);
   if (binding === null || binding.version !== 3 || binding.state !== "active") {
     throw new StoreError(
@@ -6520,17 +6419,17 @@ async function readWriteScope(context: StoreContext, projectId: string): Promise
   }
   const handle = await openRemoteCache(context, "read", { location, binding });
   try {
-    const scope = scopeRow(handle.db, binding.generation, projectId);
+    const scope = scopeRow(handle.db, binding.generation);
     if (scope === undefined) {
       throw new StoreError(
         "remote.scope-mismatch",
-        `Project ${projectId} is not bound at generation ${String(binding.generation)} in this cache; nothing was enqueued.`,
+        `The repository is not bound at generation ${String(binding.generation)} in this cache; nothing was enqueued.`,
       );
     }
     if (scope.completeness !== "complete" || typeof scope.snapshot_json !== "string") {
       throw new StoreError(
         "remote.unavailable",
-        `A remote write to project ${projectId} requires a complete, current observation. Run \`remote observe\` with the ` +
+        `A remote write to the repository binding requires a complete, current observation. Run \`remote observe\` with the ` +
           `whole scope, then retry; nothing was enqueued.`,
       );
     }
@@ -6538,21 +6437,21 @@ async function readWriteScope(context: StoreContext, projectId: string): Promise
     if (outcomeLabel(typeof scope.verification_json === "string" ? scope.verification_json : "{}") !== "verified") {
       throw new StoreError(
         "remote.unavailable",
-        `A remote write to project ${projectId} requires a verified access check. Reverify the scope and resubmit the ` +
+        `A remote write to the repository binding requires a verified access check. Reverify the scope and resubmit the ` +
           `observation; nothing was enqueued.`,
       );
     }
     if (Math.abs(Date.now() - Date.parse(verifiedAt)) > REMOTE_SCOPE_TTL_MS) {
       throw new StoreError(
         "collaboration.observation-stale",
-        `The access check of project ${projectId} is no longer current, so no base can be frozen for it. Reverify the ` +
+        `The repository access check is no longer current, so no base can be frozen for it. Reverify the ` +
           `scope and resubmit the observation; nothing was enqueued.`,
       );
     }
     if (!traversalCurrent(scope.as_of)) {
       throw new StoreError(
         "collaboration.observation-stale",
-        `The provider traversal of project ${projectId} began at ${String(scope.as_of ?? "an unrecorded time")}, outside the ` +
+        `The repository provider traversal began at ${String(scope.as_of ?? "an unrecorded time")}, outside the ` +
           `${String(REMOTE_SCOPE_TTL_MS / 1000)}-second freshness window, so no base can be frozen from it even though its ` +
           `access check is current. Re-observe the whole scope; nothing was enqueued.`,
       );
@@ -6561,19 +6460,19 @@ async function readWriteScope(context: StoreContext, projectId: string): Promise
     try {
       // see packages/engine/src/domains/collaboration/collaboration-remote.ts - // invariant: The write path parses the SAME admitted evidence the read path does, so it takes the
       // same normalization: a cache admitted before the retirement must not make this process refuse its
-      // own project-replace over a kind it no longer knows.
+      // own repository-replace over a kind it no longer knows.
       snapshot = JSON.parse(scope.snapshot_json) as RemoteSnapshot;
     } catch {
       throw new StoreError(
         "collaboration.unreadable",
-        `The stored observation of project ${projectId} is unreadable; nothing was enqueued.`,
+        `The stored repository observation is unreadable; nothing was enqueued.`,
       );
     }
     await remoteWriteScopeGapForTest?.();
     return {
       location,
       selection,
-      binding: { ...materializedIntentBinding(scope, projectId), generation: binding.generation },
+      binding: { ...materializedIntentBinding(scope), generation: binding.generation },
       snapshot,
       observationRevision: typeof scope.revision === "number" && Number.isSafeInteger(scope.revision) ? scope.revision : 0,
       asOf: typeof scope.as_of === "string" ? scope.as_of : null,
@@ -6626,7 +6525,6 @@ function freezeGuards(
 type ObservedIssue = Readonly<{
   scope: ObservedScope;
   native: RemoteIssue;
-  projectId: string;
 }>;
 
 /**
@@ -6635,63 +6533,24 @@ type ObservedIssue = Readonly<{
  * authority's established occurrences BEFORE it chooses create versus append, so it
  * reads this instead of guessing from nothing.
  */
-export async function readRemoteObservedIssues(
-  context: StoreContext,
-  projectId: string,
-): Promise<readonly RemoteIssue[]> {
-  return (await readWriteScope(context, projectId)).snapshot.issues;
+export async function readRemoteObservedIssues(context: StoreContext): Promise<readonly RemoteIssue[]> {
+  return (await readWriteScope(context)).snapshot.issues;
 }
 
-async function resolveObservedIssue(
-  context: StoreContext,
-  addressed: string,
-  projectId: string | undefined,
-): Promise<ObservedIssue> {
-  const byRef = ISSUE_REF_PATTERN.test(addressed);
-  const candidates = projectId === undefined
-    ? remoteSelection(resolveCollaborationLocation(context)).projects.map((project) => project.localProjectId)
-    : [projectId];
-  const unreadable: string[] = [];
-  for (const candidate of candidates) {
-    let scope: ObservedScope;
-    try {
-      scope = await readWriteScope(context, candidate);
-    } catch (error) {
-      if (projectId !== undefined) throw error;
-      if (
-        error instanceof StoreError &&
-        (error.code === "remote.unavailable" || error.code === "collaboration.observation-stale")
-      ) {
-        unreadable.push(candidate);
-        continue;
-      }
-      throw error;
-    }
-    const native = byRef
-      ? scope.snapshot.issues.find((issue) => issue.mstar !== null && issue.mstar.issueRef === addressed)
-      : scope.snapshot.issues.find((issue) => issue.identity.issueId === addressed);
-    if (native !== undefined) return { scope, native, projectId: candidate };
+async function resolveObservedIssue(context: StoreContext, addressed: string): Promise<ObservedIssue> {
+  const scope = await readWriteScope(context);
+  const native = ISSUE_REF_PATTERN.test(addressed)
+    ? scope.snapshot.issues.find((issue) => issue.mstar !== null && issue.mstar.issueRef === addressed)
+    : scope.snapshot.issues.find((issue) => issue.identity.issueId === addressed);
+  if (native === undefined) {
+    throw new IssueError("issue.not-found", `Issue ${addressed} is not observed in the repository binding; nothing was enqueued.`);
   }
-  if (unreadable.length > 0) {
-    throw new StoreError(
-      "remote.unavailable",
-      `Issue ${addressed} was matched in no readable project, and ${unreadable.join(", ")} could not be read with a ` +
-        `complete, current observation. An unavailable scope never proves absence. Refresh it with \`remote observe\` ` +
-        `and retry; nothing was enqueued.`,
-      { candidates: unreadable },
-    );
-  }
-  throw new IssueError(
-    "issue.not-found",
-    `Issue ${addressed} is not observed in ${projectId === undefined ? "any selected project" : `project ${projectId}`}; ` +
-      `nothing was enqueued.`,
-  );
+  return { scope, native };
 }
 
 /** note: The observed scope one remote issue write derives its subject and referenced entities from. */
 export type RemoteObservedSubject = Readonly<{
-  projectId: string;
-  project: RemoteSnapshotProject;
+  project: RemoteSnapshotProject,
   issues: readonly RemoteIssue[];
 }>;
 
@@ -6725,16 +6584,16 @@ async function recordEstablishedNoOp(
       .get(claim.operationId) as { found?: number } | undefined;
     if (row !== undefined) return "durable" as const;
     claim.fence?.(handle.db);
-    const current = observationRevisionOf(handle.db, claim.binding.generation, claim.binding.projectKey);
+    const current = observationRevisionOf(handle.db, claim.binding.generation);
     if (current !== claim.sampledRevision) {
       throw new StoreError(
         "collaboration.observation-stale",
-        `The observed scope of project ${claim.binding.projectKey} moved under this write's sampled base (observation ` +
+        `The observed repository scope moved under this write's sampled base (observation ` +
           `revision ${String(claim.sampledRevision)} at read, ${String(current)} at the established answer), so its ` +
           `no-op decision cannot answer on it. Re-run \`mstar store collaboration remote observe\` and reissue the ` +
           `SAME verb with the SAME operation id; nothing was enqueued.`,
         {
-          projectId: claim.binding.projectKey,
+
           sampledRevision: claim.sampledRevision,
           freezeRevision: current,
           recovery:
@@ -6754,13 +6613,12 @@ async function recordEstablishedNoOp(
     const at = nowRfc3339();
     handle.db
       .prepare(
-        "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, execution_key_json, " +
-          "state, created_at, updated_at, abandon_reason) values (?, ?, ?, ?, ?, ?, 'abandoned', ?, ?, ?)",
+        "insert into remote_outbox(operation_id, generation, request_hash, request_json, execution_key_json, " +
+          "state, created_at, updated_at, abandon_reason) values (?, ?, ?, ?, ?, 'abandoned', ?, ?, ?)",
       )
       .run(
         claim.operationId,
         claim.binding.generation,
-        claim.binding.projectKey,
         requestHash,
         canonicalJson({ ...identity, result: { noChange: claim.result } }),
         claim.identity.executionKey === null ? null : canonicalJson(claim.identity.executionKey),
@@ -6781,8 +6639,7 @@ function recordedNoChange(result: unknown): { answer: unknown } | null {
 }
 
 export type RemoteIssueWrite = Readonly<{
-  projectId?: string;
-  operationId: string;
+  operationId: string,
   kind: "issue-create" | "issue-adopt" | "issue-replace";
   issueRef?: string;
   issueId?: string;
@@ -6852,7 +6709,6 @@ async function replayedIntent(
   context: StoreContext,
   operationId: string,
   kind: RemoteEventChange["kind"],
-  projectKey: string | null,
   target: string | null | undefined,
   issueRef: string | null,
   executionKey: RemoteIntentExecutionKey | null,
@@ -6889,13 +6745,10 @@ async function replayedIntent(
   if (read.generation !== selection.generation) {
     return conflict(`was frozen under generation ${String(read.generation)}, not the checked ${String(selection.generation)}`);
   }
-  if (projectKey !== null && read.projectId !== projectKey) {
-    return conflict(`addresses project ${read.projectId}, not ${projectKey}`);
-  }
   const frozenKind = settled === null ? event!.change.kind : settled.kind;
   if (frozenKind !== kind) return conflict(`is already frozen as a ${frozenKind} intent`);
   const frozenRef =
-    settled !== null ? settled.issueRef : event!.change.kind === "project-replace" ? null : event!.change.issueRef;
+    settled !== null ? settled.issueRef : event!.change.kind === "repository-replace" ? null : event!.change.issueRef;
   if (issueRef !== null && frozenRef !== issueRef) {
     return conflict(`addresses portable issue ${String(frozenRef)}, not ${issueRef}`);
   }
@@ -6922,7 +6775,7 @@ async function replayedIntent(
   return {
     version: 1,
     operationId: read.operationId,
-    projectId: read.projectId,
+
     generation: read.generation,
     state: read.state,
     requestHash: read.requestHash,
@@ -6961,12 +6814,11 @@ export async function prepareRemoteIssueWrite(
       : issueRefForOperation(operationId));
   const replayTarget =
     addressedIssue === undefined || !UUID.test(addressedIssue) ? undefined : linearId(addressedIssue, "issueId");
-  const replayProjectKey = write?.projectId === undefined ? null : text(write.projectId, "projectId");
+
   const replay = await replayedIntent(
     context,
     operationId,
     kind,
-    replayProjectKey,
     replayTarget,
     replayRef,
     executionKey,
@@ -6978,23 +6830,21 @@ export async function prepareRemoteIssueWrite(
     const issueRef = declaredRef ?? issueRefForOperation(operationId);
     const fence = await moveFenceOf(context, issueRef, origin);
     if (write?.issueId !== undefined && write.issueId !== null) invalid("issueId", "must be absent for a create");
-    const projectId = text(write?.projectId, "projectId");
-    const scope = await readWriteScope(context, projectId);
+
+    const scope = await readWriteScope(context);
     if (scope.snapshot.issues.some((issue) => issue.mstar !== null && issue.mstar.issueRef === issueRef)) {
       throw new StoreError(
         "remote.scope-mismatch",
-        `Reference ${issueRef} is already bound in project ${projectId}; a create never duplicates an observed subject. ` +
-          `Nothing was enqueued.`,
-        { projectId, issueRef },
+        `Reference ${issueRef} is already bound in the repository binding; a create never duplicates an observed subject. Nothing was enqueued.`,
+        { issueRef },
       );
     }
-    const observed = { projectId, project: scope.snapshot.project, issues: scope.snapshot.issues };
+    const observed = { project: scope.snapshot.project, issues: scope.snapshot.issues };
     return prepareRemoteIntent(context, {
       binding: scope.binding,
       event: {
         version: 1,
         repoKey: scope.location.repoKey,
-        projectId,
         operationId,
         parents: [],
         change: { kind, issueRef, mstar: write.next(null, observed) },
@@ -7003,16 +6853,16 @@ export async function prepareRemoteIssueWrite(
       expectedHeads: [],
       executionKey,
       origin,
-    }, freezeGuards(proveSampledBase(projectId, scope.observationRevision, write.guard), fence), write.reservation ?? null);
+    }, freezeGuards(proveSampledBase("the repository binding", scope.observationRevision, write.guard), fence), write.reservation ?? null);
   }
   const addressed = text(write?.issueId, "issueId");
-  const { scope, native, projectId } = await resolveObservedIssue(context, addressed, write.projectId);
+  const { scope, native } = await resolveObservedIssue(context, addressed);
   if (kind === "issue-adopt" && native.mstar !== null) {
     throw new StoreError(
       "remote.scope-mismatch",
       `Provider issue ${native.identity.issueId} already carries the MStar marker ${native.mstar.issueRef}; an adoption ` +
         `addresses only an observed unmarked native issue. Nothing was enqueued.`,
-      { projectId, issueId: native.identity.issueId },
+      { issueId: native.identity.issueId },
     );
   }
   if (kind === "issue-replace" && native.mstar === null) {
@@ -7027,11 +6877,11 @@ export async function prepareRemoteIssueWrite(
       "remote.scope-mismatch",
       `Provider issue ${native.identity.issueId} carries reference ${native.mstar.issueRef}, not ${issueRef}; ` +
         `nothing was enqueued.`,
-      { projectId, issueId: native.identity.issueId },
+      { issueId: native.identity.issueId },
     );
   }
   const parents = native.mstar === null ? [] : native.mstar.head;
-  const observed = { projectId, project: scope.snapshot.project, issues: scope.snapshot.issues };
+  const observed = { project: scope.snapshot.project, issues: scope.snapshot.issues };
   const current = native.mstar === null ? null : currentIssueSubject(native.mstar);
   const fence = await moveFenceOf(context, issueRef, origin);
   const established = write.unchanged?.(current, observed) ?? null;
@@ -7045,7 +6895,7 @@ export async function prepareRemoteIssueWrite(
       ...(fence === undefined ? {} : { fence }),
     });
     if (proof === "durable") {
-      const durable = await replayedIntent(context, operationId, kind, replayProjectKey, replayTarget, replayRef, executionKey, origin);
+      const durable = await replayedIntent(context, operationId, kind, replayTarget, replayRef, executionKey, origin);
       if (durable === null) {
         throw new StoreError(
           "store.corrupt",
@@ -7062,7 +6912,6 @@ export async function prepareRemoteIssueWrite(
     event: {
       version: 1,
       repoKey: scope.location.repoKey,
-      projectId,
       operationId,
       parents,
       change: {
@@ -7075,7 +6924,7 @@ export async function prepareRemoteIssueWrite(
     expectedHeads: parents,
     executionKey,
     origin,
-  }, freezeGuards(proveSampledBase(projectId, scope.observationRevision, write.guard), fence), write.reservation ?? null);
+  }, freezeGuards(proveSampledBase("the repository binding", scope.observationRevision, write.guard), fence), write.reservation ?? null);
 }
 
 /**
@@ -7105,8 +6954,7 @@ function currentIssueSubject(mstar: RemoteMstarIssue): Record<string, unknown> {
 }
 
 export type RemoteProjectWrite = Readonly<{
-  projectId: string;
-  operationId: string;
+  operationId: string,
   next(current: Record<string, unknown>, issues: readonly RemoteIssue[]): Record<string, unknown>;
   origin: RemoteWriteOrigin;
   result?(current: Record<string, unknown>, subject: Record<string, unknown>): unknown;
@@ -7121,24 +6969,21 @@ export type RemoteProjectWrite = Readonly<{
  * a local document row: Git holds document identity in every mode.
  */
 export async function prepareRemoteProjectWrite(context: StoreContext, write: RemoteProjectWrite): Promise<RemoteIntent> {
-  const projectId = text(write?.projectId, "projectId");
   const operationId = linearId(write?.operationId, "operationId");
   const origin = writeOrigin(write?.origin, "origin");
   const replay = await replayedIntent(
     context,
     operationId,
-    "project-replace",
-    projectId,
+    "repository-replace",
     undefined,
     null,
     write.executionKey ?? null,
     origin,
   );
   if (replay !== null) return replayedOnly(replay, operationId);
-  const scope = await readWriteScope(context, projectId);
+  const scope = await readWriteScope(context);
   const parents = scope.snapshot.project.head ?? [];
   const current = {
-    projectId,
     milestones: scope.snapshot.project.milestones,
   };
   const subject = write.next(current, scope.snapshot.issues);
@@ -7147,10 +6992,9 @@ export async function prepareRemoteProjectWrite(context: StoreContext, write: Re
     event: {
       version: 1,
       repoKey: scope.location.repoKey,
-      projectId,
       operationId,
       parents,
-      change: { kind: "project-replace", project: subject },
+      change: { kind: "repository-replace", project: subject },
     },
     target: scope.binding.journalIssueId,
     expectedHeads: parents,

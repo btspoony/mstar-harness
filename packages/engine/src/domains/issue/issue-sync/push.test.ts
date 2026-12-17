@@ -41,9 +41,6 @@ afterAll(() => {
   rmSync(ROOT, { recursive: true, force: true });
 });
 
-const PROJECT = "p-push";
-const BINDING = "linear:" + PROJECT;
-
 async function openedStore(name: string): Promise<{ db: StoreDb; harnessDir: string; close: () => void }> {
   const harnessDir = mkdtempSync(join(ROOT, name));
   const checkoutRoot = join(harnessDir, "checkout");
@@ -72,9 +69,6 @@ async function openedStore(name: string): Promise<{ db: StoreDb; harnessDir: str
   }
   const db = await connect(location.dbPath, "write", busyTimeoutMs(), { noCreate: true, keepJournalMode: true });
   db.exec("begin immediate");
-  db.prepare(
-    "insert into projects(project_id, title, relative_path, registered_at, updated_at) values (?, 'Push', ?, 'now', 'now')",
-  ).run(PROJECT, PROJECT + "/roadmap.md");
   return {
     db,
     harnessDir,
@@ -98,11 +92,10 @@ function addIssue(
   overrides: Partial<{ kind: IssueKind; severity: Severity; disposition: string; title: string }> = {},
 ): void {
   db.prepare(
-    "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, identity_key, issue_ref)" +
-      " values (?, ?, ?, ?, ?, ?, 'impact body', 'acceptance body', 'now', 'now', ?, ?)",
+    "insert into issues(id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, identity_key, issue_ref)" +
+      " values (?, ?, ?, ?, ?, 'impact body', 'acceptance body', 'now', 'now', ?, ?)",
   ).run(
     id,
-    PROJECT,
     overrides.title ?? "Issue " + id,
     overrides.kind ?? "bug",
     overrides.severity ?? "high",
@@ -116,15 +109,15 @@ const REPO = "acme/widgets";
 const AUTHOR = "Ada Lovelace <ada@example.com>";
 
 function context(overrides: Partial<PushContext> = {}): PushContext {
-  return { bindingId: BINDING, identity: { repo: REPO, author: AUTHOR }, ...overrides };
+  return { identity: { repo: REPO, author: AUTHOR }, ...overrides };
 }
 
 function row(db: StoreDb, localId: string): SyncItem | null {
-  return readItem(db, { bindingId: BINDING, direction: "push", localId });
+  return readItem(db, { direction: "push", localId });
 }
 
 function candidate(db: StoreDb, localId: string) {
-  const found = selectPushCandidates(db, BINDING).find((item) => item.localId === localId);
+  const found = selectPushCandidates(db).find((item) => item.localId === localId);
   if (found === undefined) throw new Error("not a push candidate: " + localId);
   return found;
 }
@@ -156,7 +149,6 @@ function record(externalId: string, description: string): ProviderItem {
 
 function lease(db: StoreDb, options: { holderPid?: number; takeRun?: boolean } = {}) {
   return acquireRun(db, {
-    bindingId: BINDING,
     direction: "push",
     holderPid: options.holderPid ?? 4242,
     holderHost: "test-host",
@@ -172,7 +164,7 @@ describe("selectPushCandidates", () => {
       addIssue(db, "I-000901");
       addIssue(db, "I-000902");
       db.prepare("update issues set provider = 'linear', external_id = 'LIN-9' where id = 'I-000902'").run();
-      expect(selectPushCandidates(db, BINDING).map((entry) => entry.localId)).toEqual(["I-000901"]);
+      expect(selectPushCandidates(db).map((entry) => entry.localId)).toEqual(["I-000901"]);
     } finally {
       close();
     }
@@ -189,13 +181,13 @@ describe("selectPushCandidates", () => {
       ] as const) {
         db.prepare(
           "insert into issue_moves(operation_id, role, request_hash, issue_ref, source_issue_id, destination_issue_id, " +
-            "source_authority, destination_authority, destination_project, actor, reason, phase, payload_json, payload_digest, " +
-            "staged_counts, source_store_id, source_epoch, created_at, updated_at) " +
-            "values (?, 'source', 'hash', ?, ?, null, 'fixture/repo', 'github.com/acme/elsewhere', 'p-dest', " +
-            "'project-manager', 'moved', ?, '{}', 'digest', '{}', 'store-one', 1, 'now', 'now')",
+            "source_authority, destination_authority, actor, reason, phase, payload_json, payload_digest, " +
+            "staged_counts, source_store_id, source_epoch, created_at, updated_at, route) " +
+            "values (?, 'source', 'hash', ?, ?, null, 'fixture/repo', 'github.com/acme/elsewhere', " +
+            "'project-manager', 'moved', ?, '{}', 'digest', '{}', 'store-one', 1, 'now', 'now', 'local-remote')",
         ).run(operationId, fixtureIssueRef(issueId), issueId, phase);
       }
-      expect(selectPushCandidates(db, BINDING).map((entry) => entry.localId)).toEqual(["I-000902"]);
+      expect(selectPushCandidates(db).map((entry) => entry.localId)).toEqual(["I-000902"]);
     } finally {
       close();
     }
@@ -291,7 +283,7 @@ describe("planItem builds the payload the caller writes", () => {
 
       // why: No recorded ownership (an adopted identity carries no label proof).
       addIssue(db, "I-000924");
-      adoptItem(db, BINDING, "I-000924", "LIN-2");
+      adoptItem(db, "I-000924", "LIN-2");
       const adopted = plan(db, ctx, "I-000924");
       expect(adopted.payload.labels).toEqual(["bug"]);
       expect(adopted.payload.removeLabels).toBeUndefined();
@@ -472,7 +464,7 @@ describe("a confirmed result never records an identity on another run's create",
       // crashed attempt's residue, the only record that a remote issue may exist.
       const first = lease(db);
       plan(db, context({ runId: first.runId }), "I-000955");
-      expect(releaseRun(db, { bindingId: BINDING, direction: "push", runId: first.runId })).toBe(true);
+      expect(releaseRun(db, { direction: "push", runId: first.runId })).toBe(true);
 
       // why: A later run reporting delivery for that residue would silently adopt
       // whatever identity it names, so it is that item's refusal instead. The
@@ -552,7 +544,7 @@ describe("a confirmed result never records an identity on another run's create",
       addIssue(db, "I-000959");
       const first = lease(db);
       plan(db, context({ runId: first.runId }), "I-000959");
-      expect(releaseRun(db, { bindingId: BINDING, direction: "push", runId: first.runId })).toBe(true);
+      expect(releaseRun(db, { direction: "push", runId: first.runId })).toBe(true);
       await Bun.sleep(2);
       const later = lease(db, { holderPid: 4545 });
       const [outcome] = recordResults(db, context({ runId: later.runId }), [
@@ -700,8 +692,8 @@ describe("operator release clears a residue only when the listing found nothing"
       const ctx = context();
       plan(db, ctx, "I-000973");
       recordResults(db, ctx, [{ localId: "I-000973", outcome: "confirmed", externalId: "LIN-1" }]);
-      expect(() => assertReleaseTargets(db, BINDING, new Set(["I-000973"]))).toThrow(/names no unresolved create/);
-      expect(() => assertReleaseTargets(db, BINDING, new Set(["I-000999"]))).toThrow(/no push ledger row/);
+      expect(() => assertReleaseTargets(db, new Set(["I-000973"]))).toThrow(/names no unresolved create/);
+      expect(() => assertReleaseTargets(db, new Set(["I-000999"]))).toThrow(/no push ledger row/);
       expect(row(db, "I-000973")).toMatchObject({ itemState: "applied", externalId: "LIN-1" });
     } finally {
       close();
@@ -719,7 +711,7 @@ describe("operator adoption", () => {
       recordResults(db, ctx, [{ localId: "I-000981", outcome: "confirmed", externalId: "LIN-1" }]);
       expect(row(db, "I-000981")!.lastRequestHash).not.toBeNull();
 
-      const adopted = adoptItem(db, BINDING, "I-000981", "https://linear.app/acme/issue/LIN-123/some-slug", { force: true });
+      const adopted = adoptItem(db, "I-000981", "https://linear.app/acme/issue/LIN-123/some-slug", { force: true });
       expect(adopted).toMatchObject({ itemState: "applied", externalId: "LIN-123", lastRequestHash: null });
       // why: Nothing local changed, so carrying the hash would report a skip for
       // content LIN-123 never received.
@@ -736,7 +728,7 @@ describe("operator adoption", () => {
       const ctx = context();
       plan(db, ctx, "I-000982");
       recordResults(db, ctx, [{ localId: "I-000982", outcome: "ambiguous", cause: "connection closed" }]);
-      expect(adoptItem(db, BINDING, "I-000982", "LIN-321")).toMatchObject({ itemState: "applied", externalId: "LIN-321" });
+      expect(adoptItem(db, "I-000982", "LIN-321")).toMatchObject({ itemState: "applied", externalId: "LIN-321" });
       expect(plan(db, ctx, "I-000982")).toMatchObject({ operation: "update", externalId: "LIN-321" });
     } finally {
       close();

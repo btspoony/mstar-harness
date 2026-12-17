@@ -6,13 +6,23 @@ import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { activateStore, applyStoreMigration, planStoreMigration, readLegacyRetirement } from "@mstar-harness/engine/application";
+import { MIGRATION_MANIFEST_VERSION, MIGRATION_VOCABULARY, activateStore, applyStoreMigration, readLegacyRetirement, type MigrationManifest } from "@mstar-harness/engine/application";
 import { listIssues } from "@mstar-harness/engine/application/issue";
 import { ACTIVATION_PROTOCOL_VERSION, COLLABORATION_MIGRATIONS, WORKFLOW_SNAPSHOT_FILE, initializeCollaborationStore, initializeStore, MIGRATIONS, migrationChecksum, openStore, readCollaborationBinding, resolveCollaborationLocation, SCHEMA_VERSION_TABLE_SQL, writeCollaborationBinding } from "@mstar-harness/engine/kernel";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
-import { executeCommand, getCommandDefinitions } from "../definitions.js";
-import { getStoreCommandDefinitions } from "../index.js";
+import { wrapCommandNavigation } from "../navigation-coverage.js";
+import { getStoreCommandDefinitions } from "./store.js";
 import { assertFamilyInventory, assertWrapperOutcome, assertClassifiedEnvelope } from "./navigation-family.test-support.js";
+
+const storeDefinitions = getStoreCommandDefinitions().map((definition) => wrapCommandNavigation(definition));
+async function executeCommand(id: string, input: unknown, context: InvocationContext): Promise<CommandEnvelope> {
+  const definition = storeDefinitions.find((entry) => entry.id === id);
+  if (definition === undefined) throw new Error(`unknown store command ${id}`);
+  return definition.execute(definition.input.parse(input), context);
+}
+function getCommandDefinitions() {
+  return storeDefinitions;
+}
 
 
 type EngineManifest = { engines?: { node?: string } };
@@ -190,7 +200,7 @@ test("store init on a local lane prints the engine's stale-binding recovery, not
     writeFileSync(
       join(publisher, "authority.json"),
       `${JSON.stringify(
-        { version: 1, repoKey: "github.com/acme/stale-lane", generation: 3, mode: "local", phase: "active", projects: [], previous: null, cutover: null },
+        { version: 2, repoKey: "github.com/acme/stale-lane", generation: 3, mode: "local", phase: "active", binding: null, previous: null, cutover: null },
         null,
         2,
       )}\n`,
@@ -250,7 +260,7 @@ test("store.collaboration.withdraw declares its required flags and publishes a c
     writeFileSync(
       join(publisher, "authority.json"),
       `${JSON.stringify(
-        { version: 1, repoKey: "github.com/acme/withdraw-lane", generation: 3, mode: "local", phase: "active", projects: [], previous: null, cutover: null },
+        { version: 2, repoKey: "github.com/acme/withdraw-lane", generation: 3, mode: "local", phase: "active", binding: null, previous: null, cutover: null },
         null,
         2,
       )}\n`,
@@ -319,7 +329,7 @@ test("store init on a local lane names the published mode, never a bind, when th
     writeFileSync(
       join(publisher, "authority.json"),
       `${JSON.stringify(
-        { version: 1, repoKey: "github.com/acme/mode-lane", generation: 3, mode: "mirror", phase: "active", projects: [], previous: null, cutover: null },
+        { version: 2, repoKey: "github.com/acme/mode-lane", generation: 3, mode: "mirror", phase: "active", binding: null, previous: null, cutover: null },
         null,
         2,
       )}\n`,
@@ -386,24 +396,19 @@ async function pendingDiscardRecovery(root: string): Promise<{
   manifestPath: string;
   attestationPath: string;
   context: { harnessDir: string };
+  registerPath: string;
 }> {
   identify(root);
   const harness = join(root, ".mstar");
   mkdirSync(harness, { recursive: true });
   const registerPath = join(harness, "projects", "_default", "residuals.json");
   mkdirSync(dirname(registerPath), { recursive: true });
-  writeFileSync(
-    registerPath,
-    JSON.stringify({
-      entries: {
-        "plan-alpha": [{
-          id: "R1", title: "Legacy finding", severity: "high", impact: "it broke", acceptance: "fixed",
-          source: "qc1.md", scope: "plan", decision: "defer", owner: "pm", target: "next-iteration",
-          tracking: "issue", source_plan: "plan-1", registered_at: "2026-09-01",
-        }],
-      },
-    }),
-  );
+  const legacyEntry = {
+    id: "R1", title: "Legacy finding", severity: "high", impact: "it broke", acceptance: "fixed",
+    source: "qc1.md", scope: "plan", decision: "defer", owner: "pm", target: "next-iteration",
+    tracking: "issue", source_plan: "plan-1", registered_at: "2026-09-01",
+  };
+  writeFileSync(registerPath, JSON.stringify({ entries: { "plan-alpha": [legacyEntry] } }));
   mkdirSync(join(harness, "iterations", "iter-one"), { recursive: true });
   writeFileSync(
     join(harness, "iterations", "README.md"),
@@ -422,7 +427,35 @@ async function pendingDiscardRecovery(root: string): Promise<{
   } finally {
     staged.close();
   }
-  const manifest = await planStoreMigration(context);
+  const manifest: MigrationManifest = {
+    version: MIGRATION_MANIFEST_VERSION,
+    controlRoot: harness,
+    sources: [{
+      project: "_default",
+      relativePath: "_default/residuals.json",
+      sha256: "synthetic-source-input",
+      bytes: Buffer.byteLength(JSON.stringify({ entries: { "plan-alpha": [legacyEntry] } }), "utf8"),
+      entryCount: 1,
+      openCount: 1,
+      closedCount: 0,
+    }],
+    sourceSetDigest: "synthetic-source-set-input",
+    mappings: [{
+      source: { registerPath: "_default/residuals.json", project: "_default", bucket: "plan-alpha", entryId: "R1" },
+      classification: "issue",
+      rationale: null,
+      disposition: "open",
+      severity: "high",
+      kind: MIGRATION_VOCABULARY.kind,
+      proposedIssueId: "I-000001",
+      legacy: { lifecycle: null, decision: "defer", severity: "high", closedAt: null },
+      legacyJson: JSON.stringify(legacyEntry),
+    }],
+    unresolved: [],
+    vocabulary: MIGRATION_VOCABULARY,
+    retirement: { registers: [{ project: "_default", relativePath: "_default/residuals.json", sha256: "synthetic-source-input" }] },
+    blocksApply: false,
+  };
   const applied = await applyStoreMigration(context, manifest);
   const attestationPath = join(root, "attestation.json");
   const attestation = {
@@ -443,17 +476,18 @@ async function pendingDiscardRecovery(root: string): Promise<{
   for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(`${storePath}${suffix}`, { force: true });
   const manifestPath = join(root, "migration.json");
   writeFileSync(manifestPath, JSON.stringify(manifest));
-  return { harness, epoch: activation.epoch, manifestPath, attestationPath, context };
+  return { harness, epoch: activation.epoch, manifestPath, attestationPath, context, registerPath };
 }
 
 test("store init --discard-legacy retires inputs through the ledger and the same manifest replays the activation", async () => {
   const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-"));
   try {
-    const { harness, epoch, manifestPath, attestationPath, context } = await pendingDiscardRecovery(root);
+    const { harness, epoch, manifestPath, attestationPath, context, registerPath } = await pendingDiscardRecovery(root);
+    const registerBytes = readFileSync(registerPath, "utf8");
     const plain = await executeCommand("store.init", { harness }, invocation(root));
     expect(plain).toMatchObject({ status: "refused", code: "store.already-exists" });
     if (plain.status !== "ok" && plain.status !== "usage") {
-      expect(plain.message).toContain("legacy issue data exists at");
+      expect(plain.message).toContain("legacy execution state exists at");
     }
 
     const discarded = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
@@ -470,7 +504,6 @@ test("store init --discard-legacy retires inputs through the ledger and the same
     expect(data.authorityState).toBe("active");
     expect(data.discardedInputs.map((entry) => entry.kind).sort()).toEqual([
       "iteration-index",
-      "project-register",
       "status",
     ]);
     const retiredRoot = join(harness, "retired-legacy", String(epoch));
@@ -484,15 +517,12 @@ test("store init --discard-legacy retires inputs through the ledger and the same
     const archivedIndex = readFileSync(byKind.get("iteration-index")!.to, "utf8");
     expect(archivedIndex).toContain("# Iterations");
     expect(archivedIndex).toContain("| `iter-one` |");
-    const archivedRegister = JSON.parse(readFileSync(byKind.get("project-register")!.to, "utf8")) as {
-      entries?: Record<string, Array<{ id?: string; severity?: string }>>;
-    };
-    expect(archivedRegister.entries?.["plan-alpha"]?.[0]).toMatchObject({ id: "R1", severity: "high" });
+    expect(readFileSync(registerPath, "utf8")).toBe(registerBytes);
     const archivedStatus = JSON.parse(readFileSync(byKind.get("status")!.to, "utf8")) as { version?: number };
     expect(archivedStatus.version).toBe(2);
 
     const ledger = await readLegacyRetirement(context);
-    expect(ledger.map((row) => row.kind).sort()).toEqual(["iteration-index", "project-register", "status"]);
+    expect(ledger.map((row) => row.kind).sort()).toEqual(["iteration-index", "status"]);
     expect(ledger.every((row) => row.state === "moved" && row.movedAt !== null && row.cause === null)).toBe(true);
     const store = await openStore(context, "read");
     try {
@@ -528,7 +558,7 @@ test("store init --discard-legacy resumes a partial retirement and reports the f
     if (partial.status !== "ok" && partial.status !== "usage") {
       expect(partial.details).toMatchObject({ reason: "discard-legacy-retirement-incomplete" });
       const details = partial.details as { moved: Array<{ kind: string }>; remaining: Array<{ kind: string }> };
-      expect(details.moved.map((entry) => entry.kind).sort()).toEqual(["project-register", "status"]);
+      expect(details.moved.map((entry) => entry.kind).sort()).toEqual(["status"]);
       expect(details.remaining.map((entry) => entry.kind)).toEqual(["iteration-index"]);
     }
     const stagedStore = await openStore(context, "read");
@@ -576,7 +606,6 @@ test("store init --discard-legacy resumes a partial retirement and reports the f
     expect(data.executionRowsRestored).toBe(0);
     expect(data.discardedInputs.map((entry) => entry.kind).sort()).toEqual([
       "iteration-index",
-      "project-register",
       "status",
     ]);
     const ledger = await readLegacyRetirement(context);
@@ -608,7 +637,7 @@ test("store init --discard-legacy removes its fresh staged store when retirement
     if (retried.status !== "ok") throw new Error("expected the retry to succeed");
     const data = retried.data as { resumed: boolean; discardedInputs: unknown[] };
     expect(data.resumed).toBe(false);
-    expect(data.discardedInputs).toHaveLength(3);
+    expect(data.discardedInputs).toHaveLength(2);
     const store = await openStore(context, "read");
     try {
       expect(store.db.prepare("select authority_state from store_meta where id = 1").get()).toEqual({
@@ -635,7 +664,7 @@ test("store init --discard-legacy resumes a staged store published before the fi
     const data = resumed.data as { resumed: boolean; discardedInputs: unknown[]; authorityState: string };
     expect(data.resumed).toBe(true);
     expect(data.authorityState).toBe("active");
-    expect(data.discardedInputs).toHaveLength(3);
+    expect(data.discardedInputs).toHaveLength(2);
     const ledger = await readLegacyRetirement(context);
     expect(ledger.every((row) => row.state === "moved")).toBe(true);
     const store = await openStore(context, "read");
@@ -689,35 +718,33 @@ test("store activate refuses a started legacy-input retirement until the discard
   }
 });
 
-test("store init --discard-legacy creates no store when the legacy input layout is unusable", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-preflight-layout-"));
-  try {
-    const { harness } = await pendingDiscardRecovery(root);
-    const projects = join(harness, "projects");
-    const registerPath = join(projects, "_default", "residuals.json");
-    const registerBytes = readFileSync(registerPath);
-    rmSync(projects, { recursive: true, force: true });
-    writeFileSync(projects, "not a directory");
+  test("store init --discard-legacy creates no store when the legacy input layout is unusable", async () => {
+    const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-preflight-layout-"));
+    try {
+      const { harness } = await pendingDiscardRecovery(root);
+      const statusPath = join(harness, "status.json");
+      const statusBytes = readFileSync(statusPath);
+      rmSync(statusPath, { force: true });
+      mkdirSync(statusPath);
 
-    const refused = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
-    expect(refused).toMatchObject({ status: "refused", code: "store.upgrade-state-changed" });
-    if (refused.status !== "ok" && refused.status !== "usage") {
-      expect(refused.details).toMatchObject({ reason: "discard-legacy-preflight-failed" });
+      const refused = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+      expect(refused).toMatchObject({ status: "refused", code: "store.upgrade-state-changed" });
+      if (refused.status !== "ok" && refused.status !== "usage") {
+        expect(refused.details).toMatchObject({ reason: "discard-legacy-preflight-failed" });
+      }
+      expect(existsSync(join(harness, "store.db"))).toBe(false);
+
+      rmSync(statusPath, { recursive: true, force: true });
+      writeFileSync(statusPath, statusBytes);
+      const retried = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+      expect(retried.status, retried.status !== "ok" ? JSON.stringify(retried) : "").toBe("ok");
+      if (retried.status !== "ok") throw new Error("expected the retry to succeed");
+      const data = retried.data as { resumed: boolean; discardedInputs: unknown[] };
+      expect(data.resumed).toBe(false);
+      expect(data.discardedInputs).toHaveLength(2);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
-    expect(existsSync(join(harness, "store.db"))).toBe(false);
-
-    rmSync(projects, { force: true });
-    mkdirSync(join(projects, "_default"), { recursive: true });
-    writeFileSync(registerPath, registerBytes);
-    const retried = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
-    expect(retried.status, retried.status !== "ok" ? JSON.stringify(retried) : "").toBe("ok");
-    if (retried.status !== "ok") throw new Error("expected the retry to succeed");
-    const data = retried.data as { resumed: boolean; discardedInputs: unknown[] };
-    expect(data.resumed).toBe(false);
-    expect(data.discardedInputs).toHaveLength(3);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
 });
 
 test("store init --discard-legacy refuses an inapplicable state before any write", async () => {
@@ -876,9 +903,9 @@ test("a report destination is create-only: an existing file is never truncated, 
     const definition = getStoreCommandDefinitions().find(({ id }) => id === "store.migrate");
     if (definition === undefined) throw new Error("missing store.migrate definition");
     const result = await definition.execute(definition.input.parse({ harness, out: destination }), invocation(root));
-    expect(result.status).toBe("ok");
-    if (result.status !== "ok") throw new Error("expected the preview to succeed");
-    expect(result.data).toMatchObject({ manifestFile: null, reportError: { code: "store.report-not-published" } });
+    expect(result.status).toBe("refused");
+    if (result.status !== "refused") throw new Error("expected the retired preview to refuse");
+    expect(result.code).toBe("store.migration-retired");
     expect(readFileSync(destination, "utf8")).toBe("operator bytes\n");
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -908,6 +935,11 @@ function writeV1Lane(root: string): string {
       "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, " +
         "identity_key) values ('I-000001', 'proj-issues', 'Retained v1 finding', 'bug', 'high', 'open', 'i', 'a', ?, ?, 'v1-key')",
     ).run("2026-11-21T00:00:00.000Z", "2026-11-21T00:00:00.000Z");
+    db.prepare(
+      "insert into occurrences(issue_id, occurrence_key, source_kind, source_identity, root_cause_key, acceptance_key, location, " +
+        "observed_behavior, evidence_json, recorded_at) values ('I-000001', 'occ-v1', 'legacy', 'src-v1', 'root-v1', 'accept-v1', " +
+        "'loc', 'obs', '[]', ?)",
+    ).run("2026-11-21T00:00:00.000Z");
   } finally {
     db.close();
   }
@@ -1022,7 +1054,8 @@ test("store.upgrade advances an admitted v1 collaboration lane and replays witho
 
     const listed = await listIssues({ harnessDir: harness, checkoutRoot: root }, { disposition: "open" });
     expect(listed.items).toHaveLength(1);
-    expect(listed.items[0]).toMatchObject({ id: "I-000001", title: "Retained v1 finding", projectId: "proj-issues" });
+    expect(listed.items[0]).toMatchObject({ id: "I-000001", title: "Retained v1 finding" });
+    expect(listed.items[0]).not.toHaveProperty("projectId");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

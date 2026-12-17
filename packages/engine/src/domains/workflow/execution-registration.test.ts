@@ -166,7 +166,6 @@ function planRequest(options: {
         deliveryKind: "development",
         branchWork: `feature/${workflowId}`,
         branchTarget: "main",
-        project: "_default",
         ...(options.omitStartedAt === true ? {} : { startedAt: TS }),
       },
     },
@@ -637,24 +636,21 @@ describe("execution-registration", () => {
     expect(await footprint(fixture.context)).toEqual(accepted);
   });
 
-  test("registration-records-every-declared-iteration-project", async () => {
+  test("registration-stores-no-iteration-project-bucket", async () => {
     const fixture = await activeFixture("iteration-projects");
     const iterationId = "iter-20260921-projects";
     writeReviewedCompass(fixture.context.harnessDir, iterationId);
     const request = iterationRequest(fixture, iterationId, "op-iteration-projects");
-    const withProjects: IterationRegistrationRequest = {
-      ...request,
-      workflow: { ...request.workflow, options: { ...request.workflow.options, projects: ["engine", "platform"] } },
-    };
+
     await commitExecutionRegistration(
       { ...fixture.context, caller: { ...fixture.caller, workflowId: iterationId } },
-      { ...withProjects, expected: fixture.rootToken },
+      { ...request, expected: fixture.rootToken },
     );
 
     const state = await readExecutionState(fixture.context);
     const snapshot = state.data.workflows.find((workflow) => workflow.state.id === iterationId)?.state;
-    expect(snapshot?.project).toBe("engine");
-    expect(snapshot?.projects).toEqual(["engine", "platform"]);
+    expect(snapshot).not.toHaveProperty("project");
+    expect(snapshot).not.toHaveProperty("projects");
   });
 
   test("registration-stores-the-canonical-compass-pointer-of-an-in-root-alias", async () => {

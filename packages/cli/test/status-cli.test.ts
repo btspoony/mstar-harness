@@ -57,7 +57,6 @@ describe("mstar status validate — the retired file route refuses; the ACTIVE a
 /** A CaptureInput payload for the unscoped `mstar issue add` entry. */
 function captureInputOf(occurrenceKey: string, severity: string): Record<string, unknown> {
   return {
-    projectId: "_default",
     title: `Finding ${occurrenceKey}`,
     kind: "bug",
     severity,
@@ -103,7 +102,7 @@ function seedIssueStore(dir: string, severity = "high"): string {
 }
 
 describe("mstar status tech-debt — open-issue rollup over the issue store", () => {
-  test("rolls up the store's OPEN issues by severity and project, exit 0", () => {
+  test("rolls up the store's OPEN issues by severity, exit 0", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       seedIssueStore(dir);
       const result = runCli(["status", "tech-debt", "--harness", dir]);
@@ -112,9 +111,9 @@ describe("mstar status tech-debt — open-issue rollup over the issue store", ()
       expect(data).toMatchObject({
         total_open: 1,
         by_severity: { critical: 0, high: 1, medium: 0, low: 0, nit: 0 },
-        by_project: { _default: 1 },
         collaboration: { completeness: "complete", scope: { kind: "repository", key: "open-issues:repository" } },
       });
+      expect(data).not.toHaveProperty("by_project");
     });
   });
 

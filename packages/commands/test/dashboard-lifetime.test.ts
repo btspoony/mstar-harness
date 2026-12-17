@@ -77,7 +77,6 @@ function serviceEffects(handles: RunningDashboard[], onOpen?: (url: string) => P
       const handle = await startDashboard({
         harnessDir: request.harnessDir,
         port: request.port,
-        projectId: request.projectId,
       });
       handles.push(handle);
       return handle;

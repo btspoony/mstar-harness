@@ -22,9 +22,8 @@ export const AUTHORITY_FILE = "authority.json";
 export const COLLABORATION_BINDING_FILE = "collaboration-binding.json";
 const SELECTOR_OBSERVATION_FILE = "collaboration-selector-observation.json";
 
-/** note: One selected project: the local key and the dedicated provider project it is bound to. */
-export type CollaborationSelectorProject = Readonly<{
-  localProjectId: string;
+/** note: The repository's optional dedicated Linear project binding. */
+export type CollaborationSelectorBinding = Readonly<{
   provider: "linear";
   workspaceId: string;
   teamId: string;
@@ -51,25 +50,25 @@ export type CollaborationSelectorCutover = Readonly<{
 
 /** note: The reviewed `authority.json` payload published by one selector commit. */
 export type CollaborationSelector = Readonly<{
-  version: 1;
+  version: 2;
   repoKey: string;
   generation: number;
   mode: CollaborationMode;
   phase: "active" | "draining";
-  projects: readonly CollaborationSelectorProject[];
+  binding: CollaborationSelectorBinding | null;
   previous: CollaborationSelectorPrevious | null;
   cutover: CollaborationSelectorCutover | null;
 }>;
 
 /**
- * invariant: What a checked selector commit selected: its object ID, generation, phase, projects,
+ * invariant: What a checked selector commit selected: its object ID, generation, phase, binding,
  * and the validated predecessor/cutover evidence a draining or lineage consumer reconciles with.
  */
 export type CollaborationSelection = Readonly<{
   commit: string;
   generation: number;
   phase: "active" | "draining";
-  projects: readonly CollaborationSelectorProject[];
+  binding: CollaborationSelectorBinding | null;
   previous: CollaborationSelectorPrevious | null;
   cutover: CollaborationSelectorCutover | null;
 }>;
@@ -358,40 +357,30 @@ function positiveInteger(value: unknown, name: string): number {
   return value;
 }
 
-function parseSelectorProjects(raw: unknown, mode: CollaborationMode): readonly CollaborationSelectorProject[] {
-  if (!Array.isArray(raw)) selectorUnavailable("The selector's projects is not a list");
+function parseSelectorBinding(raw: unknown, mode: CollaborationMode): CollaborationSelectorBinding | null {
   if (mode !== "remote") {
-    if (raw.length !== 0) selectorUnavailable(`The selector's ${mode} mode lists provider projects`);
-    return [];
+    if (raw !== null) selectorUnavailable(`The selector's ${mode} mode must publish no binding`);
+    return null;
   }
-  if (raw.length === 0) selectorUnavailable("The selector's remote mode selects no project");
-  const localKeys = new Set<string>();
-  const providerKeys = new Set<string>();
-  return raw.map((entry): CollaborationSelectorProject => {
-    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
-      selectorUnavailable("A selected project is not an object");
-    }
-    const project = entry as Record<string, unknown>;
-    if (!nonEmpty(project.localProjectId)) selectorUnavailable("A selected project has no local project id");
-    if (project.provider !== "linear") selectorUnavailable("A selected project's provider is not linear");
-    for (const key of ["workspaceId", "teamId", "projectId", "journalIssueId", "writerId"]) {
-      if (!providerId(project[key])) selectorUnavailable(`A selected project's ${key} is not an immutable provider id`);
-    }
-    if (localKeys.has(project.localProjectId)) selectorUnavailable("The selector lists one local project twice");
-    localKeys.add(project.localProjectId);
-    const providerKey = [project.workspaceId, project.teamId, project.projectId].join("\u0000");
-    if (providerKeys.has(providerKey)) selectorUnavailable("The selector binds one provider project twice");
-    providerKeys.add(providerKey);
-    return {
-      localProjectId: project.localProjectId,
-      provider: "linear",
-      workspaceId: project.workspaceId as string,
-      teamId: project.teamId as string,
-      projectId: project.projectId as string,
-      journalIssueId: project.journalIssueId as string,
-      writerId: project.writerId as string,
-    };
-  });
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    selectorUnavailable("The selector's remote mode must publish exactly one binding object");
+  }
+  const binding = raw as Record<string, unknown>;
+  if (Object.hasOwn(binding, "projects") || Object.hasOwn(binding, "binding")) {
+    selectorUnavailable("The selector's binding repeats another binding list");
+  }
+  if (binding.provider !== "linear") selectorUnavailable("The selector binding's provider is not linear");
+  for (const key of ["workspaceId", "teamId", "projectId", "journalIssueId", "writerId"]) {
+    if (!providerId(binding[key])) selectorUnavailable(`The selector binding's ${key} is not an immutable provider id`);
+  }
+  return {
+    provider: "linear",
+    workspaceId: binding.workspaceId as string,
+    teamId: binding.teamId as string,
+    projectId: binding.projectId as string,
+    journalIssueId: binding.journalIssueId as string,
+    writerId: binding.writerId as string,
+  };
 }
 
 function parseSelectorPrevious(raw: unknown, generation: number): CollaborationSelectorPrevious | null {
@@ -453,7 +442,13 @@ function parseSelector(
 ): CollaborationSelector {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) selectorUnavailable("The selector payload is not an object");
   const body = raw as Record<string, unknown>;
-  if (body.version !== 1) selectorUnavailable("The selector payload's version is not supported");
+  if (body.version !== 2) {
+    selectorUnavailable(
+      "The selector payload version is unavailable; version 1 selectors are retired. Publish a reviewed version 2 " +
+        "selector with mstar store collaboration remote bind, or withdraw and re-bind the repository through the " +
+        "reviewed collaboration transition",
+    );
+  }
   if (body.repoKey !== repoKey) {
     selectorStale(`The published selector belongs to repository ${String(body.repoKey)}, not this checkout's ${repoKey}`);
   }
@@ -473,16 +468,16 @@ function parseSelector(
   if (body.phase !== "active" && body.phase !== "draining") {
     selectorUnavailable("The selector's phase is not active or draining");
   }
-  const projects = parseSelectorProjects(body.projects, selectorMode);
+  const binding = parseSelectorBinding(body.binding, selectorMode);
   const previous = parseSelectorPrevious(body.previous, generation);
   const cutover = parseSelectorCutover(body.cutover, previous, body.phase);
   return {
-    version: 1,
+    version: 2,
     repoKey,
     generation,
     mode: selectorMode,
     phase: body.phase,
-    projects,
+    binding,
     previous,
     cutover,
   };
@@ -639,7 +634,7 @@ function withdrawalRefused(cause: string, recovery: string, details?: Record<str
 type OutboxRow = Readonly<{
   operation_id: string;
   generation: unknown;
-  project_key: unknown;
+
   state: string;
   resolved_by: string | null;
   resolves?: string | null;
@@ -657,7 +652,7 @@ function unsettledOutboxIntents(db: StoreDb): number {
   const hopOf = (id: string): OutboxRow | undefined =>
     db
       .prepare(
-        "select operation_id, generation, project_key, state, resolved_by, resolves from remote_outbox where operation_id = ?",
+        "select operation_id, generation, state, resolved_by, resolves from remote_outbox where operation_id = ?",
       )
       .get(id) as OutboxRow | undefined;
   const settledConflict = (conflict: OutboxRow): boolean => {
@@ -672,8 +667,7 @@ function unsettledOutboxIntents(db: StoreDb): number {
       if (
         hop === undefined ||
         hop.resolves !== parent.operation_id ||
-        hop.generation !== parent.generation ||
-        hop.project_key !== parent.project_key
+        hop.generation !== parent.generation
       ) {
         return false;
       }
@@ -686,7 +680,7 @@ function unsettledOutboxIntents(db: StoreDb): number {
   };
   const rows = db
     .prepare(
-      "select operation_id, generation, project_key, state, resolved_by from remote_outbox " +
+      "select operation_id, generation, state, resolved_by from remote_outbox " +
         "where state not in ('confirmed','abandoned')",
     )
     .all() as OutboxRow[];
@@ -713,7 +707,7 @@ const CACHE_OUTBOX_SCHEMA_VERSION = 3;
  * `COLLABORATION_MIGRATIONS` owns. It is restated here because importing that module would close a
  * kernel cycle, and a parity test pins the two together (`collaboration-identity.test.ts`).
  */
-export const DECLARED_COLLABORATION_SCHEMA_VERSION = 11;
+export const DECLARED_COLLABORATION_SCHEMA_VERSION = 12;
 
 function recordedBinding(context: StoreContext, repoKey: string): RecordedBinding | null {
   const path = join(context.harnessDir, COLLABORATION_BINDING_FILE);
@@ -1067,7 +1061,7 @@ function resolvePublishedSelector(
     commit,
     generation: selector.generation,
     phase: selector.phase,
-    projects: selector.projects,
+    binding: selector.binding,
     previous: selector.previous,
     cutover: selector.cutover,
   };

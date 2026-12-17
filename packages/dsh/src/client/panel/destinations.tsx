@@ -24,7 +24,7 @@ import {
   Notice,
   Overview,
   Pager,
-  Projects,
+  Milestones,
   Runtime,
   Workflows,
   copyFor,
@@ -34,21 +34,23 @@ import {
   type WorkflowFilters,
   issueListModel,
   iterationListModel,
+  milestonesArm,
   overviewModel,
   parseIssueQuery,
-  projectListModel,
   runtimeModel,
   workflowListModel,
   type Copy,
+  type AssignableIssuesRead,
   type IssueFlowSeries,
   type IssueQuery,
   type Locale,
+  type MilestoneDraftStore,
+  type MilestoneWriteSurface,
 } from '@mstar-harness/ui'
-import type { IssuePage } from '@mstar-harness/engine/kernel'
+import type { IssuePage, MilestoneRead } from '@mstar-harness/engine/kernel'
 import type {
   IterationListDTO,
   OverviewDTO,
-  ProjectListDTO,
   ReadEnvelope,
   RuntimeDTO,
   WorkflowListDTO,
@@ -131,7 +133,6 @@ function issuesCopy(copy: Copy) {
 /** The vocabularies the issue filter offers (the engine's closed sets, via the shared UI export). */
 const ISSUE_OPTIONS = {
   disposition: DISPOSITIONS,
-  project: [] as string[],
   kind: ISSUE_KINDS,
   severity: SEVERITIES,
 }
@@ -263,24 +264,47 @@ export function IterationsDestination({ state, locale, onOpen }: DestinationProp
   )
 }
 
-export function ProjectsDestination({ state, locale, onOpen }: DestinationProps): React.ReactElement {
+/** The Milestones destination's props: its read plus the write channel and assign picker. */
+export type MilestonesDestinationProps = DestinationProps & {
+  readonly writes?: MilestoneWriteSurface
+  readonly assignableIssues?: AssignableIssuesRead
+  readonly onRetryAssignable?: () => void
+  readonly drafts?: MilestoneDraftStore
+}
+
+export function MilestonesDestination({
+  state,
+  locale,
+  writes,
+  assignableIssues,
+  onRetryAssignable,
+  drafts,
+}: MilestonesDestinationProps): React.ReactElement {
   const copy = copyFor(locale)
   const refusal = refusalState(state)
-  const screenCopy = {
-    ...copy.projects,
-    empty: { ...copy.state.empty, heading: copy.projects.pageTitle },
-    unavailable: { ...copy.state.unavailable, heading: copy.projects.pageTitle },
-    absent: { ...copy.state.absent, heading: copy.projects.pageTitle },
-  }
   if (refusal.kind !== 'ok') return <ReadState state={refusal} copy={copy} />
   const data = refusal.envelope.data
-  if (data === null) return <ReadState state={{ kind: 'unavailable', reason: 'no project list' }} copy={copy} />
+  const milestones =
+    data === null
+      ? milestonesArm({ state: 'unavailable', reason: 'no milestone payload' })
+      : milestonesArm({ state: 'read', data: data as MilestoneRead })
+  const screenCopy = {
+    ...copy.milestones,
+    absence: {
+      'not-applicable': { ...copy.state['not-applicable'], heading: copy.milestones.milestonesHeading },
+      empty: { ...copy.state.empty, heading: copy.milestones.milestonesHeading },
+      unavailable: { ...copy.state.unavailable, heading: copy.milestones.milestonesHeading },
+    },
+  }
   return (
-    <div data-ms-destination-body="projects">
-      <Projects
-        model={projectListModel({ data: data as ProjectListDTO, projection: refusal.envelope.projection })}
+    <div data-ms-destination-body="milestones">
+      <Milestones
+        milestones={milestones}
         copy={screenCopy}
-        {...(onOpen === undefined ? {} : { onOpen })}
+        {...(writes === undefined ? {} : { writes })}
+        {...(assignableIssues === undefined ? {} : { assignableIssues })}
+        {...(onRetryAssignable === undefined ? {} : { onRetryAssignable })}
+        {...(drafts === undefined ? {} : { drafts })}
       />
     </div>
   )
@@ -333,29 +357,18 @@ export function RuntimeDestination({ state, locale, offset, pageSize, onOffsetCh
 /* ------------------------------- detail routes ------------------------------- */
 
 import {
-  EmptyState,
-  DEFAULT_PROJECT_FEATURE,
   IssueDetail,
   WorkflowDetail,
   IterationDetail,
-  ProjectDetail,
-  milestonesArm,
-  projectIdentity,
-  projectIdentityFor,
   issueDetailModel,
   workflowDetailModel,
   iterationDetailModel,
-  type AssignableIssuesRead,
-  type MilestoneDraftStore,
-  type MilestoneWriteSurface,
-  type ProjectFeature,
-  type ProjectIdentity,
 } from '@mstar-harness/ui'
-import type { IssueDetail as IssueDetailDTO, MilestoneRead } from '@mstar-harness/engine/kernel'
+import type { IssueDetail as IssueDetailDTO } from '@mstar-harness/engine/kernel'
 import type { WorkflowDTO, IterationDTO } from '@mstar-harness/engine/application'
 
-/** The four detail views a destination can open. */
-export type DetailView = 'issue-detail' | 'workflow-detail' | 'iteration-detail' | 'project-detail'
+/** The three detail views a destination can open. */
+export type DetailView = 'issue-detail' | 'workflow-detail' | 'iteration-detail'
 
 export type DetailProps = {
   readonly view: DetailView
@@ -364,20 +377,6 @@ export type DetailProps = {
   readonly locale: Locale
   readonly onBack: () => void
   readonly onOpenWorkflow?: (id: string) => void
-  /** A project detail's scoped Issues read (`project` enforced on the request). */
-  readonly projectIssues?: MstarDashboardViewState
-  /** see packages/dsh/src/client/panel/destinations.tsx - `projectIdentityOf` reads the page's identity from these rows. */
-  readonly projects?: MstarDashboardViewState
-  /**
-   * The milestone write channel, alive only while a project page is open. This
-   * adapter must carry it: dropping it here made every project page render its
-   * read-only shape even when the seat supplied a channel.
-   */
-  readonly writes?: MilestoneWriteSurface
-  /** The project's open unassigned issues, as the assign picker's options. */
-  readonly assignableIssues?: AssignableIssuesRead
-  readonly onRetryAssignable?: () => void
-  readonly drafts?: MilestoneDraftStore
 }
 
 /**
@@ -393,12 +392,6 @@ export function DetailBody({
   locale,
   onBack,
   onOpenWorkflow,
-  projectIssues,
-  projects,
-  writes,
-  assignableIssues,
-  onRetryAssignable,
-  drafts,
 }: DetailProps): React.ReactElement {
   const copy = copyFor(locale)
   if (state.kind !== 'ok') return <ReadState state={state} copy={copy} />
@@ -466,152 +459,5 @@ export function DetailBody({
         />
       )
     }
-    case 'project-detail': {
-      const refusal = refusalState(state)
-      if (refusal.kind !== 'ok') return <ReadState state={refusal} copy={copy} />
-      return (
-        <ProjectDetailDestination
-          key={id}
-          id={id}
-          state={refusal}
-          locale={locale}
-          onBack={onBack}
-          {...(projectIssues === undefined ? {} : { issues: projectIssues })}
-          {...(projects === undefined ? {} : { projects })}
-          {...(writes === undefined ? {} : { writes })}
-          {...(assignableIssues === undefined ? {} : { assignableIssues })}
-          {...(onRetryAssignable === undefined ? {} : { onRetryAssignable })}
-          {...(drafts === undefined ? {} : { drafts })}
-        />
-      )
-    }
   }
-}
-
-/**
- * The project's identity, from the projects list read when it is available.
- * The list's rows are the same facts the Projects destination renders, so the
- * head cannot disagree with the row the reader opened. A list that has not
- * answered (or does not carry the project) falls back to the route's own id —
- * the fallback claims less, not more.
- */
-export function projectIdentityOf(
-  id: string,
-  projects: MstarDashboardViewState | undefined,
-): ProjectIdentity {
-  if (projects !== undefined && projects.kind === 'ok' && projects.envelope.data !== null) {
-    const model = projectListModel({
-      data: projects.envelope.data as Parameters<typeof projectListModel>[0]['data'],
-      projection: projects.envelope.projection,
-    })
-    if (model.rows.kind === 'populated') {
-      const row = model.rows.value.find((candidate) => candidate.projectId === id)
-      if (row !== undefined) return projectIdentity(row)
-    }
-  }
-  return projectIdentityFor(id)
-}
-
-/**
- * `project-detail` — the only place the product expresses its hierarchy.
- *
- * The milestone rollup is the page's default body, read from the project-scoped
- * `milestones` view (collaboration data only, so it answers without an execution
- * store); the adapter owns the list-FEATURE state: the fixed feature set, with
- * `Issues` the default (a constant, never "first non-empty"). Its body comes from
- * the project-scoped issue read (`issues?project=<id>`); iterations carry no
- * project relation, so no scoped iteration list exists.
- */
-export function ProjectDetailDestination(props: {
-  id: string
-  state: MstarDashboardViewState
-  locale: Locale
-  onBack: () => void
-
-  issues?: MstarDashboardViewState
-  /** see packages/dsh/src/client/panel/destinations.tsx - `projectIdentityOf` reads the head's identity from these rows. */
-  projects?: MstarDashboardViewState
-  /**
-   * The milestone write channel and the assign picker's options. Carried here
-   * explicitly: this adapter sat between the seat and the screen, and any prop it
-   * does not declare stops at it.
-   */
-  writes?: MilestoneWriteSurface
-  assignableIssues?: AssignableIssuesRead
-  onRetryAssignable?: () => void
-  drafts?: MilestoneDraftStore
-  /** simplify: a test seam only — production opens on `DEFAULT_PROJECT_FEATURE`, upgrade: when the feature is addressable. */
-  initialFeature?: ProjectFeature
-}): React.ReactElement {
-  const copy = copyFor(props.locale)
-  const [feature, setFeature] = React.useState<ProjectFeature>(props.initialFeature ?? DEFAULT_PROJECT_FEATURE)
-  if (props.state.kind !== 'ok') return <ReadState state={props.state} copy={copy} />
-  const data = props.state.envelope.data
-  // see packages/ui/src/view-model/projects.ts - `milestonesArm` owns the arm decision (a
-  // degraded member keeps its own state and reason), so both hosts answer a project the same
-  // way; the read answers the grouping directly and is wrapped as the member it used to ride.
-  const milestones =
-    data === null
-      ? milestonesArm({ state: 'unavailable', reason: 'no milestone payload' })
-      : milestonesArm({ state: 'read', data: data as MilestoneRead })
-  const issuesCopyForProject = {
-    ...copy.issues,
-    pager: { previous: copy.common.previous, next: copy.common.next, range: copy.issues.range },
-    anyOption: copy.common.anyOption,
-    filteredEmpty: { ...copy.state['empty-filtered'], heading: copy.issues.pageTitle },
-    storeEmpty: { ...copy.state.empty, heading: copy.issues.pageTitle },
-    absent: { ...copy.state.absent, heading: copy.issues.pageTitle },
-    unavailable: { ...copy.state.unavailable, heading: copy.issues.pageTitle },
-  }
-  const issuesState = refusalState(props.issues ?? ({ kind: 'waiting' } as const))
-  // One model for the tab and the head's open-issue count: they are the same read, and
-  // its default `open` total is the count the head means.
-  const issuesModel =
-    issuesState.kind === 'ok' && issuesState.envelope.data !== null
-      ? issueListModel({ data: issuesState.envelope.data as IssuePage, projection: issuesState.envelope.projection }, parseIssueQuery(''))
-      : null
-  return (
-    <ProjectDetail
-      identity={projectIdentityOf(props.id, props.projects)}
-      feature={feature}
-      onFeatureChange={(next: ProjectFeature) => setFeature(next)}
-      milestones={milestones}
-      issues={
-        issuesModel !== null
-          ? (
-            <Issues
-              model={issuesModel}
-              query={parseIssueQuery('')}
-              copy={issuesCopyForProject}
-              options={ISSUE_OPTIONS}
-              onQueryChange={() => {}}
-            />
-          )
-          : issuesState.kind === 'ok'
-            ? (
-              <EmptyState
-                arm="empty"
-                labelWord={copy.state.empty.labelWord}
-                heading={copy.issues.pageTitle}
-                body={copy.state.empty.body}
-              />
-            )
-            : <ReadState state={issuesState} copy={copy} />
-      }
-      copy={{
-        ...copy.projectDetail,
-        absence: {
-          empty: { ...copy.state.empty, heading: copy.projectDetail.milestones.milestonesHeading },
-          unavailable: { ...copy.state.unavailable, heading: copy.projectDetail.milestones.milestonesHeading },
-          'not-applicable': { ...copy.state['not-applicable'], heading: copy.projectDetail.milestones.milestonesHeading },
-        },
-      }}
-      {...(props.writes === undefined ? {} : { writes: props.writes })}
-      {...(props.assignableIssues === undefined ? {} : { assignableIssues: props.assignableIssues })}
-      {...(props.onRetryAssignable === undefined ? {} : { onRetryAssignable: props.onRetryAssignable })}
-      {...(props.drafts === undefined ? {} : { drafts: props.drafts })}
-      {...(issuesModel === null ? {} : { issuesCount: issuesModel.total })}
-      onBack={props.onBack}
-    />
-  )
 }

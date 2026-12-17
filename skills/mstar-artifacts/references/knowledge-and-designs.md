@@ -17,18 +17,18 @@
 | `{ITERATION_DIR}/<iteration-id>/` | `delivery-compass.md`、`guides/`、`specs/`、`prototypes/` | Agent handoff 与迭代级草稿；specs/ADR 在 close 提升；knowledge 在每 plan `Done` 后 capture |
 | `{PLAN_DIR}/` | 主 plan、durable gate summary、可选 `residuals/` | 计划执行与长期门禁决策留档 |
 | `{SDD_DIR}/review/` | review package、QC1/2/3、consolidated、PM Acceptance | **流程临时证据**，gitignored，Done 后可丢失 |
-| `{PROJECT_DIR}/<id>/references/` | surveys、epic roadmaps、第三方 notes | 与项目绑定；engine 只列文件名，**无 markdown schema** |
+| `{NOTES_DIR}/YYYY-MM-DD/<slug>.md` | surveys、epic roadmaps、第三方 notes、本地 handoff | 默认 `{HARNESS_DIR}/notes/`（`.mstarc` `notes_dir`）；gitignored，create-only，**无 DB/schema/gate** |
 | `{PLAN_DIR}/residuals/<plan-id>/` | 仍 open finding 的长文补充 | 只补充、**不替代** store issue |
 
 **不应**放入 `docs/` 的内容：迭代 compass 正文、作为特定 plan 输入/输出的评审结论、实施笔记、未稳定规格草案、QC/PM Acceptance 原始过程报告。人类文档在 `docs/`（安装、quickstart、贡献指南）。
 
-## `{ITERATION_DIR}` 与 `{PROJECT_DIR}/<id>/references/`
+## `{ITERATION_DIR}` 与 `{NOTES_DIR}`（本地 dated notes）
 
 - **`{ITERATION_DIR}/<iteration-id>/`**：`delivery-compass.md`（authored 迭代范围输入，非运行状态权威）、`guides/`、`specs/`、`prototypes/`、可选 package `README.md`。ACTIVE 运行状态在 store `execution_*` 行。**不放**已锁定的仓库级规范（→ `{SPECS_DIR}/`）、已提升的跨迭代经验（→ `{KNOWLEDGE_DIR}/`）、单 plan 原始 QC 报告（→ `{SDD_DIR}/review/`）。
-- **身份**：迭代 identity 是 ACTIVE workflow 行加其 compass（`delivery-compass.md` frontmatter `iteration_id`）；compass 位置、description 与 package 内文档由文件路径与 frontmatter 决定，`listDocuments` / `getDocument` 直接发现，无登记行。project 身份是 collaboration `projects` 行，不从文档登记。根 `README.md` 与 package `README.md` 保留为**散文**，不维护「一行 = 一次迭代」的登记行。
+- **身份**：迭代 identity 是 ACTIVE workflow 行加其 compass（`delivery-compass.md` frontmatter `iteration_id`）；compass 位置、description 与 package 内文档由文件路径与 frontmatter 决定，`listDocuments` / `getDocument` 直接发现，无登记行。仓库是唯一 collaboration scope，不存在 project 行或项目层级。根 `README.md` 与 package `README.md` 保留为**散文**，不维护「一行 = 一次迭代」的登记行。
 - **Compass 路径**：canonical `{ITERATION_DIR}/<iteration-id>/delivery-compass.md`；legacy flat `{ITERATION_DIR}/<iteration-id>-delivery-compass.md` 仅兼容读，**不要**新写。
-- **`{PROJECT_DIR}/<id>/references/`**：主题化研究（surveys、epic roadmaps、第三方 notes），与项目绑定（项目缺失用 `_default`）。**不放**当前状态规格 / ADR、compound 经验、迭代草稿；研究**不**迁入三层语料，三层内容也**不**迁入此处。
-- **engine 边界**：`listProjectReferenceFiles(projectDir)` 只返回文件名（相对路径、`/` 分隔、code-unit 排序；跳过根级 `roadmap.md` / `residuals.json`；缺失目录 → `[]`），**不**读正文、**不**做 markdown schema 校验——归属语义是本 reference 的契约。harness 根 `.mstar/references/` 已退役。
+- **`{NOTES_DIR}/YYYY-MM-DD/<slug>.md`**：本地 dated notes（surveys、epic roadmaps、第三方 notes、session handoff）；默认 `{HARNESS_DIR}/notes/`，`.mstarc notes_dir` 声明时以其为准；完全文件系统化、gitignored、create-only、无 DB 表、无 frontmatter schema、无 engine gate。**不放**当前状态规格 / ADR、compound 经验、迭代草稿；研究**不**迁入三层语料，三层内容也**不**迁入此处。
+- **engine 边界**：engine 不读、不列、不校验 `{NOTES_DIR}`；无 `listProjectReferenceFiles` 或 `resolveProjectDir`，无 `residuals.json`/projects 目录自动发现。归属语义是本 reference 的契约，dated 目录与文件由写入者按需创建；`mstar harness paths --check` 只证明 `{NOTES_DIR}` 被 Git 忽略。
 
 ## 与执行 plan 行及文档发现的链接
 

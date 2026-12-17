@@ -212,15 +212,15 @@ describe("non-repairable dispatch causes publish a typed terminal recovery (QC2 
 });
 
 describe("every remote verb publishes its own grammar (QC2 F-08)", () => {
-  // A global `--input` fallback is grammar-invalid for status (--harness/--project only) and for
+  // A global `--input` fallback is grammar-invalid for status (--harness only) and for
   // the migrate verbs. Each verb in store.ts remoteVerbs must publish argv the live CLI accepts.
   // see packages/commands/src/families/store.ts (remoteDefinition) and
   // scripts/lint-refusal-quality.ts (argvFailure) for the grammar.
-  test("status publishes --project, never --input", () => {
+  test("status publishes --harness, never --input", () => {
     const argv = recoveryArgv("remote.scope-mismatch", {
-      refused_verb: "status", refused_code: "remote.scope-mismatch", harness: "/abs/.mstar", project: "p-1",
+      refused_verb: "status", refused_code: "remote.scope-mismatch", harness: "/abs/.mstar",
     })?.[0];
-    expect(argv?.slice(4, 6)).toEqual(["status", "--project"]);
+    expect(argv?.slice(4, 6)).toEqual(["status", "--harness"]);
     expect(argv).not.toContain("--input");
   });
 
@@ -325,9 +325,9 @@ describe("cause selection keeps the producer's precise text (PM cause-scoping)",
 
 describe("remote.retry-verb matches each verb's real grammar", () => {
   test("per-verb operands follow outboxDefinition", () => {
-    const base = { refused_verb: "", project: "proj-1", operation: "op-1", input: "/tmp/in.json", reason: "why", harness: "/abs/.mstar" };
+    const base = { refused_verb: "", operation: "op-1", input: "/tmp/in.json", reason: "why", harness: "/abs/.mstar" };
     const argsOf = (verb: string) => (recoveryArgv("remote.input-invalid", { ...base, refused_verb: verb })?.[0] ?? []).slice(5);
-    expect(argsOf("outbox-pending")).toEqual(["--project", "proj-1", "--harness", "/abs/.mstar"]);
+    expect(argsOf("outbox-pending")).toEqual(["--harness", "/abs/.mstar"]);
     expect(argsOf("outbox-receipt")).toEqual(["--input", "<input>", "--harness", "/abs/.mstar"]);
     expect(argsOf("outbox-reconcile")).toEqual(["--input", "<input>", "--harness", "/abs/.mstar"]);
     expect(argsOf("outbox-receipt")).not.toContain("--operation");

@@ -6,7 +6,7 @@
  *   entries dropped, non-object input -> `[]`.
  * - `harnessDocKindOfTarget` over tmp-dir fixture harness trees: default
  *   `.mstar` layout (marker probe never mistakes the nested `plans/` rung
- *   for the root), `.mstarc` custom `workflow_dir`/`project_dir` layout
+ *   for the root), `.mstarc` custom `workflow_dir` layout
  *   (Phase-5 F1 — declared names canonical, default names not), W-REV-3
  *   pathological double harness (probe root hit + non-canonical rel ->
  *   declared-root re-classification of the inner sparse harness), and the
@@ -18,6 +18,8 @@
  * - Fixed harness root (`<main worktree>/.mstar`, ADR 2026-11-20):
  * `resolveHarnessDir` classifies an unpopulated root; retired
  * `harness_dir` declarations are refused, never adopted.
+ *
+ * see packages/engine/src/domains/workflow/gates.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
@@ -43,8 +45,6 @@ const VALID_SNAPSHOT = JSON.stringify({
   updated_at: "2026-09-08",
   plans: [],
 });
-const VALID_REGISTER = JSON.stringify({ entries: {} });
-
 function gitInit(root: string): void {
   execFileSync("git", ["init", "-q"], { cwd: root });
 }
@@ -61,7 +61,6 @@ interface Tree {
   harness: string;
   status: string;
   snapshot: string;
-  register: string;
 }
 
 function buildDefaultTree(id: string): Tree {
@@ -69,7 +68,6 @@ function buildDefaultTree(id: string): Tree {
   const harness = join(root, ".mstar");
   mkdirSync(harness, { recursive: true });
   mkdirSync(join(harness, "workflows"), { recursive: true });
-  mkdirSync(join(harness, "projects"), { recursive: true });
   mkdirSync(join(harness, "plans"), { recursive: true }); // nested rung — must NOT be probed as the root
   writeFileSync(join(harness, "status.json"), VALID_STATUS);
   gitInit(root);
@@ -78,10 +76,8 @@ function buildDefaultTree(id: string): Tree {
     harness: realpathSync(harness),
     status: join(harness, "status.json"),
     snapshot: join(harness, "workflows", "wf-g", "snapshot.json"),
-    register: join(harness, "projects", "_g", "residuals.json"),
   };
   mkdirParents(tree.snapshot);
-  mkdirParents(tree.register);
   return tree;
 }
 
@@ -90,19 +86,16 @@ function buildCustomTree(): Tree {
   const harness = join(root, ".mstar");
   mkdirSync(harness, { recursive: true });
   mkdirSync(join(harness, "cw-wf"), { recursive: true });
-  mkdirSync(join(harness, "cw-pj"), { recursive: true });
   writeFileSync(join(harness, "status.json"), VALID_STATUS);
-  writeFileSync(join(harness, ".mstarc"), "[config]\nworkflow_dir=cw-wf\nproject_dir=cw-pj\n");
+  writeFileSync(join(harness, ".mstarc"), "[config]\nworkflow_dir=cw-wf\n");
   gitInit(root);
   const tree: Tree = {
     root,
     status: join(harness, "status.json"),
     harness: realpathSync(harness),
     snapshot: join(harness, "cw-wf", "wf-g", "snapshot.json"),
-    register: join(harness, "cw-pj", "_g", "residuals.json"),
   };
   mkdirParents(tree.snapshot);
-  mkdirParents(tree.register);
   return tree;
 }
 
@@ -118,10 +111,8 @@ function buildUnpopulatedTree(): Tree {
     harness: realpathSync(harness),
     status: join(harness, "status.json"),
     snapshot: join(harness, "workflows", "wf-g", "snapshot.json"),
-    register: join(harness, "projects", "_g", "residuals.json"),
   };
   mkdirParents(tree.snapshot);
-  mkdirParents(tree.register);
   return tree;
 }
 
@@ -157,21 +148,20 @@ describe("gates.harnessDocKindOfTarget", () => {
     expect(MAX_STATUS_CONTENT_LENGTH).toBe(2 * 1024 * 1024);
   });
 
-  test("default layout: all three coordination docs classify at the .mstar root", () => {
+  test("default layout: both coordination docs classify at the .mstar root", () => {
     const { tree } = trees[0]!;
     expect(harnessDocKindOfTarget(tree.status)).toEqual({ harnessDir: tree.harness, kind: "status" });
     expect(harnessDocKindOfTarget(tree.snapshot)).toEqual({ harnessDir: tree.harness, kind: "snapshot" });
-    expect(harnessDocKindOfTarget(tree.register)).toEqual({ harnessDir: tree.harness, kind: "register" });
   });
 
-  test("default layout: marker probe wins over the nested plans/ rung; plans/ holds no snapshot/register docs", () => {
+  test("default layout: marker probe wins over the nested plans/ rung; plans/ holds no snapshot docs", () => {
     const { tree } = trees[0]!;
     // Inside .mstar/plans the rung-3 probe would resolve plans/ as the
     // harness — the marker probe must win for the root's own docs.
     expect(harnessDocKindOfTarget(tree.status)).toEqual({ harnessDir: tree.harness, kind: "status" });
-    // why: plans/ holds no canonical docs under the fixed root: a status.json
-    // directly inside it is not a harness root doc, and the
-    // snapshot/register rel shapes are not gated either.
+    // why: plans/ holds no canonical docs under the fixed root: a status.json see docs/specs/architecture/store-authority.md
+    // directly inside it is not a harness root doc, and the snapshot rel
+    // shape is not gated either.
     expect(harnessDocKindOfTarget(join(tree.harness, "plans", "workflows", "wf-x", "snapshot.json"))).toBeNull();
     expect(harnessDocKindOfTarget(join(tree.harness, "plans", "status.json"))).toBeNull();
   });
@@ -183,20 +173,17 @@ describe("gates.harnessDocKindOfTarget", () => {
     expect(harnessDocKindOfTarget("unrelated.md")).toBeNull();
   });
 
-  test("custom .mstarc layout: declared dirs classify, default names do not (Phase-5 F1)", () => {
+  test("custom .mstarc layout: declared dir classifies, default name does not (Phase-5 F1)", () => {
     const { tree } = trees[1]!;
     expect(harnessDocKindOfTarget(tree.status)).toEqual({ harnessDir: tree.harness, kind: "status" });
     expect(harnessDocKindOfTarget(tree.snapshot)).toEqual({ harnessDir: tree.harness, kind: "snapshot" });
-    expect(harnessDocKindOfTarget(tree.register)).toEqual({ harnessDir: tree.harness, kind: "register" });
     expect(harnessDocKindOfTarget(join(tree.harness, "workflows", "wf-g", "snapshot.json"))).toBeNull();
-    expect(harnessDocKindOfTarget(join(tree.harness, "projects", "_g", "residuals.json"))).toBeNull();
   });
 
   test("unpopulated fixed root: .mstar without markers still classifies via the fallback", () => {
     const { tree } = trees[2]!;
     expect(harnessDocKindOfTarget(tree.status)).toEqual({ harnessDir: tree.harness, kind: "status" });
     expect(harnessDocKindOfTarget(tree.snapshot)).toEqual({ harnessDir: tree.harness, kind: "snapshot" });
-    expect(harnessDocKindOfTarget(tree.register)).toEqual({ harnessDir: tree.harness, kind: "register" });
   });
 
   test("a .mstarc harness_dir declaration does not block classification", () => {
@@ -224,20 +211,19 @@ describe("gates.validateStatusWriteDoc", () => {
     const { tree } = trees[0]!;
     expect(validateStatusWriteDoc(VALID_STATUS, tree.status, "status")).toEqual([]);
     expect(validateStatusWriteDoc(VALID_SNAPSHOT, tree.snapshot, "snapshot")).toEqual([]);
-    expect(validateStatusWriteDoc(VALID_REGISTER, tree.register, "register")).toEqual([]);
   });
 
 
   test("kind dispatch routes each kind to its own validator", () => {
     const { tree } = trees[0]!;
-    // A register doc validated as snapshot must surface snapshot codes.
-    const asSnapshot = validateStatusWriteDoc(VALID_REGISTER, tree.snapshot, "snapshot");
+    // A status doc validated as snapshot must surface snapshot codes. see docs/specs/architecture/store-authority.md
+    const asSnapshot = validateStatusWriteDoc(VALID_STATUS, tree.snapshot, "snapshot");
     expect(asSnapshot.length).toBeGreaterThan(0);
     for (const v of asSnapshot) expect(v.code.startsWith("workflow.snapshot.")).toBe(true);
-    // A snapshot doc validated as register must surface register codes.
-    const asRegister = validateStatusWriteDoc(VALID_SNAPSHOT, tree.register, "register");
-    expect(asRegister.length).toBeGreaterThan(0);
-    for (const v of asRegister) expect(v.code.startsWith("project.register.")).toBe(true);
+    // A snapshot doc validated as status must surface status codes. see docs/specs/architecture/store-authority.md
+    const asStatus = validateStatusWriteDoc(VALID_SNAPSHOT, tree.status, "status");
+    expect(asStatus.length).toBeGreaterThan(0);
+    for (const v of asStatus) expect(v.code.startsWith("status.")).toBe(true);
   });
 
   test("v1-shaped status content -> status.migration-required (hard cutover)", () => {

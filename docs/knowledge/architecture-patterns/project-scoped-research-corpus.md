@@ -1,43 +1,57 @@
 ---
 module: engine
 date: 2026-08-20
-last_updated: 2026-08-20
+last_updated: 2026-12-17
 problem_type: architecture_pattern
 category: architecture-patterns
 severity: medium
-plan_id: "<plan-id>"
+plan_id: <plan-id>
 tags:
-  - project
-  - references
-  - research-corpus
-  - PROJECT_DIR
+  - local-notes
+  - research
+  - handoff
+  - NOTES_DIR
 applies_when:
   - storing theme-scoped surveys or epic notes
-  - listing files under a project dir
-  - deciding dump vs project-home for research
+  - choosing a home for third-party research or local handoff notes
+  - deciding whether research belongs in dated notes or a tracked corpus
 ---
 
-# Project-scoped research lives under `{PROJECT_DIR}/<id>/references/`
+# Local research lives under `{NOTES_DIR}/YYYY-MM-DD/`
 
 ## Context
 
-v3.0.0 shipped projects as `roadmap.md` + `residuals.json` only. Theme-scoped research sat in a harness-root dump `{HARNESS_DIR}/references/`. User lock (v3.1.0): surveyed references belong under the **project** that owns the theme — not `{SPECS_DIR}`, `{KNOWLEDGE_DIR}`, or harness-root dump.
+The repository is the collaboration scope, so research no longer belongs to a project id. The
+retired `{PROJECT_DIR}/<id>/references/` tree and its `listProjectReferenceFiles` helper have no live
+reader or writer. Local dated notes are a separate, Git-ignored process artifact.
 
 ## Guidance
 
-- Canonical tree: `{PROJECT_DIR}/<id>/references/` (one-level files + one-level subdir files).
-- Engine: `PROJECT_REFERENCES_DIR = "references"` and `listProjectReferenceFiles(projectDir)` — **filenames only**, never markdown schema, never throws; missing dir → `[]`; skip `roadmap.md` / `residuals.json` at the references **root**.
-- Dual-home is forbidden after dogfood: dump directory **absent** or a **one-line README redirect**. This repo dogfood: `{HARNESS_DIR}/projects/_default/references/` with no harness-root dump (the redirect was removed).
-- Distinct from specs/knowledge/iteration package guides.
+- Canonical path: `{NOTES_DIR}/YYYY-MM-DD/<slug>.md`. The default root is `{HARNESS_DIR}/notes/`;
+  `.mstarc` `notes_dir` declares another root, resolved relative to the config file.
+- Notes are create-only files with no database table, frontmatter schema or engine gate. Writers
+  create dated directories as needed. The engine does not read, list or validate notes.
+- `mstar harness init` creates the resolved notes directory. `mstar harness paths --check` verifies
+  that it is Git-ignored and names the `.gitignore`/`notes_dir` recovery when it is not.
+- Do not create a second harness-root research dump or a project references tree. Move surviving
+  file-era research into dated notes manually; migration does not rewrite it.
+- Keep notes distinct from tracked knowledge, current-state specs, ADRs and iteration drafts.
+  Research that must cross clones is promoted into a tracked corpus or captured as a collaboration
+  issue, not left only in local notes.
 
 ## What Didn't Work
 
-Putting research in `{KNOWLEDGE_DIR}` or `{SPECS_DIR}` mixes operator surveys with harness-reusable knowledge / locked specs. A second live dump next to `_default` silently forks the corpus.
+Putting research in `{KNOWLEDGE_DIR}` or `{SPECS_DIR}` mixes operator surveys with reusable knowledge
+or locked current state. A project-scoped references tree silently creates a second ownership tier
+that the repository-scoped collaboration model no longer has.
 
 ## Why This Matters
 
-Future agents searching `{HARNESS_DIR}/references/` for write/read home are wrong. List via engine helper; do not parse research bodies.
+An agent searching the retired project tree writes to a path no surface reads. Dated notes make the
+local, non-authoritative nature of the material explicit and keep Git as the only tracked-document
+authority.
 
 ## When to Apply
 
-Any new survey, EPIC notes, or third-party dump attached to a project id.
+Any new survey, epic note, third-party dump or local handoff. Use a tracked corpus instead when the
+content must be shared or governed.

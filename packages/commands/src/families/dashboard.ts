@@ -10,9 +10,8 @@ const id = "dashboard";
 const inputSchema = z.object({
   port: z.coerce.number().int().min(0).max(65535).default(0),
   open: z.boolean().default(false),
-  project: z.string().optional(),
   harness: z.string().optional(),
-});
+}).strict();
 type Input = z.infer<typeof inputSchema>;
 
 // The effects object is connection-scoped by the host. Keep one live handle per
@@ -43,13 +42,13 @@ export function failure(code: string, error: unknown): CommandEnvelope<never> {
   });
 }
 
-function serviceFor(context: InvocationContext, harnessDir: string, port: number, projectId?: string): { slot: DashboardSlot; reused: boolean } {
+function serviceFor(context: InvocationContext, harnessDir: string, port: number): { slot: DashboardSlot; reused: boolean } {
   let services = dashboards.get(context.effects);
   if (services === undefined) {
     services = new Map();
     dashboards.set(context.effects, services);
   }
-  const key = JSON.stringify([harnessDir, port, projectId ?? null]);
+  const key = JSON.stringify([harnessDir, port]);
   const existing = services.get(key);
   if (existing !== undefined) return { slot: existing, reused: true };
 
@@ -59,7 +58,6 @@ function serviceFor(context: InvocationContext, harnessDir: string, port: number
   slot.server = context.effects.startDashboard({
     harnessDir,
     port,
-    ...(projectId === undefined ? {} : { projectId }),
   }).catch((error: unknown) => {
     services!.delete(key);
     throw error;
@@ -68,8 +66,8 @@ function serviceFor(context: InvocationContext, harnessDir: string, port: number
   return { slot, reused: false };
 }
 /** Drop one started handle from the connection cache by its own key. */
-function forget(context: InvocationContext, harnessDir: string, port: number, projectId?: string): void {
-  dashboards.get(context.effects)?.delete(JSON.stringify([harnessDir, port, projectId ?? null]));
+function forget(context: InvocationContext, harnessDir: string, port: number): void {
+  dashboards.get(context.effects)?.delete(JSON.stringify([harnessDir, port]));
 }
 async function execute(input: Input, context: InvocationContext): Promise<CommandEnvelope> {
   if (context.signal.aborted) {
@@ -94,7 +92,7 @@ async function execute(input: Input, context: InvocationContext): Promise<Comman
 
   let server: RunningDashboard;
   let reused: boolean;
-  const started = serviceFor(context, harnessDir, parsed.data.port, parsed.data.project);
+  const started = serviceFor(context, harnessDir, parsed.data.port);
   reused = started.reused;
   started.slot.waiters++;
   try {
@@ -117,7 +115,7 @@ async function execute(input: Input, context: InvocationContext): Promise<Comman
     // already handed the URL to the connection (lifetime "connection" outlives
     // any single call). A shared or delivered listener is left running.
     if (!reused && !started.slot.delivered && started.slot.waiters === 0) {
-      forget(context, harnessDir, parsed.data.port, parsed.data.project);
+      forget(context, harnessDir, parsed.data.port);
       await server.close();
     }
     return { version: 1, command: id, status: "error", code: "command.cancelled", exitCode: 1, message: "cancelled" };
@@ -134,7 +132,7 @@ async function execute(input: Input, context: InvocationContext): Promise<Comman
         // and leave the handle running, as the abort branch above does.
         return { version: 1, command: id, status: "error", code: "command.cancelled", exitCode: 1, message: "cancelled" };
       }
-      forget(context, harnessDir, parsed.data.port, parsed.data.project);
+      forget(context, harnessDir, parsed.data.port);
       await server.close();
       return { version: 1, command: id, status: "error", code: "capability.browser.unavailable", exitCode: 1, message: error instanceof Error ? error.message : String(error) };
     }
@@ -160,7 +158,6 @@ export function getDashboardCommandDefinitions(): readonly CommandDefinition[] {
       options: [
         { key: "port", flags: "--port <port>", required: false, defaultValue: 0, help: "Bind port 0 to request an available local port; values 0–65535 are accepted." },
         { key: "open", flags: "--open", required: false, defaultValue: false, help: "Open the local dashboard in a browser; defaults to false." },
-        { key: "project", flags: "--project <projectId>", required: false },
         { key: "harness", flags: "--harness <path>", required: false },
       ],
     },
@@ -169,8 +166,6 @@ export function getDashboardCommandDefinitions(): readonly CommandDefinition[] {
     effects: ["service"],
     description: "Start the Morning Star dashboard on 127.0.0.1: read views, plus one bounded milestone write route (revision CAS); the listener lasts for the MCP connection.",
     requirements: [
-      { name: "project", ownership: "caller", route: "cli", required: false },
-      { name: "project", ownership: "caller", route: "mcp", required: false },
       { name: "port", ownership: "derivable", route: "cli", required: false, constraint: "defaults to 0 (an available local port)" },
       { name: "port", ownership: "derivable", route: "mcp", required: false, constraint: "defaults to 0 (an available local port)" },
       { name: "open", ownership: "derivable", route: "cli", required: false, constraint: "defaults to false; true requests browser opening" },

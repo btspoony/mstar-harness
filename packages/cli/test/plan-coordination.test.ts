@@ -61,7 +61,7 @@ function prepareArgs(f: Fixture, id: string, path: string, branch: string, expec
   return ["plan", "prepare", "--plan", id, "--worktree-path", path, "--working-branch", branch, "--acceptance-gate", "pm-acceptance",
     "--findings-cleanup", "allow-residual", "--expect", expectToken, "--operation", op, "--harness", f.harness];
 }
-function issuePayload(key: string): object { return { projectId: "proj-coordination", title: `Finding ${key}`, kind: "bug", severity: "high",
+function issuePayload(key: string): object { return { title: `Finding ${key}`, kind: "bug", severity: "high",
   impact: "acceptance is unmet", acceptance: "finding fixed and verified", sourceIdentity: `coordination/${key}`, rootCauseKey: key,
   acceptanceKey: `${key}-acceptance`, occurrenceKey: `${key}-occurrence`, sourceKind: "qc", location: "packages/cli/src/index.ts",
   observedBehavior: "observed in the CLI", evidence: ["test fixture"], discoveredAt: "2026-10-10T00:00:00Z" }; }

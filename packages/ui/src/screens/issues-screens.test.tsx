@@ -30,7 +30,6 @@ const projection = {
 
 const summary = (over: Partial<IssuePage["items"][number]> = {}): IssuePage["items"][number] => ({
   id: "I-000870",
-  projectId: "engine",
   title: "The dashboard and the panel disagree about tone",
   kind: "bug",
   severity: "critical",
@@ -58,13 +57,11 @@ const issuesCopy: IssuesCopy = {
     severity: "Severity",
     disposition: "Disposition",
     kind: "Kind",
-    project: "Project",
     milestone: "Milestone",
     lastActivity: "Last activity",
   },
   filters: {
     disposition: "Disposition",
-    project: "Project",
     kind: "Kind",
     severity: "Severity",
     search: "Search",
@@ -72,10 +69,7 @@ const issuesCopy: IssuesCopy = {
   },
   anyOption: "Any",
   filtersHeading: "Filters",
-  scope: (disposition, projects) => {
-    const word = disposition === "" ? "all" : disposition;
-    return projects === null ? word : `${word} across ${projects} projects`;
-  },
+  scope: (disposition) => (disposition === "" ? "all" : disposition),
   order: "severity desc, last activity desc, id asc",
   resultSummary: (total) => `${total} results`,
   pager: { previous: "Previous", next: "Next", range: (from, to, total) => `${from}–${to} of ${total}` },
@@ -96,7 +90,7 @@ const renderIssues = (
       model={issueListModel({ data: page(items, total), projection: { ...projection, generation } }, appliedQuery)}
       query={appliedQuery}
       copy={issuesCopy}
-      options={{ disposition: ["open", "resolved"], project: ["engine"], kind: ["bug"], severity: ["critical"] }}
+      options={{ disposition: ["open", "resolved"], kind: ["bug"], severity: ["critical"] }}
       onQueryChange={() => {}}
     />,
   );
@@ -127,7 +121,6 @@ const detailCopy: IssueDetailCopy = {
   revisionLabel: "Revision",
   fields: {
     id: "ID",
-    project: "Project",
     milestone: "Milestone",
     kind: "Kind",
     severity: "Severity",
@@ -151,7 +144,6 @@ const detailCopy: IssueDetailCopy = {
 
 const detail = (over: Partial<IssueDetail> = {}): IssueDetail => ({
   id: "I-000870",
-  projectId: "engine",
   title: "The dashboard and the panel disagree about tone",
   kind: "bug",
   severity: "critical",
@@ -203,7 +195,6 @@ const detail = (over: Partial<IssueDetail> = {}): IssueDetail => ({
   transitions: [{ id: 1, fromDisposition: null, toDisposition: 'open', actor: 'pm', occurredAt: null, recordedAt: '2026-10-23T09:14:00.000Z', reason: 'Captured from review', evidence: null, imported: false, issueRevision: 1 }],
   relations: [{ fromIssue: 'I-000870', relation: 'related', toIssue: 'I-000840', title: 'Dark theme border contrast below 3:1' }],
   provenance: [],
-  projectMoves: [],
   ...over,
 });
 
@@ -227,14 +218,20 @@ const renderDetail = (
 describe("Issues — the list facts of §8.2", () => {
   const html = renderIssues([summary()], 120, query({}, 50));
 
-  test("a row carries id, title, severity, disposition, kind, project, milestone and last activity", () => {
-    for (const expected of ["I-000870", "The dashboard and the panel disagree", "critical", "open", "bug", "engine", "9f2c4a10"]) {
+  test("a row carries id, title, severity, disposition, kind, milestone and last activity", () => {
+    for (const expected of ["I-000870", "The dashboard and the panel disagree", "critical", "open", "bug", "9f2c4a10"]) {
       expect(html).toContain(expected);
     }
     // The cell shows the prototype's short form (`prototype.html:1230`), never a
     // truncated ISO string: the column keeps its width and the value fits.
     expect(html).toContain("10-24 10:00");
     expect(html).not.toContain("2026-10-24T10:00:00.000Z");
+  });
+
+  test("NEGATIVE: no project column or filter renders", () => {
+    expect(html).not.toContain(">Project<");
+    expect(html).not.toContain('data-ms-filter="project"');
+    expect(html).not.toContain("project=");
   });
 
   test("the pager states the range and both bounds", () => {
@@ -273,7 +270,7 @@ describe("Issues — the list facts of §8.2", () => {
 });
 
 describe("Issues — the prototype's card and its summary line", () => {
-  const html = renderIssues([summary(), summary({ id: "I-000871", projectId: "dsh-integration" })], 2);
+  const html = renderIssues([summary(), summary({ id: "I-000871", title: "Second issue" })], 2);
 
   test("one card: the filter row and the table share it", () => {
     // `prototype.html`, the `#issues-list-title` panel: the filter row and the table are ONE card — the row
@@ -304,29 +301,23 @@ describe("Issues — the prototype's card and its summary line", () => {
   test("the summary line states the count, the scope and the ordering", () => {
     expect(html).toContain('data-ms-summary=""');
     expect(html).toContain("2");
-    expect(html).toContain("open across 2 projects");
+    expect(html).toContain('data-ms-scope="">open<');
     expect(html).toContain("severity desc, last activity desc, id asc");
+    expect(html).not.toContain("across");
   });
 
   test("the summary names the disposition the filters select, not always `open`", () => {
-    // Default view: the store's open issues.
-    expect(html).toContain("open across 2 projects");
+    // Default view: the repository's open issues. see packages/ui/design-system/prototype.html
+    expect(html).toContain('data-ms-scope="">open<');
     // Filtering to a closed disposition must not tell the reader they are looking
     // at open issues — the same mistake in the opposite direction.
     const resolved = renderIssues([summary()], 1, query({ disposition: "resolved" }));
-    expect(resolved).toContain("resolved across 1 project");
-    expect(resolved).not.toContain("open across");
-    // "Any" is every disposition, so it says so rather than picking one.
+    expect(resolved).toContain('data-ms-scope="">resolved<');
+    expect(resolved).not.toContain('data-ms-scope="">open<');
+    // "All" is every disposition, so it says so rather than picking one. see packages/ui/design-system/prototype.html
     const any = renderIssues([summary()], 1, query({ disposition: "" }));
-    expect(any).toContain("all across 1 project");
-    expect(any).not.toContain("open across");
-  });
-
-  test("a partial page drops the project span instead of inventing one", () => {
-    // The page holds one of 120 rows: it cannot count the projects it never saw.
-    const partial = renderIssues([summary()], 120);
-    expect(partial).toContain("open");
-    expect(partial).not.toContain("open across");
+    expect(any).toContain('data-ms-scope="">all<');
+    expect(any).not.toContain('data-ms-scope="">open<');
   });
 });
 
@@ -372,10 +363,15 @@ describe("IssueDetail — the whole page, and nothing more", () => {
   const html = renderDetail(detail());
 
   test("the fact block carries identity, owner and both dates", () => {
-    for (const expected of ["I-000870", "engine", "9f2c4a10", "bug", "critical", "open", "frontend-dev"]) {
+    for (const expected of ["I-000870", "9f2c4a10", "bug", "critical", "open", "frontend-dev"]) {
       expect(html).toContain(expected);
     }
     expect(html).toContain("2026-10-01 09:00");
+  });
+
+  test("NEGATIVE: no project field or meta segment renders", () => {
+    expect(html).not.toContain(">Project<");
+    expect(html).not.toContain("engine");
   });
 
   test("the occurrence count survives as ONE integer", () => {
@@ -460,6 +456,7 @@ describe("IssueDetail — NEGATIVE: what §8.1 removed", () => {
     ]) {
       expect(Object.keys(model)).not.toContain(removed);
     }
+    expect("projectId" in model).toBe(false);
   });
 });
 

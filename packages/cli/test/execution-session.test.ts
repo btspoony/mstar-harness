@@ -37,7 +37,6 @@ import { receiptStable, runCli as runCliProcess, SRC_ENTRY, writeFixtureRepoId, 
 import { captureIssue } from "@mstar-harness/engine/application/issue";
 import { encodeExecutionSessionRef, evaluatePostMergeCloseFromExecutionAuthority, readExecutionAuthority, type ExecutionPlanView, type ExecutionSessionRef, type ExecutionState } from "@mstar-harness/engine/workflow";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
-import { registerProject } from "@mstar-harness/engine/collaboration";
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";
 
 /** Injected current runtime for a `node` consumer: at/above the declared floor. */
@@ -2179,12 +2178,8 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
 describe("mstar milestone assign — no execution identity required", () => {
   test("assign succeeds with no identity, replays its receipt, and refuses a non-PM actor", async () => {
     const fixture = await activeFixture("mstar-milestone-seat");
-    await registerProject(fixture.context, {
-      projectId: "milestone-cli-project", title: "Milestone CLI smoke",
-      relativePath: "milestone-cli-project",
-    }, { operationId: "register-milestone-cli-project" });
     const captured = await captureIssue(fixture.context, {
-      projectId: "milestone-cli-project", title: "CLI issue", kind: "bug", severity: "high",
+      title: "CLI issue", kind: "bug", severity: "high",
       impact: "impact", acceptance: "acceptance",
       sourceIdentity: "CLI issue", rootCauseKey: "CLI issue", acceptanceKey: "CLI issue", occurrenceKey: "CLI issue",
       sourceKind: "test", location: "execution-session.test.ts", observedBehavior: "CLI issue",
@@ -2196,7 +2191,7 @@ describe("mstar milestone assign — no execution identity required", () => {
     // No identity anywhere in this case: no MSTAR_EXECUTION_IDENTITY, no
     // --session-id, no --session-ref. The requested seat is the authorization.
     const added = runCli([
-      "milestone", "add", "--project", "milestone-cli-project", "--name", "CLI milestone", "--ordinal", "0",
+      "milestone", "add", "--name", "CLI milestone", "--ordinal", "0",
       "--expect-store", String(initialStoreRevision), "--operation", "milestone-cli-add", "--harness", fixture.harnessDir,
     ], fixture);
     expect(added.exitCode, added.stdout).toBe(0);
@@ -2204,7 +2199,7 @@ describe("mstar milestone assign — no execution identity required", () => {
     expect(typeof milestoneId).toBe("string");
 
     const assignArgs = [
-      "milestone", "assign", "--project", "milestone-cli-project", "--issue", cliIssueId,
+      "milestone", "assign", "--issue", cliIssueId,
       "--id", String(milestoneId), "--reason", "CLI seat smoke", "--expect-issue", "1",
       "--expect-store", String(dataOf(added).storeRevision), "--operation", "milestone-cli-assign",
       "--actor", "project-manager", "--harness", fixture.harnessDir,
@@ -2222,7 +2217,7 @@ describe("mstar milestone assign — no execution identity required", () => {
 
     // A leaf actor holds no capture seat: the engine's refusal, with its own code.
     const refused = runCli([
-      "milestone", "assign", "--project", "milestone-cli-project", "--issue", cliIssueId,
+      "milestone", "assign", "--issue", cliIssueId,
       "--id", String(milestoneId), "--reason", "leaf actor must refuse", "--expect-issue", String(receipt.revision),
       "--expect-store", String(receipt.storeRevision), "--operation", "milestone-cli-leaf",
       "--actor", "fullstack-dev", "--harness", fixture.harnessDir,

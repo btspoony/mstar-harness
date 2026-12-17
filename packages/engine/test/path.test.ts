@@ -23,10 +23,9 @@
  * § Plan-Writing Path Gate — plans live under `{PLAN_DIR}`, no external
  * default plan directories.
  */
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import {
@@ -42,8 +41,8 @@ import {
   resolveHarnessDir,
   resolveIterationDir,
   resolveKnowledgeDir,
+  resolveNotesDir,
   resolvePlanDir,
-  resolveProjectDir,
   resolveReviewDir,
   resolveReviewRunDir,
   resolveSddDir,
@@ -57,8 +56,8 @@ import {
 import type { ReviewRunLevel } from "../src/kernel/path.js";
 import { readJson } from "../src/kernel/core.js";
 import { analyzeEngineDeps } from "../../../scripts/lint-engine-deps.js";
-import { parseMstarc } from "../src/kernel/mstarc.js";
-import { initializeStore, openStore } from "../src/kernel/store-db.js";
+import { HarnessLayoutKeyRetiredError, parseMstarc } from "../src/kernel/mstarc.js";
+import { initializeStore } from "../src/kernel/store-db.js";
 import { resolveProcessHarnessDir } from "../src/kernel/path.js";
 import { scaffoldHarness } from "../src/application/scaffold.js";
 import {
@@ -76,18 +75,10 @@ import {
   terminalReopenRoute,
   validateResidual,
 } from "../src/kernel/contracts.js";
-import { readProjectIdentity } from "../src/domains/collaboration/project.js";
-import { readStoreAuthority } from "../src/kernel/store-db.js";
-import { ensureCollaborationAuthority } from "../src/application/store-activation.js";
-import { createFsStore, setArtifactStore } from "../src/domains/workflow/store.js";
 import { extractFrontmatterAndBody, parseDocumentFrontmatter } from "../src/kernel/document-frontmatter.js";
 import { listDocuments } from "../src/kernel/documents.js";
 
 const ENV_KEY = "MSTAR_HARNESS_DIR";
-
-afterEach(() => {
-  setArtifactStore(undefined);
-});
 
 /** Canonical snippet text — verbatim from plan-conventions § Git 跟踪策略. */
 const CANONICAL_SNIPPET = `# Morning Star harness: the process root stays local.
@@ -259,7 +250,7 @@ describe("resolveHarnessDir — fixed root (ADR 2026-11-20)", () => {
     try {
       gitInit(root);
       mkdirSync(join(root, ".mstar"));
-      writeFileSync(join(root, ".mstarc"), "[config]\nproject_dir=projects\n");
+      writeFileSync(join(root, ".mstarc"), "[config]\nnotes_dir=local-notes\n");
       expect(resolveHarnessDir(root)).toBe(join(root, ".mstar"));
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -562,30 +553,32 @@ describe("resolveXDir — `.mstarc` [config] sub-directory keys (plan-convention
   });
 });
 
-describe("resolveWorkflowDir / resolveProjectDir (v3 workflow lifecycle layout)", () => {
-  test("default composition: {HARNESS_DIR}/workflows and {HARNESS_DIR}/projects", () => {
+describe("resolveWorkflowDir / resolveNotesDir (v3 workflow lifecycle layout and dated notes)", () => {
+  test("default composition: {HARNESS_DIR}/workflows and {HARNESS_DIR}/notes without creating it", () => {
     const root = tmpRoot("path-wf-default-");
     try {
       gitInit(root);
       mkdirSync(join(root, ".mstar"), { recursive: true });
       expect(resolveWorkflowDir(root)).toBe(join(root, ".mstar", "workflows"));
-      expect(resolveProjectDir(root)).toBe(join(root, ".mstar", "projects"));
+      expect(resolveNotesDir(root)).toBe(join(root, ".mstar", "notes"));
+      expect(existsSync(join(root, ".mstar", "notes"))).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  test("workflow_dir / project_dir overrides from a repo-root .mstarc, resolved against the config dir", () => {
+  test("workflow_dir / notes_dir overrides from a repo-root .mstarc, resolved against the config dir", () => {
     const root = tmpRoot("path-wf-rc-");
     try {
       gitInit(root);
       mkdirSync(join(root, ".mstar"), { recursive: true });
       writeFileSync(
         join(root, ".mstarc"),
-        "[config]\nworkflow_dir=process/workflows\nproject_dir=runtime/projects\n",
+        "[config]\nworkflow_dir=process/workflows\nnotes_dir=runtime/notes\n",
       );
       expect(resolveWorkflowDir(root)).toBe(join(root, "process", "workflows"));
-      expect(resolveProjectDir(root)).toBe(join(root, "runtime", "projects"));
+      expect(resolveNotesDir(root)).toBe(join(root, "runtime", "notes"));
+      expect(existsSync(join(root, "runtime"))).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -609,9 +602,9 @@ describe("resolveWorkflowDir / resolveProjectDir (v3 workflow lifecycle layout)"
     try {
       gitInit(root);
       mkdirSync(join(root, ".mstar"), { recursive: true });
-      writeFileSync(join(root, ".mstar", ".mstarc"), "[config]\nworkflow_dir=inner-wf\nproject_dir=inner-proj\n");
+      writeFileSync(join(root, ".mstar", ".mstarc"), "[config]\nworkflow_dir=inner-wf\nnotes_dir=inner-notes\n");
       expect(resolveWorkflowDir(root)).toBe(join(root, ".mstar", "inner-wf"));
-      expect(resolveProjectDir(root)).toBe(join(root, ".mstar", "inner-proj"));
+      expect(resolveNotesDir(root)).toBe(join(root, ".mstar", "inner-notes"));
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -636,14 +629,14 @@ describe("resolveWorkflowDir / resolveProjectDir (v3 workflow lifecycle layout)"
     const root = tmpRoot("path-wf-opt-");
     try {
       mkdirSync(join(root, "custom-harness"), { recursive: true });
-      writeFileSync(join(root, ".mstarc"), "[config]\nworkflow_dir=runtime/wf\nproject_dir=store/projects\n");
+      writeFileSync(join(root, ".mstarc"), "[config]\nworkflow_dir=runtime/wf\nnotes_dir=store/notes\n");
       const opts = { harnessDir: join(root, "custom-harness") };
       expect(resolveWorkflowDir(root, opts)).toBe(join(root, "runtime", "wf"));
-      expect(resolveProjectDir(root, opts)).toBe(join(root, "store", "projects"));
+      expect(resolveNotesDir(root, opts)).toBe(join(root, "store", "notes"));
       // why: No declaration: defaults compose under the asserted harness dir.
       writeFileSync(join(root, ".mstarc"), "[config]\n");
       expect(resolveWorkflowDir(root, opts)).toBe(join(root, "custom-harness", "workflows"));
-      expect(resolveProjectDir(root, opts)).toBe(join(root, "custom-harness", "projects"));
+      expect(resolveNotesDir(root, opts)).toBe(join(root, "custom-harness", "notes"));
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -654,14 +647,14 @@ describe("resolveWorkflowDir / resolveProjectDir (v3 workflow lifecycle layout)"
     try {
       gitInit(root);
       mkdirSync(join(root, ".mstar"), { recursive: true });
-      writeFileSync(join(root, ".mstarc"), "[config]\nworkflow_dir=runtime/wf\nproject_dir=store/projects\n");
+      writeFileSync(join(root, ".mstarc"), "[config]\nworkflow_dir=runtime/wf\nnotes_dir=store/notes\n");
       withEnv(join(root, "custom-harness"), () => {
         // why: The env pin must not redirect the fixed root.
         expect(resolveWorkflowDir(root)).toBe(join(root, "runtime", "wf"));
-        expect(resolveProjectDir(root)).toBe(join(root, "store", "projects"));
+        expect(resolveNotesDir(root)).toBe(join(root, "store", "notes"));
         writeFileSync(join(root, ".mstarc"), "[config]\n");
         expect(resolveWorkflowDir(root)).toBe(join(root, ".mstar", "workflows"));
-        expect(resolveProjectDir(root)).toBe(join(root, ".mstar", "projects"));
+        expect(resolveNotesDir(root)).toBe(join(root, ".mstar", "notes"));
       });
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -672,7 +665,29 @@ describe("resolveWorkflowDir / resolveProjectDir (v3 workflow lifecycle layout)"
     try {
       gitInit(root);
       expect(() => resolveWorkflowDir(root)).toThrow(/harness dir not found/);
-      expect(() => resolveProjectDir(root)).toThrow(/harness dir not found/);
+      expect(() => resolveNotesDir(root)).toThrow(/harness dir not found/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a leftover project_dir refuses harness.layout-key-retired naming notes_dir and the rc.1 bridge", () => {
+    const root = tmpRoot("path-wf-project-dir-");
+    try {
+      gitInit(root);
+      mkdirSync(join(root, ".mstar"), { recursive: true });
+      writeFileSync(join(root, ".mstarc"), "[config]\nproject_dir=old/projects\n");
+      let caught: unknown;
+      try {
+        resolveNotesDir(root);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(HarnessLayoutKeyRetiredError);
+      expect((caught as HarnessLayoutKeyRetiredError).code).toBe("harness.layout-key-retired");
+      expect((caught as Error).message).toContain("notes_dir");
+      expect((caught as Error).message).toContain("6.0.0-rc.1");
+      expect((caught as Error).message).toContain("6.0.0-rc.2");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -1287,12 +1302,13 @@ describe("scaffoldHarness", () => {
   test("creates the process dirs, the tracked corpora and the .mstarc declaration without writing status.json", async () => {
     const root = tmpRoot("path-scaffold-");
     try {
-      setArtifactStore(createFsStore(resolve(root, ".mstar")));
       const harnessDir = await scaffoldHarness(root);
       expect(harnessDir).toBe(resolve(root, ".mstar"));
       expect(readdirSync(harnessDir).sort()).toEqual([
-        "iterations", "plans", "projects", "reviews", "sdd",
+        "iterations", "notes", "plans", "reviews", "sdd",
       ]);
+      expect(existsSync(join(harnessDir, "notes"))).toBe(true);
+      expect(existsSync(join(harnessDir, "projects"))).toBe(false);
       expect(existsSync(join(harnessDir, "status.json"))).toBe(false);
       // Tracked results live outside the process root.
       for (const dir of ["knowledge", "specs", "adr"]) {
@@ -1307,7 +1323,6 @@ describe("scaffoldHarness", () => {
     const root = tmpRoot("path-scaffold-store-path-");
     try {
       gitInit(root);
-      setArtifactStore(createFsStore(resolve(root, ".mstar")));
       const scaffolded = await scaffoldHarness(root);
       // Canonical form: discovery shells `git` (readMainWorktree), which
       // returns the real path, so the literal tmpdir path would not compare.
@@ -1329,7 +1344,6 @@ describe("scaffoldHarness", () => {
   test("writes .mstarc at the repo root declaring only the corpus layout (no harness_dir)", async () => {
     const root = tmpRoot("path-scaffold-mstarc-write-");
     try {
-      setArtifactStore(createFsStore(resolve(root, ".mstar")));
       const harnessDir = await scaffoldHarness(root);
       const text = readFileSync(join(root, ".mstarc"), "utf8");
       const config = parseMstarc(text);
@@ -1356,7 +1370,6 @@ describe("scaffoldHarness", () => {
       // why: Nothing was scaffolded at the refused location.
       expect(existsSync(join(root, "runtime"))).toBe(false);
       // why: The equal assertion is accepted.
-      setArtifactStore(createFsStore(resolve(root, ".mstar")));
       const harnessDir = await scaffoldHarness(root, { harnessDir: join(root, ".mstar") });
       expect(harnessDir).toBe(join(root, ".mstar"));
     } finally {
@@ -1364,20 +1377,22 @@ describe("scaffoldHarness", () => {
     }
   });
 
-  test("resolveScaffoldDirs asserts the fixed root and resolves project_dir independently", () => {
+  test("resolveScaffoldDirs asserts the fixed root and resolves notes_dir independently", () => {
     const root = tmpRoot("path-scaffolddirs-");
     try {
       expect(resolveScaffoldDirs(root)).toEqual({
         harnessDir: join(root, ".mstar"),
-        projectDir: join(root, ".mstar", "projects"),
+        notesDir: join(root, ".mstar", "notes"),
       });
       expect(resolveScaffoldDirs(root, { harnessDir: join(root, ".mstar") }).harnessDir).toBe(join(root, ".mstar"));
       expect(() => resolveScaffoldDirs(root, { harnessDir: join(root, "elsewhere") })).toThrow(HarnessRootRetiredError);
-      writeFileSync(join(root, ".mstarc"), "[config]\nproject_dir=process/projects\n");
+      writeFileSync(join(root, ".mstarc"), "[config]\nnotes_dir=process/notes\n");
       expect(resolveScaffoldDirs(root)).toEqual({
         harnessDir: join(root, ".mstar"),
-        projectDir: join(root, "process", "projects"),
+        notesDir: join(root, "process", "notes"),
       });
+      writeFileSync(join(root, ".mstarc"), "[config]\nproject_dir=process/projects\n");
+      expect(() => resolveScaffoldDirs(root)).toThrow(HarnessLayoutKeyRetiredError);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -1387,7 +1402,6 @@ describe("scaffoldHarness", () => {
     const root = tmpRoot("path-scaffold-mstarc-retired-");
     try {
       writeFileSync(join(root, ".mstarc"), "[config]\nharness_dir=.custom\n", "utf8");
-      setArtifactStore(createFsStore(resolve(root, ".mstar")));
       const harnessDir = await scaffoldHarness(root);
       expect(harnessDir).toBe(resolve(root, ".mstar"));
       // why: The retired key is ignored; only the fixed root is created.
@@ -1405,7 +1419,6 @@ describe("scaffoldHarness", () => {
       const previous = process.env[ENV_KEY];
       process.env[ENV_KEY] = custom;
       try {
-        setArtifactStore(createFsStore(resolve(root, ".mstar")));
         const harnessDir = await scaffoldHarness(root);
         expect(harnessDir).toBe(join(root, ".mstar"));
         expect(existsSync(custom)).toBe(false);
@@ -1422,7 +1435,6 @@ describe("scaffoldHarness", () => {
     const root = tmpRoot("path-scaffold-mstarc-present-");
     try {
       writeFileSync(join(root, ".mstarc"), "[config]\nadr_dir=docs/adr\n", "utf8");
-      setArtifactStore(createFsStore(resolve(root, ".mstar")));
       await scaffoldHarness(root);
       expect(readFileSync(join(root, ".mstarc"), "utf8")).toBe("[config]\nadr_dir=docs/adr\n");
     } finally {
@@ -1439,7 +1451,6 @@ describe("scaffoldHarness", () => {
       const legacyAdr = join(root, ".mstar", "adr");
       mkdirSync(legacyAdr, { recursive: true });
       writeFileSync(join(legacyAdr, "0001-legacy.md"), "# ADR: legacy\n", "utf8");
-      setArtifactStore(createFsStore(resolve(root, ".mstar")));
       await scaffoldHarness(root);
 
       const config = parseMstarc(readFileSync(join(root, ".mstarc"), "utf8"));
@@ -1464,7 +1475,6 @@ describe("scaffoldHarness", () => {
     try {
       const authored = "[config]\nadr_dir=docs/adr\n";
       writeFileSync(join(root, ".mstarc"), authored, "utf8");
-      setArtifactStore(createFsStore(resolve(root, ".mstar")));
       await scaffoldHarness(root);
 
       for (const bucket of ["proposed", "implemented"]) {
@@ -1486,7 +1496,6 @@ describe("scaffoldHarness", () => {
   test("seeds the ADR tree: README, both templates and the four buckets", async () => {
     const root = tmpRoot("path-scaffold-adr-");
     try {
-      setArtifactStore(createFsStore(resolve(root, ".mstar")));
       await scaffoldHarness(root);
       const adrDir = join(root, ".agents", "adr");
       expect(readdirSync(adrDir).sort()).toEqual(["README.md", "archived", "implemented", "proposed", "rejected"]);
@@ -1509,7 +1518,6 @@ describe("scaffoldHarness", () => {
   test("scaffolded ADR templates equal their owning docs/adr/*/TEMPLATE.md", async () => {
     const root = tmpRoot("path-scaffold-adr-template-sync-");
     try {
-      setArtifactStore(createFsStore(resolve(root, ".mstar")));
       await scaffoldHarness(root);
       const repoRoot = findRepoRoot();
       for (const bucket of ["proposed", "implemented"]) {
@@ -1525,7 +1533,6 @@ describe("scaffoldHarness", () => {
   test("rerun creates nothing and rewrites nothing", async () => {
     const root = tmpRoot("path-scaffold-rerun-");
     try {
-      setArtifactStore(createFsStore(resolve(root, ".mstar")));
       await scaffoldHarness(root);
       const mstarc = readFileSync(join(root, ".mstarc"), "utf8");
       const readme = readFileSync(join(root, ".agents", "adr", "README.md"), "utf8");
@@ -1540,74 +1547,16 @@ describe("scaffoldHarness", () => {
     }
   });
 
-  test("prebuilds the _default project directory without creating a roadmap or register", async () => {
-    const root = tmpRoot("path-scaffold-project-");
+  test("prebuilds the notes directory and creates no project directory", async () => {
+    const root = tmpRoot("path-scaffold-notes-");
     try {
-      setArtifactStore(createFsStore(resolve(root, ".mstar")));
       const harnessDir = await scaffoldHarness(root);
-      const projectDir = join(harnessDir, "projects", "_default");
-      expect(existsSync(projectDir)).toBe(true);
-      expect(readdirSync(projectDir)).toEqual([]);
-      expect(existsSync(join(projectDir, "roadmap.md"))).toBe(false);
-      expect(existsSync(join(projectDir, "residuals.json"))).toBe(false);
+      const notesDir = join(harnessDir, "notes");
+      expect(existsSync(notesDir)).toBe(true);
+      expect(readdirSync(notesDir)).toEqual([]);
+      expect(existsSync(join(harnessDir, "projects"))).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("defers _default project registration when the collaboration authority is unresolved", async () => {
-    const root = tmpRoot("path-scaffold-staged-store-");
-    const context = { harnessDir: resolve(root, ".mstar") };
-    try {
-      mkdirSync(context.harnessDir, { recursive: true });
-      const initialized = await initializeStore(context);
-      initialized.close();
-      const handle = await openStore(context, "write");
-      handle.db.prepare("update store_meta set authority_state = 'staged' where id = 1").run();
-      handle.close();
-      setArtifactStore(createFsStore(context.harnessDir));
-      await scaffoldHarness(root);
-
-      const staged = await openStore(context, "read");
-      expect(readStoreAuthority(staged.db).authorityState).toBe("staged");
-      staged.close();
-      await expect(readProjectIdentity(context, "_default")).rejects.toMatchObject({
-        code: "collaboration.repo-identity-unresolved",
-      });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("registers _default through the collaboration lane while the execution store stays staged", async () => {
-    const root = tmpRoot("path-scaffold-active-lane-");
-    const home = tmpRoot("path-scaffold-active-lane-home-");
-    const homeSpy = spyOn(nodeOs, "homedir").mockImplementation(() => home);
-    const context = { harnessDir: resolve(root, ".mstar") };
-    try {
-      git(["init", "-q"], root);
-      writeFileSync(join(root, ".mstarc"), "[collaboration]\nmode=local\nrepo_id=path-scaffold-active-lane\n", "utf8");
-      mkdirSync(context.harnessDir, { recursive: true });
-      const initialized = await initializeStore(context);
-      initialized.close();
-      await ensureCollaborationAuthority(context);
-      const handle = await openStore(context, "write");
-      handle.db.prepare("update store_meta set authority_state = 'staged' where id = 1").run();
-      handle.close();
-      setArtifactStore(createFsStore(context.harnessDir));
-      await scaffoldHarness(root);
-
-      const staged = await openStore(context, "read");
-      expect(readStoreAuthority(staged.db).authorityState).toBe("staged");
-      staged.close();
-      expect(await readProjectIdentity(context, "_default")).toMatchObject({
-        projectId: "_default",
-        lifecycle: "active",
-      });
-    } finally {
-      homeSpy.mockRestore();
-      rmSync(root, { recursive: true, force: true });
-      rmSync(home, { recursive: true, force: true });
     }
   });
 
@@ -1625,7 +1574,6 @@ describe("scaffoldHarness", () => {
   test("seeds a compact retrieval skill with discovery guidance and no runtime dependency", async () => {
     const root = tmpRoot("path-scaffold-retrieval-skill-");
     try {
-      setArtifactStore(createFsStore(resolve(root, ".mstar")));
       await scaffoldHarness(root);
       const skillPath = join(root, ".agents", "skills", "corpus-discovery", "SKILL.md");
       const body = readFileSync(skillPath, "utf8");
@@ -1655,7 +1603,6 @@ describe("scaffoldHarness", () => {
     const root = tmpRoot("path-scaffold-skill-mstarc-");
     try {
       writeFileSync(join(root, ".mstarc"), "[config]\nknowledge_dir=docs/notes\nspecs_dir=docs/current\nadr_dir=docs/decisions\n", "utf8");
-      setArtifactStore(createFsStore(resolve(root, ".mstar")));
       await scaffoldHarness(root);
 
       const prose = readFileSync(join(root, ".agents", "skills", "corpus-discovery", "SKILL.md"), "utf8");
@@ -1677,7 +1624,6 @@ describe("scaffoldHarness", () => {
     // see packages/engine/src/application/scaffold.ts writeBootstrapMstarc — scaffold declares the layout, so a bare fixture is owed.
     const bare = tmpRoot("path-skill-chains-bare-");
     try {
-      setArtifactStore(createFsStore(resolve(root, ".mstar")));
       await scaffoldHarness(root);
       const prose = readFileSync(join(root, ".agents", "skills", "corpus-discovery", "SKILL.md"), "utf8");
       for (const key of ["knowledgeDir", "specsDir", "adrDir"] as const) {
@@ -1697,7 +1643,6 @@ describe("scaffoldHarness", () => {
   test("a rerun preserves the author's edited retrieval skill", async () => {
     const root = tmpRoot("path-scaffold-skill-rerun-");
     try {
-      setArtifactStore(createFsStore(resolve(root, ".mstar")));
       await scaffoldHarness(root);
       const skillPath = join(root, ".agents", "skills", "corpus-discovery", "SKILL.md");
       const edited = `${readFileSync(skillPath, "utf8")}\n## Local additions\n\nCheck docs/runbooks first.\n`;
@@ -1715,7 +1660,6 @@ describe("scaffoldHarness", () => {
     const root = tmpRoot("path-scaffold-skill-discovery-");
     try {
       gitRepo(root);
-      setArtifactStore(createFsStore(resolve(root, ".mstar")));
       await scaffoldHarness(root);
       mkdirSync(join(root, ".agents", "knowledge", "patterns"), { recursive: true });
       writeFileSync(join(root, ".agents", "knowledge", "patterns", "note.md"), "# Note\n");
@@ -1752,7 +1696,6 @@ Custom direction.
       const customRegister = '{\n  "entries": {}\n}\n';
       writeFileSync(roadmapPath, customRoadmap);
       writeFileSync(registerPath, customRegister);
-      setArtifactStore(createFsStore(resolve(root, ".mstar")));
       await scaffoldHarness(root);
       await scaffoldHarness(root);
       // Bootstrap retains the author's direction and does not adopt the legacy register.
@@ -2236,8 +2179,8 @@ describe("kernel/path, kernel/contracts, and kernel boundary invariants", () => 
     expect(SWITCHED_NOT_PRESENTED_SQL).toContain("issue_moves");
     expect(terminalReopenRoute("ISS-1")).toContain("ISS-1");
 
-    const keyA = computeIdentityKey("proj", "src-id", "rc-1", "ac-1");
-    const keyB = computeIdentityKey("proj", "src-id", "rc-1", "ac-1");
+    const keyA = computeIdentityKey("src-id", "rc-1", "ac-1");
+    const keyB = computeIdentityKey("src-id", "rc-1", "ac-1");
     expect(keyA).toBe(keyB);
     expect(() => requireSemanticKey("rootCauseKey", "unknown")).toThrow();
     expect(() => requireSemanticKey("rootCauseKey", "?")).toThrow();

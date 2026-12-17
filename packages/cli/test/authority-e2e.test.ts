@@ -29,7 +29,6 @@ import { readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";
 import { runCli, type RunResult } from "./harness";
 
-const PROJECT_ID = "p-authority";
 const MILESTONE_NAME = "Recovered milestone";
 const ISSUE_TITLE = "Reclone finding";
 const WORKFLOW_ID = "plan-authority";
@@ -163,10 +162,10 @@ function longTermReads(home: string, checkout: string): LongTermReads {
   const context = { harnessDir: harness, checkoutRoot: checkout };
   const env = childEnvironment(home);
   const issues = dataOf(
-    runCli(["issue", "list", "--project", PROJECT_ID, "--harness", harness], { cwd: checkout, env, timeout: 60_000 }),
+    runCli(["issue", "list", "--harness", harness], { cwd: checkout, env, timeout: 60_000 }),
   ).items as Array<Record<string, unknown>>;
   const milestones = dataOf(
-    runCli(["milestone", "list", "--project", PROJECT_ID, "--harness", harness], { cwd: checkout, env, timeout: 60_000 }),
+    runCli(["milestone", "list", "--harness", harness], { cwd: checkout, env, timeout: 60_000 }),
   ).data as { milestones: Array<Record<string, unknown>> };
   return {
     documents: listDocuments(context, { rootKinds: [...DOCUMENT_ROOT_KINDS] }).map(({ rootKind, path, commit, title }) => ({
@@ -241,21 +240,14 @@ test(
       const initialized = dataOf(cli(["store", "init", "--harness", seedHarness]));
       const seedStoreId = String(initialized.storeId);
       const laneStoreId = String((initialized.collaboration as Record<string, unknown>).storeId);
-      const project = dataOf(
-        cli([
-          "project", "register", "--project", PROJECT_ID, "--title", "Authority fixture",
-          "--operation", "authority-project", "--expect-store", "0", "--harness", seedHarness,
-        ]),
-      );
       dataOf(
         cli([
-          "milestone", "add", "--project", PROJECT_ID, "--name", MILESTONE_NAME, "--ordinal", "0",
-          "--effort-sessions", "2", "--expect-store", String(project.storeRevision),
+          "milestone", "add", "--name", MILESTONE_NAME, "--ordinal", "0",
+          "--effort-sessions", "2", "--expect-store", "0",
           "--operation", "authority-milestone", "--harness", seedHarness,
         ]),
       );
       writeJson(join(root, "issue.json"), {
-        projectId: PROJECT_ID,
         title: ISSUE_TITLE,
         kind: "bug",
         severity: "high",

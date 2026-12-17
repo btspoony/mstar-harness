@@ -11,16 +11,13 @@ import { recordIssueMove } from "../../application/cross-authority-move.js";
 import { initializeStore, MIGRATIONS, StoreError, type StoreContext, type StoreDb } from "../../kernel/store-db.js";
 import { ensureCollaborationAuthority } from "../../application/store-activation.js";
 import { batchIssues, type IssueBatchReceipt } from "./issue-batch.js";
-import { ISSUE_BATCH_LIMIT, ISSUE_BATCH_SCHEMA, issuePayloadSchema, parseIssuePayload } from "./issue-payload-schema.js";
+import { ISSUE_BATCH_LIMIT, ISSUE_BATCH_OPS, ISSUE_BATCH_SCHEMA, issuePayloadSchema, parseIssuePayload } from "./issue-payload-schema.js";
 import { IssueError, appendOccurrence, captureIssue, closeIssue, getIssue, linkIssue, triageIssue, type CaptureInput, type OccurrenceInput } from "../../application/issue-use-cases.js";
 import * as issueBodies from "../../application/issue-use-cases.js";
 import { addMilestone } from "../../application/issue-use-cases.js";
-import { registerProject } from "../collaboration/project.js";
 
 const root = mkdtempSync(join(tmpdir(), "issue-batch-"));
 const context: StoreContext = { harnessDir: join(root, ".mstar") };
-const projectA = "batch-project-a";
-const projectB = "batch-project-b";
 let db: StoreDb;
 let milestoneId = "";
 let homeSpy: { mockRestore(): void } | undefined;
@@ -29,9 +26,8 @@ function identity(seed: string) {
   return { sourceIdentity: `review/${seed}`, rootCauseKey: `root-${seed}`, acceptanceKey: `accept-${seed}` };
 }
 
-function capture(projectId: string, occurrenceKey: string, keys = identity("batch")): CaptureInput {
+function capture(occurrenceKey: string, keys = identity("batch")): CaptureInput {
   return {
-    projectId,
     title: "Finding",
     kind: "bug",
     severity: "high",
@@ -87,7 +83,7 @@ function storedOperation(operationId: string): { request_hash: string; result_js
 }
 
 async function seedIssue(occurrenceKey: string, keys = identity("batch")) {
-  return captureIssue(context, capture(projectA, occurrenceKey, keys), {
+  return captureIssue(context, capture(occurrenceKey, keys), {
     actor: "project-manager",
     operationId: `seed-${occurrenceKey}`,
   });
@@ -110,12 +106,9 @@ beforeAll(async () => {
   store.close();
   await ensureCollaborationAuthority(context);
   db = new DatabaseSync(resolveCollaborationLocation(context).dbPath) as unknown as StoreDb;
-  for (const id of [projectA, projectB]) {
-    await registerProject(context, { projectId: id, title: id, relativePath: id }, { operationId: `register-${id}` });
-  }
   const milestone = await addMilestone(
     context,
-    { projectId: projectA, name: "Milestone A", effortSessions: null, ordinal: 0 },
+    { name: "Milestone A", effortSessions: null, ordinal: 0 },
     { operationId: "milestone-a", expectedStoreRevision: revision() },
   );
   milestoneId = milestone.milestoneId;
@@ -128,16 +121,16 @@ afterAll(() => {
 });
 
 describe("local issue batch", () => {
-  test("one manifest applies all eight composable operations in one transaction", async () => {
+  test("one manifest applies all seven composable operations in one transaction", async () => {
     const existing = await seedIssue("occ-eight-existing", identity("eight"));
     const entry = revision();
     const manifest = {
       version: 1,
       expectStore: entry,
       operations: [
-        { op: "add", capture: capture(projectA, "occ-eight-new", identity("eight-new")) },
+        { op: "add", capture: capture("occ-eight-new", identity("eight-new")) },
         { op: "link", id: "$0", link: { relation: "blocks", issueId: existing.issueId }, expect: 1 },
-        { op: "assign-milestone", id: "$0", projectId: projectA, milestoneId, reason: "planned", expect: 2 },
+        { op: "assign-milestone", id: "$0", milestoneId, reason: "planned", expect: 2 },
         { op: "triage", id: "$0", triage: { reason: "severity corrected", severity: "critical" }, expect: 3 },
         { op: "occurrence", id: existing.issueId, occurrence: occurrence("occ-eight-recurrence", identity("eight")), expect: 1 },
         {
@@ -148,7 +141,6 @@ describe("local issue batch", () => {
           expect: 2,
         },
         { op: "reopen", id: existing.issueId, reason: "the subject returned", expect: 3 },
-        { op: "move", id: "$0", projectId: projectB, reason: "belongs to the other project", expect: 4 },
       ],
     };
 
@@ -163,18 +155,16 @@ describe("local issue batch", () => {
       [4, "occurrence", 2],
       [5, "close", 3],
       [6, "reopen", 4],
-      [7, "move", 5],
     ]);
     expect(revision()).toBe(entry + 1);
     expect(receipt.results.every((result) => result.storeRevision === entry + 1)).toBe(true);
 
     const created = receipt.results[0]!.issueId;
-    const moved = await getIssue(context, created);
-    expect(moved).toMatchObject({ projectId: projectB, disposition: "open", milestoneId: null, severity: "critical" });
+    const assigned = await getIssue(context, created);
+    expect(assigned).toMatchObject({ disposition: "open", milestoneId, severity: "critical" });
     expect(db.prepare("select relation, to_issue from relations where from_issue = ?").all(created)).toEqual([
       { relation: "blocks", to_issue: existing.issueId },
     ]);
-    expect(receipt.results[7]).toMatchObject({ index: 7, op: "move", clearedMilestoneId: milestoneId, fromProject: projectA, toProject: projectB });
 
     const closed = await getIssue(context, existing.issueId);
     expect(closed.disposition).toBe("open");
@@ -187,8 +177,8 @@ describe("local issue batch", () => {
     const record = storedOperation("batch-eight");
     expect(record).toBeDefined();
     const stored = JSON.parse(record!.result_json) as IssueBatchReceipt;
-    expect(stored.results).toHaveLength(8);
-    for (let index = 0; index < 8; index += 1) {
+    expect(stored.results).toHaveLength(7);
+    for (let index = 0; index < 7; index += 1) {
       expect(storedOperation(derivedOperationUuid(`issue-batch:batch-eight:${index}`))).toBeDefined();
     }
   });
@@ -200,7 +190,7 @@ describe("local issue batch", () => {
     const manifest = {
       version: 1,
       operations: [
-        { op: "add", capture: capture(projectA, "occ-rollback", identity("rollback")) },
+        { op: "add", capture: capture("occ-rollback", identity("rollback")) },
         {
           op: "close",
           id: "I-999999",
@@ -239,7 +229,7 @@ describe("local issue batch", () => {
         {
           version: 1,
           operations: [
-            { op: "add", capture: capture(projectA, "occ-store-error-member", identity("store-error-member")) },
+            { op: "add", capture: capture("occ-store-error-member", identity("store-error-member")) },
             { op: "triage", id: issue.issueId, triage: { reason: "frozen record" }, expect: 1 },
           ],
         },
@@ -265,14 +255,13 @@ describe("local issue batch", () => {
     const move = recordIssueMove(db, {
       operationId: "batch-move-freeze",
       role: "source",
-      route: "local-local",
+      route: "local-remote",
       requestHash: "request-hash",
       issueRef: "mstar:issue:33333333-3333-4333-8333-333333333333",
       sourceIssueId: issue.issueId,
       destinationIssueId: null,
       sourceAuthority: "github.com/acme/source",
       destinationAuthority: "github.com/acme/destination",
-      destinationProject: projectB,
       actor: "project-manager",
       reason: "fixture",
       phase: "staged",
@@ -289,7 +278,7 @@ describe("local issue batch", () => {
         {
           version: 1,
           operations: [
-            { op: "add", capture: capture(projectA, "occ-move-frozen-member", identity("move-frozen-member")) },
+            { op: "add", capture: capture("occ-move-frozen-member", identity("move-frozen-member")) },
             { op: "triage", id: issue.issueId, triage: { reason: "frozen record" }, expect: 1 },
           ],
         },
@@ -325,7 +314,7 @@ describe("local issue batch", () => {
   test("a replay answers the recorded receipt and a changed manifest conflicts", async () => {
     const manifest = {
       version: 1,
-      operations: [{ op: "add", capture: capture(projectA, "occ-replay", identity("replay")) }],
+      operations: [{ op: "add", capture: capture("occ-replay", identity("replay")) }],
     };
     const first = await batchIssues(context, manifest, { operationId: "batch-replay", actor: "project-manager" });
     const settled = revision();
@@ -335,7 +324,7 @@ describe("local issue batch", () => {
 
     const changed = {
       version: 1,
-      operations: [{ op: "add", capture: capture(projectA, "occ-replay", identity("replay-changed")) }],
+      operations: [{ op: "add", capture: capture("occ-replay", identity("replay-changed")) }],
     };
     await expect(batchIssues(context, changed, { operationId: "batch-replay", actor: "project-manager" })).rejects.toMatchObject({
       code: "store.operation-conflict",
@@ -361,7 +350,7 @@ describe("local issue batch", () => {
     await expect(
       batchIssues(
         context,
-        { version: 1, operations: [{ op: "move", id: issue.issueId, projectId: projectB, reason: "unpinned", expect: 1 }] },
+        { version: 1, operations: [{ op: "assign-milestone", id: issue.issueId, milestoneId, reason: "unpinned", expect: 1 }] },
         { operationId: "batch-unpinned-store", actor: "project-manager" },
       ),
     ).rejects.toMatchObject({
@@ -504,11 +493,22 @@ describe("local issue batch", () => {
       code: "issue.invalid-payload",
       details: { errors: [expect.objectContaining({ index: 0, op: "delete", path: "operations[0].op" })] },
     });
+    await expect(
+      batchIssues(
+        context,
+        { version: 1, operations: [{ op: "move", id: issue.issueId, reason: "retired op" }] },
+        { operationId: "batch-move-retired", actor: "project-manager" },
+      ),
+    ).rejects.toMatchObject({
+      code: "issue.invalid-payload",
+      details: { errors: [expect.objectContaining({ index: 0, op: "move", path: "operations[0].op" })] },
+    });
+    expect(ISSUE_BATCH_OPS).toEqual(["add", "occurrence", "triage", "close", "reopen", "link", "assign-milestone"]);
     expect((await getIssue(context, issue.issueId)).disposition).toBe("open");
   });
 
   test("the manifest is bounded, versioned and its op vocabulary is closed", async () => {
-    const operation = { op: "add", capture: capture(projectA, "occ-bounds", identity("bounds")) };
+    const operation = { op: "add", capture: capture("occ-bounds", identity("bounds")) };
     await expect(
       batchIssues(context, { version: 1, operations: [] }, { operationId: "batch-empty", actor: "project-manager" }),
     ).rejects.toMatchObject({
@@ -543,7 +543,7 @@ describe("local issue batch", () => {
         {
           version: 1,
           operations: [
-            { op: "add", capture: capture(projectA, "occ-guarded-new", identity("guarded-new")) },
+            { op: "add", capture: capture("occ-guarded-new", identity("guarded-new")) },
             {
               op: "occurrence",
               id: issue.issueId,
@@ -583,7 +583,7 @@ describe("local issue batch", () => {
     const cases = [
       {
         op: "add",
-        operation: { op: "add", capture: { ...capture(projectA, "occ-bad-kind", identity("bad-kind")), kind: "bogus" } },
+        operation: { op: "add", capture: { ...capture("occ-bad-kind", identity("bad-kind")), kind: "bogus" } },
       },
       {
         op: "link",
@@ -613,7 +613,7 @@ describe("local issue batch", () => {
   test("the store pin is part of the replay identity", async () => {
     const manifest = (occurrenceKey: string) => ({
       version: 1,
-      operations: [{ op: "add", capture: capture(projectA, occurrenceKey, identity(`pin-${occurrenceKey}`)) }],
+      operations: [{ op: "add", capture: capture(occurrenceKey, identity(`pin-${occurrenceKey}`)) }],
     });
     const unpinned = manifest("occ-pin-added");
     await batchIssues(context, unpinned, { operationId: "batch-pin-added", actor: "project-manager" });
@@ -677,7 +677,7 @@ describe("V18b shared payload schema: malformed optional fields", () => {
       version: 1,
       expectStore: before,
       operations: [
-        { op: "add", capture: { ...capture(projectA, "occ-v18-new", identity("v18-new")), owner: 42 } },
+        { op: "add", capture: { ...capture("occ-v18-new", identity("v18-new")), owner: 42 } },
         { op: "triage", id: a.issueId, triage: { reason: "reclass", owner: {} }, expect: 1 },
         {
           op: "close",
@@ -712,7 +712,6 @@ describe("V18b shared payload schema: malformed optional fields", () => {
           occurrence: { ...occurrence("occ-v18-discovered", identity("v18-e")), discoveredAt: 7 },
           expect: 1,
         },
-        { op: "move", id: a.issueId, projectId: projectB, reason: "belongs elsewhere", expect: -1 },
       ],
     };
 
@@ -735,7 +734,6 @@ describe("V18b shared payload schema: malformed optional fields", () => {
     expect(errors).toContainEqual(expect.objectContaining({ index: 5, op: "occurrence", code: "issue.invalid-payload" }));
     expect(errors.find((entry) => entry.index === 5)?.path).toMatch(/^operations\[5\]\.occurrence\.evidence/);
     expect(errors).toContainEqual(expect.objectContaining({ index: 6, op: "occurrence", path: "operations[6].occurrence.discoveredAt", code: "issue.invalid-payload" }));
-    expect(errors).toContainEqual(expect.objectContaining({ index: 7, op: "move", path: "operations[7].expect", code: "issue.invalid-payload" }));
 
     expect(revision()).toBe(before);
     expect(issueCount()).toBe(issuesBefore);
@@ -757,7 +755,7 @@ describe("V18b shared payload schema: malformed optional fields", () => {
         label: "capture owner",
         path: "owner",
         code: "issue.invalid-payload",
-        call: () => captureIssue(context, { ...capture(projectA, "occ-v18-single-new", identity("v18-single-new")), owner: 42 } as unknown as CaptureInput, { actor: "project-manager", operationId: "v18-single-capture" }),
+        call: () => captureIssue(context, { ...capture("occ-v18-single-new", identity("v18-single-new")), owner: 42 } as unknown as CaptureInput, { actor: "project-manager", operationId: "v18-single-capture" }),
       },
       {
         label: "triage owner",
@@ -965,7 +963,7 @@ describe("V18c shared payload schema: link forms, closure conditions, trimming",
     const manifest = {
       version: 1,
       operations: [
-        { op: "add", capture: capture(projectA, "occ-v18c-valid-new", identity("v18c-valid-new")) },
+        { op: "add", capture: capture("occ-v18c-valid-new", identity("v18c-valid-new")) },
         { op: "link", id: "$0", link: { relation: "related", issueId: target.issueId }, expect: 1 },
         { op: "close", id: issue.issueId, disposition: "duplicate", evidence: { reason: "same", canonicalIssueId: target.issueId, references: [] }, expect: 1 },
       ],

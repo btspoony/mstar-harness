@@ -15,11 +15,10 @@ import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { RemoteCollaborationFixture, REMOTE_PROJECT, TRACKED_BRANCH } from "./support/remote-collaboration-fixture";
-import { activateStore, applyStoreMigration, ensureCollaborationAuthority, planStoreMigration, refreshProjections, withStoreRead, type IssueFlow, type IterationListDTO, type WorkflowListDTO } from "@mstar-harness/engine/application";
+import { MIGRATION_MANIFEST_VERSION, MIGRATION_VOCABULARY, activateStore, applyStoreMigration, ensureCollaborationAuthority, refreshProjections, withStoreRead, type IssueFlow, type IterationListDTO, type MigrationEntryMapping, type MigrationManifest, type WorkflowListDTO } from "@mstar-harness/engine/application";
 import { captureIssue, closeIssue, getIssue, listIssues } from "@mstar-harness/engine/application/issue";
 import { ACTIVATION_PROTOCOL_VERSION, initializeCollaborationStore, initializeStore, openCollaborationStore, openStore, resolveCollaborationLocation, type ActivationAttestation, type CaptureInput, type IssueDetail, type IssuePage, type StoreContext } from "@mstar-harness/engine/kernel";
 import { readExecutionAuthority } from "@mstar-harness/engine/workflow";
-import { registerProject } from "@mstar-harness/engine/collaboration";
 import {
   dashboardFailure,
   dashboardFilters,
@@ -94,7 +93,7 @@ function activationAttestation(): ActivationAttestation {
 
 async function seedIssue(context: StoreContext, title: string, severity: CaptureInput["severity"], disposition: "open" | "resolved" = "open"): Promise<void> {
   const captured = await captureIssue(context, {
-    projectId: "proj-a", title, severity, kind: "bug",
+    title, severity, kind: "bug",
     impact: "Dashboard consumer observes this issue", acceptance: "Dashboard returns its stored disposition",
     sourceIdentity: title, rootCauseKey: title, acceptanceKey: title, occurrenceKey: title,
     sourceKind: "test", location: "store-read.test.ts", observedBehavior: title,
@@ -113,9 +112,9 @@ describe("route table", () => {
     expect(resolveDashboardRoute("/api/issue-flow")).toEqual({ view: "issue-flow" });
     expect(resolveDashboardRoute("/api/workflows")).toEqual({ view: "workflows" });
     expect(resolveDashboardRoute("/api/iterations")).toEqual({ view: "iterations" });
-    expect(resolveDashboardRoute("/api/projects")).toEqual({ view: "projects" });
-    // The aggregated read is a list-shaped route with a `project` filter: it has
-    // no detail form, so its path takes no id decode.
+    expect(resolveDashboardRoute("/api/milestones")).toEqual({ view: "milestones" });
+    expect(resolveDashboardRoute("/api/runtime")).toEqual({ view: "runtime" });
+    // see packages/engine/src/application/store-read.ts — The aggregated read is a list-shaped route with no detail form, so its path takes no id decode.
     expect(resolveDashboardRoute("/api/overview")).toEqual({ view: "overview" });
     expect(resolveDashboardRoute("/api/issues/I-000001")).toEqual({ view: "issue-detail", id: "I-000001" });
     expect(resolveDashboardRoute("/api/issues/I%2D1")).toEqual({ view: "issue-detail", id: "I-1" });
@@ -133,6 +132,7 @@ describe("route table", () => {
       "/api/roadmap/deep/path",
       "/api/overview/proj-a",
       "/api/project",
+      "/api/projects",
       "/api/issues/../../etc/passwd",
       "//api/issues",
     ]) {
@@ -147,18 +147,17 @@ describe("route table", () => {
 describe("query-parameter refusals", () => {
   test("accepts the contract's fields with the contract's defaults", () => {
     expect(dashboardFilters("issues")).toEqual({ issue: {} });
-    expect(dashboardFilters("issues", { project: "proj-a", disposition: "open", kind: "bug", severity: "high", q: "race", limit: "10", offset: "5" })).toEqual({
-      issue: { projectId: "proj-a", disposition: "open", kind: "bug", severity: "high", query: "race", limit: 10, offset: 5 },
+    expect(dashboardFilters("issues", { disposition: "open", kind: "bug", severity: "high", q: "race", limit: "10", offset: "5" })).toEqual({
+      issue: { disposition: "open", kind: "bug", severity: "high", query: "race", limit: 10, offset: 5 },
     });
     expect(dashboardFilters("workflows", { limit: "2", offset: "0" })).toEqual({ limit: 2, offset: 0 });
-    for (const view of ["workflows", "iterations"] as const) {
+    for (const view of ["workflows", "iterations", "overview", "milestones", "issue-flow"] as const) {
       expect(() => dashboardFilters(view, { project: "proj-a" })).toThrow(/not a supported .* query parameter/);
     }
     expect(dashboardFilters("iteration-detail", {}, "iter-read")).toEqual({ id: "iter-read" });
-    expect(dashboardFilters("projects", {})).toEqual({});
-    for (const params of [{ limit: "2" }, { offset: "0" }, { project: "p" }]) {
-      expect(() => dashboardFilters("projects", params)).toThrow(/not a supported projects query parameter/);
-    }
+    expect(dashboardFilters("milestones", {})).toEqual({});
+    expect(dashboardFilters("overview", {})).toEqual({});
+    expect(() => dashboardFilters("projects" as never, {})).toThrow(/unknown dashboard view "projects"/);
     expect(dashboardFilters("issue-flow", {})).toEqual({});
   });
 
@@ -173,9 +172,10 @@ describe("query-parameter refusals", () => {
       [() => dashboardFilters("issues", { offset: "-1" }), /offset must be a nonnegative integer/],
       [() => dashboardFilters("issues", { q: "x".repeat(201) }), /at most 200 characters/],
       [() => dashboardFilters("issues", { unknown: "1" }), /not a supported issues query parameter/],
-      [() => dashboardFilters("issues", { project: "../elsewhere" }), /single safe id/],
+      [() => dashboardFilters("issues", { project: "proj-a" }), /not a supported issues query parameter/],
       [() => dashboardFilters("issue-detail"), /requires an id/],
-      [() => dashboardFilters("projects", { project: "proj-a" }), /not a supported projects query parameter/],
+      [() => dashboardFilters("milestones", { project: "proj-a" }), /not a supported milestones query parameter/],
+      [() => dashboardFilters("projects" as never, { project: "proj-a" }), /unknown dashboard view "projects"/],
     ];
     for (const [run, message] of cases) {
       expect(run).toThrow(message);
@@ -317,6 +317,7 @@ describe("dashboard views over a real store", () => {
   test("issue-flow returns the dated buckets, the unknown-date counts and the current open total", async () => {
     const { context, harness } = await workspace("flow-", true, false);
     await initializeCollaborationStore(resolveCollaborationLocation(context));
+    const relativePath = "proj-a/residuals.json";
     const projectDir = join(harness, "projects", "proj-a");
     mkdirSync(projectDir, { recursive: true });
     const entry = (overrides: Record<string, unknown>) => ({
@@ -324,12 +325,49 @@ describe("dashboard views over a real store", () => {
       target: "next-iteration", tracking: "issue", source_plan: "plan-fixture",
       ...overrides,
     });
-    writeFileSync(join(projectDir, "residuals.json"), JSON.stringify({ entries: { "plan-fixture": [
+    const entries = [
       entry({ id: "R1", title: "dated", severity: "high", registered_at: "2026-09-01" }),
       entry({ id: "R2", title: "undated", severity: "high" }),
       entry({ id: "R3", title: "retired", severity: "low", lifecycle: "wont-fix", registered_at: "2026-09-02", closed_at: "2026-09-03" }),
-    ] } }));
-    const manifest = await planStoreMigration(context);
+    ];
+    writeFileSync(join(projectDir, "residuals.json"), JSON.stringify({ entries: { "plan-fixture": entries } }));
+    const manifest: MigrationManifest = {
+      version: MIGRATION_MANIFEST_VERSION,
+      controlRoot: harness,
+      sources: [{
+        project: "proj-a",
+        relativePath,
+        sha256: "synthetic-source-input",
+        bytes: Buffer.byteLength(JSON.stringify(entries), "utf8"),
+        entryCount: entries.length,
+        openCount: 2,
+        closedCount: 1,
+      }],
+      sourceSetDigest: "synthetic-source-set-input",
+      mappings: entries.map((raw, index) => {
+        const lifecycle = typeof raw.lifecycle === "string" ? raw.lifecycle : "open";
+        return {
+          source: { registerPath: relativePath, project: "proj-a", bucket: "plan-fixture", entryId: String(raw.id) },
+          classification: "issue",
+          rationale: null,
+          disposition: MIGRATION_VOCABULARY.lifecycle[lifecycle] ?? "open",
+          severity: MIGRATION_VOCABULARY.severity[String(raw.severity)] ?? "medium",
+          kind: MIGRATION_VOCABULARY.kind,
+          proposedIssueId: `I-${String(index + 1).padStart(6, "0")}`,
+          legacy: {
+            lifecycle: typeof raw.lifecycle === "string" ? raw.lifecycle : null,
+            decision: typeof raw.decision === "string" ? raw.decision : null,
+            severity: typeof raw.severity === "string" ? raw.severity : null,
+            closedAt: typeof raw.closed_at === "string" ? raw.closed_at : null,
+          },
+          legacyJson: JSON.stringify(raw),
+        } satisfies MigrationEntryMapping;
+      }),
+      unresolved: [],
+      vocabulary: MIGRATION_VOCABULARY,
+      retirement: { registers: [{ project: "proj-a", relativePath, sha256: "synthetic-source-input" }] },
+      blocksApply: false,
+    };
     const applied = await applyStoreMigration(context, manifest);
     await activateStore(context, applied, activationAttestation());
 
@@ -348,18 +386,15 @@ describe("dashboard views over a real store", () => {
       origin: "register-history",
     });
 
-    const scoped = await readDashboardView({ context, view: "issue-flow", params: { project: "proj-a" } });
-    expect(scoped.data).toEqual(envelope.data);
-    const other = (await readDashboardView({ context, view: "issue-flow", params: { project: "proj-other" } })).data as IssueFlow;
-    expect(other.currentOpen).toBe(0);
-    expect(other.buckets).toEqual([]);
+    await expect(readDashboardView({ context, view: "issue-flow", params: { project: "proj-a" } })).rejects.toThrow(
+      /"project" is not a supported issue-flow query parameter/,
+    );
+    const overview = await readDashboardView({ context, view: "overview" });
+    expect(overview.collaboration?.scope).toEqual({ kind: "query", key: "overview:repository" });
   });
 
   test("the retired roadmap view is an unknown dashboard view", async () => {
     const { context } = await workspace("roadmap-authority-");
-    await registerProject(context, {
-      projectId: "proj-roadmap", title: "Roadmap", relativePath: "proj-roadmap",
-    }, { operationId: "register-roadmap" });
     await expect(readDashboardView({ context, view: "roadmap" as never, params: { project: "proj-roadmap" } })).rejects.toMatchObject({
       exitCode: 2,
     });
@@ -428,9 +463,6 @@ describe("dashboard views over a real store", () => {
   test("collaboration command evidence: direct domain reads carry the lane observation", async () => {
     const { context } = await workspace("command-evidence-");
     await seedIssue(context, "evidence row", "low");
-    await registerProject(context, {
-      projectId: "proj-a", title: "Project", relativePath: "proj-a",
-    }, { operationId: "register-evidence" });
     const revision = await laneRevision(context);
 
     const page = await listIssues(context, {});
@@ -448,9 +480,9 @@ describe("dashboard views over a real store", () => {
       scope: { kind: "query", key: `issue:${issueId}` },
     });
 
-    const projectPage = await readDashboardView({ context, view: "projects" });
-    expect(projectPage.collaboration).toMatchObject({ completeness: "complete", revision });
-    expect(projectPage.collaboration.scope).toEqual({ kind: "query", key: "projects" });
+    const milestonePage = await readDashboardView({ context, view: "milestones" });
+    expect(milestonePage.collaboration).toMatchObject({ completeness: "complete", revision });
+    expect(milestonePage.collaboration.scope).toEqual({ kind: "milestone", key: "milestones:repository" });
   });
 
   test("each source observation is stamped at its own snapshot, not at request time", async () => {
@@ -507,9 +539,10 @@ describe("dashboard views over a real store", () => {
     expect(executionAsOf).toBeGreaterThanOrEqual(Date.parse(executionOpenedAt!));
   });
 });
-test("dashboard issue-detail accepts the project a remote native record needs", () => {
-  const filters = dashboardFilters("issue-detail", { project: "fixture-project" }, "11111111-1111-4111-8111-111111111111");
-  expect(filters).toEqual({ id: "11111111-1111-4111-8111-111111111111", projectId: "fixture-project" });
+test("dashboard issue-detail takes no project selector", () => {
+  expect(() => dashboardFilters("issue-detail", { project: "fixture-project" }, "11111111-1111-4111-8111-111111111111")).toThrow(
+    /"project" is not a supported issue-detail query parameter/,
+  );
   expect(dashboardFilters("issue-detail", {}, "I-000001")).toEqual({ id: "I-000001" });
 });
 
@@ -584,9 +617,11 @@ describe("remote collaboration bootstrap at the CLI boundary", () => {
     expect(bound.data.binding).toMatchObject({ version: 3, mode: "remote", generation: 1 });
     const awaitingSnapshot = sandboxB.status();
     expect(awaitingSnapshot.data.available).toBe(false);
-    expect(awaitingSnapshot.data.projects).toEqual([
-      expect.objectContaining({ projectId: REMOTE_PROJECT.localProjectId, revision: 0, completeness: "unavailable" }),
-    ]);
+    expect(awaitingSnapshot.data.project).toEqual(expect.objectContaining({
+      scope: expect.objectContaining({ provider: "linear", projectId: REMOTE_PROJECT.projectId }),
+      revision: 0,
+      completeness: "unavailable",
+    }));
 
     const initialized = sandboxB.init();
     expect(initialized.exitCode).toBe(0);
@@ -603,13 +638,16 @@ describe("remote collaboration bootstrap at the CLI boundary", () => {
 
     const observed = sandboxB.observe(fixture.observe(REMOTE_PROJECT, 0));
     expect(observed.exitCode).toBe(0);
-    expect(observed.data).toMatchObject({ projectId: REMOTE_PROJECT.localProjectId, revision: 1, completeness: "complete" });
+    expect(observed.data).toMatchObject({ revision: 1, completeness: "complete" });
 
     const status = sandboxB.status();
     expect(status.data.available).toBe(true);
-    expect(status.data.projects).toEqual([
-      expect.objectContaining({ projectId: REMOTE_PROJECT.localProjectId, revision: 1, completeness: "complete", freshness: "fresh" }),
-    ]);
+    expect(status.data.project).toEqual(expect.objectContaining({
+      scope: expect.objectContaining({ provider: "linear", projectId: REMOTE_PROJECT.projectId }),
+      revision: 1,
+      completeness: "complete",
+      freshness: "fresh",
+    }));
 
     const listed = sandboxB.runJson(["issue", "list", "--harness", sandboxB.harness]);
     expect(listed.exitCode).toBe(0);

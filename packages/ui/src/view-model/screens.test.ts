@@ -11,7 +11,6 @@ import { describe, expect, test } from "bun:test";
 import type { MilestoneRead } from "@mstar-harness/engine/kernel";
 import type {
   OverviewDTO,
-  ProjectListDTO,
   WorkflowDTO,
 } from "@mstar-harness/engine/application";
 
@@ -69,10 +68,8 @@ const workflow = (over: Partial<WorkflowDTO> = {}): WorkflowDTO => ({
 });
 
 const milestoneRead = (milestoneCount: number): MilestoneRead => ({
-  projectId: "engine",
   milestones: Array.from({ length: milestoneCount }, (_, index) => ({
     milestoneId: `m-${index}`,
-    projectId: "engine",
     name: `Milestone ${index}`,
     effortSessions: 12,
     status: "active" as const,
@@ -91,21 +88,7 @@ const milestoneRead = (milestoneCount: number): MilestoneRead => ({
 
 const read = <T>(data: T) => ({ state: "read" as const, data });
 
-const projectItem = (over: Partial<{ projectId: string; title: string; description: string | null; lifecycle: string; openIssues: number }> = {}) => ({
-  projectId: over.projectId ?? "engine",
-  project: {
-    id: over.projectId ?? "engine",
-    title: over.title ?? "Engine",
-    description: over.description === undefined ? "the engine" : over.description,
-    lifecycle: (over.lifecycle ?? "active") as "active",
-    relativePath: null,
-  },
-  openIssues: over.openIssues ?? 4,
-});
-
 const overviewRead = (over: Partial<OverviewDTO> = {}): OverviewDTO => ({
-  projectId: null,
-  projects: read<ProjectListDTO>({ items: [projectItem()], total: 1 }),
   residuals: read({
     open: 26,
     bySeverity: { critical: 2, high: 5, medium: 9, low: 7, nit: 3 },
@@ -117,33 +100,6 @@ const overviewRead = (over: Partial<OverviewDTO> = {}): OverviewDTO => ({
 
 describe("Overview — the fact set of §8.2", () => {
   const model = overviewModel(overviewRead(), { projection });
-
-  test("the projects member maps to one identity row each", () => {
-    expect(model.projects.kind).toBe("populated");
-    if (model.projects.kind !== "populated") return;
-    expect(model.projects.value).toHaveLength(1);
-    expect(model.projects.value[0]).toMatchObject({
-      projectId: "engine",
-      title: "Engine",
-      description: "the engine",
-      lifecycle: "active",
-      lifecycleTone: "neutral",
-      openIssues: 4,
-    });
-    expect(model.projects.total).toBe(1);
-    expect(model.projects.truncated).toBe(false);
-  });
-
-  test("a truncated projects member carries the store's total beside the rows", () => {
-    const truncated = overviewModel(
-      overviewRead({ projects: read<ProjectListDTO>({ items: [projectItem()], total: 9 }) }),
-      { projection },
-    );
-    if (truncated.projects.kind !== "populated") throw new Error("expected populated");
-    expect(truncated.projects.shown).toBe(1);
-    expect(truncated.projects.total).toBe(9);
-    expect(truncated.projects.truncated).toBe(true);
-  });
 
   test("five severity rows including zeros, with a reconciling total", () => {
     if (model.residuals.kind !== "populated") throw new Error("expected the residual panel");
@@ -186,7 +142,6 @@ describe("Overview — the fact set of §8.2", () => {
       { projection },
     );
     expect(partial.residuals).toEqual({ kind: "unavailable", reason: "no such table" });
-    expect(partial.projects.kind).toBe("populated");
     expect(partial.milestones.kind).toBe("populated");
   });
 
@@ -293,7 +248,7 @@ describe("Overview — the fact set of §8.2", () => {
       { projection },
     );
     expect(failed.issueFlow).toEqual({ kind: "unavailable", reason: "no such table: issue_transitions" });
-    expect(failed.projects.kind).toBe("populated");
+    expect(failed.residuals.kind).toBe("populated");
   });
 
   test("NEGATIVE: no identity-line member and no counter is exposed (IA §8.1)", () => {
@@ -331,7 +286,7 @@ describe("Overview — the fact set of §8.2", () => {
     });
   });
 
-  test("a project with no milestones is empty, not absent", () => {
+  test("a repository with no milestones is empty, not absent", () => {
     const noMilestones = overviewModel(overviewRead({ milestones: read(milestoneRead(0)) }), { projection });
     expect(noMilestones.milestones).toEqual({ kind: "empty" });
   });

@@ -10,7 +10,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { ProjectListDTO, WorkflowDTO } from "@mstar-harness/engine/application";
+import type { WorkflowDTO } from "@mstar-harness/engine/application";
 
 import type { OverviewDTO } from "@mstar-harness/engine/application";
 import { copyFor } from "../locale/index.ts";
@@ -75,10 +75,8 @@ const workflow = (over: Partial<WorkflowDTO> = {}): WorkflowDTO => ({
 });
 
 const milestones = (count: number) => ({
-  projectId: "engine",
   milestones: Array.from({ length: count }, (_, index) => ({
     milestoneId: `m-${index}`,
-    projectId: "engine",
     name: `Milestone ${index}`,
     effortSessions: 12,
     status: "active" as const,
@@ -111,21 +109,7 @@ const FLOW: OverviewDTO["issueFlow"] = {
   },
 };
 
-const projectItem = (over: Partial<{ projectId: string; title: string; description: string | null; lifecycle: string; openIssues: number }> = {}) => ({
-  projectId: over.projectId ?? "engine",
-  project: {
-    id: over.projectId ?? "engine",
-    title: over.title ?? "Engine",
-    description: over.description === undefined ? "the engine" : over.description,
-    lifecycle: (over.lifecycle ?? "active") as "active",
-    relativePath: null,
-  },
-  openIssues: over.openIssues ?? 4,
-});
-
 const overviewRead = (over: Partial<OverviewDTO> = {}): OverviewDTO => ({
-  projectId: null,
-  projects: read<ProjectListDTO>({ items: [projectItem()], total: 1 }),
   residuals: read({ open: 26, bySeverity: { critical: 2, high: 5, medium: 9, low: 7, nit: 3 } }),
   milestones: read(milestones(5)),
   issueFlow: FLOW,
@@ -134,18 +118,10 @@ const overviewRead = (over: Partial<OverviewDTO> = {}): OverviewDTO => ({
 
 const overviewCopy: OverviewCopy = {
   pageTitle: "Overview",
-  screenSubtitle: (scope: string, open: number) => `${scope} \u00b7 ${open} open issues`,
-  screenScopeAll: "All projects",
-  noProjectReason: "no project resolves for this read",
+  screenSubtitle: (open: number, clock?: string | null) => `${open} open issues${clock == null ? "" : ` \u00b7 ${clock}`}`,
   identityBuilt: (at: string) => `built ${at}`,
   identityBuiltUnknown: "never built",
   identityRead: (at: string) => `read ${at}`,
-  projectsHeading: "Projects",
-  projectsMeta: (total: number) => `${total} ${total === 1 ? "project" : "projects"} · this read's collaboration scope`,
-  projectsTruncated: (shown: number, total: number) => `Showing ${shown} of ${total} projects`,
-  projectOpenIssues: (open: number) => `${open} open`,
-  noDescription: "—",
-  noLifecycle: "no lifecycle",
   trendHeading: "Issue flow trend",
   trendRange: (from, to) => `${from} → ${to}`,
   trendChartTitle: (from, to) => `Cumulative captured and retired issues, ${from} to ${to}`,
@@ -155,8 +131,6 @@ const overviewCopy: OverviewCopy = {
   trendGap: (datedOpen, undated) => `Dated history closes at ${datedOpen} open; ${undated} events undated.`,
   residualsHeading: "Open residuals",
   residualsTotal: () => "by severity",
-  residualsScope: "all projects",
-  milestoneProjectUnattributed: "unattributed",
   iterationHeading: "Delivery",
   iterationNoIteration: "Iteration",
   gateStep: (step, of) => `step ${step} of ${of}`,
@@ -168,6 +142,7 @@ const overviewCopy: OverviewCopy = {
     "merge-ready": "Merge ready",
   },
   milestonesHeading: "Milestones",
+  openMilestones: "Open milestones",
   milestonesSummary: (count, open) => `${count} milestones · ${open} open`,
   milestoneProgress: (done, total) => `${done}/${total}`,
   milestoneEffort: (sessions) => (sessions === null ? "unestimated" : `${sessions} sessions`),
@@ -182,8 +157,8 @@ const overviewCopy: OverviewCopy = {
     generic: "The projection read reported a problem this page cannot name.",
   },
   absence: {
-    "not-applicable": { labelWord: "n/a", body: "no project resolves" },
-    absent: { labelWord: "absent", body: "not declared", pointer: "see the project" },
+    "not-applicable": { labelWord: "n/a", body: "no subject resolves" },
+    absent: { labelWord: "absent", body: "not declared", pointer: "see the repository" },
     empty: { labelWord: "empty", body: "nothing here", hint: "create one" },
     unavailable: { labelWord: "unavailable", body: "the read failed" },
   },
@@ -227,8 +202,6 @@ const focusCopy: FocusCopy = {
   iterationPlans: (count) => `${count} plans`,
   enforcementLabel: (flag) => `enforcement ${flag}`,
   residualsHeading: "Open residual issues",
-  residualsScope: "all projects",
-  milestoneProjectUnattributed: "unattributed",
   milestonesHeading: "Milestones",
   milestoneProgress: (done, total) => `${done}/${total}`,
   milestoneEffort: (sessions) => (sessions === null ? "unestimated" : `${sessions} sessions`),
@@ -269,53 +242,20 @@ const focus = (input: {
 describe("Overview — what it shows, in the IA §3.1 order", () => {
   const html = overview();
 
-  test("the projects panel: heading, honest scope meta, one identity row per project", () => {
-    expect(html).toContain('id="ms-overview-projects"');
-    expect(html).toContain(">Projects</h2>");
-    expect(html).toContain("1 project \u00b7 this read&#x27;s collaboration scope");
-    expect(html).toContain('data-ms-overview-project="engine"');
-    expect(html).toContain("Engine");
+  test("the repository milestones panel links to #/milestones", () => {
+    expect(html).toContain('id="ms-overview-milestones"');
+    expect(html).toContain(">Milestones</h2>");
+    expect(html).toContain('href="#/milestones"');
+    expect(html).toContain('data-ms-open-milestones=""');
+    expect(html).toContain("Open milestones");
   });
 
-  test("a project row carries its lifecycle dot, description and open count", () => {
-    expect(html).toContain('class="dot tone-neutral" role="img" aria-label="active"');
-    expect(html).toContain('class="rm-project-desc trunc" title="the engine"');
-    expect(html).toContain('class="mono t-12">4 open</span>');
-  });
-
-  test("a project without a description says so rather than rendering an empty seat", () => {
-    const undescribed = overview({ projects: read<ProjectListDTO>({ items: [projectItem({ description: null })], total: 1 }) });
-    expect(undescribed).toContain('class="rm-project-desc trunc" title="—">—</span>');
-  });
-
-  test("a truncated projects member states how many rows this page shows of the store", () => {
-    const truncated = overview({ projects: read<ProjectListDTO>({ items: [projectItem()], total: 9 }) });
-    expect(truncated).toContain('data-ms-truncated="9"');
-    expect(truncated).toContain("Showing 1 of 9 projects");
-    expect((truncated.match(/data-ms-overview-project=/g) ?? []).length).toBe(1);
-  });
-
-  test("a complete projects member states no truncation", () => {
-    expect(html).not.toContain("data-ms-truncated");
-    expect(html).not.toContain("Showing");
-  });
-
-  test("the project link appears only when the host can honour it", () => {
-    // No destination means no affordance at all — see
-    // packages/ui/src/components/ProjectListRow.tsx: no link role, no arrow, and the
-    // `is-static` marker that drops the pointer cursor and hover wash.
-    expect(html).not.toContain('role="link"');
-    expect(html).toContain("rm-project-row is-static");
-    expect(html).not.toContain('aria-hidden="true">→</span>');
-    const hosted = renderToStaticMarkup(
-      <Overview
-        model={overviewModel(overviewRead(), { projection })}
-        copy={overviewCopy}
-        onOpenProject={() => undefined}
-      />,
-    );
-    expect(hosted).toContain('role="link"');
-    expect(hosted).toContain('aria-hidden="true">→</span>');
+  test("NEGATIVE: no projects panel or project scope renders", () => {
+    expect(html).not.toContain("ms-overview-projects");
+    expect(html).not.toContain("data-ms-overview-project");
+    expect(html).not.toContain("rm-project-row");
+    expect(html).not.toContain("All projects");
+    expect(html).not.toContain(">Projects</h2>");
   });
 
   test("five severity rows, zeros included, with the prototype's grouping meta", () => {
@@ -591,43 +531,32 @@ describe("Overview — NEGATIVE: the surfaces D30 removed", () => {
 });
 
 describe("Overview — the four absence arms, and the short-container order", () => {
-  test("project-scoped absence details follow the locale while read errors stay verbatim", () => {
-    const reason = "no project resolves for this read";
+  test("read errors stay verbatim in both locales", () => {
     for (const locale of ["en", "zh"] as const) {
       const dictionary = copyFor(locale);
       const copy: OverviewCopy = { ...overviewCopy, ...dictionary.overview, absence: dictionary.state };
       const html = renderToStaticMarkup(<Overview copy={copy} model={overviewModel(overviewRead({
-        milestones: { state: "not-applicable", reason },
         residuals: { state: "unavailable", reason: "store read failed" },
       }), { projection })} />);
-      expect(html.split(copy.noProjectReason)).toHaveLength(2);
-      if (locale === "zh") expect(html).not.toContain(reason);
       expect(html).toContain("store read failed");
     }
   });
 
   test("each reachable arm reaches a distinct structure and label word", () => {
     const pages = {
-      "not-applicable": overview({
-        milestones: { state: "not-applicable", reason: "no project resolves for this read" },
-      }),
-      empty: overview({ projects: read<ProjectListDTO>({ items: [], total: 0 }) }),
+      empty: overview({ milestones: read(milestones(0)) }),
       unavailable: overview({ residuals: { state: "unavailable", reason: "no such table" } }),
     };
-    expect(pages["not-applicable"]).toContain('data-ms-absence="not-applicable"');
-    expect(pages["not-applicable"]).toContain("no project resolves for this read");
     expect(pages.empty).toContain('data-ms-absence="empty"');
     expect(pages.unavailable).toContain('data-ms-absence="unavailable"');
     expect(pages.unavailable).toContain("no such table");
-    expect(new Set(Object.values(pages)).size).toBe(3);
+    expect(new Set(Object.values(pages)).size).toBe(2);
   });
 
   // A fact worth stating rather than faking: `absent` is NOT reachable on
-  // `Overview`. Each of its five members either exists (a resolved array, an
-  // iteration or null) or fails, and "the project declares no such concept" is
-  // carried by `not-applicable` at this scope. `Focus` is where a resolved
-  // subject can still declare nothing (a bound session whose record is gone),
-  // and that arm is asserted in its own block below.
+  // `Overview`. Each member either exists or fails. `Focus` is where a
+  // resolved subject can still declare nothing (a bound session whose record is
+  // gone), and that arm is asserted in its own block below. see packages/ui/design-system/prototype.html
   test("absent is unreachable on Overview, and the component still types it", () => {
     const page = overview({ milestones: read(milestones(0)) });
     expect(page).not.toContain('data-ms-absence="absent"');
@@ -637,7 +566,6 @@ describe("Overview — the four absence arms, and the short-container order", ()
   test("a degraded member leaves its neighbours rendered (per-member, not per-page)", () => {
     const page = overview({ residuals: { state: "unavailable", reason: "read failed" } });
     expect(page).toContain('data-ms-absence="unavailable"');
-    expect(page).toContain("Engine");
     expect(page).toContain("Milestone 0");
   });
 
@@ -646,7 +574,7 @@ describe("Overview — the four absence arms, and the short-container order", ()
     expect(compact).toContain('data-ms-milestone-summary=""');
     expect(compact).toContain("3 milestones");
     // Nothing else is dropped: the panels IA §3.1 says are never dropped stay.
-    expect(compact).toContain("Engine");
+    expect(compact).toContain('href="#/milestones"');
     expect(compact).toContain('data-ms-severity="critical"');
     expect(compact).toContain('data-ms-projection="current"');
   });
@@ -863,7 +791,7 @@ describe("Focus — the prototype's four panel titles", () => {
   });
 });
 
-describe("Focus — the three project panels from one overview read (plan Task 1)", () => {
+describe("Focus — the repository panels from one overview read (plan Task 1)", () => {
   test("populated overview: residual tally and milestone rows", () => {
     const page = focus({
       overview: {
@@ -873,13 +801,11 @@ describe("Focus — the three project panels from one overview read (plan Task 1
     });
     expect(page).toContain('data-ms-focus-residuals=""');
     expect(page).toContain('data-ms-severity="critical"');
-    // The panel head states its SCOPE, so a store-wide count is not read as a
-    // project's (the milestones panel beside it is project-scoped).
-    expect(page).toContain("all projects");
     expect(page).toContain("Milestone 0");
+    expect(page).not.toContain("all projects");
   });
 
-  test("no active lifecycle keeps the picker and still renders the project panels", () => {
+  test("no active lifecycle keeps the picker and still renders the repository panels", () => {
     const page = focus({
       selection: null,
       workflow: { state: "not-applicable", reason: "no active workflow" },
@@ -890,11 +816,11 @@ describe("Focus — the three project panels from one overview read (plan Task 1
     expect(page).toContain('data-ms-focus-milestones=""');
   });
 
-  test("a failed overview read degrades the project panels only; session facts stay", () => {
+  test("a failed overview read degrades the repository panels only; session facts stay", () => {
     const page = focus({
       overview: { state: "unavailable", reason: "the overview read failed" },
     });
-    // Both project panels name the read's own failure.
+    // Both repository panels name the read's own failure. see packages/ui/design-system/prototype.html
     expect((page.match(/data-ms-absence="unavailable"/g) ?? []).length).toBe(2);
     expect(page).toContain("the overview read failed");
     // The session facts are untouched.
@@ -976,7 +902,7 @@ describe("Focus — a session with no active lifecycle is a calm idle state (pla
     expect(page).not.toContain('data-ms-workflow-idle=""');
   });
 
-  test("the idle state keeps the session facts and the project panels", () => {
+  test("the idle state keeps the session facts and the repository panels", () => {
     const page = idle({ overview: { state: "read", data: overviewRead() } });
     expect(page).toContain('data-ms-enforcement="soft"');
     expect(page).toContain('data-ms-focus-residuals=""');
@@ -1004,39 +930,28 @@ describe("Focus — a session with no active lifecycle is a calm idle state (pla
   });
 });
 
-describe("Focus — the panels state their scope (plan 20261030 Task 2)", () => {
-  test("residual counts say they are store-wide", () => {
+describe("Focus — the panels carry no project scope", () => {
+  test("no scope labels render on the repository panels", () => {
     const page = focus({ overview: { state: "read", data: overviewRead() } });
-    expect(page).toContain('data-ms-residuals-scope=""');
-    expect(page).toContain("all projects");
+    expect(page).not.toContain("data-ms-residuals-scope");
+    expect(page).not.toContain("data-ms-milestone-scope");
+    expect(page).not.toContain("all projects");
+    expect(page).not.toContain("unattributed");
   });
 
-  test("milestones keep their project id, and `_default` reads as unattributed", () => {
-    // The panel head states the project the milestones belong to; the fixture's read
-    // carries none by default, so name it the way the engine does.
-    const named = focus({ overview: { state: "read", data: overviewRead({ projectId: "engine" }) } });
-    expect(named).toContain('data-ms-milestone-scope=""');
-    expect(named).toContain("engine");
-    expect(named).not.toContain("unattributed");
-    expect((named.match(/class="milestone-target">12 sessions/g) ?? []).length).toBeGreaterThan(1);
+  test("milestones still render their effort, including unestimated rows", () => {
+    expect((focus({ overview: { state: "read", data: overviewRead() } }).match(/class="milestone-target">12 sessions/g) ?? []).length).toBeGreaterThan(1);
 
     const rows = milestones(3);
     const unestimated = focus({
       overview: {
         state: "read",
         data: overviewRead({
-          projectId: "engine",
           milestones: read({ ...rows, milestones: rows.milestones.map((row, index) => (index === 2 ? { ...row, effortSessions: null } : row)) }),
         }),
       },
     });
     expect(unestimated.match(/class="milestone-target">unestimated/g) ?? []).toHaveLength(1);
     expect(unestimated.match(/class="milestone-target">12 sessions/g) ?? []).toHaveLength(2);
-
-    const bucket = focus({
-      overview: { state: "read", data: overviewRead({ projectId: "_default" }) },
-    });
-    expect(bucket).toContain("unattributed");
-    expect(bucket).toContain("_default");
   });
 });

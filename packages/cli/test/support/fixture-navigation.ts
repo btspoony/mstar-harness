@@ -186,15 +186,22 @@ export function fillHoles(
   }
   let absoluteManifest = jsonFile("recovery-manifest.json", {});
   if (argv.includes("<absolute-manifest.json>")) {
-    const manifestPath = path.join(fixture.scratch, "recovery-migration-manifest.json");
-    if (!existsSync(manifestPath)) {
-      try {
-        const migrated = envelope(runCli(["store", "migrate", "--harness", fixture.harness, "--out", manifestPath], fixture.root).stdout);
-        if (migrated.status === "ok" && existsSync(manifestPath)) absoluteManifest = manifestPath;
-      } catch { /* see docs/specs/architecture/agent-navigation.md — keep the fallback path */ }
-    } else {
-      absoluteManifest = manifestPath;
-    }
+    // see docs/specs/architecture/collaboration-authority.md — this build's reviewed-migration recovery takes a reviewed manifest; discovery preview is retired.
+    absoluteManifest = jsonFile("recovery-migration-manifest.json", {
+      version: 1,
+      controlRoot: fixture.harness,
+      sources: [],
+      sourceSetDigest: "",
+      mappings: [],
+      unresolved: [],
+      vocabulary: {
+        lifecycle: { open: "open", resolved: "resolved", waived: "waived", "wont-fix": "waived", superseded: "superseded", duplicate: "duplicate" },
+        severity: { critical: "critical", high: "high", medium: "medium", low: "low", warning: "low", nit: "nit" },
+        kind: "review-obligation",
+      },
+      retirement: { registers: [] },
+      blocksApply: false,
+    });
   }
   let baseSha = gitHead;
   let resultSha = gitHead;

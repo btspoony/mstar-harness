@@ -34,7 +34,6 @@ import {
   type Copy,
   type IssueDetailCopy,
   type IssueDetailModel,
-  type IssueFilters,
   type IssueListModel,
   type IssueQuery,
   type IssuesCopy,
@@ -124,25 +123,24 @@ export async function readIssues(
 }
 
 /**
- * The picker's own read: every OPEN issue of one project, independent of the
+ * The picker's own read: every OPEN issue in the repository, independent of the
  * address-bar filters and of the list's page window.
  *
- * `mstar milestone assign` offers the project's open, unassigned issues; a read
- * inherited from the issue list hid whichever ones the current severity/search
- * filter excluded or the current page did not cover. The query the API already
- * accepts is `disposition=open&project=<id>` with a paged window, so the host
+ * `mstar milestone assign` offers the repository's open, unassigned issues; a
+ * read inherited from the issue list hid whichever ones the current
+ * severity/search filter excluded or the current page did not cover. The query
+ * the API already accepts is `disposition=open` with a paged window, so the host
  * pages the whole set through `readAllListPages` — no new view or route.
  */
 export async function readAssignableIssues(
   fetchImpl: typeof fetch,
-  projectId: string,
   signal?: AbortSignal,
 ): Promise<{ status: "ready"; envelope: ReadEnvelope<IssuePage> } | { status: "error"; message: string }> {
   const result = await readAllListPages<IssuePage & { total: number }>(
     fetchImpl,
     (offset) =>
       issuesPath({
-        filters: { disposition: "open", project: projectId, kind: "", severity: "", q: "" },
+        filters: { disposition: "open", kind: "", severity: "", q: "" },
         offset,
       }),
     signal,
@@ -153,8 +151,8 @@ export async function readAssignableIssues(
 }
 
 /**
- * The picker's offer list: the project's OPEN, UNASSIGNED issues, capped at the
- * host limit. Derived from one read so an assignment's effect is a plain
+ * The picker's offer list: the repository's OPEN, UNASSIGNED issues, capped at
+ * the host limit. Derived from one read so an assignment's effect is a plain
  * function of the refreshed rows — an assigned issue drops out, an unassigned
  * one returns carrying its new revision.
  */
@@ -243,18 +241,12 @@ export function issueDetailOutcome(
 }
 
 /**
- * The filter vocabularies the bar offers; the project list is data the host
- * supplies. Disposition comes from the shared UI export (the generated
- * projection of the engine tuple), so the dashboard and the dsh panel offer the
- * same values the store accepts.
+ * The filter vocabularies the bar offers. Disposition comes from the shared UI
+ * export (the generated projection of the engine tuple), so the dashboard and
+ * the dsh panel offer the same values the store accepts.
  */
 export const ISSUE_FILTER_OPTIONS = {
   disposition: DISPOSITIONS,
   kind: ISSUE_KINDS,
   severity: SEVERITIES,
 } as const;
-
-/** The filters a list request applies, with a project scope forced when the page owns one. */
-export function scopedFilters(filters: IssueFilters, projectId: string | null): IssueFilters {
-  return projectId === null ? filters : { ...filters, project: projectId };
-}

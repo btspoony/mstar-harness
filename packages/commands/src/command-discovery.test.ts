@@ -67,6 +67,24 @@ async function usageMessage(envelope: CommandEnvelope): Promise<string> {
 type SchemaCommandData = CommandSchemaSelection;
 
 describe("command discovery", () => {
+  test("publishes repository collaboration bind/show and no retired project family", () => {
+    const definitions = getCommandDefinitions();
+    expect(definitions.filter((entry) => entry.id.startsWith("project.") || entry.cli.path[0] === "project")).toEqual([]);
+    const byId = new Map(definitions.map((entry) => [entry.id, entry]));
+    expect(byId.get("store.collaboration.bind")).toMatchObject({
+      cli: { path: ["store", "collaboration", "bind"] },
+      effects: ["read", "write"],
+    });
+    expect(byId.get("store.collaboration.show")).toMatchObject({
+      cli: { path: ["store", "collaboration", "show"] },
+      effects: ["read"],
+    });
+    expect(() => selectCommandSchema({ command: "project.missing" }, definitions)).toThrow(CommandSchemaSelectionError);
+    for (const entry of definitions.filter((definition) => definition.id.startsWith("store."))) {
+      expect([entry.id, entry.cli.options.some((option) => option.flags.includes("--project"))]).toEqual([entry.id, false]);
+    }
+  });
+
   test("unknown command id returns grouped valid selectors without nested schemas", () => {
     const definitions = [definition("plan.create", ["plan", "create"]), definition("schema", ["schema"])];
     let message = "";

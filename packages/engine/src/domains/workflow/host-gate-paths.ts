@@ -1,7 +1,7 @@
 import { readlinkSync, realpathSync } from "node:fs";
 import { basename, dirname, relative, resolve } from "node:path";
 import { isHarnessRootDir, type HarnessDocKind } from "./gates.js";
-import { resolveProjectDir, resolveWorkflowDir } from "../../kernel/path.js";
+import { resolveWorkflowDir } from "../../kernel/path.js";
 
 /** The execution store database and its SQLite sidecars, directly at a
  * harness root. The rollback journal is included: it is the same bytes under
@@ -45,12 +45,11 @@ export function isStoreAuthorityName(name: string): boolean {
 }
 
 /** see skills/mstar-host/SKILL.md - The canonical coordination-document shapes, matched case-insensitively
- * (FW-3). The status rel is against the harness root, the other two against
- * their resolved layout dirs. */
+ * (FW-3). The status rel is against the harness root, the snapshot rel against
+ * its resolved layout dir. */
 const CASE_FOLDED_SHAPES: Record<HarnessDocKind, RegExp> = {
   status: /^status\.json$/i,
   snapshot: /^[^/]+\/snapshot\.json$/i,
-  register: /^[^/]+\/residuals\.json$/i,
 };
 
 /** see skills/mstar-host/SKILL.md - The doc kind a coordination-document basename names, case-insensitively
@@ -59,7 +58,6 @@ function caseFoldedKindOf(name: string): HarnessDocKind | null {
   const folded = name.toLowerCase();
   if (folded === "status.json") return "status";
   if (folded === "snapshot.json") return "snapshot";
-  if (folded === "residuals.json") return "register";
   return null;
 }
 
@@ -122,7 +120,7 @@ export function isStoreAuthorityTarget(target: string): boolean {
 
 /** The case-folded coordination-document classification the exact-case
  * `harnessDocKindOfTarget` misses because a basename is a case variant
- * (`STATUS.json` / `RESIDUALS.json`, FW-3): the canonical shape is matched
+ * (`STATUS.json` / `SNAPSHOT.json`, FW-3): the canonical shape is matched
  * against the nearest ancestor harness root up the tree — the same walk the
  * engine's exact-case marker probe runs — so a case-variant document is
  * classified like the file itself. `null` when the basename is not a
@@ -138,12 +136,9 @@ export function caseFoldedDocKind(candidate: string): { harnessDir: string; kind
       let base = dir;
       if (kind !== "status") {
         try {
-          base =
-            kind === "snapshot"
-              ? resolveWorkflowDir(dir, { harnessDir: dir })
-              : resolveProjectDir(dir, { harnessDir: dir });
+          base = resolveWorkflowDir(dir, { harnessDir: dir });
         } catch {
-          base = resolve(dir, kind === "snapshot" ? "workflows" : "projects");
+          base = resolve(dir, "workflows");
         }
       }
       if (CASE_FOLDED_SHAPES[kind].test(relative(base, target))) return { harnessDir: dir, kind };
@@ -152,13 +147,4 @@ export function caseFoldedDocKind(candidate: string): { harnessDir: string; kind
     if (parent === dir) return null;
     dir = parent;
   }
-}
-
-/** The harness root of a case-variant register the exact-case classifiers miss
- * (FW-3) — {@link caseFoldedDocKind} restricted to the register kind. `null`
- * when the basename is not a register name or no ancestor root holds the
- * canonical register shape. */
-export function caseFoldedRegisterRoot(candidate: string): string | null {
-  const doc = caseFoldedDocKind(candidate);
-  return doc?.kind === "register" ? doc.harnessDir : null;
 }
