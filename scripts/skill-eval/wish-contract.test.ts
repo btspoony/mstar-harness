@@ -249,7 +249,10 @@ describe("owned entry closure (/amazing-wish task pack)", () => {
     );
     expect(codesFor(routerText, `${cardText}\n- Load the host adapter on every request\n`)).toContain("wish.load.instruction");
     expect(codesFor(routerText, `${cardText}\n- Read the wish prompt reference for every request\n`)).toContain("wish.load.instruction");
-    const escalationArrow = routerText.replace("or the `pm-iteration` skill.", "or the `pm-iteration` skill; for every request → wish-prompt.md.");
+    const escalationArrow = routerText.replace(
+      "or here to `pm` (active host spelling) / `pm-iteration`.",
+      "or here to `pm` (active host spelling) / `pm-iteration`; for every request → wish-prompt.md.",
+    );
     expect(codesFor(escalationArrow, cardText)).toContain("wish.load.arrow");
   });
 });

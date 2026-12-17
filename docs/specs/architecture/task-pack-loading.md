@@ -84,7 +84,7 @@ The scenario rows pin which token opens which page; a token never opens a page f
 
 `commands/amazing-wish.md` is the router. It declares `direct · read-only`, View `none`, and Exit `report`; its target is `skill=mstar-wish`.
 
-`skills/mstar-wish/SKILL.md` is the unconditional task card. It carries compact identity and no-second-seat metadata, the eight-step wish method, the delusional/ambitious/conservative comparison, the falsification package, the read-only stop, and the required report sections.
+`skills/mstar-wish/SKILL.md` is the unconditional task card. It carries compact identity and no-second-seat metadata, the eight-step wish method, the delusional/ambitious/conservative comparison, the falsification package, the read-only stop, the next-step handoff route (`orche` `handoff` versus direct `pm`/`pm-iteration`), and the required report sections.
 
 The pack declares two optional references:
 
@@ -93,7 +93,7 @@ The pack declares two optional references:
 | `skills/mstar-wish/references/command-entries/amazing-wish.md` | `empty`, `constrained`, `past-read-only` |
 | `skills/mstar-wish/references/wish-prompt.md` | `user-requested-reusable-prompt`, `cross-product-comparison` |
 
-`past-read-only` opens the command-entry reference before stopping and handing off. `cross-product-comparison` means comparing two products on one shape; comparing one product's approaches remains ordinary report work. Optional leaves do not route to sibling optional references.
+`past-read-only` opens the command-entry reference before stopping and handing off (`orche` `handoff` for cross-session handoff; `pm` or `pm-iteration` for same-session implementation). `cross-product-comparison` means comparing two products on one shape; comparing one product's approaches remains ordinary report work. Optional leaves do not route to sibling optional references.
 
 ### Standalone startup boundary
 

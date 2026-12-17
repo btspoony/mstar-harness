@@ -95,6 +95,8 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 
 **Method** — first-principles reframing → evidence pass → hard-constraint/assumption split → problem-existence challenge → delusional / ambitious / conservative approaches → metric and falsifying experiment → rewritten wish prompt. The method, its anti-gaming rules and the reusable prompt live in `mstar-wish`.
 
+**Next step** — this entry stops after the report and reusable Wish Prompt. To turn it into work, hand off cross-session to `orche` (`handoff` stage: save the lead design and launch/patrol an independent `pm` or `mgr` session), or directly in this session to `pm` (single plan/hotfix) or `pm-iteration` (multi-plan iteration).
+
 **Defined in** — [`commands/amazing-wish.md`](../commands/amazing-wish.md); procedure → `mstar-wish` (`SKILL.md`, reusable prompt and report contract in `references/wish-prompt.md`).
 
 ## /codebase-comment-cleanup

@@ -1,6 +1,6 @@
 # Wish prompt
 
-The reusable artifact `/amazing-wish` hands back, the report contract it fills, and the meta-prompt that produces both. Opens on `user-requested-reusable-prompt` or `cross-product-comparison`; comparing approaches for one product is report work, not this file.
+The reusable artifact `/amazing-wish` hands back, its report contract and producing meta-prompt. Opens on `user-requested-reusable-prompt` or `cross-product-comparison`; comparing approaches for one product is report work, not this file.
 
 ## Report contract
 
@@ -35,6 +35,6 @@ Rules: label every claim evidence or hypothesis; never game a metric, hide a fai
 
 ## Handing it back
 
-Verify the rewritten prompt before returning it: it names the product, carries the hard constraints verbatim, states the metric with its baseline and target, and ends with a falsifier. If a reader without the conversation could not run the experiment from the prompt alone, it is not finished.
+Before returning the prompt, verify it names the product, carries hard constraints verbatim, gives metric/baseline/target, ends with a falsifier. Without the conversation, a reader must be able to run the experiment from the prompt alone; otherwise unfinished.
 
-The prompt is a deliverable, not a run: `/amazing-wish` stops after the report. Turning it into work is a separate request — `pm` for one plan, `pm-iteration` for iteration or multi-plan work.
+The prompt is a deliverable, not a run: `/amazing-wish` stops after the report. Next step: cross-session `orche` (`handoff` stage: save lead design, launch/patrol independent `pm`/`mgr`) or same-session `pm` (plan/hotfix) / `pm-iteration` (multi-plan iteration).
